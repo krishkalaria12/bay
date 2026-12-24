@@ -1,19 +1,21 @@
-//! Settings › Sync (components/settings/panes/Sync.tsx) and its sheets (SyncSheets.tsx): turning sync on or joining
+//! Settings › Spaces & Sync's sync, its pages and its sheets: turning sync on or joining
 //! with the recovery phrase, the folder, the status, phones, which spaces and what sync, the devices; the recovery kit,
 //! the phrase, connecting another device, adding a phone, stopping. Sync itself is crate::sync's thread.
 
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
-use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_nav::{Page, Setting};
 use bay_runtime::settings_panes::sync as model;
-use bay_settings::controls::{centered, group, icon_row, row, section_header, switch_row};
+use bay_settings::controls::{
+    centered, first_group, group, icon_row, next_group, page_row, row, section_header, switch_row,
+};
 use bay_settings::kit::{self, Kind};
 use bay_sync_engine::ui::{phone_problem, status_line, word_count};
 use bay_sync_engine::{FolderInfo, PhraseOutcome, SyncStatus, SyncUi};
 use bay_theme::design::{Roles, space};
 use bay_widgets::MenuItem;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::ui::{Notice, Switch, ink};
+use bay_widgets::ui::{Button, Notice, Switch, ink};
 use bay_widgets::{Icon, color};
 use gpui::{AnyElement, Context, Entity, Image, SharedString, Window, div, prelude::*, px};
 pub use sheets::{check_sheet, open_sheet};
@@ -22,6 +24,9 @@ mod probe;
 mod sheets;
 
 pub(super) use sheets::sync_sheet;
+
+/// What the row that turns sync on, or says how it's doing, is called.
+const TITLE: &str = "Sync between your devices";
 
 /// The words of a recovery phrase.
 const WORDS: usize = 24;
@@ -229,9 +234,12 @@ fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     cx.notify();
 }
 
+/// How wide a row's icon stands here, so every title starts on one edge.
+const SYNC_ICON: f32 = 28.;
+
 /// Sync's round icon, filled with the accent when on (SyncIcon).
 fn sync_icon(on: bool, roles: &Roles) -> AnyElement {
-    let d = centered().size(px(28.)).rounded_full();
+    let d = centered().size(px(SYNC_ICON)).rounded_full();
     let d = if on {
         d.bg(ink(roles.accent))
     } else {
@@ -250,47 +258,50 @@ fn sync_icon(on: bool, roles: &Roles) -> AnyElement {
 
 fn symbol(name: &str, roles: &Roles) -> AnyElement {
     centered()
-        .w(px(24.))
+        .w(px(SYNC_ICON))
         .h(px(20.))
         .flex_none()
         .child(Icon::new(name).size(15.).color(ink(roles.icon)))
         .into_any_element()
 }
 
-pub(super) fn pane(
+/// Spaces & Sync › Sync: turning it on, or its state and the pages it opens. Nothing in a build without it.
+pub(super) fn section(
     view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let ui = crate::sync::ui();
-    let info = crate::sync::folder_info();
     if ui.status == SyncStatus::Unavailable {
-        return vec![
-            Notice::empty(
-                "arrow.triangle.2.circlepath",
-                "Sync isn’t available in this build",
-                roles,
-            )
-            .into_any_element(),
-        ];
+        return Vec::new();
     }
-    let mut out = vec![
-        kit::note(model::INTRO, roles.text_second)
-            .mt(px(space::GROUP))
-            .px(px(space::ROW))
-            .into_any_element(),
-    ];
+    let info = crate::sync::folder_info();
+    let mut out = vec![section_header(roles, "Sync", Some(model::INTRO))];
     if ui.enabled {
-        out.extend(on(view, &ui, &info, roles, cx));
+        out.extend(on(&ui, &info, roles, cx));
     } else {
         out.extend(off(view, &ui, &info, roles, cx));
     }
     out
 }
 
+/// In place of a page of sync's while it's off.
+fn needs_sync(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
+    let up = Page::of("spaces");
+    let go = Button::new("sync-go-on", format!("Go to {}", up.title), roles)
+        .on_click(cx.listener(move |view, _, _, cx| view.go(up.id, cx)));
+    vec![
+        Notice::empty("arrow.triangle.2.circlepath", "Sync is off", roles)
+            .detail("Turn it on to choose what syncs and see your devices.")
+            .action(go)
+            .into_any_element(),
+    ]
+}
+
 fn folder_row(info: &FolderInfo, roles: &Roles, control: Option<AnyElement>) -> AnyElement {
-    row(
+    icon_row(
         roles,
+        symbol("folder", roles),
         Setting::SyncFolder,
         Some(&model::folder_label(&info.path)),
         control,
@@ -439,7 +450,7 @@ fn off(
         icon_row(
             roles,
             sync_icon(false, roles),
-            "Sync",
+            TITLE,
             Some(&description),
             Some(buttons.into_any_element()),
         ),
@@ -459,7 +470,7 @@ fn off(
     if no_icloud {
         rows.push(icon_row(
             roles,
-            centered().w(px(28.)).h(px(20.)).child(Icon::new("exclamationmark.icloud")
+            centered().w(px(SYNC_ICON)).h(px(20.)).child(Icon::new("exclamationmark.icloud")
                 .size(14.)
                 .color(color("#FF9500"))).into_any_element(),
             "iCloud Drive is off on this Mac",
@@ -470,12 +481,7 @@ fn off(
     let failure = view
         .slot_ref::<SyncPane>()
         .and_then(|pane| pane.failure.clone());
-    let mut out = vec![
-        div()
-            .mt(px(space::GROUP))
-            .child(group(roles, rows))
-            .into_any_element(),
-    ];
+    let mut out = vec![group(roles, rows)];
     if let Some(failure) = failure {
         out.push(
             kit::note(&failure, roles.problem)
@@ -540,7 +546,6 @@ fn advanced(info_exists: bool, window: &Window, cx: &mut Context<SettingsWindow>
 }
 
 fn on(
-    view: &mut SettingsWindow,
     ui: &SyncUi,
     info: &FolderInfo,
     roles: &Roles,
@@ -572,24 +577,27 @@ fn on(
         kit::button("sync-advanced", "Advanced…", Kind::Normal, true, roles)
             .on_click(cx.listener(move |_, _, window, cx| advanced(exists, window, cx))),
     );
-    let mut out = vec![
-        div()
-            .mt(px(space::GROUP))
-            .child(group(
+    let state = group(
+        roles,
+        vec![
+            icon_row(
                 roles,
-                vec![
-                    icon_row(
-                        roles,
-                        sync_icon(!locked, roles),
-                        "Sync",
-                        Some(&line),
-                        Some(buttons.into_any_element()),
-                    ),
-                    folder_row(info, roles, None),
-                ],
-            ))
-            .into_any_element(),
-    ];
+                sync_icon(!locked, roles),
+                TITLE,
+                Some(&line),
+                Some(buttons.into_any_element()),
+            ),
+            folder_row(info, roles, None),
+        ],
+    );
+    let pages = next_group(
+        roles,
+        vec![
+            page_row(roles, "syncContents", None, page_value("syncContents"), cx),
+            page_row(roles, "syncDevices", None, page_value("syncDevices"), cx),
+        ],
+    );
+    let mut out = vec![state, pages];
     if let Some(error) = ui
         .error
         .as_ref()
@@ -612,58 +620,42 @@ fn on(
                 .into_any_element(),
         );
     }
-    // Phones.
-    out.push(section_header(
-        roles,
-        "Phones",
-        Some("Your iPhone or Android phone syncs through Bay’s relay, which keeps the same encrypted files as your sync folder and can’t read them."),
-    ));
-    let relay_off = locked;
-    let relay_on = ui.relay;
-    out.push(group(
-        roles,
-        vec![
-            icon_row(
-                roles,
-                symbol("iphone", roles),
-                "Add a phone",
-                Some("Type the code your phone shows, check the digits match, and let it in."),
-                Some(
-                    kit::button(
-                        "sync-add-phone",
-                        "Add a Phone…",
-                        Kind::Normal,
-                        !relay_off,
-                        roles,
-                    )
-                    .on_click(cx.listener(|view, _, _, cx| show(view, "addPhone", cx)))
-                    .into_any_element(),
-                ),
-            ),
-            switch_row(
-                roles,
-                "sync-relay",
-                "Sync through Bay’s relay",
-                Some(if relay_on {
-                    if cfg!(target_os = "macos") {
-                        "On: phones see what this Mac syncs."
-                    } else {
-                        "On: phones see what this device syncs."
-                    }
-                } else {
-                    "Off: only devices on your sync folder sync."
-                }),
-                relay_on,
-                !relay_off,
-                move |_, _, _| {
-                    if let Some(handle) = crate::sync::handle() {
-                        handle.set_relay(!relay_on);
-                    }
-                },
-            ),
-        ],
-    ));
-    // Spaces.
+    out
+}
+
+/// What a page of sync's is set to, for the row that opens it.
+pub(super) fn page_value(page: &str) -> Option<String> {
+    let ui = crate::sync::ui();
+    match page {
+        "syncContents" => {
+            let all = model::DATA_TYPES.len();
+            let every_space = ui.profiles.values().all(|link| link.enabled);
+            let on = model::DATA_TYPES
+                .iter()
+                .filter(|(id, ..)| ui.types.get(id))
+                .count();
+            Some(match on {
+                0 => "Nothing".to_owned(),
+                on if on == all && every_space => "Everything".to_owned(),
+                on => format!("{on} of {all}"),
+            })
+        }
+        "syncDevices" => (!ui.devices.is_empty()).then(|| ui.devices.len().to_string()),
+        _ => None,
+    }
+}
+
+/// Spaces & Sync › What syncs: which spaces, and what in them.
+pub(super) fn contents(
+    view: &mut SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let ui = crate::sync::ui();
+    if !ui.enabled {
+        return needs_sync(roles, cx);
+    }
+    let mut out = Vec::new();
     out.push(section_header(
         roles,
         "Spaces",
@@ -748,8 +740,7 @@ fn on(
         ));
     }
     out.push(group(roles, space_rows));
-    // What syncs.
-    out.push(section_header(roles, Setting::SyncContents, None));
+    out.push(section_header(roles, "In each space", None));
     out.push(group(
         roles,
         model::DATA_TYPES
@@ -773,8 +764,15 @@ fn on(
             })
             .collect(),
     ));
-    // Devices.
-    out.push(section_header(roles, Setting::SyncDevices, None));
+    out
+}
+
+/// Spaces & Sync › Devices: the ones that sync, and adding a phone.
+pub(super) fn devices(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
+    let ui = crate::sync::ui();
+    if !ui.enabled {
+        return needs_sync(roles, cx);
+    }
     let device_rows: Vec<AnyElement> = if ui.devices.is_empty() {
         vec![row(
             roles,
@@ -803,8 +801,8 @@ fn on(
                     status_line(ui.status, ui.last_synced_at, 0, ago)
                 } else {
                     d.last_seen.map_or_else(
-                        || "hasn’t synced yet".to_owned(),
-                        |at| format!("last synced {}", ago(at)),
+                        || "Hasn’t synced yet".to_owned(),
+                        |at| format!("Last synced {}", ago(at)),
                     )
                 };
                 icon_row(
@@ -817,7 +815,58 @@ fn on(
             })
             .collect()
     };
-    out.push(group(roles, device_rows));
+    let mut out = vec![first_group(roles, device_rows)];
+
+    out.push(section_header(
+        roles,
+        "Phones",
+        Some("Your iPhone or Android phone syncs through Bay’s relay, which keeps the same encrypted files as your sync folder and can’t read them."),
+    ));
+    let relay_off = ui.status == SyncStatus::Locked;
+    let relay_on = ui.relay;
+    out.push(group(
+        roles,
+        vec![
+            icon_row(
+                roles,
+                symbol("iphone", roles),
+                "Add a phone",
+                Some("Type the code your phone shows, check the digits match, and let it in."),
+                Some(
+                    kit::button(
+                        "sync-add-phone",
+                        "Add a Phone…",
+                        Kind::Normal,
+                        !relay_off,
+                        roles,
+                    )
+                    .on_click(cx.listener(|view, _, _, cx| show(view, "addPhone", cx)))
+                    .into_any_element(),
+                ),
+            ),
+            switch_row(
+                roles,
+                "sync-relay",
+                "Sync through Bay’s relay",
+                Some(if relay_on {
+                    if cfg!(target_os = "macos") {
+                        "On: phones see what this Mac syncs."
+                    } else {
+                        "On: phones see what this device syncs."
+                    }
+                } else {
+                    "Off: only devices on your sync folder sync."
+                }),
+                relay_on,
+                !relay_off,
+                move |_, _, _| {
+                    if let Some(handle) = crate::sync::handle() {
+                        handle.set_relay(!relay_on);
+                    }
+                },
+            ),
+        ],
+    ));
     out
 }
 

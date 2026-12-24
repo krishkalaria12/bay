@@ -3558,9 +3558,7 @@ fn prewarm_ui_resources() {
             ("safari", 20.0, 400),
         ];
         for section in bay_runtime::settings_nav::SECTIONS {
-            for item in section {
-                symbols.push((item.icon, 12.0, 600));
-            }
+            symbols.push((section.look().icon, 11.0, 600));
         }
         bay_widgets::prewarm_symbols(&symbols);
     });

@@ -1,6 +1,6 @@
-//! The settings window's panes and Back and Forward (components/settings/SettingsWindow.tsx, windows.ts).
+//! The settings window's sections and pages, its search, and Back and Forward.
 
-use bay_runtime::settings_nav::{Found, Nav, Need, Setting, find, item_of};
+use bay_runtime::settings_nav::{Found, Nav, Need, PAGES, Page, SECTIONS, Setting, find, moved};
 
 #[test]
 fn back_and_forward_walk_the_panes_seen() {
@@ -37,18 +37,62 @@ fn first(query: &str) -> Found {
 }
 
 #[test]
-fn every_setting_is_in_a_pane_and_has_its_own_id() {
+fn every_former_pane_leads_somewhere_that_took_it_in() {
+    let now = [
+        ("general", "general"),
+        ("search", "search"),
+        ("appearance", "appearance"),
+        ("tabs", "tabs"),
+        ("sync", "spaces"),
+        ("shortcuts", "shortcuts"),
+        ("spaces", "spaces"),
+        ("liveFolders", "liveFolders"),
+        ("links", "links"),
+        ("engines", "advanced"),
+        ("passwords", "passwords"),
+        ("autofill", "autofill"),
+        ("privacy", "privacy"),
+        ("extensions", "extensions"),
+        ("plugins", "plugins"),
+        ("calendar", "calendar"),
+        ("advanced", "advanced"),
+    ];
+    for (former, page) in now {
+        assert_eq!(Page::of(former).id, page);
+        if let Some(setting) = moved(former) {
+            assert_eq!(setting.page().id, page, "{former}");
+        }
+    }
+    assert_eq!(moved("sync"), Some(Setting::SyncFolder));
+    assert_eq!(moved("engines"), Some(Setting::EngineMode));
+}
+
+#[test]
+fn every_page_opens_from_a_section_under_its_own_name() {
+    let mut ids = std::collections::HashSet::new();
+    let mut titles = std::collections::HashSet::new();
+    for page in Page::all() {
+        assert!(ids.insert(page.id), "{} is there twice", page.id);
+        assert!(titles.insert(page.title), "{} is there twice", page.title);
+    }
+    assert!(SECTIONS.iter().all(|section| section.is_section()));
+    for page in PAGES {
+        assert!(!page.is_section());
+        assert!(page.section().is_section(), "{}", page.id);
+        assert_eq!(page.under(), Some(page.section().title));
+    }
+}
+
+#[test]
+fn every_setting_is_on_a_page_and_has_its_own_id() {
     let mut ids = std::collections::HashSet::new();
     for &setting in Setting::ALL {
-        assert!(ids.insert(setting.id()), "{} is there twice", setting.id());
-        assert_eq!(Setting::from_id(setting.id()), Some(setting));
-        assert_eq!(
-            item_of(setting.pane()).id,
-            setting.pane(),
-            "{}",
-            setting.id()
-        );
-        assert!(!setting.title().ends_with(':'), "{}", setting.id());
+        let id = setting.id();
+        assert!(ids.insert(id), "{id} is there twice");
+        assert_eq!(Setting::from_id(id), Some(setting));
+        assert!(id.starts_with(&format!("{}.", setting.page().id)), "{id}");
+        assert!(!setting.title().ends_with(':'), "{id}");
+        assert_ne!(setting.title(), setting.page().title, "{id}");
     }
     assert_eq!(Setting::from_id("general.nowhere"), None);
 }
@@ -56,11 +100,7 @@ fn every_setting_is_in_a_pane_and_has_its_own_id() {
 #[test]
 fn a_search_leads_to_what_it_names_before_what_is_about_it() {
     assert!(found("").is_empty());
-    assert_eq!(first("downloads"), Found::Setting(Setting::Downloads));
-    assert_eq!(
-        found("downloads")[1],
-        Found::Setting(Setting::TidyDownloads)
-    );
+    assert_eq!(first("downloads"), Found::Setting(Setting::TidyDownloads));
     assert_eq!(
         first("warn quit"),
         Found::Setting(Setting::WarnBeforeQuitting)
@@ -72,19 +112,37 @@ fn a_search_leads_to_what_it_names_before_what_is_about_it() {
         first("bring sign-ins"),
         Found::Setting(Setting::EngineSignIns)
     );
-    // A pane's own name leads to it, before the settings that share a word with it or are only about it.
-    assert_eq!(first("tabs"), Found::Pane(item_of("tabs")));
-    assert_eq!(first("extensions"), Found::Pane(item_of("extensions")));
+    // A page's own name leads to it, before the settings that share a word with it or are only about it.
+    for page in Page::all() {
+        assert_eq!(first(page.title), Found::Page(page));
+    }
     // Part of a name leads to a setting first.
     assert!(matches!(first("tab"), Found::Setting(_)));
-    assert!(found("tab").contains(&Found::Pane(item_of("tabs"))));
-    assert!(found("cookies").contains(&Found::Pane(item_of("privacy"))));
+    assert!(found("cookies").contains(&Found::Page(Page::of("privacy"))));
     assert!(found("xyzzy plugh").is_empty());
 }
 
 #[test]
+fn a_search_for_a_former_pane_finds_what_took_it_in() {
+    for (former, page) in [
+        ("tabs", "tabs"),
+        ("links", "links"),
+        ("sync", "spaces"),
+        ("shortcuts", "shortcuts"),
+        ("engines", "advanced"),
+        ("autofill", "autofill"),
+        ("live folders", "liveFolders"),
+        ("site permissions", "sitePermissions"),
+        ("previews", "previews"),
+    ] {
+        let page = Found::Page(Page::of(page));
+        assert!(found(former).contains(&page), "{former}");
+    }
+}
+
+#[test]
 fn a_short_search_stays_short() {
-    assert!(found("e").iter().all(|f| matches!(f, Found::Pane(_))));
+    assert!(found("e").iter().all(|f| matches!(f, Found::Page(_))));
     for query in ["a", "to", "se", "open"] {
         assert!(found(query).len() <= 9, "{query}");
     }
@@ -92,32 +150,32 @@ fn a_short_search_stays_short() {
 
 #[test]
 fn what_is_not_offered_gives_its_place_to_the_next() {
-    let without = find("downloads", |f| f != Found::Setting(Setting::Downloads));
-    assert_eq!(without[0], Found::Setting(Setting::TidyDownloads));
+    let clean_up = Found::Page(Page::of("cleanUp"));
+    assert_eq!(first("clean up"), clean_up);
+    let without = find("clean up", |found| found != clean_up);
+    assert!(!without.is_empty() && !without.contains(&clean_up));
 }
 
 #[test]
-fn a_setting_says_what_it_needs_until_it_has_it() {
-    let hide = Setting::HideSingleSpaceHeader;
+fn what_is_found_says_what_it_needs_until_it_has_it() {
     let settings = |layout: &str| {
         let mut settings = bay_state::store::Settings::default();
         settings.set("tabLayout", layout);
         settings
     };
+    let hide = Found::Setting(Setting::HideSingleSpaceHeader);
     assert_eq!(hide.unmet(&settings("sidebar"), false), None);
     let need = hide.unmet(&settings("top"), false).expect("tabs on top");
     assert_eq!(need, Need::SidebarTabs);
     assert_eq!(need.decided_by(), Setting::TabLayout);
-    assert_eq!(
-        Setting::SidebarPosition.unmet(&settings("top"), false),
-        None
-    );
+    let side = Found::Setting(Setting::SidebarPosition);
+    assert_eq!(side.unmet(&settings("top"), false), None);
 
-    let tuck = Setting::HideToolbarWhileScrolling;
+    let tuck = Found::Setting(Setting::HideToolbarWhileScrolling);
     assert_eq!(tuck.unmet(&settings("sidebar"), false), Some(Need::TopTabs));
     assert_eq!(tuck.unmet(&settings("top"), false), None);
 
-    let devices = Setting::SyncDevices;
+    let devices = Found::Page(Page::of("syncDevices"));
     assert_eq!(devices.unmet(&settings("sidebar"), false), Some(Need::Sync));
     assert_eq!(devices.unmet(&settings("sidebar"), true), None);
 }

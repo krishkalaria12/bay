@@ -359,7 +359,7 @@ fn connect_sheet(
     let shown = words.is_some();
     let mut out = vec![
         kit::sheet_title("Connect Another Device"),
-        body("On your other Mac, open Bay › Settings › Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.", roles),
+        body("On your other Mac, open Bay › Settings › Spaces & Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.", roles),
         div()
             .mt(px(space::BLOCK))
             .flex()

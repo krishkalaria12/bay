@@ -2,16 +2,16 @@
 //! led to, and what a setting needs before it does anything.
 
 use bay_platform::capabilities::{self, CURRENT};
-use bay_runtime::settings_nav::{Found, Need, Only, Setting, find, item_of};
+use bay_runtime::settings_nav::{Found, Need, Only, Page, Setting, find};
 use bay_theme::design::{Roles, TextRole, corner, motion, space};
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{self, Button, ButtonKind, ButtonSize, MenuRow, ink};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, Window, div, px,
+    SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
 };
 
-use crate::{SearchEnd, SettingsWindow, controls, pane_tile};
+use crate::{SearchEnd, SettingsWindow, controls, section_tile};
 
 gpui::actions!(settings_search, [OpenFound, NextFound, PreviousFound]);
 
@@ -37,8 +37,8 @@ pub(crate) struct Search {
     highlighted: usize,
     /// How this search ended is told, so giving it up isn't told again.
     told: bool,
-    /// The setting a search asked for that needs another one first.
-    wanted: Option<Setting>,
+    /// What a search asked for that needs a setting first.
+    wanted: Option<Found>,
     /// When the marked row was marked.
     marked: Option<f64>,
 }
@@ -67,44 +67,59 @@ impl Search {
     }
 }
 
+/// Where a setting is, as a search says it: "General", "General › Ask before".
+fn path(page: Page) -> String {
+    match page.under() {
+        Some(section) => format!("{section} › {}", page.title),
+        None => page.title.to_owned(),
+    }
+}
+
+/// What the development harness calls something found.
+fn id_of(found: Found) -> &'static str {
+    match found {
+        Found::Setting(setting) => setting.id(),
+        Found::Page(page) => page.id,
+    }
+}
+
 fn offered(only: Only) -> bool {
     match only {
         Only::Mac => CURRENT.mac_integration,
         Only::AppIcon => CURRENT.app_icon,
         Only::LittleBay => CURRENT.little_bay_global,
+        Only::WebKit => CURRENT.webkit_pages,
     }
 }
 
 impl SettingsWindow {
-    /// Whether the setting's row is there to go to.
-    fn offers(&self, setting: Setting, cx: &App) -> bool {
-        let shown = match setting {
-            Setting::AutomaticUpdateChecks
-            | Setting::AutomaticUpdateDownloads
-            | Setting::UpdateChannel
-            | Setting::TidyDownloads => self.host.updates(cx).available,
-            Setting::SyncFolder | Setting::SyncContents | Setting::SyncDevices => {
-                self.host.syncing().is_some()
-            }
-            _ => true,
+    /// Whether the setting's row or the page is there to go to.
+    pub(crate) fn offers(&self, found: Found, cx: &App) -> bool {
+        let shown = match found {
+            Found::Setting(
+                Setting::AutomaticUpdateChecks
+                | Setting::AutomaticUpdateDownloads
+                | Setting::UpdateChannel
+                | Setting::TidyDownloads,
+            ) => self.host.updates(cx).available,
+            Found::Setting(Setting::SyncFolder) => self.host.syncing().is_some(),
+            Found::Setting(setting) => setting.only().is_none_or(offered),
+            Found::Page(page) => page.need != Some(Need::Sync) || self.host.syncing().is_some(),
         };
-        shown && setting.only().is_none_or(offered) && capabilities::settings_pane(setting.pane())
+        shown && capabilities::settings_pane(found.page().id)
     }
 
     fn find(&self, query: &str, cx: &App) -> Vec<Found> {
-        find(query, |found| match found {
-            Found::Setting(setting) => self.offers(setting, cx),
-            Found::Pane(pane) => capabilities::settings_pane(pane.id),
-        })
+        find(query, |found| self.offers(found, cx))
     }
 
     fn found(&self, cx: &App) -> Vec<Found> {
         self.find(self.search.field.read(cx).text(), cx)
     }
 
-    fn unmet(&self, setting: Setting, cx: &App) -> Option<Need> {
+    pub(crate) fn unmet(&self, found: Found, cx: &App) -> Option<Need> {
         let syncing = self.host.syncing() == Some(true);
-        setting.unmet(&self.host.store(cx).settings, syncing)
+        found.unmet(&self.host.store(cx).settings, syncing)
     }
 
     fn tell_search(&mut self, end: SearchEnd) {
@@ -158,25 +173,32 @@ impl SettingsWindow {
     }
 
     fn open_found(&mut self, found: Found, cx: &mut Context<Self>) {
-        let end = match found {
-            Found::Setting(setting) if self.unmet(setting, cx).is_some() => SearchEnd::NeedsAnother,
-            _ => SearchEnd::Opened,
-        };
-        self.tell_search(end);
+        self.tell_search(if self.unmet(found, cx).is_some() {
+            SearchEnd::NeedsAnother
+        } else {
+            SearchEnd::Opened
+        });
+        self.go_found(found, cx);
+    }
+
+    /// To what a search found: a page, or a setting's row. One that needs a setting goes to that first.
+    pub(crate) fn go_found(&mut self, found: Found, cx: &mut Context<Self>) {
+        if let Some(need) = self.unmet(found, cx) {
+            self.show_setting(need.decided_by(), cx);
+            self.search.wanted = Some(found);
+            return;
+        }
         match found {
-            Found::Setting(setting) => self.go_setting(setting, cx),
-            Found::Pane(pane) => self.go(pane.id, cx),
+            Found::Setting(setting) => self.show_setting(setting, cx),
+            Found::Page(page) => self.go(page.id, cx),
         }
     }
 
-    /// To a setting: its pane, scrolled to it, and marked for a moment. One that needs another goes there first.
-    pub(crate) fn go_setting(&mut self, setting: Setting, cx: &mut Context<Self>) {
-        let needed = self.unmet(setting, cx).map(Need::decided_by);
-        let shown = needed.unwrap_or(setting);
-        self.go(shown.pane(), cx);
-        self.search.wanted = needed.map(|_| setting);
+    /// To a setting's page, scrolled to its row, which is marked for a moment.
+    fn show_setting(&mut self, setting: Setting, cx: &mut Context<Self>) {
+        self.go(setting.page().id, cx);
         self.search.marked = Some(bay_widgets::clock::now());
-        controls::set_mark(Some(shown));
+        controls::set_mark(Some(setting));
         self.scroll_to_mark = true;
         cx.spawn(async move |this, cx| {
             cx.background_executor()
@@ -188,7 +210,7 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    /// The pane shown was chosen some other way: nothing in it is marked or asked for.
+    /// The page shown was chosen some other way: nothing in it is marked or asked for.
     pub(crate) fn forget_mark(&mut self) {
         self.scroll_to_mark = false;
         self.scroll_animation = None;
@@ -269,34 +291,27 @@ impl SettingsWindow {
         roles: &Roles,
         cx: &mut Context<Self>,
     ) -> MenuRow {
-        let row = match found {
-            Found::Pane(pane) => MenuRow::new(
-                SharedString::from(format!("found-{}", pane.id)),
-                pane.title,
-                roles,
-            )
-            .lead(pane_tile(&pane)),
-            Found::Setting(setting) => {
-                let pane = item_of(setting.pane());
-                let under = match self.unmet(setting, cx) {
-                    Some(need) => SharedString::from(format!("Needs {}", need.words())),
-                    None => pane.title.into(),
-                };
-                MenuRow::new(
-                    SharedString::from(format!("found-{}", setting.id())),
-                    setting.title(),
-                    roles,
-                )
-                .lead(pane_tile(&pane))
-                .under(under)
-            }
+        let (id, place) = match found {
+            Found::Setting(setting) => (setting.id(), Some(path(setting.page()))),
+            Found::Page(page) => (page.id, page.under().map(str::to_owned)),
         };
+        let under = match self.unmet(found, cx) {
+            Some(need) => Some(format!("Needs {}", need.words())),
+            None => place,
+        };
+        let row = MenuRow::new(
+            SharedString::from(format!("found-{id}")),
+            found.title(),
+            roles,
+        )
+        .lead(section_tile(found.page()))
+        .when_some(under, MenuRow::under);
         row.role(gpui::Role::ListBoxOption)
             .selected(highlighted)
             .on_click(cx.listener(move |this, _, _, cx| this.open_found(found, cx)))
     }
 
-    /// Above the pane of the setting another one needs, however far that's scrolled: what needs it, and the way back once it's so.
+    /// Above the page of a setting something needs, however far that's scrolled: what needs it, and the way back once it's so.
     pub(crate) fn needed_view(
         &mut self,
         roles: &Roles,
@@ -317,7 +332,7 @@ impl SettingsWindow {
             Button::new("settings-go-wanted", "Go to It", roles)
                 .kind(ButtonKind::Main)
                 .size(ButtonSize::Small)
-                .on_click(cx.listener(move |this, _, _, cx| this.go_setting(wanted, cx)))
+                .on_click(cx.listener(move |this, _, _, cx| this.go_found(wanted, cx)))
         });
         let notice = div()
             .id("settings-needed")
@@ -350,19 +365,12 @@ impl SettingsWindow {
 
     /// What the search shows, without what was typed.
     pub(crate) fn search_state(&self, cx: &App) -> serde_json::Value {
-        let found: Vec<&str> = self
-            .found(cx)
-            .into_iter()
-            .map(|found| match found {
-                Found::Setting(setting) => setting.id(),
-                Found::Pane(pane) => pane.id,
-            })
-            .collect();
+        let found: Vec<&str> = self.found(cx).into_iter().map(id_of).collect();
         serde_json::json!({
             "length": self.search.field.read(cx).text().len(),
             "found": found,
             "highlighted": self.search.highlighted,
-            "wanted": self.search.wanted.map(Setting::id),
+            "wanted": self.search.wanted.map(id_of),
             "marked": controls::marked().map(|(setting, strength)| (setting.id(), strength)),
             "markedDrawn": controls::mark_bounds().is_some(),
         })

@@ -53,7 +53,24 @@ const out = underTarget(resolve(opt.out ?? join(target, "a11y", new Date().toISO
 await mkdir(out, { recursive: true });
 
 const panes = opt.panes.split(",").filter(Boolean);
-const allowed = new Set(["general", "tabs", "appearance", "search", "advanced", "shortcuts", "engines", "privacy"]);
+const allowed = new Set([
+  "general",
+  "askBefore",
+  "appearance",
+  "tabs",
+  "previews",
+  "links",
+  "cleanUp",
+  "search",
+  "searchEngine",
+  "siteShortcuts",
+  "shortcuts",
+  "privacy",
+  "filters",
+  "advanced",
+  "siteRules",
+  "streaming",
+]);
 
 for (const pane of panes) if (!allowed.has(pane)) throw new Error(`Pane ${pane} needs a separate fixture to avoid personal integrations`);
 

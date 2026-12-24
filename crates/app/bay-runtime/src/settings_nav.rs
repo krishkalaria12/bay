@@ -1,172 +1,11 @@
-//! The settings window's panes and its way between them (components/settings/SettingsWindow.tsx, windows.ts
-//! useSettingsNav): the sidebar's sections, the search over them and their settings, and Back and Forward.
+//! The settings window's pages and its way between them: the sidebar's sections and the pages they open, the search
+//! over them and their settings, and Back and Forward.
 
 mod entries;
+mod pages;
 
 pub use entries::{Need, Only, Setting};
-
-/// A pane in the sidebar: its id, title, symbol, colour and the words a search finds it by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PaneItem {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub icon: &'static str,
-    pub color: &'static str,
-    pub words: &'static str,
-}
-
-const fn item(
-    id: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    color: &'static str,
-    words: &'static str,
-) -> PaneItem {
-    PaneItem {
-        id,
-        title,
-        icon,
-        color,
-        words,
-    }
-}
-
-/// The sidebar's two sections (SECTIONS).
-pub const SECTIONS: [&[PaneItem]; 2] = [
-    &[
-        item(
-            "general",
-            "General",
-            "gearshape.fill",
-            "#8E8E93",
-            "default browser updates downloads quit login import",
-        ),
-        item(
-            "search",
-            "Search",
-            "magnifyingglass",
-            "#0A84FF",
-            "engine google suggestions",
-        ),
-        item(
-            "appearance",
-            "Appearance",
-            "circle.lefthalf.filled",
-            "#5E5CE6",
-            "theme dark light icon sidebar toolbar",
-        ),
-        item(
-            "tabs",
-            "Tabs",
-            "sidebar.left",
-            "#30B0C7",
-            "clean up archive new tab",
-        ),
-        item(
-            "sync",
-            "Sync",
-            "arrow.triangle.2.circlepath",
-            "#34C759",
-            "icloud devices recovery",
-        ),
-        item(
-            "shortcuts",
-            "Shortcuts",
-            "command",
-            "#8E8E93",
-            "keyboard keys",
-        ),
-    ],
-    &[
-        item(
-            "spaces",
-            "Spaces",
-            "square.stack.fill",
-            "#AF52DE",
-            "profiles theme color pins",
-        ),
-        item(
-            "liveFolders",
-            "Live Folders",
-            "dot.radiowaves.left.and.right",
-            "#FF9F0A",
-            "github pull requests notion documents",
-        ),
-        item(
-            "links",
-            "Links",
-            "macwindow.on.rectangle",
-            "#64D2FF",
-            "little bay small window other apps",
-        ),
-        item(
-            "engines",
-            "Engines",
-            "safari.fill",
-            "#0A84FF",
-            "engine webkit chromium safari netflix streaming drm protected video protected media",
-        ),
-        item(
-            "passwords",
-            "Passwords",
-            "key.fill",
-            "#8E8E93",
-            "passkeys logins",
-        ),
-        item(
-            "autofill",
-            "Autofill",
-            "creditcard.fill",
-            "#30D158",
-            "addresses cards payment",
-        ),
-        item(
-            "privacy",
-            "Privacy",
-            "hand.raised.fill",
-            "#0A84FF",
-            "security cookies tracking permissions clear data ads",
-        ),
-        item(
-            "extensions",
-            "Extensions",
-            "puzzlepiece.extension.fill",
-            "#BF5AF2",
-            "chrome web store",
-        ),
-        item(
-            "plugins",
-            "Plugins",
-            "puzzlepiece.fill",
-            "#FF9F0A",
-            "plugin script manifest commands toolbar sidebar themes",
-        ),
-        item(
-            "calendar",
-            "Calendar",
-            "calendar",
-            "#FF453A",
-            "meetings events",
-        ),
-        item(
-            "advanced",
-            "Advanced",
-            "slider.horizontal.3",
-            "#636366",
-            "developer diagnostics",
-        ),
-    ],
-];
-
-/// The pane's item; General for one the sidebar doesn't have.
-pub fn item_of(pane: &str) -> PaneItem {
-    SECTIONS
-        .iter()
-        .flat_map(|s| s.iter())
-        .find(|i| i.id == pane)
-        .copied()
-        .unwrap_or(SECTIONS[0][0])
-}
+pub use pages::{Look, PAGES, Page, SECTIONS, moved};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Place {
@@ -174,7 +13,7 @@ struct Place {
     space_id: Option<String>,
 }
 
-/// Where the window is, and the panes before and after it (useSettingsNav).
+/// Where the window is, and the pages before and after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Nav {
     pub pane: String,
@@ -197,9 +36,9 @@ impl Default for Nav {
 const MAX_BACK: usize = 30;
 
 impl Nav {
-    /// To a pane (a space's, for Spaces, Passwords and Autofill): the one left goes on Back, Forward empties.
+    /// To a page (a space's, for Spaces, Passwords and Addresses and cards): the one left goes on Back, Forward empties.
     pub fn go(&mut self, pane: &str, space_id: Option<&str>) {
-        let pane = item_of(pane).id;
+        let pane = Page::of(pane).id;
         if self.pane == pane && self.space_id.as_deref() == space_id {
             return;
         }
@@ -211,6 +50,10 @@ impl Nav {
             self.back.remove(0);
         }
         self.forward.clear();
+    }
+
+    pub fn page(&self) -> Page {
+        Page::of(&self.pane)
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -243,11 +86,49 @@ impl Nav {
     }
 }
 
-/// What a search leads to: one setting, or a whole pane.
+/// What a search leads to: one setting, or a whole page.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Found {
     Setting(Setting),
-    Pane(PaneItem),
+    Page(Page),
+}
+
+impl Found {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Setting(setting) => setting.title(),
+            Self::Page(page) => page.title,
+        }
+    }
+
+    /// The page to show for it.
+    pub fn page(self) -> Page {
+        match self {
+            Self::Setting(setting) => setting.page(),
+            Self::Page(page) => page,
+        }
+    }
+
+    const fn need(self) -> Option<Need> {
+        match self {
+            Self::Setting(setting) => setting.need(),
+            Self::Page(page) => page.need,
+        }
+    }
+
+    /// The need that keeps it from doing anything with these settings, and sync on or off.
+    pub fn unmet(self, settings: &bay_state::store::Settings, syncing: bool) -> Option<Need> {
+        self.need().filter(|need| !need.met(settings, syncing))
+    }
+
+    /// Which of several equally good results comes first: a setting, then a page, then a section.
+    const fn breadth(self) -> u8 {
+        match self {
+            Self::Setting(_) => 0,
+            Self::Page(page) if page.is_section() => 2,
+            Self::Page(_) => 1,
+        }
+    }
 }
 
 /// A handful at most: typing much of the alphabet shouldn't list half the settings.
@@ -306,39 +187,30 @@ impl Rank {
 }
 
 /// What `query` finds, best first: what's called exactly that, then what it's in the name of, then what's about it, each
-/// time settings before panes. Only what `offered` lets through, as a pane or setting that isn't there can't be gone to. One letter finds
-/// panes alone.
+/// time settings before pages before sections. Only what `offered` lets through, as one that isn't there can't be gone
+/// to. One letter finds pages alone.
 pub fn find(query: &str, offered: impl Fn(Found) -> bool) -> Vec<Found> {
     let terms = words_of(query);
     if terms.is_empty() {
         return Vec::new();
     }
-    let mut settings: Vec<(Rank, Setting)> = if query.trim().chars().count() < 2 {
+    let ranked = |found: Found, words: &str| {
+        let rank = rank(&terms, found.title(), words)?;
+        offered(found).then_some((rank, found))
+    };
+    let mut settings: Vec<(Rank, Found)> = if query.trim().chars().count() < 2 {
         Vec::new()
     } else {
         Setting::ALL
             .iter()
-            .filter(|setting| offered(Found::Setting(**setting)))
-            .filter_map(|&setting| Some((rank(&terms, setting.title(), setting.words())?, setting)))
+            .filter_map(|&setting| ranked(Found::Setting(setting), setting.words()))
             .collect()
     };
     settings.sort_by_key(|(rank, _)| *rank);
     settings.truncate(MAX_SETTINGS);
-    let mut found: Vec<((u8, bool, Rank), Found)> = settings
-        .into_iter()
-        .map(|(rank, setting)| ((rank.run(), false, rank), Found::Setting(setting)))
-        .collect();
-    found.extend(
-        SECTIONS
-            .iter()
-            .flat_map(|section| section.iter())
-            .filter(|pane| offered(Found::Pane(**pane)))
-            .filter_map(|&pane| {
-                let rank = rank(&terms, pane.title, pane.words)?;
-                Some(((rank.run(), true, rank), Found::Pane(pane)))
-            }),
-    );
-    found.sort_by_key(|(order, _)| *order);
+    let pages = Page::all().filter_map(|page| ranked(Found::Page(page), page.words));
+    let mut found: Vec<(Rank, Found)> = settings.into_iter().chain(pages).collect();
+    found.sort_by_key(|(rank, found)| (rank.run(), found.breadth(), *rank));
     found.truncate(MAX_FOUND);
     found.into_iter().map(|(_, found)| found).collect()
 }

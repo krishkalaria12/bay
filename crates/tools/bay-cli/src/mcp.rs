@@ -28,7 +28,7 @@ pub const MCP_DESCRIPTION: &str = "Bay as a high-leverage MCP server for coding 
   bay mcp uninstall --agent AGENT            remove Bay from an agent's MCP servers
   bay mcp status                             show which agents have Bay MCP installed
 
-Agents: claude-code, codex, cursor, vscode, opencode. Needs Settings › Advanced › Let the bay command control Bay,
+Agents: claude-code, codex, cursor, vscode, opencode. Needs Settings › Extensions & Apps › Let the bay command control Bay,
 and reaches only non-private windows and web pages.";
 
 #[derive(Clone, Debug, Default)]

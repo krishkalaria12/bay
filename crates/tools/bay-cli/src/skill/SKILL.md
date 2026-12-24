@@ -5,7 +5,7 @@ description: Control the user's running Bay browser and native desktop apps fast
 
 # Driving Bay Fast
 
-Bay exposes two ultra-fast planes (both require Settings › Advanced › "Let the bay command control Bay"; private/incognito windows are never reachable):
+Bay exposes two ultra-fast planes (both require Settings › Extensions & Apps › "Let the bay command control Bay"; private/incognito windows are never reachable):
 
 1. **Page automation (`bay browse`)** — backed by an auto-spawned warm per-session daemon (one persistent CDP WebSocket, flat tab sessions, isolated worlds, `@eN` refs, automatic incremental diffs, change reports).
 2. **Full desktop control (`bay call`, `bay tabs`, `bay apply`, `bay events`)** — backed by Bay's native local control socket (`BayControl.sock`, <2 ms RTT).

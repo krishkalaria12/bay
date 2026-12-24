@@ -1,6 +1,6 @@
-//! Settings › Calendar (components/settings/panes/Calendar.tsx): access to the Mac's calendars, meeting alerts, the
-//! pinned calendar's preview and badge, meeting tab groups, and which calendars count. The calendar's settings live in
-//! live.json (activity/activityStore.ts), beside the live folders.
+//! Settings › Extensions & Apps › Calendar: access to the Mac's calendars, meeting alerts, the pinned calendar's
+//! preview and badge, meeting tab groups, and which calendars count. The calendar's settings live in live.json, beside
+//! the live folders.
 
 use super::kit;
 use crate::SettingsWindow;
@@ -199,7 +199,7 @@ fn calendar_list(
         .into_any_element()
 }
 
-/// Settings › Calendar (CalendarPane).
+/// The page.
 pub(super) fn pane(
     view: &mut SettingsWindow,
     roles: &Roles,

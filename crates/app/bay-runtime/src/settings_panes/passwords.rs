@@ -48,8 +48,8 @@ pub fn matching<'a>(list: &'a [Login], query: &str) -> Vec<&'a Login> {
 /// The list's header: how many, once known.
 pub fn list_title(count: Option<usize>) -> String {
     count.map_or_else(
-        || "Saved Passwords".to_owned(),
-        |n| plural(n, "Saved Password"),
+        || "Saved passwords".to_owned(),
+        |n| plural(n, "saved password"),
     )
 }
 
@@ -314,8 +314,8 @@ mod tests {
         assert_eq!(matching(&list, "octo hub").len(), 1);
         assert!(logins(&json!({"error": "x"})).is_none());
         assert_eq!(username_label(""), "(no username)");
-        assert_eq!(list_title(None), "Saved Passwords");
-        assert_eq!(list_title(Some(1)), "1 Saved Password");
+        assert_eq!(list_title(None), "Saved passwords");
+        assert_eq!(list_title(Some(1)), "1 saved password");
         assert_eq!(empty_title("x"), "No passwords match");
         assert_eq!(
             never_saved(&json!({"origins": ["https://a.test"]})),

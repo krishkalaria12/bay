@@ -57,7 +57,6 @@ impl<T> Slot<T> {
 /// The sheet over Settings that one of these panes opened.
 pub enum Sheet {
     Preferences(super::preferences::Review),
-    FilterLists,
     Site(super::privacy::SiteSheet),
     AddList(super::privacy::AddListSheet),
     MyFilters(super::privacy::MyFiltersSheet),
@@ -90,8 +89,8 @@ pub struct PaneData {
     pub cards: Slot<Vec<autofill::Card>>,
     pub autofill_on: Slot<(bool, bool)>,
     pub extensions: Slot<Vec<extensions::Extension>>,
-    /// The extension whose details show.
-    pub extension: Option<String>,
+    /// The extension whose details show: its id and name.
+    pub extension: Option<(String, String)>,
     pub extension_link: Option<Entity<TextInput>>,
     pub images: HashMap<String, Option<Arc<Image>>>,
     pub sheet: Option<Sheet>,
@@ -100,6 +99,14 @@ pub struct PaneData {
 }
 
 impl PaneData {
+    /// The extension whose details show on `page`, by its name.
+    pub fn extension_name(&self, page: &str) -> Option<String> {
+        self.extension
+            .as_ref()
+            .filter(|_| page == "extensions")
+            .map(|(_, name)| name.clone())
+    }
+
     /// Forgets what was read when Settings moves to another pane.
     pub fn follow(&mut self, pane: &str) {
         if self.shown == pane {
@@ -205,8 +212,7 @@ pub fn sheet(
     let kind = view.data.sheet.as_ref()?;
     Some(match kind {
         Sheet::Preferences(review) => super::preferences::sheet(review, roles, cx),
-        Sheet::FilterLists
-        | Sheet::Site(_)
+        Sheet::Site(_)
         | Sheet::AddList(_)
         | Sheet::MyFilters(_)
         | Sheet::DnsTemplate(_)

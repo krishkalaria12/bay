@@ -1,8 +1,10 @@
-//! Settings › Spaces and a space's details (components/settings/panes/Spaces.tsx).
+//! Settings › Spaces & Sync, and a space's details.
 
 use super::kit;
-use crate::SettingsWindow;
-use crate::controls::{centered, field_box, group, pop_up_row, row, section_header, text_in};
+use crate::controls::{
+    centered, field_box, group, next_group, page_row, pop_up_row, row, section_header, text_in,
+};
+use crate::{Place, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, corner, space as gap};
 use bay_widgets::ui::{Notice, Ring, focus_ring, ink};
@@ -11,7 +13,7 @@ use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
 
-/// Settings › Spaces (SpacesPane): the default space, and every space with its menu.
+/// Settings › Spaces & Sync: every space with its menu, the default one, then sync and live folders.
 pub(super) fn spaces(
     view: &mut SettingsWindow,
     roles: &Roles,
@@ -208,36 +210,61 @@ pub(super) fn spaces(
             )
         })
         .collect();
-    vec![
-        text_in(TextRole::Support, roles.text_second)
-            .mt(px(gap::GROUP))
-            .px(px(gap::ROW))
-            .child("Each space has its own browsing profile, with separate tabs, pinned tabs, history, logins, cookies, passwords, extensions and bookmarks. Its icon and theme help you tell it apart.")
-            .into_any_element(),
-        section_header(roles, "New windows", None),
-        group(roles, vec![row(roles, Setting::DefaultSpaceId, Some("New windows open with it."), Some(picker))]),
-        kit::header_with_action(
+    let create = kit::button(
+        "space-create",
+        "Create Space",
+        kit::Kind::Normal,
+        true,
+        roles,
+    )
+    .icon("plus")
+    .on_click({
+        let host = host.clone();
+        move |_, _, cx| host.edit_space("", false, cx)
+    })
+    .into_any_element();
+    let mut out = vec![
+        kit::header(
             roles,
             "Your spaces",
             Some(bay_widgets::tokens::hint(
-                "Drag to reorder. ⌃1–⌃9 switch to the first nine.",
-                "Drag to reorder.",
+                "Each has its own tabs, history, logins, passwords, extensions and bookmarks. Drag to reorder. ⌃1–⌃9 switch to the first nine.",
+                "Each has its own tabs, history, logins, passwords, extensions and bookmarks. Drag to reorder.",
             )),
-            vec![kit::button("space-create", "Create Space", kit::Kind::Normal, true, roles).icon("plus").on_click({
-                let host = host.clone();
-                move |_, _, cx| host.edit_space("", false, cx)
-            }).into_any_element()],
+            Some(create),
         ),
         space_list(roles, rows),
-    ]
+        next_group(
+            roles,
+            vec![row(
+                roles,
+                Setting::DefaultSpaceId,
+                Some("New windows open with it."),
+                Some(picker),
+            )],
+        ),
+    ];
+    out.extend(host.sections(Place::Sync, view, roles, cx));
+    out.push(section_header(roles, "From other services", None));
+    out.push(group(
+        roles,
+        vec![page_row(
+            roles,
+            "liveFolders",
+            Some("Pull requests and documents that keep themselves up to date in the sidebar."),
+            host.page_value("liveFolders", cx),
+            cx,
+        )],
+    ));
+    out
 }
 
 const SPACE_CLEAN_UP: [(&str, &str); 6] = [
-    ("app", "Tabs setting"),
-    ("12", "12 hours"),
-    ("24", "24 hours"),
-    ("168", "7 days"),
-    ("720", "30 days"),
+    ("app", "Same as other spaces"),
+    ("12", "After 12 hours"),
+    ("24", "After 24 hours"),
+    ("168", "After 7 days"),
+    ("720", "After 30 days"),
     ("never", "Never"),
 ];
 
@@ -329,17 +356,6 @@ pub(super) fn space_details(
     vec![
         div()
             .mt(px(gap::GROUP))
-            .flex()
-            .child(
-                kit::button("spaces-all", "All Spaces", kit::Kind::Plain, true, roles)
-                    .icon("chevron.left")
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.nav.go("spaces", None);
-                        cx.notify();
-                    })),
-            )
-            .into_any_element(),
-        div()
             .flex()
             .flex_col()
             .items_center()

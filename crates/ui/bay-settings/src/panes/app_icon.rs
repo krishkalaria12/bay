@@ -1,4 +1,4 @@
-//! Settings › Appearance › App Icon (components/settings/panes/Appearance.tsx AppIconPicker): the icons people can
+//! Settings › Appearance › App icon: the icons people can
 //! pick, kept in this app's defaults under NNAppIcon and shown in the Dock, also after the app quits (the Dock tile
 //! plug-in, packages/desktop/docktile, reads the same key and the bundle's AppIcon<Id>.png artwork).
 

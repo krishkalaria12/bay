@@ -1,5 +1,5 @@
-//! Settings › Extensions (components/settings/panes/Extensions.tsx): a space's extensions, each turned on or off and
-//! opening its details, and the ways to add more.
+//! Settings › Extensions & Apps › Extensions: a space's extensions, each turned on or off and opening its details, and
+//! the ways to add more.
 
 use super::data::{self, ask};
 use super::kit::{self, Kind};
@@ -99,14 +99,16 @@ pub(super) fn pane(
     let space = kit::shown_space(view, "extensions", cx);
     let profile = data::profile_of(view, &space, cx);
     load(view, &profile, cx);
-    let list = view.host.extensions(&profile, cx).unwrap_or_default();
-    if let Some(ext) = view
-        .data
-        .extension
-        .clone()
-        .and_then(|id| list.iter().find(|e| e.id == id).cloned())
-    {
-        return details(view, &ext, &profile, roles, cx);
+    let read = view.host.extensions(&profile, cx);
+    let known = read.is_some();
+    let list = read.unwrap_or_default();
+    if let Some((id, _)) = &view.data.extension {
+        match list.iter().find(|e| e.id == *id) {
+            Some(ext) => return details(view, ext, &profile, roles, cx),
+            // It's gone, once they've been read.
+            None if known => view.data.extension = None,
+            None => {}
+        }
     }
     let picker = kit::space_picker(view, "extensions", roles, cx);
     let mut out = vec![kit::header(
@@ -129,7 +131,7 @@ pub(super) fn pane(
             .map(|ext| {
                 let picture = icon(view, ext, 24., true, roles);
                 let switch = enabled_switch(&ext.id, ext.enabled, &profile, roles, cx);
-                let id = ext.id.clone();
+                let shown = (ext.id.clone(), ext.name.clone());
                 let name = div()
                     .flex()
                     .min_w_0()
@@ -152,9 +154,9 @@ pub(super) fn pane(
                         .control(switch)
                         .opens()
                         .on_click(
-                            SharedString::from(format!("extension-{id}")),
+                            SharedString::from(format!("extension-{}", ext.id)),
                             cx.listener(move |this, _, _, cx| {
-                                this.data.extension = Some(id.clone());
+                                this.data.extension = Some(shown.clone());
                                 cx.notify();
                             }),
                         )
@@ -255,27 +257,9 @@ fn details(
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let back = div()
-        .mt(px(space::GROUP))
-        .flex()
-        .child(
-            kit::button(
-                "extensions-back",
-                "All Extensions",
-                kit::Kind::Plain,
-                true,
-                roles,
-            )
-            .icon("chevron.left")
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.data.extension = None;
-                cx.notify();
-            })),
-        )
-        .into_any_element();
     let picture = icon(view, ext, 48., false, roles);
     let heading = div()
-        .mt(px(space::ROW))
+        .mt(px(space::GROUP))
         .px(px(space::ROW))
         .flex()
         .items_center()
@@ -293,7 +277,7 @@ fn details(
         )
         .child(enabled_switch(&ext.id, ext.enabled, profile, roles, cx))
         .into_any_element();
-    let mut out = vec![back, heading];
+    let mut out = vec![heading];
     if !ext.description.is_empty() {
         out.push(
             ui::text(TextRole::Body, roles.text_second, &ext.description)

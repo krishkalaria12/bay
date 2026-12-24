@@ -20,13 +20,15 @@ use super::SettingsWindow;
 /// What gets each icon picked in the space icon picker.
 pub type IconChosen = Box<dyn Fn(String, &mut App)>;
 
-/// Where in a built-in pane the app's features add sections.
+/// Where in a built-in page the app's features add rows or whole groups.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Place {
-    /// Advanced › Websites: the Boosts row.
-    AdvancedWebsites,
-    /// Advanced › Terminal: the bay command and coding agents.
-    AdvancedTerminal,
+    /// Spaces & Sync: sync, its folder and the pages it opens.
+    Sync,
+    /// Extensions & Apps: the Boosts row, in the group of what adds to Bay.
+    Boosts,
+    /// Extensions & Apps: the bay command, and the row that opens Coding agents.
+    Automation,
 }
 
 /// How a search of the settings ended.
@@ -71,8 +73,6 @@ pub trait SettingsHost: bay_host::AppHost {
     ) -> AnyView;
     /// Clear Browsing Data for a space; `done` runs when it's dismissed.
     fn clear_data(&self, space: &str, done: Box<dyn Fn(&mut App)>, cx: &mut App) -> AnyView;
-    /// Shows one of the app's own pages (History, Downloads) in the frontmost browser window.
-    fn open_internal_page(&self, page: &str, cx: &mut App);
     /// Starts importing from another browser.
     fn import(&self, cx: &mut App);
 
@@ -90,7 +90,7 @@ pub trait SettingsHost: bay_host::AppHost {
     fn little_bay_shortcut_taken(&self) -> bool;
     /// The calendars the development fixture stands in with, in place of the Mac's.
     fn calendar_fixture(&self) -> Option<Vec<Value>>;
-    /// Settings showed a pane.
+    /// Settings showed a section or a page.
     fn pane_shown(&self, pane: &str);
     /// Whether sync is on (None: this build has none).
     fn syncing(&self) -> Option<bool>;
@@ -123,11 +123,13 @@ pub trait SettingsHost: bay_host::AppHost {
         roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Option<Vec<AnyElement>>;
-    /// Sections a feature adds to a built-in pane.
+    /// What a feature's page is set to, for the row that opens it: "2", "Off".
+    fn page_value(&self, page: &str, cx: &App) -> Option<String>;
+    /// What a feature adds to a built-in page: rows for [`Place::Boosts`], headings and groups for the others.
     fn sections(
         &self,
         place: Place,
-        view: &SettingsWindow,
+        view: &mut SettingsWindow,
         roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Vec<AnyElement>;

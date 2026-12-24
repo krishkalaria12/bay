@@ -266,8 +266,8 @@ crates/ui/bay-plugins-ui/src/service/ui.rs text 1
 crates/ui/bay-plugins-ui/src/toolbar.rs color 1
 crates/ui/bay-plugins-ui/src/toolbar.rs corner 1
 crates/ui/bay-plugins-ui/src/toolbar.rs text 1
-crates/ui/bay-settings/src/panes/appearance.rs color 23
-crates/ui/bay-settings/src/panes/appearance.rs corner 12
+crates/ui/bay-settings/src/panes/appearance.rs color 12
+crates/ui/bay-settings/src/panes/appearance.rs corner 4
 crates/ui/bay-settings/src/panes/autofill.rs color 2
 crates/ui/bay-settings/src/panes/autofill.rs corner 3
 crates/ui/bay-settings/src/panes/calendar.rs color 1
@@ -276,8 +276,8 @@ crates/ui/bay-settings/src/panes/general.rs color 1
 crates/ui/bay-settings/src/panes/kit.rs color 3
 crates/ui/bay-settings/src/panes/mod.rs color 6
 crates/ui/bay-settings/src/panes/mod.rs corner 2
-crates/ui/bay-settings/src/panes/tabs.rs color 6
-crates/ui/bay-settings/src/panes/tabs.rs corner 4
+crates/ui/bay-settings/src/panes/tabs.rs color 11
+crates/ui/bay-settings/src/panes/tabs.rs corner 12
 crates/ui/bay-space-panel/src/field.rs color 4
 crates/ui/bay-space-panel/src/field.rs corner 1
 crates/ui/bay-space-panel/src/lib.rs color 20

@@ -248,7 +248,8 @@
           "plugins",
           "advanced",
           "spaces",
-          "engines"
+          "engines",
+          "apps"
         ]
       }
     },

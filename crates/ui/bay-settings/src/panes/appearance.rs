@@ -1,8 +1,8 @@
-//! Settings › Appearance (components/settings/panes/Appearance.tsx).
+//! Settings › Appearance.
 
 use super::{choice_card, choice_cards, mini_window};
 use crate::SettingsWindow;
-use crate::controls::{group, next_group, section_header, set_setting, setting_toggle};
+use crate::controls::{next_group, section_header, set_setting, setting_toggle};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, corner};
 use bay_widgets::color;
@@ -10,8 +10,7 @@ use bay_widgets::ui::{RadioCard, ink};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, relative};
 use serde_json::json;
 
-/// Settings › Appearance (AppearancePane): the light or dark mode, density, the window's material, the sidebar's
-/// side and the address bar's place.
+/// The light or dark mode, density, the window's material, and the app's icon.
 pub(super) fn appearance(
     view: &SettingsWindow,
     roles: &Roles,
@@ -19,16 +18,13 @@ pub(super) fn appearance(
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
     let accent = ink(roles.accent);
-    let (mode, density, material, side, address, top) = {
+    let (mode, density, material) = {
         let s = &host.store(cx).settings;
         let get = |k: &str, d: &str| s.str(k).unwrap_or(d).to_owned();
         (
             get("appearance", "auto"),
             get("density", "comfortable"),
             get("windowMaterial", "solid"),
-            get("sidebarPosition", "left"),
-            get("addressBar", "sidebar"),
-            s.str("tabLayout") == Some("top"),
         )
     };
     let set = |key: &'static str, value: &'static str| {
@@ -121,39 +117,6 @@ pub(super) fn appearance(
                 set("windowMaterial", value),
             )
         });
-    let sides = [("left", "On the left"), ("right", "On the right")].map(|(value, title)| {
-        let picture = side_picture(roles, value == "right", accent);
-        let selected = if value == "right" {
-            side == "right"
-        } else {
-            side != "right"
-        };
-        choice_card(
-            format!("side-{value}"),
-            roles,
-            picture,
-            title,
-            selected,
-            set("sidebarPosition", value),
-        )
-    });
-    let addresses =
-        [("sidebar", "In the sidebar"), ("toolbar", "Above the page")].map(|(value, title)| {
-            let picture = address_picture(roles, value == "sidebar", accent);
-            let selected = if value == "sidebar" {
-                address == "sidebar"
-            } else {
-                address != "sidebar"
-            };
-            choice_card(
-                format!("address-{value}"),
-                roles,
-                picture,
-                title,
-                selected,
-                set("addressBar", value),
-            )
-        });
     let mut out = vec![
         section_header(
             roles,
@@ -190,39 +153,35 @@ pub(super) fn appearance(
             }),
         ),
         choice_cards(materials.into_iter().collect()),
-        section_header(
+        next_group(
             roles,
-            Setting::SidebarPosition,
-            Some(if top {
-                "Tabs are across the top of the window. With tabs in the sidebar, it docks on the side you choose."
-            } else if cfg!(target_os = "macos") {
-                "Choose which side of the window the sidebar docks on. On the right, the page runs up to the window\u{2019}s top, and the window buttons show when you point there."
-            } else {
-                "Choose which side of the window the sidebar docks on."
-            }),
+            vec![setting_toggle(
+                &host,
+                roles,
+                "extendWebsiteColor",
+                Setting::ExtendWebsiteColor,
+                Some("With tabs across the top, the tab bar takes the page's color."),
+                cx,
+            )],
         ),
-        choice_cards(sides.into_iter().collect()),
     ];
-    if !top {
-        let mut sidebar_rows = Vec::new();
-        if cfg!(target_os = "macos") {
-            sidebar_rows.push(setting_toggle(&host, roles, "showSidebarOnOption", Setting::ShowSidebarOnOption, Some("With the sidebar hidden (⌘S), it slides out while you hold Option and away when you let go."), cx));
-        }
-        sidebar_rows.push(setting_toggle(&host, roles, "hideSingleSpaceHeader", Setting::HideSingleSpaceHeader, Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."), cx));
-        out.push(next_group(roles, sidebar_rows));
-    }
-    out.push(section_header(roles, Setting::AddressBar, Some(if top {
-            "Tabs are across the top of the window, so the address bar stays in the toolbar. Also in View › Show Address Bar in Sidebar."
-        } else {
-            "Choose where the address bar appears. When the sidebar is hidden, it moves above the page. Also in View › Show Address Bar in Sidebar."
-        })));
-    out.push(choice_cards(addresses.into_iter().collect()));
-    if bay_platform::capabilities::CURRENT.mac_integration {
-        out.push(section_header(roles, "Dock", None));
-        out.push(group(roles, vec![setting_toggle(&host, roles, "dockWindowCount", Setting::DockWindowCount, Some("Counts open browser windows, including minimized windows. Little Bay windows are separate."), cx)]));
-    }
     if bay_platform::capabilities::CURRENT.app_icon {
         out.extend(super::app_icon::section(roles, cx));
+    }
+    if bay_platform::capabilities::CURRENT.mac_integration {
+        out.push(next_group(
+            roles,
+            vec![setting_toggle(
+                &host,
+                roles,
+                "dockWindowCount",
+                Setting::DockWindowCount,
+                Some(
+                    "Counts open browser windows, including minimized windows. Little Bay windows are separate.",
+                ),
+                cx,
+            )],
+        ));
     }
     out
 }
@@ -256,121 +215,4 @@ fn mode_window(dark: bool) -> gpui::Div {
                 .rounded(px(4.))
                 .bg(color(if dark { "#1A1618" } else { "#FFFFFF" })),
         )
-}
-
-/// The bars and page the sidebar and address bar pictures share: their colours, light or dark.
-fn picture_inks(roles: &Roles) -> (gpui::Rgba, gpui::Rgba, gpui::Rgba) {
-    let pick = |dark: &str, light: &str| color(if roles.dark { dark } else { light });
-    (
-        pick("rgba(255,255,255,0.22)", "rgba(0,0,0,0.16)"),
-        pick("rgba(255,255,255,0.08)", "#FFFFFF"),
-        pick("#2A2A2C", "#E9E9EB"),
-    )
-}
-
-/// The sidebar on one side (SidebarPositionChoice): the window buttons top left either way, faint over the page.
-fn side_picture(roles: &Roles, right: bool, accent: gpui::Rgba) -> gpui::Div {
-    let (bar, page, fill) = picture_inks(roles);
-    div()
-        .relative()
-        .p(px(6.))
-        .flex()
-        .when(right, |d| d.flex_row_reverse())
-        .gap(px(5.))
-        .bg(fill)
-        .child(
-            traffic_lights()
-                .absolute()
-                .left(px(if right { 9. } else { 6. }))
-                .top(px(if right { 8. } else { 5. }))
-                .when(right, |d| d.opacity(0.45)),
-        )
-        .child(
-            div()
-                .w(relative(0.28))
-                .pt(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .children((0..3).map(|i| {
-                    div()
-                        .h(px(5.))
-                        .rounded(px(2.5))
-                        .bg(if i == 0 { accent } else { bar })
-                })),
-        )
-        .child(div().flex_1().rounded(px(4.)).bg(page))
-}
-
-/// The address bar in the sidebar or above the page (AddressBarChoice).
-fn address_picture(roles: &Roles, sidebar: bool, accent: gpui::Rgba) -> gpui::Div {
-    let (bar, page, fill) = picture_inks(roles);
-    let field = color(if roles.dark {
-        "rgba(255,255,255,0.14)"
-    } else {
-        "rgba(0,0,0,0.08)"
-    });
-    div()
-        .p(px(6.))
-        .flex()
-        .gap(px(5.))
-        .bg(fill)
-        .child(
-            div()
-                .w(relative(0.28))
-                .pt(px(if sidebar { 3. } else { 8. }))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .when(sidebar, |d| {
-                    d.child(
-                        div()
-                            .h(px(8.))
-                            .mb(px(2.))
-                            .rounded(px(3.))
-                            .bg(field)
-                            .border(px(1.))
-                            .border_color(accent),
-                    )
-                })
-                .children((0..3).map(|_| div().h(px(5.)).rounded(px(2.5)).bg(bar))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .rounded(px(4.))
-                .overflow_hidden()
-                .bg(page)
-                .when(!sidebar, |d| {
-                    d.child(
-                        div()
-                            .h(px(13.))
-                            .px(px(5.))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .border_b(px(1.))
-                            .border_color(field)
-                            .child(div().w(px(14.)).h(px(4.)).rounded(px(2.)).bg(bar))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h(px(7.))
-                                    .rounded(px(2.5))
-                                    .bg(field)
-                                    .border(px(1.))
-                                    .border_color(accent),
-                            ),
-                    )
-                }),
-        )
-}
-
-/// The window buttons in a miniature window (PreviewTrafficLights at size 5).
-fn traffic_lights() -> gpui::Div {
-    div().flex().gap(px(2.5)).children(
-        ["#FF5F57", "#FEBC2E", "#28C840"].map(|c| div().size(px(5.)).rounded(px(2.5)).bg(color(c))),
-    )
 }

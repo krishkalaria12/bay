@@ -1,13 +1,14 @@
 //! The app's side of Settings: the browser state, engine, dialogs and services Settings reaches through
-//! [`SettingsHost`], and the panes the app's own features add (Sync, Live Folders, Plugins, Boosts, the terminal).
+//! [`SettingsHost`], and the pages and rows the app's own features add (sync, live folders, plugins, Boosts, automation).
 
-use crate::app::{Shell, update_store};
+use crate::app::Shell;
 use crate::extensions::SETTINGS_WINDOW;
 use crate::host::ShellHost;
 use crate::prompts::SETTINGS;
 use crate::settings::{Host, Place, SettingsHost, SettingsWindow};
 use bay_plugins_ui::settings as plugins;
 use bay_runtime::kill_switches::Active;
+use bay_runtime::settings_nav::Page;
 use bay_runtime::settings_panes::extensions::Extension;
 use bay_runtime::shortcuts::MenuShortcut;
 use bay_runtime::updates::{Action, State as UpdateState};
@@ -19,7 +20,7 @@ use live_folders::LivePane;
 use plugins::PluginsPane;
 use serde_json::{Map, Value};
 
-mod advanced;
+mod apps;
 mod coding_agents;
 mod live_folders;
 pub mod sync;
@@ -41,7 +42,8 @@ pub fn host(shell: &Entity<Shell>, cx: &mut App) -> Host {
     Host::new(ShellHost(shell.clone()))
 }
 
-/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
+/// Opens Settings at a section or page (and a space's, for Spaces, Passwords and Addresses and cards), or brings it
+/// forward.
 pub fn open(shell: &Entity<Shell>, pane: Option<&str>, space: Option<&str>, cx: &mut App) {
     let host = host(shell, cx);
     crate::settings::open(&host, pane, space, cx);
@@ -139,14 +141,6 @@ impl SettingsHost for ShellHost {
         dialog.into()
     }
 
-    fn open_internal_page(&self, page: &str, cx: &mut App) {
-        update_store(&self.0, cx, |b| {
-            if let Some(w) = b.resolve_window_id(None) {
-                crate::commands::open_internal_page(b, &w, page);
-            }
-        });
-    }
-
     fn import(&self, cx: &mut App) {
         crate::import::open(None, cx);
     }
@@ -195,10 +189,10 @@ impl SettingsHost for ShellHost {
         match pane {
             "plugins" => crate::diagnostics::hit("plugins_opened"),
             "liveFolders" => crate::diagnostics::hit("live_folders_opened"),
-            "sync" => crate::diagnostics::hit("sync_opened"),
+            "syncContents" | "syncDevices" => crate::diagnostics::hit("sync_opened"),
             _ => {}
         }
-        crate::telemetry::settings(pane);
+        crate::telemetry::settings(Page::of(pane).section().id);
     }
 
     fn search_ended(&self, end: bay_settings::SearchEnd) {
@@ -250,23 +244,36 @@ impl SettingsHost for ShellHost {
         cx: &mut Context<SettingsWindow>,
     ) -> Option<Vec<AnyElement>> {
         match view.nav.pane.as_str() {
-            "sync" => Some(sync::pane(view, roles, cx)),
+            "syncContents" => Some(sync::contents(view, roles, cx)),
+            "syncDevices" => Some(sync::devices(roles, cx)),
+            "codingAgents" => Some(coding_agents::pane(view, roles, cx)),
             "liveFolders" => Some(live_folders::pane(view, roles, cx)),
             "plugins" => Some(plugins::pane(view, roles, cx)),
             _ => None,
         }
     }
 
+    fn page_value(&self, page: &str, cx: &App) -> Option<String> {
+        let count = |count: usize| (count > 0).then(|| count.to_string());
+        match page {
+            "plugins" => count(plugins::added()),
+            "liveFolders" => count(crate::live::read(|live| live.folder_order.len())),
+            "codingAgents" => coding_agents::count(cx),
+            _ => sync::page_value(page),
+        }
+    }
+
     fn sections(
         &self,
         place: Place,
-        view: &SettingsWindow,
+        view: &mut SettingsWindow,
         roles: &Roles,
         cx: &mut Context<SettingsWindow>,
     ) -> Vec<AnyElement> {
         match place {
-            Place::AdvancedWebsites => advanced::websites(roles, cx),
-            Place::AdvancedTerminal => advanced::terminal(view, roles, cx),
+            Place::Sync => sync::section(view, roles, cx),
+            Place::Boosts => apps::boosts(roles, cx),
+            Place::Automation => apps::automation(view, roles, cx),
         }
     }
 

@@ -1,13 +1,14 @@
-//! Settings › General (components/settings/panes/General.tsx).
+//! Settings › General, and Ask before, which it opens.
 
 use super::kit;
-use crate::SettingsWindow;
 use crate::controls::{
-    Title, centered, group, pop_up_row, row, section_header, set_setting, setting_on,
-    setting_pop_up, setting_toggle, switch_row, text_in,
+    Title, centered, count_on, first_group, group, page_row, pop_up_row, row, section_header,
+    set_setting, setting_on, setting_pop_up, setting_toggle, switch_row, text_in,
 };
+use crate::{Host, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::tokens::hint;
 use bay_widgets::ui::ink;
 use bay_widgets::{Icon, color};
 use gpui::{AnyElement, Context, div, prelude::*, px};
@@ -76,164 +77,146 @@ fn default_browser_banner(roles: &Roles, cx: &mut Context<SettingsWindow>) -> An
         .into_any_element()
 }
 
+/// The warnings Ask before lists: each one's key and setting, and what else to know.
+const WARNINGS: [(&str, Setting, Option<&str>); 4] = [
+    ("warnBeforeQuitting", Setting::WarnBeforeQuitting, None),
+    (
+        "warnBeforeClosingWindow",
+        Setting::WarnBeforeClosingWindow,
+        Some(hint(
+            "With ⇧⌘W or the close button.",
+            "With Ctrl+Shift+W or the close button.",
+        )),
+    ),
+    (
+        "warnBeforeClosingLastTab",
+        Setting::WarnBeforeClosingLastTab,
+        None,
+    ),
+    (
+        "warnBeforeMovingTabsToSpace",
+        Setting::WarnBeforeMovingTabsToSpace,
+        Some("Some site data doesn't come along."),
+    ),
+];
+
 pub(super) fn general(
     view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    use bay_platform::desktop::LoginItem;
-    use bay_platform::desktop::login_item;
-    use bay_platform::desktop::set_login_item;
     let host = &view.host.clone();
-    let login = login_item();
-    let on = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
-    let login_row = switch_row(
-        roles,
-        "setting-launchAtLogin",
-        Setting::LaunchAtLogin,
-        (login == LoginItem::NeedsApproval)
-            .then_some("Allow it in System Settings › General › Login Items."),
-        on,
-        true,
-        cx.listener(move |_, _, _, cx| {
-            set_login_item(!on);
-            cx.notify();
-        }),
-    );
     let mut out = vec![
         default_browser_banner(roles, cx),
-        section_header(roles, "Opening and closing", None),
-        group(
+        section_header(roles, "Startup and quitting", None),
+        startup(host, roles, cx),
+    ];
+    out.extend(library_and_typing(view, roles, cx));
+    out.extend(downloads(host, roles, cx));
+    out.extend(super::general_rows::updates(host, roles, cx));
+    let import = kit::button("general-import", "Import…", kit::Kind::Normal, true, roles)
+        .on_click({
+            let host = host.clone();
+            move |_, _, cx| host.import(cx)
+        })
+        .into_any_element();
+    out.push(section_header(roles, "Import and battery", None));
+    out.push(group(
+        roles,
+        vec![
+            row(
+                roles,
+                Setting::ImportBrowser,
+                Some(
+                    "Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more.",
+                ),
+                Some(import),
+            ),
+            super::preferences::transfer_row(view, roles, cx),
+            battery_saver(host, roles, cx),
+        ],
+    ));
+    out
+}
+
+/// Settings › General › Ask before.
+pub(super) fn ask_before(
+    view: &SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let rows = WARNINGS
+        .map(|(key, setting, detail)| setting_toggle(&view.host, roles, key, setting, detail, cx))
+        .into();
+    vec![first_group(roles, rows)]
+}
+
+/// What Bay shows as it opens, keeps as it quits, and asks before.
+fn startup(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
+    use bay_platform::desktop::{LoginItem, login_item, set_login_item};
+    let login = login_item();
+    let at_login = matches!(login, LoginItem::On | LoginItem::NeedsApproval);
+    let keep = setting_on(host, "restoreSession", cx);
+    let asked = count_on(WARNINGS.map(|(key, ..)| setting_on(host, key, cx)));
+    let rows = vec![
+        switch_row(
             roles,
-            vec![
-                login_row,
-                setting_toggle(
-                    host,
-                    roles,
-                    "warnBeforeQuitting",
-                    Setting::WarnBeforeQuitting,
-                    Some(bay_widgets::tokens::hint(
-                        "Asks before Bay quits with ⌘Q.",
-                        "Asks before Bay quits.",
-                    )),
-                    cx,
-                ),
-                setting_toggle(
-                    host,
-                    roles,
-                    "warnBeforeClosingWindow",
-                    Setting::WarnBeforeClosingWindow,
-                    Some(bay_widgets::tokens::hint(
-                        "Asks before ⇧⌘W or the close button closes its tabs.",
-                        "Asks before Ctrl+Shift+W or the close button closes its tabs.",
-                    )),
-                    cx,
-                ),
+            "setting-launchAtLogin",
+            Setting::LaunchAtLogin,
+            (login == LoginItem::NeedsApproval)
+                .then_some("Allow it in System Settings › General › Login Items."),
+            at_login,
+            true,
+            cx.listener(move |_, _, _, cx| {
+                set_login_item(!at_login);
+                cx.notify();
+            }),
+        ),
+        setting_pop_up(
+            host,
+            roles,
+            "launchTab",
+            Setting::LaunchTab,
+            Some("Your tabs stay in the sidebar either way."),
+            &[
+                ("newTab", "A new tab"),
+                ("lastTab", "The last tab you viewed"),
             ],
+            cx,
         ),
-        section_header(roles, "Performance", None),
-        group(
+        pop_up_row(
             roles,
-            vec![if let Some(enabled) = host.managed_battery_saver(cx) {
-                switch_row(
-                    roles,
-                    "setting-batterySaver",
-                    Title::named(Setting::BatterySaver, "Battery saver"),
-                    Some("Managed by your organization."),
-                    enabled,
-                    false,
-                    |_, _, _| {},
-                )
-            } else {
-                setting_toggle(
-                    host,
-                    roles,
-                    "batterySaver",
-                    Setting::BatterySaver,
-                    Some(
-                        "When unplugged and below 20%, Chromium limits pages to 30 fps and Bay pauses background previews.",
-                    ),
-                    cx,
-                )
-            }],
-        ),
-        section_header(roles, "When Bay opens", None),
-        group(
-            roles,
-            vec![setting_pop_up(
-                host,
-                roles,
-                "launchTab",
-                Setting::LaunchTab,
-                Some("Your tabs stay in the sidebar either way."),
-                &[
-                    ("newTab", "A new tab"),
-                    ("lastTab", "The last tab you viewed"),
-                ],
-                cx,
-            )],
-        ),
-        section_header(roles, "When Bay quits", None),
-        group(
-            roles,
-            vec![{
-                let keep = setting_on(host, "restoreSession", cx);
+            Setting::RestoreSession,
+            Some(
+                "What you see the next time you open Bay. Closed windows stay in History › Recently Closed.",
+            ),
+            &[
+                ("keep", "Preserve tabs and windows"),
+                ("close", "Start fresh"),
+            ],
+            if keep { "keep" } else { "close" },
+            {
                 let host = host.clone();
-                pop_up_row(
-                    roles,
-                    Setting::RestoreSession,
-                    Some(
-                        "What you see the next time you open it. Closed windows stay in History › Recently Closed.",
-                    ),
-                    &[
-                        ("keep", "Preserve tabs and windows"),
-                        ("close", "Start fresh"),
-                    ],
-                    if keep { "keep" } else { "close" },
-                    move |v, cx| set_setting(&host, "restoreSession", Value::Bool(v == "keep"), cx),
-                )
-            }],
+                move |v, cx| set_setting(&host, "restoreSession", Value::Bool(v == "keep"), cx)
+            },
         ),
-        section_header(
+        page_row(
             roles,
-            "Library",
-            Some("Media, downloads, Easels, spaces, Boosts and archived tabs."),
-        ),
-        group(
-            roles,
-            vec![setting_pop_up(
-                host,
-                roles,
-                "libraryIn",
-                Setting::LibraryIn,
-                Some("With tabs on top or the sidebar hidden, it opens as a page."),
-                &[("sidebar", "The Sidebar"), ("page", "A Page")],
-                cx,
-            )],
-        ),
-        section_header(
-            roles,
-            "Command bar",
-            Some("What happens when what you type could be a website or a search."),
-        ),
-        group(
-            roles,
-            vec![setting_pop_up(
-                host,
-                roles,
-                "commandBarPreference",
-                Setting::CommandBarPreference,
-                None,
-                &[
-                    ("website", "Use Website First"),
-                    ("search", "Prefer Search Engine"),
-                ],
-                cx,
-            )],
+            "askBefore",
+            Some("Quitting, closing windows and tabs, and moving tabs."),
+            Some(asked),
+            cx,
         ),
     ];
-    if view.host.updates(cx).available {
-        out.extend([
+    group(roles, rows)
+}
+
+/// Downloads' names, where Bay tidies them.
+fn downloads(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
+    if !host.updates(cx).available {
+        return Vec::new();
+    }
+    vec![
         crate::note::header(
             roles,
             "Downloads",
@@ -243,26 +226,62 @@ pub(super) fn general(
         ),
         group(
             roles,
-            vec![setting_toggle(host, roles, "tidyDownloads", Setting::TidyDownloads, Some(
+            vec![setting_toggle(
+                host,
+                roles,
+                "tidyDownloads",
+                Setting::TidyDownloads,
+                Some(
                     "Rename files the web hands over with machine names, like IMG_20261024_8812.pdf, as they finish downloading, so you can find them later. You can undo each rename; files you named yourself are left alone.",
-                ), cx)],
+                ),
+                cx,
+            )],
         ),
-        ]);
-    }
-    out.extend(super::general_rows::updates(&view.host, roles, cx));
-    out.extend(super::general_rows::spelling(view, roles, cx));
-    out.push(section_header(roles, "Import and export", None));
-    out.push(super::preferences::section(view, roles, cx));
-    out.push(group(
+    ]
+}
+
+/// The Library's place and spelling.
+fn library_and_typing(
+    view: &mut SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let mut rows = vec![setting_pop_up(
+        &view.host,
         roles,
-        vec![row(roles, Setting::ImportBrowser, Some("Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more."), Some(
-                kit::button("general-import", "Import…", kit::Kind::Normal, true, roles)
-                    .on_click({
-                        let host = view.host.clone();
-                        move |_, _, cx| host.import(cx)
-                    })
-                    .into_any_element(),
-            ))],
-    ));
-    out
+        "libraryIn",
+        Setting::LibraryIn,
+        Some("With tabs on top or the sidebar hidden, it opens as a page."),
+        &[("sidebar", "The Sidebar"), ("page", "A Page")],
+        cx,
+    )];
+    rows.extend(super::general_rows::spelling(view, roles, cx));
+    vec![
+        section_header(roles, "Library and typing", None),
+        group(roles, rows),
+    ]
+}
+
+fn battery_saver(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
+    match host.managed_battery_saver(cx) {
+        Some(enabled) => switch_row(
+            roles,
+            "setting-batterySaver",
+            Title::named(Setting::BatterySaver, "Battery saver"),
+            Some("Managed by your organization."),
+            enabled,
+            false,
+            |_, _, _| {},
+        ),
+        None => setting_toggle(
+            host,
+            roles,
+            "batterySaver",
+            Setting::BatterySaver,
+            Some(
+                "When unplugged and below 20%, Chromium limits pages to 30 fps and Bay pauses background previews.",
+            ),
+            cx,
+        ),
+    }
 }

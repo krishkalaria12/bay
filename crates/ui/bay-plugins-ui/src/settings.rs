@@ -9,10 +9,9 @@ use bay_plugins::manifest::Setting;
 use bay_runtime::plugin_host::status_text;
 use bay_runtime::plugin_resources::inspector;
 use bay_runtime::plugins_pane::summary;
-use bay_runtime::settings_nav::Setting as SettingName;
 use bay_settings::SettingsWindow;
 use bay_settings::controls::{
-    Choice, Title, centered, field_box, group, icon_row, next_group, row, switch_row,
+    Choice, centered, field_box, group, icon_row, next_group, row, switch_row,
 };
 use bay_settings::kit::{self, rich_row};
 use bay_theme::design::{Roles, TextRole, space};
@@ -510,7 +509,12 @@ pub fn plugin_sheet(
     ))
 }
 
-/// Settings › Plugins (PluginsPane).
+/// How many plugins are added, for the row that opens the page.
+pub fn added() -> usize {
+    plugins::entries().len()
+}
+
+/// Settings › Extensions & Apps › Plugins.
 pub fn pane(
     _view: &mut SettingsWindow,
     roles: &Roles,
@@ -543,7 +547,7 @@ pub fn pane(
     ];
     let mut out = vec![kit::header_with_action(
         roles,
-        Title::named(SettingName::Plugins, "Added to Bay"),
+        "Added to Bay",
         Some(
             "Review each plugin’s access before adding it. Open Details to inspect activity, reload a plugin or change its settings.",
         ),
@@ -582,7 +586,7 @@ pub fn pane(
             vec![row(
                 roles,
                 "Bay turned plugins off for this release",
-                Some("Settings › Advanced says why. They start again when Bay turns them back on."),
+                Some("Advanced says why. They start again when Bay turns them back on."),
                 None,
             )],
         ));
