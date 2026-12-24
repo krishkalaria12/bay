@@ -128,6 +128,7 @@ NN_ENGINE_CALL(nn_telemetry_take) {
   out.Send(base::DictValue()
                .Set("engine_rejected", static_cast<double>(counts.rejected))
                .Set("engine_process_gone", static_cast<double>(counts.process_gone))
+               .Set("engine_pip_skips", static_cast<double>(counts.pip_skips))
                .Set("omnibox_ok", static_cast<double>(counts.suggest_ok))
                .Set("omnibox_failed", static_cast<double>(counts.suggest_failed))
                .Set("omnibox_blocked", static_cast<double>(counts.suggest_blocked))
