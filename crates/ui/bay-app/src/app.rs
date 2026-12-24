@@ -2225,9 +2225,16 @@ impl Shell {
                 {
                     self.nav_swipe(&tab_id, phase, *back, *distance, *dy, cx);
                 }
+                let peek_of = |b: &Browser| b.peeks.get(&tab_id).map(|p| p.tab_id.clone());
+                let new_window = counted && matches!(event, PageEvent::OpenWindow(_));
+                let peek = peek_of(&self.store);
                 let change = self
                     .pages
                     .apply(&mut self.store, &tab_id, event, self.quitting);
+                // A link that asks for a new tab can open in a Peek instead, which `diagnostics::page_event` cannot see.
+                if new_window && peek_of(&self.store) != peek {
+                    crate::diagnostics::hit("peeks_opened");
+                }
                 // What only the tab's pane draws redraws its window; the store and its followers stay as they are.
                 if pane {
                     match change {
