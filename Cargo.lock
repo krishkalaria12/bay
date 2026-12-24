@@ -9898,6 +9898,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "proc-macro2",
  "regex",
  "serde_json",
 ]
