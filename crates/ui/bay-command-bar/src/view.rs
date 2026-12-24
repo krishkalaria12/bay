@@ -23,10 +23,10 @@ pub fn site_icon(
             .into_any_element(),
         None => {
             if let Some(page) = own_page(url) {
-                return Icon::new(page.symbol)
+                let symbol = Icon::new(page.symbol)
                     .size(size - space::HAIR)
-                    .color(ink(roles.icon))
-                    .into_any_element();
+                    .color(ink(roles.icon));
+                return boxed(size, symbol);
             }
             let letter = bay_runtime::tab_icon::host_initial(url);
             letter_tile(roles, &letter, size).into_any_element()
@@ -54,19 +54,32 @@ pub fn tab_icon(
 /// The symbol or emoji a tab was given.
 fn own_icon(custom: &str, size: f32, roles: &Roles) -> AnyElement {
     let Some(symbol) = custom.strip_prefix("symbol:") else {
-        return div()
-            .flex_none()
-            .text_size(px(size))
+        // An emoji's glyph is a little wider than its text size.
+        let emoji = div()
+            .text_size(px(size - space::HAIR))
+            .line_height(px(size))
             .text_color(ink(roles.text))
-            .child(SharedString::from(custom.to_owned()))
-            .into_any_element();
+            .child(SharedString::from(custom.to_owned()));
+        return boxed(size, emoji);
     };
     let color = bay_runtime::symbol_colors::icon_color(Some(custom), roles.dark)
         .map_or_else(|| ink(roles.text), gpui::rgb);
-    Icon::new(symbol)
+    let symbol = Icon::new(symbol)
         .size(size - space::HAIR)
         .weight(600)
-        .color(color)
+        .color(color);
+    boxed(size, symbol)
+}
+
+/// A symbol in the middle of the square a site's picture takes, so the names after icons line up.
+fn boxed(size: f32, icon: impl IntoElement) -> AnyElement {
+    div()
+        .size(px(size))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(icon)
         .into_any_element()
 }
 

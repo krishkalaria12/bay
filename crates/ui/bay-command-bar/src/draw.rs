@@ -1,5 +1,7 @@
 //! The command bar as it's drawn: its field, its rows and what it says about them.
 
+use bay_runtime::command_bar::lines::{Line, whole_lines};
+use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
 use bay_widgets::a11y::spoken;
@@ -123,15 +125,19 @@ impl CommandBar {
             && (!self.edited || self.typed.trim().is_empty())
     }
 
-    /// How tall the rows and their titles are, all of them.
-    fn rows_height(&self) -> f32 {
-        let titles = self
-            .sections
-            .iter()
-            .filter(|(title, count)| title.is_some() && *count > 0)
-            .count();
-        let rows: usize = self.sections.iter().map(|(_, count)| count).sum();
-        titles as f32 * HEADING_HEIGHT + self.items.iter().take(rows).map(row_height).sum::<f32>()
+    /// The heights of the list's titles and rows, in order.
+    fn lines(&self) -> Vec<Line> {
+        let mut rows = self.items.iter();
+        let mut lines = Vec::with_capacity(self.items.len() + self.sections.len());
+        for (title, count) in self.sections.iter().filter(|(_, count)| *count > 0) {
+            lines.extend(title.map(|_| Line::Title(HEADING_HEIGHT)));
+            lines.extend(
+                rows.by_ref()
+                    .take(*count)
+                    .map(|row| Line::Row(row_height(row))),
+            );
+        }
+        lines
     }
 
     fn row(
@@ -188,6 +194,8 @@ impl CommandBar {
                         (false, None) => group.engine.clone(),
                         _ => String::new(),
                     };
+                } else if own_page(url).is_some() {
+                    // Its title is its name: "history" after "History" says nothing.
                 } else if navigating && !host.is_empty() {
                     let address = page_address(url);
                     if title != address && title != host {
@@ -196,7 +204,7 @@ impl CommandBar {
                     title = if query.contains('/') { address } else { host };
                 } else if (!start_tab
                     || !bay_runtime::palette_start::title_names_site(&title, &host))
-                    && title != host
+                    && !title.eq_ignore_ascii_case(&host)
                 {
                     detail = host;
                 }
@@ -636,7 +644,9 @@ impl Render for CommandBar {
         } else {
             (None, message)
         };
-        let listed = self.rows_height() + if below.is_some() { said } else { 0. };
+        let mut lines = self.lines();
+        lines.extend(below.is_some().then_some(Line::Row(said)));
+        let listed: f32 = lines.iter().map(Line::height).sum();
         let line = !self.at_start() && (listed > 0. || above.is_some());
         let head =
             FIELD_HEIGHT + if line { 1. } else { 0. } + if above.is_some() { said } else { 0. };
@@ -645,7 +655,7 @@ impl Render for CommandBar {
         } else {
             0.
         };
-        let target = (head + 2. * pad + listed).min(tallest);
+        let target = head + 2. * pad + whole_lines(&lines, tallest - head - 2. * pad);
 
         let now = bay_widgets::clock::now();
         let reduced = cx.reduce_motion();
