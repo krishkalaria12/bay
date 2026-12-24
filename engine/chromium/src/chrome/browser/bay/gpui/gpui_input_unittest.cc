@@ -224,5 +224,12 @@ TEST(GpuiInputTest, ImeSnapshotsDoNotUndoNewerEditsOrExposeSecureText) {
   EXPECT_FALSE(snapshot.Text(0, 6));
   EXPECT_EQ(snapshot.input.selection_end, 6);
 }
+TEST(GpuiInputTest, WheelStepsFollowTheSystemSetting) {
+  EXPECT_FLOAT_EQ(WheelDistance(1, 3, 600), 100);
+  EXPECT_FLOAT_EQ(WheelDistance(-2, 6, 600), -400);
+  EXPECT_FLOAT_EQ(WheelDistance(0.25f, 3, 600), 25);
+  EXPECT_FLOAT_EQ(WheelDistance(1, 0, 600), 0);
+  EXPECT_FLOAT_EQ(WheelDistance(-1, 0xffffffff, 600), -600);
+}
 }  // namespace
 }  // namespace bay::gpui

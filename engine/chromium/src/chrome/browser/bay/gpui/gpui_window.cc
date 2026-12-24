@@ -61,6 +61,8 @@
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/widget/widget.h"
 #if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
 #include "ui/display/win/screen_win.h"
 #include "ui/views/win/hwnd_util.h"
 #endif
@@ -273,11 +275,21 @@ class InputView final : public views::Textfield {
     value.modifiers = ModifiersFromEventFlags(event.flags());
     value.x = event.x();
     value.y = event.y();
-    value.delta_x =
-        static_cast<float>(event.x_offset()) / ui::MouseWheelEvent::kWheelDelta;
-    value.delta_y =
-        static_cast<float>(event.y_offset()) / ui::MouseWheelEvent::kWheelDelta;
-    value.unit = NNCORE_GPUI_WHEEL_LINES;
+    // The distance a page scrolls for the same event, so Bay's own lists keep
+    // the system's scroll speed.
+#if BUILDFLAG(IS_WIN)
+    UINT lines = 3;
+    UINT chars = 3;
+    ::SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    ::SystemParametersInfo(SPI_GETWHEELSCROLLCHARS, 0, &chars, 0);
+    const float kNotch = ui::MouseWheelEvent::kWheelDelta;
+    value.delta_x = WheelDistance(event.x_offset() / kNotch, chars, width());
+    value.delta_y = WheelDistance(event.y_offset() / kNotch, lines, height());
+#else
+    value.delta_x = event.x_offset();
+    value.delta_y = event.y_offset();
+#endif
+    value.unit = NNCORE_GPUI_WHEEL_PIXELS;
     owner_->delegate_.wheel(owner_->delegate_.context, &value);
     return true;
   }

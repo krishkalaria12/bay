@@ -40,6 +40,13 @@ uint32_t ButtonFromEventFlags(int flags) {
   return NNCORE_GPUI_BUTTON_NONE;
 }
 
+float WheelDistance(float ticks, uint32_t lines, float page) {
+  constexpr float kPixelsPerLine = 100.0f / 3.0f;
+  return ticks * (lines == std::numeric_limits<uint32_t>::max()
+                      ? page
+                      : lines * kPixelsPerLine);
+}
+
 bool IsModifierKey(int keyboard_code) {
   switch (keyboard_code) {
     case ui::VKEY_SHIFT:
