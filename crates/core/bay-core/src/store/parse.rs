@@ -139,6 +139,15 @@ pub fn preferences_json(preferences: &BrowserPreferences) -> Map<String, Value> 
     }
 }
 
+/// A point on the colour wheel: the hue wrapped into one turn, the saturation kept on the wheel. `None` when either
+/// isn't a number.
+pub fn wallpaper_color(hue: f64, saturation: f64) -> Option<WallpaperColor> {
+    (hue.is_finite() && saturation.is_finite()).then(|| WallpaperColor {
+        hue: hue.rem_euclid(360.0),
+        saturation: saturation.clamp(0.0, 1.0),
+    })
+}
+
 /// Saved preferences with anything unknown or out of range replaced by its default.
 pub fn parse_preferences(saved: &Map<String, Value>) -> BrowserPreferences {
     let defaults = BrowserPreferences::default();
@@ -198,6 +207,15 @@ pub fn parse_preferences(saved: &Map<String, Value>) -> BrowserPreferences {
             Some(builtin) => builtin,
         },
         wallpaper_photo: photo,
+        wallpaper_color: get("wallpaperColor")
+            .and_then(Value::as_object)
+            .and_then(|color| {
+                wallpaper_color(number(color.get("hue"))?, number(color.get("saturation"))?)
+            })
+            .unwrap_or(defaults.wallpaper_color),
+        wallpaper_grain: number(get("wallpaperGrain"))
+            .filter(|level| (0.0..=100.0).contains(level))
+            .map_or(defaults.wallpaper_grain, |level| js::round(level) as i64),
         theme: enum_value(get("theme")).unwrap_or(defaults.theme),
         text_size: number(get("textSize"))
             .filter(|size| (TEXT_SIZE_MIN as f64..=TEXT_SIZE_MAX as f64).contains(size))

@@ -90,7 +90,7 @@ fun DrawnBody(settings: SettingsModel, page: SettingsPage) {
     }
 }
 
-/** Three columns of start-page previews, then the user's photo. */
+/** The user's own colour and grain, then three columns of start-page previews, the last the user's photo. */
 @Composable
 private fun WallpaperPicker(settings: SettingsModel) {
     val app = settings.app
@@ -100,10 +100,12 @@ private fun WallpaperPicker(settings: SettingsModel) {
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) app.selectWallpaper(uri) { failed = true }
     }
+    WallpaperTuning(settings)
     BoxWithConstraints(Modifier.fillMaxWidth()) {
         val width = (maxWidth - Space.md * 2) / 3 - 0.5.dp
         FlowRow(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalArrangement = Arrangement.spacedBy(Space.lg), maxItemsInEachRow = 3) {
-            WallpaperId.entries.forEach { id ->
+            // The wheel above is the colour's own.
+            WallpaperId.entries.filter { it != WallpaperId.COLOR }.forEach { id ->
                 val selected = id == current
                 val empty = id == WallpaperId.PHOTO && app.wallpaperPhoto == null
                 val name = if (empty) strings.t("settings.wallpaper.choose") else strings.t("settings.wallpapers.${id.name.lowercase()}")

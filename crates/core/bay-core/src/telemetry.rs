@@ -71,6 +71,8 @@ pub enum BrowserAction {
     MarkdownOpened,
     ElementHidden,
     ElementLayout,
+    WallpaperColor,
+    WallpaperGrain,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]

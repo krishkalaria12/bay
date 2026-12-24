@@ -292,6 +292,32 @@ final class AccessibilityAuditTests: XCTestCase {
     try audit("settings")
   }
 
+  func testWallpaperColorAndGrain() throws {
+    try startPage()
+    app.buttons["bar-settings"].tap()
+    for row in ["settings-appearance", "settings-wallpaper"] {
+      XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 5))
+      app.buttons[row].tap()
+    }
+    let bay = app.buttons["settings-wallpaper-bay"]
+    XCTAssertTrue(bay.waitForExistence(timeout: 5))
+    bay.tap()
+    XCTAssertTrue(bay.isSelected)
+    let wheel = app.descendants(matching: .any)["settings-wallpaper-wheel"]
+    let top = wheel.frame.minY
+    wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+      .press(forDuration: 0.1, thenDragTo: wheel.coordinate(withNormalizedOffset: CGVector(dx: 0.3, dy: 0.8)))
+    XCTAssertFalse(bay.isSelected)
+    // The drag is the wheel's, not the page's to scroll by.
+    XCTAssertEqual(wheel.frame.minY, top, accuracy: 1)
+    let grain = app.sliders["settings-wallpaper-grain"]
+    grain.adjust(toNormalizedSliderPosition: 1)
+    XCTAssertEqual(grain.value as? String, "100%")
+    try audit("wallpaper")
+    app.buttons["settings-wallpaper-plain"].tap()
+    XCTAssertFalse(grain.isEnabled)
+  }
+
   /// Launches Bay and opens a fresh tab's start page, as `bay://new-tab` does, past the welcome and the search card
   /// that come up on launch.
   private func startPage() throws {

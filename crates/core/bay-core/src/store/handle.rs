@@ -1326,6 +1326,44 @@ mod tests {
     }
 
     #[test]
+    fn a_wallpaper_colour_and_its_grain_are_kept() {
+        let dir = temp_dir("wheel");
+        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
+        let pick = |hue, saturation| store.dispatch(Action::WallpaperColor { hue, saturation });
+        let grain = |level| store.dispatch(Action::WallpaperGrain { level });
+        assert!(!pick(f64::NAN, 0.5));
+        assert!(pick(-90., 1.4));
+        assert!(!pick(270., 1.));
+        assert!(!grain(50));
+        assert!(grain(400));
+        store.flush().unwrap();
+
+        let reopened = BrowserStore::open(dir.to_string_lossy().into(), "next".into(), 6);
+        let kept = reopened.preferences();
+        assert_eq!(kept.wallpaper, WallpaperId::Color);
+        assert_eq!(
+            kept.wallpaper_color,
+            WallpaperColor {
+                hue: 270.,
+                saturation: 1.
+            }
+        );
+        assert_eq!(kept.wallpaper_grain, 100);
+
+        // Another wallpaper keeps the colour for later, and picking it again brings the colour back.
+        assert!(reopened.dispatch(Action::Wallpaper {
+            id: WallpaperId::Dusk,
+            photo: None
+        }));
+        assert_eq!(reopened.preferences().wallpaper_color, kept.wallpaper_color);
+        assert!(reopened.dispatch(Action::WallpaperColor {
+            hue: 270.,
+            saturation: 1.
+        }));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
     fn a_long_time_away_starts_on_a_fresh_start_page() {
         let dir = temp_dir("fresh");
         let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
