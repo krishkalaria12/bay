@@ -12,6 +12,20 @@ pub fn share_file(path: &str, name: &str, link: Option<&str>, window_id: &str) -
     ) == true
 }
 
+/// A link under its page's title, the sheet opening at `at` (points from the window's top left) or else at the top of
+/// the window: whether it opens.
+pub fn share_link(url: &str, title: &str, window_id: &str, at: Option<[f64; 2]>) -> bool {
+    services::ask(
+        "sharing.link",
+        &json!({
+            "url": url,
+            "title": title,
+            "windowId": window_id,
+            "anchor": at.map(|[x, y]| [x, y, 1., 1.]),
+        }),
+    ) == true
+}
+
 /// A folder, where iCloud Drive's Collaborate invites people to it (Invite People…).
 pub fn share_folder(path: &str, window_id: &str) -> bool {
     services::ask(

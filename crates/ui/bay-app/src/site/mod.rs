@@ -90,10 +90,38 @@ pub fn share_page(shell: &Entity<Shell>, tab_id: &str, cx: &App) {
     let (Some(tab), Some(live)) = (s.store.tabs.get(tab_id), s.live(tab_id)) else {
         return;
     };
-    if origin_of(&tab.url).is_some() {
-        let url = bay_core::input::clean::clean_url(&tab.url);
+    if let Some(url) = shared_url(tab) {
         crate::platform::site::share(live.page(), &url, page_title(tab));
     }
+}
+
+/// The share sheet for a tab from its menu, at the point the menu opened. The tab isn't shown or loaded for it, so it
+/// may be in the background, asleep or in another window.
+pub fn share_tab(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    tab_id: &str,
+    at: Option<[f64; 2]>,
+    cx: &App,
+) {
+    let b = &shell.read(cx).store;
+    let Some((tab, url)) = b.tabs.get(tab_id).and_then(|t| Some((t, shared_url(t)?))) else {
+        return;
+    };
+    if bay_parts::share::share_link(&url, page_title(tab), window_id, at)
+        && crate::feature_metrics::counted(b, window_id)
+    {
+        crate::telemetry::record(
+            "browser_action",
+            serde_json::json!({"action": "tab_share_opened"}),
+        );
+    }
+}
+
+/// The address sharing a tab sends, without its trackers. None for a tab that isn't on a website.
+pub fn shared_url(tab: &bay_state::model::Tab) -> Option<String> {
+    origin_of(&tab.url)?;
+    Some(bay_core::input::clean::clean_url(&tab.url))
 }
 
 /// The name a tab's page goes by: the person's, else its own.
