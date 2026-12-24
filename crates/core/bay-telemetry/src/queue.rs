@@ -783,6 +783,44 @@ mod tests {
     }
 
     #[test]
+    fn link_only_startup_flag_is_boolean_and_follows_sharing() {
+        let mut c = Client::read(None, None);
+        c.start_session(id(1), NOW);
+        assert!(!c.record(
+            "app_launched",
+            json!({"previous_session": "none", "link_only_startup": true}),
+            id(2),
+            NOW,
+        ));
+        assert_eq!(c.queued(), 0);
+        c.set_sharing(true, id(3), NOW);
+        for (i, flag) in [true, false].into_iter().enumerate() {
+            assert!(c.record(
+                "app_launched",
+                json!({"previous_session": "none", "link_only_startup": flag, "url": "https://private.invalid", "source_app": "private.app"}),
+                id(4 + i as u8),
+                NOW,
+            ));
+            assert_eq!(
+                c.queue.last().unwrap().properties,
+                json!({"previous_session": "none", "link_only_startup": flag})
+            );
+        }
+        assert!(c.record(
+            "app_launched",
+            json!({"previous_session": "none", "link_only_startup": "https://private.invalid"}),
+            id(6),
+            NOW,
+        ));
+        assert_eq!(
+            c.queue.last().unwrap().properties,
+            json!({"previous_session": "none"})
+        );
+        c.set_sharing(false, id(7), NOW);
+        assert_eq!(c.queued(), 0);
+    }
+
+    #[test]
     fn delayed_launch_cannot_gain_consent() {
         let mut c = Client::read(None, None);
         c.start_session(id(1), NOW);

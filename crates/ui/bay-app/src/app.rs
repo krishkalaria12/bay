@@ -10,6 +10,7 @@ use resources::SleepRequest;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
@@ -287,12 +288,12 @@ pub(crate) fn launch() {
                 });
             });
         }
-        listen(&sender);
+        let startup_links = listen(&sender);
         #[cfg(unix)]
         save_on_termination(sender.clone(), cx);
         start_refresh_channel(cx);
         prewarm_text_system(cx);
-        shell.update(cx, |shell, cx| shell.start(cx));
+        let link_only_startup = shell.update(cx, |shell, cx| shell.start(startup_links, cx));
         crate::new_tab::start(cx);
         crate::chrome_tabs::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -306,7 +307,9 @@ pub(crate) fn launch() {
                     .timer(std::time::Duration::from_millis(60))
                     .await;
                 cx.update(|cx| {
-                    shell.update(cx, |shell, cx| shell.finish_deferred_start(cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.finish_deferred_start(link_only_startup, cx)
+                    });
                     crate::library::start(cx);
                     crate::live::start(&crate::live_host::host(&shell), cx);
                     crate::extensions::start(
@@ -409,7 +412,7 @@ fn save_on_termination(queue: UnboundedSender<Inbound>, cx: &mut App) {
 }
 
 /// The engine's and AppKit's reports, queued.
-fn listen(sender: &UnboundedSender<Inbound>) {
+fn listen(sender: &UnboundedSender<Inbound>) -> Vec<(Vec<String>, Option<String>)> {
     let to = sender.clone();
     shell::on_window_event(move |event| {
         let _ = to.unbounded_send(Inbound::Window(event));
@@ -428,9 +431,20 @@ fn listen(sender: &UnboundedSender<Inbound>) {
         });
     });
     let to = sender.clone();
+    // The macOS bridge synchronously flushes opens it held before registration. Keep only those launch links
+    // separate; later events must continue through the usual queue.
+    let startup = Rc::new(RefCell::new(Some(Vec::new())));
+    let pending = startup.clone();
     host::on_app_event(move |event| {
+        if let AppEvent::OpenUrls { urls, source_app } = &event
+            && let Some(batches) = pending.borrow_mut().as_mut()
+        {
+            batches.push((urls.clone(), source_app.clone()));
+            return;
+        }
         let _ = to.unbounded_send(Inbound::App(event));
     });
+    startup.borrow_mut().take().unwrap_or_default()
 }
 
 fn check_engine() {
@@ -630,14 +644,32 @@ impl Shell {
         }
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    fn start(
+        &mut self,
+        startup_links: Vec<(Vec<String>, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let link_only_startup =
+            bay_runtime::little_bay::open_startup(&mut self.store, &startup_links);
+        if !link_only_startup {
+            for (urls, source_app) in startup_links {
+                let _ = self
+                    .queue()
+                    .unbounded_send(Inbound::App(AppEvent::OpenUrls { urls, source_app }));
+            }
+        }
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         set_appearance(appearance);
         appearance.clone_into(&mut self.appearance);
-        crate::onboarding::at_launch(self.store.resolve_window_id(None), cx);
+        // A link-only launch can have no main window. Use the focused Little Bay for onboarding in that case.
+        let onboarding_window = self
+            .store
+            .resolve_window_id(None)
+            .or_else(|| self.store.ui.focused_window_id.clone());
+        crate::onboarding::at_launch(onboarding_window, cx);
         let now = self.store.now();
         self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
         self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
@@ -645,14 +677,15 @@ impl Shell {
         let recent = self.lifecycle.recent_to_reload(&self.store, now);
         self.reopening = (recent, now + 3000.);
         self.sync(cx);
+        link_only_startup
     }
 
-    fn finish_deferred_start(&mut self, cx: &mut Context<Self>) {
+    fn finish_deferred_start(&mut self, link_only_startup: bool, cx: &mut Context<Self>) {
         if self.deferred_started || self.quitting {
             return;
         }
         self.deferred_started = true;
-        crate::telemetry::start();
+        crate::telemetry::start(link_only_startup);
         crate::settings::restore_app_icon();
         let (memory, low_power, on_battery) = host::system_state();
         self.lifecycle.system.physical_memory = memory;
