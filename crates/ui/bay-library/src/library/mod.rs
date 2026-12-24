@@ -3,6 +3,7 @@
 //! are read the first time it shows and written back after every change; bay-runtime's library holds the logic.
 
 mod button;
+mod image_drag;
 mod images;
 mod page;
 mod recent;
@@ -25,6 +26,7 @@ use bay_host::HostExt;
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 
 pub use button::library_button;
+pub use image_drag::{ImageDrag, draggable_image, dragging_image};
 pub use page::LibraryPage;
 pub use sidebar::{
     LibrarySidebar, close as close_sidebar, show as show_sidebar, shown as shown_sidebar,
@@ -95,6 +97,24 @@ pub fn change(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) -> bool
     {
         eprintln!("bay: library.json couldn't be written: {e}");
     }
+    cx.refresh_windows();
+    true
+}
+
+/// Commit a drop in one write, including a fresh capture's Media entry. Keep the
+/// original document if saving fails so the user can safely retry the drop.
+pub fn save_drop(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) -> bool {
+    start(cx);
+    let Some(dir) = data_dir() else { return false };
+    let state = cx.global_mut::<LibraryState>();
+    if state.error.is_some() {
+        return false;
+    }
+    let mut next = state.data.clone();
+    if !edit(&mut next) || next.save(&dir).is_err() {
+        return false;
+    }
+    state.data = next;
     cx.refresh_windows();
     true
 }

@@ -320,6 +320,20 @@ impl CaptureLayer {
                     .border(px(1.))
                     .border_color(gpui::hsla(0., 0., 1., 0.7)),
             )
+            .when_some(
+                super::draggable_capture(&self.host, &self.tab_id, cx),
+                |picture, state| {
+                    bay_library::library::draggable_image(
+                        picture,
+                        bay_library::library::ImageDrag::Capture {
+                            tab: self.tab_id.clone(),
+                            generation: state.captures.generation(&self.tab_id),
+                            path: image.path.clone(),
+                        },
+                        PathBuf::from(&image.path),
+                    )
+                },
+            )
             .child(img(PathBuf::from(&image.path)).size_full())
             .with_animation(key.clone(), lift.clone(), move |p, t| {
                 bay_widgets::motion_probe::sample("capture-picture", t);

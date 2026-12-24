@@ -124,7 +124,8 @@ impl BrowserWindow {
     fn cancel_drag(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let cancelled = crate::tab_strip::drag::cancel(self, window, cx)
             || sidebar::drag_motion::cancel(self, window, cx)
-            || self.drag_out.is_some();
+            || self.drag_out.is_some()
+            || crate::library::dragging_image(window, cx);
         sidebar::dev::record(|| {
             serde_json::json!({
                 "kind": "dragEscape", "window": self.id, "cancelled": cancelled,
@@ -1821,6 +1822,14 @@ impl Render for BrowserWindow {
             .child(self.downloads_panel.clone())
             .children(media_tabs)
             .children(sidebar::drag_motion::landing(self))
+            .children(sidebar::easel_drop::for_image(
+                self,
+                &theme,
+                sidebar_width,
+                right,
+                window,
+                cx,
+            ))
             .children(sidebar::clear::render(self))
             .children(crate::sidebar::new_menu::render(self, &theme, cx))
             .when(

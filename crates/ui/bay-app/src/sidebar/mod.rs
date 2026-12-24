@@ -6,6 +6,7 @@
 pub(crate) mod clear;
 pub(crate) mod dev;
 pub(crate) mod drag_motion;
+pub(crate) mod easel_drop;
 pub(crate) mod hints;
 pub(crate) mod hover;
 pub(crate) mod layouts;
@@ -254,6 +255,8 @@ pub fn render(
             0.
         };
     let update_row = update_row::render(view, theme, window, cx);
+    let easels = easel_drop::for_tab(view, theme, window, cx);
+    let easels_height = easels.as_ref().map_or(0., |(height, _)| *height);
     div()
         .id("sidebar")
         .relative()
@@ -314,7 +317,7 @@ pub fn render(
                 .top(px(header))
                 .left_0()
                 .right_0()
-                .bottom(px(footer_height + player_room))
+                .bottom(px(footer_height + player_room + easels_height))
                 .when(keyboard_on, |d| d.border_l(px(0.)))
                 .child(list),
         )
@@ -344,6 +347,15 @@ pub fn render(
                 .bottom(px(footer_height + 8.))
                 .h(px(player_room))
                 .child(player)
+        }))
+        .children(easels.map(|(height, panel)| {
+            div()
+                .absolute()
+                .left_0()
+                .right_0()
+                .bottom(px(footer_height + player_room))
+                .h(px(height))
+                .child(panel)
         }))
         .child(resize)
         .into_any_element()

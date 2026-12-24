@@ -373,14 +373,16 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
                 })
                 .when(available, |d| {
                     let (path, w) = (m.path.clone(), b.window_id.clone());
-                    d.on_click(move |_, _, cx| super::open_media_file(&path, &w, cx))
-                        .child(match super::images::get(&m.path, cx) {
-                            Some(image) => img(image)
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                                .into_any_element(),
-                            None => unavailable(),
-                        })
+                    let d = d.on_click(move |_, _, cx| super::open_media_file(&path, &w, cx));
+                    match super::images::get(&m.path, cx) {
+                        Some(image) => super::draggable_image(
+                            d,
+                            super::ImageDrag::Media(m.id.clone()),
+                            image.clone(),
+                        )
+                        .child(img(image).size_full().object_fit(ObjectFit::Contain)),
+                        None => d.child(unavailable()),
+                    }
                 })
                 .when(!available, |d| d.child(unavailable()));
             div()

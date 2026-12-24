@@ -654,26 +654,88 @@ fn keep_in_library(
     source: Option<CaptureSource>,
     cx: &mut App,
 ) -> Option<LibraryMedia> {
-    let window = window_of(pages, tab_id)?;
-    if !bay_runtime::library::lists::public_window(pages.browser(), &window) {
-        return None;
-    }
-    let (path, width, height) = bay_library::library::retain_image(&image.path)?;
-    let media = LibraryMedia {
-        id: pages.browser().new_id("media"),
-        name: name.to_owned(),
-        path,
-        width: f64::from(width).into(),
-        height: f64::from(height).into(),
-        created_at: pages.browser().now().into(),
-        source,
-    };
+    let media = retain_capture(pages.browser(), tab_id, image, name, source)?;
     let kept = media.clone();
     bay_library::library::change(cx, |d| {
         d.add_media(kept);
         true
     })
     .then_some(media)
+}
+
+fn retain_capture(
+    browser: &bay_state::Browser,
+    tab_id: &str,
+    image: &CapturedImage,
+    name: &str,
+    source: Option<CaptureSource>,
+) -> Option<LibraryMedia> {
+    let window = &browser.tabs.get(tab_id)?.window_id;
+    if !bay_runtime::library::lists::public_window(browser, window) {
+        return None;
+    }
+    let (path, width, height) = bay_library::library::retain_image(&image.path)?;
+    Some(LibraryMedia {
+        id: browser.new_id("media"),
+        name: name.to_owned(),
+        path,
+        width: f64::from(width).into(),
+        height: f64::from(height).into(),
+        created_at: browser.now().into(),
+        source,
+    })
+}
+
+fn draggable_capture<'a>(host: &Host, tab: &str, cx: &'a App) -> Option<&'a CaptureState> {
+    let b = host.store(cx);
+    let window = &b.tabs.get(tab)?.window_id;
+    let state = cx.try_global::<CaptureState>()?;
+    (bay_runtime::library::lists::public_window(b, window)
+        && !state.placing.contains_key(tab)
+        && state.captures.phase(tab) == Some(bay_runtime::capture::session::Phase::Ready))
+    .then_some(state)
+}
+
+/// Resolve the exact preview on release, before making a permanent copy.
+pub fn drop_on_easel(
+    host: &Host,
+    tab: &str,
+    generation: u64,
+    path: &str,
+    easel: &str,
+    cx: &mut App,
+) -> bool {
+    let Some(state) = draggable_capture(host, tab, cx) else {
+        return false;
+    };
+    let Some(session) = state.captures.ready(tab) else {
+        return false;
+    };
+    let Some(image) = session.image.as_ref() else {
+        return false;
+    };
+    if !state.captures.current(tab, generation) || image.path != path {
+        return false;
+    }
+    let source = state
+        .documents
+        .get(tab)
+        .and_then(|doc| doc.source(session.area.as_ref()));
+    let b = host.store(cx);
+    let Some(media) = retain_capture(b, tab, image, &session.name, source) else {
+        return false;
+    };
+    let (item, at) = (b.new_id("item"), b.now());
+    let saved = bay_library::library::save_drop(cx, |data| {
+        data.add_media(media.clone());
+        data.add_media_to_easel(easel, &media.id, item, at)
+    });
+    if saved {
+        host.update(cx, |pages, cx| close(pages, tab, cx));
+    } else {
+        let _ = std::fs::remove_file(&media.path);
+    }
+    saved
 }
 
 /// Save to Library, or Add to Easel (`to_easel`: the Easel menu, then the capture goes once it's on one).
