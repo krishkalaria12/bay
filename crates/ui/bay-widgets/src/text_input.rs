@@ -609,15 +609,16 @@ impl TextInput {
     }
 
     fn paste(&mut self, _: &Paste, window: &mut Window, cx: &mut Context<Self>) {
-        if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
+        crate::paste_into(self, window, cx, |this, item, window, cx| {
+            let Some(text) = item.text() else { return };
             let text = text.replace("\r\n", "\n").replace('\r', "\n");
-            let text = if self.rows == 1 {
+            let text = if this.rows == 1 {
                 text.replace('\n', " ")
             } else {
                 text
             };
-            self.replace_text_in_range(None, &text, window, cx);
-        }
+            this.replace_text_in_range(None, &text, window, cx);
+        });
     }
 
     fn copy(&mut self, _: &Copy, _: &mut Window, cx: &mut Context<Self>) {
