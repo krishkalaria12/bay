@@ -2,8 +2,9 @@
 //! We also mask the whole page card (including internal pages) by default.
 //! A separate, explicit choice allows the current page to supply its pixels.
 use super::{Cx, File, Pane, SettingsWindow};
-use crate::window::BrowserWindow;
+use crate::{app::Shell, window::BrowserWindow};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use bay_state::store::is_incognito_space;
 use futures::channel::oneshot;
 use gpui::{Context, Window};
 use image::{
@@ -18,7 +19,43 @@ use std::{
 struct Snapshot {
     image: RgbaImage,
     scale: f64,
-    pages: Vec<oneshot::Receiver<Option<String>>>,
+    pages: Vec<PagePicture>,
+}
+
+/// A page asked for its picture. A page that moves to another window gets a new token.
+struct PagePicture {
+    tab: String,
+    token: u64,
+    reply: oneshot::Receiver<Option<String>>,
+}
+
+/// The tabs whose page may be drawn in a recording of `window`. A split can be open in two windows, but each of its
+/// pages is in one of them at a time.
+fn recordable<'a>(
+    window: &str,
+    shown: Vec<String>,
+    window_of: impl Fn(&str) -> Option<&'a str>,
+    private: impl Fn(&str) -> bool,
+) -> Vec<String> {
+    shown
+        .into_iter()
+        .filter(|tab| window_of(tab) == Some(window) && !private(tab))
+        .collect()
+}
+
+fn recordable_in(shell: &Shell, window: &str, tabs: Vec<String>) -> Vec<String> {
+    recordable(
+        window,
+        tabs,
+        |tab| shell.page_window(tab),
+        |tab| {
+            shell
+                .store
+                .tabs
+                .get(tab)
+                .is_none_or(|t| is_incognito_space(&t.space_id))
+        },
+    )
 }
 
 fn snapshot(
@@ -41,13 +78,17 @@ fn snapshot(
     let mut image = window.render_to_image(scale / window.scale_factor()).ok()?;
     let mut pages = Vec::new();
     if include_pages {
-        for id in shell.shown_tabs(&view.id) {
-            if let Some(live) = shell.live(&id) {
-                let (tx, rx) = oneshot::channel();
+        for tab in recordable_in(shell, &view.id, shell.shown_tabs(&view.id)) {
+            if let Some(live) = shell.live(&tab) {
+                let (tx, reply) = oneshot::channel();
                 live.page().capture_picture(f64::from(scale), move |reply| {
                     let _ = tx.send(reply);
                 });
-                pages.push(rx);
+                pages.push(PagePicture {
+                    token: live.token(),
+                    tab,
+                    reply,
+                });
             }
         }
     } else {
@@ -66,6 +107,17 @@ fn snapshot(
         scale: f64::from(scale),
         pages,
     })
+}
+
+/// Drops the pages that left the window since they were asked.
+fn keep_present(view: &BrowserWindow, cx: &Context<BrowserWindow>, pages: &mut Vec<PagePicture>) {
+    let shell = view.shell.read(cx);
+    pages.retain(|page| {
+        shell
+            .live(&page.tab)
+            .is_some_and(|l| l.token() == page.token)
+            && !recordable_in(shell, &view.id, vec![page.tab.clone()]).is_empty()
+    });
 }
 
 fn overlay(image: &mut RgbaImage, scale: f64, reply: &str) -> Option<()> {
@@ -162,11 +214,15 @@ pub(super) fn toggle(view: &mut SettingsWindow, cx: &mut Cx) {
             let Ok(Some(mut snap)) = image else { break };
             // A closed page or a slow callback should never hold up Stop.
             cx.background_executor().timer(Duration::from_secs(1)).await;
+            let checked = target.update(cx, |view, _, cx| keep_present(view, cx, &mut snap.pages));
+            if checked.is_err() {
+                break;
+            }
             let frame = cx
                 .background_executor()
                 .spawn(async move {
                     for mut page in snap.pages {
-                        if let Ok(Some(Some(reply))) = page.try_recv() {
+                        if let Ok(Some(Some(reply))) = page.reply.try_recv() {
                             overlay(&mut snap.image, snap.scale, &reply);
                         }
                     }
@@ -199,4 +255,27 @@ pub(super) fn toggle(view: &mut SettingsWindow, cx: &mut Cx) {
         });
     })
     .detach();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::recordable;
+
+    #[test]
+    fn a_recording_takes_only_the_pages_in_its_own_window() {
+        let shown = || {
+            ["here", "there", "asleep", "secret"]
+                .map(String::from)
+                .to_vec()
+        };
+        let window_of = |tab: &str| match tab {
+            "here" | "secret" => Some("a"),
+            "there" => Some("b"),
+            _ => None,
+        };
+        let private = |tab: &str| tab == "secret";
+        assert_eq!(recordable("a", shown(), window_of, private), ["here"]);
+        assert_eq!(recordable("b", shown(), window_of, private), ["there"]);
+        assert!(recordable("c", shown(), window_of, private).is_empty());
+    }
 }

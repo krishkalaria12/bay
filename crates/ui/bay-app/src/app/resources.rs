@@ -159,6 +159,11 @@ impl Shell {
 }
 
 impl Shell {
+    /// The window the tab's page is in. A split open in two windows has each page in only one.
+    pub(crate) fn page_window(&self, id: &str) -> Option<&str> {
+        self.pages.window_of(id)
+    }
+
     pub(crate) fn reload_stopped_page(&mut self, id: &str) {
         if let Some(live) = self.live.get_mut(id) {
             live.recovery.navigate();
