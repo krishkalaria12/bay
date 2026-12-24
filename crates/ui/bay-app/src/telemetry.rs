@@ -633,7 +633,7 @@ pub fn tick(b: &bay_state::Browser) {
     deliver();
 }
 
-pub fn prepare_quit() {
+pub fn prepare_quit(terminated: bool) {
     expire_watch();
     diagnostics::flush();
     cancel_request();
@@ -646,7 +646,7 @@ pub fn prepare_quit() {
         c.summarize(false);
         c.record(
             "app_session_ended",
-            json!({"duration_minutes":c.launched_at.elapsed().as_secs()/60}),
+            json!({"duration_minutes":c.launched_at.elapsed().as_secs()/60,"terminated":terminated}),
         );
         c.client.saved.session_open = false;
         c.client.saved.last_quit_at = Some(now());
