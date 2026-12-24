@@ -21,6 +21,11 @@ uint32_t ModifiersFromEventFlags(int flags);
 // wins: left, then middle, right, back, forward.
 uint32_t ButtonFromEventFlags(int flags);
 
+// How far one Windows wheel event scrolls, in DIPs: the same distance a page
+// moves (ui/events/blink/web_input_event_builders_win.cc). `ticks` is in notches
+// and `lines` the system's setting, whose largest value means a page at a time.
+float WheelDistance(float ticks, uint32_t lines, float page);
+
 // GPUI's keystroke name for a ui::KeyboardCode. Letters and digits are
 // lowercase ASCII, named keys use GPUI's names ("enter", "pageup", "f12"),
 // and US-layout punctuation keys map to their unshifted character. Returns an

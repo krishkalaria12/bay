@@ -645,6 +645,8 @@ impl EaselPage {
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         if event.modifiers.secondary(cx) || event.modifiers.alt {
             let at = self.local(event.position);
+            // A wheel's notch is one long step, where a trackpad sends many short ones.
+            let dy = dy.clamp(-20., 20.);
             self.editor.zoom_by((dy * 0.01).exp(), Some(at));
         } else {
             self.editor.scroll(Point::new(-dx, -dy));
