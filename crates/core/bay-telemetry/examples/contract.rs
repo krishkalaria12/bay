@@ -9,7 +9,10 @@ fn main() {
     client.start_session(id(1), now);
     client.set_sharing(true, id(2), now);
     let cases = [
-        ("app_launched", json!({"previous_session":"none"})),
+        (
+            "app_launched",
+            json!({"previous_session":"none","link_only_startup":true}),
+        ),
         (
             "usage_counts",
             json!({"tabs_opened":3,"url":"https://private.invalid"}),

@@ -7,12 +7,13 @@
   "events": {
     "app_launched": {
       "group": "Speed",
-      "line": "Launch time, memory size, tab and window counts, engine match, whether deleted space data awaits cleanup, previous session status and whether the computer restarted after an unclean exit.",
+      "line": "Launch time, memory size, tab and window counts, whether an external-link launch opened only Little Bay without creating a main window, engine match, whether deleted space data awaits cleanup, previous session status and whether the computer restarted after an unclean exit.",
       "fields": {
         "launch_ms": "number",
         "memory_gb": "number",
         "tabs": "number",
         "windows": "number",
+        "link_only_startup": "boolean",
         "rebooted_since": "boolean",
         "engine_match": "boolean",
         "profile_cleanup_pending": "boolean",

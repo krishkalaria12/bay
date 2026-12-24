@@ -20,6 +20,7 @@ use std::{
 struct Launch {
     period: Option<runtime::Consent>,
     previous: &'static str,
+    link_only_startup: bool,
     previous_at: Option<f64>,
     previous_version: Option<String>,
     engine_match: Option<bool>,
@@ -221,7 +222,7 @@ impl Telemetry {
     }
 }
 
-pub fn start() {
+pub fn start(link_only_startup: bool) {
     if CLIENT.with_borrow(Option::is_some) {
         return;
     }
@@ -239,6 +240,7 @@ pub fn start() {
     let launch = Some(Launch {
         period: client.consent(),
         previous,
+        link_only_startup,
         previous_at,
         previous_version: client.saved.last_version.clone(),
         engine_match: None,
@@ -586,6 +588,10 @@ pub fn tick(b: &bay_state::Browser) {
         {
             let mut props = diagnostics::launch();
             props["previous_session"] = json!(launch.previous);
+            // Only attach the startup outcome when sharing was enabled for this launch and the consent period still matches.
+            if launch.period.is_some() {
+                props["link_only_startup"] = json!(launch.link_only_startup);
+            }
             props["profile_cleanup_pending"] = json!(!b.orphaned_profile_data.is_empty());
             if let Some(matched) = launch.engine_match {
                 props["engine_match"] = json!(matched);

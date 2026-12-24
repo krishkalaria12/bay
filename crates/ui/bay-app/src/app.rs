@@ -293,7 +293,7 @@ pub(crate) fn launch() {
         save_on_termination(sender.clone(), cx);
         start_refresh_channel(cx);
         prewarm_text_system(cx);
-        shell.update(cx, |shell, cx| shell.start(startup_links, cx));
+        let link_only_startup = shell.update(cx, |shell, cx| shell.start(startup_links, cx));
         crate::new_tab::start(cx);
         crate::chrome_tabs::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -307,7 +307,9 @@ pub(crate) fn launch() {
                     .timer(std::time::Duration::from_millis(60))
                     .await;
                 cx.update(|cx| {
-                    shell.update(cx, |shell, cx| shell.finish_deferred_start(cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.finish_deferred_start(link_only_startup, cx)
+                    });
                     crate::library::start(cx);
                     crate::live::start(&crate::live_host::host(&shell), cx);
                     crate::extensions::start(
@@ -642,8 +644,14 @@ impl Shell {
         }
     }
 
-    fn start(&mut self, startup_links: Vec<(Vec<String>, Option<String>)>, cx: &mut Context<Self>) {
-        if !bay_runtime::little_bay::open_startup(&mut self.store, &startup_links) {
+    fn start(
+        &mut self,
+        startup_links: Vec<(Vec<String>, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let link_only_startup =
+            bay_runtime::little_bay::open_startup(&mut self.store, &startup_links);
+        if !link_only_startup {
             for (urls, source_app) in startup_links {
                 let _ = self
                     .queue()
@@ -669,14 +677,15 @@ impl Shell {
         let recent = self.lifecycle.recent_to_reload(&self.store, now);
         self.reopening = (recent, now + 3000.);
         self.sync(cx);
+        link_only_startup
     }
 
-    fn finish_deferred_start(&mut self, cx: &mut Context<Self>) {
+    fn finish_deferred_start(&mut self, link_only_startup: bool, cx: &mut Context<Self>) {
         if self.deferred_started || self.quitting {
             return;
         }
         self.deferred_started = true;
-        crate::telemetry::start();
+        crate::telemetry::start(link_only_startup);
         crate::settings::restore_app_icon();
         let (memory, low_power, on_battery) = host::system_state();
         self.lifecycle.system.physical_memory = memory;
