@@ -467,7 +467,7 @@ impl Browser {
             .find(|c| c.id == entry_id)
             .cloned();
         if let Some(entry) = group {
-            self.restoring_group(entry, window_id.as_deref());
+            self.opening_together(|b| b.restoring_group(entry, window_id.as_deref()));
         }
     }
 

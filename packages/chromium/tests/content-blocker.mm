@@ -96,7 +96,6 @@ static void Respond(NSString *path, NSString *text) {
 static BOOL Blocks(const char *url, const char *top = "https://site.example/") {
   return Filter(url, "https://site.example/", top, "image", "GET", nullptr, nullptr);
 }
-static BOOL Ready() { return CurrentLive()->engine != nullptr; }
 static BOOL Selected(NSString *listId) { return [JSONFrom(bay_lists_selected_ids(Lists())) containsObject:listId]; }
 static NSDictionary *SavedSettings() {
   NSData *data = [NSData dataWithContentsOfFile:[Directory() stringByAppendingPathComponent:@"settings.json"]];
@@ -120,6 +119,15 @@ static void Setup() {
   [@"||ads.example^\n! Expires: 4 days\n" writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/easylist.txt"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   [NSFileManager.defaultManager createDirectoryAtPath:[resources stringByAppendingPathComponent:@"ContentBlocker"] withIntermediateDirectories:YES attributes:nil error:nil];
   [@"[]" writeToFile:[resources stringByAppendingPathComponent:@"ContentBlocker/blocker-resources.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
+  // A stand-in engine as scripts/gpui/build-app.sh makes one, with a rule of its own to tell it by.
+  NSString *made = [testRoot stringByAppendingPathComponent:@"stand-in"];
+  const char *rule = "||stand-in.example^\n! Expires: 4 days\n";
+  Require(bay_lists_store(made.fileSystemRepresentation, "easylist", (const uint8_t *)rule, strlen(rule), 0) == 1, "the stand-in's list is stored");
+  bay_lists_built_free(bay_lists_build(made.fileSystemRepresentation, "[{\"id\":\"easylist\"}]", nullptr, false));
+  NSString *key = [NSString stringWithContentsOfFile:[made stringByAppendingPathComponent:@"engine.key"] encoding:NSUTF8StringEncoding error:nil];
+  [NSFileManager.defaultManager copyItemAtPath:[made stringByAppendingPathComponent:@"engine.dat"] toPath:[resources stringByAppendingPathComponent:@"FilterLists/engine.dat"] error:nil];
+  [JSONText(@{@"format": [key componentsSeparatedByString:@"\n"].firstObject, @"lists": @[@"easylist"]})
+      writeToFile:[resources stringByAppendingPathComponent:@"FilterLists/engine.json"] atomically:YES encoding:NSUTF8StringEncoding error:nil];
   testBundle = [NSBundle bundleWithPath:[testRoot stringByAppendingPathComponent:@"Fixture.bundle"]];
   method_setImplementation(class_getClassMethod(NSBundle.class, @selector(mainBundle)), (IMP)BundleForTest);
   method_setImplementation(class_getClassMethod(NSBundle.class, @selector(bundleForClass:)), (IMP)BundleForTest);
@@ -135,11 +143,21 @@ int main(int argc, char **argv) {
     testRoot = @(argv[1]);
     Setup();
     __block BOOL initialDone = NO;
+    // Which rules each engine that went live had.
+    NSMutableArray<NSString *> *engines = [NSMutableArray array];
+    id watch = [NSNotificationCenter.defaultCenter addObserverForName:NNCoreContentBlockerChangedNotification object:nil queue:nil usingBlock:^(NSNotification *) {
+      [engines addObject:Blocks("https://stand-in.example/pixel") ? @"stand-in" : Blocks("https://ads.example/pixel") ? @"lists" : @"none"];
+    }];
     Rebuild(YES, ^(NSArray *missing) { Require(missing.count == 0, "downloaded list is available"); initialDone = YES; });
-    Until(^BOOL { return Ready() && Request(@"/french", NO) != nil; }, "bundled rules ready while regional download stalls");
+    Until(^BOOL { return engines.count >= 2 && Request(@"/french", NO) != nil; }, "bundled rules ready while regional download stalls");
+    [NSNotificationCenter.defaultCenter removeObserver:watch];
+    Require([engines isEqual:@[@"stand-in", @"lists"]], "the stand-in blocks first, then the lists' own engine");
+    NSDictionary *stats = StatsDictionary();
+    Require([stats[@"readyFrom"] isEqual:@"standIn"] && [stats[@"readyMs"] isKindOfClass:NSNumber.class], "the stats say how blocking started");
     Require(!initialDone && Blocks("https://ads.example/pixel"), "bundled list blocks before regional download completes");
     Respond(@"/french", @"||regional.example^\n! Expires: 4 days\n");
     Until(^BOOL { return initialDone && Blocks("https://regional.example/pixel"); }, "downloaded regional rules apply");
+    puts("PASS: the app's stand-in engine blocks until the lists have compiled");
     puts("PASS: bundled rules load before missing regional lists; downloaded rules are added");
 
     [NNCoreContentBlocker setAllowed:YES onHost:@"site.example" completion:^(NSString *error) { Require(!error, "pause succeeds"); }];

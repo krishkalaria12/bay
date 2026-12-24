@@ -56,18 +56,13 @@ pub fn page_for_download(b: &Browser, d: &Download) -> (Option<String>, Option<S
         return (Some(t.title.clone()), Some(t.url.clone()));
     }
     let profile = d.profile.clone().unwrap_or_default();
-    let mut spaces: Vec<&String> = b
-        .space_order
-        .iter()
-        .filter(|s| b.engine_profile(s) == profile)
-        .collect();
-    spaces.extend(b.history.keys());
-    for space in spaces {
-        let found = b.history.get(space).and_then(|entries| {
-            entries
-                .iter()
-                .find(|h| !h.title.is_empty() && urls.iter().any(|u| same_document(&h.url, u)))
-        });
+    let mut histories: Vec<_> = b.histories().collect();
+    // Its own profile's first.
+    histories.sort_by_key(|(p, _)| *p != profile);
+    for (_, entries) in histories {
+        let found = entries
+            .iter()
+            .find(|h| !h.title.is_empty() && urls.iter().any(|u| same_document(&h.url, u)));
         if let Some(h) = found {
             return (Some(h.title.clone()), Some(h.url.clone()));
         }

@@ -58,10 +58,7 @@ impl CommandBar {
             .and_then(|ui| ui.panel.session_id.as_deref());
         let allowed = self.suggestions_allowed(cx);
         let space = b.windows.get(&self.window_id).map(|w| w.space_id.clone());
-        let len = space
-            .as_ref()
-            .and_then(|id| b.history.get(id))
-            .map_or(0, Vec::len);
+        let len = space.as_ref().map_or(0, |id| b.history_of(id).len());
         let engine = self.engine(cx);
         let reset = self.network.engine.as_ref() != Some(&engine)
             || self.network.space != space

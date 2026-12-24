@@ -365,8 +365,7 @@ impl Browser {
         };
         self.extra = data.extra;
         // A view handed in (tests) counts as read; the app's history and bookmarks come from the engine later.
-        self.history_ready = history.keys().cloned().collect();
-        self.history = history;
+        self.restore_histories(history);
         self.bookmarks = bookmarks;
         self.bookmarks_ready = bookmarks_ready;
         self.bookmark_undo.clear();
@@ -686,7 +685,7 @@ impl Browser {
 }
 
 /// Shared native data stays with its owner: the history view and bookmark roots of each profile go to the space it's
-/// named after (or its first); the spaces split off it start clean.
+/// named after (or its first); the spaces split off it start clean. The histories come back by engine profile.
 fn shared_data(
     spaces: &IndexMap<String, Space>,
     order: &[String],
@@ -702,7 +701,8 @@ fn shared_data(
     for (owner, ids) in owners {
         let users = || std::iter::once(owner).chain(ids);
         if let Some(source) = users().find(|id| saved_history.contains_key(*id)) {
-            history.insert(owner.clone(), saved_history[source].clone());
+            let engine = engine_id_of(&spaces[owner]).to_owned();
+            history.insert(engine, saved_history[source].clone());
         }
         let Some(roots) = users().find_map(|id| bookmarks.roots.get(id)).cloned() else {
             continue;

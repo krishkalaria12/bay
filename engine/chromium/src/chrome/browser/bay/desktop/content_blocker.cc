@@ -132,14 +132,22 @@ std::string Timing() {
       .value_or("null");
 }
 
+// `stand_in`: the app's ready-made engine instead, null when it isn't needed.
 content_blocker::BuiltEngine BuildEngine(base::FilePath directory,
                                          base::FilePath resources,
                                          std::string lists,
-                                         bool use_cache) {
-  content_blocker::BuiltEngine built(bay_lists_build(
-      Utf8(directory).c_str(), lists.c_str(),
-      Utf8(resources.AppendASCII("blocker-resources.json")).c_str(),
-      use_cache));
+                                         bool use_cache,
+                                         bool stand_in) {
+  const std::string scriptlets =
+      Utf8(resources.AppendASCII("blocker-resources.json"));
+  content_blocker::BuiltEngine built(
+      stand_in
+          ? bay_lists_stand_in(
+                Utf8(directory).c_str(),
+                Utf8(resources.AppendASCII("FilterLists")).c_str(),
+                lists.c_str(), scriptlets.c_str())
+          : bay_lists_build(Utf8(directory).c_str(), lists.c_str(),
+                            scriptlets.c_str(), use_cache));
   if (!built)
     return built;
   if (auto report = JsonFrom(bay_lists_built_report(built.get()));
@@ -297,6 +305,17 @@ void ContentBlocker::Seeded(uint64_t generation,
                             bool use_cache,
                             Rebuilt done,
                             std::vector<std::string> absent) {
+  // Nothing is blocked until the first engine: the app's stand-in serves while
+  // the lists compile. Its reply comes before theirs, from the same sequence.
+  if (!engine_ && use_cache) {
+    work_->PostTaskAndReplyWithResult(
+        FROM_HERE,
+        base::BindOnce(&BuildEngine, directory_, resources_, lists, use_cache,
+                       /*stand_in=*/true),
+        base::BindOnce(&ContentBlocker::Apply, base::Unretained(this),
+                       generation, /*finished=*/false,
+                       std::vector<std::string>(), Rebuilt(base::DoNothing())));
+  }
   if (absent.empty()) {
     BuildAndPublish(generation, lists, use_cache, true, {}, std::move(done));
     return;
@@ -343,7 +362,8 @@ void ContentBlocker::BuildAndPublish(uint64_t generation,
   }
   work_->PostTaskAndReplyWithResult(
       FROM_HERE,
-      base::BindOnce(&BuildEngine, directory_, resources_, lists, use_cache),
+      base::BindOnce(&BuildEngine, directory_, resources_, lists, use_cache,
+                     /*stand_in=*/false),
       base::BindOnce(&ContentBlocker::Apply, base::Unretained(this), generation,
                      finished, std::move(missing), std::move(done)));
 }

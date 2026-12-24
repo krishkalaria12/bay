@@ -499,9 +499,10 @@ pub fn preselected_sites(history: &[(String, f64)]) -> Vec<String> {
 pub fn history_of(b: &Browser, window_id: &str) -> Vec<(String, f64)> {
     let space = b.windows.get(window_id).map(|w| w.space_id.as_str());
     space
-        .and_then(|s| b.history.get(s))
-        .map(|list| list.iter().map(|h| (h.url.clone(), h.visits.0)).collect())
-        .unwrap_or_default()
+        .map_or(&[][..], |s| b.history_of(s))
+        .iter()
+        .map(|h| (h.url.clone(), h.visits.0))
+        .collect()
 }
 
 /// Pins the sites chosen that the window hasn't pinned, behind the tab it shows (pinSites).
@@ -517,19 +518,21 @@ pub fn pin_sites(b: &mut Browser, window_id: &str, ids: &[String]) {
         .map(|t| t.url.clone())
         .collect();
     let shown = b.active_tab_id(window_id, None);
-    for (id, _, url) in PINNABLE_SITES {
-        if ids.iter().any(|i| i == id) && !pinned.iter().any(|p| p == url) {
-            b.new_tab(
-                window_id,
-                NewTab {
-                    url: Some(url.to_owned()),
-                    pinned: Some(true),
-                    background: true,
-                    ..Default::default()
-                },
-            );
+    b.opening_together(|b| {
+        for (id, _, url) in PINNABLE_SITES {
+            if ids.iter().any(|i| i == id) && !pinned.iter().any(|p| p == url) {
+                b.new_tab(
+                    window_id,
+                    NewTab {
+                        url: Some(url.to_owned()),
+                        pinned: Some(true),
+                        background: true,
+                        ..Default::default()
+                    },
+                );
+            }
         }
-    }
+    });
     if let Some(shown) = shown {
         b.activate(&shown, Some(window_id));
     }

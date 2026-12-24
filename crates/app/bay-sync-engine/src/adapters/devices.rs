@@ -58,8 +58,8 @@ pub struct DeviceTabsAdapter {
     pub retired: bool,
 }
 
-/// The space's open tabs, the last shown first. Pinned tabs sync as pinned tabs; unloaded tiles and peeks aren't open,
-/// and a private window's tabs are never told.
+/// The space's open tabs, the last shown first. Pinned tabs sync as pinned tabs; closed windows' tabs and
+/// peeks aren't open, one still waiting to load is, and a private window's tabs are never told.
 pub fn device_tabs(b: &Browser, space: &str, host: &dyn Host) -> Vec<Value> {
     let mut open: Vec<&bay_state::model::Tab> = b
         .tabs
@@ -67,7 +67,7 @@ pub fn device_tabs(b: &Browser, space: &str, host: &dyn Host) -> Vec<Value> {
         .filter(|t| {
             t.space_id == space
                 && !t.pinned
-                && !t.is_unloaded()
+                && !(t.is_unloaded() && (t.window_id.is_empty() || b.in_pinned_container(&t.id)))
                 && t.peek_of.as_ref().is_none_or(String::is_empty)
                 && !is_incognito_space(&t.space_id)
                 && bay_core::input::address::is_web_url(&t.url)

@@ -210,6 +210,15 @@ impl Tab {
             && internal_page_of(self.destination()).is_none()
     }
 
+    /// It would only load about:blank. A page a site or tool already made (`adopt_id`) is real, whatever its address.
+    pub fn opens_blank(&self) -> bool {
+        self.adopt_id.is_none()
+            && self
+                .navigation
+                .as_ref()
+                .is_some_and(|n| n.url == "about:blank")
+    }
+
     /// The tab's name in the sidebar and the window's title: its own name, else its site (store/model.ts tabLabel).
     pub fn label(&self) -> String {
         if let Some(title) = self.custom_title.as_ref().filter(|t| !t.is_empty()) {

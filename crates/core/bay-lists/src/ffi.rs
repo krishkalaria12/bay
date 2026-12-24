@@ -8,11 +8,12 @@
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
+use std::time::Instant;
 
 use bay_adblock::{Blocker, ListCounts};
 use serde_json::{Value, json};
 
-use crate::files::{self, Built, ListSource, Stored};
+use crate::files::{self, Built, ListSource, Source, Stored};
 use crate::{Catalogue, FIRST_UPDATE_SECONDS, Settings, UPDATE_EVERY_SECONDS, VERSION};
 
 pub struct BayLists {
@@ -26,7 +27,9 @@ struct State {
     settings: Settings,
     counts: Vec<(String, ListCounts)>,
     parse_ms: f64,
-    ready: bool,
+    /// When the blocker opened, and how long after that its first engine took over and where that one came from.
+    opened: Instant,
+    first: Option<(f64, Source)>,
 }
 
 /// A built engine on its way to the host, which applies it ([`bay_lists_apply`]) or drops it.
@@ -91,7 +94,9 @@ impl State {
                 });
         let timed = |key: &str| timing.get(key).and_then(Value::as_f64).unwrap_or(0.0);
         json!({
-            "ready": self.ready,
+            "ready": self.first.is_some(),
+            "readyMs": self.first.map(|(ms, _)| ms.round()),
+            "readyFrom": self.first.map(|(_, source)| source.name()),
             "enabled": self.settings.enabled,
             "networkFilters": network,
             "cosmeticFilters": cosmetic,
@@ -116,6 +121,7 @@ pub unsafe extern "C" fn bay_lists_open(
     catalogue: *const c_char,
     languages: *const c_char,
 ) -> *mut BayLists {
+    let opened = Instant::now();
     // SAFETY: as the caller's.
     let Some(directory) = (unsafe { read(directory) }).map(PathBuf::from) else {
         return std::ptr::null_mut();
@@ -137,7 +143,8 @@ pub unsafe extern "C" fn bay_lists_open(
             settings,
             counts: Vec::new(),
             parse_ms: 0.0,
-            ready: false,
+            opened,
+            first: None,
         }),
     }))
 }
@@ -339,9 +346,10 @@ pub unsafe extern "C" fn bay_lists_save(lists: *const BayLists) -> bool {
         && std::fs::write(lists.directory.join("settings.json"), text).is_ok()
 }
 
-/// The blocker's numbers for Settings: `{"ready", "enabled", "networkFilters", "cosmeticFilters", "parseMs",
-/// "lookups", "averageLookupMicros", "maxLookupMicros"}`. `timing`: the host's request-filter timing,
-/// `{"lookups", "averageLookupMicros", "maxLookupMicros"}`, or null.
+/// The blocker's numbers for Settings: `{"ready", "readyMs", "readyFrom", "enabled", "networkFilters",
+/// "cosmeticFilters", "parseMs", "lookups", "averageLookupMicros", "maxLookupMicros"}`. `readyMs`: from
+/// `bay_lists_open` to the first engine applied, and `readyFrom` its source as in `bay_lists_built_report`; null until
+/// then. `timing`: the host's request-filter timing, `{"lookups", "averageLookupMicros", "maxLookupMicros"}`, or null.
 ///
 /// # Safety
 /// `lists` must be live; `timing` null or a valid string.
@@ -550,7 +558,41 @@ pub unsafe extern "C" fn bay_lists_build(
     Box::into_raw(Box::new(BayListsBuilt(built)))
 }
 
-/// What a build did, for the host's log: `{"lists": n, "ms": n, "cached": bool, "resources": bool}`.
+/// The app's stand-in engine (`bundled/engine.dat`, made with the bundled lists), to apply while `bay_lists_build`
+/// compiles `lists` for the first time: null when the cache answers for them anyway or the stand-in doesn't fit
+/// ([`files::stand_in`]). The other arguments and the result are as for `bay_lists_build`. Blocks on the disk.
+///
+/// # Safety
+/// `directory` and `bundled` must be valid strings; `lists` and `resources` null or valid strings.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn bay_lists_stand_in(
+    directory: *const c_char,
+    bundled: *const c_char,
+    lists: *const c_char,
+    resources: *const c_char,
+) -> *mut BayListsBuilt {
+    // SAFETY: as the caller's.
+    let (Some(directory), Some(bundled)) = (unsafe { read(directory) }, unsafe { read(bundled) })
+    else {
+        return std::ptr::null_mut();
+    };
+    // SAFETY: as the caller's.
+    let sources = unsafe { sources_of(lists) };
+    // SAFETY: as the caller's.
+    let resources = unsafe { read(resources) }.map(PathBuf::from);
+    files::stand_in(
+        Path::new(&directory),
+        Path::new(&bundled),
+        &sources,
+        resources.as_deref(),
+    )
+    .map_or(std::ptr::null_mut(), |built| {
+        Box::into_raw(Box::new(BayListsBuilt(built)))
+    })
+}
+
+/// What a build did, for the host's log: `{"lists": n, "ms": n, "source": "cache" | "standIn" | "lists",
+/// "resources": bool}`.
 ///
 /// # Safety
 /// `built` must be live.
@@ -561,7 +603,7 @@ pub unsafe extern "C" fn bay_lists_built_report(built: *const BayListsBuilt) -> 
     give_json(&json!({
         "lists": built.counts.len(),
         "ms": built.ms,
-        "cached": built.cached,
+        "source": built.source.name(),
         "resources": built.resources,
     }))
 }
@@ -581,13 +623,16 @@ pub unsafe extern "C" fn bay_lists_apply(
         blocker,
         counts,
         ms,
+        source,
         ..
     } = unsafe { Box::from_raw(built) }.0;
     // SAFETY: as the caller's.
     let mut state = unsafe { &*lists }.lock();
     state.counts = counts;
     state.parse_ms = ms;
-    state.ready = true;
+    if state.first.is_none() {
+        state.first = Some((state.opened.elapsed().as_secs_f64() * 1000.0, source));
+    }
     Box::into_raw(Box::new(blocker))
 }
 
@@ -872,6 +917,33 @@ mod tests {
             );
 
             let selected = text(&take(bay_lists_selected(lists)).to_string());
+            let stats = take(bay_lists_stats(lists, std::ptr::null()));
+            assert_eq!(stats["ready"], json!(false));
+            assert_eq!(stats["readyMs"], Value::Null);
+            // The app's stand-in serves first, the lists' own engine after it.
+            let stand_in = || {
+                bay_lists_stand_in(
+                    dir.as_ptr(),
+                    bundled.as_ptr(),
+                    selected.as_ptr(),
+                    std::ptr::null(),
+                )
+            };
+            assert!(stand_in().is_null());
+            files::write_stand_in(
+                &resources.path().join("FilterLists"),
+                &[ListSource {
+                    id: "ublock-filters".into(),
+                    hosts: false,
+                }],
+            )
+            .unwrap();
+            let built = stand_in();
+            assert_eq!(
+                take(bay_lists_built_report(built))["source"],
+                json!("standIn")
+            );
+            bay_blocker_free(bay_lists_apply(lists, built).cast());
             let built = bay_lists_build(dir.as_ptr(), selected.as_ptr(), std::ptr::null(), true);
             assert_eq!(take(bay_lists_built_report(built))["lists"], json!(2));
             let blocker = bay_lists_apply(lists, built);
@@ -889,6 +961,9 @@ mod tests {
             assert_eq!(state["stats"]["cosmeticFilters"], json!(1.0));
             assert_eq!(state["stats"]["lookups"], json!(4.0));
             assert_eq!(state["stats"]["ready"], json!(true));
+            assert_eq!(state["stats"]["readyFrom"], json!("standIn"));
+            assert!(state["stats"]["readyMs"].is_number());
+            assert!(stand_in().is_null(), "the cache answers now");
 
             assert_eq!(bay_lists_set_list(lists, text("nope").as_ptr(), true), -1);
             assert_eq!(bay_lists_set_list(lists, text("DEU-0").as_ptr(), false), 1);

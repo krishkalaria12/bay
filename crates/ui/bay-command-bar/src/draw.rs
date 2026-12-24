@@ -100,8 +100,7 @@ impl CommandBar {
             .get(&self.window_id)
             .filter(|w| !w.incognito)?
             .space_id;
-        b.history
-            .get(space)?
+        b.history_of(space)
             .iter()
             .take(32)
             .find(|h| h.url == url)

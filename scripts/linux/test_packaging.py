@@ -103,6 +103,18 @@ class BuildAppTests(unittest.TestCase):
         self.assertEqual((app / "engine-manifest.json").read_bytes(), (extracted / "manifest.json").read_bytes())
         build_app.fetch.verify(extracted, engine.artifact_id("linux"), platform="linux")
 
+    def test_the_blocker_gets_its_lists_and_the_engine_compiled_from_them(self):
+        package = self.root / "repo/packages/chromium"
+        lists = package / "vendor/filter-lists"
+        lists.mkdir(parents=True)
+        (package / "macos").mkdir()
+        (package / "macos/filter_lists.json").write_text("{}")
+        for name in ("easylist.txt", "engine.dat", "engine.json", "notes.md"):
+            (lists / name).write_text(name)
+        build_app.web_artifacts.stage_content_blocker(self.root / "repo", self.root / "app")
+        staged = self.root / "app/ContentBlocker/FilterLists"
+        self.assertEqual({path.name for path in staged.iterdir()}, {"easylist.txt", "engine.dat", "engine.json"})
+
     def test_staging_refuses_a_missing_gpu_fallback_or_another_runtime(self):
         write_manifest(self.engine, lock={**engine.platform_lock("linux"), "runtime": "chrome-webui"})
         with self.assertRaisesRegex(ValueError, "chrome-webui build, not chrome-gpui"):

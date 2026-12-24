@@ -38,6 +38,10 @@ struct Telemetry {
     last_pane: Option<String>,
     /// The browser's opened counts when last read; what opened since is in `opened`.
     observed: Option<Tally>,
+    /// The browser's `tabs_held_back` when last read.
+    held_back: u64,
+    /// Whether to ask the content blocker how soon it was ready: once a launch, after `app_launched`.
+    blocker_due: bool,
     opened: [usize; 3],
     request: Option<(u64, net::RequestToken)>,
     daily_request: Option<net::RequestToken>,
@@ -170,6 +174,7 @@ impl Telemetry {
     fn clear_period(&mut self) {
         self.last_pane = None;
         self.observed = None;
+        self.blocker_due = false;
         self.opened = [0; 3];
         self.summary_at = Instant::now();
         self.launched_at = Instant::now();
@@ -181,6 +186,10 @@ impl Telemetry {
             self.opened[0] += now_opened.tabs.saturating_sub(previous.tabs);
             self.opened[1] += now_opened.windows.saturating_sub(previous.windows);
             self.opened[2] += now_opened.spaces.saturating_sub(previous.spaces);
+        }
+        let held_back = b.tabs_held_back - std::mem::replace(&mut self.held_back, b.tabs_held_back);
+        if held_back > 0 {
+            diagnostics::add("tabs_held_back", held_back);
         }
         let today = ids::day(now());
         let glass = GLASS.get();
@@ -283,6 +292,8 @@ fn ensure_started() {
         watch_clock: at,
         last_pane: None,
         observed: None,
+        held_back: 0,
+        blocker_due: false,
         opened: [0; 3],
         request: None,
         daily_request: None,
@@ -663,6 +674,7 @@ pub fn tick(b: &bay_state::Browser) {
                 props["memory_gb"] = json!(crate::platform::diagnostics::physical_memory_gb());
             }
             c.record("app_launched", props);
+            c.blocker_due = true;
             if let Some(version) = launch.previous_version
                 && version != "0"
                 && c.client
@@ -688,7 +700,38 @@ pub fn tick(b: &bay_state::Browser) {
         cancel_request();
         notify_period();
     }
+    blocker_ready();
     deliver();
+}
+
+/// How soon the content blocker's first engine was live, asked once the launch has settled.
+fn blocker_ready() {
+    let due = CLIENT.with_borrow_mut(|c| {
+        c.as_mut().is_some_and(|c| {
+            let due = c.blocker_due && c.launched_at.elapsed().as_secs() >= 20;
+            c.blocker_due &= !due;
+            due
+        })
+    });
+    if !due {
+        return;
+    }
+    let period = epoch();
+    crate::platform::privacy::content_blocker("state", json!({}), move |state| {
+        let from = match state["stats"]["readyFrom"].as_str() {
+            Some("cache") => "cache",
+            Some("standIn") => "stand_in",
+            Some("lists") => "lists",
+            _ => return,
+        };
+        // Sharing may have been turned off meanwhile.
+        if period == epoch() {
+            record(
+                "blocker_ready",
+                json!({"ready_ms":state["stats"]["readyMs"],"ready_from":from}),
+            );
+        }
+    });
 }
 
 pub fn prepare_quit(terminated: bool) {
@@ -798,6 +841,8 @@ mod tests {
             summary_at: at,
             last_pane: None,
             observed: None,
+            held_back: 0,
+            blocker_due: false,
             opened: [0; 3],
             request: None,
             daily_request: None,

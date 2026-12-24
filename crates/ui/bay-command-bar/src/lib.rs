@@ -392,8 +392,7 @@ impl CommandBar {
                     .windows
                     .get(&self.window_id)
                     .filter(|w| !w.incognito)
-                    .and_then(|_| b.history.get(&space))
-                    .map_or(&[][..], Vec::as_slice);
+                    .map_or(&[][..], |_| b.history_of(&space));
                 let templates = SearchTemplates::new(b.settings.search_engines());
                 palette_start_for(
                     &tabs,
@@ -941,10 +940,8 @@ impl CommandBar {
             };
             if let Some(host) = host {
                 let urls: Vec<_> = b
-                    .history
-                    .get(&space)
-                    .into_iter()
-                    .flatten()
+                    .history_of(&space)
+                    .iter()
                     .filter(|h| bay_core::input::url::host_of(&h.url) == host)
                     .map(|h| h.url.clone())
                     .collect();

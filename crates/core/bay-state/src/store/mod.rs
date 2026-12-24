@@ -91,7 +91,7 @@ pub use spaces::{
 };
 pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
-pub use tabs::NewTab;
+pub use tabs::{BATCH_LOADS, NewTab};
 pub use window_ui::{ClearedDownloads, FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
 
@@ -406,12 +406,8 @@ pub struct Browser {
     pub closed_groups: Vec<ClosedGroup>,
     pub deleted_groups: Vec<ClosedGroup>,
     pub cleaned_tabs: Vec<ClosedTab>,
-    /// The engine's history, as the app shows it, by space. Never saved.
-    pub history: HashMap<String, Vec<HistoryEntry>>,
-    /// Spaces whose history the engine has reported (until then it's empty, not "no history").
-    pub history_ready: HashSet<String>,
-    /// Where a full view ends, by space: an address last visited at or before this may only be missing from it.
-    pub history_floor: HashMap<String, f64>,
+    /// The engine's history, as the app shows it, by engine profile. Never saved.
+    history: HashMap<String, history::ProfileHistory>,
     pub bookmarks: Bookmarks,
     pub bookmarks_ready: HashSet<String>,
     /// Recent bookmark removals Undo can put back, newest last. Not saved.
@@ -431,6 +427,8 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
+    /// Regular tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
+    pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
     /// Live peeks by parent tab ID. Reopen history stays per window.
@@ -489,8 +487,6 @@ impl Browser {
             deleted_groups: Vec::new(),
             cleaned_tabs: Vec::new(),
             history: HashMap::new(),
-            history_ready: HashSet::new(),
-            history_floor: HashMap::new(),
             bookmarks: Bookmarks::default(),
             bookmarks_ready: HashSet::new(),
             bookmark_undo: Vec::new(),
@@ -503,6 +499,7 @@ impl Browser {
             sidebar_undo: HashMap::new(),
             undo_depth: 0,
             selection: HashMap::new(),
+            tabs_held_back: 0,
             ui: Ui::default(),
             window_ui: HashMap::new(),
             peeks: HashMap::new(),

@@ -358,7 +358,7 @@ fn main() {
         .iter()
         .filter_map(|id| b.tabs.get(id))
         .collect();
-    let hist = b.history.get(&s1).map(Vec::as_slice).unwrap_or(&[]);
+    let hist = b.history_of(&s1);
     bench("7b. palette_start (500 tabs, 5000 history)", 30, || {
         black_box(palette_start(&space_tabs, hist, &active, |t| {
             t.title.clone()
@@ -381,7 +381,7 @@ fn main() {
     });
 
     // 8b-8d. history_page::list_items search (5000 entries)
-    let hist_for_search = b.history.get(&s1).unwrap().clone();
+    let hist_for_search = b.history_of(&s1).to_vec();
     bench("8b. history_page::list_items search (5000)", 30, || {
         black_box(list_items(
             &hist_for_search,

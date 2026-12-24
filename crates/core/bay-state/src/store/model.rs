@@ -1,5 +1,7 @@
 //! Reading the state: which list a tab is in, what a window shows, which tab it shows next (store/model.ts).
 
+use std::collections::HashSet;
+
 use indexmap::IndexMap;
 
 use super::Browser;
@@ -341,11 +343,35 @@ impl Browser {
             return self
                 .view_tab_ids(&w.id, None)
                 .iter()
-                .all(|t| t == id || self.tabs[t].window_id != w.id || self.tabs[t].is_unloaded());
+                .all(|t| t == id || self.tabs[t].window_id != w.id || self.put_away(t, &w.id));
         }
         self.view_tab_ids(&w.id, None)
             .iter()
-            .all(|t| t == id || self.tabs[t].is_unloaded())
+            .all(|t| t == id || self.put_away(t, &w.id))
+    }
+
+    /// Closed but still listed: a pin, or a closed window's tab. A tab of this window still waiting to load is open.
+    pub fn put_away(&self, id: &str, window_id: &str) -> bool {
+        let tab = &self.tabs[id];
+        tab.is_unloaded() && (tab.window_id != window_id || self.in_pinned_container(id))
+    }
+
+    /// The tabs on screen: each window's shown tab, its split's panes, and the peek over it.
+    pub fn shown_tab_ids(&self) -> HashSet<String> {
+        let mut shown = HashSet::new();
+        for id in self.windows.keys() {
+            let Some(active) = self.active_tab_id(id, None) else {
+                continue;
+            };
+            if let Some(split) = self.split_of(&active) {
+                shown.extend(split.tab_ids.iter().cloned());
+            }
+            shown.insert(active);
+            if let Some(peek) = self.shown_peek(id) {
+                shown.insert(peek.tab_id.clone());
+            }
+        }
+        shown
     }
 
     /// The tab the window shows for a space (its shown one by default), borrowed.

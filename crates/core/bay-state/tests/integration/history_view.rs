@@ -3,7 +3,9 @@
 use crate::support;
 
 use bay_state::JsNumber;
-use bay_state::store::{HistoryChange, HistoryEntry};
+use bay_state::store::{
+    CreateWindow, Effect, HistoryChange, HistoryEntry, HistoryRow, MAX_HISTORY,
+};
 use support::browser;
 
 fn entry(url: &str, last: f64) -> HistoryEntry {
@@ -30,9 +32,13 @@ fn a_read_shows_web_pages_newest_first() {
         ],
     );
     let space = b.settings.default_space_id().to_owned();
-    let urls: Vec<&str> = b.history[&space].iter().map(|h| h.url.as_str()).collect();
+    let urls: Vec<&str> = b
+        .history_of(&space)
+        .iter()
+        .map(|h| h.url.as_str())
+        .collect();
     assert_eq!(urls, ["https://b.com/", "https://a.com/"]);
-    assert!(b.history_ready.contains(&space));
+    assert!(b.history_is_ready(&space));
 }
 
 #[test]
@@ -51,13 +57,16 @@ fn visits_move_a_page_up_and_deletions_drop_it() {
         at: 5.,
     };
     assert!(b.apply_history_change(&profile, &visit));
-    assert_eq!(b.history[&space][0].url, "https://a.com/");
-    assert_eq!(b.history[&space][0].visits.0, 2.);
+    assert_eq!(b.history_of(&space)[0].url, "https://a.com/");
+    assert_eq!(b.history_of(&space)[0].visits.0, 2.);
     assert!(
         b.apply_history_change(&profile, &visit),
         "the same visit twice is one"
     );
-    assert_eq!(b.history[&space][0].visit_times.as_ref().unwrap().len(), 2);
+    assert_eq!(
+        b.history_of(&space)[0].visit_times.as_ref().unwrap().len(),
+        2
+    );
     b.apply_history_change(
         &profile,
         &HistoryChange::Deleted {
@@ -65,7 +74,7 @@ fn visits_move_a_page_up_and_deletions_drop_it() {
             urls: vec!["https://b.com/".into()],
         },
     );
-    assert_eq!(b.history[&space].len(), 1);
+    assert_eq!(b.history_of(&space).len(), 1);
     assert!(
         !b.apply_history_change(
             &profile,
@@ -76,4 +85,167 @@ fn visits_move_a_page_up_and_deletions_drop_it() {
         ),
         "a range deleted is read again"
     );
+}
+
+fn urls<'a>(b: &'a bay_state::Browser, space: &str) -> Vec<&'a str> {
+    b.history_of(space).iter().map(|h| h.url.as_str()).collect()
+}
+
+/// The default space and four more sharing its sign-ins.
+fn five_sharing(b: &mut bay_state::Browser) -> Vec<String> {
+    let first = b.settings.default_space_id().to_owned();
+    let mut spaces = vec![first.clone()];
+    for _ in 0..4 {
+        spaces.push(b.create_space("Shared", None, None, None, Some(&first)));
+    }
+    spaces
+}
+
+#[test]
+fn spaces_sharing_a_profile_see_one_list() {
+    let mut b = browser();
+    let spaces = five_sharing(&mut b);
+    let own = b.create_space("Own", None, None, None, None);
+    b.set_history_view(
+        "",
+        vec![entry("https://a.com/", 1.), entry("https://b.com/", 2.)],
+    );
+    let visit = HistoryChange::Visit {
+        url: "https://a.com/".into(),
+        title: "A".into(),
+        visits: 2.,
+        at: 5.,
+    };
+    assert!(b.apply_history_change("", &visit));
+    assert_eq!(b.histories().count(), 1, "one list is held");
+    for space in &spaces {
+        assert!(b.history_is_ready(space));
+        assert_eq!(urls(&b, space), ["https://a.com/", "https://b.com/"]);
+        assert!(std::ptr::eq(b.history_of(space), b.history_of(&spaces[0])));
+    }
+    assert!(b.history_of(&own).is_empty() && !b.history_is_ready(&own));
+    // A space made later shows it at once.
+    let late = b.create_space("Late", None, None, None, Some(&spaces[2]));
+    assert!(b.history_is_ready(&late));
+    assert_eq!(b.history_of(&late).len(), 2);
+}
+
+#[test]
+fn removing_clearing_and_importing_reach_every_sharing_space_with_one_ask() {
+    let mut b = browser();
+    let spaces = five_sharing(&mut b);
+    b.set_history_view(
+        "",
+        vec![entry("https://a.com/", 1.), entry("https://b.com/", 9.)],
+    );
+    b.take_effects();
+    b.remove_history(&spaces[3], &["https://a.com/".into()]);
+    assert_eq!(
+        b.take_effects(),
+        [Effect::DeleteHistoryUrls {
+            profile: String::new(),
+            urls: vec!["https://a.com/".into()]
+        }]
+    );
+    let row = HistoryRow {
+        url: "https://c.com/".into(),
+        title: "C".into(),
+        visits: 1.,
+        last_visit: 3.,
+    };
+    assert_eq!(b.import_history(&spaces[1], std::slice::from_ref(&row)), 1);
+    assert_eq!(b.import_history(&spaces[4], std::slice::from_ref(&row)), 0);
+    for space in &spaces {
+        assert_eq!(urls(&b, space), ["https://b.com/", "https://c.com/"]);
+    }
+    b.clear_history(&spaces[2], Some(5.));
+    for space in &spaces {
+        assert_eq!(urls(&b, space), ["https://c.com/"]);
+    }
+    b.clear_history(&spaces[2], None);
+    assert!(spaces.iter().all(|s| b.history_of(s).is_empty()));
+    assert!(b.history_is_ready(&spaces[0]), "cleared, not unread");
+}
+
+#[test]
+fn a_private_space_has_no_history() {
+    let mut b = browser();
+    b.set_history_view("", vec![entry("https://a.com/", 1.)]);
+    let private = |b: &mut bay_state::Browser, context: Option<String>| {
+        let w = b.create_window(CreateWindow {
+            incognito: true,
+            private_context: context,
+            ..Default::default()
+        });
+        b.windows[&w].space_id.clone()
+    };
+    let first = private(&mut b, None);
+    // A window opened from another private one shares its profile.
+    let second = private(&mut b, Some(first.clone()));
+    b.take_effects();
+    for space in [&first, &second] {
+        let profile = b.engine_profile(space);
+        b.set_history_view(&profile, vec![entry("https://secret.com/", 2.)]);
+        let visit = HistoryChange::Visit {
+            url: "https://secret.com/".into(),
+            title: String::new(),
+            visits: 1.,
+            at: 3.,
+        };
+        assert!(b.apply_history_change(&profile, &visit));
+        b.clear_history(space, None);
+        b.remove_history(space, &["https://a.com/".into()]);
+        b.edit_history_view(space, |list| list.push(entry("https://secret.com/", 4.)));
+        assert!(b.history_of(space).is_empty());
+        assert!(!b.history_is_ready(space));
+        assert_eq!(b.history_floor_of(space), None);
+    }
+    assert!(b.take_effects().is_empty());
+    let all: Vec<_> = b.histories().map(|(p, list)| (p, list.len())).collect();
+    assert_eq!(all, [("", 1)], "the regular profile's list is untouched");
+}
+
+#[test]
+fn a_profiles_history_goes_with_its_last_space() {
+    let mut b = browser();
+    let work = b.create_space("Work", None, None, None, None);
+    let shared = b.create_space("Shared", None, None, None, Some(&work));
+    let profile = b.engine_profile(&work);
+    b.set_history_view(&profile, vec![entry("https://work.com/", 1.)]);
+    b.delete_space(&work);
+    assert!(b.history_of(&work).is_empty());
+    assert_eq!(urls(&b, &shared), ["https://work.com/"]);
+    assert!(b.history_is_ready(&shared));
+    b.delete_space(&shared);
+    assert_eq!(b.histories().count(), 0);
+    // An answer that arrives after the last space went is dropped.
+    b.set_history_view(&profile, vec![entry("https://work.com/", 1.)]);
+    let again = b.create_space("Again", None, None, None, None);
+    b.spaces[&again].profile_id = Some(profile);
+    assert!(!b.history_is_ready(&again));
+    assert!(b.history_of(&again).is_empty());
+}
+
+#[test]
+fn a_full_views_floor_is_shared_and_only_rises_between_reads() {
+    let mut b = browser();
+    let spaces = five_sharing(&mut b);
+    let full = (0..MAX_HISTORY)
+        .map(|i| entry(&format!("https://a.com/{i}"), 100. + i as f64))
+        .collect();
+    b.set_history_view("", full);
+    let visit = HistoryChange::Visit {
+        url: "https://new.com/".into(),
+        title: String::new(),
+        visits: 1.,
+        at: 1e6,
+    };
+    b.apply_history_change("", &visit);
+    assert!(
+        spaces
+            .iter()
+            .all(|s| b.history_floor_of(s) == Some(101.) && b.history_of(s).len() == MAX_HISTORY)
+    );
+    b.set_history_view("", vec![entry("https://a.com/", 1.)]);
+    assert_eq!(b.history_floor_of(&spaces[4]), None);
 }

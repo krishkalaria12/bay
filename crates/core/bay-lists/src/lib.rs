@@ -16,14 +16,15 @@ mod hosts;
 mod settings;
 
 pub use catalogue::{Catalogue, CatalogueList};
-pub use files::{Built, ListSource, Stored};
+pub use files::{Built, ListSource, Source, Stored};
 pub use hosts::{covers, host_of};
 pub use settings::{CustomList, LiveSettings, MY_FILTERS, Settings};
 
 /// adblock-rust's version, shown in Settings › Privacy.
 pub const VERSION: &str = "adblock-rust 0.13.5";
 
-/// Bump with a change to how lists compile (the crate, its features): every cached engine is rebuilt.
+/// Bump with a change to how lists compile (the crate, its features): every cached engine is rebuilt, and a bundled
+/// stand-in from before isn't used.
 pub const ENGINE_FORMAT: &str = "bay-adblock 7";
 
 /// When the hosts first check for list updates after launch, in seconds.

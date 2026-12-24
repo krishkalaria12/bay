@@ -408,7 +408,7 @@ impl Browser {
             }
         }
         if !shared && !self.orphaned_profile_data.contains(&engine) {
-            self.orphaned_profile_data.push(engine);
+            self.orphaned_profile_data.push(engine.clone());
         }
         // Its windows show the fallback space: the tab each showed there, else its most recent one, else a new one.
         let windows: Vec<String> = self
@@ -456,7 +456,9 @@ impl Browser {
         }
         self.spaces.shift_remove(id);
         self.space_order = space_order;
-        self.history.remove(id);
+        if !shared {
+            self.history.remove(&engine);
+        }
         self.groups.retain(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);
         self.cleaned_tabs.retain(|c| c.tab.space_id != id);

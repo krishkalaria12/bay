@@ -804,16 +804,18 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 |done| crate::platform::files::choose_files(parent, done),
                 move |files, cx| {
                     crate::prompts::change_store(cx, move |b| {
-                        for url in files {
-                            b.new_tab(
-                                &window_id,
-                                NewTab {
-                                    url: Some(url),
-                                    space_id: space.clone(),
-                                    ..Default::default()
-                                },
-                            );
-                        }
+                        b.opening_together(|b| {
+                            for url in files {
+                                b.new_tab(
+                                    &window_id,
+                                    NewTab {
+                                        url: Some(url),
+                                        space_id: space.clone(),
+                                        ..Default::default()
+                                    },
+                                );
+                            }
+                        });
                     });
                 },
             );

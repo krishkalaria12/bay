@@ -437,8 +437,7 @@ impl CommandBarSource {
         b.windows
             .get(window)
             .filter(|w| !w.incognito)
-            .and_then(|w| b.history.get(&w.space_id))
-            .map_or(0, Vec::len)
+            .map_or(0, |w| b.history_of(&w.space_id).len())
             < self.history_len
     }
 
@@ -654,10 +653,11 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
             source.hosts.insert(host.into_owned());
         }
     }
-    if !w.incognito
-        && let Some(history) = b.history.get(&space)
-    {
-        source.add_history(history, &SearchTemplates::new(b.settings.search_engines()));
+    if !w.incognito {
+        source.add_history(
+            b.history_of(&space),
+            &SearchTemplates::new(b.settings.search_engines()),
+        );
     }
     source
 }
@@ -913,7 +913,7 @@ mod tests {
             visit("https://google.com/search?q=red+pandas&tbm=vid"),
             visit("https://duckduckgo.com/?q=red+pandas"),
         ]);
-        b.history.insert(space.clone(), visits);
+        b.set_history_view(&b.engine_profile(&space), visits);
         let source = suggestion_source(&b, &window);
         let rows = source.suggest("red pan", &options()).items;
         let searches: Vec<_> = rows.iter().filter_map(|row| source.search(row)).collect();
@@ -941,8 +941,8 @@ mod tests {
             incognito: true,
             ..Default::default()
         });
-        b.history
-            .insert(b.windows[&private].space_id.clone(), vec![visit(newest)]);
+        let private_profile = b.engine_profile(&b.windows[&private].space_id);
+        b.set_history_view(&private_profile, vec![visit(newest)]);
         assert!(
             suggestion_source(&b, &private)
                 .suggestions

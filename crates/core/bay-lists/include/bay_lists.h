@@ -60,8 +60,9 @@ bool bay_lists_set_user_filters(const BayLists *lists, const char *text);
 bool bay_lists_save(const BayLists *lists);
 
 // `timing`: the host's request-filter timing, {"lookups", "averageLookupMicros", "maxLookupMicros"}, or null.
-// Stats: {"ready", "enabled", "networkFilters", "cosmeticFilters", "parseMs", "lookups", "averageLookupMicros",
-// "maxLookupMicros"}.
+// Stats: {"ready", "readyMs", "readyFrom", "enabled", "networkFilters", "cosmeticFilters", "parseMs", "lookups",
+// "averageLookupMicros", "maxLookupMicros"}. readyMs: from bay_lists_open to the first engine applied, and readyFrom
+// its "source" (bay_lists_built_report); null until then.
 char *bay_lists_stats(const BayLists *lists, const char *timing);
 // Settings › Privacy: {"enabled", "version", "lists": [{"id", "title", "category", "enabled", "defaultOn",
 // "filters"}], "allowedHosts", "allowedPages", "stats"}.
@@ -83,7 +84,11 @@ int32_t bay_lists_store(const char *directory, const char *id, const uint8_t *bo
 // same, else compiles and caches it; `resources` is the scriptlet and redirect resources file, or null. Blocks on the
 // disk and the CPU. Apply it with bay_lists_apply or free it with bay_lists_built_free.
 BayListsBuilt *bay_lists_build(const char *directory, const char *lists, const char *resources, bool use_cache);
-// {"lists": n, "ms": n, "cached": bool, "resources": bool}.
+// The app's stand-in engine (bundled/engine.dat, made with the bundled lists), to apply while bay_lists_build compiles
+// `lists` for the first time. Null when the cache answers for them anyway, or the stand-in doesn't fit them. Blocks on
+// the disk, for a few hundredths of a second.
+BayListsBuilt *bay_lists_stand_in(const char *directory, const char *bundled, const char *lists, const char *resources);
+// {"lists": n, "ms": n, "source": "cache" | "standIn" | "lists", "resources": bool}.
 char *bay_lists_built_report(const BayListsBuilt *built);
 // Takes the build as the current engine (its counts and timing go into the stats) and gives the engine to the
 // caller, who frees it with bay_blocker_free. Consumes `built`.
