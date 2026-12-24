@@ -65,6 +65,10 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn source(&self) -> Option<&DragSource> {
+        self.run.as_ref().map(|run| &run.source)
+    }
+
     pub fn is_idle(&self) -> bool {
         self.run.is_none() && self.landing.is_none() && self.motion.is_idle()
     }
@@ -100,6 +104,7 @@ struct Picture {
 pub struct Ghost {
     title: SharedString,
     picture: Option<Picture>,
+    over_easels: bool,
 }
 /// How many tabs are dragged, on the card's corner.
 const COUNT: f32 = 18.;
@@ -109,6 +114,10 @@ impl Render for Ghost {
         let Some(p) = &self.picture else {
             return div().into_any_element();
         };
+        // The tab preview is as wide as the sidebar and would cover the highlighted name.
+        if self.over_easels {
+            return div().into_any_element();
+        }
         let glyph = p
             .view
             .update(cx, |view, cx| {
@@ -244,7 +253,11 @@ pub fn begin(
         )
     });
     let picture = setup.as_ref().map(|(_, _, p)| p.clone());
-    let ghost = cx.new(|_| Ghost { title, picture });
+    let ghost = cx.new(|_| Ghost {
+        title,
+        picture,
+        over_easels: false,
+    });
     if let (Some(view), Some((keys, frame, p))) = (view, setup) {
         let now = crate::motion::now();
         let reduced = cx.reduce_motion();
@@ -350,7 +363,8 @@ pub fn end(
         } else {
             f64::from(f32::from(point.x)) > width + 40.
         };
-    let retain = run.keys.len() == 1
+    let retain = !run.ghost.read(cx).over_easels
+        && run.keys.len() == 1
         && !run.tile
         && !target.is_some_and(|t| {
             t.into.is_some() || matches!(&t.drop,bay_runtime::sidebar::Drop::Tabs(p) if p.pinned)
@@ -434,9 +448,20 @@ pub fn cancel(
     true
 }
 
+pub(super) fn over_easels(view: &BrowserWindow, over: bool, cx: &mut App) {
+    if let Some(run) = &view.sidebar.drag.run
+        && run.ghost.read(cx).over_easels != over
+    {
+        run.ghost.update(cx, |ghost, cx| {
+            ghost.over_easels = over;
+            cx.notify();
+        });
+    }
+}
+
 pub fn scroll(view: &mut BrowserWindow, point: Point<Pixels>, bounds: Bounds<Pixels>) {
     if let Some(run) = &mut view.sidebar.drag.run {
-        run.scroll = Some((point, bounds));
+        run.scroll = bounds.contains(&point).then_some((point, bounds));
     }
 }
 

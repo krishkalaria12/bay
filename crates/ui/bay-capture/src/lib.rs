@@ -661,6 +661,49 @@ fn keep_in_library(
     pages.keep_picture(&image.path, name, source, cx)
 }
 
+fn draggable_capture<'a>(host: &Host, tab: &str, cx: &'a App) -> Option<&'a CaptureState> {
+    let b = host.store(cx);
+    let window = &b.tabs.get(tab)?.window_id;
+    let state = cx.try_global::<CaptureState>()?;
+    (bay_runtime::library::lists::public_window(b, window)
+        && !state.placing.contains_key(tab)
+        && state.captures.phase(tab) == Some(bay_runtime::capture::session::Phase::Ready))
+    .then_some(state)
+}
+
+/// Resolve the exact preview on release, before making a permanent copy.
+pub fn drop_preview(
+    host: &Host,
+    tab: &str,
+    generation: u64,
+    path: &str,
+    cx: &mut App,
+    save: impl FnOnce(&str, Option<CaptureSource>, &mut App) -> bool,
+) -> bool {
+    let Some(state) = draggable_capture(host, tab, cx) else {
+        return false;
+    };
+    let Some(session) = state.captures.ready(tab) else {
+        return false;
+    };
+    let Some(image) = session.image.as_ref() else {
+        return false;
+    };
+    if !state.captures.current(tab, generation) || image.path != path {
+        return false;
+    }
+    let source = state
+        .documents
+        .get(tab)
+        .and_then(|doc| doc.source(session.area.as_ref()));
+    let name = session.name.clone();
+    let saved = save(&name, source, cx);
+    if saved {
+        host.update(cx, |pages, cx| close(pages, tab, cx));
+    }
+    saved
+}
+
 /// Save to Library, or Add to Easel (`to_easel`: the Easel menu, then the capture goes once it's on one).
 fn to_library(host: &Host, tab_id: &str, to_easel: bool, cx: &mut App) {
     if state(cx).placing.contains_key(tab_id) {

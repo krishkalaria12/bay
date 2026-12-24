@@ -104,7 +104,6 @@ NNCoreBootstrapDelegate *gBootstrap;
 bool gScratchDataDir = false;
 bool gAppKitWillFinish = false;
 bool gAppKitDidFinish = false;
-NSArray<NSURL *> *gPendingLaunchURLs;
 NSString *gPreloadedPageScript;
 dispatch_group_t gPageScriptGroup;
 
@@ -176,19 +175,19 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
   NSNotification *note = [NSNotification notificationWithName:NSApplicationWillFinishLaunchingNotification object:NSApp];
   if (gAppKitWillFinish && [gAppDelegate respondsToSelector:@selector(applicationWillFinishLaunching:)])
     [gAppDelegate applicationWillFinishLaunching:note];
+  // The engine bridge holds these opens until the app registers its handler. Forward them before the
+  // launch callbacks so the app can distinguish a link launch from an ordinary Dock launch.
+  if (launchURLs.count && [gAppDelegate respondsToSelector:@selector(application:openURLs:)])
+    [gAppDelegate application:NSApp openURLs:launchURLs];
   if (!gAppKitDidFinish) {
     NSLog(@"[nncore] app delegate %@ set before AppKit finished launching", NSStringFromClass([gAppDelegate class]));
-    // AppKit sends it the launch callbacks; the URLs the bootstrap delegate held follow them (the
-    // DidFinishLaunching observer).
-    gPendingLaunchURLs = launchURLs;
+    // AppKit sends the remaining launch callbacks itself.
     return;
   }
   note = [NSNotification notificationWithName:NSApplicationDidFinishLaunchingNotification object:NSApp];
   if ([gAppDelegate respondsToSelector:@selector(applicationDidFinishLaunching:)])
     [gAppDelegate applicationDidFinishLaunching:note];
   NSLog(@"[nncore] app delegate %@ launched", NSStringFromClass([gAppDelegate class]));
-  if (launchURLs.count && [gAppDelegate respondsToSelector:@selector(application:openURLs:)])
-    [gAppDelegate application:NSApp openURLs:launchURLs];
 }
 
 - (void)engineWillShutDown {
@@ -350,15 +349,6 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
                                                    queue:nil
                                               usingBlock:^(NSNotification *) {
                                                 gAppKitDidFinish = true;
-                                                // After the delegate's own applicationDidFinishLaunching: (AppKit
-                                                // calls it from this same notification, in no set order).
-                                                if (!gPendingLaunchURLs.count) return;
-                                                dispatch_async(dispatch_get_main_queue(), ^{
-                                                  NSArray<NSURL *> *urls = gPendingLaunchURLs;
-                                                  gPendingLaunchURLs = nil;
-                                                  if (urls.count && [gAppDelegate respondsToSelector:@selector(application:openURLs:)])
-                                                    [gAppDelegate application:NSApp openURLs:urls];
-                                                });
                                               }];
 
   std::vector<std::string> extra = {
