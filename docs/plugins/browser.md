@@ -57,7 +57,7 @@ duplicate layout members, stale targets and mixed-space layouts before changing 
 | `moveToSpace` | `tabId`, `spaceId` | Move the tab to another space sharing this profile and show it. |
 | `group` | `tabIds`, optional `name` | Group 2–100 distinct unpinned pages in the supplied order. |
 | `ungroup` | `groupId` | Dissolve a visible group while retaining its pages. |
-| `split` | `tabIds`, `orientation`, optional `sizes` | Use 2–3 tabs, horizontal or vertical. Give each pane a fraction of at least 0.05, totaling 1. |
+| `split` | `tabIds`, `orientation`, optional `sizes` | Use 2–4 tabs, horizontal or vertical. Give each pane a fraction of at least 0.05, totaling 1. |
 | `unsplit` | `splitId` | Separate panes without closing the tabs. |
 | `switchSpace` | `spaceId` | Switch within the current profile if the target page belongs to this window. |
 | `createProfile` | `name` | Create a fresh independent space and profile without switching focus or gaining access to it. |
