@@ -220,6 +220,8 @@ pub struct Roles {
     pub control_hover: Rgba,
     pub control_pressed: Rgba,
     pub control_edge: Rgba,
+    /// The light along the top of a control on the glass frame, or `None` where there's no glass under it.
+    pub shine: Option<Rgba>,
     pub field: Rgba,
     pub field_edge: Rgba,
     /// The outline of an empty checkbox or radio mark, which is all there is of it.
@@ -306,6 +308,31 @@ pub(crate) fn readable(ink: Rgba, alpha: f32, least: f64, ground: &[Rgba]) -> Rg
 }
 
 impl Roles {
+    /// The controls of the glass frame: clear, so they lighten what shows through them, and lit along their top.
+    fn on_glass(self) -> Self {
+        let light = |a: f32| ink(WHITE, a);
+        if self.dark {
+            return Self {
+                control: light(0.08),
+                control_hover: light(0.13),
+                control_pressed: light(0.18),
+                control_edge: light(0.10),
+                shine: Some(light(0.22)),
+                ..self
+            };
+        }
+        Self {
+            hovered: light(0.30),
+            selected: light(0.50),
+            control: light(0.38),
+            control_hover: light(0.55),
+            control_pressed: light(0.70),
+            control_edge: ink(BLACK, 0.10),
+            shine: Some(light(0.90)),
+            ..self
+        }
+    }
+
     /// `hue` as text on `ground`: itself where it reads, else as little of the text's own color over it as makes it.
     pub fn readable(&self, hue: Rgba, ground: &[Rgba]) -> Rgba {
         const STEPS: u8 = 10;
@@ -347,7 +374,7 @@ impl Theme {
                 }
                 return Roles {
                     ground: shown,
-                    ..self.roles_over(self.frame_at_worst(), panel)
+                    ..self.roles_over(self.frame_at_worst(), panel).on_glass()
                 };
             }
             Ground::Page => [read(self.page_color()); 2],
@@ -417,6 +444,7 @@ impl Theme {
             control_hover: pick(wash(0.15), ink(BLACK, 0.09)),
             control_pressed: pick(wash(0.21), ink(BLACK, 0.13)),
             control_edge: edge(pick_f(dark, 0.14, 0.14)),
+            shine: None,
             field: pick(ink(BLACK, 0.25), rgb(WHITE)),
             field_edge: edge(pick_f(dark, 0.16, 0.18)),
             mark_edge: wash(if more { 0.7 } else { pick_f(dark, 0.42, 0.46) }),

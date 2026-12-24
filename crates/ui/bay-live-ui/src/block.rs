@@ -13,7 +13,7 @@ use bay_live::{CompletionState, FolderState, LiveItem};
 use bay_runtime::sidebar;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
-use bay_widgets::ui::{IconButton, IconButtonSize, Spinner, ink, text, typed};
+use bay_widgets::ui::{IconButton, IconButtonSize, Spinner, ink, raised, text, typed};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Div, Entity, MouseButton, SharedString, Stateful, div, img, prelude::*, px,
@@ -37,6 +37,8 @@ const ICON: f32 = 16.;
 const SLOT: f32 = IconButtonSize::Small.side();
 /// The unread pip.
 const PIP: f32 = 5.;
+/// How much of the shown row's card there is on a light glass frame.
+const ON_GLASS: f32 = 0.85;
 /// How thick the outline of the row the keyboard is on is.
 const OUTLINE: f32 = 2.;
 
@@ -58,7 +60,8 @@ pub struct SelectedRow {
 }
 
 impl SelectedRow {
-    /// A light card in light, white on a frame of any color; a wash of `frame`'s own text in dark.
+    /// A light card in light, white on a frame of any color and a little clear on glass; a wash of `frame`'s own text
+    /// in dark.
     pub fn new(theme: &Theme, frame: &Roles) -> Self {
         if theme.dark {
             return Self {
@@ -68,9 +71,18 @@ impl SelectedRow {
             };
         }
         let panel = theme.roles(Ground::Panel);
+        let (fill, edge) = if frame.shine.is_some() {
+            let clear = bay_theme::Rgba {
+                a: ON_GLASS,
+                ..panel.field
+            };
+            (clear, frame.control_edge)
+        } else {
+            (panel.field, panel.field_edge)
+        };
         Self {
-            fill: ink(panel.field),
-            edge: ink(panel.field_edge),
+            fill: ink(fill),
+            edge: ink(edge),
             text: ink(panel.text),
         }
     }
@@ -702,6 +714,7 @@ fn item_row(
                     .inset_0()
                     .rounded(px(row_corner()))
                     .border(px(SelectedRow::border(r)))
+                    .shadow(raised(r))
                     .border_color(ctx.selected.edge);
                 d.bg(ctx.selected.fill).child(edge)
             } else {

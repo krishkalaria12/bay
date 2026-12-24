@@ -1,6 +1,6 @@
 //! The window's glass frame: text reads on it whatever the desktop is.
 
-use bay_theme::design::{Ground, TEXT_CONTRAST, contrast_on};
+use bay_theme::design::{Ground, TEXT_CONTRAST, contrast_on, over};
 use bay_theme::frame::material;
 use bay_theme::{Rgba, theme_for};
 
@@ -107,5 +107,34 @@ fn an_inactive_glass_frame_has_the_colors_of_its_solid_one() {
                 }
             }
         }
+    }
+}
+
+#[test]
+fn only_the_glass_frames_controls_shine() {
+    for mode in ["light", "dark"] {
+        let glass = theme_for(&format!("blue:{mode}:glass"));
+        assert!(glass.roles(Ground::Window).shine.is_some());
+        assert!(glass.roles(Ground::Page).shine.is_none());
+        assert!(glass.roles(Ground::Panel).shine.is_none());
+        for solid in [format!("blue:{mode}"), format!("blue:{mode}!contrast")] {
+            let roles = theme_for(&solid).roles(Ground::Window);
+            assert!(roles.shine.is_none(), "{solid}");
+        }
+    }
+}
+
+#[test]
+fn a_light_glass_frames_controls_are_lighter_than_it() {
+    let theme = theme_for("blue:light:glass");
+    let roles = theme.roles(Ground::Window);
+    let [under, _] = roles.ground;
+    for fill in [
+        roles.hovered,
+        roles.control,
+        roles.control_hover,
+        roles.control_pressed,
+    ] {
+        assert!(over(fill, under).g > under.g);
     }
 }

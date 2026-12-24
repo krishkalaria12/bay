@@ -15,7 +15,7 @@ use bay_runtime::unread::{Unread, unread_from_title, unread_label};
 use bay_state::store::StripEntry;
 use bay_theme::design::{Ground, Roles, TextRole, corner, over, space};
 use bay_theme::{Theme, parse_color};
-use bay_widgets::ui::{IconButton, IconButtonSize, ink, picture_button, typed};
+use bay_widgets::ui::{IconButton, IconButtonSize, ink, picture_button, shine, typed};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div,
@@ -468,6 +468,7 @@ fn dock(
         .border(px(0.5))
         .border_color(ink(r.control_edge))
         .bg(ink(r.control))
+        .shadow(shine(r))
         .flex()
         .items_center()
         .child(

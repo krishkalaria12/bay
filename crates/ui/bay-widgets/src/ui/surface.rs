@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use bay_theme::Theme;
-use bay_theme::design::Depth;
+use bay_theme::design::{Depth, Roles};
 use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 use gpui::{
     AnyElement, App, BackdropAppearance, Bounds, BoxShadow, Corners, Element, ElementId,
@@ -13,6 +13,9 @@ use gpui::{
 };
 
 use super::ink;
+
+/// How far down the light on a control's top reaches, in points.
+const SHINE: f32 = 1.;
 
 thread_local! {
     static REDUCE_TRANSPARENCY: Cell<bool> = const { Cell::new(false) };
@@ -75,6 +78,28 @@ fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
         spread_radius: px(0.),
         inset: false,
     }
+}
+
+/// The light along the top of a control on the glass frame, and none on a solid one.
+pub fn shine(roles: &Roles) -> Vec<BoxShadow> {
+    let light = |color| BoxShadow {
+        color: ink(color).into(),
+        offset: gpui::point(px(0.), px(SHINE)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    roles.shine.map(light).into_iter().collect()
+}
+
+/// The shine and, in light, the small shadow of what's raised from the glass frame: the shown tab. In dark its fill is
+/// a wash, which a shadow under it would dull.
+pub fn raised(roles: &Roles) -> Vec<BoxShadow> {
+    let mut lit = shine(roles);
+    if roles.shine.is_some() && !roles.dark {
+        lit.push(box_shadow(Depth::Knob.shadow(false)));
+    }
+    lit
 }
 
 /// A floating surface round its children. It adds no padding.
