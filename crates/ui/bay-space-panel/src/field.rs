@@ -31,6 +31,9 @@ fn dots(dark: bool) -> Arc<Image> {
     })
 }
 
+/// How far the dots' picture reaches past the field, whose edge cuts the picture's own off.
+const BLEED: f32 = 2.;
+
 impl SpacePanel {
     pub(super) fn field(
         &self,
@@ -48,10 +51,17 @@ impl SpacePanel {
             .relative()
             .w(px(width))
             .h(px(height))
-            .rounded(px(corner::CONTROL))
+            .rounded(px(corner::CARD))
             .overflow_hidden()
             .bg(ink(r.group))
-            .child(img(dots(r.dark)).w(px(width)).h(px(height)))
+            .child(
+                img(dots(r.dark))
+                    .absolute()
+                    .left(px(-BLEED))
+                    .top(px(-BLEED))
+                    .w(px(width + 2. * BLEED))
+                    .h(px(height + 2. * BLEED)),
+            )
             .children(
                 self.colors()
                     .iter()
@@ -147,7 +157,7 @@ impl SpacePanel {
                 step: 5.,
                 wraps: true,
             },
-            Ring::Within(corner::CONTROL),
+            Ring::Within(corner::CARD),
             r,
             move |hue, _, cx| turn(hue / 360., distance, cx),
         );
@@ -163,7 +173,7 @@ impl SpacePanel {
                 step: 0.01,
                 wraps: false,
             },
-            Ring::Within(corner::CONTROL),
+            Ring::Within(corner::CARD),
             r,
             move |lightness, _, cx| {
                 let distance = (lightness - BOTTOM_LIGHTNESS) / (TOP_LIGHTNESS - BOTTOM_LIGHTNESS);
