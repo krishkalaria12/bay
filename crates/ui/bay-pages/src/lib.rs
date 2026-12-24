@@ -13,7 +13,7 @@ pub mod tidy_name;
 use std::collections::HashMap;
 
 use bay_theme::Theme;
-use bay_theme::design::{Roles, corner, space};
+use bay_theme::design::{Ground, Roles, corner, space};
 use bay_widgets::MenuItem;
 use bay_widgets::ui::letter_tile;
 use gpui::{
@@ -113,6 +113,26 @@ fn window_theme(
         ..Default::default()
     };
     bay_theme::theme_for_rc(&bay_theme::theme_key(browser, window_id, None, &look))
+}
+
+/// The color of what the app draws itself in a window's page, which glass over it can't see: one of its own pages, or
+/// nothing yet. `None` over a web page.
+pub fn page_behind(
+    browser: &bay_state::Browser,
+    window_id: &str,
+    theme: &Theme,
+) -> Option<bay_theme::Rgba> {
+    let tab = browser
+        .active_tab_id_ref(window_id, None)
+        .and_then(|id| browser.tabs.get(id));
+    let ground = match tab {
+        Some(tab) if bay_state::model::internal_page_of(tab.destination()).is_some() => {
+            Ground::Page
+        }
+        Some(tab) if !tab.url.is_empty() => return None,
+        _ => Ground::Window,
+    };
+    Some(theme.roles(ground).ground[0])
 }
 
 /// A page's icon from the engine, else its site's first letter.

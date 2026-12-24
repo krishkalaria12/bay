@@ -53,8 +53,10 @@ pub use surface::{
     surface_presence,
 };
 
+use std::sync::{Arc, LazyLock};
+
 use bay_theme::design::{Roles, TextRole};
-use gpui::{App, Div, FontWeight, SharedString, Styled, Window, div, px};
+use gpui::{App, Div, FontFeatures, FontWeight, SharedString, Styled, Window, div, px};
 
 /// A design colour as GPUI's.
 #[inline]
@@ -73,6 +75,13 @@ pub fn typed<E: Styled>(element: E, role: TextRole) -> E {
         .text_size(px(role.size()))
         .line_height(px(role.line()))
         .font_weight(FontWeight(f32::from(role.weight())))
+}
+
+/// Digits as wide as each other, so a number keeps its place as it changes.
+pub fn even_digits() -> FontFeatures {
+    static DIGITS: LazyLock<FontFeatures> =
+        LazyLock::new(|| FontFeatures(Arc::new(vec![("tnum".into(), 1)])));
+    DIGITS.clone()
 }
 
 /// Text in a role and colour.

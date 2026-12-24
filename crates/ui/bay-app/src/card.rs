@@ -16,7 +16,7 @@ use bay_theme::design::Ground;
 use bay_widgets::ui::{Button, ButtonKind, Modal, Question, SurfaceRole, solid_look};
 use bay_widgets::{Icon, color};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, CursorStyle, Div, Hsla, MouseButton, Role,
+    Animation, AnimationExt, AnyElement, Context, CursorStyle, Div, Hsla, MouseButton, Role,
     SharedString, Stateful, div, prelude::*, px, rgb, rgba,
 };
 
@@ -231,6 +231,7 @@ pub fn render(
             focused,
             in_split,
             fullscreen.as_deref() == Some(tab_id),
+            window,
             cx,
         ));
     }
@@ -318,6 +319,7 @@ fn pane(
     focused: bool,
     in_split: bool,
     fullscreen: bool,
+    window: &mut gpui::Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let shell = view.shell.read(cx);
@@ -337,7 +339,6 @@ fn pane(
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
     let blank = tab.url.is_empty();
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
-    let find = b.find.get(tab_id).filter(|f| f.open && !blank).cloned();
     let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
     let auto_hide = toolbar
         && card.tab_layout_top
@@ -434,9 +435,14 @@ fn pane(
         if (!toolbar || fullscreen) && !card.small && loading {
             body = body.child(load_glow(theme));
         }
-        if let Some(find) = find {
-            body = body.child(find_bar(view, theme, tab_id, &find, cx));
-        }
+        body = body.children(crate::window::find::bar(
+            view,
+            theme,
+            tab_id,
+            rect.width as f32,
+            window,
+            cx,
+        ));
         body = body.children(crate::ask::card(view, theme, tab_id, cx));
         if let Some(swipe) = nav_swipe {
             let icons = swipe_favicons(view, tab_id, &swipe, cx);
@@ -1279,276 +1285,7 @@ fn load_glow(theme: &Theme) -> AnyElement {
         .into_any_element()
 }
 
-// MARK: Find (find/FindBar.tsx)
-
-fn find_bar(
-    view: &BrowserWindow,
-    theme: &Theme,
-    tab_id: &str,
-    find: &bay_state::store::FindState,
-    cx: &mut Context<BrowserWindow>,
-) -> AnyElement {
-    let none = find.count == Some(0) && !find.query.is_empty();
-    let ink = (
-        color(&theme.text_primary).into(),
-        color(&theme.selection).into(),
-    );
-    for field in [view.find_field.clone(), view.replace_field.clone()] {
-        field.update(cx, |f, cx| f.set_ink(ink.0, ink.1, cx));
-    }
-    let separator = if theme.dark {
-        rgba(0xffffff1f)
-    } else {
-        rgba(0x0000001a)
-    };
-    let error = if theme.dark {
-        rgb(0xff6b63)
-    } else {
-        rgb(0xc93333)
-    };
-    let has_matches = find.count.is_some_and(|c| c > 0);
-    let (up, down, close) = (cx.entity(), cx.entity(), cx.entity());
-    let (t1, t2, t3) = (tab_id.to_owned(), tab_id.to_owned(), tab_id.to_owned());
-    let small = |id: &'static str, symbol: &'static str, enabled: bool| {
-        div()
-            .id(id)
-            .size(px(26.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .role(Role::Button)
-            .when(enabled, |b| {
-                b.hover(|b| b.bg(color(&theme.toolbar_hover)))
-                    .active(|b| b.bg(color(&theme.toolbar_pressed)))
-            })
-            .child(
-                Icon::new(symbol)
-                    .size(if symbol == "xmark" { 11. } else { 12. })
-                    .color(color(if enabled {
-                        &theme.icon
-                    } else {
-                        &theme.icon_disabled
-                    })),
-            )
-    };
-    let count: AnyElement = if none {
-        div()
-            .mr(px(6.))
-            .text_size(px(12.))
-            .text_color(error)
-            .child("No matches")
-            .into_any_element()
-    } else if let (Some(count), false) = (find.count, find.query.is_empty()) {
-        div()
-            .mr(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .text_size(px(12.))
-            .child(
-                div()
-                    .text_color(color(&theme.text_primary))
-                    .child(SharedString::from(find.active.to_string())),
-            )
-            .child(div().w(px(1.)).h(px(12.)).bg(separator))
-            .child(
-                div()
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(count.to_string())),
-            )
-            .into_any_element()
-    } else {
-        div().into_any_element()
-    };
-    let replace_row = find.replace.unwrap_or(false).then(|| {
-        let (one, all) = (cx.entity(), cx.entity());
-        let (r1, r2) = (tab_id.to_owned(), tab_id.to_owned());
-        let enabled = !find.query.is_empty();
-        div()
-            .border_t(px(1.))
-            .border_color(separator)
-            .h(px(38.))
-            .pl(px(11.))
-            .pr(px(6.))
-            .flex()
-            .items_center()
-            .gap(px(4.))
-            .child(
-                div()
-                    .size(px(16.))
-                    .mr(px(3.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new("arrow.triangle.swap")
-                            .size(12.)
-                            .color(color(&theme.text_secondary)),
-                    ),
-            )
-            .child(div().ml(px(-3.)).flex_1().child(view.replace_field.clone()))
-            .when_some(view.find_note.clone(), |row, (text, is_error)| {
-                row.child(
-                    div()
-                        .mr(px(2.))
-                        .text_size(px(12.))
-                        .text_color(if is_error {
-                            error
-                        } else {
-                            color(&theme.text_secondary)
-                        })
-                        .child(SharedString::from(text)),
-                )
-            })
-            .child(
-                text_button("replace-one", "Replace", enabled, theme).on_click(move |_, _, cx| {
-                    one.update(cx, |view, cx| view.replace_in_page(&r1, false, cx))
-                }),
-            )
-            .child(
-                text_button("replace-all", "All", enabled, theme).on_click(move |_, _, cx| {
-                    all.update(cx, |view, cx| view.replace_in_page(&r2, true, cx))
-                }),
-            )
-    });
-    div()
-        .id("find-bar")
-        .absolute()
-        .top(px(10.))
-        .right(px(12.))
-        .w(px(340.))
-        .key_context("FindBar")
-        .occlude()
-        .role(Role::Search)
-        .aria_label("Find on Page")
-        .with_animation(
-            SharedString::from(format!("find-in:{tab_id}")),
-            Animation::new(Duration::from_millis(160)).with_easing(|t| 1. - (1. - t).powi(3)),
-            |bar, t| bar.opacity(t).mt(px(-6. * (1. - t))),
-        )
-        .child(
-            div()
-                .rounded(px(12.))
-                .bg(color(&theme.panel))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                    offset: gpui::point(px(0.), px(6.)),
-                    blur_radius: px(16.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-                .child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div()
-                                .h(px(40.))
-                                .pl(px(11.))
-                                .pr(px(4.))
-                                .flex()
-                                .items_center()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .size(px(16.))
-                                        .flex()
-                                        .items_center()
-                                        .justify_center()
-                                        .child(
-                                            Icon::new("magnifyingglass")
-                                                .size(13.)
-                                                .color(color(&theme.text_secondary)),
-                                        ),
-                                )
-                                // The shared field pads its text by 4 pt, AppKit's by 1.
-                                .child(div().ml(px(2.)).flex_1().child(view.find_field.clone()))
-                                .child(count)
-                                .when(view.has_outline(tab_id, cx), |row| {
-                                    let browser = cx.entity();
-                                    row.child(
-                                        small("find-outline", "text.alignleft", true)
-                                            .aria_label("Page outline")
-                                            .on_click(move |_, window, cx| {
-                                                browser.update(cx, |view, cx| {
-                                                    view.show_outline(window, cx)
-                                                })
-                                            }),
-                                    )
-                                })
-                                .child(small("find-up", "chevron.up", has_matches).on_click(
-                                    move |_, _, cx| {
-                                        if has_matches {
-                                            up.update(cx, |v, cx| v.find_step(&t1, false, cx));
-                                        }
-                                    },
-                                ))
-                                .child(small("find-down", "chevron.down", has_matches).on_click(
-                                    move |_, _, cx| {
-                                        if has_matches {
-                                            down.update(cx, |v, cx| v.find_step(&t2, true, cx));
-                                        }
-                                    },
-                                ))
-                                .child(div().w(px(1.)).h(px(18.)).mx(px(3.)).bg(separator))
-                                .child(
-                                    small("find-close", "xmark", true)
-                                        .aria_label("Done")
-                                        .on_click(move |_, window, cx| {
-                                            close.update(cx, |v, cx| v.close_find(&t3, window, cx))
-                                        }),
-                                ),
-                        )
-                        .children(replace_row),
-                ),
-        )
-        .into_any_element()
-}
-
-fn text_button(
-    id: &'static str,
-    title: &'static str,
-    enabled: bool,
-    theme: &Theme,
-) -> Stateful<Div> {
-    div()
-        .id(id)
-        .h(px(26.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .role(Role::Button)
-        .aria_label(title)
-        .aria_disabled(!enabled)
-        .text_color(color(if enabled {
-            &theme.text_primary
-        } else {
-            &theme.icon_disabled
-        }))
-        .when(enabled, |b| {
-            b.keyboard_control(theme.dark)
-                .hover(|b| b.bg(color(&theme.toolbar_hover)))
-                .active(|b| b.bg(color(&theme.toolbar_pressed)))
-        })
-        .child(title)
-}
-
 /// The keys the card's fields take.
-pub fn bind_keys(cx: &mut App) {
-    use gpui::KeyBinding;
-    cx.bind_keys([
-        KeyBinding::new("escape", crate::window::CloseFind, Some("FindBar")),
-        KeyBinding::new("enter", crate::window::FindNext, Some("FindBar")),
-        KeyBinding::new("shift-enter", crate::window::FindPrevious, Some("FindBar")),
-    ]);
-}
-
 /// The favicons of a held swipe's history list (SwipeOverlay.tsx DestinationList's useHistoryFavicons).
 fn swipe_favicons(
     view: &BrowserWindow,

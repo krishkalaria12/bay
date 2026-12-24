@@ -14,8 +14,9 @@ func registerSwitcherServices() {
     }
     switch event.keyCode {
     case 53: MacServices.emit("switcher.input", "cancel")
-    case 124: MacServices.emit("switcher.input", "next")
-    case 123: MacServices.emit("switcher.input", "previous")
+    case 36, 76: MacServices.emit("switcher.input", "commit")
+    case 124, 125: MacServices.emit("switcher.input", "next")
+    case 123, 126: MacServices.emit("switcher.input", "previous")
     case 48 where event.modifierFlags.contains(.control): return event
     default: break
     }
