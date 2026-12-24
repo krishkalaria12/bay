@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use bay_core::input::url::host_of;
-use bay_runtime::media::player::session_list_frame;
+use bay_runtime::media::player::{SESSION_ROW, session_list_frame};
 use bay_runtime::media::state::SessionList;
 use bay_runtime::media::{
     MINI_PLAYER_ART, MINI_PLAYER_CONTROLS_WIDTH, MINI_PLAYER_HEIGHT, MINI_PLAYER_INSET,
@@ -13,6 +13,11 @@ use bay_runtime::media::{
 };
 use bay_state::model::Tab;
 use bay_theme::Theme;
+use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Side, SurfaceLook, panel_heading,
+    text,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
     Animation, AnimationExt, AnyElement, App, Context, Div, FontWeight, Image, SharedString,
@@ -661,10 +666,11 @@ pub fn session_list<W: MediaWindow>(
 pub fn sessions_panel(
     view: &MediaPopover,
     window_id: &str,
+    look: SurfaceLook,
     cx: &mut Context<MediaPopover>,
 ) -> Option<Panel> {
     let host = view.host.clone();
-    let theme = view.theme.clone();
+    let r = &look.roles;
     let (anchor, ids, playing) = {
         let state = &host.media(cx).state;
         let ids = state.media_tabs_for_window(host.store(cx), window_id);
@@ -676,82 +682,37 @@ pub fn sessions_panel(
         session_list_frame(anchor, ids.len(), area, view.sidebar_right);
     let rows: Vec<AnyElement> = ids
         .iter()
-        .filter_map(|id| session_row(&host, id, &theme, cx))
+        .filter_map(|id| session_row(&host, id, &view.theme, r, cx))
         .collect();
-    let (pause_host, window) = (host.clone(), window_id.to_owned());
+    let window = window_id.to_owned();
+    let pause = Button::new("media-pause-all", "Pause All", r)
+        .kind(ButtonKind::Plain)
+        .size(ButtonSize::Small)
+        .disabled(!playing)
+        .on_click(move |_, _, cx| {
+            host.change(cx, |host| {
+                super::pause_all(host, &window);
+            });
+        });
+    let title = "Media Tabs";
     let body = div()
         .h(px(height as f32))
-        .p(px(8.))
+        .p(px(space::LABEL))
         .flex()
         .flex_col()
-        .child(
-            div()
-                .h(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .px(px(4.))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_size(px(13.))
-                        .line_height(px(16.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .child("Media Tabs"),
-                )
-                .child(
-                    div()
-                        .id("media-pause-all")
-                        .text_size(px(12.))
-                        .line_height(px(15.))
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(color(if playing {
-                            &theme.accent
-                        } else {
-                            &theme.text_tertiary
-                        }))
-                        .role(gpui::Role::Button)
-                        .child("Pause All")
-                        .when(playing, |d| {
-                            d.on_click(move |_, _, cx| {
-                                pause_host.change(cx, |host| {
-                                    super::pause_all(host, &window);
-                                });
-                            })
-                        }),
-                )
-                .child(
-                    kit::icon_button(
-                        "media-close",
-                        "xmark",
-                        10.,
-                        24.,
-                        7.,
-                        "Close Media Tabs",
-                        &theme,
-                    )
-                    .on_click({
-                        let (host, window) = (host.clone(), window_id.to_owned());
-                        move |_, _, cx| {
-                            host.change(cx, |s| {
-                                close_session_list(s, &window);
-                            });
-                        }
-                    }),
-                ),
-        )
+        .child(panel_heading(r, title, Some(pause.into_any_element())))
         .child(
             div()
                 .id("media-rows")
                 .flex_1()
                 .min_h_0()
-                .mt(px(8.))
                 .overflow_y_scroll()
                 .children(rows),
         );
     Some(Panel {
-        left: left as f32,
+        name: title.into(),
+        look,
+        side: Side::Left(left as f32),
         top: top as f32,
         width: width as f32,
         opening: "sessions".into(),
@@ -759,7 +720,13 @@ pub fn sessions_panel(
     })
 }
 
-fn session_row(host: &Host, tab_id: &str, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+fn session_row(
+    host: &Host,
+    tab_id: &str,
+    theme: &Theme,
+    r: &Roles,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let s = shown(host, tab_id, cx)?;
     let domain = host_of(&s.tab.url);
     let playing = s.session.is_playing();
@@ -768,54 +735,60 @@ fn session_row(host: &Host, tab_id: &str, theme: &Theme, cx: &mut App) -> Option
         title => title.to_owned(),
     };
     let state = if playing { "Playing" } else { "Paused" };
-    let icon = host.tab_icon(tab_id, 18., theme, cx);
-    let button = |id: &str, symbol: &str, name: &str| {
-        kit::icon_button(format!("{id}:{tab_id}"), symbol, 12., 26., 7., name, theme)
+    let note = if domain.is_empty() {
+        state.to_owned()
+    } else {
+        format!("{domain} · {state}")
     };
-    let play = if playing {
+    let icon = host.tab_icon(tab_id, space::BLOCK, theme, cx);
+    let button = |id: &str, symbol: &'static str, name: &'static str| {
+        let id = SharedString::from(format!("{id}:{tab_id}"));
+        IconButton::new(id, symbol, name, r).size(IconButtonSize::Small)
+    };
+    let (play, play_name) = if playing {
         ("pause.fill", "Pause Tab")
     } else {
         ("play.fill", "Play Tab")
     };
-    let mute = if s.tab.muted {
+    let (mute, mute_name) = if s.tab.muted {
         ("speaker.slash.fill", "Unmute Tab")
     } else {
         ("speaker.wave.2.fill", "Mute Tab")
     };
     Some(
         div()
-            .id(SharedString::from(format!("media-row:{tab_id}")))
-            .h(px(48.))
+            .h(px(SESSION_ROW as f32))
+            .flex_none()
+            .px(px(space::SMALL))
             .flex()
             .items_center()
-            .px(px(4.))
-            .gap(px(6.))
-            .rounded(px(7.))
-            .hover(|d| d.bg(color(&theme.row_hover)))
+            .gap(px(space::SMALL))
             .child(icon)
             .child(
                 div()
                     .flex_1()
                     .min_w_0()
-                    .child(kit::line(title, 12.).font_weight(FontWeight::MEDIUM))
-                    .child(
-                        kit::line(format!("{domain} · {state}"), 10.5)
-                            .text_color(color(&theme.text_secondary)),
-                    ),
+                    .child(text(TextRole::Body, r.text, title).truncate())
+                    .child(text(TextRole::Support, r.text_second, note).truncate()),
             )
             .child(
-                button("media-play", play.0, play.1).on_click(ask(host, tab_id, |s, t| {
+                button("media-play", play, play_name).on_click(ask(host, tab_id, |s, t| {
                     super::send(s, t, MediaCommand::Toggle)
                 })),
             )
-            .child(button("media-mute", mute.0, mute.1).on_click(ask(
+            .child(button("media-mute", mute, mute_name).on_click(ask(
                 host,
                 tab_id,
                 super::toggle_mute,
             )))
             .child(
-                kit::prompt_button(format!("media-go:{tab_id}"), "Go to Tab", false, theme)
-                    .on_click(ask(host, tab_id, super::go_to_tab)),
+                Button::new(
+                    SharedString::from(format!("media-go:{tab_id}")),
+                    "Go to Tab",
+                    r,
+                )
+                .size(ButtonSize::Small)
+                .on_click(ask(host, tab_id, super::go_to_tab)),
             )
             .into_any_element(),
     )

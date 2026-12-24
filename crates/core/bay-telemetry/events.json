@@ -260,6 +260,14 @@
         "result": ["opened", "needs_another", "not_found"]
       }
     },
+    "page_prompt_answered": {
+      "group": "Usage",
+      "line": "Which kind of prompt a page showed, such as a permission or a password to save, and whether you accepted, refused or closed it. Never the site or what it asked for. Private windows are not counted.",
+      "fields": {
+        "prompt": ["popups", "device", "permission", "external_app", "password", "autofill"],
+        "answer": ["accepted", "refused", "closed"]
+      }
+    },
     "daily_active": {
       "group": "Even with sharing off",
       "line": "One daily count with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID.",

@@ -1,4 +1,4 @@
-//! A window's toast (components/ui/toasts.ts, split/SplitChrome.tsx SplitToast), shared by every feature: a note at the
+//! A window's toast, shared by every feature: a note at the
 //! foot of the window that goes after a moment (4 s with an action, 2.6 s without), or stays while it's sticky. A new
 //! toast takes the place of the one shown, and waits its own time.
 
@@ -7,7 +7,9 @@ use std::time::Duration;
 
 use bay_runtime::overlay_motion::ToastMotion;
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{TextRole, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{Button, ButtonSize, Surface, SurfaceRole, ink, solid_look, text};
 use gpui::{AnyElement, App, Context, Global, Role, SharedString, div, prelude::*, px};
 
 use crate::window::BrowserWindow;
@@ -184,24 +186,10 @@ pub fn toast_layer(
     let (id, toast) = (shown.id, shown.toast);
     let progress = shown.motion.value(crate::motion::now(), cx.reduce_motion()) as f32;
     let window_id = view.id.clone();
-    let button = |label: &'static str| {
-        div()
-            .id("toast-action")
-            .flex_none()
-            .h(px(24.))
-            .px(px(10.))
-            .flex()
-            .items_center()
-            .rounded(px(7.))
-            .bg(color(&theme.url_pill))
-            .hover(|b| b.bg(color(&theme.toolbar_hover)))
-            .active(|b| b.bg(color(&theme.toolbar_pressed)))
-            .role(Role::Button)
-            .text_size(px(12.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(color(&theme.text_primary))
-            .child(label)
-    };
+    let look = solid_look(SurfaceRole::Toast, theme);
+    let r = &look.roles;
+    let button =
+        |label: &'static str| Button::new("toast-action", label, r).size(ButtonSize::Small);
     let action = if let Some(action) = toast.action.clone() {
         Some(button(action.title).on_click(move |_, _, cx| {
             press_action(cx, &window_id);
@@ -222,67 +210,40 @@ pub fn toast_layer(
             })
         })
     };
-    let border = if theme.dark {
-        "rgba(255,255,255,0.14)"
-    } else {
-        "rgba(0,0,0,0.1)"
-    };
+    let mut words =
+        div()
+            .flex_1()
+            .min_w_0()
+            .child(text(TextRole::Label, r.text, toast.title.clone()));
+    if let Some(message) = toast.message.clone() {
+        words = words.child(text(TextRole::Support, r.text_second, message));
+    }
     let card = div()
         .id(SharedString::from(format!("toast-{id}")))
         .max_w(px(420.))
-        .line_height(gpui::relative(1.2))
-        .px(px(16.))
-        .py(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .rounded(px(14.))
-        .bg(color(if theme.dark { "#2C2A2B" } else { "#FFFFFF" }))
-        .border(px(0.5))
-        .border_color(color(border))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if theme.dark { 0.4 } else { 0.14 }),
-            offset: gpui::point(px(0.), px(6.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
         .role(Role::Status)
         .aria_label(SharedString::from(toast.title.clone()))
         .when(action.is_some(), |c| c.occlude())
+        .mt(px(space::ITEM * (1. - progress)))
         .child(
-            div()
-                .size(px(20.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(toast.icon).size(15.).color(color(&theme.icon))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
+            Surface::new("toast-surface", &look)
+                .shown(progress.clamp(0., 1.))
                 .child(
                     div()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(toast.title.clone())),
-                )
-                .children(toast.message.clone().map(|m| {
-                    div()
-                        .mt(px(1.))
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(m))
-                })),
-        )
-        .children(action)
-        .opacity(progress.clamp(0., 1.))
-        .scale(0.96 + 0.04 * progress)
-        .mt(px(10. * (1. - progress)));
+                        .px(px(space::ROW))
+                        .py(px(space::ITEM))
+                        .flex()
+                        .items_center()
+                        .gap(px(space::ITEM))
+                        .child(
+                            Icon::new(toast.icon)
+                                .size(TextRole::PanelTitle.size())
+                                .color(ink(r.icon)),
+                        )
+                        .child(words)
+                        .children(action),
+                ),
+        );
     Some(
         div()
             .absolute()

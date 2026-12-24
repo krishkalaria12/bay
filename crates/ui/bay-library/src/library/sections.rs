@@ -695,6 +695,7 @@ fn spaces(b: &Body, cx: &mut App) -> AnyElement {
 /// Every site's Boosts, each switched on or off here, opened on its site or deleted (BoostsSection).
 fn boosts(b: &Body, cx: &mut App) -> AnyElement {
     let theme = &b.theme;
+    let r = &theme.roles(bay_theme::design::Ground::Page);
     let form = form_colors(theme.dark);
     let pad = b.pad();
     let (on, sites, error) = state(cx).map_or((true, Vec::new(), None), |s: &LibraryState| {
@@ -735,7 +736,7 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                 ),
         )
         .child(
-            bay_widgets::popover::toggle("boosts-on", on, theme)
+            bay_widgets::ui::Switch::new("boosts-on", "Boosts", on, r)
                 .on_click(move |_, _, cx| super::change_boosts(cx, |d| {
                     d.set_on(!on);
                     true
@@ -788,10 +789,11 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
                         .items_center()
                         .gap(px(8.))
                         .child(
-                            bay_widgets::popover::toggle(
+                            bay_widgets::ui::Switch::new(
                                 SharedString::from(format!("boost-on-{}", boost.id)),
+                                boost.name.clone(),
                                 enabled,
-                                theme,
+                                r,
                             )
                             .on_click(move |_, _, cx| {
                                 super::change_boosts(cx, |d| d.set_enabled(&id, !enabled, now))

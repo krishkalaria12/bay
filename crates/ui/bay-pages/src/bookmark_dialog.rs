@@ -1,4 +1,4 @@
-//! The bookmark dialogs (components/bookmarks/EditBookmarkDialog.tsx, BookmarkDialog.tsx): the sheet that adds,
+//! The bookmark dialogs: the sheet that adds,
 //! edits or renames, and ⌘D's panel under the address that names and files the page's bookmark (or Bookmark All
 //! Tabs…'s, which saves the window's pages as a folder). The window shows one when the host asks.
 
@@ -10,29 +10,38 @@ use bay_runtime::bookmark_dialog::{
 use bay_runtime::bookmarks_page::{expanded_for, folder_rows};
 use bay_state::store::BookmarkNode;
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::color;
+use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::Icon;
 use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::ui::{
+    Button, ButtonKind, Field, IconButton, IconButtonSize, MenuRow, Modal, Popover, Question, Side,
+    SurfaceRole, ink, labelled, solid_look, style_field, well,
+};
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
-    IntoElement, KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement,
-    Styled, Window, actions, div, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
+    KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    actions, div, prelude::FluentBuilder, px,
 };
 
 use super::page_theme;
 use crate::Host;
 use bay_host::HostExt;
 use bay_runtime::prompts::dialog::PromptOptions;
-use bay_widgets::controls::button;
-use bay_widgets::controls::field_box;
 
-actions!(bookmark_dialog, [Close, Submit]);
+/// The sidebar's address field and the gap under it.
+const UNDER_FIELD: f32 = 38.;
+const SHEET_WIDTH: f32 = 400.;
+const PANEL_WIDTH: f32 = 360.;
+const TREE_HEIGHT: f32 = 188.;
+
+actions!(bookmark_dialog, [Submit]);
 
 pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([
-        KeyBinding::new("escape", Close, Some("BookmarkDialog")),
-        KeyBinding::new("enter", Submit, Some("BookmarkDialog")),
-    ]);
+    cx.bind_keys([KeyBinding::new(
+        "enter",
+        Submit,
+        Some("BookmarkDialog > TextInput"),
+    )]);
 }
 
 /// Where ⌘D's panel sits: under the sidebar's address field, else under the toolbar's end.
@@ -43,6 +52,30 @@ pub struct Anchor {
     pub sidebar_width: f32,
 }
 
+impl Anchor {
+    fn place(self) -> (Side, f32) {
+        use bay_widgets::layout;
+        if self.under_field {
+            let inset = layout::SIDEBAR_INSET;
+            let side = if self.right {
+                Side::Right(inset)
+            } else {
+                Side::Left(inset)
+            };
+            return (side, layout::SIDEBAR_HEADER + UNDER_FIELD);
+        }
+        let end = if self.right {
+            self.sidebar_width
+        } else {
+            layout::CARD_INSET
+        };
+        (
+            Side::Right(end + space::SMALL),
+            layout::CARD_TOP + layout::TOOLBAR_HEIGHT + space::TIGHT,
+        )
+    }
+}
+
 pub struct BookmarkDialogView {
     host: Host,
     request: DialogRequest,
@@ -51,7 +84,6 @@ pub struct BookmarkDialogView {
     space_id: Option<String>,
     folder: Option<String>,
     expanded: HashSet<String>,
-    focus: FocusHandle,
     pub anchor: Anchor,
 }
 
@@ -147,7 +179,6 @@ impl BookmarkDialogView {
             cx.notify();
         })
         .detach();
-        window.focus(&name.focus_handle(cx), cx);
         Self {
             host,
             request,
@@ -156,7 +187,6 @@ impl BookmarkDialogView {
             space_id,
             folder,
             expanded,
-            focus: cx.focus_handle(),
             anchor: Anchor::default(),
         }
     }
@@ -243,8 +273,15 @@ impl BookmarkDialogView {
         cx.notify();
     }
 
-    fn tree(&self, theme: &Theme, height: f32, cx: &mut Context<Self>) -> AnyElement {
-        let form = form_colors(theme.dark);
+    fn toggle_folder(&mut self, id: &str, cx: &mut Context<Self>) {
+        if !self.expanded.remove(id) {
+            self.expanded.insert(id.to_owned());
+        }
+        cx.notify();
+    }
+
+    /// The folders to file it in, each opened by its chevron.
+    fn tree(&self, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
         let b = self.host.store(cx);
         let rows = self
             .space_id
@@ -252,229 +289,182 @@ impl BookmarkDialogView {
             .and_then(|s| b.bookmarks.roots.get(s))
             .map(|roots| folder_rows(&b.bookmarks, roots, &self.expanded))
             .unwrap_or_default();
+        let nested = rows.iter().any(|row| row.has_children);
         let rows = rows.into_iter().map(|row| {
-            let selected = self.folder.as_deref() == Some(row.id.as_str());
+            let (choose, toggle) = (row.id.clone(), row.id.clone());
             let open = self.expanded.contains(&row.id);
-            super::bookmarks::folder_tree_row(
-                theme,
-                row,
-                ("dialog-tree", 24.),
-                (selected, open, false),
-                |this: &mut Self, id, cx| {
-                    this.folder = Some(id.to_owned());
-                    cx.notify();
-                },
-                |this, id| {
-                    if !this.expanded.remove(id) {
-                        this.expanded.insert(id.to_owned());
-                    }
-                },
-                cx,
+            let side = IconButtonSize::Small.side();
+            let chevron = row.has_children.then(|| {
+                let (icon, name) = if open {
+                    ("chevron.down", "Hide Folders")
+                } else {
+                    ("chevron.right", "Show Folders")
+                };
+                IconButton::new(
+                    SharedString::from(format!("open-{}", row.id)),
+                    icon,
+                    name,
+                    r,
+                )
+                .size(IconButtonSize::Small)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.toggle_folder(&toggle, cx);
+                }))
+            });
+            let lead = div()
+                .pl(px(row.depth as f32 * space::BLOCK))
+                .flex()
+                .items_center()
+                .gap(px(space::TIGHT))
+                .when(nested, |d| d.child(div().size(px(side)).children(chevron)))
+                .child(
+                    Icon::new("folder")
+                        .size(TextRole::Body.size())
+                        .color(ink(r.icon)),
+                );
+            MenuRow::new(
+                SharedString::from(format!("folder-{}", row.id)),
+                row.title,
+                r,
             )
+            .role(gpui::Role::TreeItem)
+            .lead(lead)
+            .selected(self.folder.as_ref() == Some(&row.id))
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.folder = Some(choose.clone());
+                cx.notify();
+            }))
         });
-        div()
-            .id("dialog-tree")
-            .h(px(height))
-            .rounded(px(7.))
-            .border(px(1.))
-            .border_color(color(form.field_border))
-            .bg(color(form.field))
-            .overflow_y_scroll()
-            .p(px(4.))
-            .children(rows)
+        well(r)
+            .child(
+                div()
+                    .id("dialog-tree")
+                    .min_h(px(MenuRow::HEIGHT * 3.))
+                    .max_h(px(TREE_HEIGHT))
+                    .overflow_y_scroll()
+                    .p(px(space::TIGHT))
+                    .children(rows),
+            )
             .into_any_element()
     }
-}
 
-fn label(theme: &Theme, text: &str) -> impl IntoElement {
-    div()
-        .mt(px(12.))
-        .mb(px(5.))
-        .text_size(px(11.5))
-        .text_color(color(&theme.text_secondary))
-        .child(SharedString::from(text.to_owned()))
+    /// Adds, edits or renames a bookmark or a folder, in the middle of the window.
+    fn editor(
+        &self,
+        theme: &Theme,
+        folder: bool,
+        editing: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let look = &solid_look(SurfaceRole::Sheet, theme);
+        let r = &look.roles;
+        let valid = editor_valid(
+            self.host.store(cx),
+            folder,
+            self.name.read(cx).text(),
+            self.url.read(cx).text(),
+        );
+        let heading = editor_heading(folder, editing);
+        let mut question = Question::new(heading, look)
+            .detail(labelled(r, "Name", Field::new(&self.name, r), None))
+            .answer(
+                Button::new("sheet-cancel", "Cancel", r)
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            )
+            .answer(
+                Button::new("sheet-save", "Save", r)
+                    .kind(ButtonKind::Main)
+                    .disabled(!valid)
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+            );
+        if !folder {
+            question = question.detail(labelled(r, "Address", Field::new(&self.url, r), None));
+        }
+        if !folder || !editing {
+            question = question.detail(labelled(r, "Folder", self.tree(r, cx), None));
+        }
+        Modal::new("bookmark-sheet", heading, look, SHEET_WIDTH)
+            .on_dismiss({
+                let view = cx.entity();
+                move |window, cx| view.update(cx, |this, cx| this.dismiss(window, cx))
+            })
+            .starts_on(&self.name.focus_handle(cx))
+            .child(question)
+            .into_any_element()
+    }
+
+    /// ⌘D's panel, beside the address: the page's bookmark, or a folder of the window's pages.
+    fn panel(&self, theme: &Theme, dialog: &Dialog, cx: &mut Context<Self>) -> AnyElement {
+        let look = &solid_look(SurfaceRole::Popover, theme);
+        let r = &look.roles;
+        let (heading, name) = match dialog {
+            Dialog::AllTabs { tabs, .. } => (
+                SharedString::from(format!("Bookmark {} Tabs", tabs.len())),
+                "Folder name",
+            ),
+            _ => ("Bookmark Added".into(), "Name"),
+        };
+        let page = matches!(dialog, Dialog::Page { .. });
+        let (away, done) = if page {
+            (
+                Button::new("panel-remove", "Remove", r)
+                    .on_click(cx.listener(|this, _, _, cx| this.remove(cx))),
+                "Done",
+            )
+        } else {
+            (
+                Button::new("panel-cancel", "Cancel", r)
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                "Save",
+            )
+        };
+        let question = Question::new(heading.clone(), look)
+            .detail(labelled(r, name, Field::new(&self.name, r), None))
+            .detail(labelled(r, "Folder", self.tree(r, cx), None))
+            .lead(Some(
+                Button::new("panel-new-folder", "New Folder", r)
+                    .on_click(cx.listener(|this, _, _, cx| this.start_folder(cx))),
+            ))
+            .answer(away)
+            .answer(
+                Button::new("panel-done", done, r)
+                    .kind(ButtonKind::Main)
+                    .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
+            );
+        let (side, top) = self.anchor.place();
+        Popover::new("bookmark-panel", heading, look, side, top)
+            .width(PANEL_WIDTH)
+            .on_dismiss({
+                let view = cx.entity();
+                move |window, cx| view.update(cx, |this, cx| this.dismiss(window, cx))
+            })
+            .starts_on(&self.name.focus_handle(cx))
+            .child(question)
+            .into_any_element()
+    }
 }
 
 impl Render for BookmarkDialogView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(self.host.store(cx), &self.request.window_id, window);
+        let roles = theme.roles(bay_theme::design::Ground::Panel);
         for input in [&self.name, &self.url] {
-            super::style_search(input, &theme, cx);
+            style_field(input, &roles, cx);
         }
-        // The page panel's shadow is 24 round, 10 down; the editor sheet's 30 and 12.
-        let panel = |d: gpui::Div, radius: f32, y: f32| {
-            d.rounded(px(14.))
-                .bg(color(&theme.panel))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                    offset: gpui::point(px(0.), px(y)),
-                    blur_radius: px(radius),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-                .line_height(gpui::relative(1.2))
-        };
-        let root = div()
-            .id("bookmark-dialog")
-            .absolute()
-            .inset_0()
-            .key_context("BookmarkDialog")
-            .track_focus(&self.focus)
-            .on_action(cx.listener(|this, _: &Close, window, cx| this.dismiss(window, cx)))
-            .on_action(cx.listener(|this, _: &Submit, window, cx| this.submit(window, cx)))
-            .occlude();
-        let backdrop = div()
-            .id("bookmark-dialog-backdrop")
-            .absolute()
-            .inset_0()
-            .on_click(cx.listener(|this, _, window, cx| this.dismiss(window, cx)));
-        match self.request.dialog.clone() {
+        let body = match self.request.dialog.clone() {
             Dialog::Editor {
                 bookmark_id,
                 folder,
                 ..
-            } => {
-                let editing = bookmark_id.is_some();
-                let valid = editor_valid(
-                    self.host.store(cx),
-                    folder,
-                    self.name.read(cx).text(),
-                    self.url.read(cx).text(),
-                );
-                let body = panel(div(), 30., 12.)
-                    .id("bookmark-sheet")
-                    .w(px(420.))
-                    .p(px(18.))
-                    .flex()
-                    .flex_col()
-                    .on_click(|_, _, cx| cx.stop_propagation())
-                    .child(
-                        div()
-                            .text_size(px(15.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(color(&theme.text_primary))
-                            .child(editor_heading(folder, editing)),
-                    )
-                    .child(label(&theme, "Name"))
-                    .child(field_box(&theme, &self.name, None))
-                    .when(!folder, |d| {
-                        d.child(label(&theme, "URL"))
-                            .child(field_box(&theme, &self.url, None))
-                    })
-                    .when(!folder || !editing, |d| {
-                        d.child(label(&theme, "Folder"))
-                            .child(self.tree(&theme, 180., cx))
-                    })
-                    .child(
-                        div()
-                            .mt(px(18.))
-                            .flex()
-                            .justify_end()
-                            .gap(px(8.))
-                            .child(
-                                button("sheet-cancel", "Cancel", false, &theme)
-                                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                            )
-                            .child(
-                                button("sheet-save", "Save", true, &theme)
-                                    .when(!valid, |b| b.opacity(0.45))
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.submit(window, cx)),
-                                    ),
-                            ),
-                    );
-                root.child(backdrop.bg(color(if theme.dark {
-                    "rgba(0,0,0,0.35)"
-                } else {
-                    "rgba(0,0,0,0.15)"
-                })))
-                .child(
-                    div()
-                        .absolute()
-                        .inset_0()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(body),
-                )
-            }
-            dialog => {
-                let page = matches!(dialog, Dialog::Page { .. });
-                let heading = match &dialog {
-                    Dialog::AllTabs { tabs, .. } => format!("Bookmark {} Tabs", tabs.len()),
-                    _ => "Bookmark Added".to_owned(),
-                };
-                let anchor = self.anchor;
-                let mut body = panel(div(), 24., 10.)
-                    .id("bookmark-panel")
-                    .absolute()
-                    .w(px(320.))
-                    .p(px(14.))
-                    .flex()
-                    .flex_col()
-                    .on_click(|_, _, cx| cx.stop_propagation());
-                body = if anchor.under_field {
-                    let top = bay_widgets::layout::SIDEBAR_HEADER + 38.;
-                    let inset = bay_widgets::layout::SIDEBAR_INSET;
-                    if anchor.right {
-                        body.top(px(top)).right(px(inset))
-                    } else {
-                        body.top(px(top)).left(px(inset))
-                    }
-                } else {
-                    let end = if anchor.right {
-                        anchor.sidebar_width
-                    } else {
-                        bay_widgets::layout::CARD_INSET
-                    } + 10.;
-                    body.top(px(bay_widgets::layout::CARD_TOP
-                        + bay_widgets::layout::TOOLBAR_HEIGHT
-                        - 2.))
-                        .right(px(end))
-                };
-                let footer = div()
-                    .mt(px(14.))
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        button("panel-new-folder", "New Folder", false, &theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.start_folder(cx))),
-                    )
-                    .child(div().flex_1())
-                    .child(if page {
-                        button("panel-remove", "Remove", false, &theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.remove(cx)))
-                    } else {
-                        button("panel-cancel", "Cancel", false, &theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx)))
-                    })
-                    .child(
-                        button(
-                            "panel-done",
-                            if page { "Done" } else { "Save" },
-                            true,
-                            &theme,
-                        )
-                        .on_click(cx.listener(|this, _, window, cx| this.submit(window, cx))),
-                    );
-                body = body
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(color(&theme.text_primary))
-                            .child(SharedString::from(heading)),
-                    )
-                    .child(label(&theme, if page { "Name" } else { "Folder name" }))
-                    .child(field_box(&theme, &self.name, None))
-                    .child(label(&theme, "Folder"))
-                    .child(self.tree(&theme, 176., cx))
-                    .child(footer);
-                root.child(backdrop).child(body)
-            }
-        }
+            } => self.editor(&theme, folder, bookmark_id.is_some(), cx),
+            dialog => self.panel(&theme, &dialog, cx),
+        };
+        div()
+            .absolute()
+            .inset_0()
+            .key_context("BookmarkDialog")
+            .on_action(cx.listener(|this, _: &Submit, window, cx| this.submit(window, cx)))
+            .child(body)
     }
 }

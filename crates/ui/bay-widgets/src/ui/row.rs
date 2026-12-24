@@ -80,6 +80,13 @@ pub fn found_tint(roles: &Roles, inset: f32, strength: f32) -> Div {
 /// The tick's size at the end of a list's chosen row.
 const TICK: f32 = 12.;
 
+fn tick(roles: &Roles) -> Icon {
+    Icon::new("checkmark")
+        .size(TICK)
+        .weight(600)
+        .color(ink(roles.accent))
+}
+
 /// How strong the tint over a found row is.
 const FOUND: f32 = 0.18;
 
@@ -246,14 +253,10 @@ impl RenderOnce for Row {
             )
         });
         let tick = self.chosen.map(|chosen| {
-            div().flex_none().size(px(TICK)).when(chosen, |d| {
-                d.child(
-                    Icon::new("checkmark")
-                        .size(TICK)
-                        .weight(600)
-                        .color(ink(r.accent)),
-                )
-            })
+            div()
+                .flex_none()
+                .size(px(TICK))
+                .when(chosen, |d| d.child(tick(&r)))
         });
         let Some((id, click)) = self.click else {
             let row = line(0.)
@@ -317,6 +320,7 @@ pub struct MenuRow {
     under: Option<SharedString>,
     detail: Option<SharedString>,
     keys: Option<SharedString>,
+    control: Option<AnyElement>,
     selected: bool,
     disabled: bool,
     roles: Roles,
@@ -335,6 +339,7 @@ impl MenuRow {
             under: None,
             detail: None,
             keys: None,
+            control: None,
             selected: false,
             disabled: false,
             roles: *roles,
@@ -343,7 +348,13 @@ impl MenuRow {
     }
 
     pub fn icon(self, icon: impl Into<SharedString>) -> Self {
-        let symbol = Icon::new(icon.into()).size(13.).color(ink(self.roles.icon));
+        let color = self.roles.icon;
+        self.symbol(icon, color)
+    }
+
+    /// An icon in a colour that says something, as a warning does.
+    pub fn symbol(self, icon: impl Into<SharedString>, color: bay_theme::Rgba) -> Self {
+        let symbol = Icon::new(icon.into()).size(13.).color(ink(color));
         self.lead(
             div()
                 .size(px(space::BLOCK))
@@ -383,6 +394,23 @@ impl MenuRow {
         self
     }
 
+    /// A switch or a button at its end. A row that has one and takes no click itself is only its words.
+    pub fn control(mut self, control: impl IntoElement) -> Self {
+        self.control = Some(control.into_any_element());
+        self
+    }
+
+    /// Only its words, for what can't be pressed.
+    pub fn words(self) -> Self {
+        self.control(div())
+    }
+
+    /// Whether it's the chosen one of a list: that one has a tick.
+    pub fn chosen(self, chosen: bool) -> Self {
+        let mark = tick(&self.roles);
+        self.selected(chosen).when(chosen, |row| row.control(mark))
+    }
+
     /// The one Return picks.
     pub fn selected(mut self, selected: bool) -> Self {
         self.selected = selected;
@@ -396,44 +424,53 @@ impl RenderOnce for MenuRow {
     fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
         let r = self.roles;
         let one_line = self.under.is_none();
+        let label_only = self.control.is_some() && self.click.is_none();
         let frame = div()
             .id(self.id)
+            .flex_none()
             .when(one_line, |d| d.h(px(Self::HEIGHT)))
             .when(!one_line, |d| d.py(px(space::LABEL)))
             .px(px(space::SMALL))
             .flex()
             .items_center()
             .gap(px(space::SMALL))
-            .rounded(px(corner::SMALL))
-            .when(self.selected, |d| d.bg(ink(r.selected)))
-            .when(!self.selected && !self.disabled, |d| {
-                d.hover(move |d| d.bg(ink(r.hovered)))
-            })
-            .aria_selected(self.selected);
-        pressable(
-            frame,
-            self.role,
-            self.title.clone(),
-            Ring::Around(corner::SMALL),
-            self.disabled,
-            &r,
-            self.click,
-        )
-        .children(self.lead.map(|lead| div().flex_none().child(lead)))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(text(TextRole::Body, r.text, self.title).when(one_line, |d| d.truncate()))
-                .children(
-                    self.under
-                        .map(|under| text(TextRole::Support, r.text_second, under)),
-                ),
-        )
-        .children(
-            self.detail
-                .map(|detail| text(TextRole::Support, r.text_second, detail).flex_none()),
-        )
-        .children(self.keys.map(|keys| key_hint(&r, &keys)))
+            .rounded(px(corner::SMALL));
+        let row = if label_only {
+            frame.when(self.disabled, |d| d.opacity(DISABLED))
+        } else {
+            pressable(
+                frame
+                    .when(self.selected, |d| d.bg(ink(r.selected)))
+                    .when(!self.selected && !self.disabled, |d| {
+                        d.hover(move |d| d.bg(ink(r.hovered)))
+                    })
+                    .aria_selected(self.selected),
+                self.role,
+                self.title.clone(),
+                Ring::Within(corner::SMALL),
+                self.disabled,
+                &r,
+                self.click,
+            )
+        };
+        row.children(self.lead.map(|lead| div().flex_none().child(lead)))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(
+                        text(TextRole::Body, r.text, self.title).when(one_line, |d| d.truncate()),
+                    )
+                    .children(
+                        self.under
+                            .map(|under| text(TextRole::Support, r.text_second, under)),
+                    ),
+            )
+            .children(
+                self.detail
+                    .map(|detail| text(TextRole::Support, r.text_second, detail).flex_none()),
+            )
+            .children(self.keys.map(|keys| key_hint(&r, &keys)))
+            .children(self.control)
     }
 }

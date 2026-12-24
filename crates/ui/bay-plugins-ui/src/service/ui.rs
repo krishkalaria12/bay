@@ -299,7 +299,7 @@ pub(super) fn dispatch(
                     if args.get("confirm").is_some() {
                         text(&args, "confirm", 48)?
                     } else {
-                        "OK".into()
+                        "Continue".into()
                     },
                 )
             } else {

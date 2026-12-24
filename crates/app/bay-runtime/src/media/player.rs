@@ -6,6 +6,10 @@ use super::{MARQUEE_PAUSE_MS, MARQUEE_SPEED};
 /// A sliding title's frame: 30 a second, a point a frame at its speed.
 pub const MARQUEE_FRAME_MS: f64 = 1000. / 30.;
 
+/// A tab's height in the Media Tabs list, and what's round the list: its heading and edges.
+pub const SESSION_ROW: f64 = 44.;
+const SESSION_LIST_EDGES: f64 = 42.;
+
 /// The Media Tabs list's frame (left, top, width, height) above its +N button (`anchor`: x, y, width, height), kept in
 /// the window.
 pub fn session_list_frame(
@@ -16,7 +20,9 @@ pub fn session_list_frame(
 ) -> (f64, f64, f64, f64) {
     let (ax, ay, aw, _) = anchor;
     let width = (window.0 - 16.).min(400.);
-    let height = (56. + rows as f64 * 48.).min(344.).min(window.1 - 16.);
+    let height = (SESSION_LIST_EDGES + rows as f64 * SESSION_ROW)
+        .min(344.)
+        .min(window.1 - 16.);
     let x = if right { ax + aw - width } else { ax };
     let left = x.min(window.0 - width - 8.).max(8.);
     let top = (ay - height - 8.).min(window.1 - height - 8.).max(8.);

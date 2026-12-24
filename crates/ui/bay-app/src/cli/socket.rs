@@ -396,7 +396,7 @@ fn prompt_doorbell(question: DoorbellQuestion, cx: &mut App) {
     );
     options.cancel_title = Some("Don't Allow".to_owned());
     if question.allow_persistent {
-        options.suppression = Some(format!("Always allow {}", question.name));
+        options.always = Some("Always Allow".to_owned());
     }
     let ask_id = question.ask_id;
     let allow_persistent = question.allow_persistent;

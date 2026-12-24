@@ -85,7 +85,7 @@ pub(crate) fn needs_card(shell: &Shell, tab: &str, cx: &App) -> bool {
         || shell.store.find.get(tab).is_some_and(|find| find.open)
         || cx
             .try_global::<crate::prompts::PromptState>()
-            .is_some_and(|p| p.prompts.has_any(tab))
+            .is_some_and(|p| p.prompts.showing(tab).is_some())
         || shares.request_of(tab).is_some()
         || shares.tab_shares.contains_key(tab)
         || shares.tab_shares.values().any(|s| s.captured_tab_id == tab)

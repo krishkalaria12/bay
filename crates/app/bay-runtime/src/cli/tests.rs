@@ -313,14 +313,8 @@ fn each_waiting_agent_is_asked_about_once_in_the_window_in_use_for_its_space() {
     let options = &questions[0].options;
     assert_eq!(options.window_id.as_deref(), Some(w.as_str()));
     assert_eq!(options.title, "Allow Codex to use Bay?");
-    assert!(
-        options
-            .confirm_title
-            .as_ref()
-            .unwrap()
-            .starts_with("Allow in ")
-    );
-    assert_eq!(options.cancel_title.as_deref(), Some("Don't Allow"));
+    assert!(options.confirm_title.starts_with("Allow in "));
+    assert_eq!(options.cancel_title.as_deref(), Some("Don’t Allow"));
     assert!(
         options
             .message

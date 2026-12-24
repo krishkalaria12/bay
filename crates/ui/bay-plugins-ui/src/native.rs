@@ -5,7 +5,7 @@ mod media;
 
 use bay_runtime::plugin_views::{Mount, RenderTimes};
 use bay_theme::Theme;
-use bay_widgets::{Icon, ListLayout, color, controls, popover, text_input::TextInput};
+use bay_widgets::{Icon, ListLayout, color, controls, text_input::TextInput, ui::Switch};
 use gpui::{
     Animation, AnimationExt as _, AnyElement, App, Entity, Focusable, FontWeight, Role,
     ScrollHandle, SharedString, Window, div, prelude::*, px,
@@ -307,11 +307,13 @@ impl View {
                     .justify_between()
                     .child(div().truncate().child(label.to_owned()))
                     .child(
-                        popover::toggle(id.clone(), checked, &self.theme)
-                            .aria_label(SharedString::from(label.to_owned()))
-                            .on_click(move |_, _, cx| {
-                                emit(action.clone(), Value::Bool(!checked), cx)
-                            }),
+                        Switch::new(
+                            id.clone(),
+                            label.to_owned(),
+                            checked,
+                            &self.theme.roles(bay_theme::design::Ground::Panel),
+                        )
+                        .on_click(move |_, _, cx| emit(action.clone(), Value::Bool(!checked), cx)),
                     )
                     .into_any_element()
             }

@@ -2,12 +2,13 @@
 
 use bay_runtime::translate::{Status, never_translate_tab};
 use bay_theme::Theme;
+use bay_theme::design::Roles;
+use bay_widgets::ui::{MenuRow, Switch, separator};
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{AnyElement, App, MouseButton, SharedString, div, prelude::*, px};
 use serde_json::json;
 
 use super::Host;
-use bay_widgets::popover::{row, separator, toggle};
 
 pub fn button(host: impl FnOnce() -> Host, theme: &Theme, tab: &str) -> Option<AnyElement> {
     let state = super::state(tab);
@@ -163,7 +164,7 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
     .detach();
 }
 
-pub fn rows(host: &Host, theme: &Theme, tab: &str, cx: &App) -> Vec<AnyElement> {
+pub fn rows(host: &Host, r: &Roles, tab: &str, cx: &App) -> Vec<AnyElement> {
     let s = super::state(tab);
     let never = never_translate_tab(host.store(cx), tab);
     if !super::available() || (!s.offered() && !never) {
@@ -186,14 +187,12 @@ pub fn rows(host: &Host, theme: &Theme, tab: &str, cx: &App) -> Vec<AnyElement> 
         let (host1, tab1, host2, tab2) =
             (host.clone(), tab.to_owned(), host.clone(), tab.to_owned());
         rows.push(
-            row("site-translate", &title)
+            MenuRow::new("site-translate", title, r)
                 .icon(if translated {
                     "arrow.uturn.backward"
                 } else {
                     "translate"
                 })
-                .acts(true)
-                .build(theme)
                 .on_click(move |_, _, cx| {
                     host1.close_controls(&tab1, cx);
                     super::toggle(&host1, &tab1, cx);
@@ -201,10 +200,8 @@ pub fn rows(host: &Host, theme: &Theme, tab: &str, cx: &App) -> Vec<AnyElement> 
                 .into_any_element(),
         );
         rows.push(
-            row("site-translate-language", "Choose Another Language…")
+            MenuRow::new("site-translate-language", "Choose Another Language…", r)
                 .icon("globe")
-                .acts(true)
-                .build(theme)
                 .on_click(move |_, window, cx| {
                     let origin = bay_platform::menus::MenuParent::capture(window);
                     host2.close_controls(&tab2, cx);
@@ -221,20 +218,23 @@ pub fn rows(host: &Host, theme: &Theme, tab: &str, cx: &App) -> Vec<AnyElement> 
     {
         let (host, tab) = (host.clone(), tab.to_owned());
         rows.push(
-            row("site-never-translate", "Never Translate This Site")
+            MenuRow::new("site-never-translate", "Never translate this site", r)
                 .icon("nosign")
-                .accessory(Some(
-                    toggle("site-never-translate-toggle", never, theme)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            super::set_never(&host, &tab, !never, cx);
-                        })
-                        .into_any_element(),
-                ))
-                .build(theme)
+                .control(
+                    Switch::new(
+                        "site-never-translate-toggle",
+                        "Never translate this site",
+                        never,
+                        r,
+                    )
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::set_never(&host, &tab, !never, cx);
+                    }),
+                )
                 .into_any_element(),
         );
     }
-    rows.push(separator(theme).into_any_element());
+    rows.push(separator(r).into_any_element());
     rows
 }

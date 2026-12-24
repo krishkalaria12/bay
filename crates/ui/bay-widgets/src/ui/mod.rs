@@ -29,15 +29,20 @@ mod field;
 pub mod gallery;
 mod mark;
 mod page;
+mod panel;
 mod row;
 mod surface;
 
 pub use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Select};
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
-pub use field::{Field, style_field};
+pub use field::{Field, labelled, style_field};
 pub use mark::{Spinner, key_hint, letter_tile};
 pub use page::{Notice, page_header};
+pub use panel::{
+    Modal, Popover, Question, Side, Tile, dim, icon_tile, panel_heading, separator, solid_look,
+    well,
+};
 pub use row::{MenuRow, Row, found_tint, group, section_header};
 pub use surface::{
     Surface, glass_state, reduce_transparency, set_reduce_transparency, shadow, surface_look,

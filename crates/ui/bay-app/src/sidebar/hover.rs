@@ -9,7 +9,7 @@ use bay_theme::Theme;
 use bay_widgets::{Icon, color};
 use gpui::AnimationExt as _;
 use gpui::{
-    AnyElement, Context, Global, InteractiveElement, IntoElement, ParentElement, SharedString,
+    AnyElement, App, Context, Global, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
 };
 
@@ -252,6 +252,28 @@ impl BrowserWindow {
         if self.sidebar.hover.take().is_some() {
             cx.notify();
         }
+    }
+
+    /// Whether a panel, prompt or dialog is open in the window: a hover card never shows beside or over one.
+    pub fn panel_is_open(&self, cx: &App) -> bool {
+        if self.bookmark_dialog.is_some()
+            || self.live_icon.is_some()
+            || self.space_panel.is_some()
+            || super::new_menu::is_open(&self.id, cx)
+            || crate::prompts::is_asking(&self.id, cx)
+        {
+            return true;
+        }
+        let shell = self.shell.read(cx);
+        let shown = shell.shown_tabs(&self.id);
+        let ui = shell.store.window_ui.get(&self.id);
+        ui.is_some_and(|ui| ui.panel.open || ui.downloads_open)
+            || crate::media::popover_open(&shell.media.state, &self.id, &shown)
+            || shown.iter().any(|tab| {
+                crate::prompts::is_prompting(tab, cx)
+                    || crate::site::tab(tab, cx).popover.is_some()
+                    || crate::ask::is_open(tab)
+            })
     }
 
     /// The card, beside the sidebar (`sidebar_left`: its left edge in the window) on the page's side.

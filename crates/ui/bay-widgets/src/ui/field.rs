@@ -24,6 +24,24 @@ pub fn style_field(field: &Entity<TextInput>, roles: &Roles, cx: &mut App) {
     });
 }
 
+/// A control under its label, with a word of help below it.
+pub fn labelled(
+    roles: &Roles,
+    label: impl Into<SharedString>,
+    control: impl IntoElement,
+    help: Option<SharedString>,
+) -> Div {
+    let words = |words: SharedString| text(TextRole::Support, roles.text_second, words);
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(px(space::TIGHT))
+        .child(words(label.into()))
+        .child(control)
+        .children(help.map(words))
+}
+
 /// A field's box, `trailing` at its end. Its edge is the accent while it has the keyboard, and red while what's typed
 /// can't be used.
 #[derive(IntoElement)]

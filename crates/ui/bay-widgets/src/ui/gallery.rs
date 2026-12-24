@@ -12,9 +12,10 @@ use gpui::{
 
 use super::{
     Button, ButtonKind, ButtonSize, Check, Checkbox, Field, GlassState, IconButton, IconButtonSize,
-    MenuRow, Notice, RadioCard, Ring, Row, Segmented, Select, Spinner, Surface, SurfaceLook,
-    SurfaceRole, Switch, focus_ring, glass_state, group, ink, key_hint, letter_tile, page_header,
-    section_header, shadow, style_field, surface_look, surface_presence, text,
+    MenuRow, Notice, Question, RadioCard, Ring, Row, Segmented, Select, Spinner, Surface,
+    SurfaceLook, SurfaceRole, Switch, Tile, focus_ring, glass_state, group, icon_tile, ink,
+    key_hint, labelled, letter_tile, page_header, panel_heading, section_header, separator, shadow,
+    solid_look, style_field, surface_look, surface_presence, text, well,
 };
 use crate::Icon;
 use crate::text_input::TextInput;
@@ -33,6 +34,8 @@ enum Part {
     Choices,
     Fields,
     Rows,
+    Panels,
+    Prompts,
     Surfaces,
     Material,
     Pages,
@@ -41,11 +44,13 @@ enum Part {
 }
 
 impl Part {
-    const ALL: [(Self, &'static str, &'static str); 9] = [
+    const ALL: [(Self, &'static str, &'static str); 11] = [
         (Self::Buttons, "Buttons", "capsule"),
         (Self::Choices, "Choices", "switch.2"),
         (Self::Fields, "Fields", "character.cursor.ibeam"),
         (Self::Rows, "Rows", "list.bullet"),
+        (Self::Panels, "Panels", "macwindow"),
+        (Self::Prompts, "Prompts", "questionmark.circle"),
         (Self::Surfaces, "Surfaces", "square.on.square"),
         (Self::Material, "Material", "square.stack"),
         (Self::Pages, "Pages", "doc"),
@@ -97,7 +102,11 @@ struct Samples {
     clicks: usize,
 }
 
+/// Every prompt a page can show, by name (the app draws them, so it hands them over).
+pub type Prompts = fn(&SurfaceLook) -> Vec<(&'static str, AnyElement)>;
+
 pub struct Gallery {
+    prompts: Prompts,
     part: Part,
     look: Look,
     samples: Samples,
@@ -108,7 +117,7 @@ pub struct Gallery {
 }
 
 impl Gallery {
-    pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(prompts: Prompts, window: &Window, cx: &mut Context<Self>) -> Self {
         let field = |placeholder: &'static str, typed: &'static str, cx: &mut Context<Self>| {
             cx.new(|cx| {
                 let mut field = TextInput::new(placeholder, cx);
@@ -118,6 +127,7 @@ impl Gallery {
             })
         };
         Self {
+            prompts,
             part: Part::Buttons,
             look: Look {
                 color: 1,
@@ -522,6 +532,89 @@ impl Gallery {
                 .child(sites)
                 .into_any_element(),
         ]
+    }
+
+    /// The two questions and a panel of tools.
+    fn panels(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let theme = self.look.theme(false);
+        let dialog = solid_look(SurfaceRole::Dialog, &theme);
+        let popover = solid_look(SurfaceRole::Popover, &theme);
+        let (d, p) = (&dialog.roles, &popover.roles);
+        style_field(&self.filled, p, cx);
+        let on = self.samples.on;
+        let framed = |look: &SurfaceLook, name: &'static str, width: f32, body: AnyElement| {
+            let surface = Surface::new(name, look).child(div().w(px(width)).child(body));
+            titled(r, name, div().flex().child(surface))
+        };
+        let answers = |question: Question, r: &Roles, main: &'static str, kind: ButtonKind| {
+            question
+                .answer(Button::new(id(&format!("{main}-no")), "Cancel", r))
+                .answer(Button::new(main, main, r).kind(kind))
+        };
+        let ask = answers(
+            Question::new("Close 5 tabs?", &dialog)
+                .message("You can open them again from History."),
+            d,
+            "Close 5 Tabs",
+            ButtonKind::Destructive,
+        );
+        let form = answers(
+            Question::new("Bookmark Added", &popover)
+                .icon(icon_tile(p, "bookmark"))
+                .detail(labelled(p, "Name", Field::new(&self.filled, p), None))
+                .detail(well(p).p(px(space::SMALL)).child(text(
+                    TextRole::Body,
+                    p.text,
+                    "What the answer saves",
+                )))
+                .on_close(|_, _, _| {}),
+            p,
+            "Done",
+            ButtonKind::Main,
+        );
+        let tools = div()
+            .p(px(space::SMALL))
+            .child(
+                div()
+                    .flex()
+                    .gap(px(space::LABEL))
+                    .child(Tile::new("tile-share", "square.and.arrow.up", "Share", p))
+                    .child(
+                        Tile::new("tile-on", "bookmark", "Bookmark", p)
+                            .on(on)
+                            .on_click(Self::flip(cx)),
+                    )
+                    .child(Tile::new("tile-off", "tv.and.mediabox", "Cast", p).disabled(true)),
+            )
+            .child(panel_heading(p, "Permissions", None))
+            .child(
+                MenuRow::new("panel-camera", "Camera", p)
+                    .icon("video")
+                    .control(
+                        Switch::new("panel-camera-switch", "Camera", on, p)
+                            .on_click(Self::flip(cx)),
+                    ),
+            )
+            .child(separator(p))
+            .child(MenuRow::new("panel-more", "Site Settings", p).icon("gearshape"));
+        vec![
+            framed(&dialog, "Dialog", 400., ask.into_any_element()),
+            framed(
+                &popover,
+                "Question in a popover",
+                340.,
+                form.into_any_element(),
+            ),
+            framed(&popover, "Panel", 280., tools.into_any_element()),
+        ]
+    }
+
+    fn page_prompts(&self, r: &Roles) -> Vec<AnyElement> {
+        let look = solid_look(SurfaceRole::Popover, &self.look.theme(false));
+        (self.prompts)(&look)
+            .into_iter()
+            .map(|(name, prompt)| titled(r, name, prompt))
+            .collect()
     }
 
     fn surfaces(&self, r: &Roles) -> Vec<AnyElement> {
@@ -977,6 +1070,8 @@ impl Render for Gallery {
             Part::Choices => self.choices(r, cx),
             Part::Fields => self.fields(r, cx),
             Part::Rows => self.rows(r, cx),
+            Part::Panels => self.panels(r, cx),
+            Part::Prompts => self.page_prompts(r),
             Part::Surfaces => self.surfaces(r),
             Part::Material => self.materials(r, window, cx),
             Part::Pages => self.pages(r, cx),

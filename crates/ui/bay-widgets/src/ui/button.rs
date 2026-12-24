@@ -64,12 +64,15 @@ impl ButtonSize {
 pub struct Button {
     id: ElementId,
     title: SharedString,
+    name: Option<SharedString>,
     roles: Roles,
     kind: ButtonKind,
     size: ButtonSize,
     icon: Option<SharedString>,
     disabled: bool,
     busy: bool,
+    tip: Option<SharedString>,
+    focus: Option<gpui::FocusHandle>,
     click: Option<Click>,
 }
 
@@ -78,12 +81,15 @@ impl Button {
         Self {
             id: id.into(),
             title: title.into(),
+            name: None,
             roles: *roles,
             kind: ButtonKind::default(),
             size: ButtonSize::default(),
             icon: None,
             disabled: false,
             busy: false,
+            tip: None,
+            focus: None,
             click: None,
         }
     }
@@ -110,6 +116,50 @@ impl Button {
         self
     }
 
+    /// What a screen reader calls it, where that's more than the title.
+    pub fn name(mut self, name: impl Into<SharedString>) -> Self {
+        self.name = Some(name.into());
+        self
+    }
+
+    /// A tooltip that says more than the title does.
+    pub fn tip(mut self, tip: impl Into<SharedString>) -> Self {
+        self.tip = Some(tip.into());
+        self
+    }
+
+    /// How wide it is, for what has to be placed before it's drawn.
+    pub fn width(&self, cx: &App) -> f32 {
+        let mut font = gpui::font(crate::tokens::ui_font());
+        font.weight = gpui::FontWeight(f32::from(TextRole::Label.weight()));
+        let run = gpui::TextRun {
+            len: self.title.len(),
+            font,
+            color: gpui::black(),
+            background_color: None,
+            underline: None,
+            strikethrough: None,
+        };
+        let title = gpui::WindowTextSystem::new(cx.text_system().clone()).shape_line(
+            self.title.clone(),
+            px(TextRole::Label.size()),
+            &[run],
+            None,
+        );
+        let icon = match &self.icon {
+            Some(_) if self.title.is_empty() => TextRole::Label.size(),
+            Some(_) => TextRole::Label.size() + space::LABEL,
+            None => 0.,
+        };
+        (f32::from(title.width) + icon + self.size.padding() * 2.).ceil()
+    }
+
+    /// Its keyboard stop, for a view that says where the keyboard starts.
+    pub fn focus(mut self, focus: &gpui::FocusHandle) -> Self {
+        self.focus = Some(focus.clone());
+        self
+    }
+
     press_builders!();
 }
 
@@ -131,6 +181,8 @@ impl RenderOnce for Button {
         let idle = !self.disabled && !self.busy;
         let radius = self.size.corner();
         let frame = typed(div().id(self.id.clone()), TextRole::Label)
+            .when_some(self.focus, |d, focus| d.track_focus(&focus))
+            .when_some(self.tip, |d, tip| d.tooltip(crate::tooltip(tip)))
             .relative()
             .flex_none()
             .h(px(self.size.height()))
@@ -156,12 +208,12 @@ impl RenderOnce for Button {
                     .size(TextRole::Label.size())
                     .color(ink(words))
             }))
-            .child(self.title.clone());
+            .when(!self.title.is_empty(), |d| d.child(self.title.clone()));
         let click = if self.busy { None } else { self.click };
         pressable(
             frame,
             gpui::Role::Button,
-            self.title,
+            self.name.unwrap_or(self.title),
             Ring::Around(radius),
             self.disabled,
             &r,

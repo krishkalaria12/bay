@@ -8,12 +8,17 @@ use serde::Deserialize;
 pub struct ConfirmOptions {
     pub title: String,
     pub message: Option<String>,
-    pub confirm_title: Option<String>,
+    /// What the action does, as "Close 5 Tabs".
+    pub confirm_title: String,
     pub cancel_title: Option<String>,
     /// The action is red: it destroys something.
     pub destructive: bool,
-    /// Offered with "Always …", which also stops the question.
-    pub suppression: Option<String>,
+    /// A button that also stops the question, as "Always Move Tabs".
+    pub always: Option<String>,
+    /// It only says something: Close is its one button.
+    pub notice: bool,
+    /// It's about Bay itself, so it wears Bay's icon.
+    pub about_bay: bool,
     pub window_id: Option<String>,
 }
 
@@ -24,7 +29,8 @@ pub struct PromptOptions {
     pub message: Option<String>,
     pub value: Option<String>,
     pub placeholder: Option<String>,
-    pub confirm_title: Option<String>,
+    /// What the action does, as "Rename".
+    pub confirm_title: String,
     pub window_id: Option<String>,
 }
 
@@ -33,13 +39,32 @@ impl ConfirmOptions {
         Self {
             title: title.to_owned(),
             message: Some(message.to_owned()),
-            confirm_title: Some(action.to_owned()),
+            confirm_title: action.to_owned(),
             ..Default::default()
+        }
+    }
+
+    /// Something to read, with nothing to choose.
+    pub fn notice(title: &str, message: &str) -> Self {
+        Self {
+            notice: true,
+            ..Self::new(title, message, "Close")
         }
     }
 
     pub fn destructive(mut self) -> Self {
         self.destructive = true;
+        self
+    }
+
+    /// Offers `title`, which also stops the question.
+    pub fn always(mut self, title: &str) -> Self {
+        self.always = Some(title.to_owned());
+        self
+    }
+
+    pub fn about_bay(mut self) -> Self {
+        self.about_bay = true;
         self
     }
 
@@ -54,7 +79,7 @@ impl PromptOptions {
     pub fn new(title: &str, action: &str) -> Self {
         Self {
             title: title.to_owned(),
-            confirm_title: Some(action.to_owned()),
+            confirm_title: action.to_owned(),
             ..Default::default()
         }
     }
@@ -140,29 +165,33 @@ impl DialogRequest {
 
     pub fn confirm_title(&self) -> &str {
         match &self.kind {
-            DialogKind::Confirm(o) => o.confirm_title.as_deref().unwrap_or("Confirm"),
-            DialogKind::Prompt(o) => o.confirm_title.as_deref().unwrap_or("OK"),
+            DialogKind::Confirm(o) => &o.confirm_title,
+            DialogKind::Prompt(o) => &o.confirm_title,
         }
     }
 
-    pub fn cancel_title(&self) -> &str {
+    /// The button that declines; a notice has none.
+    pub fn cancel_title(&self) -> Option<&str> {
         match &self.kind {
-            DialogKind::Confirm(o) => o.cancel_title.as_deref().unwrap_or("Cancel"),
-            DialogKind::Prompt(_) => "Cancel",
+            DialogKind::Confirm(o) if o.notice => None,
+            DialogKind::Confirm(o) => Some(o.cancel_title.as_deref().unwrap_or("Cancel")),
+            DialogKind::Prompt(_) => Some("Cancel"),
         }
+    }
+
+    pub fn about_bay(&self) -> bool {
+        matches!(&self.kind, DialogKind::Confirm(o) if o.about_bay)
     }
 
     pub fn destructive(&self) -> bool {
         matches!(&self.kind, DialogKind::Confirm(o) if o.destructive)
     }
 
-    /// Dia's "Always quit": the action that also stops the question, where it can.
-    pub fn always(&self) -> Option<String> {
+    /// The action that also stops the question, where it can.
+    pub fn always(&self) -> Option<&str> {
         match &self.kind {
-            DialogKind::Confirm(o) if o.suppression.is_some() => {
-                Some(format!("Always {}", self.confirm_title().to_lowercase()))
-            }
-            _ => None,
+            DialogKind::Confirm(o) => o.always.as_deref(),
+            DialogKind::Prompt(_) => None,
         }
     }
 
@@ -333,19 +362,18 @@ mod tests {
             id: 1,
             window_id: "w".into(),
             kind: DialogKind::Confirm(ConfirmOptions {
-                title: "Quit Bay?".into(),
-                confirm_title: Some("Quit".into()),
-                suppression: Some("Don't ask again".into()),
+                always: Some("Always Quit".into()),
                 destructive: true,
-                ..Default::default()
+                about_bay: true,
+                ..ConfirmOptions::new("Quit Bay?", "", "Quit")
             }),
         };
-        assert_eq!(quit.always().as_deref(), Some("Always quit"));
+        assert_eq!(quit.always(), Some("Always Quit"));
         assert_eq!(
             (quit.confirm_title(), quit.cancel_title()),
-            ("Quit", "Cancel")
+            ("Quit", Some("Cancel"))
         );
-        assert!(quit.destructive());
+        assert!(quit.destructive() && quit.about_bay());
         assert_eq!(quit.default_button(), DialogButton::Cancel);
         assert_eq!(
             quit.accepted("", true),
@@ -358,18 +386,26 @@ mod tests {
             id: 2,
             window_id: "w".into(),
             kind: DialogKind::Prompt(PromptOptions {
-                title: "New Folder".into(),
                 value: Some("Untitled".into()),
-                ..Default::default()
+                ..PromptOptions::new("New Folder", "Create")
             }),
         };
-        assert_eq!(name.confirm_title(), "OK");
+        assert_eq!(name.confirm_title(), "Create");
         assert_eq!(name.value(), "Untitled");
         assert!(name.always().is_none() && !name.destructive());
         assert_eq!(name.default_button(), DialogButton::Action);
         assert_eq!(
             name.accepted("Work", false),
             DialogAnswer::Prompt(Some("Work".into()))
+        );
+        let failed = DialogRequest {
+            id: 3,
+            window_id: "w".into(),
+            kind: DialogKind::Confirm(ConfirmOptions::notice("Couldn’t add it", "Try again.")),
+        };
+        assert_eq!(
+            (failed.confirm_title(), failed.cancel_title()),
+            ("Close", None)
         );
     }
 }
