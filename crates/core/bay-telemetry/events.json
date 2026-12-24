@@ -747,9 +747,10 @@
     },
     "split_view_opened": {
       "group": "Usage",
-      "line": "How you opened Split View.",
+      "line": "How you opened Split View, and how many panes it then had.",
       "fields": {
-        "source": ["command", "sidebar", "address", "card"]
+        "source": ["command", "sidebar", "address", "card"],
+        "panes": "number"
       }
     },
     "space_switched": {

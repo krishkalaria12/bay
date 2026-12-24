@@ -26,7 +26,8 @@ pub fn split(
         if source != "command" {
             hit("splits_opened");
         }
-        telemetry::record("split_view_opened", json!({"source":source}));
+        let panes = b.splits.get(&result.1).map_or(0, |v| v.tab_ids.len());
+        telemetry::record("split_view_opened", json!({"source":source,"panes":panes}));
     }
     Ok(result)
 }
