@@ -366,12 +366,17 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
             return;
         }
+        // One window per space sets the older switch aside, so the choice itself changes.
+        "toggleOpenLinksInLittleBay" if b.one_window_per_space() => {
+            let choice = if links_open_in_little_bay(b) {
+                json!(null)
+            } else {
+                json!({ "kind": "littleBay" })
+            };
+            return b.update_settings([("externalLinkDefault".to_owned(), choice)]);
+        }
         "toggleOpenLinksInLittleBay" => {
-            let on = b
-                .settings
-                .value("openLinksInLittleBay")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let on = b.settings.flag("openLinksInLittleBay").unwrap_or(false);
             return b.update_settings([("openLinksInLittleBay".to_owned(), json!(!on))]);
         }
         "findQuery" => {
@@ -418,6 +423,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             "newTab" => {
                 let w = b.create_window(CreateWindow::default());
                 b.open_new_tab_panel(&w, None);
+            }
+            "switchSpace" if b.one_window_per_space() => {
+                if let Some(space) = arg {
+                    b.show_space(space);
+                }
             }
             "reopenClosedTab" => b.reopen_closed(None),
             "restoreClosed" => {
@@ -714,7 +724,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     .into_iter()
                     .filter(|id| *id != t.id && b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
                     .collect();
-                b.close_tabs(&others);
+                b.close_other_tabs(&others);
             }
         }
         "closeAllTabs" => {
@@ -1076,6 +1086,7 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
         "toggleSidebarPosition" => b.settings.str("sidebarPosition") == Some("right"),
         "toggleTabLayout" => tab_layout == "sidebar",
         "toggleSidebar" => w.is_some_and(|w| !w.sidebar_open),
+        "toggleOpenLinksInLittleBay" if b.one_window_per_space() => links_open_in_little_bay(b),
         "toggleOpenLinksInLittleBay" => flag("openLinksInLittleBay"),
         "keepTab" => window
             .and_then(|w| b.active_tab_id(w, None))
@@ -1087,6 +1098,10 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
             .is_some_and(|t| t.muted),
         _ => return None,
     })
+}
+
+fn links_open_in_little_bay(b: &Browser) -> bool {
+    bay_runtime::little_bay::default_destination(b) == bay_state::store::LinkDestination::LittleBay
 }
 
 /// The space before or after the window's, as ⌥⌘← and → and a mouse's side buttons go.

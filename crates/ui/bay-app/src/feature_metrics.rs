@@ -35,7 +35,9 @@ pub fn split(
 pub fn switch(b: &mut Browser, source: &'static str, window: &str, space: &str) {
     let different = b.windows.get(window).is_some_and(|w| w.space_id != space);
     b.switch_space(window, space);
-    if different && b.windows.get(window).is_some_and(|w| w.space_id == space) {
+    // With one window per space it may be another window that shows it.
+    let shown = b.window_showing(window, space);
+    if different && b.windows.get(&shown).is_some_and(|w| w.space_id == space) {
         space_switched(source);
     }
 }

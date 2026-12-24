@@ -270,7 +270,7 @@ fn render_in(
                         .pager
                         .selected
                         .checked_add_signed(d)
-                        .and_then(|i| b.space_order.get(i))
+                        .and_then(|i| b.window_spaces(&view.id).get(i))
                         .map(|id| (d, id.clone()))
                 })
                 .collect()

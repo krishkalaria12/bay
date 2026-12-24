@@ -325,7 +325,8 @@ fn link_rules(
         (
             links::default_destination(
                 s.value("externalLinkDefault"),
-                s.value("openLinksInLittleBay").and_then(Value::as_bool) == Some(true),
+                s.flag("openLinksInLittleBay") == Some(true)
+                    && s.flag("oneWindowPerSpace") != Some(true),
             ),
             links::shown_rules(s.value("externalLinkRules")),
         )
