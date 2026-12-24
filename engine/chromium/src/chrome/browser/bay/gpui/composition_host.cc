@@ -507,7 +507,10 @@ SubmitResult CompositionHost::SubmitWithLease(
       page->view->DeprecatedLayoutImmediately();
     }
     auto* container = page->view->holder()->GetNativeViewContainer();
-    if (container && container->targeter() != page->targeter) {
+    // A new page and its Aura window can both start without a targeter.
+    // Install ours on the first frame and whenever Aura replaces it.
+    if (container &&
+        (!page->targeter || container->targeter() != page->targeter)) {
       auto targeter = std::make_unique<PageTargeter>(base::BindRepeating(
           [](base::WeakPtr<CompositionHost> host, uint64_t id,
              aura::Window* window, const ui::LocatedEvent& event) {
