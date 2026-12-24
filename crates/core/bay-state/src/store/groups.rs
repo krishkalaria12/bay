@@ -556,14 +556,22 @@ impl Browser {
 
     /// Closes tabs without recording them, a window left without its space's tabs taking a new one.
     pub(crate) fn close_quietly(&mut self, ids: &[String]) {
+        self.closing_quietly(ids, &[]);
+    }
+
+    /// As `close_quietly`, but the windows in `emptied` close.
+    fn closing_quietly(&mut self, ids: &[String], emptied: &[String]) {
         let windows: Vec<String> = self.windows.keys().cloned().collect();
-        for w in windows {
+        for w in windows.into_iter().filter(|w| !emptied.contains(w)) {
             let view = self.view_tab_ids(&w, None);
             if !view.is_empty() && view.iter().all(|id| ids.contains(id)) {
                 self.with_blank_tab(&w, &NewTab::default());
             }
         }
         self.remove_tabs(ids, false);
+        for w in emptied {
+            self.close_window(w);
+        }
     }
 
     fn closing_group(&mut self, group_id: &str, deleted: bool) {
@@ -622,7 +630,8 @@ impl Browser {
                 (w.id.clone(), order, at.unwrap_or(usize::MAX))
             })
             .collect();
-        self.close_quietly(&g.tab_ids);
+        let emptied = self.windows_emptied_by(&g.tab_ids);
+        self.closing_quietly(&g.tab_ids, &emptied);
         for (window_id, order, at) in above {
             let stays = |id: &&String| {
                 self.tabs.get(*id).is_some_and(|t| !t.is_unloaded()) && !g.tab_ids.contains(id)

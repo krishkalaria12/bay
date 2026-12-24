@@ -763,6 +763,7 @@ impl Browser {
                 self.activate_in(&shown, Some(&wid));
             }
         }
+        self.split_mixed_windows();
         Some(None)
     }
 

@@ -378,6 +378,8 @@ impl Browser {
         self.private_site_mutes.clear();
         self.prune_pinned_folders();
 
+        self.part_mixed_windows();
+
         // Each window shows the tab it showed, else its space's most recent one, else a new tab. A launch that starts
         // on a new tab shows a blank one, its space's tabs waiting in the sidebar.
         let blank = launch && self.settings.launch_shows_new_tab();

@@ -55,6 +55,7 @@
   "windowMaterial": "solid",
   "addressBar": "sidebar",
   "defaultSpaceId": "default",
+  "oneWindowPerSpace": false,
   "shortcuts": {},
   "openLinksInLittleBay": true,
   "externalLinkDefault": null,
