@@ -51,6 +51,9 @@ impl Disk {
 
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
+        // Release open directory handles immediately so uninstall can delete plugin
+        // storage on Windows without hitting sharing violations.
+        lock(&self.grants).clear();
     }
 
     fn active(&self) -> Result<()> {

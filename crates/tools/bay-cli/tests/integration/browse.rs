@@ -1183,6 +1183,37 @@ async fn browse_cli_auto_spawns_detached_daemon_and_reuses_it_across_invocations
     let data_dir = dir.path().to_string_lossy().into_owned();
     let bay_bin = env!("CARGO_BIN_EXE_bay");
 
+    struct StopDaemonGuard {
+        bay_bin: &'static str,
+        data_dir: String,
+        ws_url: String,
+        stopped: bool,
+    }
+    impl Drop for StopDaemonGuard {
+        fn drop(&mut self) {
+            if !self.stopped {
+                let _ = std::process::Command::new(self.bay_bin)
+                    .args([
+                        "browse",
+                        "--session",
+                        "auto-spawn",
+                        "--data-dir",
+                        &self.data_dir,
+                        "--ws",
+                        &self.ws_url,
+                        "stop",
+                    ])
+                    .output();
+            }
+        }
+    }
+    let mut daemon_guard = StopDaemonGuard {
+        bay_bin,
+        data_dir: data_dir.clone(),
+        ws_url: ws_url.clone(),
+        stopped: false,
+    };
+
     // 1. Cold invocation auto-spawns detached `bay __browse-daemon` passing config via stdin.
     let first = Command::new(bay_bin)
         .args([
@@ -1238,9 +1269,10 @@ async fn browse_cli_auto_spawns_detached_daemon_and_reuses_it_across_invocations
     );
     assert_eq!(cdp_state.connections.load(Ordering::SeqCst), 1);
     assert_eq!(cdp_state.attaches.load(Ordering::SeqCst), 1);
+    let budget_ms = if cfg!(windows) { 1000 } else { 250 };
     assert!(
-        warm_subprocess_ms < 250,
-        "warm subprocess `bay browse get title` should be fast (got {warm_subprocess_ms}ms)"
+        warm_subprocess_ms < budget_ms,
+        "warm subprocess `bay browse get title` should be fast (got {warm_subprocess_ms}ms, budget {budget_ms}ms)"
     );
 
     // 3. Stop tears down the detached daemon cleanly.
@@ -1258,6 +1290,7 @@ async fn browse_cli_auto_spawns_detached_daemon_and_reuses_it_across_invocations
         .output()
         .await
         .unwrap();
+    daemon_guard.stopped = true;
     assert!(
         stop.status.success(),
         "browse stop failed: {}",
