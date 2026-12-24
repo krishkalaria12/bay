@@ -27,7 +27,7 @@ mod tooltip;
 pub mod ui;
 mod virtual_list;
 
-pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
+pub use backdrop::{WindowBackdrop, grain, grain_hash};
 pub use browser::{NoPreview, layout, space_glyph};
 pub use color_field::ColorField;
 pub use fade::{fade_text, fade_text_over};

@@ -13,7 +13,10 @@ use bay_widgets::ui::{
 use bay_widgets::{Icon, motion};
 use gpui::{AnyElement, App, Div, Global, MouseButton, SharedString, div, img, prelude::*, px};
 
-use crate::NewTab;
+use crate::{FOOT, INSET, NewTab, over_page};
+
+/// How wide a banner is.
+const WIDTH: f32 = 320.;
 
 #[derive(Clone, Copy, Default)]
 struct State {
@@ -287,24 +290,24 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
         scale
     };
     let look = solid_look(SurfaceRole::Toast, theme);
-    let (width, body) = if check_in {
-        (266., check_in_body(view, &look.roles))
+    let body = if check_in {
+        check_in_body(view, &look.roles)
     } else {
-        (300., telemetry_body(view, &look.roles))
+        telemetry_body(view, &look.roles)
     };
     div()
         .child(motion::probe(view.id, id))
         .id(SharedString::from(format!("new-tab-{id}")))
         .absolute()
-        .left(px(space::SMALL))
-        .top(px(space::SMALL))
-        .w(px(width))
+        .right(px(INSET))
+        .bottom(px(FOOT))
+        .w(px(WIDTH))
         .when(s.leaving, |d| d.pointer_events_none())
         .scale(scale)
         .child(
             Surface::new("banner-surface", &look)
                 .shown(opacity)
-                .child(body),
+                .child(over_page(body)),
         )
         .into_any_element()
 }

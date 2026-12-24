@@ -15,7 +15,7 @@ use bay_widgets::{color, motion};
 use gpui::{AnyElement, App, Div, Global, RenderImage, Stateful, Window, div, img, prelude::*, px};
 
 use super::cards;
-use crate::NewTab;
+use crate::{INSET, NewTab, over_page};
 
 const PAPER: &str = "#FCFCFA";
 const INK: &str = "#1D1B1A";
@@ -60,12 +60,19 @@ struct State {
 struct Postcards(HashMap<String, State>);
 impl Global for Postcards {}
 
+/// The cells of the grain on an artwork wider than it's tall, and on one taller than it's wide.
+const GRAINS: [(u32, u32); 2] = [(320, 200), (380, 548)];
+
 thread_local! {
-    static GRAIN: Option<Arc<RenderImage>> = {
-        let (side, bytes) = bay_widgets::grain_tile(1., 1.);
-        image::RgbaImage::from_raw(side, side, bytes)
-            .map(|pixels| Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
-    };
+    static GRAIN: [Arc<RenderImage>; 2] = GRAINS.map(|(width, height)| {
+        let pixels = image::RgbaImage::from_fn(width, height, |x, y| {
+            let grain = bay_widgets::grain_hash(x as f32, y as f32);
+            let shade = if grain >= 0.5 { 255 } else { 0 };
+            let alpha = ((grain - 0.5).abs() * 510.).round() as u8;
+            image::Rgba([shade, shade, shade, alpha])
+        });
+        Arc::new(RenderImage::new(vec![image::Frame::new(pixels)]))
+    });
 }
 
 /// The postcard's corner.
@@ -136,7 +143,14 @@ fn tracked_text(
     .into_any_element()
 }
 
-fn artwork(view: &NewTab, title_size: f32, radius: f32, hidden: bool, cx: &App) -> AnyElement {
+/// The postcard's picture. Where it's `tucked` under the page's top edge, its words keep clear of that.
+fn artwork(
+    view: &NewTab,
+    title_size: f32,
+    radius: f32,
+    (wide, tucked): (bool, bool),
+    cx: &App,
+) -> AnyElement {
     let store = view.host.store(cx);
     let selected = store
         .windows
@@ -152,7 +166,7 @@ fn artwork(view: &NewTab, title_size: f32, radius: f32, hidden: bool, cx: &App) 
     let (light, dark) = (mix(swatch, "#FFFFFF", 0.45), mix(swatch, "#10121A", 0.5));
     let k = title_size / 44.;
     let pad = 22. * k;
-    let noise = GRAIN.with(Clone::clone);
+    let noise = GRAIN.with(|grains| grains[usize::from(!wide)].clone());
     div()
         .size_full()
         .rounded(px(radius))
@@ -163,26 +177,21 @@ fn artwork(view: &NewTab, title_size: f32, radius: f32, hidden: bool, cx: &App) 
             gpui::linear_color_stop(dark, 1.),
         )
         .color_space(gpui::ColorSpace::Oklab))
-        .when_some(noise, |d, image| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .w(px(1024.))
-                    .h(px(1024.))
-                    .opacity(0.1)
-                    .flex()
-                    .flex_wrap()
-                    .children((0..40).map(|_| img(image.clone()).size(px(128.)).flex_none())),
-            )
-        })
+        // One picture its size: what's rotated can't clip what reaches past it.
+        .child(
+            img(noise)
+                .object_fit(gpui::ObjectFit::Fill)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .rounded(px(radius))
+                .opacity(0.1),
+        )
         .child(
             div()
                 .size_full()
                 .p(px(pad))
-                .pt(px(pad + if hidden { 30. } else { 0. }))
-                .pr(px(pad + if hidden { 40. } else { 0. }))
+                .pt(px(pad + if tucked { 30. } else { 0. }))
                 .flex()
                 .flex_col()
                 .justify_between()
@@ -356,7 +365,7 @@ pub fn card(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> Opt
             spread_radius: px(0.),
             inset: false,
         }])
-        .child(artwork(view, 40., CORNER, true, cx));
+        .child(artwork(view, 40., CORNER, (true, true), cx));
     let away = view.id.to_owned();
     let picture = picture_button(
         picture,
@@ -374,7 +383,7 @@ pub fn card(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> Opt
     });
     let caption = (hovered || caption > 0.).then(|| {
         let dismiss = view.id.to_owned();
-        let words = div()
+        let words = over_page(div())
             .id("release-caption")
             .child(motion::probe(view.id, "release-tooltip"))
             .p(px(space::TIGHT))
@@ -411,11 +420,11 @@ pub fn card(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> Opt
                     .child(words),
             )
     });
-    let card = div()
+    let card = over_page(div())
         .id("new-tab-release")
         .when(leaving, |d| d.pointer_events_none())
         .absolute()
-        .left(px(size.0 + 40. - 320. - 24.))
+        .left(px(size.0 - INSET - 320. - 24.))
         .top(px(-30. - 24. - drop * 280.))
         .w(px(368.))
         .h(px(256.))
@@ -532,9 +541,12 @@ pub fn page(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> Any
         spring
     };
     let width = 860_f32.min(size.0 - 64.);
-    let height = 520_f32.min(size.1 - 64.).min(width * 0.62);
+    let height = 580_f32.min(size.1 - 64.).min(width * 0.68);
     let split = width >= 640.;
-    let from = (size.0 + 40. - 160. - size.0 / 2., -30. + 100. - size.1 / 2.);
+    let from = (
+        size.0 - INSET - 160. - size.0 / 2.,
+        -30. + 100. - size.1 / 2.,
+    );
     let (back, close) = (view.id.to_owned(), view.id.to_owned());
     let paper = theme.roles(Ground::Color(PAPER));
     let page = div().id("release-notes-page").role(gpui::Role::Dialog).aria_label("Release notes").when(closing, |d| d.pointer_events_none()).absolute().inset_0().occlude()
@@ -544,14 +556,14 @@ pub fn page(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> Any
             .rounded(px(6.)).bg(color(PAPER)).border(px(0.5)).border_color(color("#00000014"))
             .shadow(vec![gpui::BoxShadow { color: gpui::hsla(0., 0., 0., 0.3), offset: gpui::point(px(0.), px(18.)), blur_radius: px(40.), spread_radius: px(0.), inset: false }])
             .child(div().size_full().p(px(16.)).flex().when(!split, |d| d.flex_col()).gap(px(22.))
-                .child(div().when(split, |d| d.w(gpui::relative(0.46))).when(!split, |d| d.h(px(150.))).child(artwork(view, 46., 4., false, cx)))
+                .child(div().when(split, |d| d.w(gpui::relative(0.46))).when(!split, |d| d.h(px(150.))).child(artwork(view, 46., 4., (!split, false), cx)))
                 .child(div().flex_1().min_w_0().min_h_0().pt(px(10.)).pr(px(8.)).flex().flex_col()
                     .child(stamp())
                     .child(div().text_size(px(11.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color("#1D1B1A80")).mr(px(116.)).child("SEPTEMBER 2026"))
                     .child(div().text_size(px(26.)).font_weight(gpui::FontWeight::LIGHT).text_color(color(INK)).mt(px(6.)).mr(px(116.)).child("Hello, Bay"))
-                    .child(div().text_size(px(13.)).line_height(px(19.)).text_color(color("#1D1B1AB3")).mt(px(8.)).mr(px(116.)).child("The first release: a calm, fast browser that keeps your tabs, your pages and your focus in one place."))
-                    .child(div().id("release-items").flex_1().min_h_0().overflow_y_scroll().mt(px(14.)).pb(px(8.)).flex().flex_col().gap(px(12.)).children(ITEMS.iter().map(|(title, body)| {
-                        div().pb(px(10.)).border_b(px(1.)).border_color(color("#1D1B1A14")).flex().flex_col().gap(px(2.))
+                    .child(div().text_size(px(13.)).line_height(px(19.)).text_color(color("#1D1B1AB3")).mt(px(8.)).mr(px(116.)).child("A calm, fast browser that keeps your tabs, your pages and your focus in one place."))
+                    .child(div().id("release-items").flex_1().min_h_0().overflow_y_scroll().mt(px(18.)).pb(px(8.)).flex().flex_col().gap(px(12.)).children(ITEMS.iter().map(|(title, body)| {
+                        div().flex_none().flex().flex_col().gap(px(2.))
                             .child(div().text_size(px(13.)).font_weight(gpui::FontWeight::SEMIBOLD).text_color(color(INK)).child(*title))
                             .child(div().text_size(px(12.5)).line_height(px(18.)).text_color(color("#1D1B1A99")).child(*body))
                     })))))

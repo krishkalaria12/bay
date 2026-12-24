@@ -35,7 +35,7 @@ pub fn grain_hash(x: f32, y: f32) -> f32 {
 
 /// A grain tile, `points` points to a cell at `backing` pixels to a point: white above the middle and black below, its
 /// alpha how far from the middle (straight alpha, BGRA). The tile is drawn at the grain's opacity.
-pub fn grain_tile(points: f32, backing: f32) -> (u32, Vec<u8>) {
+fn grain_tile(points: f32, backing: f32) -> (u32, Vec<u8>) {
     let side = ((GRAIN_CELLS as f32 * points * backing).round() as u32).max(1);
     let mut bytes = vec![0u8; (side * side * 4) as usize];
     for y in 0..side {
