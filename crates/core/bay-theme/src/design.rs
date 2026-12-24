@@ -266,6 +266,24 @@ pub const fn accent(dark: bool) -> Rgba {
     rgb(if dark { 0x0a84ff } else { 0x007aff })
 }
 
+/// The tile and the letter that stand for a site with no icon: a quiet color of the letter's own, so sites tell apart
+/// in a list. `None` for anything but a letter.
+pub fn letter_shades(letter: &str, dark: bool) -> Option<[Rgba; 2]> {
+    /// The golden ratio, which keeps letters next to each other far apart round the color wheel.
+    const TURN: f64 = 0.618_034;
+    let letter = letter.chars().next().filter(|c| c.is_alphabetic())?;
+    let hue = (f64::from(u32::from(letter)) * TURN).fract();
+    let shade = |saturation, lightness| {
+        let [r, g, b] = tint::from_hsl(hue, saturation, lightness).map(|c| (c / 255.) as f32);
+        Rgba { r, g, b, a: 1. }
+    };
+    Some(if dark {
+        [shade(0.28, 0.30), shade(0.55, 0.86)]
+    } else {
+        [shade(0.42, 0.77), shade(0.60, 0.20)]
+    })
+}
+
 const WHITE: u32 = 0xff_ffff;
 const BLACK: u32 = 0;
 
