@@ -100,7 +100,7 @@ pub struct BrowserWindow {
     /// The tabs a drag from this window's sidebar holds, for a release outside the window.
     drag_out: Option<Vec<String>>,
     /// Escape cancels a drag before any key binding (a focused row's or field's) can take the key.
-    _drag_escape: gpui::Subscription,
+    _key_watch: gpui::Subscription,
     /// The hidden sidebar shown over the page (App.tsx SidebarPeek), and the hide that waits for the pointer.
     peek_out: bool,
     peek_target: bool,
@@ -268,14 +268,16 @@ impl BrowserWindow {
         });
         let view = cx.entity().downgrade();
         let handle = window.window_handle();
-        let drag_escape = cx.intercept_keystrokes(move |event, window, cx| {
-            if event.keystroke.key != "escape" || window.window_handle() != handle {
+        let key_watch = cx.intercept_keystrokes(move |event, window, cx| {
+            if window.window_handle() != handle {
                 return;
             }
-            if view
-                .update(cx, |this, cx| this.cancel_drag(window, cx))
-                .unwrap_or(false)
-            {
+            let key = &event.keystroke.key;
+            let cancelled = view.update(cx, |this, cx| {
+                this.hint_key(key, cx);
+                key == "escape" && this.cancel_drag(window, cx)
+            });
+            if cancelled.unwrap_or(false) {
                 cx.stop_propagation();
             }
         });
@@ -300,7 +302,7 @@ impl BrowserWindow {
             switcher_panel: None,
             switcher_generation: 0,
             drag_out: None,
-            _drag_escape: drag_escape,
+            _key_watch: key_watch,
             peek_out: false,
             peek_target: false,
             pointer_in_peek: false,
@@ -1419,7 +1421,6 @@ impl Render for BrowserWindow {
                         this.hide_overview(window, cx);
                         cx.stop_propagation();
                     }
-                    this.hint_modifiers(gpui::Modifiers::default(), cx);
                     this.dismiss_hover(cx);
                 }
             }))
