@@ -314,6 +314,17 @@ pub fn performance() -> Value {
         if let Some(max) = bay_adblock::take_max_prune_candidates() {
             out["blocker_max_prune_candidates"] = json!(max);
         }
+        for (key, panics) in [
+            ("blocker_panics_caught", bay_adblock::guard::take_caught()),
+            (
+                "plugin_panics_caught",
+                bay_runtime::plugin_resources::take_caught(),
+            ),
+        ] {
+            if s.epoch.is_some() && panics > 0 {
+                out[key] = json!(panics);
+            }
+        }
         let wakeups = std::mem::take(&mut s.wakeups);
         if wakeups > 0 {
             out["wakeups"] = json!(wakeups);
