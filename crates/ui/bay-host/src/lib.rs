@@ -37,6 +37,8 @@ pub enum FeatureOutcome {
     ExtensionsLoaded(usize),
     PreferencesImported,
     PreferencesExported,
+    DownloadsCleared,
+    DownloadsRestored,
     PasskeyAccessRequested(bool),
     Translated(bool),
     Imported {

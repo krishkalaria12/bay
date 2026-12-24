@@ -79,6 +79,12 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         PreferencesExported => {
             telemetry::record("browser_action", json!({"action":"preferences_exported"}))
         }
+        DownloadsCleared => {
+            telemetry::record("browser_action", json!({"action":"downloads_cleared"}))
+        }
+        DownloadsRestored => {
+            telemetry::record("browser_action", json!({"action":"downloads_restored"}))
+        }
         PasskeyAccessRequested(authorized) => telemetry::record(
             "passkey_access_requested",
             json!({"authorized": authorized}),

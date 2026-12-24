@@ -193,11 +193,25 @@ pub fn progress(d: &Download) -> f64 {
     }
 }
 
+/// Whether the download's name or address matches the search.
+pub fn matches(d: &Download, query: &str) -> bool {
+    matches_query(query, &[&d.filename, &d.url])
+}
+
+/// What the button that clears finished downloads says: how many the search found, else all.
+pub fn clear_label(query: &str, found: usize) -> String {
+    match found {
+        _ if query.trim().is_empty() => "Clear All".to_owned(),
+        1 => "Clear 1 Result".to_owned(),
+        n => format!("Clear {n} Results"),
+    }
+}
+
 /// The downloads whose name or address match the search.
 pub fn matching<'a>(downloads: &[&'a Download], query: &str) -> Vec<&'a Download> {
     downloads
         .iter()
-        .filter(|d| matches_query(query, &[&d.filename, &d.url]))
+        .filter(|d| matches(d, query))
         .copied()
         .collect()
 }

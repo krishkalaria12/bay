@@ -90,7 +90,7 @@ pub use spaces::{
 pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
 pub use tabs::NewTab;
-pub use window_ui::{FindState, MAX_DOWNLOADS, download_visible_in};
+pub use window_ui::{ClearedDownloads, FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
 
 pub const DEFAULT_SPACE_ID: &str = "default";

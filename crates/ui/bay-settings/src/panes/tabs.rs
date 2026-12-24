@@ -44,7 +44,7 @@ pub(super) fn tabs(
         "Add new tabs to the top"
     };
     let mut out = vec![
-        section_header(theme, "Tab layout", None),
+        section_header(theme, "Tab layout", Some("All windows")),
         div()
             .flex()
             .gap(px(14.))

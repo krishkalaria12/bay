@@ -642,7 +642,7 @@ impl SpacePanel {
                             .mt(px(1.))
                             .text_size(px(12.5))
                             .line_height(px(16.))
-                            .line_clamp(2)
+                            .line_clamp(4)
                             .text_color(color(&theme.text_secondary))
                             .child(SharedString::from(subtitle.to_owned())),
                     ),

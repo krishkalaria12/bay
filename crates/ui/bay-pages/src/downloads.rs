@@ -9,7 +9,9 @@ use std::sync::Arc;
 use bay_platform::files::FileAction;
 use bay_platform::files::file_action;
 use bay_platform::files::file_icon;
-use bay_runtime::downloads::{download_status, is_finished, matching, progress};
+use bay_runtime::downloads::{
+    clear_label, download_status, is_finished, matches, matching, progress,
+};
 use bay_runtime::history_page::host_label;
 use bay_runtime::open::OpenMode;
 use bay_state::model::Download;
@@ -25,7 +27,7 @@ use gpui::{
 
 use super::{empty_state, open_from_page, page_header, page_theme, search_box};
 use crate::Host;
-use bay_host::HostExt;
+use bay_host::{AppHost, FeatureOutcome, HostExt, Toast};
 use bay_widgets::controls::button;
 
 const PAGE_WIDTH: f32 = 880.;
@@ -197,28 +199,58 @@ impl DownloadsPage {
     }
 }
 
+/// Clears the finished downloads the window shows that match the search, and offers them back for a moment.
+pub fn clear<H: AppHost + ?Sized + 'static>(
+    host: &Rc<H>,
+    window_id: &str,
+    query: &str,
+    cx: &mut App,
+) {
+    let cleared = host.edit(cx, |b| b.clear_downloads(window_id, |d| matches(d, query)));
+    let title = match cleared.count() {
+        0 => return,
+        1 => "Cleared 1 download".to_owned(),
+        n => format!("Cleared {n} downloads"),
+    };
+    host.finished(host.sharing_period(), FeatureOutcome::DownloadsCleared);
+    let (undo, window) = (host.clone(), window_id.to_owned());
+    let toast = Toast::new("arrow.down.circle", title).action("Undo", move |cx| {
+        undo.edit(cx, |b| b.restore_downloads(&window, cleared.clone()));
+        undo.finished(undo.sharing_period(), FeatureOutcome::DownloadsRestored);
+    });
+    host.toast(cx, window_id, toast);
+}
+
 impl Render for DownloadsPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
         super::style_search(&self.search, &theme, cx);
         let query = self.search.read(cx).text().to_owned();
-        let (downloads, all_running, cleared) = {
+        let (downloads, cleared) = {
             let b = self.host.store(cx);
             let all = b.downloads_in(&self.window_id);
-            let running = all.iter().all(|d| d.state == "downloading");
             let shown: Vec<Download> = matching(&all, &query).into_iter().cloned().collect();
-            (shown, running, all.is_empty())
+            (shown, all.is_empty())
         };
-        let actions: Vec<AnyElement> = if all_running {
+        let clearable = downloads
+            .iter()
+            .filter(|d| d.state != "downloading")
+            .count();
+        let actions: Vec<AnyElement> = if clearable == 0 {
             Vec::new()
         } else {
             vec![
-                button("downloads-clear", "Clear All", false, &theme)
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        let w = this.window_id.clone();
-                        this.host.edit(cx, |b| b.clear_downloads(Some(&w)));
-                    }))
-                    .into_any_element(),
+                button(
+                    "downloads-clear",
+                    &clear_label(&query, clearable),
+                    false,
+                    &theme,
+                )
+                .on_click(cx.listener(|this, _, _, cx| {
+                    let query = this.search.read(cx).text().to_owned();
+                    clear(&this.host, &this.window_id, &query, cx);
+                }))
+                .into_any_element(),
             ]
         };
         let header = page_header(

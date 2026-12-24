@@ -267,6 +267,9 @@ pub struct SettingEntry {
     pub words: String,
     #[serde(default)]
     pub top_tabs_title: Option<String>,
+    /// Shown only while the tabs are in the sidebar.
+    #[serde(default)]
+    pub sidebar_tabs_only: bool,
 }
 
 /// Every setting the search knows.
@@ -290,8 +293,11 @@ fn words_of(text: &str) -> Vec<String> {
 }
 
 /// The settings whose words start with each of the query's (findSettings): titles that start with it first, then
-/// titles that have it, then the rest.
-pub fn find_settings(query: &str) -> Vec<&'static SettingEntry> {
+/// titles that have it, then the rest. Only those `offered`: a setting its pane leaves out can't be gone to.
+pub fn find_settings(
+    query: &str,
+    offered: impl Fn(&SettingEntry) -> bool,
+) -> Vec<&'static SettingEntry> {
     if query.trim().chars().count() < 2 {
         return Vec::new();
     }
@@ -306,6 +312,7 @@ pub fn find_settings(query: &str) -> Vec<&'static SettingEntry> {
     };
     let mut scored: Vec<(u8, &'static SettingEntry)> = settings()
         .iter()
+        .filter(|entry| offered(entry))
         .filter_map(|entry| {
             let title = words_of(&entry.title);
             let mut all = title.clone();

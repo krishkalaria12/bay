@@ -18,8 +18,8 @@ use serde::Serialize;
 
 pub use color::{Rgba, parse_color};
 pub use tint::{
-    BackdropTint, backdrop_tint, from_hsl, hsl, is_light_color, lighten_hex, opaque_tint,
-    page_tint, tint_for_hue,
+    BackdropTint, backdrop_tint, from_hsl, hsl, is_light_color, opaque_tint, page_tint,
+    tint_for_hue,
 };
 
 /// A space's light palette: a preset's name, or a custom theme's own colours.
@@ -54,7 +54,8 @@ pub struct Theme {
     pub pinned_resting: String,
     pub pinned_resting_stroke: String,
     pub pinned_selected_fill: String,
-    pub pinned_selected_rim: String,
+    /// The 2 pt ring round the shown tile.
+    pub pinned_selected_ring: String,
     pub pinned_selected_outline: String,
     pub toolbar_hover: String,
     pub toolbar_pressed: String,
@@ -117,9 +118,8 @@ impl Theme {
             *from = mix_color(from, to);
         }
         self.backdrop.tint_color = mix_color(&self.backdrop.tint_color, &other.backdrop.tint_color);
+        self.backdrop.tint_end = mix_color(&self.backdrop.tint_end, &other.backdrop.tint_end);
         self.backdrop.tint_alpha += (other.backdrop.tint_alpha - self.backdrop.tint_alpha) * weight;
-        self.backdrop.tint_lightness +=
-            (other.backdrop.tint_lightness - self.backdrop.tint_lightness) * weight;
         self.grain += (other.grain - self.grain) * weight;
     }
 }
@@ -154,7 +154,7 @@ fn base(dark: bool) -> Theme {
             pinned_resting: s("rgba(255,255,255,0.1)"),
             pinned_resting_stroke: s("rgba(255,255,255,0.14)"),
             pinned_selected_fill: s("rgba(255,255,255,0.25)"),
-            pinned_selected_rim: s("rgba(0,0,0,0.85)"),
+            pinned_selected_ring: s("rgba(255,255,255,0.45)"),
             pinned_selected_outline: s("rgba(255,255,255,0.2)"),
             toolbar_hover: s("rgba(255,255,255,0.1)"),
             toolbar_pressed: s("rgba(255,255,255,0.18)"),
@@ -207,7 +207,7 @@ fn base(dark: bool) -> Theme {
             pinned_resting: s("rgba(0,0,0,0.05)"),
             pinned_resting_stroke: s("rgba(0,0,0,0.18)"),
             pinned_selected_fill: s("rgba(255,255,255,0.7)"),
-            pinned_selected_rim: s("rgba(0,0,0,0.12)"),
+            pinned_selected_ring: s("rgba(0,0,0,0.3)"),
             pinned_selected_outline: s("rgba(255,255,255,0.98)"),
             toolbar_hover: s("rgba(0,0,0,0.06)"),
             toolbar_pressed: s("rgba(0,0,0,0.1)"),
@@ -414,26 +414,15 @@ fn custom_theme(key: &str) -> Theme {
     let intensity: f64 = fields.get(2).and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let grain: f64 = fields.get(3).and_then(|v| v.parse().ok()).unwrap_or(0.0);
     let first = colors[0].clone();
-    let last = colors[colors.len() - 1].clone();
     // Intensity takes the tint from a whisper (0.08) to well past a preset's (0.36).
-    let backdrop = BackdropTint {
+    let mut backdrop = BackdropTint {
         tint_alpha: 0.08 + 0.52 * intensity,
         ..backdrop_tint(&first, false)
     };
-    let top = opaque_tint(&backdrop, dark, solid);
-    let window_tint = if colors.len() > 1 {
-        let bottom = opaque_tint(
-            &BackdropTint {
-                tint_color: last,
-                ..backdrop.clone()
-            },
-            dark,
-            solid,
-        );
-        [top[0].clone(), bottom[0].clone()]
-    } else {
-        top
-    };
+    if let [_, .., last] = colors.as_slice() {
+        backdrop.tint_end = last.clone();
+    }
+    let window_tint = opaque_tint(&backdrop, dark, solid);
     Theme {
         edge_light: if dark {
             format!("{}80", mix(&first, "#FFFFFF", 0.5))
@@ -519,6 +508,7 @@ fn contrasted(mut t: Theme) -> Theme {
         *field = s(edge);
     }
     t.tab_selected_border = [s(ink), s(ink)];
+    t.pinned_selected_ring = s(ink);
     t.pinned_selected_outline = s(ink);
     t
 }

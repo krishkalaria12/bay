@@ -577,7 +577,7 @@ pub fn dispatch_store_method(
         }
         "downloads.clear" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-            b.clear_downloads(Some(&wid));
+            b.clear_downloads(&wid, |_| true);
             Some(OpOutcome::ok(json!({ "cleared": true })))
         }
         // Closed

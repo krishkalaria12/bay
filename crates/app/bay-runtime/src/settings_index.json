@@ -159,13 +159,15 @@
     "id": "appearance.showSidebarOnOption",
     "pane": "appearance",
     "title": "Hold Option to show the hidden sidebar",
-    "words": "alt option key peek auto-hide reveal"
+    "words": "alt option key peek auto-hide reveal",
+    "sidebarTabsOnly": true
   },
   {
     "id": "appearance.hideSingleSpaceHeader",
     "pane": "appearance",
     "title": "Hide the space header with only one space",
-    "words": "space name title sidebar"
+    "words": "space name title sidebar",
+    "sidebarTabsOnly": true
   },
   {
     "id": "appearance.addressBar",

@@ -15,15 +15,16 @@ const SOLID_FILL_LIGHT: [f64; 3] = [235.0, 235.0, 237.0];
 #[serde(rename_all = "camelCase")]
 pub struct BackdropTint {
     pub tint_color: String,
+    /// The gradient's foot: a custom look's last colour, else the tint a little lighter.
+    pub tint_end: String,
     pub tint_alpha: f64,
-    pub tint_lightness: f64,
 }
 
 pub fn backdrop_tint(color: &str, neutral: bool) -> BackdropTint {
     BackdropTint {
         tint_color: color.to_owned(),
+        tint_end: hex(lighten(rgb(color), TINT_LIGHTNESS)),
         tint_alpha: if neutral { 0.12 } else { 0.36 },
-        tint_lightness: TINT_LIGHTNESS,
     }
 }
 
@@ -72,10 +73,11 @@ fn base_fill(dark: bool, solid: bool) -> [f64; 3] {
 pub fn opaque_tint(tint: &BackdropTint, dark: bool, solid: bool) -> [String; 2] {
     let a = tint.tint_alpha * if dark { 0.5 } else { 0.75 };
     let under = base_fill(dark, solid);
-    let top = rgb(&tint.tint_color);
-    let bottom = lighten(top, tint.tint_lightness);
-    let over = |c: [f64; 3]| hex([0, 1, 2].map(|i| a * c[i] + (1.0 - a) * under[i]));
-    [over(top), over(bottom)]
+    let over = |color: &str| {
+        let c = rgb(color);
+        hex([0, 1, 2].map(|i| a * c[i] + (1.0 - a) * under[i]))
+    };
+    [over(&tint.tint_color), over(&tint.tint_end)]
 }
 
 /// A preset swatch's hue at Dia's saturation and lightness (grey for neutral).
@@ -168,10 +170,6 @@ pub fn from_hsl(h: f64, s: f64, l: f64) -> [f64; 3] {
 }
 
 /// The colour with its HSL lightness moved by `delta` (clamped to 0–1).
-pub fn lighten_hex(color: &str, delta: f64) -> String {
-    hex(lighten(rgb(color), delta))
-}
-
 fn lighten(c: [f64; 3], delta: f64) -> [f64; 3] {
     let [h, s, l] = hsl(c);
     from_hsl(h, s, (l + delta).clamp(0.0, 1.0))

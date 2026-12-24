@@ -59,7 +59,7 @@ routed verbs use `call`/`services::answer`.
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
 | integration.* (Handoff, Dock, Spotlight, scripting) | none | none | unsupported (`mac_integration`) |
 | accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
-| settings.watch / grouped / focusRing / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
+| settings.watch / grouped / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
 | pinnedTile.render, switcher.capture / fixture / input | none | none | unsupported (AppKit renderers / dev harness) |
 | onboarding.intro / introStop / introSkip / mute / system / reduceMotion | none (BayApp.playIntroMusic family lives in the WebUI host) | same | unsupported (`mac_integration`): the intro and its sweep (bay-widgets power_up) play without music or the mute button; GPUI reduce-motion remains active |
 | calendar.shortDate, pages.dateText | none | none | unsupported: callers fall back to their Rust formatting |
@@ -300,7 +300,6 @@ Paths below are relative to `bay-app/src` unless they name another crate under `
 | `profiles.deleteData` | `profile_cleanup.rs:48` | BayCEF.deleteProfileData, wired |
 | `settings.blockerChanged` | `bay-settings/src/lib.rs:291` | event adapter missing; no event delivered |
 | `settings.colorsChanged` | `bay-settings/src/lib.rs:293` | event adapter missing; no event delivered |
-| `settings.focusRing` | `bay-settings/src/focus_ring.rs:53` | unsupported; see capability/UI policy above |
 | `settings.grouped` | `bay-settings/src/lib.rs:329` | unsupported; see capability/UI policy above |
 | `settings.icon` | `bay-settings/src/panes/engine_icons.rs:68` | unsupported; see capability/UI policy above |
 | `settings.watch` | `bay-settings/src/lib.rs:298` | unsupported; see capability/UI policy above |

@@ -1,10 +1,10 @@
 //! The app's own alert for a confirm or a prompt (components/AppDialog.tsx, Dia's): in the window, the app's icon over
 //! a bold title and its message, then "Always …" where it can stop asking, Cancel (esc) and the action (↩), red when it
-//! destroys something. The window under it dims and takes no clicks. With no window to show it, the system's alert
-//! asks instead (bay_engine's shell::confirm and shell::prompt).
+//! destroys something; then ↩ is Cancel's. The window under it dims and takes no clicks. With no window to show it, the
+//! system's alert asks instead (bay_engine's shell::confirm and shell::prompt).
 
 use crate::platform::dialogs;
-use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
+use bay_runtime::prompts::dialog::{ConfirmOptions, DialogButton, PromptOptions};
 use bay_runtime::prompts::{DialogAnswer, DialogKind, DialogRequest};
 use bay_widgets::color;
 use bay_widgets::text_input::TextInput;
@@ -17,12 +17,14 @@ use serde_json::json;
 use super::{DialogDone, PromptState, log, refresh, shell_of, with_state};
 use crate::app::Shell;
 
-actions!(app_dialog, [Cancel, Accept]);
+actions!(app_dialog, [Cancel, Accept, Next, Previous]);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some("AppDialog")),
         KeyBinding::new("enter", Accept, Some("AppDialog")),
+        KeyBinding::new("tab", Next, Some("AppDialog")),
+        KeyBinding::new("shift-tab", Previous, Some("AppDialog")),
     ]);
 }
 
@@ -216,6 +218,8 @@ pub struct AppDialogView {
     id: u64,
     input: Option<Entity<TextInput>>,
     focus: FocusHandle,
+    /// The buttons' keyboard stops, in the order they're drawn.
+    stops: [(DialogButton, FocusHandle); 3],
     focused: bool,
     /// What had the keyboard before, to give it back.
     before: Option<FocusHandle>,
@@ -238,6 +242,12 @@ impl AppDialogView {
             id: request.id,
             input,
             focus: cx.focus_handle(),
+            stops: [
+                DialogButton::Always,
+                DialogButton::Cancel,
+                DialogButton::Action,
+            ]
+            .map(|button| (button, cx.focus_handle().tab_stop(true))),
             focused: false,
             before: None,
         }
@@ -267,6 +277,35 @@ impl AppDialogView {
         self.let_go(window, cx);
         let (id, text) = (self.id, self.text(cx));
         cx.defer(move |cx| finish(id, |r| r.accepted(&text, suppressed), cx));
+    }
+
+    fn stop(&self, button: DialogButton) -> &FocusHandle {
+        &self.stops[button as usize].1
+    }
+
+    fn press(&mut self, button: DialogButton, window: &mut Window, cx: &mut Context<Self>) {
+        match button {
+            DialogButton::Cancel => self.cancel(window, cx),
+            DialogButton::Action => self.accept(false, window, cx),
+            DialogButton::Always => self.accept(true, window, cx),
+        }
+    }
+
+    /// ↩: the button the keyboard is on, else the dialog's default.
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self
+            .stops
+            .iter()
+            .find(|(_, stop)| stop.is_focused(window))
+            .map(|(button, _)| *button)
+            .or_else(|| {
+                let state = cx.try_global::<PromptState>()?;
+                let request = state.dialogs.requests().iter().find(|r| r.id == self.id)?;
+                Some(request.default_button())
+            });
+        if let Some(button) = on {
+            self.press(button, window, cx);
+        }
     }
 }
 
@@ -298,6 +337,8 @@ fn button(
         .items_center()
         .gap(px(8.))
         .role(Role::Button)
+        .keyboard_click_on_key_down()
+        .on_focus_visible_paint(bay_widgets::controls::focus_ring(dark))
         .aria_label(SharedString::from(title.to_owned()))
         .text_size(px(14.))
         .font_weight(gpui::FontWeight::MEDIUM)
@@ -364,6 +405,9 @@ impl Render for AppDialogView {
             self.before = window.focused(cx);
             match &self.input {
                 Some(input) => window.focus(&input.focus_handle(cx), cx),
+                None if request.destructive() => {
+                    window.focus(&self.stop(DialogButton::Cancel).clone(), cx)
+                }
                 None => window.focus(&self.focus, cx),
             }
         }
@@ -422,7 +466,10 @@ impl Render for AppDialogView {
         });
         let always = request.always().map(|title| {
             button("dialog-always", &title, None, None, dark, &theme)
-                .on_click(cx.listener(|this, _, window, cx| this.accept(true, window, cx)))
+                .track_focus(self.stop(DialogButton::Always))
+                .on_click(
+                    cx.listener(|this, _, window, cx| this.press(DialogButton::Always, window, cx)),
+                )
         });
         div()
             .id(SharedString::from(format!("app-dialog-{}", self.id)))
@@ -431,7 +478,13 @@ impl Render for AppDialogView {
             .key_context("AppDialog")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
-            .on_action(cx.listener(|this, _: &Accept, window, cx| this.accept(false, window, cx)))
+            .on_action(cx.listener(|this, _: &Accept, window, cx| this.enter(window, cx)))
+            .on_action(cx.listener(|this, _: &Next, window, cx| {
+                window.focus_next_in(&this.focus, false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Previous, window, cx| {
+                window.focus_next_in(&this.focus, true, cx)
+            }))
             .occlude()
             // A click on the window under it doesn't answer, as an alert's doesn't.
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -512,24 +565,29 @@ impl Render for AppDialogView {
                                     dark,
                                     &theme,
                                 )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                                ),
+                                .track_focus(self.stop(DialogButton::Cancel))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.press(DialogButton::Cancel, window, cx)
+                                    },
+                                )),
                             )
                             .child(
                                 button(
                                     "dialog-confirm",
                                     request.confirm_title(),
-                                    Some("↩"),
+                                    (request.default_button() == DialogButton::Action)
+                                        .then_some("↩"),
                                     Some(request.destructive()),
                                     dark,
                                     &theme,
                                 )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.accept(false, window, cx)
-                                    }),
-                                ),
+                                .track_focus(self.stop(DialogButton::Action))
+                                .on_click(cx.listener(
+                                    |this, _, window, cx| {
+                                        this.press(DialogButton::Action, window, cx)
+                                    },
+                                )),
                             ),
                     ),
             )

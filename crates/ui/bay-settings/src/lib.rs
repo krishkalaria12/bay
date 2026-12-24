@@ -293,7 +293,6 @@ impl SettingsWindow {
             if name == "settings.blockerChanged" {
                 let _ = to.unbounded_send(true);
             } else if name == "settings.colorsChanged" {
-                focus_ring::invalidate();
                 let _ = to.unbounded_send(false);
             }
         });
@@ -570,6 +569,10 @@ impl SettingsWindow {
         });
     }
 
+    fn top_tabs(&self, cx: &App) -> bool {
+        self.host.store(cx).settings.str("tabLayout") == Some("top")
+    }
+
     /// A setting the search found: its pane, scrolled to it, and marked for a moment (useSearchHighlight).
     fn go_setting(
         &mut self,
@@ -577,7 +580,7 @@ impl SettingsWindow {
         cx: &mut Context<Self>,
     ) {
         self.go(&entry.pane, cx);
-        let top = self.host.store(cx).settings.str("tabLayout") == Some("top");
+        let top = self.top_tabs(cx);
         let title = entry
             .top_tabs_title
             .clone()
@@ -593,6 +596,8 @@ impl SettingsWindow {
                 .await;
             let _ = this.update(cx, |this, cx| {
                 if this.marks == mark {
+                    // A row its pane never drew isn't looked for any longer.
+                    this.scroll_to_mark = false;
                     controls::set_mark(None);
                     cx.notify();
                 }
@@ -644,7 +649,7 @@ impl SettingsWindow {
         if let Some(pane) = search(&query).into_iter().flatten().next() {
             return self.go(pane.id, cx);
         }
-        if let Some(entry) = find_settings(&query).first() {
+        if let Some(entry) = find_settings(&query, self.top_tabs(cx)).first() {
             let entry = (*entry).clone();
             self.go_setting(&entry, cx);
         }
@@ -874,7 +879,7 @@ impl SettingsWindow {
         ));
         let query = self.search.read(cx).text().to_owned();
         let sections = search(&query);
-        let found = find_settings(&query);
+        let found = find_settings(&query, self.top_tabs(cx));
         let empty = sections.iter().all(Vec::is_empty);
         let current = self.nav.pane.clone();
         div()
@@ -1373,18 +1378,21 @@ fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
         .collect()
 }
 
-fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::SettingEntry> {
-    bay_runtime::settings_nav::find_settings(query)
-        .into_iter()
-        .filter(|item| {
-            bay_platform::capabilities::settings_pane(&item.pane)
-                && (bay_platform::capabilities::CURRENT.mac_integration
-                    || !matches!(
-                        item.id.as_str(),
-                        "appearance.dockWindowCount"
-                            | "passwords.icloudPasswords"
-                            | "passwords.passwordManagerApps"
-                    ))
-        })
-        .collect()
+/// The settings the search offers: those their panes show here, with the tabs where they are.
+fn find_settings(
+    query: &str,
+    top_tabs: bool,
+) -> Vec<&'static bay_runtime::settings_nav::SettingEntry> {
+    bay_runtime::settings_nav::find_settings(query, |item| {
+        bay_platform::capabilities::settings_pane(&item.pane)
+            && !(top_tabs && item.sidebar_tabs_only)
+            && (bay_platform::capabilities::CURRENT.mac_integration
+                || !matches!(
+                    item.id.as_str(),
+                    "appearance.dockWindowCount"
+                        | "appearance.showSidebarOnOption"
+                        | "passwords.icloudPasswords"
+                        | "passwords.passwordManagerApps"
+                ))
+    })
 }

@@ -7,6 +7,19 @@ use crate::model::Download;
 
 pub const MAX_DOWNLOADS: usize = 100;
 
+/// Downloads taken off the list, each with where it was, to put back.
+#[derive(Clone, Debug, Default)]
+pub struct ClearedDownloads {
+    taken: Vec<(usize, Download)>,
+    kept: usize,
+}
+
+impl ClearedDownloads {
+    pub fn count(&self) -> usize {
+        self.taken.len()
+    }
+}
+
 /// Find in a tab's page.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FindState {
@@ -222,13 +235,44 @@ impl Browser {
         self.downloads.retain(|d| d.id != id);
     }
 
-    /// Clears finished downloads: those the window shows, or every one.
-    pub fn clear_downloads(&mut self, window_id: Option<&str>) {
-        let window = window_id.and_then(|w| self.windows.get(w)).cloned();
+    /// Takes the finished downloads the window shows that `chosen` picks off the list.
+    pub fn clear_downloads(
+        &mut self,
+        window_id: &str,
+        chosen: impl Fn(&Download) -> bool,
+    ) -> ClearedDownloads {
+        let window = self.windows.get(window_id).cloned();
+        let mut taken = Vec::new();
+        let mut at = 0;
         self.downloads.retain(|d| {
-            d.state == "downloading"
-                || (window_id.is_some() && !download_visible_in(d, window.as_ref()))
+            let goes =
+                d.state != "downloading" && download_visible_in(d, window.as_ref()) && chosen(d);
+            if goes {
+                taken.push((at, d.clone()));
+            }
+            at += 1;
+            !goes
         });
+        ClearedDownloads {
+            taken,
+            kept: self.downloads.len(),
+        }
+    }
+
+    /// Puts cleared downloads back where they were, under any that came since. Only while the window they were
+    /// cleared in is open, so a private window's don't outlive it.
+    pub fn restore_downloads(&mut self, window_id: &str, cleared: ClearedDownloads) {
+        if !self.windows.contains_key(window_id) {
+            return;
+        }
+        let since = self.downloads.len().saturating_sub(cleared.kept);
+        for (at, d) in cleared.taken {
+            if self.downloads.iter().all(|x| x.id != d.id) {
+                let at = (since + at).min(self.downloads.len());
+                self.downloads.insert(at, d);
+            }
+        }
+        self.downloads.truncate(MAX_DOWNLOADS);
     }
 
     pub fn forget_downloads(&mut self, profile: &str) {

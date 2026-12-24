@@ -555,24 +555,6 @@ fn tab_chip(
         )
     };
     let compact = width < COMPACT_CHIP;
-    let icon = favicon(view, theme, tab_id, 16., cx);
-    let icon = crate::media::badged(
-        icon,
-        &view.shell.read(cx).media.state,
-        tab_id,
-        16.,
-        false,
-        theme.dark,
-    );
-    let icon = crate::sidebar::rows::pin_icon(
-        icon,
-        &view.shell,
-        &view.id,
-        tab_id,
-        "strip-chip",
-        theme,
-        cx,
-    );
     let website = {
         let b = &view.shell.read(cx).store;
         (b.settings
@@ -591,7 +573,35 @@ fn tab_chip(
     } else {
         std::borrow::Cow::Borrowed(theme)
     };
+    let tinted = selected_theme.card != theme.card;
     let theme = &*selected_theme;
+    // The icon follows what it sits on: on a dark site's tab it takes the light marks, also in a light window.
+    let icon_theme = Theme {
+        dark: if tinted {
+            !bay_theme::is_light_color(&theme.card)
+        } else {
+            theme.dark
+        },
+        ..theme.clone()
+    };
+    let icon = favicon(view, &icon_theme, tab_id, 16., cx);
+    let icon = crate::media::badged(
+        icon,
+        &view.shell.read(cx).media.state,
+        tab_id,
+        16.,
+        false,
+        icon_theme.dark,
+    );
+    let icon = crate::sidebar::rows::pin_icon(
+        icon,
+        &view.shell,
+        &view.id,
+        tab_id,
+        "strip-chip",
+        theme,
+        cx,
+    );
 
     // TabStrip.tsx TabChip: ✕ closes; a collapsed group's shown tab trades it for "–", handing the window back.
     let close_button = |id: String| {

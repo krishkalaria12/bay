@@ -111,7 +111,7 @@ pub fn icon_button(
     icon: &str,
     size: f32,
     boxed: f32,
-    tooltip: &'static str,
+    tooltip: impl Into<SharedString>,
     theme: &Theme,
 ) -> gpui::Stateful<gpui::Div> {
     bay_widgets::controls::icon_button(id, icon, size, boxed, 7., tooltip, theme)

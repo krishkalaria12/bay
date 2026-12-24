@@ -247,3 +247,40 @@ fn history_hydration_and_progress_do_not_repeat_a_download_cue() {
         Some("restored")
     );
 }
+
+#[test]
+fn clearing_takes_only_what_the_search_found_and_undo_puts_it_back() {
+    use bay_runtime::downloads::{clear_label, matches};
+    use bay_state::{
+        Browser,
+        store::{CreateWindow, resolve_typed},
+    };
+    let mut b = Browser::new(resolve_typed);
+    let w = b.create_window(CreateWindow::default());
+    let add = |b: &mut Browser, id: &str, name: &str, state: &str| {
+        b.upsert_download(
+            serde_json::from_value(json!({"id":id, "filename":name, "state":state})).unwrap(),
+        );
+    };
+    let ids = |b: &Browser| -> Vec<String> { b.downloads.iter().map(|d| d.id.clone()).collect() };
+    add(&mut b, "a", "report.pdf", "complete");
+    add(&mut b, "b", "photo.png", "complete");
+    add(&mut b, "c", "report-2.pdf", "failed");
+    add(&mut b, "d", "report-3.pdf", "downloading");
+    let cleared = b.clear_downloads(&w, |d| matches(d, "report"));
+    assert_eq!(cleared.count(), 2);
+    assert_eq!(ids(&b), ["d", "b"], "one still running stays");
+    add(&mut b, "e", "new.zip", "complete");
+    b.restore_downloads(&w, cleared.clone());
+    assert_eq!(ids(&b), ["e", "d", "c", "b", "a"]);
+    b.restore_downloads(&w, cleared.clone());
+    assert_eq!(b.downloads.len(), 5, "putting back twice changes nothing");
+
+    b.clear_downloads(&w, |_| true);
+    b.restore_downloads("gone", cleared);
+    assert_eq!(ids(&b), ["d"], "a closed window's stay cleared");
+
+    assert_eq!(clear_label(" ", 4), "Clear All");
+    assert_eq!(clear_label("report", 1), "Clear 1 Result");
+    assert_eq!(clear_label("report", 2), "Clear 2 Results");
+}
