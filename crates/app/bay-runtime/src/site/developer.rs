@@ -269,7 +269,7 @@ mod tests {
     use bay_state::store::{CreateWindow, NewTab, resolve_typed};
 
     fn browser(url: &str) -> (Browser, String, String) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow::default());
         b.new_tab(
             &w,

@@ -21,7 +21,9 @@ struct TestHost {
 
 impl TestHost {
     fn new(dir: DataDir) -> Arc<Self> {
-        let mut store = Browser::new(bay_state::store::resolve_typed);
+        let mut store = Browser::new(bay_state::store::resolve_typed, || {
+            crate::host::now_ms() as f64
+        });
         store.bookmarks_ready.insert("default".into());
         Arc::new(Self {
             store: Mutex::new(store),
@@ -232,7 +234,9 @@ fn spaces_sharing_a_profile_sync_one_history() {
 fn tabs_waiting_to_load_show_on_the_other_devices() {
     let root = tempfile::tempdir().unwrap();
     let host = TestHost::new(DataDir::new(root.path()));
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, || {
+        crate::host::now_ms() as f64
+    });
     let w = b.create_window(CreateWindow {
         url: Some("https://shown.example/".into()),
         ..Default::default()

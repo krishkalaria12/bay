@@ -25,7 +25,7 @@ fn approved_organizer_restores_layout_observes_events_and_stops() {
         .unwrap();
     let package = plugin_install::executable(&root, &approvals, &manifest).unwrap();
     let entry = plugin_install::portable_entry(&root, &approvals, &package).unwrap();
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     b.create_window(CreateWindow {
         url: Some("https://example.org".into()),
         ..Default::default()

@@ -50,7 +50,7 @@ mod tests {
 
     #[test]
     fn adds_a_typed_site_once_and_removes_it() {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         b.update_settings([(KEY.to_owned(), serde_json::json!(["slack.com"]))]);
         let site = site_of(" https://Example.com/path ").unwrap();
         add(&mut b, &site);

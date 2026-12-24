@@ -24,7 +24,7 @@ fn fixtures(name: &str) -> DataDir {
 fn a_reloaded_session_saves_as_the_apps_store_saves_it() {
     for name in ["seed", "rich"] {
         let dir = fixtures(name);
-        let session = Session::load(&dir).unwrap().unwrap();
+        let session = Session::load(&dir, support::NOW).unwrap().unwrap();
         let mut browser = Browser::with_clock(support::resolve, Clock::Manual(Cell::new(RELOAD)));
         browser.hydrate(session, false);
         let ours: Value = serde_json::from_str(&browser.to_session().to_json().unwrap()).unwrap();

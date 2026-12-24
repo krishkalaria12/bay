@@ -62,11 +62,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// The saved session, or `None` when there is none. A session from before spaces had that name (`profiles`) is migrated.
-    pub fn load(dir: &DataDir) -> Result<Option<Self>, DocumentError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_millis() as f64);
+    /// The saved session, or `None` when there is none. A session from before spaces had that name (`profiles`) is
+    /// migrated, `now` (milliseconds since 1970) stamping what the migration makes.
+    pub fn load(dir: &DataDir, now: f64) -> Result<Option<Self>, DocumentError> {
         Ok(Self::read(dir, now)?.map(|(session, _)| session))
     }
 

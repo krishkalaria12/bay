@@ -83,7 +83,7 @@ fn ask(
 fn a_script_drives_the_store_and_reads_it_back() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, || 1_764_000_000_000.0);
     let mut harness = Harness::new(dir);
     let window = ask(
         dir,
@@ -138,7 +138,7 @@ fn bad_requests_get_errors_and_an_old_request_is_left_alone() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = scratch.path();
     std::fs::write(dir.join(REQUEST), "// old\n{\"get\": \"windows\"}").unwrap();
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, || 1_764_000_000_000.0);
     let mut harness = Harness::new(dir);
     assert!(
         !harness.poll(&mut b),

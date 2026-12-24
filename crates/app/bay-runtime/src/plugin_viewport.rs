@@ -166,7 +166,7 @@ mod tests {
     }
 
     fn setup() -> (Browser, String, String) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.com".into()),
             ..Default::default()

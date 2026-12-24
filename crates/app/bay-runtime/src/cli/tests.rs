@@ -16,7 +16,7 @@ use super::scripts::{Folder, FolderState, Host, Loaded, Next, Outcome, Scripts, 
 use crate::{PageEvent, Pages};
 
 fn browser() -> Browser {
-    Browser::new(bay_state::store::resolve_typed)
+    Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms)
 }
 
 fn window(b: &mut Browser, url: &str) -> (String, String) {

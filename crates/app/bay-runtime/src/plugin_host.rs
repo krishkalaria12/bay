@@ -288,7 +288,7 @@ mod tests {
 
     #[test]
     fn a_command_sees_only_a_public_web_page() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let w = b.create_window(bay_state::store::CreateWindow {
             url: Some("https://example.com/a".into()),
             ..Default::default()
@@ -315,7 +315,7 @@ mod tests {
     }
     #[test]
     fn a_plugin_sends_a_link_to_a_public_space_by_id_or_name() {
-        let b = Browser::new(bay_state::store::resolve_typed);
+        let b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let (id, space) = b.spaces.iter().next().expect("the first space");
         let question = link_question(&b, "https://a.dev/", Some("com.apple.mail"));
         assert_eq!(question["sourceApp"], "com.apple.mail");

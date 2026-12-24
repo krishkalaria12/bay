@@ -1453,7 +1453,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn space_checkmarks_move_in_both_menus() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         let window = b.create_window(Default::default());
         let home = b.windows[&window].space_id.clone();
         let work = b.create_space("Work", None, None, None, None);
@@ -1480,7 +1480,7 @@ mod tests {
 
     #[test]
     fn desktop_commands_keep_every_key_the_table_gives_them() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         b.create_window(Default::default());
         let work = b.create_space("Work", None, None, None, None);
         let items = native_items(bar(&Dynamic::of(&b, &mut None)), None, false, false);

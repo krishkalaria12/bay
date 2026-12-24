@@ -38,7 +38,6 @@ mod windows;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
@@ -111,11 +110,20 @@ pub fn resolve_typed(raw: &str, settings: &Settings) -> String {
     bay_core::input::url::resolve_input(raw, &settings.search_url_prefix())
 }
 
-/// Where the store's time comes from: the system's, in whole milliseconds as `Date.now()`, or a test's.
+/// Where the store's time comes from: the host's clock, in whole milliseconds as `Date.now()`, or a test's.
 #[derive(Clone, Debug)]
 pub enum Clock {
-    System,
+    Host(fn() -> f64),
     Manual(Cell<f64>),
+}
+
+impl Clock {
+    fn now(&self) -> f64 {
+        match self {
+            Self::Host(now) => now(),
+            Self::Manual(at) => at.get(),
+        }
+    }
 }
 
 /// A tab's page as the engine last reported it. Never saved.
@@ -452,19 +460,20 @@ pub struct Browser {
 }
 
 impl Browser {
-    /// A browser with one space and no windows, as the app is before it reads its session.
-    pub fn new(resolve: ResolveInput) -> Self {
-        Self::with_clock(resolve, Clock::System)
+    /// A browser with one space and no windows, as the app is before it reads its session. `now` is the host's clock,
+    /// in whole milliseconds since 1970.
+    pub fn new(resolve: ResolveInput, now: fn() -> f64) -> Self {
+        Self::with_clock(resolve, Clock::Host(now))
     }
 
     pub fn with_clock(resolve: ResolveInput, clock: Clock) -> Self {
         let launch = format!(
             "{}{}",
-            base36(now_ms() as u64),
+            base36(clock.now() as u64),
             base36(u64::from(std::process::id()) % 1_679_616)
         );
         let seed = match &clock {
-            Clock::System => now_ms().to_bits() ^ u64::from(std::process::id()),
+            Clock::Host(now) => now().to_bits() ^ u64::from(std::process::id()),
             Clock::Manual(at) => at.get().to_bits(),
         };
         let mut browser = Self {
@@ -553,13 +562,10 @@ impl Browser {
 
     /// The time, in milliseconds since 1970.
     pub fn now(&self) -> f64 {
-        match &self.env.clock {
-            Clock::System => now_ms(),
-            Clock::Manual(at) => at.get(),
-        }
+        self.env.clock.now()
     }
 
-    /// Moves a test's clock on. The system clock moves itself.
+    /// Moves a test's clock on. The host's clock moves itself.
     pub fn advance(&self, ms: f64) {
         if let Clock::Manual(at) = &self.env.clock {
             at.set(at.get() + ms);
@@ -626,12 +632,6 @@ impl Browser {
 pub(crate) fn keep_last<T>(list: &mut Vec<T>, max: usize) {
     let over = list.len().saturating_sub(max);
     list.drain(..over);
-}
-
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
 fn base36(mut n: u64) -> String {

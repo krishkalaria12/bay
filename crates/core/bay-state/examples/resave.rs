@@ -3,6 +3,8 @@
 //!
 //!   cargo run -p bay-state --example resave -- <from data dir> <to data dir>
 
+use std::time::{SystemTime, UNIX_EPOCH};
+
 use bay_state::{DataDir, Downloads, Session};
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -11,7 +13,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         return Err("usage: resave <from data dir> <to data dir>".into());
     };
     let (from, to) = (DataDir::new(from), DataDir::new(to));
-    if let Some(session) = Session::load(&from)? {
+    let now = SystemTime::now().duration_since(UNIX_EPOCH)?.as_millis() as f64;
+    if let Some(session) = Session::load(&from, now)? {
         session.save(&to)?;
     }
     if let Some(downloads) = Downloads::load(&from)? {
