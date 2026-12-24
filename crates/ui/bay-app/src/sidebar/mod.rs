@@ -5,7 +5,13 @@
 //! over the rows, ←→ fold, ↩ opens, Space peeks, ⌫ closes, ⌃↩ (⇧F10) opens the menu, Esc leaves.
 
 pub(crate) mod clear;
+#[cfg(feature = "harness")]
 pub(crate) mod dev;
+#[cfg(not(feature = "harness"))]
+pub(crate) mod dev {
+    /// No trace without the dev harness: the frame is never built.
+    pub fn record(_frame: impl FnOnce() -> serde_json::Value) {}
+}
 pub(crate) mod drag_motion;
 pub(crate) mod easel_drop;
 pub(crate) mod hints;
@@ -641,7 +647,9 @@ fn list(
         ))
         .on_drop::<SidebarDrag>(cx.listener(move |this, drag: &SidebarDrag, _, cx| {
             if let Some(target) = this.sidebar.target.take() {
-                if !matches!(target.drop, bay_runtime::sidebar::Drop::None) {
+                if !matches!(target.drop, bay_runtime::sidebar::Drop::None)
+                    && crate::feature_metrics::counted(&shell.read(cx).store, &window_id)
+                {
                     crate::diagnostics::hit("sidebar_drops");
                 }
                 let (w, source) = (window_id.clone(), drag.source.clone());
@@ -1102,7 +1110,9 @@ impl BrowserWindow {
         if !within {
             self.sidebar.keyboard_row = None;
         } else if came && here && window.last_input_was_keyboard() {
-            crate::diagnostics::hit("sidebar_rows_focus");
+            if crate::feature_metrics::counted(&self.shell.read(cx).store, &self.id) {
+                crate::diagnostics::hit("sidebar_rows_focus");
+            }
             self.sidebar.keyboard_row = self.keyboard_start(&self.stops(cx), cx);
             self.reveal_row(cx);
         }

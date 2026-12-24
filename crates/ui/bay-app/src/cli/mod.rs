@@ -4,6 +4,7 @@
 //! installer, and the Scripts folder's userscripts go into every space's profile. The decisions are bay-runtime's
 //! (cli); Settings › Extensions & Apps draws them (settings_host/coding_agents.rs).
 
+#[cfg(feature = "harness")]
 mod dev;
 mod dispatch;
 mod driven;
@@ -33,6 +34,7 @@ use serde_json::{Value, json};
 
 use crate::app::{Shell, update_store};
 
+#[cfg(feature = "harness")]
 pub use dev::{describe, dev};
 
 /// The setting, the tab in use and the spaces are looked at as the shell changes, a burst at a time, and this often

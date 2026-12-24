@@ -386,6 +386,7 @@ class BuildTests(unittest.TestCase):
                 self.assertEqual(command[command.index("--package") + 1], "bay-desktop-app")
                 self.assertEqual(command[command.index("--profile") + 1], "app")
                 self.assertNotIn("--release", command)
+                self.assertNotIn("--features", command)
                 self.assertIn("--locked", command)
                 self.assertEqual(command[-3:], ["--", "--print", "native-static-libs"])
                 cargo_env = run.call_args.kwargs["env"]
@@ -404,6 +405,24 @@ class BuildTests(unittest.TestCase):
                     self.assertNotIn("PKG_CONFIG_SYSROOT_DIR", cargo_env)
                 self.assertEqual((src / "out/Release/bay_desktop_app" / library).read_text(), "library")
                 rename.assert_called_once_with(src, src / "out/Release/bay_desktop_app", library, env)
+
+    def test_the_dev_harness_is_built_only_when_asked_for(self):
+        with tempfile.TemporaryDirectory() as directory, \
+             mock.patch.object(engine, "REPO", Path(directory) / "repo"), \
+             mock.patch.object(engine, "rename_personality"), \
+             mock.patch.object(engine, "run") as run:
+            built = Path(directory) / "x86_64-unknown-linux-gnu/app/libbay_desktop_app.a"
+            built.parent.mkdir(parents=True)
+            env = {"PATH": "x", "CARGO_TARGET_DIR": directory}
+            built.write_bytes(b"\0dev-eval.js\0")
+            with self.assertRaisesRegex(RuntimeError, "contains the dev harness"):
+                engine.build_rust(Path(directory) / "src", "out/Release", env, "linux")
+            engine.build_rust(Path(directory) / "src", "out/Release", {**env, "BAY_HARNESS": "1"}, "linux")
+            command = run.call_args.args[0]
+            self.assertEqual(command[command.index("--features") + 1], "bay-app/harness")
+            built.write_bytes(b"library")
+            with self.assertRaisesRegex(RuntimeError, "no dev harness"):
+                engine.build_rust(Path(directory) / "src", "out/Release", {**env, "BAY_HARNESS": "1"}, "linux")
 
     def test_the_engine_is_the_gpui_artifact(self):
         for platform in ("win", "linux"):

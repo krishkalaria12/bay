@@ -52,6 +52,8 @@ want nix && need nix-build nix && need nix-store nix && need zstd nix
 [[ -n "${BAY_GPG_KEY:-}" ]] && need gpg signing
 
 python3 "$repo/scripts/linux/build-app.py" --verify "$app" >/dev/null
+# The dev harness runs commands from a file: only local builds have it (BAY_HARNESS in scripts/engine.py).
+if LC_ALL=C grep -aq 'dev-eval\.js' "$app/bay"; then echo "$app/bay contains the dev harness (dev-eval.js)" >&2; exit 1; fi
 # The GPUI app keeps every package's identity, wrapper, sandbox and update policy, and adds
 # the libraries its renderer and windows need that Chrome's own list doesn't: xkbcommon-x11, fontconfig and FreeType,
 # which it links, and Wayland's client, cursor and EGL libraries and the system EGL, which it opens at run time, as it

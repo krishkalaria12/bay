@@ -2,6 +2,7 @@
 //! with the recovery phrase, the folder, the status, phones, which spaces and what sync, the devices; the recovery kit,
 //! the phrase, connecting another device, adding a phone, stopping. Sync itself is crate::sync's thread.
 
+#[cfg(feature = "harness")]
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
 use bay_runtime::extensions::middle_ellipsis;
@@ -20,9 +21,22 @@ use bay_widgets::MenuItem;
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{Button, Notice, Switch, ink};
 use gpui::{AnyElement, Context, Entity, Image, SharedString, Window, div, prelude::*, px};
+#[cfg(feature = "harness")]
 pub use sheets::{check_sheet, open_sheet};
 use std::sync::Arc;
+
+#[cfg(feature = "harness")]
 mod probe;
+#[cfg(not(feature = "harness"))]
+mod probe {
+    use gpui::{AnyElement, IntoElement};
+
+    pub(super) fn clear() {}
+
+    pub(super) fn track(_id: &'static str, element: impl IntoElement) -> AnyElement {
+        element.into_any_element()
+    }
+}
 mod sheets;
 
 pub(super) use sheets::sync_sheet;

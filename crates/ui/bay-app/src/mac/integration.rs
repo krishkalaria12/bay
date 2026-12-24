@@ -173,6 +173,7 @@ fn dispatch(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
 }
 
 /// Runs the same command path without sending an Apple event or publishing a real activity.
+#[cfg(feature = "harness")]
 pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     if request["do"] == "command" {
         return dispatch(&request["request"], shell, cx);

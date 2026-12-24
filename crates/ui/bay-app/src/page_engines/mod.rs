@@ -721,6 +721,7 @@ async fn go_back(shell: &Entity<Shell>, tab_id: &str, cx: &mut AsyncApp) {
 /// The harness's engine commands: `"do"` is "reopen" (Reopen in the other engine), "always" (`"engine"`: Always Open
 /// the site in it), "forget" (the site's rule goes), "drm" (the page reports protected video it can't play), "offer"
 /// (`"answer"`: stay, open or never) or "back".
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &mut Shell, cx: &mut Context<Shell>) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let tab = text("tab");

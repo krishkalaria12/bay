@@ -217,6 +217,7 @@ impl Browser {
             tab.navigation = None;
         }
         let id = tab.id.clone();
+        self.opened.tabs += usize::from(!is_incognito_space(&space_id));
         let list = self.list_ids(&key);
         let at = o.index.unwrap_or_else(|| {
             if tab.pinned {
@@ -239,6 +240,11 @@ impl Browser {
             self.activate_in(&id, Some(window_id));
         }
         Some(id)
+    }
+
+    /// The tab Bay puts in a window left with none to show; not one the person opened.
+    pub(crate) fn with_blank_tab(&mut self, window_id: &str, o: &NewTab) -> Option<String> {
+        self.uncounted(|b| b.with_new_tab(window_id, o))
     }
 
     /// The window's shown tab for each space, with each of `gone` replaced by the tab it shows next: one its opener
@@ -558,7 +564,7 @@ impl Browser {
                 .get(&window_id)
                 .is_some_and(|w| w.space_id == space_id);
             let pick = pick.or_else(|| {
-                self.with_new_tab(
+                self.with_blank_tab(
                     &window_id,
                     &NewTab {
                         space_id: Some(space_id.clone()),
@@ -741,7 +747,7 @@ impl Browser {
                     .iter()
                     .all(|id| closes.contains(id) || self.tabs[id].is_unloaded())
             {
-                self.with_new_tab(&w, &NewTab::default());
+                self.with_blank_tab(&w, &NewTab::default());
             }
         }
         self.remove_tabs(&closing, true);

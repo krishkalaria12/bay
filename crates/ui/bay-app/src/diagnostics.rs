@@ -66,8 +66,9 @@ fn elapsed() -> u64 {
 pub fn context(b: &bay_state::Browser, system: System) {
     STATE.with_borrow_mut(|s| {
         s.system = system;
-        s.tabs = b.tabs.len();
-        s.windows = b.windows.len();
+        let there = b.regular_counts();
+        s.tabs = there.tabs;
+        s.windows = there.windows;
     });
 }
 fn pressure(system: System) -> &'static str {
@@ -636,6 +637,7 @@ pub fn copy_last(cx: &mut gpui::App) {
         crate::site::copy_text(&content, cx);
     }
 }
+#[cfg(feature = "harness")]
 pub fn force_freeze() {
     if std::env::var_os("BAY_DATA_DIR").is_some() {
         let _scope = span("forced");

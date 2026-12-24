@@ -610,6 +610,7 @@ pub fn page_event(
 /// command (`data`: {command, text, modifiers}); "more" runs a More menu item
 /// (`id`); "message" posts a page message (`kind`, `data`) as the page's script would; "search" and "quote" press the
 /// selection's buttons; "preview" presses a link card's button (`id`); "boost" switches one (`id`, `on`).
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let tab_id = text("tab").to_owned();
@@ -713,6 +714,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
 }
 
 /// The harness's read of the tab named in a site command, before the command runs.
+#[cfg(feature = "harness")]
 pub fn dev_state(command: &Value, cx: &App) -> Value {
     describe(
         command
@@ -724,6 +726,7 @@ pub fn dev_state(command: &Value, cx: &App) -> Value {
 }
 
 /// The tab's site chrome, for the harness.
+#[cfg(feature = "harness")]
 fn describe(tab_id: &str, cx: &App) -> Value {
     let t = tab(tab_id, cx);
     json!({

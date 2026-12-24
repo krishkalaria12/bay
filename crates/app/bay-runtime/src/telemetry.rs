@@ -34,6 +34,15 @@ pub fn read(dir: &DataDir, name: &str) -> Option<String> {
     (text.len() <= MAX_DOC).then_some(text)
 }
 
+/// The daily count's file. One that exists but can't be read comes back empty, which `Daily::read` takes as off.
+pub fn read_daily(dir: &DataDir) -> Option<String> {
+    let missing = dir.path(DAILY_DOC).is_ok_and(|path| {
+        path.symlink_metadata()
+            .is_err_and(|e| e.kind() == io::ErrorKind::NotFound)
+    });
+    (!missing).then(|| read(dir, DAILY_DOC).unwrap_or_default())
+}
+
 /// Saves consent atomically; an opt-out falls back to disabling the old file in place before giving up.
 pub fn write_consent(dir: &bay_state::DataDir, text: &str, sharing: bool) -> std::io::Result<()> {
     let path = dir.path(STATE_DOC).map_err(std::io::Error::other)?;
@@ -42,13 +51,34 @@ pub fn write_consent(dir: &bay_state::DataDir, text: &str, sharing: bool) -> std
     })
 }
 
+/// Overwrites a plain file, or makes it with `create`; None when it can't be opened.
+fn write_in_place(path: &std::path::Path, text: &str, create: bool) -> Option<io::Result<()>> {
+    use std::io::Write;
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if meta.is_file() => {}
+        Err(error) if create && error.kind() == io::ErrorKind::NotFound => {}
+        _ => return None,
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).truncate(true).create(create);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NOFOLLOW);
+    }
+    let mut file = options.open(path).ok()?;
+    Some(
+        file.write_all(text.as_bytes())
+            .and_then(|()| file.sync_all()),
+    )
+}
+
 fn save_consent_with(
     path: &std::path::Path,
     text: &str,
     sharing: bool,
     atomic: impl FnOnce() -> std::io::Result<()>,
 ) -> std::io::Result<()> {
-    use std::io::Write;
     let failure = match atomic() {
         Ok(()) => return Ok(()),
         Err(error) => error,
@@ -56,26 +86,35 @@ fn save_consent_with(
     if sharing {
         return Err(failure);
     }
-    if std::fs::symlink_metadata(path)
-        .is_ok_and(|meta| meta.is_file() && !meta.file_type().is_symlink())
-    {
-        let mut options = std::fs::OpenOptions::new();
-        options.write(true).truncate(true);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::OpenOptionsExt;
-            options.custom_flags(libc::O_NOFOLLOW);
-        }
-        if let Ok(mut file) = options.open(path) {
-            // A partial or empty document also reloads as opted out.
-            file.write_all(text.as_bytes())?;
-            return file.sync_all();
-        }
+    // A partial or empty document also reloads as opted out.
+    if let Some(written) = write_in_place(path, text, false) {
+        return written;
     }
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(_) => Err(failure),
+    }
+}
+
+/// Saves the daily count; a refusal falls back to writing in place. The file is never removed for it: a missing one
+/// means on, a partial one off.
+fn write_daily(dir: &DataDir, text: &str, on: bool) -> io::Result<()> {
+    let path = dir.path(DAILY_DOC).map_err(io::Error::other)?;
+    save_daily_with(&path, text, on, || {
+        dir.write(DAILY_DOC, text).map_err(io::Error::other)
+    })
+}
+
+fn save_daily_with(
+    path: &std::path::Path,
+    text: &str,
+    on: bool,
+    atomic: impl FnOnce() -> io::Result<()>,
+) -> io::Result<()> {
+    match atomic() {
+        Err(failure) if !on => write_in_place(path, text, true).unwrap_or(Err(failure)),
+        result => result,
     }
 }
 
@@ -86,6 +125,7 @@ struct Save {
     queue: String,
     sharing: bool,
     daily: String,
+    daily_on: bool,
     day: String,
     lines: Vec<String>,
     reset: bool,
@@ -107,12 +147,13 @@ impl Save {
             }
         };
         active()?;
-        write_consent(dir, &self.state, self.sharing)?;
+        // Both choices are written before either failure is reported.
+        let consent = write_consent(dir, &self.state, self.sharing);
+        active()?;
+        let daily = write_daily(dir, &self.daily, self.daily_on);
+        consent.and(daily)?;
         active()?;
         dir.write(QUEUE_DOC, &self.queue)
-            .map_err(io::Error::other)?;
-        active()?;
-        dir.write(DAILY_DOC, &self.daily)
             .map_err(io::Error::other)?;
         active()?;
         let parent = dir.root().join("Telemetry");
@@ -185,6 +226,7 @@ impl Worker {
             day: ids::day(now),
             sharing: client.saved.sharing,
             daily: daily.document(),
+            daily_on: daily.on(),
             lines: client.take_local(),
             reset,
             reply: deadline.map(|_| tx),
@@ -279,6 +321,57 @@ mod tests {
             .is_err()
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), off);
+    }
+
+    #[test]
+    fn a_failed_save_cannot_turn_a_refused_daily_count_back_on() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let path = dir.path().join(DAILY_DOC);
+        let denied = || Err(io::Error::from(io::ErrorKind::PermissionDenied));
+        let on = |data: &DataDir| daily::Daily::read(read_daily(data).as_deref(), 0., 0).on();
+        assert!(on(&data));
+        let mut daily = daily::Daily::read(None, 0., 0);
+        let was = daily.document();
+        daily.set_on(false, 0.);
+        // With no file yet, and over one that says on.
+        for before in [None, Some(&was)] {
+            let _ = std::fs::remove_file(&path);
+            if let Some(text) = before {
+                std::fs::write(&path, text).unwrap();
+            }
+            save_daily_with(&path, &daily.document(), false, denied).unwrap();
+            assert!(!on(&data));
+        }
+        assert!(save_daily_with(&path, &was, true, denied).is_err());
+        assert!(!on(&data));
+        // Damaged files may have held a refusal.
+        for damaged in [&b""[..], b"{", &[0xff, 0xfe]] {
+            std::fs::write(&path, damaged).unwrap();
+            assert!(!on(&data));
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::fs::create_dir(&path).unwrap();
+        assert!(!on(&data));
+    }
+
+    #[test]
+    fn a_refused_daily_count_is_saved_right_away_and_outlives_an_id_reset() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = DataDir::new(dir.path());
+        let worker = Worker::start(data.clone()).unwrap();
+        let mut client = Client::read(None, None);
+        client.set_sharing(true, identity(0.), 0.);
+        let mut daily = daily::Daily::read(None, 0., 0);
+        daily.set_on(false, 0.);
+        worker
+            .save(&mut client, &daily, 0., false, Some(deadline()))
+            .unwrap();
+        client.reset_id(identity(1.), identity(1.), 1.);
+        worker
+            .save(&mut client, &daily, 1., true, Some(deadline()))
+            .unwrap();
+        assert!(!daily::Daily::read(read_daily(&data).as_deref(), 0., 0).on());
     }
 
     #[test]

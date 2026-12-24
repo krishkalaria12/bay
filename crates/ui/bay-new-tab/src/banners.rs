@@ -208,7 +208,7 @@ fn telemetry_body(view: &NewTab, roles: &Roles) -> Div {
         .child(text(
             TextRole::Support,
             roles.text_second,
-            "Share anonymous crash reports and usage stats. A daily count is sent either way.",
+            "Share anonymous crash reports and usage stats. You can turn off the separate daily count in Settings.",
         ));
     div()
         .p(px(space::ROW))

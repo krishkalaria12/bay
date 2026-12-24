@@ -9,6 +9,7 @@ mod integration {
     mod store_downloads;
     mod store_engines;
     mod store_folders;
+    mod store_opened;
     mod store_organize;
     mod store_peeks;
     mod store_session;

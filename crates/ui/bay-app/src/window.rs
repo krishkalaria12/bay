@@ -159,6 +159,7 @@ impl BrowserWindow {
         cancelled
     }
 
+    #[cfg(feature = "harness")]
     pub fn dev_overlay_state(&self, cx: &App) -> serde_json::Value {
         serde_json::json!({
             "palette": self.command_bar.read(cx).dev_state(cx),
@@ -552,6 +553,7 @@ impl BrowserWindow {
     }
 
     /// Probes and direct view actions for a background test instance.
+    #[cfg(feature = "harness")]
     pub fn parity_dev(
         &mut self,
         command: &serde_json::Value,
@@ -624,7 +626,9 @@ impl BrowserWindow {
         if !top {
             return self.focus_sidebar(window, cx);
         }
-        crate::diagnostics::hit("tab_strip_focus");
+        if crate::feature_metrics::counted(b, &self.id) {
+            crate::diagnostics::hit("tab_strip_focus");
+        }
         self.shell.update(cx, |shell, cx| {
             let b = &mut shell.store;
             if b.windows.get(&self.id).is_some_and(|w| !w.sidebar_open) {

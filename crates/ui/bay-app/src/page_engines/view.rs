@@ -51,11 +51,15 @@ pub fn offer(
                     match choice {
                         Recovery::Dismiss => {}
                         Recovery::Retry => {
-                            crate::diagnostics::hit("http_forbidden_retries");
+                            if s.nonprivate_tab(&tab).is_some() {
+                                crate::diagnostics::hit("http_forbidden_retries");
+                            }
                             s.tab_command(&tab, "reload");
                         }
                         Recovery::WebKit => {
-                            crate::diagnostics::hit("http_forbidden_engine_switches");
+                            if s.nonprivate_tab(&tab).is_some() {
+                                crate::diagnostics::hit("http_forbidden_engine_switches");
+                            }
                             super::reopen_in(&tab, WEBKIT);
                         }
                     }

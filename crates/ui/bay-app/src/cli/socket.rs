@@ -54,6 +54,7 @@ impl SocketRuntime {
         self.server.is_some()
     }
 
+    #[cfg(feature = "harness")]
     pub(super) fn socket_path(&self) -> Option<PathBuf> {
         self.server.as_ref().map(|s| s.path().to_path_buf())
     }

@@ -102,6 +102,7 @@ fn with_key(cx: &mut App, then: impl FnOnce(Vec<String>, [u8; 32], &mut App) + '
 }
 
 /// Writes the kit to `path` (a check's, or the one the save panel chose); `done` hears where, or None.
+#[cfg(feature = "harness")]
 pub fn save_to(path: PathBuf, text: bool, cx: &mut App) {
     with_key(cx, move |words, entropy, _| {
         let written =

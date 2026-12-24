@@ -6,8 +6,7 @@ use std::cell::RefCell;
 use std::time::{Duration, Instant};
 
 use bay_runtime::site_previews::{
-    self as sites, Place, PreviewCache, PreviewData, PreviewDocument, PreviewSite, Pull, Review,
-    SitePreview,
+    self as sites, Place, PreviewCache, PreviewData, PreviewSite, Pull, Review, SitePreview,
 };
 use bay_theme::Theme;
 use bay_theme::design::{Ground, TextRole, space};
@@ -38,7 +37,8 @@ pub fn forget_closed(b: &bay_state::Browser) {
 }
 
 /// A test's answer for the tab's current document, as if its site had answered.
-pub fn prime(tab_id: &str, document: PreviewDocument, site: PreviewSite, answer: &str) {
+#[cfg(feature = "harness")]
+pub fn prime(tab_id: &str, document: sites::PreviewDocument, site: PreviewSite, answer: &str) {
     let preview = sites::interpret(site, Some(answer));
     PREVIEWS.with_borrow_mut(|cache| cache.prime(tab_id, document, preview, Instant::now()));
 }

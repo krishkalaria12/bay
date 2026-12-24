@@ -55,7 +55,9 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-use bay_telemetry::{SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure};
+use bay_telemetry::{
+    DAILY_SUMMARY, DAILY_TITLE, SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure,
+};
 const WHATS_SENT: &str = "What’s sent";
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
@@ -843,6 +845,18 @@ fn diagnostics(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> 
                         move |_, _, cx| host.set_sharing(!host.sharing(), "settings", cx)
                     },
                 ),
+                switch_row(
+                    roles,
+                    "daily-count",
+                    DAILY_TITLE,
+                    Some(DAILY_SUMMARY),
+                    host.daily_count(),
+                    true,
+                    {
+                        let host = host.clone();
+                        move |_, _, cx| host.set_daily_count(!host.daily_count(), cx)
+                    },
+                ),
                 row_with(roles, "What’s sent and kept", |row| {
                     row.detail("What Bay collects, when it leaves this device, and for how long.")
                         .opens()
@@ -1428,13 +1442,13 @@ fn whats_sent_sheet(roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyEleme
         .collect();
     let body = vec![
         kit::sheet_title(WHATS_SENT),
-        kit::note("Bay sends diagnostics to baybrowser.in while sharing is on. A separate daily count uses no install ID. Sending a problem report is always your choice.", roles.text_second)
+        kit::note("Bay sends diagnostics to baybrowser.in while sharing is on, and one count a day while the daily count is on. With both off, it sends no usage data. Sending a problem report is always your choice.", roles.text_second)
         .mt(px(space::TIGHT))
         .into_any_element(),
         kit::scrolling("whats-sent-scroll", sections),
         kit::noted_buttons(
             Vec::new(),
-            kit::note("Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning off sharing clears the pending diagnostics queue.", roles.text_second),
+            kit::note("Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning either switch off clears what it hasn’t sent yet.", roles.text_second),
             vec![kit::close_button("whats-sent-done", "Done", Kind::Main, roles, cx)],
         ),
     ];

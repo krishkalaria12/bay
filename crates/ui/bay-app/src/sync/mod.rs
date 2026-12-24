@@ -10,7 +10,6 @@ pub mod kit;
 pub mod menu;
 
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -43,6 +42,10 @@ const WATCH_EVERY: Duration = Duration::from_secs(1);
 thread_local! {
     static REVISION: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static HANDLE: RefCell<Option<SyncHandle>> = const { RefCell::new(None) };
+}
+
+#[cfg(feature = "harness")]
+thread_local! {
     /// What the harness's last asynchronous step answered.
     static LAST: RefCell<Value> = const { RefCell::new(Value::Null) };
 }
@@ -425,6 +428,7 @@ pub fn folder_info() -> bay_sync_engine::FolderInfo {
     Folders::for_process().info(ui().folder.as_deref())
 }
 
+#[cfg(feature = "harness")]
 fn ui_json(ui: &SyncUi) -> Value {
     json!({
         "status": format!("{:?}", ui.status).to_lowercase(),
@@ -443,10 +447,12 @@ fn ui_json(ui: &SyncUi) -> Value {
     })
 }
 
+#[cfg(feature = "harness")]
 fn remember(value: Value) {
     LAST.with_borrow_mut(|last| *last = value);
 }
 
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     let info = folder_info();
     json!({
@@ -458,6 +464,7 @@ pub fn describe() -> Value {
 
 /// The harness's steps (`{"app": "sync", "do": …}`); without `do`, what sync shows, the folder and the last step's
 /// answer. Steps answer at once; what they lead to shows in a later read (`last`).
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
     let handle = handle().ok_or("sync is off")?;
     let s = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
@@ -538,7 +545,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
         }
         Some("copyKit") if std::env::var_os("BAY_DEV_CLIPBOARD").is_some() => kit::copy_kit(cx),
         Some("saveKit") => {
-            let path = PathBuf::from(s("path").ok_or("a path is needed")?);
+            let path = std::path::PathBuf::from(s("path").ok_or("a path is needed")?);
             let text = s("format").as_deref() == Some("text");
             kit::save_to(path, text, cx);
         }
@@ -567,6 +574,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
     Ok(json!({ "ok": true }))
 }
 
+#[cfg(feature = "harness")]
 fn menu_json(line: &bay_sync_engine::ui::MenuLine) -> Value {
     json!({
         "id": line.id,

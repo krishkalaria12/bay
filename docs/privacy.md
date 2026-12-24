@@ -17,7 +17,7 @@ type one) and `crates/ui/bay-widgets/assets/lucide-symbols.json` (icon name tabl
 | --- | --- | --- |
 | baybrowser.in | Sharing a folder, split or Easel, at launch and every six hours | Shared links and the signed list of features a release turned off (`switches.json`) |
 | baybrowser.in/otel/v1/logs | When you enable sharing in Settings › Privacy & Passwords, including a temporary 14-day follow-up | Crash and error diagnostics, performance, feature counts and selected settings. What’s Sent lists each category. |
-| baybrowser.in/otel/v1/logs | Once per active day, even with sharing off | A separate daily count with a fresh random ID, app version, channel, system, architecture and first-use, weekly and monthly flags. It carries no install or session ID. |
+| baybrowser.in/otel/v1/logs | Once per active day, unless you turn off the daily count in Settings › Privacy & Passwords | A separate daily count, on by default, with a fresh random ID, app version, channel, system, architecture and first-use, weekly and monthly flags. It carries no install or session ID. |
 | baybrowser.in/api/feedback | Only when you send a problem report | The report, optional contact and files you choose. If you share diagnostics, a report reference links them to this report for up to 14 days. |
 | bay.krishkalaria.in | Opening an old shared link | Bay's former website address, for links shared before the move |
 | github.com | Checking for updates | Bay's releases and its update feed (appcast) |
@@ -26,7 +26,10 @@ type one) and `crates/ui/bay-widgets/assets/lucide-symbols.json` (icon name tabl
 ### Diagnostics and problem reports
 
 Sharing starts off. The choice applies to this device. Turning it off clears pending diagnostics.
-The daily count continues. Shared diagnostics use a random install ID, which stays the same when you
+The daily count has its own switch next to sharing, on until you turn it off. Turning it off drops any count
+not sent yet, and later counts leave out the days it was off. With both switches off, Bay sends no usage data.
+Counts of tabs, pages and features leave out private windows. A few app-wide totals, such as window
+control clicks and blocker speed, don't tell private windows apart. Shared diagnostics use a random install ID, which stays the same when you
 turn sharing off and on again. **Reset my anonymous ID** starts a new identity and session, clears
 queued events and deletes the local copy. It does not remove previously submitted reports.
 

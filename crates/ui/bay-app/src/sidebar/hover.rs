@@ -283,6 +283,7 @@ impl BrowserWindow {
     }
 
     /// The dev harness's hover on a row, by its key.
+    #[cfg(feature = "harness")]
     pub fn dev_hover(&mut self, key: &str, cx: &mut Context<Self>) {
         let target = match key.split_once(':') {
             Some(("t", id)) => HoverTarget::Tab(id.to_owned()),

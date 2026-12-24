@@ -214,6 +214,7 @@ pub fn tick() {
 /// `{"app": "mac", "area": "notifications", "do": …}`: "page" (a page's event), "respond" (as if the user did `action`
 /// with `id`, `tabId`, `data`), "background"/"foreground" (the app's active state), "ensure" (the permission step, with `window`);
 /// every answer carries what the stand-in wrote down.
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     match command["do"].as_str().unwrap_or_default() {
         "respond" => {

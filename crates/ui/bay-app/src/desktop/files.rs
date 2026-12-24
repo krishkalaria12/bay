@@ -650,6 +650,7 @@ fn note(place: Place, row: &FileRow, roles: &Roles) -> AnyElement {
 
 /// `{"app": "mac", "area": "files", "window": id, "do": …}`: the rows and their menus, and what a press, a key, a menu
 /// choice, a drop or locating does.
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     let text = |k: &str| command[k].as_str().unwrap_or_default().to_owned();
     let Some(window_id) = shell

@@ -6,6 +6,7 @@ use bay_settings::kit;
 use bay_theme::design::{Roles, TextRole, corner};
 use bay_widgets::Icon;
 use bay_widgets::ui::{Checkbox, ink, typed};
+#[cfg(feature = "harness")]
 use gpui::App;
 
 /// The sheet the pane has open, if any.
@@ -794,6 +795,7 @@ fn delete_sheet(
 }
 
 /// Opens Settings › Sync with a sheet (the harness's `{"app": "sync", "do": "sheet", "sheet": …}`).
+#[cfg(feature = "harness")]
 pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
     crate::settings_host::open(shell, Some("sync"), None, cx);
     let Some(handle) = crate::settings::window(cx) else {
@@ -891,6 +893,7 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
 }
 
 /// The fixture sheet's input path and state, without touching a relay or the clipboard.
+#[cfg(feature = "harness")]
 pub fn check_sheet(text: Option<&str>, cx: &mut App) -> serde_json::Value {
     use gpui::EntityInputHandler;
     use serde_json::json;

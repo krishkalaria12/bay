@@ -278,8 +278,9 @@ fix, open an issue first so we can agree on the approach before you spend time o
    pnpm fmt:check
    ```
    Rust checks run from the repo root (one Cargo workspace): `cargo fmt --check --all`,
-   `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo xtask check` (the crate layers, and C headers
-   against the Rust FFI), and the affected crate's tests. Native builds and platform acceptance are separate checks.
+   `cargo clippy --locked --workspace --all-targets -- -D warnings`, the same for `-p bay-app --features harness`,
+   `cargo xtask check` (the crate layers, no dev harness in what ships, and C headers against the Rust FFI), and the
+   affected crate's tests. Native builds and platform acceptance are separate checks.
 5. Commit with a [Conventional Commits](https://www.conventionalcommits.org) message on one line, such
    as `feat(sidebar): show previews for folders` or `fix(peek): keep the page's scroll position`.
 6. Open a pull request against `main`. Say what changed and why, and add a screenshot or recording
@@ -365,7 +366,8 @@ Use the optimized app profile when measuring a local build:
 scripts/gpui/build-app.sh --release
 ```
 
-Both commands produce an ad-hoc development bundle at `target/gpui/Bay GPUI.app`.
+Both commands produce an ad-hoc development bundle at `target/gpui/Bay GPUI.app`. Both include the dev harness, which
+test scripts, films and benchmarks use to drive the app; released builds don't (bay-app's `harness` feature).
 Windows and Linux build and stage the GPUI app through their native Chromium hosts (`scripts/engine.py --runtime
 gpui`). The standalone Cargo executable is the macOS launcher.
 

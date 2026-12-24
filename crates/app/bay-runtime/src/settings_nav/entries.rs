@@ -180,7 +180,7 @@ settings! {
     BlockTrackers = "privacy.blockTrackers", "Block trackers", "tracking content";
     SecureDns = "privacy.secureDns", "Secure DNS", "dns over https doh encrypted dns cloudflare quad9 nextdns mullvad resolver";
     WebKitFraudWarnings = "privacy.webKitFraudWarnings", "Warn about deceptive sites", "safe browsing phishing malware fraud webkit", only WebKit;
-    Diagnostics = "privacy.diagnostics", "Crash reports and usage", "diagnostics analytics telemetry sharing what's sent view my data local copy anonymous ID reset export";
+    Diagnostics = "privacy.diagnostics", "Crash reports and usage", "diagnostics analytics telemetry sharing daily count once a day what's sent view my data local copy anonymous ID reset export";
 
     // passwords
     PasswordManager = "passwords.passwordManager", "Password manager", "save fill autofill offer extension 1password bitwarden none";

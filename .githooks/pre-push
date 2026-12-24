@@ -27,6 +27,11 @@ if command -v cargo >/dev/null 2>&1 || [[ -x "$HOME/.cargo/bin/cargo" ]]; then
       echo "pre-push: clippy failed; fix it before pushing." >&2
       exit 1
     fi
+    # The dev harness is off by default, so the workspace run doesn't see it.
+    if ! cargo clippy --locked --quiet -p bay-app --all-targets --features harness -- -D warnings; then
+      echo "pre-push: clippy failed with bay-app's harness feature; fix it before pushing." >&2
+      exit 1
+    fi
     if command -v cargo-nextest >/dev/null 2>&1; then
       if ! cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --status-level fail --final-status-level fail; then
         echo "pre-push: Rust tests failed; run cargo nextest run --workspace." >&2

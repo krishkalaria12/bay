@@ -34,6 +34,7 @@ pub(super) struct TabSwitcher {
 }
 
 impl TabSwitcher {
+    #[cfg(feature = "harness")]
     pub(super) fn dev_state(&self) -> serde_json::Value {
         serde_json::json!({
             "ids": self.tabs.ids(), "index": self.tabs.index(), "visible": self.visible,

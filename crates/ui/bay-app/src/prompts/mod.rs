@@ -6,6 +6,7 @@
 //! Requests a check makes up (`{"app": "prompts", "dev": …}`) are answered here only: their answers are logged and
 //! never reach the engine.
 
+#[cfg(feature = "harness")]
 mod dev;
 mod dialog;
 mod move_tab;
@@ -31,6 +32,7 @@ use serde_json::{Value, json};
 use crate::app::Shell;
 
 pub use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
+#[cfg(feature = "harness")]
 pub use dev::{describe, dev};
 pub use dialog::{
     SETTINGS, confirm, dialog_overlay, prompt, prompt_result, when_confirmed, window_gone,
@@ -52,6 +54,7 @@ pub struct PromptState {
     /// The browser each window last made Chrome's active one.
     active: HashMap<String, i64>,
     /// How many requests checks have made up.
+    #[cfg(feature = "harness")]
     made_up: i64,
     /// The dialogs' views, by request.
     dialog_views: HashMap<u64, Entity<dialog::AppDialogView>>,

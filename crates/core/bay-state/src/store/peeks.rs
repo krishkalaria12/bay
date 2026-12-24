@@ -3,8 +3,8 @@
 //! throws it away; keeping it lists it after its opener; splitting it pairs it with its opener. One per opener.
 
 use super::{
-    Browser, CreateWindow, LinkDestination, OpenPane, SplitSide, TabLive, matching_link_rule,
-    normalize_external_link_rules,
+    Browser, CreateWindow, LinkDestination, OpenPane, SplitSide, TabLive, is_incognito_space,
+    matching_link_rule, normalize_external_link_rules,
 };
 
 /// An opener's peek: its page's tab and the tab it peeks from, and where its link was clicked (for the card to open
@@ -233,6 +233,7 @@ impl Browser {
         let peek = self.shown_peek(window_id)?.clone();
         self.tabs[&peek.tab_id].peek_of = None;
         let tab = &self.tabs[&peek.tab_id];
+        self.opened.tabs += usize::from(!is_incognito_space(&tab.space_id));
         let key = self.space_list_key(&tab.space_id);
         let at = self.insertion_index(self.list_ids(&key), tab, background);
         let opener = tab.opener_id.clone();

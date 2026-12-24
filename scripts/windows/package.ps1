@@ -19,6 +19,10 @@ if (-not $OutputDirectory) { $OutputDirectory = Join-Path $repo 'dist/windows' }
 $AppDirectory = (Resolve-Path $AppDirectory).Path
 if (-not (Test-Path (Join-Path $AppDirectory 'Bay.exe'))) { throw "Missing Bay.exe in $AppDirectory" }
 if (-not (Test-Path (Join-Path $AppDirectory 'chrome.dll'))) { throw 'Stage the verified Chrome engine artifact before packaging' }
+# The dev harness runs commands from a file: only local builds have it (BAY_HARNESS in scripts/engine.py).
+if (Select-String -LiteralPath (Join-Path $AppDirectory 'chrome.dll') -Pattern 'dev-eval.js' -SimpleMatch -Quiet) {
+    throw 'chrome.dll contains the dev harness (dev-eval.js)'
+}
 if ($env:BAY_SIGNING_CERT_SHA1 -and $env:BAY_SIGNING_CERT_SHA1 -notmatch '^[a-fA-F0-9]{40}$') { throw 'BAY_SIGNING_CERT_SHA1 must be a certificate thumbprint' }
 if (-not $Unsigned -and -not $env:BAY_SIGNING_CERT_SHA1 -and -not $env:BAY_SIGNING_DLIB) {
     throw 'Configure BAY_SIGNING_CERT_SHA1 or BAY_SIGNING_DLIB and BAY_SIGNING_METADATA, or pass -Unsigned for local testing'

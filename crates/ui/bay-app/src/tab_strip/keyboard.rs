@@ -108,7 +108,9 @@ pub(super) fn key(
     let Some(target) = row.stop(&at).map(|stop| stop.target) else {
         return;
     };
-    crate::diagnostics::hit("strip_keyboard_actions");
+    if crate::feature_metrics::counted(&view.shell.read(cx).store, &view.id) {
+        crate::diagnostics::hit("strip_keyboard_actions");
+    }
     let (shell, w) = (view.shell.clone(), view.id.clone());
     match (act, target) {
         (Act::Open, Target::Group(id)) => update_store(&shell, cx, |b| super::fold(b, id)),

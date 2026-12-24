@@ -510,7 +510,10 @@ def build_rust(src, output_directory, env, platform):
             str(sysroot / directory) for directory in
             ("usr/lib/x86_64-linux-gnu/pkgconfig", "usr/lib/pkgconfig", "usr/share/pkgconfig"))
     workspace = REPO
-    run(["cargo", "rustc", "--locked", "--profile", profile, "--package", package, "--lib",
+    # The dev harness is for local test and benchmark builds: BAY_HARNESS=1 asks for it, and no shipped build does.
+    harness = cargo_env.get("BAY_HARNESS") == "1"
+    features = ["--features", "bay-app/harness"] if harness else []
+    run(["cargo", "rustc", "--locked", "--profile", profile, "--package", package, "--lib", *features,
          "--crate-type", "staticlib", "--target", target, "--", "--print", "native-static-libs"],
         cwd=workspace, env=cargo_env)
     destination = src / output_directory / name
@@ -518,7 +521,12 @@ def build_rust(src, output_directory, env, platform):
     cargo_target = pathlib.Path(cargo_env.get("CARGO_TARGET_DIR", workspace / "target"))
     if not cargo_target.is_absolute():
         cargo_target = workspace / cargo_target
-    shutil.copy2(cargo_target / target / profile / library, destination / library)
+    built = cargo_target / target / profile / library
+    # The harness is named by its request file.
+    if (b"dev-eval.js" in built.read_bytes()) != harness:
+        raise RuntimeError(f"{built} has no dev harness, which BAY_HARNESS=1 asked for" if harness
+                           else f"{built} contains the dev harness (dev-eval.js)")
+    shutil.copy2(built, destination / library)
     rename_personality(src, destination, library, env)
 
 

@@ -214,6 +214,7 @@ jobs:
         run: |
           cargo fmt --check --all
           cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
+          cargo clippy --locked -p bay-app --all-targets --features harness,chromium-host-tests -- -D warnings
           cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass
           cargo test --locked --workspace --features bay-app/chromium-host-tests --doc --exclude bay-desktop --exclude bay-desktop-app
           cargo xtask check

@@ -245,7 +245,7 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
+      "line": "Daily counts of spaces, windows and tabs, without private windows and Peek, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
@@ -295,8 +295,8 @@
       }
     },
     "daily_active": {
-      "group": "Even with sharing off",
-      "line": "One daily count with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID.",
+      "group": "The daily count",
+      "line": "One count a day while the daily count is on, with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID. It has its own switch.",
       "fields": {
         "os_major": "number",
         "first": "boolean",

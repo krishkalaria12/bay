@@ -555,8 +555,7 @@ pub const SHARING_TOGGLE: &str = "Share crash reports and usage stats";
 pub const SHARING_TITLE: &str = "Help us fix what breaks";
 pub const SHARING_ROW: &str =
     "Crashes, errors, feature counts and speed. Never your sites, typing or tabs.";
-pub const SHARING_SUBTITLE: &str =
-    "Sharing is optional. Even with it off, Bay sends a daily count without your install ID.";
+pub const SHARING_SUBTITLE: &str = "Sharing is optional. Bay also counts this copy once a day, without an ID. You can turn that off in Settings › Privacy & Passwords.";
 pub const SHARING_FOOTNOTE: &str = "Sharing uses a random ID you can reset in Settings › Privacy & Passwords. Bay keeps events for 14 days, errors and freezes for 90 days, and daily totals indefinitely. A local copy lasts up to 7 days.";
 
 // MARK: Default browser (steps.tsx DefaultBrowserStep)

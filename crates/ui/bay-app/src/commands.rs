@@ -207,7 +207,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     if command == "copyLastFreeze" {
         return crate::diagnostics::copy_last(cx);
     }
-    crate::diagnostics::command(command);
+    if target
+        .as_deref()
+        .is_none_or(|w| crate::feature_metrics::counted(&shell.store, w))
+    {
+        crate::diagnostics::command(command);
+    }
     // The harness's trace hears which command a key or menu ran (the shortcut sweep reads it).
     crate::sidebar::dev::record(|| serde_json::json!({ "kind": "command", "id": id }));
     if command == "toolTour" {
