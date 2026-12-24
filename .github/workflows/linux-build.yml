@@ -291,6 +291,7 @@ jobs:
           scripts/linux/release.sh --app dist/linux-app --version "$VERSION" \
             --output dist/linux-release --formats tar,deb,rpm,appimage,aur,nix,flatpak,nixpkgs
       - name: Check AppImage startup, clicks and tab closing
+        id: smoke
         # Required for a release.
         continue-on-error: ${{ needs.plan.outputs.publish != 'true' }}
         run: |
@@ -346,6 +347,12 @@ jobs:
           # aur/.SRCINFO
           include-hidden-files: true
           compression-level: 0
+      - name: Report the AppImage check
+        # A test build keeps its packages when the check fails, but mustn't pass for a good one.
+        if: steps.smoke.outcome == 'failure'
+        run: |
+          echo "::error::The AppImage check failed; see its step for why"
+          exit 1
   publish:
     needs: [plan, packages]
     if: needs.plan.outputs.publish == 'true'
