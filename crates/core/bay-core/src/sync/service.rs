@@ -138,16 +138,8 @@ fn new_device_id() -> String {
 
 /// Writes the doc aside, then moves it over: a crash mid-write leaves the last whole state.
 fn save_doc(file: &Path, doc: &SyncDoc) -> Result<(), String> {
-    if let Some(parent) = file.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let draft = file.with_extension("json.tmp");
-    fs::write(
-        &draft,
-        serde_json::to_vec(doc).map_err(|error| error.to_string())?,
-    )
-    .map_err(|error| error.to_string())?;
-    fs::rename(&draft, file).map_err(|error| error.to_string())
+    let bytes = serde_json::to_vec(doc).map_err(|error| error.to_string())?;
+    crate::disk::replace_file(file, &bytes).map_err(|error| error.to_string())
 }
 
 /// The browser store as sync reads and changes it.

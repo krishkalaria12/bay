@@ -97,7 +97,7 @@ impl CrashLog {
 }
 
 /// An ISO 8601 UTC time from milliseconds since 1970, as JavaScript's `toISOString` writes it.
-fn chrono_free_iso(ms: i64) -> String {
+pub fn chrono_free_iso(ms: i64) -> String {
     let secs = ms.div_euclid(1000);
     let millis = ms.rem_euclid(1000);
     let days = secs.div_euclid(86_400);

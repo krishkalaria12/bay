@@ -7,7 +7,7 @@
   "events": {
     "app_launched": {
       "group": "Speed",
-      "line": "Launch time, memory size, tab and window counts, whether an external-link launch opened only Little Bay without creating a main window, engine match, whether deleted space data awaits cleanup, previous session status and whether the computer restarted after an unclean exit.",
+      "line": "Launch time, memory size, tab and window counts, whether an external-link launch opened only Little Bay without creating a main window, engine match, whether deleted space data awaits cleanup, previous session status, whether the saved session loaded, was damaged, came from another version or could not be read, and whether the computer restarted after an unclean exit.",
       "fields": {
         "launch_ms": "number",
         "memory_gb": "number",
@@ -17,7 +17,8 @@
         "rebooted_since": "boolean",
         "engine_match": "boolean",
         "profile_cleanup_pending": "boolean",
-        "previous_session": ["none", "clean", "unclean"]
+        "previous_session": ["none", "clean", "unclean"],
+        "session_load": ["ok", "damaged", "other_version", "unreadable"]
       }
     },
     "app_updated": {
@@ -111,9 +112,11 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of session saves that failed and that later succeeded. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out.",
       "fields": {
         "period_minutes": "number",
+        "session_saves_failed": "number",
+        "session_saves_recovered": "number",
         "tabs_opened": "number",
         "windows_opened": "number",
         "chromium_tabs_grouped": "number",
@@ -298,8 +301,9 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, CPU and memory use, how often Bay wakes to check for work, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
+        "wakeups": "number",
         "stall_250_500": "number",
         "stall_500_1000": "number",
         "stall_1000_2000": "number",

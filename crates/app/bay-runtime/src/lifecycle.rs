@@ -8,6 +8,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use bay_state::Browser;
 
 use crate::PageEvent;
+use crate::media::state::MediaState;
 
 /// The sweep's interval, the clean-up's, and how long a page has to say whether it holds unsaved input.
 pub const SWEEP_EVERY_MS: f64 = 30_000.;
@@ -275,6 +276,7 @@ impl Lifecycle {
     fn freeze_eligible(
         &self,
         b: &Browser,
+        media: &MediaState,
         id: &str,
         recent: &HashSet<&str>,
         shown: &HashSet<String>,
@@ -291,11 +293,17 @@ impl Lifecycle {
         {
             return false;
         }
-        keep_alive_reason(b, id).is_none()
+        keep_alive_reason(b, id).is_none() && media.keep_alive_reason(id).is_none()
     }
 
     /// Hidden loaded tabs past the recent few that have been out of sight long enough to freeze.
-    pub fn freeze_candidates(&self, b: &Browser, loaded: &[String], now: f64) -> Vec<String> {
+    pub fn freeze_candidates(
+        &self,
+        b: &Browser,
+        media: &MediaState,
+        loaded: &[String],
+        now: f64,
+    ) -> Vec<String> {
         if loaded.is_empty() {
             return Vec::new();
         }
@@ -304,7 +312,7 @@ impl Lifecycle {
         loaded
             .iter()
             .filter(|id| {
-                self.freeze_eligible(b, id, &recent, &shown)
+                self.freeze_eligible(b, media, id, &recent, &shown)
                     && self
                         .hidden_wall_at
                         .get(*id)
@@ -314,8 +322,15 @@ impl Lifecycle {
             .collect()
     }
 
-    /// The earliest wall-clock timestamp when an unfrozen hidden tab becomes eligible to freeze.
-    pub fn next_freeze_due(&self, b: &Browser, loaded: &[String], now: f64) -> Option<f64> {
+    /// The earliest wall-clock timestamp when an unfrozen hidden tab becomes eligible to freeze. It counts exactly the
+    /// tabs `freeze_candidates` would return then: one it never returns would stay due and keep the app awake.
+    pub fn next_freeze_due(
+        &self,
+        b: &Browser,
+        media: &MediaState,
+        loaded: &[String],
+        now: f64,
+    ) -> Option<f64> {
         if loaded.is_empty() {
             return None;
         }
@@ -323,7 +338,7 @@ impl Lifecycle {
         let recent = Self::recent_ids(b, FREEZE_RECENT);
         loaded
             .iter()
-            .filter(|id| self.freeze_eligible(b, id, &recent, &shown))
+            .filter(|id| self.freeze_eligible(b, media, id, &recent, &shown))
             .filter_map(|id| {
                 self.hidden_wall_at
                     .get(id)

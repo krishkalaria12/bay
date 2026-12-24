@@ -544,7 +544,7 @@ fn only_a_swiping_window_warms_its_neighbours_until_release_or_cancellation() {
     let mut life = Lifecycle::new(0.);
     life.track_shown(&b, &neighbours, 0.);
     assert!(
-        life.freeze_candidates(&b, &neighbours, FREEZE_AFTER_MS)
+        life.freeze_candidates(&b, &Default::default(), &neighbours, FREEZE_AFTER_MS)
             .contains(&left)
     );
 

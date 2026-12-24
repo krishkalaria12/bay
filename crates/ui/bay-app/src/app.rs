@@ -14,6 +14,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
+use bay_runtime::saver::LaunchProblem;
 use bay_runtime::{PageEvent, PageOp, PageSpec, Pages, Saver, WindowOp, WindowSpec, Windows};
 use bay_state::store::CreateWindow;
 use bay_state::{Browser, DataDir};
@@ -517,6 +518,8 @@ pub struct Shell {
     pending_offers: host::adoption::PendingOffers,
     renderer_recovery: host::adoption::RendererRecovery,
     saver: Option<Saver>,
+    /// Why launch couldn't load the saved session, until the person is told.
+    launch_problem: Option<LaunchProblem>,
     harness: Option<bay_dev::Harness>,
     /// When the harness last answered: it's polled quickly for a while after.
     harness_at: Option<std::time::Instant>,
@@ -580,15 +583,12 @@ impl Shell {
         let _restore = crate::diagnostics::span("restore");
         let mut store = Browser::new(bay_state::store::resolve_typed);
         store.set_app_urls(crate::sharing::is_app_url);
-        let saver = data_dir().and_then(|dir| match Saver::launch(&mut store, dir) {
-            Ok(saver) => Some(saver),
-            Err(error) => {
-                eprintln!(
-                    "bay: the saved session couldn't be loaded; session saving is disabled: {error}"
-                );
-                None
-            }
-        });
+        let (saver, launch_problem) =
+            data_dir().map_or((None, None), |dir| Saver::launch(&mut store, dir));
+        if let Some(problem) = &launch_problem {
+            eprintln!("bay: the saved session couldn’t be loaded: {problem:?}");
+        }
+        crate::diagnostics::session_loaded(launch_problem.as_ref());
         Self {
             store,
             sites: bay_core::input::discovery::SiteShortcuts::open(
@@ -604,6 +604,7 @@ impl Shell {
             pending_offers: Default::default(),
             renderer_recovery: Default::default(),
             saver,
+            launch_problem,
             harness: std::env::var_os("BAY_DATA_DIR")
                 .filter(|dir| !dir.is_empty())
                 .map(bay_dev::Harness::new),
@@ -664,12 +665,7 @@ impl Shell {
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         set_appearance(appearance);
         appearance.clone_into(&mut self.appearance);
-        // A link-only launch can have no main window. Use the focused Little Bay for onboarding in that case.
-        let onboarding_window = self
-            .store
-            .resolve_window_id(None)
-            .or_else(|| self.store.ui.focused_window_id.clone());
-        crate::onboarding::at_launch(onboarding_window, cx);
+        crate::onboarding::at_launch(self.launch_window(), cx);
         let now = self.store.now();
         self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
         self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
@@ -685,6 +681,7 @@ impl Shell {
             return;
         }
         self.deferred_started = true;
+        self.tell_launch_problem(cx);
         crate::telemetry::start(link_only_startup);
         crate::settings::restore_app_icon();
         let (memory, low_power, on_battery) = host::system_state();
@@ -715,6 +712,43 @@ impl Shell {
             })
             .detach();
         }
+    }
+
+    /// The window launch speaks in: the main one, or the focused Little Bay when a link launch opened no other.
+    fn launch_window(&self) -> Option<String> {
+        self.store
+            .resolve_window_id(None)
+            .or_else(|| self.store.ui.focused_window_id.clone())
+    }
+
+    /// Says that the tabs open now aren't the ones last saved, and where those are.
+    fn tell_launch_problem(&mut self, cx: &mut Context<Self>) {
+        let (Some(problem), Some(window)) = (self.launch_problem.take(), self.launch_window())
+        else {
+            return;
+        };
+        let toast = match problem {
+            LaunchProblem::SetAside {
+                kept,
+                other_version,
+            } => bay_host::Toast::new(
+                "exclamationmark.triangle",
+                if other_version {
+                    "Your saved tabs are from another version of Bay"
+                } else {
+                    "Bay couldn’t read your saved tabs"
+                },
+            )
+            .message("Bay started fresh and kept the old file.")
+            .reveal(kept.to_string_lossy().into_owned())
+            .stays_ms(30_000),
+            LaunchProblem::NotSaving(_) => {
+                bay_host::Toast::new("exclamationmark.triangle", "Bay can’t open your saved tabs")
+                    .message("Tabs you open now won’t be saved. Check your disk, then restart Bay.")
+                    .stays_ms(30_000)
+            }
+        };
+        cx.defer(move |cx| crate::toast::show(cx, &window, toast));
     }
 
     /// Exclude swipe previews from both sleep and freeze scheduling. An overdue preview
@@ -2717,7 +2751,10 @@ impl Shell {
         let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
         let loaded = self.loaded_tabs();
         let freeze_due = (!self.quitting)
-            .then(|| self.lifecycle.next_freeze_due(&self.store, &loaded, now))
+            .then(|| {
+                self.lifecycle
+                    .next_freeze_due(&self.store, &self.media.state, &loaded, now)
+            })
             .flatten();
         let sweep_due = (!self.quitting && loaded.len() > 1).then_some(self.next_sweep);
         for due in [
@@ -2747,6 +2784,7 @@ impl Shell {
     }
 
     fn tick(&mut self, cx: &mut Context<Self>) {
+        crate::diagnostics::woke();
         crate::diagnostics::context(&self.store, self.lifecycle.system);
         let mut changed = false;
         crate::telemetry::tick(&self.store);
@@ -2775,10 +2813,10 @@ impl Shell {
         self.advance_sleep();
         if !self.quitting {
             let loaded = self.loaded_tabs();
-            for tab_id in self.lifecycle.freeze_candidates(&self.store, &loaded, now) {
-                if self.media.state.keep_alive_reason(&tab_id).is_some() {
-                    continue;
-                }
+            let due =
+                self.lifecycle
+                    .freeze_candidates(&self.store, &self.media.state, &loaded, now);
+            for tab_id in due {
                 if let Some(live) = self.live.get(&tab_id) {
                     live.page.set_frozen(true);
                     self.lifecycle.frozen.insert(tab_id);
@@ -3403,13 +3441,21 @@ impl Shell {
         let _save = crate::diagnostics::span("save");
         if !self.quitting
             && let Some(saver) = &mut self.saver
-            && let Err(error) = saver.tick(&self.store)
         {
-            crate::telemetry::emit(
-                "log",
-                serde_json::json!({"level":"error","message":"Session save failed"}),
-            );
-            eprintln!("bay: the session couldn't be saved: {error}");
+            if let Err(error) = saver.tick(&self.store) {
+                eprintln!("bay: the session couldn't be saved: {error}");
+            }
+            let report = saver.take_report();
+            if report.failed > 0 {
+                crate::diagnostics::add("session_saves_failed", report.failed);
+                crate::telemetry::emit(
+                    "log",
+                    serde_json::json!({"level":"error","message":"Session save failed"}),
+                );
+            }
+            if report.recovered > 0 {
+                crate::diagnostics::add("session_saves_recovered", report.recovered);
+            }
         }
         if changed {
             self.changed(cx);
