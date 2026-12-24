@@ -21,6 +21,8 @@ internal class BayRefreshIndicator(private val host: View) {
   private var anchorY = 0f
   private var anchorRadius = 0f
   private var motion = true
+  /** Where the page was when the refresh finished: the bead lifts off with it. */
+  private var liftFrom = 0f
 
   // The page settles first. Keep drawing the highlight until it reaches both edges and fades.
   private val sweep = ValueAnimator.ofFloat(0f, 1f).apply {
@@ -31,8 +33,9 @@ internal class BayRefreshIndicator(private val host: View) {
 
   val finishing: Boolean get() = sweep.isRunning
 
-  fun finish() {
-    if (motion && ValueAnimator.areAnimatorsEnabled()) sweep.start()
+  fun finish(offset: Float) {
+    liftFrom = offset
+    if (offset > 0f && motion && ValueAnimator.areAnimatorsEnabled()) sweep.start()
   }
 
   fun cancel() {
@@ -61,20 +64,21 @@ internal class BayRefreshIndicator(private val host: View) {
     anchorY = bounds.bottom - location[1] - min(anchorRadius, bounds.height() / 2f)
   }
 
-  fun draw(canvas: Canvas, background: Int, offset: Float, threshold: Float, releasedMs: Long?) {
+  /** `released`: seconds since the finger let go of a refresh, null while it hasn't. */
+  fun draw(canvas: Canvas, background: Int, offset: Float, threshold: Float, released: Float?) {
     val top = host.paddingTop.toFloat()
     paint.color = background
     canvas.drawRect(0f, top, host.width.toFloat(), top + offset, paint)
     if (sweep.isRunning) {
-      drawSweep(canvas, top, threshold / 2, sweep.animatedFraction)
+      drawSweep(canvas, top, offset, sweep.animatedFraction, released ?: 0f)
       return
     }
     if (offset <= 0f) return
     val progress = min(1f, offset / threshold)
     val detach = when {
-      releasedMs == null -> 0f
+      released == null -> 0f
       !motion -> 1f
-      else -> min(1f, releasedMs / 150f)
+      else -> ease(released / 0.24f)
     }
     val x = host.width / 2f
     val y = top + offset * 0.5f
@@ -104,41 +108,56 @@ internal class BayRefreshIndicator(private val host: View) {
     val shade = (255 * detach).toInt()
     paint.color = Color.rgb(shade, shade, shade)
     canvas.drawCircle(x, y, radius, paint)
-    // Eight spokes fill clockwise to the haptic threshold. After release the highlight rotates.
-    paint.color = if (detach < 0.5f) Color.WHITE else Color.BLACK
+    // Eight spokes fill clockwise to the haptic threshold. After release they pale into the spinner's tail, and turn.
+    val ink = 255 - shade
+    drawSpokes(canvas, x, y, radius, Color.rgb(ink, ink, ink), if (released != null && motion) BayPull.spin(released) else 0f) { index ->
+      val filled = if (released == null) (8 * progress - index).coerceIn(0f, 1f) else 1f
+      filled + (0.3f + 0.1f * index - filled) * detach
+    }
+    if (released != null && motion) host.postInvalidateOnAnimation()
+  }
+
+  private inline fun drawSpokes(canvas: Canvas, x: Float, y: Float, radius: Float, color: Int, turn: Float, alpha: (Int) -> Float) {
+    paint.color = color
     paint.strokeWidth = radius * 0.12f
-    val step = if (releasedMs != null && motion) ((releasedMs / 90) % 8).toInt() else 0
     canvas.save()
-    canvas.rotate(step * 45f, x, y)
+    canvas.rotate(turn, x, y)
     repeat(8) { index ->
-      val alpha = if (releasedMs == null) (8 * progress - index).coerceIn(0f, 1f) else 0.3f + 0.1f * index
-      paint.alpha = (255 * alpha).toInt()
+      paint.alpha = (255 * alpha(index)).toInt()
       canvas.drawLine(x, y - radius * 0.24f, x, y - radius * 0.56f, paint)
       canvas.rotate(45f, x, y)
     }
     canvas.restore()
-    if (releasedMs != null && motion) {
-      if (releasedMs < 180) host.postInvalidateOnAnimation() else host.postInvalidateDelayed(90 - releasedMs % 90)
-    }
   }
 
-  /** Lift the bead, flatten it at the page edge, then stretch it equally left and right. */
-  private fun drawSweep(canvas: Canvas, top: Float, startY: Float, fraction: Float) {
-    fun phase(start: Float, end: Float) = ((fraction - start) / (end - start)).coerceIn(0f, 1f)
-    val lift = phase(0f, 0.24f)
-    val flatten = phase(0.24f, 0.38f)
-    val spread = phase(0.38f, 0.72f)
-    val fade = phase(0.72f, 1f)
-    val height = (32 - 16 * lift - 10 * flatten - 4 * fade) * density
-    val width = (32 - 16 * lift + 12 * flatten) * density
-    val span = width + (host.width - width) * spread * (2 - spread)
+  /** 0 to 1 with no jolt at either end. */
+  private fun ease(fraction: Float): Float {
+    val t = fraction.coerceIn(0f, 1f)
+    return t * t * (3 - 2 * t)
+  }
+
+  /** The bead lifts off with the page, its spokes fading, flattens at the page edge, then stretches equally left and right. */
+  private fun drawSweep(canvas: Canvas, top: Float, offset: Float, fraction: Float, released: Float) {
+    fun phase(start: Float, end: Float) = ease((fraction - start) / (end - start))
+    val lift = 1 - (offset / liftFrom).coerceIn(0f, 1f)
+    val flatten = phase(0.26f, 0.5f)
+    val spread = phase(0.38f, 0.82f)
+    val fade = phase(0.7f, 1f)
+    val start = min(liftFrom * 0.92f, 32 * density)
+    val height = start + (16 * density - start) * lift - (10 * flatten + 4 * fade) * density
+    val width = start + (16 * density - start) * lift + 12 * flatten * density
+    val span = width + (host.width - width) * spread
     val left = (host.width - span) / 2
-    val y = top + (startY - 16 * density) * (1 - lift)
+    val y = top + (liftFrom * 0.5f - start / 2) * (1 - lift)
     val radius = height / 2
-    val opacity = (0.94f - 0.38f * lift + 0.32f * spread) * (1 - fade)
+    val opacity = (1 - 0.34f * lift + 0.26f * spread) * (1 - fade)
     paint.color = Color.argb(0.14f * opacity, 0f, 0f, 0f)
     canvas.drawRoundRect(left, y + density, left + span, y + height + density, radius, radius, paint)
     paint.color = Color.argb(opacity, 1f, 1f, 1f)
     canvas.drawRoundRect(left, y, left + span, y + height, radius, radius, paint)
+    val spokes = 1 - phase(0f, 0.24f)
+    if (spokes > 0f) {
+      drawSpokes(canvas, host.width / 2f, y + radius, radius, Color.BLACK, BayPull.spin(released)) { index -> (0.3f + 0.1f * index) * spokes }
+    }
   }
 }

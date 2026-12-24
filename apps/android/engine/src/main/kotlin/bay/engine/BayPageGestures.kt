@@ -1,12 +1,15 @@
 package bay.engine
 
+import android.animation.ValueAnimator
 import android.graphics.Canvas
 import android.os.SystemClock
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import android.view.ViewGroup
+import android.view.animation.AnimationUtils
 import android.view.animation.DecelerateInterpolator
 import kotlin.math.abs
 import kotlin.math.hypot
@@ -44,6 +47,14 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
   private var pullStartX = 0f
   private var pullStartY = 0f
   private var pulling = false
+  /** The finger's y with the page in its place. A pull that starts while the page is still down counts from further up. */
+  private var pullFrom = 0f
+  /** The finger's speed, for the page to go on at when it lets go. */
+  private var tracker: VelocityTracker? = null
+  /** The spring taking the page to its place after a pull, and when it started. */
+  private var settle: BaySettle? = null
+  private var settleStartedAt = 0L
+  private val settleStep = Runnable { stepSettle() }
   /** Past the trigger point in the current pull (one haptic tick when it's crossed). */
   private var pullArmed = false
   /** Released past the trigger: the page stays down with the detached spinner until the reload has started and finished. */
@@ -112,9 +123,14 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
           if (page.isAtTop && distance > touchSlop * 2 && distance > abs(event.x - pullStartX) * 1.5) {
             page.view.animate().cancel()
             page.view.translationX = 0f
+            stopSettle()
             refreshStartedAt = 0L
             indicator.begin()
             pulling = true
+            // From the end of the slop: from where the finger went down, the page would jump by it, and from here a fast
+            // pull would lose all it had moved before this event.
+            pullFrom = pullStartY + touchSlop * 2 - BayPull.finger(page.view.translationY, threshold)
+            tracker = VelocityTracker.obtain().apply { addMovement(event) }
             host.parent?.requestDisallowInterceptTouchEvent(true)
             return true
           }
@@ -177,32 +193,35 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
     }
     if (!pulling) return null
     val view = page.view
+    tracker?.addMovement(event)
     when (event.actionMasked) {
       MotionEvent.ACTION_MOVE -> {
-        view.translationY = ((event.y - pullStartY) * 0.5f).coerceIn(0f, threshold * 1.5f)
+        view.translationY = BayPull.offset(event.y - pullFrom, threshold)
         val armed = view.translationY >= threshold
         if (armed && !pullArmed) host.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
         pullArmed = armed
         host.invalidate()
       }
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
+        // Where the finger left, which on a busy phone is well past the last move it sent.
+        if (event.actionMasked == MotionEvent.ACTION_UP) view.translationY = BayPull.offset(event.y - pullFrom, threshold)
         val shouldReload = event.actionMasked == MotionEvent.ACTION_UP && view.translationY >= threshold
         pulling = false
         pullArmed = false
         host.parent?.requestDisallowInterceptTouchEvent(false)
+        val speed = releaseSpeed(event)
         if (shouldReload) {
           // Hold the page just below the spinner while it reloads, as iOS does.
           refreshing = true
           refreshSawLoading = false
           refreshStartedAt = SystemClock.uptimeMillis()
-          view.animate().translationY(threshold).setDuration(180).setInterpolator(DecelerateInterpolator()).start()
-          host.invalidate()
+          settlePage(threshold, speed)
           host.postDelayed(checkTimeout, MIN_REFRESH_MS)
           host.postDelayed(checkTimeout, START_TIMEOUT_MS)
           host.postDelayed(checkTimeout, LOAD_TIMEOUT_MS)
           page.reload()
         } else {
-          settlePage()
+          settlePage(velocity = speed)
         }
       }
     }
@@ -224,7 +243,7 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
     if (finished || stalled || shown >= LOAD_TIMEOUT_MS) {
       refreshing = false
       host.removeCallbacks(checkTimeout)
-      if (finished) indicator.finish()
+      if (finished) indicator.finish(page.view.translationY)
       settlePage()
     }
   }
@@ -240,7 +259,7 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
   fun draw(canvas: Canvas, background: Int) {
     val offset = page.view.translationY
     if (offset <= 0f && !indicator.finishing) return
-    val released = if (refreshStartedAt == 0L) null else SystemClock.uptimeMillis() - refreshStartedAt
+    val released = if (refreshStartedAt == 0L) null else (AnimationUtils.currentAnimationTimeMillis() - refreshStartedAt).coerceAtLeast(0) / 1000f
     indicator.draw(canvas, background, offset, threshold, released)
   }
 
@@ -251,13 +270,55 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
     host.removeCallbacks(checkTimeout)
     edgeSwiping = false
     pulling = false
+    dropTracker()
+    stopSettle()
     page.view.animate().cancel()
     page.view.translationY = 0f
   }
 
-  private fun settlePage() {
-    page.view.animate().translationY(0f).setDuration(240).setInterpolator(DecelerateInterpolator())
-      .setUpdateListener { host.invalidate() }.withEndAction { host.invalidate() }.start()
+  /** The page's speed as the finger leaves it, within what a flick should add. */
+  private fun releaseSpeed(event: MotionEvent): Float {
+    val finger = tracker?.run {
+      computeCurrentVelocity(1000)
+      yVelocity
+    } ?: 0f
+    dropTracker()
+    if (event.actionMasked == MotionEvent.ACTION_CANCEL) return 0f
+    val limit = 2_000 * density
+    return BayPull.velocity(finger.coerceIn(-limit, limit), page.view.translationY, threshold)
+  }
+
+  private fun dropTracker() {
+    tracker?.recycle()
+    tracker = null
+  }
+
+  /** Lets the page go to `to` from where it is, at `velocity`. */
+  private fun settlePage(to: Float = 0f, velocity: Float = 0f) {
+    stopSettle()
+    if (!ValueAnimator.areAnimatorsEnabled()) {
+      page.view.translationY = to
+      host.invalidate()
+      return
+    }
+    settle = BaySettle(page.view.translationY, to, velocity)
+    settleStartedAt = AnimationUtils.currentAnimationTimeMillis()
+    stepSettle()
+  }
+
+  private fun stepSettle() {
+    val spring = settle ?: return
+    val seconds = (AnimationUtils.currentAnimationTimeMillis() - settleStartedAt) / 1000f
+    val done = spring.settled(seconds)
+    // Never above its place: that would show a gap under the page.
+    page.view.translationY = if (done) spring.to else spring.at(seconds).coerceAtLeast(0f)
+    host.invalidate()
+    if (done) settle = null else host.postOnAnimation(settleStep)
+  }
+
+  private fun stopSettle() {
+    settle = null
+    host.removeCallbacks(settleStep)
   }
 
   private fun settleEdge() {
