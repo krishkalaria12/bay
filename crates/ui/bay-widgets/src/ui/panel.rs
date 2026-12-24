@@ -476,12 +476,15 @@ impl RenderOnce for Question {
                         .flex_none()
                         .pt(px(space::TIGHT))
                         .flex()
+                        .flex_wrap()
                         .items_center()
                         .gap(px(space::SMALL))
                         .children(self.lead)
+                        // Its own width decides the row it's on: with no room beside the lead, the answers go under it
+                        // together.
                         .child(
                             div()
-                                .flex_1()
+                                .flex_auto()
                                 .flex()
                                 .flex_wrap()
                                 .justify_end()
