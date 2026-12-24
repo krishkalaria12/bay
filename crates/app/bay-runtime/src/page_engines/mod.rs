@@ -126,7 +126,7 @@ pub struct Navigated {
     pub follow: Option<(String, String)>,
 }
 
-/// What a change to Settings › Engines, or a tab coming on screen, leads to.
+/// What a change to Settings › Advanced, or a tab coming on screen, leads to.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Follow {
     /// Pages on screen that move now, asked about together.
@@ -216,7 +216,7 @@ impl PageEngines {
         serde_json::to_string(&self.pending).unwrap_or_default()
     }
 
-    /// Open tabs follow a change to Settings › Engines: a tab in the engine the old settings wanted moves to the one the
+    /// Open tabs follow a change to Settings › Advanced: a tab in the engine the old settings wanted moves to the one the
     /// new settings want. A tab in another engine for a reason of its own (an opener's engine, a pick) stays. A sleeping
     /// tab just takes the new engine; a shown one moves now; one awake in the background moves when shown.
     pub fn follow(
@@ -406,7 +406,7 @@ impl PageEngines {
         Some(chosen)
     }
 
-    /// A Chromium page's protected video couldn't play: it moves to WebKit, or offers to, as Settings › Engines › When
+    /// A Chromium page's protected video couldn't play: it moves to WebKit, or offers to, as Settings › Advanced › Streaming sites › When
     /// protected video won't play says. A site or tab the person put in Chromium stays there.
     pub fn protected_video(&self, b: &Browser, tab_id: &str) -> ProtectedVideo {
         let Some(t) = b.tabs.get(tab_id) else {

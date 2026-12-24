@@ -17,7 +17,7 @@ impl Global for Images {}
 
 /// Whether the image's file is there. A failed thumbnail of a missing one is let go, to load once the file is back.
 pub fn file_there(path: &str, cx: &mut App) -> bool {
-    let there = bay_pages::file_presence::file_there(path, cx);
+    let there = bay_parts::file_presence::file_there(path, cx);
     if !there {
         let images = &mut cx.default_global::<Images>().0;
         if matches!(images.get(path), Some(Thumbnail::Failed)) {

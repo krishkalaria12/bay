@@ -204,8 +204,6 @@ fn toolbar_buttons_badges_and_actions() {
     let (on_bar, overflow) = toolbar_extensions(&shown);
     assert_eq!(on_bar.len(), 1);
     assert!(overflow);
-    assert_eq!(toolbar_width(2), 62.);
-    assert_eq!(toolbar_width(0), 0.);
     assert_eq!(action_ids(&shown, None), ["a"]);
     assert_eq!(action_ids(&shown, Some("b")), ["a"]);
 

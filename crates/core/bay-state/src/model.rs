@@ -259,12 +259,15 @@ impl Tab {
 }
 
 /// The app's own pages (store/internalPages.ts): drawn by the app, never in a web page.
-pub const INTERNAL_PAGES: [(&str, &str); 5] = [
+pub const INTERNAL_PAGES: &[(&str, &str)] = &[
     ("library", "Library"),
     ("easel", "Easel"),
     ("history", "History"),
     ("bookmarks", "Bookmarks"),
     ("downloads", "Downloads"),
+    // Every shared control in every state, while building the app.
+    #[cfg(debug_assertions)]
+    ("design", "Design"),
 ];
 
 /// The app page `url` opens (`bay://history?q=…` is "history"), if it is one.

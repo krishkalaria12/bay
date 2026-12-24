@@ -96,6 +96,10 @@ impl Shell {
             changed = files.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
                     "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "glass" => Some(Ok(crate::overlay_probe::glass(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "gallery" => Some(Ok(crate::gallery_pictures::dev(command, cx))),
                     "changes" => {
                         let shell = cx.entity();
                         Some(Ok(crate::change_probe::dev(&shell, command, cx)))
@@ -460,7 +464,8 @@ impl Shell {
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
                     "settings" => {
-                        if command.get("setting").is_some() || command.get("sheet").is_some() {
+                        let asked = ["setting", "sheet", "search", "reduceMotion", "recordMotion"];
+                        if asked.iter().any(|key| command.get(key).is_some()) {
                             let (entity, request) = (cx.entity(), command.clone());
                             cx.defer(move |cx| {
                                 let host = crate::settings_host::host(&entity, cx);

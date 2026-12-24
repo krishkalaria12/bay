@@ -1,64 +1,65 @@
-//! Settings › Advanced › Coding agents (components/settings/panes/CodingAgents.tsx): the agents with their own access,
+//! Settings › Extensions & Apps › Coding agents: how one connects, the agents with their own access,
 //! where they reach, and the ones still waiting for an answer; the sheet that picks an agent's spaces.
 
-use bay_runtime::cli::agents;
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::color;
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-};
-
 use crate::settings::SettingsWindow;
-use crate::settings::controls::push_button as button;
-use crate::settings::controls::text_in;
-use crate::settings::controls::{group, row};
-use crate::settings::focus_ring::{Focus, toggled};
-use crate::settings::kit::{self, push_button};
+use bay_runtime::cli::agents;
+use bay_settings::controls::{empty_row, group, row, section_header, setting_on, text_in};
+use bay_settings::kit;
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{ButtonSize, Checkbox, ink};
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
+
+/// The command that connects an agent, for the most common one.
+const CONNECT: &str = "bay mcp install --agent claude-code";
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(space::SMALL))
         .children(children)
         .into_any_element()
 }
 
-/// The group (CodingAgents): nothing when no agent has access or is waiting.
-pub(super) fn coding_agents(
-    view: &SettingsWindow,
-    theme: &Theme,
-    cx: &mut Context<SettingsWindow>,
-) -> Option<AnyElement> {
+/// How many agents have access or are waiting, for the row that opens the page.
+pub(super) fn count(cx: &App) -> Option<String> {
     let found = crate::cli::agents(cx);
-    if found.agents.is_empty() && found.requests.is_empty() {
-        return None;
-    }
+    let count = found.agents.len() + found.requests.len();
+    (count > 0).then(|| count.to_string())
+}
+
+/// The page: how an agent connects, then those with access or waiting for an answer.
+pub(super) fn pane(
+    view: &SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let found = crate::cli::agents(cx);
+    let allowed = setting_on(&view.host, "cliControl", cx);
     let b = view.host.store(cx);
-    let destructive = form_colors(theme.dark).destructive;
     let mut rows = Vec::new();
     for request in &found.requests {
         let (refuse, allow) = (request.agent.clone(), request.agent.clone());
         rows.push(row(
-            theme,
+            roles,
             &request.name,
-            Some("Asked to use Bay and is waiting for your answer."),
+            Some("Waiting for your answer."),
             Some(buttons(vec![
-                button(
+                kit::button(
                     SharedString::from(format!("agent-refuse-{refuse}")),
-                    "Don't Allow",
-                    false,
-                    theme,
+                    "Don’t Allow",
+                    kit::Kind::Normal,
+                    true,
+                    roles,
                 )
                 .on_click(move |_, _, cx| crate::cli::refuse_agent(&refuse, cx))
                 .into_any_element(),
-                button(
+                kit::button(
                     SharedString::from(format!("agent-allow-{allow}")),
                     "Allow…",
+                    kit::Kind::Main,
                     true,
-                    theme,
+                    roles,
                 )
                 .on_click(move |_, _, cx| crate::cli::open_sheet(&allow, cx))
                 .into_any_element(),
@@ -68,31 +69,83 @@ pub(super) fn coding_agents(
     for agent in &found.agents {
         let (spaces, remove) = (agent.id.clone(), agent.id.clone());
         rows.push(row(
-            theme,
+            roles,
             &agent.name,
             Some(&agents::reach(b, agent)),
             Some(buttons(vec![
-                button(
+                kit::button(
                     SharedString::from(format!("agent-spaces-{spaces}")),
                     "Spaces…",
-                    false,
-                    theme,
+                    kit::Kind::Normal,
+                    true,
+                    roles,
                 )
                 .on_click(move |_, _, cx| crate::cli::open_sheet(&spaces, cx))
                 .into_any_element(),
-                button(
-                    SharedString::from(format!("agent-remove-{remove}")),
-                    "Remove",
-                    false,
-                    theme,
-                )
-                .text_color(color(destructive))
-                .on_click(move |_, _, cx| crate::cli::remove_agent(&remove, cx))
-                .into_any_element(),
+                kit::remove_button(
+                    format!("agent-remove-{remove}"),
+                    &format!("Remove {}", agent.name),
+                    roles,
+                    move |_, _, cx| crate::cli::remove_agent(&remove, cx),
+                ),
             ])),
         ));
     }
-    Some(group(theme, rows))
+    if rows.is_empty() {
+        rows.push(empty_row(
+            roles,
+            "No agents yet",
+            Some("Bay asks you the first time one connects."),
+        ));
+    }
+    let command = div()
+        .p(px(space::ROW))
+        .flex()
+        .items_center()
+        .gap(px(space::SMALL))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(px(ButtonSize::Regular.height()))
+                .px(px(space::ITEM))
+                .flex()
+                .items_center()
+                .rounded(px(corner::CONTROL))
+                .bg(ink(roles.field))
+                .border(px(1.))
+                .border_color(ink(roles.field_edge))
+                .child(
+                    text_in(TextRole::Body, roles.text)
+                        .font_family(bay_widgets::tokens::mono_font())
+                        .truncate()
+                        .child(CONNECT),
+                ),
+        )
+        .child(
+            kit::button("agent-copy", "Copy", kit::Kind::Normal, true, roles)
+                .size(ButtonSize::Regular)
+                .on_click(|_, _, cx| bay_widgets::copy_text(CONNECT, cx)),
+        )
+        .into_any_element();
+    vec![
+        section_header(
+            roles,
+            "Agents that can use Bay",
+            Some("Each uses only the spaces you allow, and never Incognito windows."),
+        ),
+        group(roles, rows),
+        section_header(
+            roles,
+            "Connect an agent",
+            Some(if allowed {
+                "Run this in a terminal. For another agent, use codex, cursor or vscode."
+            } else {
+                "Turn on “Let the bay command control Bay” first, then run this in a terminal."
+            }),
+        ),
+        group(roles, vec![command]),
+    ]
 }
 
 /// A checkbox with its label; a turned-off one doesn't change.
@@ -101,55 +154,40 @@ fn check(
     label: &str,
     on: bool,
     disabled: bool,
-    theme: &Theme,
+    roles: &Roles,
     pressed: impl Fn(&mut gpui::App) + 'static,
 ) -> AnyElement {
     div()
-        .id(SharedString::from(id.clone()))
-        .role(gpui::Role::CheckBox)
-        .aria_label(SharedString::from(label.to_owned()))
-        .aria_toggled(toggled(on))
-        .aria_disabled(disabled)
         .flex()
-        .items_center()
-        .gap(px(7.))
-        .text_size(px(13.))
-        .when(disabled, |d| d.opacity(0.45))
-        .when(!disabled, |d| {
-            d.focus_ring(theme.dark)
-                .on_click(move |_, _, cx| pressed(cx))
-        })
-        .child(bay_widgets::controls::checkbox_mark(
-            SharedString::from(format!("{id}-box")),
-            on,
-            theme,
-        ))
-        .child(SharedString::from(label.to_owned()))
+        .child(
+            Checkbox::new(SharedString::from(id), label.to_owned(), on, roles)
+                .disabled(disabled)
+                .on_click(move |_, _, cx| pressed(cx)),
+        )
         .into_any_element()
 }
 
 /// Spaces {name} Can Use (SpacesSheet): every space (with ones made later), or the ones ticked.
 pub(super) fn spaces_sheet(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = crate::cli::sheet(cx)?;
     let spaces = agents::spaces(view.host.store(cx));
     let mut body = vec![
-        kit::sheet_title(format!("Spaces {} Can Use", sheet.name)),
-        text_in(12., &theme.text_secondary)
-            .mt(px(4.))
-            .mb(px(12.))
-            .line_height(px(16.))
-            .child("It can open, read and use web pages in these spaces. Private windows are never reachable.")
+        kit::sheet_title(format!("Spaces {} can use", sheet.name)),
+        text_in(TextRole::Support, roles.text_second)
+            .mt(px(space::TIGHT))
+            .mb(px(space::ROW))
+            .child("It can open, read and use pages in these, but never in Incognito windows.")
             .into_any_element(),
         check(
             "agent-sheet-every".to_owned(),
             "Every space, including new ones",
             sheet.every,
             false,
-            theme,
+            roles,
             move |cx| crate::cli::edit_sheet(cx, |s| s.every = !s.every),
         ),
     ];
@@ -157,14 +195,14 @@ pub(super) fn spaces_sheet(
         let ticked = sheet.ticked.contains(&id);
         body.push(
             div()
-                .mt(px(6.))
-                .ml(px(18.))
+                .mt(px(space::SMALL))
+                .ml(px(space::GROUP))
                 .child(check(
                     format!("agent-sheet-{id}"),
                     &name,
                     sheet.every || ticked,
                     sheet.every,
-                    theme,
+                    roles,
                     move |cx| {
                         let id = id.clone();
                         crate::cli::edit_sheet(cx, move |s| {
@@ -180,34 +218,31 @@ pub(super) fn spaces_sheet(
         );
     }
     let ready = sheet.every || !sheet.ticked.is_empty();
-    body.push(
-        div()
-            .mt(px(18.))
-            .flex()
-            .gap(px(8.))
-            .child(div().flex_1())
-            .child(push_button(
+    body.push(kit::buttons(
+        Vec::new(),
+        vec![
+            kit::sheet_action(
                 "agent-sheet-cancel",
                 "Cancel",
-                false,
-                false,
-                theme,
-                |_, cx| crate::cli::set_sheet(None, cx),
-            ))
-            .child(push_button(
+                kit::Kind::Normal,
+                true,
+                roles,
+                |_, _, cx| crate::cli::set_sheet(None, cx),
+            ),
+            kit::sheet_action(
                 "agent-sheet-allow",
                 "Allow",
-                true,
-                !ready,
-                theme,
-                |_, cx| crate::cli::save_sheet(cx),
-            ))
-            .into_any_element(),
-    );
+                kit::Kind::Main,
+                ready,
+                roles,
+                |_, _, cx| crate::cli::save_sheet(cx),
+            ),
+        ],
+    ));
     Some(kit::sheet(
         "agent-spaces-sheet",
         420.,
-        theme,
+        roles,
         body,
         |_, cx| crate::cli::set_sheet(None, cx),
         cx,

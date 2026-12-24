@@ -1,10 +1,9 @@
-//! The New Tab page (components/window/BlankTabSurface.tsx, components/newTab): what a blank tab shows. Open search
-//! is drawn by the card (card.rs blank_surface), which also opens the command bar on a new tab; this adds the page's
-//! extras: the Personalize button and its panel, which pick the space's colour and the window's tab layout.
+//! The New Tab page: what a blank tab shows. Open search is drawn by the card (card.rs blank_surface), which also opens
+//! the command bar on a new tab; this adds the page's extras: its cards, and the Personalize button and its panel, which
+//! pick the space's color and the window's tab layout.
 
 mod banners;
 mod cards;
-pub mod motion;
 mod postcard;
 pub use banners::ask_shown_tabs;
 pub use cards::start;
@@ -14,10 +13,17 @@ use bay_runtime::new_tab::{
     tab_layout,
 };
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_theme::look::SPACE_COLORS;
+use bay_widgets::motion;
+use bay_widgets::ui::{
+    ColorDot, IconButton, IconButtonSize, Popover, Side, SurfaceLook, SurfaceRole, ink,
+    layout_picker, panel_heading, solid_look, text,
+};
 use gpui::{
-    AnyElement, App, Global, InteractiveElement, IntoElement, MouseButton, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px, relative,
+    AnyElement, App, Div, Global, InteractiveElement, IntoElement, ParentElement, Pixels,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, deferred, div,
+    prelude::FluentBuilder, px, relative,
 };
 
 use bay_host::{AppHost, HostExt};
@@ -29,13 +35,17 @@ struct NewTab<'a> {
     host: Rc<dyn AppHost>,
 }
 
-const INSET: f32 = 16.;
-const BUTTON: f32 = 30.;
+const INSET: f32 = space::BLOCK;
 /// The palette glyph is wider than tall: the button drops so its visible gaps to the edges match.
 const GLYPH_DROP: f32 = 1.5;
-const SWATCH: f32 = 28.;
+/// How wide Personalize is: the two layouts side by side, their words on one line.
+const WIDTH: f32 = 368.;
+/// How far over the pane's foot Personalize and a banner stand, clear of the Personalize button.
+const FOOT: f32 = INSET + IconButtonSize::Regular.side() + space::SMALL;
+/// A pane at least this tall or this wide has room for the extras around the command bar.
+const ROOM_BY_BAR: (f32, f32) = (1360., 760.);
 
-/// The window whose Personalize panel is open (PersonalizePanel's usePanel).
+/// The window whose Personalize panel is open.
 #[derive(Default)]
 struct Personalize(Option<String>);
 
@@ -46,11 +56,23 @@ fn open_in(cx: &App) -> Option<&str> {
 }
 
 fn set_open(window_id: Option<String>, cx: &mut App) {
-    if let Some(previous) = open_in(cx).map(str::to_owned) {
-        motion::reset(&previous, "personalize-", cx);
+    if let Some(window) = &window_id {
+        close_bar(window, cx);
     }
     cx.default_global::<Personalize>().0 = window_id;
     cx.refresh_windows();
+}
+
+/// Closes the command bar, so that what opens on the page isn't behind it.
+fn close_bar(window: &str, cx: &mut App) {
+    bay_host::host(cx).edit(cx, |b| b.close_panel(window));
+}
+
+/// A click on `extra` stays its own, and leaves the keyboard where it is, as in the command bar's field.
+fn over_page<E: InteractiveElement>(extra: E) -> E {
+    extra
+        .occlude()
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 /// Dev harness: Personalize and release notes on the test window.
@@ -70,7 +92,7 @@ pub fn describe(cx: &App) -> serde_json::Value {
     serde_json::json!({"personalize":open_in(cx),"motion":motion::describe("w1",cx)})
 }
 
-/// The extras over a blank tab (NewTabExtras): the Personalize button, and its panel while open.
+/// The extras over a blank tab: its cards, the Personalize button, and Personalize while it's open.
 pub fn extras(
     id: &str,
     host: Rc<dyn AppHost>,
@@ -82,471 +104,181 @@ pub fn extras(
     if !shows_personalize(view.host.store(cx), view.id) {
         return None;
     }
-    let open = open_in(cx) == Some(view.id);
+    let bar_open = view
+        .host
+        .store(cx)
+        .window_ui
+        .get(id)
+        .is_some_and(|ui| ui.panel.open);
+    let mut open = open_in(cx) == Some(view.id);
+    if bar_open {
+        // One thing at a time: the command bar takes the place of what was open here.
+        let window = view.id.to_owned();
+        cx.defer(move |cx| {
+            if open_in(cx) == Some(window.as_str()) {
+                set_open(None, cx);
+            }
+            cards::close_page(&window, cx);
+        });
+        open = false;
+    }
     let w = view.id.to_owned();
-    let hover = color(if theme.backdrop_plate {
-        &theme.ntp_bar_solid
+    let roles = theme.roles(if theme.backdrop_plate {
+        Ground::Panel
     } else {
-        &theme.toolbar_hover
+        Ground::Window
     });
-    let button = div()
-        .id("personalize")
+    let button = over_page(div())
         .child(motion::probe(view.id, "personalize"))
         .absolute()
         .right(px(INSET))
         .bottom(px(INSET - GLYPH_DROP))
-        .size(px(BUTTON))
-        .rounded(px(BUTTON / 2.))
+        .rounded(px(corner::CONTROL))
+        .when(theme.backdrop_plate, |d| d.bg(ink(roles.panel)))
+        .child(
+            IconButton::new("personalize", "paintpalette", "Personalize", &roles)
+                .open(open)
+                .on_click(move |_, _, cx| {
+                    let next = (open_in(cx) != Some(w.as_str())).then(|| w.clone());
+                    set_open(next, cx);
+                }),
+        );
+    let extras = div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .line_height(relative(1.2))
+        .children(cards::render(view, theme, size, open, cx))
+        .child(button)
+        .when(open, |d| d.child(panel(view, theme, size, cx)));
+    // The command bar covers the page to close on a click beside it. Where there's room around it the extras stand
+    // over that, so they take their clicks themselves.
+    let beside_bar = bar_open && (size.0 >= ROOM_BY_BAR.0 || size.1 >= ROOM_BY_BAR.1);
+    Some(if beside_bar {
+        deferred(extras).with_priority(2).into_any_element()
+    } else {
+        extras.into_any_element()
+    })
+}
+
+/// What's on Personalize: the space's colors and the window's tab layout.
+fn panel(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &App) -> Panel {
+    let b = view.host.store(cx);
+    let layout = tab_layout(b, view.id);
+    let look = solid_look(SurfaceRole::Popover, theme);
+    let r = &look.roles;
+    let (host, w) = (view.host.clone(), view.id.to_owned());
+    let colors = look_choice(b, view.id).map(|chosen| {
+        div()
+            .id("personalize-colors")
+            .px(px(space::SMALL))
+            .flex()
+            .justify_between()
+            .role(gpui::Role::RadioGroup)
+            .aria_label("Theme color")
+            .children(color_dots(view, &chosen, r))
+    });
+    let body = div()
+        .child(motion::probe(view.id, "personalize-panel"))
+        .p(px(space::SMALL))
+        .pb(px(space::BLOCK))
         .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(bay_widgets::tooltip("Personalize"))
-        .role(gpui::Role::Button)
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
-        .aria_label("Personalize")
-        .aria_expanded(open)
-        .group("personalize")
-        .when(theme.backdrop_plate, |d| d.bg(color(&theme.ntp_bar_solid)))
-        .when(open, |d| d.bg(hover))
-        .hover(move |d| d.bg(hover))
-        .active(|d| {
-            d.bg(color(if theme.backdrop_plate {
-                &theme.ntp_bar_solid
-            } else {
-                &theme.toolbar_pressed
-            }))
-        })
-        .on_click(move |_, _, cx| {
-            let next = (open_in(cx) != Some(w.as_str())).then(|| w.clone());
-            set_open(next, cx);
-        })
+        .flex_col()
+        .gap(px(space::BLOCK))
+        .child(
+            div().child(panel_heading(r, "Make it yours", None)).child(
+                text(
+                    TextRole::Support,
+                    r.text_second,
+                    "Pick the theme color and layout that feel right for you.",
+                )
+                .px(px(space::SMALL)),
+            ),
+        )
+        .children(colors)
         .child(
             div()
-                .absolute()
-                .opacity(if open { 1. } else { 0.8 })
-                .group_hover("personalize", |d| d.opacity(1.))
+                .px(px(space::SMALL))
+                .flex()
+                .flex_col()
+                .gap(px(space::SMALL))
+                .child(text(
+                    TextRole::Support,
+                    r.text_second,
+                    "Your tabs, in this window and new ones",
+                ))
                 .child(
-                    Icon::new("paintpalette")
-                        .size(14.)
-                        .color(color(&theme.text_primary)),
+                    div()
+                        .child(motion::probe(view.id, "personalize-layouts"))
+                        .child(layout_picker(&layout, r, move |layout, _, cx| {
+                            host.edit(cx, |b| pick_tab_layout(b, &w, layout));
+                        })),
                 ),
         );
-    Some(
+    Panel { look, body, size }
+}
+
+/// The looks a space can take: Bay's own, then the plain colors, plum first.
+fn color_dots(view: &NewTab, chosen: &LookChoice, roles: &Roles) -> Vec<Div> {
+    let mut plain = SPACE_COLORS;
+    plain.sort_by_key(|(id, ..)| *id != "plum");
+    let plain =
+        plain.map(|(id, name, color)| (name, vec![color], LookChoice::Color(id.to_owned())));
+    std::iter::once(("Bay", BAY_THEME_COLORS.to_vec(), LookChoice::Bay))
+        .chain(plain)
+        .map(|(name, colors, pick)| {
+            let (host, w) = (view.host.clone(), view.id.to_owned());
+            let id = format!("personalize-{name}");
+            let probe = motion::probe(view.id, &id).into_any_element();
+            div().child(probe).child(
+                ColorDot::new(SharedString::from(id), name, colors, pick == *chosen, roles)
+                    .on_click(move |_, _, cx| host.edit(cx, |b| pick_look(b, &w, &pick))),
+            )
+        })
+        .collect()
+}
+
+/// Personalize over its button, in a pane of `size`. A popover hangs from its top, so this measures what's on it first
+/// and shows it from the next frame.
+#[derive(IntoElement)]
+struct Panel {
+    look: SurfaceLook,
+    body: Div,
+    size: (f32, f32),
+}
+
+impl RenderOnce for Panel {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let (width, height) = self.size;
+        let measured = window.use_keyed_state("personalize-height", cx, |_, _| Pixels::ZERO);
+        let tall = *measured.read(cx);
+        let measure = gpui::canvas(
+            move |bounds, window, cx| {
+                let now = bounds.size.height;
+                if *measured.read(cx) != now {
+                    measured.update(cx, |tall, _| *tall = now);
+                    window.request_animation_frame();
+                }
+            },
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        let popover = Popover::new(
+            "personalize-panel",
+            "Personalize",
+            &self.look,
+            Side::Right(INSET),
+            (height - FOOT - f32::from(tall)).max(space::SMALL),
+        )
+        .width(WIDTH.min(width - 2. * INSET))
+        .rises(true)
+        .on_dismiss(|_, cx| set_open(None, cx))
+        .child(self.body.child(measure));
         div()
             .absolute()
             .inset_0()
-            .line_height(relative(1.2))
-            .children(cards::render(view, theme, size, cx))
-            .when(open, |d| d.children(panel(view, theme, cx)))
-            .child(button)
-            .into_any_element(),
-    )
-}
-
-/// Personalize's panel (PersonalizePanel): the colours and the tab layouts, a click outside closing it.
-fn panel(view: &NewTab, theme: &Theme, cx: &mut App) -> Vec<AnyElement> {
-    let b = view.host.store(cx);
-    let choice = look_choice(b, view.id);
-    let layout = tab_layout(b, view.id);
-    let catcher = div()
-        .id("personalize-close")
-        .absolute()
-        .inset_0()
-        .aria_label("Close Personalize")
-        .on_mouse_down(MouseButton::Left, |_, _, cx| set_open(None, cx));
-    let mut swatches = vec![swatch(
-        view,
-        "Bay",
-        &BAY_THEME_COLORS,
-        LookChoice::Bay,
-        choice == Some(LookChoice::Bay),
-        cx,
-    )];
-    let colors = bay_theme::look::SPACE_COLORS;
-    swatches.extend(
-        std::iter::once(&colors[7])
-            .chain(colors.iter().filter(|(id, _, _)| *id != "plum"))
-            .map(|(id, name, hex)| {
-                let pick = LookChoice::Color((*id).to_owned());
-                let selected = choice.as_ref() == Some(&pick);
-                swatch(view, name, &[hex], pick, selected, cx)
-            }),
-    );
-    let appear = motion::spring(
-        view.id,
-        "personalize-in",
-        0.,
-        1.,
-        bay_runtime::motion::Spring {
-            stiffness: 411.2,
-            damping: 28.,
-            mass: 1.,
-        },
-        cx,
-    );
-    let card = div()
-        .id("personalize-panel")
-        .child(motion::probe(view.id, "personalize-panel"))
-        .absolute()
-        .right(px(INSET))
-        .bottom(px(INSET + BUTTON + 8. - (1. - appear) * 8.))
-        .opacity(appear.clamp(0., 1.))
-        .scale(0.97 + appear * 0.03)
-        .w(px(352.))
-        .p(px(18.))
-        .flex()
-        .flex_col()
-        .gap(px(16.))
-        .rounded(px(16.))
-        .bg(color(&theme.panel))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-            offset: gpui::point(px(0.), px(10.)),
-            blur_radius: px(24.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(4.))
-                .child(
-                    div()
-                        .text_size(px(15.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child("Make it yours"),
-                )
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(px(17.))
-                        .text_color(color(&theme.text_secondary))
-                        .child("Pick the theme color and layout that feel right for you."),
-                ),
-        )
-        .when(choice.is_some(), |d| {
-            d.child(
-                div()
-                    .id("personalize-colors")
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(4.))
-                    .role(gpui::Role::RadioGroup)
-                    .aria_label("Theme color")
-                    .children(swatches),
-            )
-        })
-        .child(
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
-                        .child("Choose how you would like to view your tabs:"),
-                )
-                .child(
-                    div()
-                        .id("personalize-layouts")
-                        .flex()
-                        .gap(px(10.))
-                        .role(gpui::Role::RadioGroup)
-                        .aria_label("Tab layout")
-                        .child(layout_button(
-                            view,
-                            theme,
-                            "sidebar",
-                            "Sidebar",
-                            "Tabs down the side",
-                            layout == "sidebar",
-                        ))
-                        .child(layout_button(
-                            view,
-                            theme,
-                            "top",
-                            "Classic",
-                            "Tabs along the top",
-                            layout == "top",
-                        )),
-                ),
-        );
-    vec![catcher.into_any_element(), card.into_any_element()]
-}
-
-/// A colour to pick (ColorButton): its swatch, ringed when chosen.
-fn swatch(
-    view: &NewTab,
-    name: &str,
-    colors: &[&str],
-    pick: LookChoice,
-    selected: bool,
-    cx: &mut App,
-) -> AnyElement {
-    let (host, w) = (view.host.clone(), view.id.to_owned());
-    let ring = color(colors[0]);
-    let selected = if selected { 1. } else { 0. };
-    let progress = motion::timing(
-        view.id,
-        &format!("personalize-swatch-{name}"),
-        selected,
-        selected,
-        (0.16, 0., motion::QUAD_OUT),
-        cx,
-    );
-    let dot = SWATCH - 8. - progress * 4.;
-    let group: SharedString = format!("swatch-{name}").into();
-    div()
-        .id(SharedString::from(format!("personalize-{name}")))
-        .child(motion::probe(view.id, &format!("personalize-{name}")))
-        .group(group.clone())
-        .size(px(SWATCH))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(SWATCH / 2.))
-        .active(|d| d.scale(0.94))
-        .tooltip(bay_widgets::tooltip(name.to_owned()))
-        .role(gpui::Role::RadioButton)
-        .aria_label(SharedString::from(name.to_owned()))
-        .aria_selected(selected == 1.)
-        .on_click(move |_, _, cx| {
-            let pick = pick.clone();
-            host.edit(cx, |b| pick_look(b, &w, &pick));
-        })
-        .child(
-            div()
-                .absolute()
-                .size(px(SWATCH))
-                .rounded_full()
-                .border(px(2.))
-                .border_color(ring)
-                .opacity(progress),
-        )
-        .child(
-            div()
-                .size(px(dot))
-                .group_hover(group, move |d| {
-                    d.size(px(SWATCH - 6. - progress * 6.)).opacity(1.)
-                })
-                .opacity(0.85 + progress * 0.15)
-                .rounded_full()
-                .overflow_hidden()
-                .flex()
-                .child(swatch_ink(colors)),
-        )
-        .into_any_element()
-}
-
-/// GPUI's rounded bounds don't clip children. Draw the colour strips inside the circle.
-fn swatch_ink(colors: &[&str]) -> impl IntoElement {
-    let colors: Vec<_> = colors.iter().map(|c| color(c)).collect();
-    gpui::canvas(
-        |bounds, _, _| bounds,
-        move |bounds, _, window, _| {
-            let center = bounds.center();
-            let radius = f32::from(bounds.size.width.min(bounds.size.height)) / 2.;
-            for (index, ink) in colors.iter().enumerate() {
-                let lo = -radius + 2. * radius * index as f32 / colors.len() as f32;
-                let hi = -radius + 2. * radius * (index + 1) as f32 / colors.len() as f32;
-                let mut path = gpui::PathBuilder::fill();
-                for step in 0..=64 {
-                    let x = lo + (hi - lo) * step as f32 / 64.;
-                    let y = -(radius * radius - x * x).max(0.).sqrt();
-                    let point = center + gpui::point(px(x), px(y));
-                    if step == 0 {
-                        path.move_to(point);
-                    } else {
-                        path.line_to(point);
-                    }
-                }
-                for step in (0..=64).rev() {
-                    let x = lo + (hi - lo) * step as f32 / 64.;
-                    let y = (radius * radius - x * x).max(0.).sqrt();
-                    path.line_to(center + gpui::point(px(x), px(y)));
-                }
-                path.close();
-                if let Ok(path) = path.build() {
-                    window.paint_path(path, *ink);
-                }
-            }
-        },
-    )
-    .size_full()
-}
-
-/// The onboarding's colours that the layout cards use (onboarding/ui.tsx onboardingColors).
-struct CardColors {
-    row: &'static str,
-    row_border: &'static str,
-    button: &'static str,
-    title: &'static str,
-    subtitle: &'static str,
-    preview: &'static str,
-    preview_border: &'static str,
-    track: &'static str,
-    card: &'static str,
-    radio: &'static str,
-    radio_border: &'static str,
-    radio_on: &'static str,
-}
-
-const fn card_colors(dark: bool) -> CardColors {
-    if dark {
-        CardColors {
-            row: "rgba(255,255,255,0.08)",
-            row_border: "rgba(255,255,255,0.16)",
-            button: "rgba(255,255,255,0.08)",
-            title: "#FEFFFF",
-            subtitle: "rgba(255,255,255,0.6)",
-            preview: "rgba(255,255,255,0.04)",
-            preview_border: "rgba(255,255,255,0.1)",
-            track: "rgba(255,255,255,0.12)",
-            card: "#161616",
-            radio: "rgba(255,255,255,0.1)",
-            radio_border: "rgba(255,255,255,0.25)",
-            radio_on: "#FEFFFF",
-        }
-    } else {
-        CardColors {
-            row: "rgba(0,0,0,0.015)",
-            row_border: "rgba(0,0,0,0.08)",
-            button: "rgba(0,0,0,0.08)",
-            title: "#000000",
-            subtitle: "rgba(0,0,0,0.6)",
-            preview: "rgba(0,0,0,0.025)",
-            preview_border: "rgba(0,0,0,0.07)",
-            track: "rgba(0,0,0,0.08)",
-            card: "#FFFFFF",
-            radio: "#FFFFFF",
-            radio_border: "rgba(0,0,0,0.2)",
-            radio_on: "#000000",
-        }
+            .when(tall == Pixels::ZERO, |d| d.opacity(0.))
+            .child(popover)
     }
-}
-
-/// A tab layout to pick (LayoutButton): a sketch of the window, its name and what it means.
-fn layout_button(
-    view: &NewTab,
-    theme: &Theme,
-    kind: &'static str,
-    title: &str,
-    subtitle: &str,
-    selected: bool,
-) -> AnyElement {
-    let c = card_colors(theme.dark);
-    let (host, w) = (view.host.clone(), view.id.to_owned());
-    let bar = |width: f32, height: f32, first: bool| {
-        div()
-            .w(relative(width))
-            .h(px(height))
-            .rounded(px(2.))
-            .bg(color(c.track))
-            .opacity(if first { 1. } else { 0.6 })
-    };
-    let bars = if kind == "sidebar" {
-        div()
-            .w(relative(0.26))
-            .pt(px(7.))
-            .flex()
-            .flex_col()
-            .gap(px(3.))
-            .children(
-                [1., 0.8, 0.9]
-                    .iter()
-                    .enumerate()
-                    .map(|(i, w)| bar(*w, 5., i == 0)),
-            )
-    } else {
-        div()
-            .h(px(7.))
-            .pl(px(12.))
-            .flex()
-            .gap(px(3.))
-            .children((0..3).map(|i| bar(0.22, 7., i == 0)))
-    };
-    let preview = div()
-        .h(px(64.))
-        .rounded(px(7.))
-        .p(px(5.))
-        .gap(px(4.))
-        .flex()
-        .when(kind != "sidebar", |d| d.flex_col())
-        .bg(color(c.preview))
-        .border(px(1.))
-        .border_color(color(c.preview_border))
-        .child(bars)
-        .child(
-            div()
-                .flex_1()
-                .rounded(px(4.))
-                .bg(color(c.card))
-                .border(px(1.))
-                .border_color(color(c.preview_border)),
-        );
-    let hover = color(c.button);
-    div()
-        .id(SharedString::from(format!("personalize-layout-{kind}")))
-        .child(motion::probe(
-            view.id,
-            &format!("personalize-layout-{kind}"),
-        ))
-        .flex_1()
-        .p(px(10.))
-        .flex()
-        .flex_col()
-        .gap(px(10.))
-        .rounded(px(12.))
-        .bg(color(if selected { c.button } else { c.row }))
-        .hover(move |d| d.bg(hover))
-        .active(|d| d.scale(0.98))
-        .border(px(if selected { 1.5 } else { 1. }))
-        .border_color(color(if selected { c.title } else { c.row_border }))
-        .role(gpui::Role::RadioButton)
-        .aria_label(SharedString::from(title.to_owned()))
-        .aria_selected(selected)
-        .on_click(move |_, _, cx| host.edit(cx, |b| pick_tab_layout(b, &w, kind)))
-        .child(preview)
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(16.))
-                        .rounded(px(8.))
-                        .bg(color(c.radio))
-                        .border(px(if selected { 5. } else { 1.5 }))
-                        .border_color(color(if selected { c.radio_on } else { c.radio_border })),
-                )
-                .child(
-                    div()
-                        .flex_1()
-                        .child(
-                            div()
-                                .text_size(px(12.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(color(c.title))
-                                .child(SharedString::from(title.to_owned())),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(color(c.subtitle))
-                                .child(SharedString::from(subtitle.to_owned())),
-                        ),
-                ),
-        )
-        .into_any_element()
 }

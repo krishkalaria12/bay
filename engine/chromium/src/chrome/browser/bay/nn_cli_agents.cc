@@ -63,7 +63,7 @@ std::string WriteOwnerOnlyFile(const base::FilePath& path,
   if (!token ||
       !descriptor.SetDaclEntry(*token, base::win::SecurityAccessMode::kGrant,
                                GENERIC_ALL, 0)) {
-    return base::StrCat({"Couldn't protect ", what, "."});
+    return base::StrCat({"Couldn’t protect ", what, "."});
   }
   descriptor.set_owner(token->User());
   auto absolute = descriptor.ToAbsolute();
@@ -87,7 +87,7 @@ std::string WriteOwnerOnlyFile(const base::FilePath& path,
   file.Close();
   if (!written) {
     base::DeleteFile(temp);
-    return base::StrCat({"Couldn't protect and write ", what, "."});
+    return base::StrCat({"Couldn’t protect and write ", what, "."});
   }
   std::optional<base::AutoLock> hold;
   if (lock) {
@@ -109,7 +109,7 @@ std::string WriteOwnerOnlyFile(const base::FilePath& path,
 #endif
   if (!published) {
     base::DeleteFile(temp);
-    return base::StrCat({"Couldn't publish ", what, "."});
+    return base::StrCat({"Couldn’t publish ", what, "."});
   }
   return {};
 }
@@ -305,7 +305,7 @@ class Agents {
         return "no agent asked for that";
       }
       if (grants_.size() >= kMaxAgents) {
-        return "too many agents have access; take one's away first";
+        return "too many agents have access; take one’s away first";
       }
       grants_.push_back({*agent,
                          request->second.name,

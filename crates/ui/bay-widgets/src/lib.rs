@@ -3,20 +3,20 @@
 
 pub mod a11y;
 pub mod clock;
-pub mod controls;
 pub mod frames;
+pub mod layout_audit;
 
+pub mod motion;
 pub mod motion_probe;
-pub mod popover;
 pub mod power_up;
 
 mod backdrop;
 mod browser;
 mod color_field;
 mod fade;
-mod glass;
 mod icon;
 mod lifted;
+pub mod list_keys;
 mod list_layout;
 mod menu;
 pub mod palette;
@@ -24,13 +24,13 @@ mod panel_scroll;
 pub mod text_input;
 pub mod tokens;
 mod tooltip;
+pub mod ui;
 mod virtual_list;
 
-pub use backdrop::{WindowBackdrop, grain, grain_hash, grain_tile};
+pub use backdrop::{WindowBackdrop, grain, grain_hash};
 pub use browser::{NoPreview, layout, space_glyph};
 pub use color_field::ColorField;
 pub use fade::{fade_text, fade_text_over};
-pub use glass::{GlassPanel, glass_tint};
 pub use icon::{Icon, SymbolPixels, draw_symbol, prewarm_symbols};
 pub use lifted::{Lifted, lifted};
 pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
@@ -43,7 +43,7 @@ pub use menu::{
 #[cfg(target_os = "macos")]
 pub use menu::{PopupParent, replace_submenu};
 pub use panel_scroll::{PanelPositions, PanelScroll};
-pub use tooltip::{Tooltip, tooltip};
+pub use tooltip::{Tooltip, theme_tooltips, tooltip};
 pub use virtual_list::{
     VirtualList, virtual_list, virtual_list_laid_out, virtual_list_shared, visible_range,
 };
@@ -68,20 +68,7 @@ pub fn copy_text(text: &str, cx: &mut gpui::App) {
 /// A theme colour ("#RRGGBBAA", "rgba(…)") as GPUI's; transparent for text that isn't a colour.
 #[inline]
 pub fn color(text: &str) -> gpui::Rgba {
-    bay_theme::parse_color(text).map_or(
-        gpui::Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.0,
-        },
-        |c| gpui::Rgba {
-            r: c.r,
-            g: c.g,
-            b: c.b,
-            a: c.a,
-        },
-    )
+    bay_theme::parse_color(text).map_or_else(gpui::Rgba::default, ui::ink)
 }
 
 mod rounded_page;

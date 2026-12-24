@@ -47,9 +47,9 @@ fn main() {
     bench("2. bay_widgets::color x500 (sidebar frame)", 2000, || {
         for _ in 0..100 {
             black_box(color(&theme.text_primary));
-            black_box(color(&theme.text_tab));
-            black_box(color(&theme.tab_hover));
-            black_box(color(&theme.tab_pressed));
+            black_box(color(&theme.accent));
+            black_box(color(&theme.panel));
+            black_box(color(&theme.selection));
             black_box(color(&theme.icon));
         }
     });

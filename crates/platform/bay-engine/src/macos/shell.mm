@@ -392,6 +392,7 @@ extern "C" bool bay_shell_confirm_destructive(const char *title, const char *mes
   alert.informativeText = Text(message);
   NSButton *button = [alert addButtonWithTitle:Text(confirm)];
   if (@available(macOS 11.0, *)) button.hasDestructiveAction = YES;
+  button.keyEquivalent = @"";  // Return doesn't destroy anything.
   [alert addButtonWithTitle:@"Cancel"];
   return [alert runModal] == NSAlertFirstButtonReturn;
 }
@@ -1196,7 +1197,10 @@ extern "C" void bay_shell_window_simulate_keys(void *pointer, const char *steps)
       };
       NSEvent *down = make(true);
       NSString *took = @"keyDown";
-      if ([window performKeyEquivalent:down]) took = @"window";
+      // AppKit never offers a Tab without Command or Control as a key equivalent.
+      bool held = flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl);
+      if ([key isEqualToString:@"tab"] && !held) [window.firstResponder keyDown:down];
+      else if ([window performKeyEquivalent:down]) took = @"window";
       else if ([NSApp.mainMenu performKeyEquivalent:down]) took = @"menu";
       else [window.firstResponder keyDown:down];
       [window.firstResponder keyUp:make(false)];

@@ -1,7 +1,7 @@
 //! Browser-window actions and contributed pages for bay-pages.
 use crate::{app::Shell, host::ShellHost};
 use bay_core::tidy_downloads::TidyName;
-use bay_pages::{Host, PagesHost};
+use bay_parts::page::{Host, PagesHost};
 use bay_runtime::bookmark_dialog::DialogRequest;
 use bay_state::model::Download;
 use gpui::{AnyView, App, AppContext, Entity, Window};
@@ -27,11 +27,21 @@ impl PagesHost for ShellHost {
     ) -> Option<AnyView> {
         let host = crate::library_host::host(&self.0);
         Some(match page {
-            "library" => cx
+            "library" | "downloads" => cx
                 .new(|cx| crate::library::LibraryPage::new(host, window_id, tab_id, window, cx))
                 .into(),
             "easel" => cx
                 .new(|cx| crate::easel::EaselPage::new(host, window_id, tab_id, window, cx))
+                .into(),
+            #[cfg(debug_assertions)]
+            "design" => cx
+                .new(|cx| {
+                    bay_widgets::ui::gallery::Gallery::new(
+                        crate::prompts::view::samples,
+                        window,
+                        cx,
+                    )
+                })
                 .into(),
             _ => return None,
         })
@@ -60,10 +70,6 @@ impl PagesHost for ShellHost {
                 .take_if(|r| r == window_id)
                 .is_some()
         })
-    }
-    fn download_command(&self, command: &str, id: &str, cx: &mut App) {
-        let shell = self.0.read(cx);
-        shell.engine.download_command(&shell.store, command, id);
     }
     fn open_when_done(&self, id: &str, cx: &App) -> bool {
         self.0.read(cx).engine.open_when_done.contains(id)

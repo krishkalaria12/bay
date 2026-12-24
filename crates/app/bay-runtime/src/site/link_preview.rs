@@ -14,7 +14,7 @@ pub const PREVIEW_TIMEOUT_MS: u64 = 8_000;
 pub const CARD_WIDTH: f64 = 320.;
 
 pub const NO_SUMMARY: &str = "No summary available.";
-pub const UNREACHABLE: &str = "Couldn't load a preview for this link.";
+pub const UNREACHABLE: &str = "Couldn’t load a preview for this link.";
 pub const LOADING: &str = "Loading preview…";
 
 // Links to files, which a preview would download whole.
@@ -64,29 +64,55 @@ fn decode_entities(text: &str) -> String {
         .into_owned()
 }
 
-/// The summary of a page: its title, its description and its first paragraph (summarise).
-pub fn summarise(html: &str) -> String {
+/// What the card says of a page.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Summary {
+    /// The page's own title; empty without one.
+    pub title: String,
+    pub text: String,
+}
+
+impl Summary {
+    /// Words of Bay's about a page that says nothing of itself.
+    pub fn note(text: &str) -> Self {
+        Self {
+            title: String::new(),
+            text: text.to_owned(),
+        }
+    }
+}
+
+fn tidied(text: &str, longest: usize) -> String {
+    let text = decode_entities(text);
+    let text = SPACE.replace_all(&text, " ");
+    let text = text.trim();
+    let mut short: String = text.chars().take(longest).collect();
+    if short.len() < text.len() {
+        short.truncate(short.trim_end().len());
+        short.push('…');
+    }
+    short
+}
+
+/// The summary of a page: its title, and its description or else its first paragraph.
+pub fn summarise(html: &str) -> Summary {
     let stripped = |s: &str| TAG.replace_all(s, "").trim().to_owned();
     let title = TITLE.captures(html).map(|c| stripped(&c[1]));
+    let title = tidied(&title.unwrap_or_default(), 120);
     let description = DESCRIPTION
         .captures(html)
         .or_else(|| DESCRIPTION_AFTER.captures(html))
-        .map(|c| c[1].trim().to_owned());
-    let paragraph = PARAGRAPH.captures(html).map(|c| stripped(&c[1]));
-    let parts: Vec<String> = [title, description, paragraph]
-        .into_iter()
-        .flatten()
-        .filter(|p| !p.is_empty())
-        .collect();
-    let text = SPACE
-        .replace_all(&decode_entities(&parts.join(" — ")), " ")
-        .trim()
-        .to_owned();
-    if text.is_empty() {
-        NO_SUMMARY.into()
-    } else {
-        text.chars().take(500).collect()
-    }
+        .map(|c| tidied(&c[1], 300))
+        .filter(|text| !text.is_empty());
+    let text = description
+        .or_else(|| {
+            let paragraphs = PARAGRAPH.captures_iter(html);
+            paragraphs
+                .map(|c| tidied(&stripped(&c[1]), 300))
+                .find(|text| !text.is_empty())
+        })
+        .unwrap_or_else(|| NO_SUMMARY.to_owned());
+    Summary { title, text }
 }
 
 /// The request for a link's page (no cookies: the app's requests keep none), or the answer at once for a link
@@ -100,9 +126,9 @@ pub fn request(url: &str) -> Result<Value, &'static str> {
 }
 
 /// The summary from the engine's answer ({status, headers, body}, or {error}; None when it never came).
-pub fn summary_from_answer(answer: Option<&Value>) -> String {
+pub fn summary_from_answer(answer: Option<&Value>) -> Summary {
     let Some(answer) = answer.filter(|a| a.get("error").is_none()) else {
-        return UNREACHABLE.into();
+        return Summary::note(UNREACHABLE);
     };
     let html = answer
         .get("headers")
@@ -110,7 +136,7 @@ pub fn summary_from_answer(answer: Option<&Value>) -> String {
         .and_then(Value::as_str)
         .is_some_and(|t| t.to_lowercase().contains("html"));
     if !html {
-        return NO_SUMMARY.into();
+        return Summary::note(NO_SUMMARY);
     }
     summarise(
         answer
@@ -138,17 +164,26 @@ mod tests {
     }
 
     #[test]
-    fn a_pages_title_description_and_first_paragraph_make_its_summary() {
-        let text = summary_from_answer(Some(&html(
+    fn a_page_goes_by_its_title_and_its_description_or_first_words() {
+        let summary = summary_from_answer(Some(&html(
             "<html><head><title>Example</title><meta name='description' content='A page about examples'></head><body><p>The body of the page.</p></body></html>",
         )));
-        assert!(text.contains("Example"));
-        assert!(text.contains("A page about examples"));
-        assert!(text.contains("The body of the page"));
+        assert_eq!(summary, said("Example", "A page about examples"));
         assert_eq!(
-            text,
-            "Example — A page about examples — The body of the page."
+            summarise("<title>Example</title><p> </p><p>The body.</p>"),
+            said("Example", "The body.")
         );
+        assert_eq!(
+            summarise("<title>Example</title>"),
+            said("Example", NO_SUMMARY)
+        );
+    }
+
+    fn said(title: &str, text: &str) -> Summary {
+        Summary {
+            title: title.into(),
+            text: text.into(),
+        }
     }
 
     #[test]
@@ -160,10 +195,10 @@ mod tests {
         );
         let pdf =
             json!({"status": 200, "headers": {"content-type": "application/pdf"}, "body": "%PDF"});
-        assert_eq!(summary_from_answer(Some(&pdf)), NO_SUMMARY);
+        assert_eq!(summary_from_answer(Some(&pdf)), said("", NO_SUMMARY));
         assert_eq!(
             summary_from_answer(Some(&json!({"status": 200, "body": "<title>x</title>"}))),
-            NO_SUMMARY
+            said("", NO_SUMMARY)
         );
     }
 
@@ -171,9 +206,9 @@ mod tests {
     fn a_page_that_cannot_be_reached_says_so() {
         assert_eq!(
             summary_from_answer(Some(&json!({"error": "no answer"}))),
-            UNREACHABLE
+            said("", UNREACHABLE)
         );
-        assert_eq!(summary_from_answer(None), UNREACHABLE);
+        assert_eq!(summary_from_answer(None), said("", UNREACHABLE));
         assert_eq!(request("not a link"), Err(UNREACHABLE));
     }
 
@@ -195,10 +230,14 @@ mod tests {
     fn entities_tags_and_space_are_tidied() {
         assert_eq!(
             summarise("<title>A &amp; B &#8212; &#x41;</title><p>one\n  <b>two</b></p>"),
-            "A & B — A — one two"
+            said("A & B — A", "one two")
         );
-        assert_eq!(summarise("<div></div>"), NO_SUMMARY);
-        assert_eq!(summarise(&format!("<p>{}</p>", "a".repeat(600))).len(), 500);
-        assert_eq!(summarise("<title>&bogus; &#0;</title>"), "&bogus; &#0;");
+        assert_eq!(summarise("<div></div>"), said("", NO_SUMMARY));
+        let long = summarise(&format!("<p>{}</p>", "a".repeat(600))).text;
+        assert_eq!(long, format!("{}…", "a".repeat(300)));
+        assert_eq!(
+            summarise("<title>&bogus; &#0;</title>").title,
+            "&bogus; &#0;"
+        );
     }
 }

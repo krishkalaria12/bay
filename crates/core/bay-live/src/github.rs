@@ -456,7 +456,7 @@ pub fn summarize_checks(checks: &[PullRequestCheck]) -> Option<CheckSummary> {
     } else if queued > 0 && queued == pending && !any_success {
         summary("Checks are queued".into(), Tone::Pending)
     } else if pending > 0 {
-        summary("Some checks haven't completed yet".into(), Tone::Pending)
+        summary("Some checks haven’t completed yet".into(), Tone::Pending)
     } else {
         summary("All checks have passed".into(), Tone::Success)
     })
@@ -486,9 +486,9 @@ impl Badge {
             Badge::ChangesRequested => (
                 Some("arrow.uturn.backward.circle.fill"),
                 "failure",
-                "Changes Requested",
+                "Changes requested",
             ),
-            Badge::Pending => (None, "pending", "Some checks haven't completed yet"),
+            Badge::Pending => (None, "pending", "Some checks haven’t completed yet"),
             Badge::Approved => (Some("checkmark.circle.fill"), "success", "Approved"),
             Badge::Passed => (Some("checkmark"), "success", "All checks have passed"),
         }

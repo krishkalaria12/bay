@@ -3,6 +3,8 @@
 use crate::motion::ease_out_cubic;
 
 pub const SLIDE_SECONDS: f64 = 0.18;
+/// The window's edge to the sidebar while it's over the page.
+pub const PEEK_INSET: f32 = 6.;
 pub const RESIZE_SECONDS: f64 = 0.26;
 const MIN_WIDTH: f64 = 160.;
 const MAX_WIDTH: f64 = 400.;
@@ -27,8 +29,16 @@ impl SidebarFrame {
 
     pub fn peek(progress: f32, width: f32) -> Self {
         Self {
-            inset: 6. - (1. - progress) * (width + 12.),
+            inset: PEEK_INSET - (1. - progress) * (width + 2. * PEEK_INSET),
             opacity: progress,
+        }
+    }
+
+    /// The slid-out sidebar on its way into the window's frame: this frame at 0, docked at 1.
+    pub fn settling(self, progress: f32) -> Self {
+        Self {
+            inset: self.inset * (1. - progress),
+            opacity: self.opacity + (1. - self.opacity) * progress,
         }
     }
 
@@ -98,6 +108,25 @@ impl Slide {
 
     pub fn moving(&self, now: f64) -> bool {
         self.from != self.to && now < self.start + self.duration
+    }
+}
+
+/// Docking the sidebar while it's slid out over the page: it goes to its place from where it is, rather than leaving
+/// and sliding in again. Holds how far the dock's slide was when it set off.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Settling(Option<f32>);
+
+impl Settling {
+    /// The dock's slide this frame: its progress, whether it's moving, and whether the sidebar is slid out as it
+    /// opens. The answer is how far along the way in the sidebar is, or None when it isn't on it.
+    pub fn follow(&mut self, dock: f32, moving: bool, opening_slid_out: bool) -> Option<f32> {
+        if !moving {
+            self.0 = None;
+        } else if opening_slid_out && self.0.is_none() {
+            self.0 = Some(dock);
+        }
+        self.0
+            .map(|from| ((dock - from) / (1. - from).max(f32::EPSILON)).clamp(0., 1.))
     }
 }
 
@@ -176,6 +205,41 @@ mod frame_tests {
                 assert_eq!(frame.opacity == 0., progress == 0.);
             }
         }
+    }
+
+    #[test]
+    fn docking_while_slid_out_starts_there_and_ends_docked() {
+        let mut dock = Slide::new(0.);
+        let mut settling = Settling::default();
+        let out = SidebarFrame::peek(1., 250.);
+        dock.set_target(1., 0., false);
+        let mut last = out.inset;
+        for step in 0..=6 {
+            let now = f64::from(step) * SLIDE_SECONDS / 6.;
+            let on_way = settling.follow(dock.value(now) as f32, dock.moving(now), step == 0);
+            let Some(progress) = on_way else {
+                assert_eq!(step, 6);
+                break;
+            };
+            let frame = out.settling(progress);
+            assert!(frame.inset <= last && frame.inset >= 0.);
+            assert_eq!(frame.opacity, 1.);
+            last = frame.inset;
+        }
+        assert!(last < 1.);
+    }
+
+    #[test]
+    fn docking_with_nothing_slid_out_slides_in_from_the_edge() {
+        assert_eq!(Settling::default().follow(0.3, true, false), None);
+    }
+
+    #[test]
+    fn docking_again_part_way_goes_on_from_the_slid_out_frame() {
+        let mut settling = Settling::default();
+        assert_eq!(settling.follow(0.5, true, true), Some(0.));
+        assert_eq!(settling.follow(0.75, true, true), Some(0.5));
+        assert_eq!(settling.follow(1., false, true), None);
     }
 
     #[test]

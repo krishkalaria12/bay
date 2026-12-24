@@ -226,8 +226,6 @@ pub struct Icon {
     size: f32,
     weight: u16,
     color: Rgba,
-    spinning: bool,
-    spin_duration: std::time::Duration,
     rotation: f32,
 }
 
@@ -238,23 +236,8 @@ impl Icon {
             size: 14.0,
             weight: 400,
             color: gpui::rgba(0xffffffc7),
-            spinning: false,
-            spin_duration: std::time::Duration::from_secs(1),
             rotation: 0.,
         }
-    }
-
-    /// Turns once a second, without making the view redraw; reduced motion keeps it still.
-    pub fn spinning(mut self) -> Self {
-        self.spinning = true;
-        self
-    }
-
-    /// Turns once per duration; reduced motion keeps it still.
-    pub fn spinning_for(mut self, duration: std::time::Duration) -> Self {
-        self.spinning = true;
-        self.spin_duration = duration;
-        self
     }
 
     /// Rotates the symbol bitmap clockwise, in radians.
@@ -300,16 +283,13 @@ impl RenderOnce for Icon {
                     gpui::canvas(
                         |bounds, _, _| bounds,
                         move |_, bounds, window, cx| {
-                            if self.spinning || self.rotation != 0. {
+                            if self.rotation != 0. {
                                 let pose =
                                     gpui::Transformation::rotate(gpui::radians(self.rotation));
-                                let animation = if self.spinning {
-                                    gpui::TimedTransformation::rotation(self.spin_duration, pose)
-                                } else {
+                                let animation =
                                     gpui::TimedTransformation::new(std::time::Duration::ZERO)
                                         .from(pose)
-                                        .to(pose)
-                                };
+                                        .to(pose);
                                 let _ = window.paint_animated_image_mask(
                                     bounds, symbol, 0, animation, tint, cx,
                                 );

@@ -13,6 +13,8 @@ use bay_state::{
     Browser,
     store::{GroupPlacement, TabPlacement},
 };
+use bay_theme::design::TextRole;
+use bay_widgets::ui::{ink, typed};
 use gpui::{
     AnyElement, App, Context, MouseButton, MouseMoveEvent, MouseUpEvent, ParentElement, Styled,
     Window, div, prelude::*,
@@ -679,36 +681,37 @@ impl gpui::Render for Lifted {
             .view
             .update(cx, |view, cx| {
                 let theme = view.theme(window, cx);
+                let first = self.ids[0].as_str();
+                let paint = super::Paint::new(view, &theme, first, cx);
                 if self.pane {
-                    let id = &self.ids[0];
                     let title = view
                         .shell
                         .read(cx)
                         .store
                         .tabs
-                        .get(id)
+                        .get(first)
                         .map(crate::sidebar::tab_title)
                         .unwrap_or_default();
-                    div()
+                    typed(div(), TextRole::Support)
+                        .text_color(ink(paint.roles.text))
                         .flex()
                         .items_center()
                         .size_full()
-                        .child(super::favicon(view, &theme, id, 14., cx))
+                        .child(super::favicon(view, &theme, first, 14., cx))
                         .child(
                             div()
                                 .flex_1()
                                 .min_w_0()
                                 .ml(gpui::px(7.))
-                                .text_size(gpui::px(12.))
                                 .child(crate::site::fade_text_over(title, 24.)),
                         )
                         .into_any_element()
                 } else if self.pinned {
-                    super::pinned_cell(view, &theme, &self.ids[0], true, cx)
+                    super::pinned_cell(view, &paint, first, true, cx)
                 } else if self.ids.len() == 1 {
-                    super::tab_chip(view, &theme, &self.ids[0], self.width, true, None, cx)
+                    super::tab_chip(view, &paint, first, self.width, true, None, cx)
                 } else {
-                    super::split_chip(view, &theme, &self.ids, self.width, &self.ids[0], cx)
+                    super::split_chip(view, &paint, &self.ids, self.width, first, cx)
                 }
             })
             .ok();

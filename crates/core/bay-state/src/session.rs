@@ -76,7 +76,18 @@ impl Session {
             return Ok(None);
         };
         let unreadable = |source| DocumentError::unreadable(SESSION, source);
-        // Fast path: deserialize modern sessions directly without an intermediate `serde_json::Value` DOM.
+        // Single-pass fast path for modern v2 sessions: deserialize directly into `Session`
+        // without running a full `Probe` parse first. Fall back to `Probe` / legacy migration
+        // only when the document isn't a plain v2 spaces session.
+        if let Ok(session) = serde_json::from_str::<Self>(&text)
+            && session.version == SESSION_VERSION
+        {
+            let legacy_profiles =
+                session.spaces.is_empty() && session.extra.contains_key("profiles");
+            if !legacy_profiles {
+                return Ok(Some((session, false)));
+            }
+        }
         #[derive(Deserialize)]
         struct Probe {
             version: Option<u64>,

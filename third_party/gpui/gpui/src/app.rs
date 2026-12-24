@@ -1047,6 +1047,7 @@ pub struct App {
     pub(crate) mode: GpuiMode,
     pub(crate) cursor_hide_mode: CursorHideMode,
     pub(crate) reduce_motion: bool,
+    hover_fade: Duration,
     /// Origin of the shared clock that phase-locks synced repeating animations.
     pub(crate) synced_animation_epoch: Instant,
     power_mode: PowerMode,
@@ -1166,6 +1167,7 @@ impl App {
                 quitting: false,
                 cursor_hide_mode: CursorHideMode::default(),
                 reduce_motion: false,
+                hover_fade: Duration::ZERO,
                 synced_animation_epoch,
                 power_mode,
                 accessibility_force_disabled: false,
@@ -1504,6 +1506,20 @@ impl App {
             self.reduce_motion = reduce_motion;
             self.refresh_windows();
         }
+    }
+
+    /// How long hover styles take to fade in and out, or None when they switch at once: when no time is set, and
+    /// under [`reduce_motion`](Self::reduce_motion).
+    pub(crate) fn hover_fade(&self) -> Option<Duration> {
+        (!self.reduce_motion && !self.hover_fade.is_zero()).then_some(self.hover_fade)
+    }
+
+    /// Fades the styles of [`hover`](crate::InteractiveElement::hover) and
+    /// [`group_hover`](crate::InteractiveElement::group_hover) in and out over
+    /// `duration`: colors, opacity, scale and visibility. Only an element with an id fades,
+    /// and the members of a group whose element has one. Zero, the default, switches at once.
+    pub fn set_hover_fade(&mut self, duration: Duration) {
+        self.hover_fade = duration;
     }
 
     /// Schedules all windows in the application to be redrawn. This can be called

@@ -229,7 +229,7 @@ pub fn validate_engine(
         return Some("Enter a shortcut.".to_owned());
     }
     if keyword.chars().any(char::is_whitespace) {
-        return Some("The shortcut can't contain spaces.".to_owned());
+        return Some("The shortcut can\u{2019}t contain spaces.".to_owned());
     }
     if keyword.contains('!') {
         return Some("Enter the shortcut without !, for example yt for !yt.".to_owned());

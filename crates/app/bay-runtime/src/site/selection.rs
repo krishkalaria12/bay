@@ -8,7 +8,9 @@ use crate::capture::fragment::{SelectionContext, choose_text_fragment, with_text
 use crate::open::{OpenMode, open_mode_for};
 
 /// The bar's height, its gap from the selection and how long a selection waits before it shows (constants.ts).
-pub const POPOVER_HEIGHT: f64 = 32.;
+pub const POPOVER_HEIGHT: f64 = 33.;
+/// The room kept between the bar and the pane's sides.
+pub const EDGE: f64 = 8.;
 pub const POPOVER_GAP: f64 = 6.;
 pub const SHOW_DELAY_MS: f64 = 150.;
 
@@ -55,7 +57,7 @@ pub fn bar_origin(rect: Rect, zoom: f64, width: f64, area: (f64, f64)) -> Option
         (bottom + POPOVER_GAP).min(area.1 - POPOVER_HEIGHT - 4.)
     };
     let center = (rect.x + rect.width / 2.) * zoom;
-    let x = (center - width / 2.).min(area.0 - width - 8.).max(8.);
+    let x = (center - width / 2.).min(area.0 - width - EDGE).max(EDGE);
     Some((x, y, above))
 }
 

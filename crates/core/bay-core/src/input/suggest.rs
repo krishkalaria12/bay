@@ -168,15 +168,28 @@ pub struct SuggestionResult {
 
 const DAY: f64 = 86_400_000.0;
 
-static TRAILING_SLASH: Pattern = Pattern::new(|| pattern(r"/$"));
-static ORIGIN: Pattern = Pattern::new(|| pattern(r"(?i)^https?://[^/?#]+"));
+#[inline]
+fn http_origin(url: &str) -> Option<&str> {
+    let prefix_len = if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
+        8
+    } else if url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://") {
+        7
+    } else {
+        return None;
+    };
+    let rest = &url[prefix_len..];
+    let host_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    (host_len > 0).then(|| &url[..prefix_len + host_len])
+}
 
 /// An address as the rows show it.
 #[uniffi::export]
 pub fn display_url(url: &str) -> String {
-    TRAILING_SLASH
-        .replace(&url_for_display(url), "")
-        .into_owned()
+    let mut shown = url_for_display(url);
+    if shown.ends_with('/') {
+        shown.pop();
+    }
+    shown
 }
 
 fn page_key(url: &str) -> String {
@@ -188,6 +201,17 @@ fn page_key(url: &str) -> String {
         .strip_suffix('/')
         .unwrap_or(without_hash)
         .to_owned()
+}
+
+/// Addresses the rows show alike: `page_key` without its http(s):// and "www.". A typed address and what opens stay
+/// exact; this only folds rows that can't be told apart.
+fn look_key(url: &str) -> String {
+    let key = page_key(url);
+    let bare = http_origin(&key).map_or(key.as_str(), |_| {
+        let rest = key.split_once("://").map_or("", |(_, rest)| rest);
+        rest.strip_prefix("www.").unwrap_or(rest)
+    });
+    bare.to_owned()
 }
 
 /// Matching may ignore accents. Display and inline completion always use the original string.
@@ -217,7 +241,7 @@ impl PageText {
             key: key(url),
             shown_lower: fold_for_match(&shown),
             host: host_part(&shown).to_lowercase(),
-            origin: ORIGIN.find(url).map(|m| m.as_str().to_owned()),
+            origin: http_origin(url).map(str::to_owned),
             shown,
             title_lower: fold_for_match(title),
         }
@@ -239,6 +263,8 @@ struct Candidate {
 struct Pool {
     list: Vec<Candidate>,
     by_key: HashMap<String, usize>,
+    /// The first page of each `look_key`.
+    by_look: HashMap<String, usize>,
 }
 
 /// History first (each page once), then bookmarks not in the history.
@@ -291,11 +317,21 @@ fn pool(
             list.push(candidate);
         }
     }
-    Pool { list, by_key }
+    let mut by_look = HashMap::new();
+    for (index, candidate) in list.iter().enumerate() {
+        by_look.entry(look_key(&candidate.url)).or_insert(index);
+    }
+    Pool {
+        list,
+        by_key,
+        by_look,
+    }
 }
 
 struct TabsOver {
     tab_ids: HashMap<String, String>,
+    /// The same tabs by `look_key`.
+    tab_looks: HashMap<String, String>,
     cleaned_ids: HashMap<String, String>,
     extra: Vec<Candidate>,
 }
@@ -312,6 +348,7 @@ fn tabs_over(
 ) -> TabsOver {
     let mut over = TabsOver {
         tab_ids: HashMap::new(),
+        tab_looks: HashMap::new(),
         cleaned_ids: HashMap::new(),
         extra: Vec::new(),
     };
@@ -324,6 +361,9 @@ fn tabs_over(
             continue;
         }
         over.tab_ids.insert(text.key.clone(), tab.id.clone());
+        over.tab_looks
+            .entry(look_key(&tab.url))
+            .or_insert_with(|| tab.id.clone());
         if let Some(&i) = pool.by_key.get(&text.key) {
             take_icon(&mut pool.list[i], &tab.favicon, true);
         } else {
@@ -514,11 +554,11 @@ fn frecency(c: &Candidate, tab_id: bool, cleaned_id: bool, now: f64) -> f64 {
         }
 }
 
-#[derive(Clone)]
+#[derive(Clone, Copy)]
 struct Ranked<'a> {
     c: &'a Candidate,
-    tab_id: Option<String>,
-    cleaned_id: Option<String>,
+    tab_id: Option<&'a str>,
+    cleaned_id: Option<&'a str>,
     m: f64,
     s: f64,
 }
@@ -583,6 +623,10 @@ fn suggestion_key(
         Suggestion::Page { url, title, .. } if plain(url) => {
             format!("search:{}", title.to_lowercase())
         }
+        // An address typed apart from the open tab it looks like still opens, so that tab keeps its row.
+        Suggestion::Page {
+            tab_id: Some(id), ..
+        } => format!("tab:{id}"),
         Suggestion::Page { url, .. } => format!("page:{}", key(url)),
         Suggestion::Search { query, .. } => format!("search:{}", query.trim().to_lowercase()),
         Suggestion::Calc { expression, .. } => format!("calc:{expression}"),
@@ -950,10 +994,12 @@ impl SuggestionIndex {
                     location: None,
                 };
             }
-            row.unwrap_or(Suggestion::Page {
+            // The page it looks like names it, and folds into it.
+            let twin = pool.by_look.get(&look_key(url)).map(|&i| &pool.list[i]);
+            row.unwrap_or_else(|| Suggestion::Page {
                 url: url.into(),
-                title: String::new(),
-                favicon,
+                title: twin.map(|c| c.title.clone()).unwrap_or_default(),
+                favicon: favicon.or_else(|| twin.and_then(|c| c.favicon.clone())),
                 tab_id: None,
                 cleaned_id: None,
                 bookmarked: false,
@@ -981,14 +1027,15 @@ impl SuggestionIndex {
             }
             let tab_id = c
                 .tab_id
-                .clone()
-                .or_else(|| over.tab_ids.get(&c.text.key).cloned());
+                .as_deref()
+                .or_else(|| over.tab_ids.get(&c.text.key).map(String::as_str))
+                .or_else(|| over.tab_looks.get(&look_key(&c.url)).map(String::as_str));
             let cleaned_id = if tab_id.is_some() {
                 None
             } else {
                 c.cleaned_id
-                    .clone()
-                    .or_else(|| over.cleaned_ids.get(&c.text.key).cloned())
+                    .as_deref()
+                    .or_else(|| over.cleaned_ids.get(&c.text.key).map(String::as_str))
             };
             let derank = if current_key.as_deref() == Some(c.text.key.as_str()) {
                 80.0
@@ -1010,7 +1057,7 @@ impl SuggestionIndex {
                 && inline.as_ref().is_none_or(|inline| ranked.s > inline.s)
                 && inline_match(&c.text, &q)
             {
-                inline = Some(ranked.clone());
+                inline = Some(ranked);
             }
             top.offer(ranked);
         }
@@ -1064,12 +1111,17 @@ impl SuggestionIndex {
             .first()
             .filter(|best| options.website_first && best.m >= 40.0)
         {
-            page_suggestion(best.c, best.tab_id.clone(), best.cleaned_id.clone())
+            page_suggestion(
+                best.c,
+                best.tab_id.map(str::to_owned),
+                best.cleaned_id.map(str::to_owned),
+            )
         } else {
             search.clone()
         };
 
-        let mut out = Output::new(limit, &key, &plain_search);
+        let look = |url: &str| search_key(url).map_or_else(|| look_key(url), str::to_owned);
+        let mut out = Output::new(limit, &look, &plain_search);
         out.push(emoji);
         if let Some(answer) = &answer {
             out.push([Suggestion::Calc {
@@ -1088,6 +1140,14 @@ impl SuggestionIndex {
         let site_rows: Vec<Suggestion> = shown_sites
             .iter()
             .map(|site| known(&format!("{}/", site.origin)).unwrap_or_else(|| site_row(site)))
+            .map(|mut row| {
+                if let Suggestion::Page { url, tab_id, .. } = &mut row
+                    && tab_id.is_none()
+                {
+                    *tab_id = over.tab_looks.get(&look_key(url)).cloned();
+                }
+                row
+            })
             .collect();
         let site_origins: HashSet<&str> = shown_sites
             .iter()
@@ -1095,9 +1155,15 @@ impl SuggestionIndex {
             .collect();
         let page_rows: Vec<Suggestion> = ranked
             .iter()
-            .map(|x| page_suggestion(x.c, x.tab_id.clone(), x.cleaned_id.clone()))
+            .map(|x| {
+                page_suggestion(
+                    x.c,
+                    x.tab_id.map(str::to_owned),
+                    x.cleaned_id.map(str::to_owned),
+                )
+            })
             .collect();
-        let deeper = |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if site_origins.contains(ORIGIN.find(url).map_or("", |m| m.as_str())));
+        let deeper = |row: &Suggestion| matches!(row, Suggestion::Page { url, .. } if site_origins.contains(http_origin(url).unwrap_or("")));
         // Other sites' pages first; a shown site's deeper pages fill what room is left.
         // Count emitted destinations, including the default. Duplicates never consume a slot.
         let mut pages = out
@@ -1223,6 +1289,66 @@ mod tests {
                 ..
             }
         )));
+    }
+
+    #[test]
+    fn pages_that_look_alike_are_one_row_and_a_typed_address_stays_exact() {
+        let visit = |url: &str| SuggestHistory {
+            url: url.into(),
+            title: "Reading list".into(),
+            favicon: None,
+            visits: 2.,
+            last_visit: 900.,
+        };
+        let mut source = SuggestionSource::default();
+        source.history.push(visit("https://example.com/reading"));
+        source
+            .history
+            .push(visit("http://www.example.com/reading/"));
+        let pages = |typed: &str, source: &SuggestionSource| -> Vec<(String, Option<String>)> {
+            let result = build_suggestions(typed, source, &options());
+            let page = |row: Suggestion| match row {
+                Suggestion::Page {
+                    url, tab_id, title, ..
+                } if title == "Reading list" => Some((url, tab_id)),
+                _ => None,
+            };
+            result.items.into_iter().filter_map(page).collect()
+        };
+        assert_eq!(
+            pages("read", &source),
+            [("https://example.com/reading".to_owned(), None)]
+        );
+        source.tabs.push(SuggestTab {
+            id: "tab".into(),
+            url: "https://www.example.com/reading".into(),
+            title: "Reading list".into(),
+            favicon: None,
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: None,
+        });
+        let rows = pages("read", &source);
+        assert_eq!(rows.len(), 1, "{rows:?}");
+        assert_eq!(rows[0].1.as_deref(), Some("tab"));
+        assert_eq!(
+            pages("http://example.com/reading", &source),
+            [("http://example.com/reading".to_owned(), None)]
+        );
+        let rows = pages("example.com/reading", &source);
+        assert_eq!(rows[0], ("https://example.com/reading".to_owned(), None));
+        assert_eq!(rows.len(), 2, "the open tab keeps its row: {rows:?}");
+        assert_eq!(rows[1].1.as_deref(), Some("tab"));
+    }
+
+    #[test]
+    fn only_a_web_address_looks_alike_without_its_start() {
+        let look = |url| look_key(url);
+        assert_eq!(look("https://www.a.test/x/"), "a.test/x");
+        assert_eq!(look("http://a.test/x#part"), "a.test/x");
+        assert_eq!(look("https://a.test:8443/"), "a.test:8443");
+        assert_ne!(look("https://a.test/x?a"), look("https://a.test/x?b"));
+        assert_eq!(look("bay://history"), "bay://history");
     }
 
     #[test]

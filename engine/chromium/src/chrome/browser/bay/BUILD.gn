@@ -34,6 +34,8 @@ source_set("bay") {
     "nn_cli_token_policy_internal.h",
     "nn_cli_token_policy_methods.cc",
     "nn_cli_token_policy_web_targets.cc",
+    "nn_cli_visible_tabs.cc",
+    "nn_cli_visible_tabs.h",
     "nn_cookies.cc",
     "nn_cookies.h",
     "nn_dispatch.cc",

@@ -124,7 +124,7 @@ The grant matches an absolute executable path and permits plugin-supplied argume
 ```
 
 Try the [local stream demo](local-tool/main.js) on a Unix desktop with `/bin/cat`. Choose **Start
-Local Stream** and inspect the first chunk in Settings → Plugins. **Finish Local Stream** sends a
+Local Stream** and inspect the first chunk in Settings › Extensions & Apps › Plugins. **Finish Local Stream** sends a
 second line and closes stdin. Start again and choose **Cancel Local Stream** to kill the program.
 
 - `bay.process.spawn({ path, args })` requires a user invocation and returns `{ id }`. Bay allows

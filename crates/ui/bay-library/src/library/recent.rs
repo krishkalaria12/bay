@@ -1,17 +1,24 @@
-//! The Library button's preview (LibraryButton.tsx RecentLibrary): the newest media and finished downloads over the
+//! The Library button's preview: the newest media and finished downloads over the
 //! button, once the pointer has rested on it. It stays while the pointer is on it.
 
 use std::collections::HashMap;
 use std::time::Duration;
 
+use bay_parts::downloads::{actions, file_icon_element};
+use bay_parts::file_presence::file_there;
 use bay_runtime::library::lists::{media_shown, public_window};
 use bay_state::model::Download;
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::Icon;
+use bay_widgets::ui::{
+    ListRow, MenuRow, Surface, ink, panel_heading, separator, solid_look, surface_presence, text,
+};
 use gpui::{
-    AnyElement, App, Div, FontWeight, Global, InteractiveElement, IntoElement, MouseButton,
-    ObjectFit, ParentElement, SharedString, Stateful, StatefulInteractiveElement, Styled,
-    StyledImage, deferred, div, img, prelude::FluentBuilder, px,
+    AnyElement, App, Global, InteractiveElement, IntoElement, MouseButton, ObjectFit,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, Window, deferred,
+    div, img, prelude::FluentBuilder, px,
 };
 
 use super::state;
@@ -20,8 +27,13 @@ use crate::Host;
 const SHOW_DELAY: Duration = Duration::from_millis(250);
 const HIDE_DELAY: Duration = Duration::from_millis(280);
 const SHOWN: usize = 5;
+/// The tallest its list gets, room for all it shows, and what a short window keeps for the rest of itself.
+const HEIGHT: f32 = 400.;
+const BESIDES: f32 = 150.;
+/// How big a file's picture is.
+const PICTURE: f32 = 24.;
 
-/// What the preview lists (RecentTypes).
+/// What the preview lists.
 #[derive(Clone, Copy, Debug)]
 pub struct Types {
     pub media: bool,
@@ -63,6 +75,10 @@ pub fn types(window_id: &str, cx: &mut App) -> Types {
 
 pub fn set_types(window_id: &str, types: Types, cx: &mut App) {
     of(window_id, cx).types = types;
+}
+
+pub fn is_open(window_id: &str, cx: &mut App) -> bool {
+    of(window_id, cx).open
 }
 
 fn set(window_id: &str, open: bool, cx: &mut App) {
@@ -107,127 +123,77 @@ pub fn close(window_id: &str, cx: &mut App) {
     set(window_id, false, cx);
 }
 
-fn heading(
-    title: &'static str,
-    section: &'static str,
-    host: &Host,
-    window_id: &str,
-    theme: &Theme,
-) -> Stateful<Div> {
-    let (host, w) = (host.clone(), window_id.to_owned());
-    div()
-        .id(title)
-        .px(px(13.))
-        .pt(px(10.))
-        .pb(px(5.))
-        .text_size(px(11.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_tertiary))
-        .role(gpui::Role::Button)
-        .child(title)
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            close(&w, cx);
-            super::open_library(&host, Some(&w), Some(section), cx);
-        })
-}
-
+/// A file as a row that opens it.
 fn file_row(
     id: String,
     name: &str,
     path: &str,
-    icon: AnyElement,
+    picture: AnyElement,
     window_id: &str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &App,
-) -> Stateful<Div> {
-    let exists = bay_pages::file_presence::file_there(path, cx);
-    let hover = color(&theme.row_hover);
+) -> ListRow {
+    let exists = file_there(path, cx);
     let (path, w) = (path.to_owned(), window_id.to_owned());
-    div()
-        .id(SharedString::from(id))
-        .mx(px(5.))
-        .px(px(8.))
-        .py(px(7.))
-        .rounded(px(7.))
-        .hover(move |d| d.bg(hover))
+    let picture = div()
+        .flex_none()
+        .size(px(PICTURE))
         .flex()
         .items_center()
-        .gap(px(9.))
-        .when(!exists, |d| d.opacity(0.5))
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(format!("Open {name}")))
-        .when(exists, |d| {
-            d.on_click(move |_, _, cx| {
-                cx.stop_propagation();
+        .justify_center()
+        .when(!exists, |d| d.opacity(0.45))
+        .child(picture);
+    ListRow::new(SharedString::from(id), name.to_owned(), roles)
+        .lead(picture)
+        .gone(!exists)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            if exists {
                 close(&w, cx);
-                bay_platform::files::open_with_feedback(&path, &w, "Couldn't Open File", cx);
-            })
+                bay_platform::files::open_with_feedback(&path, &w, "Couldn’t open file", cx);
+            }
         })
-        .child(
-            div()
-                .flex_none()
-                .size(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(name.to_owned())),
-                )
-                .when(!exists, |d| {
-                    d.child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(color(&theme.text_tertiary))
-                            .child("File unavailable"),
-                    )
-                }),
-        )
 }
 
-fn thumbnail(path: &str, theme: &Theme, cx: &mut App) -> AnyElement {
-    let tertiary = color(&theme.text_tertiary);
+fn thumbnail(path: &str, roles: &Roles, cx: &mut App) -> AnyElement {
+    let color = ink(roles.icon);
     let photo = move || {
         Icon::new("photo")
-            .size(20.)
-            .color(tertiary)
+            .size(space::BLOCK)
+            .color(color)
             .into_any_element()
     };
-    if !super::images::file_there(path, cx) {
-        return photo();
-    }
-    let Some(image) = super::images::get(path, cx) else {
+    let image = super::images::file_there(path, cx)
+        .then(|| super::images::get(path, cx))
+        .flatten();
+    let Some(image) = image else {
         return photo();
     };
     img(image)
-        .size(px(30.))
-        .rounded(px(4.))
+        .size(px(PICTURE))
+        .rounded(px(corner::MARK))
         .object_fit(ObjectFit::Cover)
         .with_fallback(photo)
         .into_any_element()
 }
 
-/// The preview over the button, when it shows.
-pub fn preview(host: &Host, window_id: &str, theme: &Theme, cx: &mut App) -> Option<AnyElement> {
+/// The preview over the button, while it shows.
+pub fn preview(
+    host: &Host,
+    window_id: &str,
+    theme: &Theme,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<AnyElement> {
     let p = of(window_id, cx);
     let (open, types) = (p.open, p.types);
-    if !open || !public_window(host.store(cx), window_id) {
-        return None;
-    }
+    let open = open && public_window(host.store(cx), window_id);
+    let role = SurfaceRole::Popover;
+    let key = SharedString::from(format!("library-recent:{window_id}"));
+    let shown = surface_presence(key, role, open, window, cx)?;
     super::start(cx);
+    let look = solid_look(role, theme);
+    let r = look.roles;
     let error = state(cx).and_then(|s| s.error.clone());
     let media: Vec<(String, String, String)> = state(cx)
         .filter(|_| types.media)
@@ -260,135 +226,88 @@ pub fn preview(host: &Host, window_id: &str, theme: &Theme, cx: &mut App) -> Opt
         )
     };
     let nothing = media.is_empty() && downloads.is_empty();
+    let (library_host, library_w) = (host.clone(), window_id.to_owned());
+    let library = MenuRow::new("library-recent-all", "Open Library", &r)
+        .role(gpui::Role::Button)
+        .icon("books.vertical")
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            close(&library_w, cx);
+            super::open_library(&library_host, Some(&library_w), None, cx);
+        });
+    let words = |words: SharedString| {
+        text(TextRole::Support, r.text_second, words)
+            .px(px(space::SMALL))
+            .py(px(space::LABEL))
+    };
+    let media: Vec<ListRow> = media
+        .iter()
+        .map(|(id, name, path)| {
+            let id = format!("recent-media-{id}");
+            let picture = thumbnail(path, &r, cx);
+            file_row(id, name, path, picture, window_id, &r, cx)
+        })
+        .collect();
+    let downloads: Vec<ListRow> = downloads
+        .iter()
+        .map(|d| {
+            let (host, w, item) = (host.pages(), window_id.to_owned(), d.clone());
+            let icon = file_icon_element(&d.path, PICTURE, ink(r.icon));
+            let id = format!("recent-download-{}", d.id);
+            file_row(id, &d.filename, &d.path, icon, window_id, &r, cx).on_menu(move |_, cx| {
+                actions::show_menu(&host, &w, &item, actions::Place::Sidebar, cx);
+            })
+        })
+        .collect();
+    let part = |title: &'static str, rows: Vec<ListRow>| {
+        (!rows.is_empty()).then(|| div().child(panel_heading(&r, title, None)).children(rows))
+    };
+    let room = f32::from(window.viewport_size().height) - BESIDES;
     let list = div()
         .id("library-recent-list")
-        .max_h(px(330.))
+        .max_h(px(HEIGHT.min(room)))
         .overflow_y_scroll()
-        .children(error.map(|e| {
-            div()
-                .p(px(13.))
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(e))
-        }))
-        .when(!media.is_empty(), |d| {
-            d.child(heading("Recent Media", "media", host, window_id, theme))
-        })
-        .children(media.iter().map(|(id, name, path)| {
-            file_row(
-                format!("recent-media-{id}"),
-                name,
-                path,
-                thumbnail(path, theme, cx),
-                window_id,
-                theme,
-                cx,
-            )
-        }))
-        .when(!downloads.is_empty(), |d| {
-            d.child(heading(
-                "Recent Downloads",
-                "downloads",
-                host,
-                window_id,
-                theme,
-            ))
-        })
-        .children(downloads.iter().map(|d| {
-            let (host, w, item) = (host.clone(), window_id.to_owned(), d.clone());
-            file_row(
-                format!("recent-download-{}", d.id),
-                &d.filename,
-                &d.path,
-                bay_pages::downloads::file_icon_element(&d.path, 30., theme),
-                window_id,
-                theme,
-                cx,
-            )
-            .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                cx.stop_propagation();
-                bay_pages::downloads::download_menu(&host.pages(), &w, &item, cx);
-            })
-        }))
+        .p(px(space::LABEL))
+        .children(error.map(|error| words(error.into())))
+        .children(part("Recent Media", media))
+        .children(part("Recent Downloads", downloads))
         .when(nothing, |d| {
-            d.child(
-                div()
-                    .px(px(13.))
-                    .py(px(14.))
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_tertiary))
-                    .child(if types.media || types.downloads {
-                        "No recent files. Saved images and completed downloads appear here."
-                    } else {
-                        "Recent previews are hidden. Right-click Library to choose what appears here."
-                    }),
-            )
+            d.child(words(
+                if types.media || types.downloads {
+                    "Saved images and finished downloads appear here."
+                } else {
+                    "Right-click Library to choose what appears here."
+                }
+                .into(),
+            ))
         });
-    let (title_host, title_w) = (host.clone(), window_id.to_owned());
+    let surface = Surface::new("library-recent-surface", &look)
+        .shown(shown)
+        .child(list)
+        .child(separator(&r).my_0())
+        .child(div().p(px(space::LABEL)).child(library));
     let hover_w = window_id.to_owned();
     let card = div()
-        .py(px(8.))
-        .rounded(px(12.))
-        .bg(color(if theme.dark { "#292729" } else { "#FCFBFC" }))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if theme.dark { 0.4 } else { 0.16 }),
-            offset: gpui::point(px(0.), px(5.)),
-            blur_radius: px(16.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .child(
-            div()
-                .id("library-recent-title")
-                .px(px(13.))
-                .py(px(6.))
-                .flex()
-                .items_center()
-                .justify_between()
-                .role(gpui::Role::Button)
-                .aria_label("Open Library")
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    close(&title_w, cx);
-                    super::open_library(&title_host, Some(&title_w), None, cx);
-                })
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child("Library"),
-                )
-                .child(
-                    Icon::new("chevron.right")
-                        .size(10.)
-                        .color(color(&theme.text_tertiary)),
-                ),
-        )
-        .child(list);
-    Some(
-        deferred(
-            div()
-                .id("library-recent")
-                .absolute()
-                .when(top, |d| d.top(px(28.)).right_0())
-                .when(!top, |d| d.bottom(px(28.)).left_0())
-                .w(px(width))
-                .pb(px(8.))
-                .occlude()
-                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                .on_hover(move |hovered, _, cx| {
-                    if *hovered {
-                        set(&hover_w, true, cx);
-                    } else {
-                        leave(&hover_w, cx);
-                    }
-                })
-                .child(card),
-        )
-        .with_priority(2)
-        .into_any_element(),
-    )
+        .id("library-recent")
+        .absolute()
+        .map(|d| {
+            if top {
+                d.top(px(28.)).right_0().pt(px(space::SMALL))
+            } else {
+                d.bottom(px(28.)).left_0().pb(px(space::SMALL))
+            }
+        })
+        .w(px(width))
+        .occlude()
+        .when(!open, |d| d.pointer_events_none())
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .on_hover(move |hovered, _, cx| {
+            if *hovered {
+                set(&hover_w, true, cx);
+            } else {
+                leave(&hover_w, cx);
+            }
+        })
+        .child(surface);
+    Some(deferred(card).with_priority(2).into_any_element())
 }

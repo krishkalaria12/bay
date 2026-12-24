@@ -372,7 +372,7 @@ class ControlServer {
     }
     if (port <= 0) {
       const bool failed_to_start = state_ == State::kStarting;
-      error_ = failed_to_start ? "Couldn't listen on 127.0.0.1."
+      error_ = failed_to_start ? "Couldn’t listen on 127.0.0.1."
                                : "The control server stopped.";
       Reset();
       if (failed_to_start) {
@@ -466,7 +466,7 @@ class ControlServer {
         (state_ != State::kStarting && state_ != State::kPublishing)) {
       return;
     }
-    error_ = "The control server didn't start.";
+    error_ = "The control server didn’t start.";
     Stop();
   }
 

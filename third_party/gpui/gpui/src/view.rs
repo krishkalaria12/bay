@@ -326,6 +326,8 @@ struct ViewElementCacheKey {
     content_mask: ContentMask<Pixels>,
     text_style: TextStyle,
     opacity: f32,
+    /// Whether the view is in a group, where text is never drawn for a screen's subpixels.
+    grouped: bool,
     pointer_events_enabled: bool,
     paint_effects: (
         Option<crate::PaintTransform>,
@@ -543,6 +545,7 @@ fn prepaint_view(
                 let content_mask = window.content_mask();
                 let text_style = window.text_style();
                 let opacity = window.element_opacity();
+                let grouped = window.grouped;
                 let pointer_events_enabled = window.pointer_events_enabled;
                 let paint_effects = window.next_frame.scene.paint_effects();
 
@@ -553,6 +556,7 @@ fn prepaint_view(
                     && element_state.cache_key.content_mask == content_mask
                     && element_state.cache_key.text_style == text_style
                     && element_state.cache_key.opacity.to_bits() == opacity.to_bits()
+                    && element_state.cache_key.grouped == grouped
                     && element_state.cache_key.pointer_events_enabled == pointer_events_enabled
                     && element_state.cache_key.paint_effects == paint_effects
                     && !window.dirty_views.contains(&entity_id)
@@ -591,6 +595,7 @@ fn prepaint_view(
                             content_mask,
                             text_style,
                             opacity,
+                            grouped,
                             pointer_events_enabled,
                             paint_effects,
                         },
@@ -633,6 +638,7 @@ fn paint_view(
 
                     let paint_start = window.paint_index();
                     let opacity = window.element_opacity();
+                    let grouped = window.grouped;
                     let paint_effects = window.next_frame.scene.paint_effects();
 
                     // Prepaint can only predict the opacity paint applies: an ancestor's
@@ -647,10 +653,12 @@ fn paint_view(
                         element_state.accessed_entities.extend(accessed_entities);
                         window.refreshing = refreshing;
                         element_state.cache_key.opacity = opacity;
+                        element_state.cache_key.grouped = grouped;
                         element_state.cache_key.paint_effects = paint_effects;
                     } else {
                         window.reuse_paint(element_state.paint_range.clone());
                         if element_state.cache_key.opacity.to_bits() != opacity.to_bits()
+                            || element_state.cache_key.grouped != grouped
                             || element_state.cache_key.paint_effects != paint_effects
                         {
                             window.request_animation_frame();

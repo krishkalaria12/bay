@@ -163,24 +163,39 @@ pub fn match_quick_create(query: &str, limit: usize) -> Vec<QuickCreate> {
     if rest.is_empty() {
         return QUICK_CREATE.iter().take(limit).map(row).collect();
     }
-    let rank = |aliases: &[&str]| {
-        if aliases.contains(&rest.as_str()) {
-            Some(0)
-        } else if aliases.iter().any(|alias| alias.starts_with(&rest)) {
-            Some(1)
-        } else {
-            None
-        }
-    };
-    let mut ranked: Vec<(usize, usize)> = QUICK_CREATE
+    let mut matches: Vec<_> = QUICK_CREATE
         .iter()
-        .enumerate()
-        .filter_map(|(order, entry)| rank(entry.3).map(|r| (r, order)))
+        .filter(|(_, _, _, aliases, _)| aliases.iter().any(|alias| alias.starts_with(&rest)))
         .collect();
-    ranked.sort();
-    ranked
-        .into_iter()
-        .take(limit)
-        .map(|(_, order)| row(&QUICK_CREATE[order]))
-        .collect()
+    // What a row is called beats a word it only goes by, then a whole word beats the start of one.
+    matches.sort_by_key(|(_, title, _, aliases, _)| {
+        (!names(title, &rest), !aliases.contains(&rest.as_str()))
+    });
+    matches.into_iter().take(limit).map(row).collect()
+}
+
+/// Whether `typed` starts one of the words of `title` after its "New", and goes on as the title does.
+fn names(title: &str, typed: &str) -> bool {
+    let title = title.to_lowercase();
+    title
+        .match_indices(' ')
+        .any(|(space, _)| title[space + 1..].starts_with(typed))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_title_comes_before_a_keyword() {
+        let ids = |typed: &str| -> Vec<String> {
+            let rows = match_quick_create(typed, 3);
+            rows.into_iter().map(|row| row.id).collect()
+        };
+        assert_eq!(ids("new w"), ["word", "excel", "confluence"]);
+        assert_eq!(ids("new wiki"), ["confluence"]);
+        assert_eq!(ids("new google doc"), ["doc"]);
+        assert_eq!(ids("new ticket"), ["linear", "jira"]);
+        assert_eq!(ids("new meet"), ["meet", "meeting"]);
+    }
 }

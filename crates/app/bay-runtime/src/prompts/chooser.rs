@@ -96,6 +96,16 @@ impl ChooserState {
         }
     }
 
+    /// Under the title: what choosing gives, or why nothing can be found.
+    pub fn message(&self) -> &'static str {
+        match self.body() {
+            ChooserBody::Unauthorized => "Bay needs access to Bluetooth to find devices.",
+            ChooserBody::AdapterOff => "Bluetooth is turned off. Turn it on to find devices.",
+            ChooserBody::Scanning => "",
+            ChooserBody::Options => "It can use only the device you choose.",
+        }
+    }
+
     pub fn ok_label(&self) -> &str {
         non_empty(&self.chooser.ok_label, "Connect")
     }

@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use bay_cli::{
     cdp::Cdp,
+    control_client::{ControlClient, ControlClientError},
     endpoint,
     output::{fail, say},
 };
@@ -170,6 +171,33 @@ pub async fn run(command: Command) -> i32 {
         Ok(value) => value,
         Err(error) => return fail(1, &format!("bay plugins: {error}")).status,
     };
+    let op = request["op"].as_str().unwrap_or_default().to_owned();
+    let args = request["args"].clone();
+
+    // Fast path: use Bay's native control socket directly (sub-2 ms, zero 100 ms CDP polling).
+    match ControlClient::connect(None, Duration::from_secs(5)).await {
+        Ok(mut client) => {
+            let method = format!("plugins.{op}");
+            return tokio::select! {
+                result = client.call(&method, args, Duration::from_secs(40)) => match result {
+                    Ok(value) => {
+                        say(&value.to_string());
+                        0
+                    }
+                    Err(ControlClientError::Remote { message, .. }) => {
+                        fail(1, &format!("bay plugins: {message}")).status
+                    }
+                    Err(err) => fail(err.exit_code(), &format!("bay plugins: {err}")).status,
+                },
+                _ = tokio::signal::ctrl_c() => 130,
+            };
+        }
+        Err(ControlClientError::Unreachable(_)) => {
+            // Fall through to legacy CDP bridge for older Bay builds without BayControl.sock.
+        }
+        Err(err) => return fail(err.exit_code(), &format!("bay plugins: {err}")).status,
+    }
+
     let endpoint = match endpoint::require_control(&endpoint::data_root(None)) {
         Ok(endpoint) => endpoint,
         Err(error) => return fail(2, &format!("bay plugins: {error}")).status,

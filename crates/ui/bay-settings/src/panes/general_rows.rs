@@ -1,20 +1,20 @@
-//! Settings › General's Updates and Spelling sections. Updates use the Swift AppUpdater.
+//! Settings › General's Updates section and spelling row. Updates use the Swift AppUpdater.
 //! Spelling is Chromium's checker in every space's engine profile.
 
-use bay_theme::Theme;
-use gpui::{AnyElement, Context};
-use serde_json::{Value, json};
-
-use super::kit::{self, Choice, push_button};
-use crate::controls::{group, row, section_header, switch_row};
+use super::kit;
+use crate::controls::{Choice, group, row, section_header, switch_row};
 use crate::{Host, SettingsWindow};
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::Roles;
+use gpui::{AnyElement, Context, prelude::*};
+use serde_json::{Value, json};
 
 const SPELL_PREF: &str = "browser.enable_spellchecking";
 
 /// UpdatesSection: the existing updater's state and actions, hidden when Sparkle is unavailable.
 pub(super) fn updates(
     host: &Host,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     use bay_runtime::updates::Action;
@@ -24,38 +24,39 @@ pub(super) fn updates(
     }
     let ready = state.configured;
     let busy = state.session_in_progress || state.pending.as_ref().is_some_and(|p| p.ready);
-    let channel = kit::pop_up(
+    let channel = kit::pop_up_control(
         "update-channel",
+        "Update channel",
         vec![
             Choice::Option("stable".into(), "Stable".into()),
             Choice::Option("nightly".into(), "Nightly".into()),
         ],
         &state.channel,
-        190.,
-        !state.channel_enabled(),
-        theme,
+        roles,
         {
             let host = host.clone();
             move |channel, cx| host.update_action(Action::Channel(channel.to_owned()), cx)
         },
-    );
+    )
+    .disabled(!state.channel_enabled())
+    .into_any_element();
     let checks = state.automatic_checks;
     let downloads = state.automatic_downloads;
     vec![
         section_header(
-            theme,
+            roles,
             "Updates",
-            (!ready).then_some("Updates aren't set up for this build."),
+            (!ready).then_some("Updates aren’t set up for this build."),
         ),
         group(
-            theme,
+            roles,
             vec![
                 switch_row(
-                    theme,
+                    roles,
                     "setting-automaticUpdateChecks",
-                    "Check for updates automatically",
+                    Setting::AutomaticUpdateChecks,
                     Some(
-                        "baybrowser.in counts update checks by version and day, and whether it's this copy's first. Nothing else.",
+                        "baybrowser.in counts checks by version and day, and each copy’s first. Nothing else.",
                     ),
                     ready && checks,
                     ready,
@@ -65,12 +66,10 @@ pub(super) fn updates(
                     },
                 ),
                 switch_row(
-                    theme,
+                    roles,
                     "setting-automaticUpdateDownloads",
-                    "Automatically update Bay",
-                    Some(
-                        "Downloads updates in the background and installs them the next time it restarts.",
-                    ),
+                    Setting::AutomaticUpdateDownloads,
+                    Some("Downloads in the background and installs the next time Bay restarts."),
                     ready && checks && downloads,
                     state.downloads_enabled(),
                     {
@@ -81,30 +80,30 @@ pub(super) fn updates(
                     },
                 ),
                 row(
-                    theme,
-                    "Update channel",
+                    roles,
+                    Setting::UpdateChannel,
                     Some(if busy {
                         "Finish the current update before changing channels."
                     } else {
-                        "Nightly gets each day's fixes first and is tested less. Switching back to Stable never downgrades: you stay on this version until the next stable release."
+                        "Nightly gets fixes first and is tested less. Back on Stable, you keep this version until its next release."
                     }),
                     Some(channel),
                 ),
                 row(
-                    theme,
-                    &format!("Bay {}", state.version),
+                    roles,
+                    format!("Bay {}", state.version),
                     ready
                         .then(|| host.last_update_check(state.last_check))
                         .as_deref(),
-                    Some(push_button(
+                    Some(kit::action(
                         "update-check",
                         "Check Now",
-                        false,
-                        !state.check_enabled(),
-                        theme,
+                        kit::Kind::Normal,
+                        state.check_enabled(),
+                        roles,
                         {
                             let host = host.clone();
-                            move |_, cx| host.update_action(Action::Check, cx)
+                            move |_, _, cx| host.update_action(Action::Check, cx)
                         },
                     )),
                 ),
@@ -129,9 +128,9 @@ fn profiles(view: &SettingsWindow, cx: &Context<SettingsWindow>) -> Vec<String> 
 /// Spelling (SpellingSection): the switch, once the engine has said whether it's on.
 pub(super) fn spelling(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
-) -> Vec<AnyElement> {
+) -> Option<AnyElement> {
     if !view.pane_state.asked_spelling {
         view.pane_state.asked_spelling = true;
         let first = profiles(view, cx).into_iter().next().unwrap_or_default();
@@ -158,9 +157,7 @@ pub(super) fn spelling(
         })
         .detach();
     }
-    let Some(on) = view.pane_state.spell_check else {
-        return Vec::new();
-    };
+    let on = view.pane_state.spell_check?;
     let click = cx.listener(move |view: &mut SettingsWindow, _, _, cx| {
         view.pane_state.spell_check = Some(!on);
         for profile in profiles(view, cx) {
@@ -174,23 +171,17 @@ pub(super) fn spelling(
         }
         cx.notify();
     });
-    vec![
-        section_header(theme, "Spelling", None),
-        group(
-            theme,
-            vec![switch_row(
-                theme,
-                "setting-spellCheck",
-                "Check spelling as you type",
-                Some(if cfg!(target_os = "macos") {
-                    "Uses the languages in System Settings › Keyboard › Text Input."
-                } else {
-                    "Uses the languages in your system settings."
-                }),
-                on,
-                true,
-                click,
-            )],
-        ),
-    ]
+    Some(switch_row(
+        roles,
+        "setting-spellCheck",
+        Setting::SpellCheck,
+        Some(if cfg!(target_os = "macos") {
+            "Uses the languages in System Settings › Keyboard › Text Input."
+        } else {
+            "Uses the languages in your system settings."
+        }),
+        on,
+        true,
+        click,
+    ))
 }

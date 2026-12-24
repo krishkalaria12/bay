@@ -1,8 +1,9 @@
 //! Bay's saved session and Chromium history, for `pinned()` and `history()` in `bay exec`.
 //!
 //! Mirrors apps/cli/src/browsing.ts: `session.json` is read only when it is this version's, and history is read from
-//! a snapshot of each space's Chromium `History` database.
+//! each profile in a read-only SQLite transaction, with a snapshot fallback for locked profiles.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -36,8 +37,17 @@ pub fn documents_root(root: &Path) -> PathBuf {
 }
 
 /// The user's favorites and pinned tabs, in the order their spaces show them.
-pub fn pinned(root: Option<PathBuf>) -> Result<Value, String> {
+pub async fn pinned(root: Option<PathBuf>) -> Result<Value, String> {
     let data = checked_root(root.as_deref(), "pinned")?;
+    let timeout = Duration::from_secs(3);
+    let socket = crate::control_client::socket_path_for_root(&data);
+    if let Ok(mut client) =
+        crate::control_client::ControlClient::connect_path(&socket, timeout).await
+        && let Ok(mut live) = client.call("tabs.pinned", json!({}), timeout).await
+        && live["pinned"].is_array()
+    {
+        return Ok(live["pinned"].take());
+    }
     let session = read_session(&data);
     let spaces = session.get("spaces").or_else(|| session.get("profiles"));
     let order = string_array(
@@ -221,14 +231,20 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
         .unwrap_or(0);
     let cutoff = ((now as f64 - days * 86_400_000.0) * 1000.0
         + (CHROME_EPOCH_OFFSET as f64 * 1_000_000.0)) as i64;
+    let domains = options.get("domains").and_then(Value::as_bool) == Some(true);
+    // Only the newest N pages in each space can reach the global top N. A
+    // domain, on the other hand, can accumulate visits across any number of pages.
+    let per_space = if domains {
+        MAX_ROWS
+    } else {
+        limit.unwrap_or(MAX_ROWS).min(MAX_ROWS)
+    };
     let mut rows: Vec<HistoryRow> = Vec::new();
 
     for spot in chosen {
         out_of_time(deadline, "history()")?;
         let folder = chromium_root(&data).join(&spot.directory);
-        let work = Work::new()?;
-
-        match read_history(&folder.join("History"), work.path(), deadline, cutoff) {
+        match read_history(&folder.join("History"), deadline, cutoff, per_space) {
             Ok(found) => rows.extend(found.into_iter().map(|mut row| {
                 row.space = spot.name.clone();
 
@@ -240,79 +256,67 @@ pub fn history(root: Option<PathBuf>, options: &Value) -> Result<Value, String> 
 
     rows.sort_by_key(|row| std::cmp::Reverse(row.last_visit));
 
-    let mut result: Vec<Value> = if options.get("domains").and_then(Value::as_bool) == Some(true) {
-        let mut rolled: Vec<(String, String, Value)> = Vec::new();
-
-        for row in &rows {
-            let host = host_of(&row.url);
-            let host = host.strip_prefix("www.").unwrap_or(&host).to_owned();
-            let key = format!("{}\u{0}{}", row.space, host);
-
-            if let Some((_, _, entry)) = rolled.iter_mut().find(|(known, _, _)| known == &key) {
-                add_visits(entry, row.visits, row.last_visit);
-            } else {
-                rolled.push((
-                    key,
-                    host.clone(),
-                    json!({
-                        "domain": host,
-                        "visits": row.visits,
-                        "pages": 1,
-                        "last_visit": row.last_visit.to_string(),
-                        "top_title": row.title,
-                        "space": row.space,
-                    }),
-                ));
-            }
-        }
-
-        rolled.sort_by(|a, b| {
-            let visits = |value: &Value| value.get("visits").and_then(Value::as_i64).unwrap_or(0);
-            let last = |value: &Value| {
-                value
-                    .get("last_visit")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .parse::<i64>()
-                    .unwrap_or(0)
-            };
-
-            visits(&b.2)
-                .cmp(&visits(&a.2))
-                .then_with(|| last(&b.2).cmp(&last(&a.2)))
-        });
-
-        rolled.into_iter().map(|(_, _, entry)| entry).collect()
-    } else {
-        rows.iter()
+    // history.search aggregates across profiles and caps its results. Scripts need
+    // each profile separately, exact visit counts, and support for limit: null.
+    let limit = limit.map_or(usize::MAX, |n| n as usize);
+    if domains {
+        return Ok(roll_up_domains(&rows, limit));
+    }
+    Ok(Value::Array(
+        rows.into_iter()
+            .take(limit)
             .map(|row| {
                 json!({
                     "url": row.url,
                     "title": row.title,
                     "visits": row.visits,
                     "total_visits": row.total_visits,
-                    "last_visit": row.last_visit.to_string(),
+                    "last_visit": iso(row.last_visit),
                     "space": row.space,
                 })
             })
-            .collect()
-    };
+            .collect(),
+    ))
+}
 
-    if let Some(limit) = limit {
-        result.truncate(limit as usize);
+fn roll_up_domains(rows: &[HistoryRow], limit: usize) -> Value {
+    struct Counts {
+        latest: usize,
+        visits: i64,
+        pages: usize,
     }
-
-    for entry in &mut result {
-        if let Some(last) = entry
-            .get("last_visit")
-            .and_then(Value::as_str)
-            .and_then(|text| text.parse::<i64>().ok())
-        {
-            entry["last_visit"] = json!(iso(last));
-        }
+    // Rows are newest first. Keep just one host string per space and domain.
+    let mut by_domain = HashMap::new();
+    for (index, row) in rows.iter().enumerate() {
+        let counts = by_domain
+            .entry((row.space.as_str(), host_of(&row.url)))
+            .or_insert(Counts {
+                latest: index,
+                visits: 0,
+                pages: 0,
+            });
+        counts.visits += row.visits;
+        counts.pages += 1;
     }
-
-    Ok(Value::Array(result))
+    let mut domains: Vec<_> = by_domain.into_iter().collect();
+    domains.sort_unstable_by_key(|(_, counts)| (std::cmp::Reverse(counts.visits), counts.latest));
+    Value::Array(
+        domains
+            .into_iter()
+            .take(limit)
+            .map(|((space, domain), counts)| {
+                let latest = &rows[counts.latest];
+                json!({
+                    "domain": domain,
+                    "visits": counts.visits,
+                    "pages": counts.pages,
+                    "last_visit": iso(latest.last_visit),
+                    "top_title": latest.title,
+                    "space": space,
+                })
+            })
+            .collect(),
+    )
 }
 
 struct HistoryRow {
@@ -324,38 +328,27 @@ struct HistoryRow {
     space: String,
 }
 
-fn add_visits(entry: &mut Value, visits: i64, last: i64) {
-    let total = entry.get("visits").and_then(Value::as_i64).unwrap_or(0);
-    let pages = entry.get("pages").and_then(Value::as_i64).unwrap_or(0);
-
-    entry["visits"] = json!(total + visits);
-    entry["pages"] = json!(pages + 1);
-
-    if last
-        > entry
-            .get("last_visit")
-            .and_then(Value::as_str)
-            .and_then(|text| text.parse::<i64>().ok())
-            .unwrap_or(0)
-    {
-        entry["last_visit"] = json!(last.to_string());
-    }
-}
-
 fn read_history(
     path: &Path,
-    work: &Path,
     deadline: Instant,
     cutoff: i64,
+    limit: i64,
 ) -> Result<Vec<HistoryRow>, String> {
-    let snapshot = snapshot(path, work, deadline)?;
-    let rows = query_history(&snapshot, cutoff)?;
-
-    Ok(rows)
+    // SQLite provides a consistent view for a single SELECT, including WAL data.
+    // Avoid copying the whole profile and avoid waiting on Chromium's write lock.
+    if let Ok(rows) = query_history(path, cutoff, limit) {
+        return Ok(rows);
+    }
+    let work = Work::new()?;
+    let snapshot = snapshot(path, work.path(), deadline)?;
+    query_history(&snapshot, cutoff, limit)
 }
 
-fn query_history(path: &Path, cutoff: i64) -> Result<Vec<HistoryRow>, String> {
+fn query_history(path: &Path, cutoff: i64, limit: i64) -> Result<Vec<HistoryRow>, String> {
     let database = Connection::open_with_flags(path, OpenFlags::SQLITE_OPEN_READ_ONLY)
+        .map_err(|error| error.to_string())?;
+    database
+        .busy_timeout(Duration::ZERO)
         .map_err(|error| error.to_string())?;
     let mut statement = database
         .prepare(
@@ -374,7 +367,7 @@ fn query_history(path: &Path, cutoff: i64) -> Result<Vec<HistoryRow>, String> {
                 cutoff,
                 SUBFRAME_TRANSITIONS[0],
                 SUBFRAME_TRANSITIONS[1],
-                MAX_ROWS
+                limit
             ],
             |row| {
                 Ok(HistoryRow {
@@ -622,7 +615,10 @@ fn iso(chrome_microseconds: i64) -> String {
 fn host_of(url: &str) -> String {
     Url::parse(url)
         .ok()
-        .and_then(|url| url.host_str().map(str::to_owned))
+        .and_then(|url| {
+            url.host_str()
+                .map(|host| host.strip_prefix("www.").unwrap_or(host).to_owned())
+        })
         .unwrap_or_default()
 }
 
@@ -716,14 +712,43 @@ mod tests {
         ).unwrap();
         drop(database);
 
-        let recent = query_history(&path, 1000).unwrap();
+        let recent = query_history(&path, 1000, MAX_ROWS).unwrap();
         assert_eq!(recent.len(), 1);
         assert_eq!(recent[0].url, "https://example.com/recent");
         assert_eq!(recent[0].visits, 2);
         assert_eq!(recent[0].total_visits, 3);
         assert_eq!(recent[0].last_visit, 1200);
-        assert_eq!(query_history(&path, 0).unwrap().len(), 2);
-        assert!(query_history(&path, 1201).unwrap().is_empty());
+        assert_eq!(query_history(&path, 0, MAX_ROWS).unwrap().len(), 2);
+        let limited = query_history(&path, 0, 1).unwrap();
+        assert_eq!(limited.len(), 1);
+        assert_eq!(limited[0].visits, 3);
+        assert!(query_history(&path, 1201, MAX_ROWS).unwrap().is_empty());
+    }
+
+    #[test]
+    fn domain_limit_is_applied_after_grouping_and_ties_prefer_recent_visits() {
+        let row = |space: &str, host: &str, visits, last_visit: i64| HistoryRow {
+            url: format!("https://{host}/{last_visit}"),
+            title: last_visit.to_string(),
+            visits,
+            total_visits: visits,
+            last_visit,
+            space: space.to_owned(),
+        };
+        let rows = [
+            row("Work", "other.test", 2, 40),
+            row("Home", "example.test", 3, 30),
+            row("Work", "www.example.test", 2, 20),
+            row("Work", "example.test", 1, 10),
+        ];
+        let domains = roll_up_domains(&rows, 2);
+        assert_eq!(domains.as_array().unwrap().len(), 2);
+        assert_eq!(domains[0]["space"], "Home");
+        assert_eq!(domains[1]["space"], "Work");
+        assert_eq!(domains[1]["domain"], "example.test");
+        assert_eq!(domains[1]["visits"], 3);
+        assert_eq!(domains[1]["pages"], 2);
+        assert_eq!(domains[1]["top_title"], "20");
     }
 
     #[test]
@@ -783,10 +808,26 @@ mod tests {
         let pages = read(json!({ "days": 1 }));
         assert_eq!(pages.as_array().unwrap().len(), 1);
         assert_eq!(pages[0]["visits"], 1);
+        assert_eq!(pages[0]["total_visits"], 2);
+        assert_eq!(pages[0]["last_visit"], iso(recent));
+        assert_eq!(pages[0]["space"], "Personal");
+        for options in [json!({"days":0}), json!({"limit":0}), json!({"limit":1.5})] {
+            assert!(history(Some(root.path().to_owned()), &options).is_err());
+        }
         let domains = read(json!({ "days": 1, "domains": true }));
         assert_eq!(domains.as_array().unwrap().len(), 1);
         assert_eq!(domains[0]["domain"], "example.com");
         assert_eq!(domains[0]["visits"], 1);
+        assert_eq!(domains[0]["pages"], 1);
+        assert_eq!(domains[0]["top_title"], "Recent");
+        assert_eq!(domains[0]["last_visit"], iso(recent));
+        assert_eq!(
+            read(json!({"days":4,"limit":null,"space":"Personal"}))
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
         assert_eq!(read(json!({ "days": 4 })).as_array().unwrap().len(), 2);
     }
 }

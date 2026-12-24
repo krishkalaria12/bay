@@ -90,11 +90,11 @@ pub const CURRENT: Capabilities = if cfg!(target_os = "macos") {
     Capabilities::CHROMIUM_DESKTOP
 };
 
-/// Settings entries with an implementation on the selected desktop.
+/// Settings' sections and pages with an implementation on the selected desktop.
 pub fn settings_pane(id: &str) -> bool {
     match id {
         "calendar" => CURRENT.system_calendar,
-        "engines" => CURRENT.webkit_pages,
+        "siteRules" | "streaming" => CURRENT.webkit_pages,
         // The portable plugin host ships on each desktop. plugin_processes denotes the legacy page service.
         "plugins" => true,
         _ => true,

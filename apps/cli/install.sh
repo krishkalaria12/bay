@@ -242,7 +242,7 @@ fi
 is_version "$version" || fail "bad version: $version"
 case $url in
   file://*) ;;
-  *) [ -n "$pinned_sha" ] || fail "no --sha256: install the bay command from Bay (Settings › Advanced), which pins its digest" ;;
+  *) [ -n "$pinned_sha" ] || fail "no --sha256: install the bay command from Bay (Settings › Extensions & Apps), which pins its digest" ;;
 esac
 printf 'version %s\n' "$version"
 check_bin_free

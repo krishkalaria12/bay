@@ -1,8 +1,8 @@
 use crate::{
-    AnyElement, App, Bounds, Corners, Div, DivFrameState, Edges, Element, ElementId,
-    GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, Interactivity, LayoutId,
-    LiquidGlassStyle, PaintLiquidGlass, ParentElement, Pixels, Position, Rgba, Size, Stateful,
-    Style, StyleRefinement, Styled, Window, div, px,
+    AnyElement, App, BackdropAppearance, Bounds, Corners, Div, DivFrameState, Edges, Element,
+    ElementId, GlobalElementId, Hitbox, InspectorElementId, InteractiveElement, Interactivity,
+    LayoutId, LiquidGlassStyle, PaintLiquidGlass, ParentElement, Pixels, Position, Rgba, Size,
+    Stateful, Style, StyleRefinement, Styled, Window, div, px,
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -28,6 +28,9 @@ struct GlassLook {
     style: LiquidGlassStyle,
     group_id: Option<u64>,
     alpha: Option<f32>,
+    fades: bool,
+    backing: Option<Rgba>,
+    appearance: Option<BackdropAppearance>,
     frame: Option<GlassFrame>,
 }
 
@@ -57,6 +60,22 @@ impl LiquidGlass {
     /// the painted frost a fading element falls back to.
     pub fn alpha(self, alpha: f32) -> Self {
         self.update(|look| look.alpha = Some(alpha))
+    }
+
+    /// Fades the glass with the element, as real glass.
+    pub fn fades(self) -> Self {
+        self.update(|look| look.fades = true)
+    }
+
+    /// Puts a color under the glass, for where it reaches over what this window paints.
+    pub fn backing(self, color: impl Into<Rgba>) -> Self {
+        let color = color.into();
+        self.update(|look| look.backing = Some(color))
+    }
+
+    /// Makes the glass light or dark, whatever the window is.
+    pub fn appearance(self, appearance: BackdropAppearance) -> Self {
+        self.update(|look| look.appearance = Some(appearance))
     }
 
     pub fn corner_radius(self, corner_radius: impl Into<Pixels>) -> Self {
@@ -109,6 +128,24 @@ impl Stateful<LiquidGlass> {
     /// the painted frost a fading element falls back to.
     pub fn alpha(mut self, alpha: f32) -> Self {
         self.element = self.element.alpha(alpha);
+        self
+    }
+
+    /// Fades the glass with the element, as real glass.
+    pub fn fades(mut self) -> Self {
+        self.element = self.element.fades();
+        self
+    }
+
+    /// Puts a color under the glass, for where it reaches over what this window paints.
+    pub fn backing(mut self, color: impl Into<Rgba>) -> Self {
+        self.element = self.element.backing(color);
+        self
+    }
+
+    /// Makes the glass light or dark, whatever the window is.
+    pub fn appearance(mut self, appearance: BackdropAppearance) -> Self {
+        self.element = self.element.appearance(appearance);
         self
     }
 
@@ -278,6 +315,9 @@ impl Element for GlassLayer {
                 style: look.style,
                 group_id: look.group_id,
                 alpha: look.alpha.unwrap_or(1.),
+                fades: look.fades,
+                backing: look.backing,
+                appearance: look.appearance,
             });
         }
     }

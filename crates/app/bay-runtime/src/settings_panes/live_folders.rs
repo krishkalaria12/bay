@@ -86,13 +86,13 @@ pub fn field_specs(source: &str, config: LiveConfig) -> Vec<(&'static str, &'sta
 pub fn connect_help(source: &str) -> &'static str {
     match source {
         "github" => {
-            "Paste a personal access token (classic: \"repo\" and \"read:org\" scopes; fine-grained: read access to pull requests, checks and metadata)."
+            "Paste a personal access token (classic: “repo” and “read:org” scopes; fine-grained: read access to pull requests, checks and metadata)."
         }
         "gitlab" => {
             "Create a personal access token with the read_api scope (your avatar › Edit profile › Access tokens). For a self-managed GitLab, enter its address instead of GitLab.com."
         }
         "bitbucket" => {
-            "Create an API token (bitbucket.org › Personal settings › API tokens, with read access to pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can't search review requests across repositories, so the folder lists your own pull requests."
+            "Create an API token (bitbucket.org › Personal settings › API tokens, with read access to pull requests and repositories), then enter your Atlassian account email with it. Bitbucket can’t search review requests across repositories, so the folder lists your own pull requests."
         }
         "notion" => {
             "Create an internal integration at notion.so/my-integrations (read content; read user information for editor names), copy its secret, and share the pages or teamspaces you want with it (••• › Connections)."
@@ -101,7 +101,7 @@ pub fn connect_help(source: &str) -> &'static str {
             "Create an API token at id.atlassian.com › Security › API tokens, then enter your Confluence Cloud site and account email."
         }
         _ => {
-            "In Google Cloud Console, enable the Drive API and create an OAuth client of type \"Desktop app\" (add yourself as a test user). Bay opens Google's consent page in a tab and reads the result from its redirect; it asks only to see your files' names and dates."
+            "In Google Cloud Console, enable the Drive API and create an OAuth client of type “Desktop app” (add yourself as a test user). Bay opens Google’s consent page in a tab and reads the result from its redirect; it asks only to see your files’ names and dates."
         }
     }
 }

@@ -37,6 +37,9 @@ class PageInteractionEvents final
   static void SetPeekLinks(content::WebContents* contents, bool enabled);
   static bool PeekLinksEnabled(content::WebContents* contents);
   static bool TargetURL(content::WebContents* contents, const GURL& url);
+  // Tab went past the page's last control, or Shift+Tab past its first. The
+  // window's own controls are next, and the app draws those.
+  static bool TakeFocus(content::WebContents* contents, bool backwards);
   static bool Dispatch(content::WebContents* contents,
                        const std::string& command,
                        const base::ListValue& params,

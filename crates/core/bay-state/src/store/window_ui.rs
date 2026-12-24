@@ -8,6 +8,21 @@ use crate::model::Download;
 
 pub const MAX_DOWNLOADS: usize = 100;
 
+/// Downloads taken off the list, each with where it was, to put back.
+#[derive(Clone, Debug, Default)]
+pub struct ClearedDownloads {
+    taken: Vec<(usize, Download)>,
+    /// Those past the list's end, which weren't shown.
+    unlisted: Vec<Download>,
+    kept: usize,
+}
+
+impl ClearedDownloads {
+    pub fn count(&self) -> usize {
+        self.taken.len()
+    }
+}
+
 /// Find in a tab's page.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FindState {
@@ -234,19 +249,62 @@ impl Browser {
         }
     }
 
-    /// Clears finished downloads: those the window shows, or every one.
-    pub fn clear_downloads(&mut self, window_id: Option<&str>) {
-        let window = window_id.and_then(|w| self.windows.get(w)).cloned();
-        let goes = |d: &mut Download| {
-            d.state != "downloading"
-                && (window_id.is_none() || download_visible_in(d, window.as_ref()))
+    /// Takes the finished downloads the window shows that `chosen` picks off the list.
+    pub fn clear_downloads(
+        &mut self,
+        window_id: &str,
+        chosen: impl Fn(&Download) -> bool,
+    ) -> ClearedDownloads {
+        let window = self.windows.get(window_id).cloned();
+        let goes = |d: &Download| {
+            d.state != "downloading" && download_visible_in(d, window.as_ref()) && chosen(d)
         };
-        let mut gone: Vec<Download> = self.downloads.extract_if(.., goes).collect();
+        let mut taken = Vec::new();
+        let mut at = 0;
+        self.downloads.retain(|d| {
+            let goes = goes(d);
+            if goes {
+                taken.push((at, d.clone()));
+            }
+            at += 1;
+            !goes
+        });
         // Those past the list's end would come up in place of these.
-        gone.extend(self.unlisted_downloads.extract_if(.., goes));
-        for d in &gone {
+        let unlisted: Vec<Download> = self
+            .unlisted_downloads
+            .extract_if(.., |d| goes(d))
+            .collect();
+        for d in taken.iter().map(|(_, d)| d).chain(&unlisted) {
             self.note_removed(d);
         }
+        ClearedDownloads {
+            taken,
+            unlisted,
+            kept: self.downloads.len(),
+        }
+    }
+
+    /// Puts cleared downloads back where they were, under any that came since. Only while the window they were
+    /// cleared in is open, so a private window's don't outlive it.
+    pub fn restore_downloads(&mut self, window_id: &str, cleared: ClearedDownloads) {
+        if !self.windows.contains_key(window_id) {
+            return;
+        }
+        let since = self.downloads.len().saturating_sub(cleared.kept);
+        for (at, d) in cleared.taken {
+            self.unnote_removed(&d.id);
+            if self.downloads.iter().all(|x| x.id != d.id) {
+                let at = (since + at).min(self.downloads.len());
+                self.downloads.insert(at, d);
+            }
+        }
+        for d in cleared.unlisted {
+            self.unnote_removed(&d.id);
+            if self.unlisted_downloads.iter().all(|x| x.id != d.id) {
+                self.unlisted_downloads.push(d);
+            }
+        }
+        self.cut_downloads();
     }
 
     pub fn downloads_in(&self, window_id: &str) -> Vec<&Download> {

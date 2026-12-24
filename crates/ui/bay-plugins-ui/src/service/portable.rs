@@ -547,8 +547,8 @@ pub async fn suggest(
     generation: u64,
     query: &str,
     cx: &mut AsyncApp,
-) -> Vec<bay_core::input::suggest::Suggestion> {
-    let Ok(Value::Array(rows)) = invoke(
+) -> Result<Vec<bay_core::input::suggest::Suggestion>, String> {
+    let answer = invoke(
         id,
         generation,
         json!({"kind":"hook","id":"address.suggest","args":{"query":query}}),
@@ -556,11 +556,15 @@ pub async fn suggest(
         180,
         cx,
     )
-    .await
-    else {
-        return vec![];
+    .await?;
+    let rows = match answer {
+        Value::Array(rows) => rows,
+        // A handler that returns nothing has nothing to suggest.
+        Value::Null => vec![],
+        _ => return Err("Suggestions must be a list".into()),
     };
-    rows.iter()
+    Ok(rows
+        .iter()
         .take(5)
         .filter_map(|row| {
             let url = row["url"].as_str()?;
@@ -580,7 +584,7 @@ pub async fn suggest(
                 image: None,
             })
         })
-        .collect()
+        .collect())
 }
 
 /// Discard the process heap, queued callbacks, cursors, diagnostics and attachments.
