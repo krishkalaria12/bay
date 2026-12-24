@@ -11,6 +11,12 @@
 namespace bay::gpui {
 namespace {
 
+// GPUI's frame lies over the page and is cut away along the card's rounded
+// corners, each pixel by how much of it is inside the curve. The page fills the
+// corner this many physical pixels tighter, so the frame's edge is the only one
+// that blends: two along one curve would show what is behind the page.
+constexpr float kCornerUnderlap = 3.5f;
+
 bool Positive(float value) {
   return std::isfinite(value) && value > 0 && value <= 1000000;
 }
@@ -91,7 +97,8 @@ std::optional<PageGeometry> ComputePageGeometry(const nncore_gpui_placement& p,
   }
   for (size_t i = 0; i < 4; ++i) {
     geometry.corner_radii_dip[i] =
-        std::min(p.corner_radii[i] / scale_factor,
+        std::min(std::max(p.corner_radii[i] - kCornerUnderlap, 0.0f) /
+                     scale_factor,
                  std::min(geometry.rounded_bounds_dip.width,
                           geometry.rounded_bounds_dip.height) /
                      2);

@@ -285,7 +285,12 @@ fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
     );
 }
 
-fn load_native_view(instance_id: u32) -> SurfaceParams {
-    var cursor = instance_cursor(instance_id * 8u);
-    return SurfaceParams(read_bounds(&cursor), read_bounds(&cursor));
+fn load_native_view(instance_id: u32) -> NativeViewParams {
+    var cursor = instance_cursor(instance_id * 16u);
+    return NativeViewParams(
+        read_bounds(&cursor),
+        read_bounds(&cursor),
+        read_bounds(&cursor),
+        read_corners(&cursor),
+    );
 }

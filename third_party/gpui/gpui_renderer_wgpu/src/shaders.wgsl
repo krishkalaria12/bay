@@ -1527,9 +1527,17 @@ fn fs_surface(input: SurfaceVarying) -> @location(0) vec4<f32> {
 }
 
 // --- native-view overlay erasure --- //
-// The scene supplies rounded erase fragments, already distinct from full placements.
+// Rows of a rounded opening, matching NativeViewParams in wgpu_renderer.rs.
+struct NativeViewParams {
+    bounds: Bounds,
+    content_mask: Bounds,
+    shape: Bounds,
+    corner_radii: Corners,
+}
+
 struct NativeViewVarying {
     @builtin(position) position: vec4<f32>,
+    @location(0) @interpolate(flat) instance_id: u32,
 }
 
 @vertex
@@ -1537,10 +1545,13 @@ fn vs_native_view(@builtin(vertex_index) vertex_id: u32, @builtin(instance_index
     let unit_vertex = vec2<f32>(f32(vertex_id & 1u), 0.5 * f32(vertex_id & 2u));
     let view = load_native_view(instance_id);
     let clipped = clip_to_mask(unit_vertex, view.bounds, view.content_mask);
-    return NativeViewVarying(to_device_position_impl(clipped.position));
+    return NativeViewVarying(to_device_position_impl(clipped.position), instance_id);
 }
 
+// Only alpha is used: how much of the pixel to erase.
 @fragment
 fn fs_native_view(input: NativeViewVarying) -> @location(0) vec4<f32> {
-    return vec4<f32>(0.0);
+    let view = load_native_view(input.instance_id);
+    let covered = saturate(0.5 - quad_sdf(input.position.xy, view.shape, view.corner_radii));
+    return vec4<f32>(0.0, 0.0, 0.0, covered);
 }

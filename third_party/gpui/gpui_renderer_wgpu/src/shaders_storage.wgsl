@@ -47,8 +47,8 @@ fn load_poly_sprite(instance_id: u32) -> PolychromeSprite {
     return b_poly_sprites[instance_id];
 }
 
-@group(1) @binding(0) var<storage, read> b_native_views: array<SurfaceParams>;
+@group(1) @binding(0) var<storage, read> b_native_views: array<NativeViewParams>;
 
-fn load_native_view(instance_id: u32) -> SurfaceParams {
+fn load_native_view(instance_id: u32) -> NativeViewParams {
     return b_native_views[instance_id];
 }

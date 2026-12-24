@@ -2,8 +2,9 @@ use crate::{CompositorGpuHint, DeviceErrorState, WgpuAtlas, WgpuContext};
 use anyhow::{Context as _, Result};
 use bytemuck::{Pod, Zeroable};
 use gpui::{
-    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintedPath, PolychromeSprite, PrimitiveBatch,
-    ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth, quad_depth_scale,
+    AtlasTextureId, Bounds, DevicePixels, GpuSpecs, PaintNativeView, PaintedPath, PolychromeSprite,
+    PrimitiveBatch, ScaledPixels, Scene, Size, get_gamma_correction_ratios, quad_depth,
+    quad_depth_scale,
 };
 use gpui_util::collections::FxHashMap;
 use log::warn;
@@ -98,6 +99,41 @@ impl From<Bounds<ScaledPixels>> for PodBounds {
 struct SurfaceParams {
     bounds: PodBounds,
     content_mask: PodBounds,
+}
+
+/// One run of rows erased for a native view, and the rounded shape it's part of.
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+struct NativeViewParams {
+    bounds: PodBounds,
+    content_mask: PodBounds,
+    shape: PodBounds,
+    /// Top left, top right, bottom right, bottom left.
+    corner_radii: [f32; 4],
+}
+
+impl NativeViewParams {
+    /// The scene's rows stop at each corner's last whole pixel. Reaching across the
+    /// shape lets the shader fade the pixels the curve crosses, so the edge has no steps.
+    fn new(rows: &PaintNativeView, shape: Option<&PaintNativeView>) -> Self {
+        let mut bounds = rows.bounds;
+        let shape = shape.unwrap_or(rows);
+        bounds.origin.x = shape.bounds.origin.x;
+        bounds.size.width = shape.bounds.size.width;
+        let longest = (shape.bounds.size.width.0.min(shape.bounds.size.height.0) / 2.).max(0.);
+        let radii = shape.corner_radii.map(|radius| radius.0.min(longest));
+        Self {
+            bounds: bounds.into(),
+            content_mask: rows.content_mask.bounds.into(),
+            shape: shape.bounds.into(),
+            corner_radii: [
+                radii.top_left,
+                radii.top_right,
+                radii.bottom_right,
+                radii.bottom_left,
+            ],
+        }
+    }
 }
 
 #[repr(C)]
@@ -880,8 +916,13 @@ impl WgpuRendererCore {
             &shader_module,
         );
 
-        // Zero replaces the overlay, as in Metal. Retain the normal depth test so
-        // opaque quads painted later and drawn in the prepass remain protected.
+        // Erases the overlay by how much of each pixel the view covers. Retain the normal depth
+        // test so opaque quads painted later and drawn in the prepass remain protected.
+        let erase = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::Zero,
+            dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
+            operation: wgpu::BlendOperation::Add,
+        };
         let native_views = create_pipeline(
             "native_views",
             "vs_native_view",
@@ -892,7 +933,10 @@ impl WgpuRendererCore {
             wgpu::PrimitiveTopology::TriangleStrip,
             &[Some(wgpu::ColorTargetState {
                 format: surface_format,
-                blend: None,
+                blend: Some(wgpu::BlendState {
+                    color: erase,
+                    alpha: erase,
+                }),
                 write_mask: wgpu::ColorWrites::ALL,
             })],
             false,
@@ -1472,7 +1516,15 @@ impl WgpuRendererCore {
             )?;
             groups.push(picture);
         }
-        self.record_frame(scene, target_view, size, clear_color, queries, &groups, copy)
+        self.record_frame(
+            scene,
+            target_view,
+            size,
+            clear_color,
+            queries,
+            &groups,
+            copy,
+        )
     }
 
     /// The frame's `index`th picture for a group.
@@ -1798,14 +1850,16 @@ impl WgpuRendererCore {
         size: Size<DevicePixels>,
         instance_offset: &mut u64,
     ) -> Result<InstanceBindings> {
-        // Scene already expands rounded native-view holes into rectangular fragments.
         // Placement opacity belongs to the underlying page, never to overlay erasure.
-        let native_views: Vec<SurfaceParams> = scene
+        let native_views: Vec<NativeViewParams> = scene
             .native_views
             .iter()
-            .map(|view| SurfaceParams {
-                bounds: view.bounds.into(),
-                content_mask: view.content_mask.bounds.into(),
+            .map(|rows| {
+                // Glass has no attached view: its rows are the whole of what it erases.
+                let shape = scene
+                    .attached_native_views()
+                    .find(|view| view.id == rows.id && view.order == rows.order);
+                NativeViewParams::new(rows, shape)
             })
             .collect();
         let groups: Vec<PolychromeSprite> = scene
