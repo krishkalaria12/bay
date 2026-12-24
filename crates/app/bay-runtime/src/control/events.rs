@@ -6,7 +6,6 @@
 //! explicitly opts into `fullUrls: true`. Private/incognito windows and tabs NEVER emit.
 
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use bay_state::Browser;
 use serde::{Deserialize, Serialize};
@@ -96,7 +95,7 @@ impl LifecycleEvent {
     pub fn new(event: impl Into<String>, payload: Value) -> Self {
         Self {
             event: event.into(),
-            ts: now_ms(),
+            ts: crate::clock::now_ms() as u64,
             payload,
         }
     }
@@ -563,13 +562,6 @@ impl StoreEventTracker {
     }
 }
 
-fn now_ms() -> u64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -612,7 +604,7 @@ mod tests {
 
     #[test]
     fn store_tracker_emits_public_events_and_ignores_private_windows() {
-        let mut browser = Browser::new(bay_state::store::resolve_typed);
+        let mut browser = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let mut tracker = StoreEventTracker::new();
         tracker.seed(&browser);
 

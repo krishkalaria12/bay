@@ -890,7 +890,7 @@ mod tests {
     fn private_windows_and_peeks_change_no_count_and_a_quick_tab_counts_once() {
         let dir = Folder::new();
         let mut c = client(&dir);
-        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let mut b = Browser::new(|raw, _| raw.to_owned(), bay_runtime::clock::now_ms);
         let page = |url: &str| NewTab {
             url: Some(url.into()),
             ..Default::default()

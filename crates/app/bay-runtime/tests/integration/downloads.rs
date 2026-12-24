@@ -13,7 +13,7 @@ fn only_the_first_live_report_of_a_new_download_flies() {
         store::{CreateWindow, resolve_typed},
     };
 
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     let window = b.create_window(CreateWindow::default());
     b.ui.focused_window_id = Some(window.clone());
     let report =
@@ -41,7 +41,7 @@ fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_m
         store::{CreateWindow, Effect, resolve_typed},
     };
 
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     let regular = b.create_window(CreateWindow::default());
     let private = b.create_window(CreateWindow {
         incognito: true,
@@ -221,7 +221,7 @@ fn duplicate_downloads_require_a_repeatable_request_and_live_file_in_this_profil
 #[test]
 fn history_hydration_and_progress_do_not_repeat_a_download_cue() {
     use bay_state::store::{CreateWindow, resolve_typed};
-    let mut b = bay_state::Browser::new(resolve_typed);
+    let mut b = bay_state::Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     let window = b.create_window(CreateWindow::default());
     b.set_focused_window(&window);
     let transfer =
@@ -252,7 +252,7 @@ fn clearing_takes_only_what_the_search_found_and_undo_puts_it_back() {
         Browser,
         store::{CreateWindow, resolve_typed},
     };
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     let w = b.create_window(CreateWindow::default());
     let add = |b: &mut Browser, id: &str, name: &str, state: &str| {
         b.upsert_download(

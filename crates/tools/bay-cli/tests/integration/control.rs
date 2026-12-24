@@ -120,7 +120,8 @@ async fn phase1_end_to_end_workspace_apply_and_offline_config_theme() {
 
     // Live mock Bay server backed by a real `bay_state::Browser` + Phase 1 runtime dispatcher!
     let responder = std::thread::spawn(move || {
-        let mut browser = bay_state::Browser::new(bay_state::store::resolve_typed);
+        let mut browser =
+            bay_state::Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         let _ = browser.create_window(bay_state::store::CreateWindow {
             url: Some("https://start.example".to_owned()),
             ..Default::default()

@@ -28,12 +28,6 @@ fn web(url: &str) -> bool {
     })
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
-}
-
 fn answer() -> Value {
     json!({"credentials": [], "profiles": [], "tabs": [], "warnings": [], "cookieCount": 0, "cardCount": 0})
 }
@@ -58,8 +52,9 @@ pub fn has_access(home: &Path) -> bool {
         .any(|file| file.exists() && std::fs::File::open(file).is_ok())
 }
 
-/// Safari's own data under `home`. What fails to read is a warning; only cancelling, or no access, fails it all.
-pub fn load(home: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
+/// Safari's own data under `home`. What fails to read is a warning; only cancelling, or no access, fails it all. Cookies
+/// that expired before `now` (milliseconds since 1970) are left out.
+pub fn load(home: &Path, now: f64, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
     if !has_access(home) {
         return Err(Failure::new(
             "locked",
@@ -87,7 +82,7 @@ pub fn load(home: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
     cancel.check()?;
     out["tabs"] = tabs(&dir.join("LastSession.plist"));
     cancel.check()?;
-    let read = cookies(home, now_ms(), cancel).map(|(list, dropped)| {
+    let read = cookies(home, now, cancel).map(|(list, dropped)| {
         sensitive.cookies = list;
         sensitive.dropped_cookies = dropped;
     });
@@ -795,6 +790,9 @@ mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
 
+    /// The time the tests read at, in milliseconds since 1970.
+    const NOW: f64 = 1_764_000_000_000.0;
+
     fn fixtures() -> std::path::PathBuf {
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/import/fixtures")
     }
@@ -807,12 +805,12 @@ mod tests {
             return;
         }
         assert!(has_access(&home));
-        let (out, _) = load(&home, Cancel(&stop)).unwrap();
+        let (out, _) = load(&home, NOW, Cancel(&stop)).unwrap();
         assert_eq!(out["bookmarks"]["type"], "folder");
         assert!(out["profiles"][0]["history"].is_array());
         let empty = tempfile::tempdir().unwrap();
         assert_eq!(
-            load(empty.path(), Cancel(&stop)).err().map(|e| e.code),
+            load(empty.path(), NOW, Cancel(&stop)).err().map(|e| e.code),
             Some("locked")
         );
     }

@@ -1,11 +1,14 @@
 //! The crate layers (ARCHITECTURE.md): each crate may depend only on its own layer and the ones below it, GPUI only
 //! from the UI up, and an async runtime or HTTP client only in the tools (any crate's tests may use one). In the UI,
-//! a screen uses the shared crates and never another screen, so what two of them draw has one home.
+//! a screen uses the shared crates and never another screen, so what two of them draw has one home. The core also reads no
+//! clock (`clocks`).
 
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
+
+use crate::clocks;
 
 /// Lowest first: a layer may use itself and every layer before it.
 const ORDER: &[&str] = &["core", "platform", "app", "ui", "ffi", "tools"];
@@ -88,7 +91,7 @@ pub fn check(repo: &Path) -> Result<(), String> {
 
     if problems.is_empty() {
         println!("layers: {} crates keep to their layers", crates.len());
-        Ok(())
+        clocks::check(repo)
     } else {
         problems.sort();
         problems.dedup();

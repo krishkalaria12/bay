@@ -55,7 +55,7 @@ mod tests {
     use serde_json::json;
 
     fn browser() -> Browser {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         b.create_window(Default::default());
         b
     }

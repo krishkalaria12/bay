@@ -919,7 +919,8 @@ mod tests {
 
     #[test]
     fn import_targets_the_focused_space_but_never_a_private_one() {
-        let mut browser = bay_state::Browser::new(bay_state::store::resolve_typed);
+        let mut browser =
+            bay_state::Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let fallback = browser.settings.default_space_id().to_owned();
         assert_eq!(default_target(&browser), fallback);
         let work = browser.create_space("Work", None, None, None, None);

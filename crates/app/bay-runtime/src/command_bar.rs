@@ -897,7 +897,7 @@ mod tests {
 
     #[test]
     fn tracking_variants_share_a_row_and_forget_keeps_other_filters_and_engines() {
-        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let mut b = Browser::new(|raw, _| raw.to_owned(), crate::clock::now_ms);
         let window = b.create_window(CreateWindow::default());
         let space = b.windows[&window].space_id.clone();
         let newest = "https://google.com/search?q=red+pandas&client=chrome";
@@ -953,7 +953,7 @@ mod tests {
 
     #[test]
     fn new_tab_panel_switches_to_a_folder_pin_in_place() {
-        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let mut b = Browser::new(|raw, _| raw.to_owned(), crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.org/tools".into()),
             ..Default::default()

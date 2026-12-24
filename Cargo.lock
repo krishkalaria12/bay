@@ -1278,6 +1278,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-tempfile",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "libc",
  "png",
  "semver",
@@ -9897,6 +9898,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "proc-macro2",
  "regex",
  "serde_json",
 ]

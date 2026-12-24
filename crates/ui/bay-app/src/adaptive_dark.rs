@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     fn browser(everywhere: bool, sites: Value) -> Browser {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         b.update_settings([
             (choices::SETTING_KEY.to_owned(), json!(everywhere)),
             (choices::SITES_KEY.to_owned(), sites),

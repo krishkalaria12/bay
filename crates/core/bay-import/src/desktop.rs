@@ -753,21 +753,16 @@ fn with_values(
     Ok((answer, cookies, dropped))
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
-}
-
 /// One profile's `kinds` read for the import window, with what goes straight to the engine kept apart. A kind that
 /// fails is listed in `failed` with a warning, and one with nothing to read warns it's empty; only cancelling fails
-/// the read.
+/// the read. Cookies that expired before `now` (milliseconds since 1970) are left out.
 pub fn read(
     source: &Source,
     profile: &Value,
     kinds: &[String],
     space_ids: Option<&[Value]>,
     unlocked: Option<&Unlocked>,
+    now: f64,
     cancel: Cancel<'_>,
 ) -> Result<(Value, Sensitive)> {
     let mac = cfg!(target_os = "macos");
@@ -971,7 +966,7 @@ pub fn read(
                         return Err(Failure::new("notFound", "No cookies in this profile"));
                     }
                     let (answer, cookies, dropped) = with_values(|secrets| {
-                        crate::firefox_cookies(&database, secrets, now_ms(), cancel)
+                        crate::firefox_cookies(&database, secrets, now, cancel)
                     })?;
                     sensitive.cookies = cookies;
                     sensitive.dropped_cookies += dropped;
@@ -1000,7 +995,7 @@ pub fn read(
                             &database,
                             &mut unlock(key, &mut open),
                             secrets,
-                            now_ms(),
+                            now,
                             cancel,
                         )
                     })?;
@@ -1081,6 +1076,9 @@ pub fn read(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    /// The time the tests read at, in milliseconds since 1970.
+    const NOW: f64 = 1_764_000_000_000.0;
 
     fn put(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1217,7 +1215,7 @@ mod tests {
         let (_, profile) = resolve(std::slice::from_ref(&source), "chrome", "Default").unwrap();
         assert_eq!(profile["name"], "Person 1");
         let (result, sensitive) =
-            read(&source, &profile, &kinds, None, None, Cancel(&stop)).unwrap();
+            read(&source, &profile, &kinds, None, None, NOW, Cancel(&stop)).unwrap();
         assert!(sensitive.is_empty());
         assert_eq!(result["profile"]["name"], "Person 1");
         assert!(result["bookmarks"].is_object());
@@ -1233,7 +1231,7 @@ mod tests {
         assert_eq!(result["warnings"][1]["kind"], "history");
         assert_eq!(result["warnings"][1]["code"], "empty");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let cancelled = read(&source, &profile, &kinds, None, None, Cancel(&stop));
+        let cancelled = read(&source, &profile, &kinds, None, None, NOW, Cancel(&stop));
         assert_eq!(cancelled.err().map(|e| e.code), Some("cancelled"));
     }
 

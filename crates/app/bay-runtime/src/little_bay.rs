@@ -481,7 +481,7 @@ mod tests {
 
     #[test]
     fn cold_launch_for_little_bay_has_no_main_window() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let url = "https://github.com/login/device";
         assert!(open_startup(&mut b, &[(vec![url.into()], None)]));
         assert_eq!(b.windows.len(), 1);
@@ -495,7 +495,7 @@ mod tests {
 
     #[test]
     fn startup_keeps_ordinary_launch_and_restored_windows() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let links = [(vec!["https://example.com/".into()], None)];
         assert!(!open_startup(&mut b, &[]));
         assert!(!open_startup(&mut b, &[(Vec::new(), None)]));
@@ -511,7 +511,7 @@ mod tests {
 
     #[test]
     fn startup_respects_link_rules_and_does_not_consume_mixed_or_app_links() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         set(
             &mut b,
             "externalLinkRules",
@@ -539,7 +539,7 @@ mod tests {
 
     #[test]
     fn cold_launch_preserves_all_little_bay_links_in_order() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let urls = ["https://example.com/one", "https://example.com/two"];
         assert!(open_startup(
             &mut b,

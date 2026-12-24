@@ -335,7 +335,7 @@ fn a_session_from_before_spaces_is_migrated_with_its_parked_pins() {
             .is_some(),
         "the old file is kept"
     );
-    let saved = Session::load(&dir).unwrap().unwrap();
+    let saved = Session::load(&dir, support::NOW).unwrap().unwrap();
     assert!(
         saved.extra.get("profiles").is_none(),
         "and the new one is written in today's shape"

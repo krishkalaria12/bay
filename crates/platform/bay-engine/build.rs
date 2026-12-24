@@ -71,7 +71,7 @@ fn main() {
             ))
         });
     let binary = framework.join(FRAMEWORK);
-    println!("cargo:rerun-if-changed={}", binary.display());
+    watch(&binary, "NNCORE_FRAMEWORK", &repo.join("target/nncore"));
     if !binary.exists() {
         println!(
             "cargo:warning=no NNCore framework at {}: building without the engine (packages/chromium/scripts/stage-framework.sh, or set NNCORE_FRAMEWORK)",
@@ -154,6 +154,15 @@ fn main() {
     }
 }
 
+/// Reruns this script when `path` changes. Cargo reruns it on every build while a watched path is missing, so until a
+/// framework is staged this watches `folder`, which it goes in. One that `variable` names is always watched itself.
+fn watch(path: &Path, variable: &str, folder: &Path) {
+    let staged_later =
+        !path.exists() && env::var_os(variable).is_none() && fs::create_dir_all(folder).is_ok();
+    let watched = if staged_later { folder } else { path };
+    println!("cargo:rerun-if-changed={}", watched.display());
+}
+
 fn files(dir: &Path, extension: &str) -> Vec<PathBuf> {
     let mut files: Vec<PathBuf> = fs::read_dir(dir)
         .map(|entries| {
@@ -216,7 +225,11 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
         _ => compile.arg("-O"),
     };
     let sparkle = sparkle_path(packages);
-    println!("cargo:rerun-if-changed={}", sparkle.display());
+    watch(
+        &sparkle,
+        "SPARKLE_FRAMEWORK",
+        &packages.join("../target/sparkle"),
+    );
     if sparkle.join("Sparkle").is_file() {
         if let Some(parent) = sparkle.parent() {
             compile.arg("-F").arg(parent);

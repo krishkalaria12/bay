@@ -146,6 +146,14 @@ fn site_rules_key_by_registrable_domain_subdomains_included() {
         registrable_domain("Accounts.Example.co.uk."),
         "example.co.uk"
     );
+    for suffix in [
+        "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp",
+        "ne.jp", "or.jp", "co.in", "com.br", "com.mx", "com.ar", "com.tr", "com.cn", "com.hk",
+        "com.sg", "co.za", "co.kr",
+    ] {
+        let domain = format!("example.{suffix}");
+        assert_eq!(registrable_domain(&format!("www.{domain}")), domain);
+    }
     let s = setup(json!({ "siteEngines": { "figma.com": "webkit" } }));
     assert_eq!(s.b.engine_for_url("https://www.figma.com/file/1"), "webkit");
     assert_eq!(

@@ -27,7 +27,9 @@ struct TestHost {
 
 impl TestHost {
     fn new(name: &str) -> Arc<Self> {
-        let mut store = Browser::new(bay_state::store::resolve_typed);
+        let mut store = Browser::new(bay_state::store::resolve_typed, || {
+            crate::host::now_ms() as f64
+        });
         // Chrome's tree has been read.
         store.bookmarks_ready.insert("default".into());
         Arc::new(Self {

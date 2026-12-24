@@ -48,7 +48,7 @@ fn bench<F: FnMut()>(name: &str, iters: usize, mut f: F) {
 }
 
 fn build_seeded_browser() -> (Browser, String, String, Vec<String>) {
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     let w = b.create_window(CreateWindow::default());
     let s1 = b.windows[&w].space_id.clone();
     let _s2 = b.create_space("Work", Some("#3366ff"), None, None, None);
@@ -422,7 +422,7 @@ fn main() {
     // 9b. Session::read + Browser::hydrate (500 tabs startup)
     bench("9b. Session::read + hydrate startup (500 tabs)", 20, || {
         let (s, _) = Session::read(&data_dir, now).unwrap().unwrap();
-        let mut fresh = Browser::new(resolve_typed);
+        let mut fresh = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
         fresh.hydrate(s, true);
         black_box(fresh.tabs.len());
     });

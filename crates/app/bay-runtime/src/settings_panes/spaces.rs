@@ -24,7 +24,7 @@ mod tests {
 
     #[test]
     fn counts_an_empty_space() {
-        let b = Browser::new(resolve_typed);
+        let b = Browser::new(resolve_typed, crate::clock::now_ms);
         assert_eq!(stats(&b, "nowhere"), "0 pages in history · 0 bookmarks");
         assert_eq!(plural(1, "page"), "1 page");
     }
