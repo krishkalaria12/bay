@@ -745,10 +745,10 @@ impl Browser {
             .collect();
         for id in &held {
             let tab = &mut self.tabs[id];
+            self.tabs_held_back += u64::from(!is_incognito_space(&tab.space_id));
             tab.navigation = None;
             tab.unloaded = Some(true);
         }
-        self.tabs_held_back += held.len() as u64;
         result
     }
 

@@ -420,7 +420,7 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
-    /// Tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
+    /// Regular tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
     pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
