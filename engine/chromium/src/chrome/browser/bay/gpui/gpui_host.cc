@@ -20,6 +20,7 @@
 #include "chrome/browser/bay/gpui/gpui_input.h"
 #include "chrome/browser/bay/gpui/gpui_window.h"
 #include "chrome/browser/bay/public/nn_engine.h"
+#include "chrome/browser/bay/desktop/content_blocker.h"
 #include "chrome/browser/bay/desktop/document_store.h"
 #include "chrome/browser/bay/desktop/host_session.h"
 #include "chrome/browser/bay/desktop/library_files.h"
@@ -401,6 +402,9 @@ Host::~Host() = default;
 void Host::Start(Profile*) {
   if (app_ || coordinator_ || loading_profile_ || stopping_)
     return;
+  // First, so blocking is on as early as it can be for the restored pages.
+  // Until this runs, every content blocker call waits.
+  ContentBlocker::Get().Prepare();
   // No shell document keeps the process/profile alive during async app startup.
   // The coordinator always uses Default, independent of the first Chrome
   // window.
