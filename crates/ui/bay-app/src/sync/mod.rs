@@ -33,7 +33,10 @@ use crate::app::{Shell, update_store};
 type MainWork = Box<dyn FnOnce(&Entity<Shell>, &mut App) + Send>;
 
 /// How long quitting waits for sync to save (QUIT_DEADLINE_MS).
-const QUIT_DEADLINE: Duration = Duration::from_secs(15);
+pub const QUIT_DEADLINE: Duration = Duration::from_secs(15);
+/// The same when the system ends Bay (SIGTERM), within `bay_runtime::termination::DEADLINE`.
+#[cfg(unix)]
+pub const TERMINATION_DEADLINE: Duration = Duration::from_secs(2);
 /// How often, at most, the store is looked at for edits sync carries.
 const WATCH_EVERY: Duration = Duration::from_secs(1);
 
@@ -369,7 +372,7 @@ fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
 }
 
 /// Before Bay quits: sync stops waiting on the app, finishes what it's doing and saves everything (prepareSyncForQuit).
-pub fn prepare_quit() {
+pub fn prepare_quit(deadline: Duration) {
     DISPATCH.prepare_quit();
     let Some(handle) = handle() else {
         return;
@@ -379,7 +382,7 @@ pub fn prepare_quit() {
     std::thread::spawn(move || {
         let _ = done.send(futures::executor::block_on(answer));
     });
-    match finished.recv_timeout(QUIT_DEADLINE) {
+    match finished.recv_timeout(deadline) {
         Ok(Ok(Ok(()))) => {}
         Ok(Ok(Err(error))) => eprintln!("bay: sync couldn't save before quitting: {error}"),
         _ => eprintln!("bay: sync couldn't finish saving before quitting"),
