@@ -298,7 +298,11 @@ jobs:
           # The runner's Ubuntu restricts the user namespaces Chromium's sandbox needs to programs with an AppArmor
           # profile, which an AppImage can't install (packaging/linux/AppRun).
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0 || true
-          xvfb-run -a scripts/linux/smoke.sh dist/linux-release/Bay-*-x86_64.AppImage 60 dist/linux-pictures
+          xvfb-run -a scripts/linux/smoke.sh dist/linux-release/Bay-*-x86_64.AppImage 60
+      - name: Check the packaged clipboard and right-click menus
+        if: ${{ !cancelled() && steps.smoke.outcome != 'skipped' }}
+        continue-on-error: true
+        run: xvfb-run -a node scripts/linux/smoke-menus.mjs dist/linux-release/Bay-*-x86_64.AppImage dist/linux-pictures
       - uses: actions/upload-artifact@v7
         if: ${{ !cancelled() }}
         with:
