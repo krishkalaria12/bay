@@ -242,7 +242,7 @@ impl BookmarkDialogView {
 
     /// New Folder asks for the name (BookmarkDialog's `prompt`), then makes it in the chosen folder and chooses it.
     fn start_folder(&mut self, cx: &mut Context<Self>) {
-        let options = PromptOptions::new("New Folder", "Create")
+        let options = PromptOptions::new("New folder", "Create")
             .placeholder("Folder name")
             .within(&self.request.window_id);
         let view = cx.entity().downgrade();
@@ -368,10 +368,10 @@ impl BookmarkDialogView {
         let r = &look.roles;
         let (heading, name) = match dialog {
             Dialog::AllTabs { tabs, .. } => (
-                SharedString::from(format!("Bookmark {} Tabs", tabs.len())),
+                SharedString::from(format!("Bookmark {} tabs", tabs.len())),
                 "Folder name",
             ),
-            _ => ("Bookmark Added".into(), "Name"),
+            _ => ("Bookmark added".into(), "Name"),
         };
         let page = matches!(dialog, Dialog::Page { .. });
         let (away, done) = if page {

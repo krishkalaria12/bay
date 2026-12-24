@@ -26,10 +26,10 @@ pub struct ChosenExport {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ExportReadError {
     /// Nothing in the file is bookmarks or history, or what was is too large to read: the wrong file, not a failure.
-    #[error("{name} doesn't hold bookmarks or history Bay can read.")]
+    #[error("{name} doesn’t hold bookmarks or history Bay can read.")]
     NothingToImport { name: String, too_large: bool },
     /// The file couldn't be opened or its archive is broken.
-    #[error("The file couldn't be read.")]
+    #[error("The file couldn’t be read.")]
     Unreadable,
 }
 

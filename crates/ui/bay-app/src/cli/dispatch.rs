@@ -945,7 +945,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
                 if ok {
                     ctx.ok(json!({ "cleared": true, "types": types }));
                 } else {
-                    ctx.err(ControlError::failed("Bay couldn't clear browsing data."));
+                    ctx.err(ControlError::failed("Bay couldn’t clear browsing data."));
                 }
             })
             .detach();

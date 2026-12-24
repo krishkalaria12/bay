@@ -207,7 +207,7 @@ impl Panel {
                         crate::toast::show(
                             cx,
                             &id,
-                            crate::toast::Toast::plain("Cannot Add New Pane").message(format!(
+                            crate::toast::Toast::plain("Can’t add another pane").message(format!(
                                 "Split View can show up to {MAX_SPLIT_PANES} tabs at once."
                             )),
                         );

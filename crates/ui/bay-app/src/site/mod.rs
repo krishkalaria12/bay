@@ -356,7 +356,7 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
                             &window,
                             Toast::new(
                                 "exclamationmark.triangle",
-                                "Couldn't Change the Ad Blocker",
+                                "Couldn’t change the Ad Blocker",
                             )
                             .message(format!("Blocking on {host} is as it was. Try again.")),
                         );

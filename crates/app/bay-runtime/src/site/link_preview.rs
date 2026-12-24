@@ -14,7 +14,7 @@ pub const PREVIEW_TIMEOUT_MS: u64 = 8_000;
 pub const CARD_WIDTH: f64 = 320.;
 
 pub const NO_SUMMARY: &str = "No summary available.";
-pub const UNREACHABLE: &str = "Couldn't load a preview for this link.";
+pub const UNREACHABLE: &str = "Couldn’t load a preview for this link.";
 pub const LOADING: &str = "Loading preview…";
 
 // Links to files, which a preview would download whole.

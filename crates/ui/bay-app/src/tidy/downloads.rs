@@ -110,7 +110,7 @@ pub fn rename_by_hand(
     } else {
         let toast = Toast::new(
             "exclamationmark.triangle",
-            "Couldn\u{2019}t Rename the Download",
+            "Couldn\u{2019}t rename the download",
         )
         .message("The name may already be in use.");
         show(cx, window_id, toast);
@@ -151,9 +151,9 @@ fn undo(shell: &Entity<Shell>, id: &str, filename: &str, window_id: &str, cx: &m
                 .file_name()
                 .map(|n| n.to_string_lossy().into_owned())
                 .unwrap_or(path);
-            Toast::new("arrow.uturn.backward", "Download Name Reverted").message(clipped(&name))
+            Toast::new("arrow.uturn.backward", "Download name reverted").message(clipped(&name))
         }
-        None => Toast::new("exclamationmark.triangle", "Couldn\u{2019}t Undo")
+        None => Toast::new("exclamationmark.triangle", "Couldn\u{2019}t undo")
             .message("The original name is no longer available."),
     };
     show(cx, window_id, toast);

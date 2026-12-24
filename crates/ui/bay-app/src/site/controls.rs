@@ -283,7 +283,7 @@ fn tiles(
     let (star, bookmark_title) = if bookmarked {
         ("star.fill", "Remove Bookmark")
     } else {
-        ("star", "Bookmark Page")
+        ("star", "Bookmark This Page")
     };
     div()
         .flex_none()
@@ -1080,7 +1080,7 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
             show(
                 cx,
                 &tab.window_id,
-                Toast::new("link", "Copied Markdown Link"),
+                Toast::new("link", "Copied URL as Markdown"),
             );
         }
         "captureFullPage" | "capturePortrait" => {

@@ -80,7 +80,7 @@ impl CommandBar {
         actions.push(
             MenuItem::action(
                 format!("behind:{}", tab.sources[0].device_id),
-                "Open in Background Tab",
+                "Open in Background",
             )
             .symbol("plus"),
         );

@@ -224,12 +224,12 @@ settings! {
     EngineSwitchKeepsPage = "advanced.engineSwitchKeepsPage", "Keep the page in view while the other engine loads", "switch engine reopen scroll zoom", only WebKit;
     EngineSignIns = "advanced.engineSignIns", "Bring sign-ins along", "cookies site data sign in logged out webkit carry copy", only WebKit;
     EngineDifferences = "advanced.engineDifferences", "How engines differ", "extensions ad blocking devtools passkeys sign ins webkit chromium", only WebKit;
-    ShowBookmarksImport = "advanced.showBookmarksImport", "Show the Import bookmarks button", "bookmarks bar";
+    ShowBookmarksImport = "advanced.showBookmarksImport", "Show the Import Bookmarks button", "bookmarks bar";
     Chromium = "advanced.chromium", "Chromium", "web engine version";
 
     // streaming
     ProtectedMedia = "streaming.protectedMedia", "Open streaming sites in WebKit", "engine webkit safari netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine";
-    ProtectedVideoFallback = "streaming.protectedVideoFallback", "When protected video won't play", "drm widevine fairplay video move webkit ask";
+    ProtectedVideoFallback = "streaming.protectedVideoFallback", "When protected video won’t play", "drm widevine fairplay video move webkit ask";
 }
 
 impl Setting {

@@ -150,8 +150,8 @@ fn private_toast(window_id: &str, cx: &mut App) {
     crate::show(
         cx,
         window_id,
-        bay_host::Toast::new("books.vertical", "Open Library in a Regular Window")
-            .message("Library and Easels are saved on this Mac."),
+        bay_host::Toast::new("books.vertical", "Open Library in a regular window")
+            .message("Library and Easels are saved on this device."),
     );
 }
 
@@ -424,8 +424,8 @@ pub(crate) fn import_media(host: &Host, window_id: &str, cx: &mut App) {
             } else {
                 format!("{failed} files")
             };
-            let toast = bay_host::Toast::plain("Couldn’t Import Images").message(format!(
-                "{files} couldn’t be imported. Choose image files that are on this computer."
+            let toast = bay_host::Toast::plain("Couldn’t import images").message(format!(
+                "{files} couldn’t be imported. Choose image files that are on this device."
             ));
             crate::show(cx, &window_id, toast);
         },
@@ -468,7 +468,7 @@ fn import_media_files(host: &Host, window_id: &str, files: Vec<String>, cx: &mut
 
 /// Opens a media file in its app (openMediaFile); a toast says when it can't.
 pub(crate) fn open_media_file(path: &str, window_id: &str, cx: &mut App) {
-    bay_platform::files::open_with_feedback(path, window_id, "Couldn’t Open Image", cx);
+    bay_platform::files::open_with_feedback(path, window_id, "Couldn’t open image", cx);
 }
 
 /// A media card's menu (mediaMenu); what goes wrong is said in a toast.
@@ -518,7 +518,7 @@ fn run_media_menu(host: &Host, window_id: &str, media: &LibraryMedia, cx: &mut A
                                     crate::show(
                                         cx,
                                         &window,
-                                        bay_host::Toast::plain("Couldn’t Copy Image")
+                                        bay_host::Toast::plain("Couldn’t copy image")
                                             .message("The image is unavailable."),
                                     );
                                 }
@@ -566,7 +566,7 @@ fn run_media_menu(host: &Host, window_id: &str, media: &LibraryMedia, cx: &mut A
                 crate::show(
                     cx,
                     window_id,
-                    bay_host::Toast::plain("Couldn’t Complete Media Action").message(message),
+                    bay_host::Toast::plain("Couldn’t complete media action").message(message),
                 );
             }
         },
@@ -771,7 +771,7 @@ pub(crate) fn boost_menu(
                     let options = ConfirmOptions::new(
                     &format!("Delete “{name}”?"),
                     &format!(
-                        "{site} goes back to how it looks without it, on your other computers too."
+                        "{site} goes back to how it looks without it, on your other devices too."
                     ),
                     "Delete",
                 )
@@ -859,9 +859,9 @@ pub fn export_pinned(host: &Host, window: &str, space: &str, choice: &str, cx: &
                 cx,
                 &window,
                 bay_host::Toast::plain(if done == true {
-                    "Pinned Tabs Exported"
+                    "Pinned tabs exported"
                 } else {
-                    "Couldn’t Export Pinned Tabs"
+                    "Couldn’t export pinned tabs"
                 }),
             )
         });

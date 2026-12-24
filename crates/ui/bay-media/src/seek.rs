@@ -7,15 +7,20 @@ use std::time::Duration;
 
 use bay_runtime::media::player::hover_segment;
 use bay_runtime::media::session::{format_behind, format_time};
-use bay_runtime::media::{MediaTokens, SEEK_HOVER_SEGMENTS, Session};
+use bay_runtime::media::{CAPTURE_RED, SEEK_HOVER_SEGMENTS, Session};
+use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::color;
+use bay_widgets::ui::{Ring, focus_ring, ink, picture_button, text, typed};
 use gpui::{
-    AnyElement, App, Context, FontFeatures, FontWeight, MouseButton, MouseMoveEvent, MouseUpEvent,
+    AnyElement, App, Context, FontFeatures, MouseButton, MouseMoveEvent, MouseUpEvent,
     SharedString, Window, canvas, div, prelude::*, px, relative,
 };
 
-use super::kit;
+use super::frames;
 use crate::Host;
+
+/// How far an arrow key moves the bar, in seconds.
+const KEY_SECONDS: f64 = 5.;
 
 /// The bar under the pointer, and where it points; the bar a drag holds, and where.
 #[derive(Default)]
@@ -56,7 +61,7 @@ fn held(key: &str) -> Option<f64> {
 }
 
 fn at(key: &str, x: f32) -> f64 {
-    let (left, _, width, _) = kit::frame(key).unwrap_or((0., 0., 1., 0.));
+    let (left, _, width, _) = frames::frame(key).unwrap_or((0., 0., 1., 0.));
     f64::from((x - left) / width.max(1.)).clamp(0., 1.)
 }
 
@@ -68,32 +73,35 @@ pub fn shown_position(key: &str, session: &Session, now: f64) -> f64 {
     }
 }
 
-/// The bar of a tab's session: how far it is, the part under the pointer, and a press or drag that seeks.
+/// The bar of a tab's session: how far it is, the part under the pointer, and a press or drag that seeks. The arrow keys
+/// move it while the keyboard is on it.
 pub fn seek_bar(
     host: &Host,
     key: String,
     tab_id: &str,
-    progress: f64,
+    (position, duration): (f64, f64),
     (height, bar): (f32, f32),
-    tokens: &MediaTokens,
+    r: &Roles,
 ) -> AnyElement {
     let drag = held(&key);
     let hover = POINTER
         .with_borrow(|p| p.hover.as_ref().filter(|h| h.0 == key).map(|h| h.1))
         .filter(|_| drag.is_none());
-    let filled = |p: f64, fill: &str| {
+    let radius = bar / 2.;
+    let filled = |p: f64, fill: bay_theme::Rgba| {
         div()
             .absolute()
             .left_0()
             .top_0()
             .bottom_0()
             .w(relative(p.clamp(0., 1.) as f32))
-            .rounded(px(bar / 2.))
-            .bg(color(fill))
+            .rounded(px(radius))
+            .bg(ink(fill))
     };
     let (press, moved, left) = (key.clone(), key.clone(), key.clone());
     let held_key = key.clone();
     let (seek_host, seek_tab) = (host.clone(), tab_id.to_owned());
+    let (key_host, key_tab) = (host.clone(), tab_id.to_owned());
     div()
         .id(SharedString::from(key.clone()))
         .relative()
@@ -102,6 +110,31 @@ pub fn seek_bar(
         .h(px(height))
         .role(gpui::Role::Slider)
         .aria_label("Position")
+        .aria_value(format!(
+            "{} of {}",
+            format_time(position),
+            format_time(duration)
+        ))
+        .aria_numeric_value(position)
+        .aria_min_numeric_value(0.)
+        .aria_max_numeric_value(duration)
+        .focusable()
+        .tab_stop(true)
+        .on_focus_visible_paint(focus_ring(Ring::Around(radius), r))
+        .on_key_down(move |event, _, cx| {
+            let seconds = match event.keystroke.key.as_str() {
+                "left" | "down" => -KEY_SECONDS,
+                "right" | "up" => KEY_SECONDS,
+                _ => return,
+            };
+            if event.keystroke.modifiers.modified() {
+                return;
+            }
+            cx.stop_propagation();
+            key_host.change(cx, |host| {
+                super::skip(host, &key_tab, seconds);
+            });
+        })
         .child(
             div()
                 .absolute()
@@ -109,13 +142,13 @@ pub fn seek_bar(
                 .right_0()
                 .top(px((height - bar) / 2.))
                 .h(px(bar))
-                .rounded(px(bar / 2.))
+                .rounded(px(radius))
                 .overflow_hidden()
-                .bg(color(tokens.track))
-                .child(filled(drag.unwrap_or(progress), tokens.fill))
-                .children(hover.map(|h| filled(h, tokens.hover_fill))),
+                .bg(ink(r.track))
+                .child(filled(drag.unwrap_or(position / duration), r.accent))
+                .children(hover.map(|h| filled(h, r.control_pressed))),
         )
-        .child(kit::keep_frame(key))
+        .child(frames::keep_frame(key))
         .on_mouse_down(MouseButton::Left, move |event, window, cx| {
             cx.stop_propagation();
             let p = at(&press, f32::from(event.position.x));
@@ -182,88 +215,82 @@ fn follow_drag(key: String, host: Host, tab_id: String) -> impl IntoElement {
 }
 
 /// A live stream's place: Live at its end, else how far behind, which jumps back to live.
-pub fn live_label(
-    host: &Host,
-    tab_id: &str,
-    session: &Session,
-    now: f64,
-    size: f32,
-    tokens: &MediaTokens,
-) -> AnyElement {
+pub fn live_label(host: &Host, tab_id: &str, session: &Session, now: f64, r: &Roles) -> AnyElement {
     let behind = session.live_behind_at(now);
-    let text = div()
-        .flex()
-        .flex_1()
-        .items_center()
-        .text_size(px(size))
-        .font_weight(FontWeight::SEMIBOLD)
-        .font_features(tabular())
-        .text_color(color(tokens.secondary));
     if behind == 0. {
-        return text
+        return div()
+            .flex_1()
+            .flex()
+            .items_center()
+            .gap(px(space::LABEL))
             .child(
                 div()
-                    .size(px(6.))
-                    .mr(px(5.))
-                    .rounded(px(3.))
-                    .bg(color("#FF3B30")),
+                    .flex_none()
+                    .size(px(space::LABEL))
+                    .rounded_full()
+                    .bg(color(CAPTURE_RED)),
             )
-            .child("Live")
+            .child(text(TextRole::Badge, r.text_second, "Live"))
             .into_any_element();
     }
-    let (host, tab, label) = (host.clone(), tab_id.to_owned(), color(tokens.label));
-    text.child(
-        div()
-            .id(SharedString::from(format!("live:{tab_id}")))
-            .hover(move |d| d.text_color(label))
-            .role(gpui::Role::Button)
-            .tooltip(bay_widgets::tooltip("Jump to Live"))
-            .child(format_behind(behind))
-            .on_click(move |_, _, cx| {
+    let (host, tab, label) = (host.clone(), tab_id.to_owned(), ink(r.text));
+    let words = typed(
+        div().id(SharedString::from(format!("live:{tab_id}"))),
+        TextRole::Badge,
+    )
+    .min_w_0()
+    .truncate()
+    .font_features(tabular())
+    .text_color(ink(r.text_second))
+    .hover(move |d| d.text_color(label))
+    .tooltip(bay_widgets::tooltip("Jump to Live"))
+    .child(format_behind(behind));
+    div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .items_center()
+        .child(picture_button(
+            words,
+            "Jump to Live",
+            corner::MARK,
+            r,
+            move |_, _, cx| {
                 host.change(cx, |host| {
                     super::seek_to_live(host, &tab);
                 });
-            }),
-    )
-    .into_any_element()
+            },
+        ))
+        .into_any_element()
 }
 
 /// The mini player's time: how far, the bar, and what's left.
-pub fn time_bar(
-    host: &Host,
-    tab_id: &str,
-    session: &Session,
-    now: f64,
-    tokens: &MediaTokens,
-) -> AnyElement {
+pub fn time_bar(host: &Host, tab_id: &str, session: &Session, now: f64, r: &Roles) -> AnyElement {
     if session.now.live {
-        return live_label(host, tab_id, session, now, 10., tokens);
+        return live_label(host, tab_id, session, now, r);
     }
     let key = format!("seek-mini:{tab_id}");
     let position = shown_position(&key, session, now);
-    let label = |text: String| {
-        div()
+    let label = |time: String| {
+        text(TextRole::Badge, r.text_second, time)
             .flex_none()
-            .text_size(px(10.))
             .font_features(tabular())
-            .text_color(color(tokens.secondary))
-            .child(text)
     };
     let duration = session.now.duration.filter(|d| *d > 0.);
     div()
         .flex()
         .flex_1()
         .items_center()
-        .gap(px(6.))
+        .gap(px(space::LABEL))
         .child(label(format_time(position)))
         .when_some(duration, |d, duration| {
             d.child(seek_bar(
                 host,
                 key,
                 tab_id,
-                position / duration,
+                (position, duration),
                 (18., 6.),
-                tokens,
+                r,
             ))
             .child(label(format!("-{}", format_time(duration - position))))
         })

@@ -543,7 +543,7 @@ pub(super) fn save_card(this: &mut SettingsWindow, cx: &mut Context<SettingsWind
             } else if let Some(Sheet::Card(sheet)) = this.data.sheet.as_mut()
                 && Rc::ptr_eq(&sheet.identity, &identity)
             {
-                sheet.error = "That isn't a valid card number.".to_owned();
+                sheet.error = "That isn’t a valid card number.".to_owned();
             }
         },
     );
@@ -623,9 +623,9 @@ fn address_sheet(
         .all(|(_, f)| f.read(cx).text().trim().is_empty());
     let body = vec![
         kit::sheet_title(if sheet.saved.is_some() {
-            "Edit Address"
+            "Edit address"
         } else {
-            "Add Address"
+            "Add address"
         }),
         div()
             .mt(px(14.))
@@ -639,7 +639,7 @@ fn address_sheet(
                 delete_entry(
                     this,
                     "Delete this address?",
-                    "It won't be offered in forms any more.",
+                    "It won’t be offered in forms anymore.",
                     cx,
                 )
             },
@@ -784,7 +784,7 @@ fn card_sheet(
     let digits = card_digits(sheet, cx);
     let title = match &sheet.saved {
         Some(c) => c.title(),
-        None => "Add Card".to_owned(),
+        None => "Add card".to_owned(),
     };
     let body = vec![
         div()

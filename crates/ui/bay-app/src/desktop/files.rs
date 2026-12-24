@@ -230,7 +230,7 @@ fn locate(place: &Place, pin_id: &str, cx: &mut App) {
                 Err(_) => say(
                     &place.shell,
                     &pin.id,
-                    "Couldn't grant access. Try again.",
+                    "Couldn’t grant access. Try again.",
                     cx,
                 ),
             }
@@ -264,7 +264,7 @@ fn rename(place: &Place, pin_id: &str, cx: &mut App) {
         return;
     };
     let options = crate::prompts::PromptOptions {
-        title: "Rename Pin".into(),
+        title: "Rename pin".into(),
         value: Some(name),
         confirm_title: "Rename".into(),
         window_id: Some(place.window_id.clone()),
@@ -311,9 +311,16 @@ fn run_note(place: &Place, row: &FileRow, action: NoteAction, cx: &mut App) {
 }
 
 fn menu_items(folder: bool, available: bool) -> Vec<MenuItem> {
+    let (open_folder, locate) = if cfg!(target_os = "macos") {
+        ("Open in Finder", "Locate on This Mac…")
+    } else if cfg!(target_os = "windows") {
+        ("Open in File Explorer", "Locate on This Device…")
+    } else {
+        ("Open in Files", "Locate on This Device…")
+    };
     vec![
-        MenuItem::action("open", if folder { "Open in Finder" } else { "Open" }).enabled(available),
-        MenuItem::action("reconnect", "Locate on This Mac…"),
+        MenuItem::action("open", if folder { open_folder } else { "Open" }).enabled(available),
+        MenuItem::action("reconnect", locate),
         MenuItem::action("refresh", "Refresh"),
         MenuItem::separator(),
         MenuItem::action("rename", "Rename Pin…"),

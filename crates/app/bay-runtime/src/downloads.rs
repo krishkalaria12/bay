@@ -155,7 +155,7 @@ pub fn download_status(d: &Download, exists: bool) -> String {
                 "Deleted".to_owned()
             }
         }
-        "failed" | "interrupted" => "Failed to Download".to_owned(),
+        "failed" | "interrupted" => "Couldn\u{2019}t download".to_owned(),
         "cancelled" => "Canceled".to_owned(),
         _ => {
             let progress = if total > 0. {

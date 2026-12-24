@@ -68,7 +68,7 @@ pub enum LoadOutcome {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum StoreError {
-    #[error("Couldn't save the browsing state: {reason}")]
+    #[error("Couldn’t save the browsing state: {reason}")]
     Save { reason: String },
 }
 

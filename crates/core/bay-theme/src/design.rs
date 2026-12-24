@@ -222,6 +222,8 @@ pub struct Roles {
     pub control_edge: Rgba,
     pub field: Rgba,
     pub field_edge: Rgba,
+    /// The outline of an empty checkbox or radio mark, which is all there is of it.
+    pub mark_edge: Rgba,
     /// A switch that's off.
     pub track: Rgba,
     /// A group of rows, and the line between two.
@@ -373,6 +375,7 @@ impl Theme {
             control_edge: edge(pick_f(dark, 0.14, 0.14)),
             field: pick(ink(BLACK, 0.25), rgb(WHITE)),
             field_edge: edge(pick_f(dark, 0.16, 0.18)),
+            mark_edge: wash(if more { 0.7 } else { pick_f(dark, 0.42, 0.46) }),
             track: wash(if more { 0.5 } else { pick_f(dark, 0.18, 0.14) }),
             group: wash(pick_f(dark, 0.045, 0.028)),
             group_edge: edge(0.07),

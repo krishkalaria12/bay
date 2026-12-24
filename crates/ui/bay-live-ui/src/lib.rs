@@ -127,7 +127,7 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R> {
 }
 
 fn read_doc() -> Result<Option<String>, String> {
-    let dir = data_dir().ok_or_else(|| "The document folder isn't available".to_owned())?;
+    let dir = data_dir().ok_or_else(|| "The document folder isn’t available".to_owned())?;
     dir.read(LIVE_DOC).map_err(|error| error.to_string())
 }
 
@@ -136,7 +136,7 @@ fn save_state(state: &LiveState) -> Result<(), String> {
     let saved = state
         .save_into_checked(text.as_deref())
         .map_err(str::to_owned)?;
-    let dir = data_dir().ok_or_else(|| "The document folder isn't available".to_owned())?;
+    let dir = data_dir().ok_or_else(|| "The document folder isn’t available".to_owned())?;
     dir.write(LIVE_DOC, &saved)
         .map_err(|error| error.to_string())
 }
@@ -222,7 +222,7 @@ pub fn start(host: &Host, cx: &mut App) {
     let loaded = read_doc().and_then(|text| {
         if let Some(text) = &text {
             serde_json::from_str::<serde_json::Map<String, Value>>(text)
-                .map_err(|error| format!("live.json isn't a readable object: {error}"))?;
+                .map_err(|error| format!("live.json has no readable object: {error}"))?;
         }
         Ok(text)
     });

@@ -6,6 +6,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, prelude::*, px,
 };
 
+use super::choice::check_box;
 use super::{Click, DISABLED, Ring, ink, key_hint, pressable, text, typed};
 use crate::Icon;
 
@@ -103,6 +104,7 @@ pub struct Row {
     status: Option<SharedString>,
     opens: bool,
     chosen: Option<bool>,
+    checked: Option<bool>,
     selected: bool,
     disabled: bool,
     roles: Roles,
@@ -123,6 +125,7 @@ impl Row {
             status: None,
             opens: false,
             chosen: None,
+            checked: None,
             selected: false,
             disabled: false,
             roles: *roles,
@@ -173,6 +176,12 @@ impl Row {
     /// One of a list of which one is chosen: a tick at the end of that one. For a row that takes a click.
     pub fn choice(mut self, chosen: bool) -> Self {
         self.chosen = Some(chosen);
+        self
+    }
+
+    /// On or off with the others in its list: a checkbox at its end. For a row that takes a click.
+    pub fn check(mut self, on: bool) -> Self {
+        self.checked = Some(on);
         self
     }
 
@@ -258,6 +267,7 @@ impl RenderOnce for Row {
                 .size(px(TICK))
                 .when(chosen, |d| d.child(tick(&r)))
         });
+        let check = self.checked.map(|on| check_box(on.into(), &r));
         let Some((id, click)) = self.click else {
             let row = line(0.)
                 .children(found)
@@ -287,10 +297,10 @@ impl RenderOnce for Row {
             .aria_selected(self.selected);
         pressable(
             frame,
-            if self.chosen.is_some() {
-                gpui::Role::RadioButton
-            } else {
-                gpui::Role::Button
+            match (self.chosen, self.checked) {
+                (Some(_), _) => gpui::Role::RadioButton,
+                (_, Some(_)) => gpui::Role::CheckBox,
+                _ => gpui::Role::Button,
             },
             self.title,
             Ring::Within(radius),
@@ -299,11 +309,14 @@ impl RenderOnce for Row {
             Some(click),
         )
         .when_some(self.status, |d, status| d.aria_description(status))
-        .when_some(self.chosen, |d, chosen| d.aria_toggled(chosen.into()))
+        .when_some(self.chosen.or(self.checked), |d, on| {
+            d.aria_toggled(on.into())
+        })
         .children(found.map(|tint| tint.inset_0()))
         .child(lead(space::TIGHT))
         .children(self.control)
         .children(tick)
+        .children(check)
         .children(chevron)
         .into_any_element()
     }

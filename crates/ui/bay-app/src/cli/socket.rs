@@ -385,7 +385,7 @@ fn prompt_doorbell(question: DoorbellQuestion, cx: &mut App) {
     let mut options = ConfirmOptions::new(
         &format!("Allow {} to control Bay?", question.name),
         &format!(
-            "{} wants to connect to Bay's control socket. {scope_note}{path_line}",
+            "{} wants to connect to Bay’s control socket. {scope_note}{path_line}",
             question.name
         ),
         if question.allow_persistent {
@@ -394,7 +394,7 @@ fn prompt_doorbell(question: DoorbellQuestion, cx: &mut App) {
             "Allow Once"
         },
     );
-    options.cancel_title = Some("Don't Allow".to_owned());
+    options.cancel_title = Some("Don’t Allow".to_owned());
     if question.allow_persistent {
         options.always = Some("Always Allow".to_owned());
     }
@@ -670,9 +670,9 @@ fn read_devtools_endpoint(cx: &App) -> Result<Value, ControlError> {
     let control_file = devtools_control_file(data_dir)
         .ok_or_else(|| ControlError::failed("Chromium data directory is unavailable."))?;
     let raw = std::fs::read_to_string(&control_file)
-        .map_err(|_| ControlError::failed("Bay couldn't read BayControl.json."))?;
+        .map_err(|_| ControlError::failed("Bay couldn’t read BayControl.json."))?;
     let parsed: Value = serde_json::from_str(&raw)
-        .map_err(|_| ControlError::failed("BayControl.json isn't valid JSON."))?;
+        .map_err(|_| ControlError::failed("BayControl.json isn’t valid JSON."))?;
     let port = parsed
         .get("port")
         .and_then(Value::as_u64)

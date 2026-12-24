@@ -62,9 +62,9 @@ impl Step {
         STEPS.get(self.index().checked_add_signed(delta)?).copied()
     }
 
-    /// "STEP 2 OF 7" (StepProgress).
+    /// "Step 2 of 7" (StepProgress).
     pub fn progress_label(self) -> String {
-        format!("STEP {} OF {}", self.index() + 1, STEPS.len())
+        format!("Step {} of {}", self.index() + 1, STEPS.len())
     }
 }
 
@@ -250,7 +250,7 @@ pub fn at_launch(saved: Option<&str>, returning: bool, development: bool, asked:
 
 pub const PERSONALIZE_TITLE: &str = "Make it yours";
 pub const PERSONALIZE_SUBTITLE: &str = "Pick the theme color and layout that feel right for you.";
-pub const PERSONALIZE_LAYOUTS: &str = "Choose how you would like to view your tabs:";
+pub const PERSONALIZE_LAYOUTS: &str = "Choose how you’d like to view your tabs";
 
 /// Bay's own look (the first space's), which leads the theme colours.
 pub const BAY_THEME: [&str; 3] = ["#3A6073", "#733A43", "#736A3A"];
@@ -331,7 +331,7 @@ pub fn pick_color(b: &mut Browser, space_id: &str, color: Option<&str>) {
     );
 }
 
-/// Sidebar or Classic: the window's layout switched when it differs.
+/// Sidebar or top tabs: the window's layout switched when it differs.
 pub fn pick_layout(b: &mut Browser, window_id: &str, layout: &str) {
     if tab_layout_of(b, window_id) != layout {
         b.toggle_tab_layout(window_id);
@@ -593,11 +593,18 @@ pub fn system_picked(
 // MARK: Outro
 
 /// The shortcuts the welcome teaches.
-pub const SHORTCUTS: [(&str, &str); 3] = [
-    ("⌘T", "Open a new tab"),
-    ("⌘L", "Go anywhere from the command bar"),
-    ("⌘S", "Hide the sidebar for more room"),
-];
+pub const SHORTCUTS: [(&str, &str); 3] = if cfg!(target_os = "macos") {
+    [("⌘T", OPEN_TAB), ("⌘L", GO_ANYWHERE), ("⌘S", HIDE_SIDEBAR)]
+} else {
+    [
+        ("Ctrl+T", OPEN_TAB),
+        ("Ctrl+L", GO_ANYWHERE),
+        ("Ctrl+B", HIDE_SIDEBAR),
+    ]
+};
+const OPEN_TAB: &str = "Open a new tab";
+const GO_ANYWHERE: &str = "Go anywhere from the command bar";
+const HIDE_SIDEBAR: &str = "Hide the sidebar for more room";
 
 #[cfg(test)]
 mod tests {
@@ -624,7 +631,7 @@ mod tests {
         let mut o = Onboarding::new("w", Step::Import, Vec::new(), 1);
         assert!(o.advance(Some(vec!["Your things from Chrome".into()])));
         assert_eq!(o.step, Step::Personalize);
-        assert_eq!(o.step.progress_label(), "STEP 2 OF 7");
+        assert_eq!(o.step.progress_label(), "Step 2 of 7");
         assert!(o.advance(Some(vec!["Bay theme".into()])));
         o.back();
         assert!(o.advance(None));

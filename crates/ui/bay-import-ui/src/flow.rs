@@ -401,7 +401,10 @@ impl ImportFlow {
     /// A bookmarks HTML file into the target space (importHtml).
     pub(super) fn import_html(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         let Ok(html) = std::fs::read_to_string(path) else {
-            self.error = Some("The selected file is invalid. Please try again.".into());
+            self.error = Some(
+                "Couldn’t read that file. Choose a bookmarks HTML file that another browser saved."
+                    .into(),
+            );
             return cx.notify();
         };
         let root = bay_import::parse_netscape_bookmarks(&html);

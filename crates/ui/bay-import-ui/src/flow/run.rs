@@ -178,7 +178,7 @@ async fn passwords(
     let expected = passwords.expected();
     if passwords.unsupported > 0 {
         let _ = this.update(cx, |f, _| {
-            let note = "HTTP authentication passwords weren't imported because their authentication realms aren't supported.";
+            let note = "Some passwords are for sites that ask in a sign-in prompt, which Bay can’t import. Enter them the next time you sign in.";
             if f.job == job && !cancel.load(Ordering::Relaxed) && !f.notes.iter().any(|n| n == note) {
                 f.notes.push(note.into());
             }
@@ -531,7 +531,9 @@ pub(super) fn dia(flow: &mut ImportFlow, ask: bool, cx: &mut Context<ImportFlow>
                     logic::DiaStatus::NotRunning | logic::DiaStatus::Denied
                 ) =>
                 {
-                    f.error = result["error"].as_str().map(|e| format!("{e}. Try again."));
+                    f.error = Some(
+                        "Couldn’t read Dia’s tabs. Check that Dia is open, then try again.".into(),
+                    );
                 }
                 _ => {}
             }

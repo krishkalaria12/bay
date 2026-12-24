@@ -170,9 +170,9 @@ impl HistoryPage {
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let ask = ConfirmOptions::new(
             if self.selected.len() == 1 {
-                "Remove This Page?"
+                "Remove this page?"
             } else {
-                "Remove These Pages?"
+                "Remove these pages?"
             },
             "These pages are removed from this space’s history.",
             "Remove",

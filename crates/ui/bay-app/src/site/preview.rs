@@ -81,7 +81,7 @@ pub fn run(shell: &Entity<Shell>, tab_id: &str, action: &str, cx: &mut App) {
                 .get(tab_id)
                 .map(|t| t.window_id.clone())
             {
-                show(cx, &window, Toast::new("link", "Copied Link"));
+                show(cx, &window, Toast::new("link", "Copied link"));
             }
         }
         _ => {}

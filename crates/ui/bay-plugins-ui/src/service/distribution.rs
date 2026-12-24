@@ -132,7 +132,7 @@ pub(super) fn folder(path: &Path, cx: &mut App) {
 }
 
 fn version() -> Result<String, String> {
-    bay_platform::about::version().ok_or_else(|| "Could not determine this Bay version".into())
+    bay_platform::about::version().ok_or_else(|| "Couldn’t determine this Bay version".into())
 }
 
 fn remove(id: &str, cx: &mut App) -> Answer {

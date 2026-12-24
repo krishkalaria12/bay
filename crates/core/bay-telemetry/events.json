@@ -107,7 +107,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. No images are sent.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. No images are sent. How many tours of the window were finished or skipped.",
       "fields": {
         "period_minutes": "number",
         "tabs_opened": "number",
@@ -187,6 +187,8 @@
         "engine_rejected": "number",
         "engine_process_gone": "number",
         "folders_created": "number",
+        "tours_finished": "number",
+        "tours_skipped": "number",
         "download_actions_panel": "number",
         "download_actions_library": "number",
         "download_actions_sidebar": "number",

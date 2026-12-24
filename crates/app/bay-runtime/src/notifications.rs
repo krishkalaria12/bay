@@ -82,11 +82,8 @@ pub fn permission_step(status: Permission, asked: &mut bool) -> PermissionStep {
 /// The question before System Settings opens.
 pub fn settings_question(window_id: Option<&str>) -> ConfirmOptions {
     ConfirmOptions {
-        title: "Bay Needs Notifications Permission".into(),
-        message: Some(
-            "You need to open System Settings to give Bay permission to show you Notifications."
-                .into(),
-        ),
+        title: "Bay needs permission to show notifications".into(),
+        message: Some("Open System Settings to let Bay show you notifications.".into()),
         confirm_title: "Open System Settings".into(),
         cancel_title: Some("Not Now".into()),
         window_id: window_id.map(str::to_owned),
@@ -354,7 +351,7 @@ mod tests {
             "an answer that can't be read is a refusal"
         );
         let q = settings_question(Some("w1"));
-        assert_eq!(q.title, "Bay Needs Notifications Permission");
+        assert_eq!(q.title, "Bay needs permission to show notifications");
         assert_eq!(q.confirm_title, "Open System Settings");
         assert_eq!(q.window_id.as_deref(), Some("w1"));
     }

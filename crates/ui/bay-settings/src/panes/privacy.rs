@@ -55,7 +55,7 @@ pub struct DnsSheet {
 }
 
 use bay_telemetry::{SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure};
-const WHATS_SENT: &str = "What's Sent";
+const WHATS_SENT: &str = "What’s sent";
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
     use gpui::Focusable;
@@ -205,8 +205,8 @@ fn toggle_category(
         return blocker_steps(steps, cx);
     }
     let options = ConfirmOptions::new(
-        "Turn Off Ad Blocker?",
-        "Bay's Ad Blocker hides ads so pages load faster and feel cleaner.",
+        "Turn off Ad Blocker?",
+        "Bay’s Ad Blocker hides ads so pages load faster and feel cleaner.",
         "Turn Off",
     );
     view.host
@@ -329,7 +329,7 @@ pub(super) fn filters(
         view,
         roles,
         "Sites without blocking",
-        "Turned off from a site's controls. Blocking applies to subdomains too.",
+        "Turned off from a site’s controls. Blocking applies to subdomains too.",
         &state.allowed_hosts,
         "setAllowed",
         cx,
@@ -843,7 +843,7 @@ fn diagnostics(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> 
                 ),
                 row_with(
                     roles,
-                    "What's sent and what's kept on this computer",
+                    "What’s sent and what’s kept on this device",
                     |row| {
                         row.detail("See what Bay collects, when it leaves this device and how long it’s kept.")
                         .opens()
@@ -881,7 +881,7 @@ fn diagnostics(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> 
                     row(
                         roles,
                         "Anonymous ID",
-                        Some("No ID has been created on this computer."),
+                        Some("No ID has been created on this device."),
                         None,
                     )
                 },
@@ -984,7 +984,7 @@ fn open_my_filters(
                 answer
                     .get("error")
                     .and_then(Value::as_str)
-                    .unwrap_or("The filters couldn't be read. Close this sheet and try again.")
+                    .unwrap_or("The filters couldn’t be read. Close this sheet and try again.")
                     .to_owned(),
             );
             return;
@@ -1278,7 +1278,7 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
     };
     let url = sheet.url.read(cx).text().trim().to_owned();
     if !model::valid_list_url(&url) {
-        sheet.error = Some("Enter the list's address, starting with https://.".to_owned());
+        sheet.error = Some("Enter the list’s address, starting with https://.".to_owned());
         return cx.notify();
     }
     let title = sheet.title.read(cx).text().trim().to_owned();
@@ -1295,7 +1295,7 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
                     if let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() {
                         sheet.adding = false;
                         sheet.error = Some(if error.is_empty() {
-                            "Couldn't add the list.".to_owned()
+                            "Couldn’t add the list.".to_owned()
                         } else {
                             error.to_owned()
                         });
@@ -1325,7 +1325,7 @@ fn add_list_sheet(
     };
     let adding = sheet.adding;
     let body = vec![
-        kit::sheet_title("Add Filter List"),
+        kit::sheet_title("Add filter list"),
         kit::labelled_field(roles, "Address", &sheet.url),
         kit::labelled_field(roles, "Name (optional)", &sheet.title),
         kit::note(line, color)
@@ -1371,7 +1371,7 @@ fn dns_sheet(view: &SettingsWindow, roles: &Roles, cx: &mut Context<SettingsWind
         kit::sheet_title(if sheet.nextdns {
             "NextDNS"
         } else {
-            "Custom DNS Provider"
+            "Custom DNS provider"
         }),
         kit::labelled_field(
             roles,

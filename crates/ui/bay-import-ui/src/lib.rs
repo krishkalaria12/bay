@@ -17,7 +17,6 @@ use gpui::{
 };
 
 use window::ImportWindow;
-pub use window::spinner;
 
 /// The import window and any pending request to open it.
 #[derive(Default)]
@@ -71,10 +70,10 @@ pub(crate) async fn list_browsers(
     {
         let _ = cx;
         let answer = bay_platform::services::answer("import.list", serde_json::json!({})).await;
-        if let Some(error) = answer["error"].as_str() {
-            return Err(error.to_owned());
-        }
-        serde_json::from_value(answer).map_err(|_| "Invalid native browser list".to_owned())
+        serde_json::from_value(answer).map_err(|_| {
+            "Couldn’t look for other browsers on this device. Close this window and open it again."
+                .to_owned()
+        })
     }
 }
 

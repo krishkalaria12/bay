@@ -6,6 +6,7 @@ pub mod clock;
 pub mod controls;
 pub mod frames;
 
+pub mod motion;
 pub mod motion_probe;
 pub mod power_up;
 

@@ -269,7 +269,8 @@ pub struct IconButton {
     name: SharedString,
     roles: Roles,
     size: IconButtonSize,
-    open: bool,
+    open: Option<bool>,
+    on: Option<bool>,
     disabled: bool,
     click: Option<Click>,
 }
@@ -287,7 +288,8 @@ impl IconButton {
             name: name.into(),
             roles: *roles,
             size: IconButtonSize::default(),
-            open: false,
+            open: None,
+            on: None,
             disabled: false,
             click: None,
         }
@@ -300,7 +302,13 @@ impl IconButton {
 
     /// Its panel or menu is showing.
     pub fn open(mut self, open: bool) -> Self {
-        self.open = open;
+        self.open = Some(open);
+        self
+    }
+
+    /// Whether what it switches is on, or it's the one picked of a few.
+    pub fn on(mut self, on: bool) -> Self {
+        self.on = Some(on);
         self
     }
 
@@ -314,6 +322,7 @@ impl RenderOnce for IconButton {
             IconButtonSize::Small => (corner::SMALL, 12.),
             IconButtonSize::Regular => (corner::CONTROL, 14.),
         };
+        let lit = self.open == Some(true) || self.on == Some(true);
         let frame = div()
             .id(self.id)
             .flex_none()
@@ -322,9 +331,11 @@ impl RenderOnce for IconButton {
             .items_center()
             .justify_center()
             .rounded(px(radius))
-            .when(self.open, |d| d.bg(ink(r.control_pressed)))
+            .when(lit, |d| d.bg(ink(r.control_pressed)))
+            .when_some(self.open, |d, open| d.aria_expanded(open))
+            .when_some(self.on, |d, on| d.aria_toggled(on.into()))
             .when(!self.disabled, |d| {
-                d.hover(move |d| d.bg(ink(r.control)))
+                d.hover(move |d| d.bg(ink(if lit { r.control_pressed } else { r.control })))
                     .active(move |d| d.bg(ink(r.control_pressed)))
             })
             .tooltip(crate::tooltip(self.name.clone()));

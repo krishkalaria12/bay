@@ -1467,6 +1467,10 @@ impl Render for BrowserWindow {
             self.make_pages(window, cx);
             card::render(self, &theme, &card_layout, window, cx)
         });
+        // New Tab starts its motions as it draws.
+        if bay_widgets::motion::moving(&self.id, cx) {
+            window.request_animation_frame();
+        }
         let switcher = self.render_switcher(&theme, cx);
         // The hovered row's card, beside the sidebar or its peek. A panel that opens ends it.
         if !extension_overlays.is_empty() || self.panel_is_open(cx) {

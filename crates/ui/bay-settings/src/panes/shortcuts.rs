@@ -308,7 +308,7 @@ pub(super) fn pane(
         text_in(TextRole::Support, roles.text_second)
             .mt(px(space::GROUP))
             .px(px(space::ROW))
-            .child("Click an action's keys, then press the ones you want.")
+            .child("Click an action’s keys, then press the ones you want.")
             .into_any_element(),
         div()
             .mt(px(space::ROW))
@@ -321,7 +321,7 @@ pub(super) fn pane(
             .into_any_element(),
     ];
     if shown.is_empty() {
-        out.push(Notice::empty("magnifyingglass", "No matching actions", roles).into_any_element());
+        out.push(Notice::empty("magnifyingglass", "No matches", roles).into_any_element());
     }
     for menu in menus {
         out.push(section_header(roles, &menu, None));

@@ -2,8 +2,9 @@
 //! the bottom one (a screen share's red badge, the camera's or microphone's red dot).
 
 use bay_runtime::media::CAPTURE_RED;
+use bay_widgets::tokens::sidebar_tokens;
 use bay_widgets::{Icon, color};
-use gpui::{AnyElement, IntoElement, ParentElement, Styled, div, px, rgba};
+use gpui::{AnyElement, IntoElement, ParentElement, Styled, black, div, px, white};
 
 use bay_runtime::media::MediaState;
 
@@ -24,11 +25,7 @@ pub fn badged(
     let d = (size * 0.72).round();
     let mut wrap = div().relative().flex_none().child(icon);
     if pip_open {
-        let (fill, glyph) = if dark {
-            (rgba(0xFFFFFFE6), rgba(0x1B1618FF))
-        } else {
-            (rgba(0x000000BF), rgba(0xFFFFFFFF))
-        };
+        let tokens = sidebar_tokens(dark);
         wrap = wrap.child(
             div()
                 .absolute()
@@ -36,7 +33,7 @@ pub fn badged(
                 .top(px(-d / 3.))
                 .size(px(d))
                 .rounded_full()
-                .bg(fill)
+                .bg(tokens.badge)
                 .flex()
                 .items_center()
                 .justify_center()
@@ -44,7 +41,7 @@ pub fn badged(
                     Icon::new("pip.fill")
                         .size(d * 0.55)
                         .weight(700)
-                        .color(glyph),
+                        .color(tokens.badge_glyph),
                 ),
         );
     }
@@ -65,7 +62,7 @@ pub fn badged(
                     Icon::new("rectangle.inset.filled")
                         .size(d * 0.5)
                         .weight(700)
-                        .color(rgba(0xFFFFFFFF)),
+                        .color(white().into()),
                 )
         } else {
             let dot = (size * 0.44).round().max(6.);
@@ -77,7 +74,7 @@ pub fn badged(
                 .rounded_full()
                 .bg(red)
                 .border(px(1.))
-                .border_color(rgba(0x00000040))
+                .border_color(black().opacity(0.25))
         });
     }
     wrap.into_any_element()

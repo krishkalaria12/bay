@@ -120,7 +120,9 @@ impl crate::window::BrowserWindow {
             || (self.motion.pager.moving() && !self.motion.pager.tracking())
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)
-            || crate::new_tab::motion::moving(&self.id, cx)
+            || bay_widgets::motion::moving(&self.id, cx)
+            || crate::toast::moving(&self.id, cx)
+            || crate::peek::moving(&self.id, cx)
             || crate::tidy::divider::waving(&shell.store, &self.id, cx)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell

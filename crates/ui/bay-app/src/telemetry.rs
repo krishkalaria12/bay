@@ -143,7 +143,7 @@ impl Telemetry {
         }
         if result.is_err() {
             self.client.set_sharing(false, String::new(), now());
-            self.error=Some("Sharing stopped because the choice could not be saved. Check your data folder and free disk space.".to_owned());
+            self.error=Some("Sharing stopped because the choice couldn’t be saved. Check your data folder and free disk space.".to_owned());
             let _ = self.worker.save(
                 &mut self.client,
                 &self.daily,
@@ -577,7 +577,7 @@ pub fn tick(b: &bay_state::Browser) {
         if c.worker.error().is_some() {
             c.client.set_sharing(false, String::new(), now());
             c.save(true, false);
-            c.error = Some("Sharing stopped because diagnostics could not be saved.".into());
+            c.error = Some("Sharing stopped because diagnostics couldn’t be saved.".into());
             failure = true;
         }
         if diagnostics::painted()

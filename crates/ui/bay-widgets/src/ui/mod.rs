@@ -28,6 +28,7 @@ mod field;
 #[cfg(debug_assertions)]
 pub mod gallery;
 mod list;
+mod look;
 mod mark;
 mod page;
 mod panel;
@@ -39,6 +40,7 @@ pub use button::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Sel
 pub use choice::{Check, Checkbox, RadioCard, Segmented, Switch};
 pub use field::{Field, labelled, style_field};
 pub use list::{ListRow, Progress, Tab, group_slice};
+pub use look::{ColorDot, PictureInks, color_dot, layout_picker, picture_frame};
 pub use mark::{Spinner, key_hint, letter_tile};
 pub use page::{Notice, by_width, column, column_margin, page_header, picked_count};
 pub use panel::{

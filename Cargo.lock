@@ -839,7 +839,6 @@ name = "bay-calendar"
 version = "0.1.0"
 dependencies = [
  "bay-host",
- "bay-new-tab",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1132,7 +1131,6 @@ dependencies = [
  "bay-core",
  "bay-host",
  "bay-live",
- "bay-new-tab",
  "bay-platform",
  "bay-runtime",
  "bay-secrets",

@@ -410,7 +410,11 @@ fn header_tools(
                 "Auto-Hide Tabs (⌘S)",
                 "Auto-Hide Tabs (Ctrl+B)",
             )))
-            .child(crate::onboarding::tour::anchor(&view.id, "sidebarButton"))
+            .child(crate::onboarding::tour::shaped_anchor(
+                &view.id,
+                "sidebarButton",
+                7.,
+            ))
             .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
             .on_click(move |_, _, cx| {
                 let w = w.clone();
@@ -437,7 +441,7 @@ fn header_tools(
                 "back" => bay_widgets::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)"),
                 "forward" => bay_widgets::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)"),
                 "stop" => "Stop Loading This Page",
-                _ => bay_widgets::tokens::hint("Refresh (⌘R)", "Refresh (Ctrl+R)"),
+                _ => bay_widgets::tokens::hint("Reload (⌘R)", "Reload (Ctrl+R)"),
             }))
             .map(|d| {
                 if let ("back" | "forward", Some(tab)) = (run, holding.2.as_ref()) {
@@ -583,7 +587,11 @@ fn address_field(
     let page = url.to_owned();
     div()
         .id("sidebar-address")
-        .child(crate::onboarding::tour::anchor(&view.id, "commandBar"))
+        .child(crate::onboarding::tour::shaped_anchor(
+            &view.id,
+            "commandBar",
+            10.,
+        ))
         .group("toolbar-url")
         .absolute()
         .left(px(layout::SIDEBAR_INSET))

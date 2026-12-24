@@ -36,7 +36,7 @@ pub(super) fn pane(
         roles,
         "Connecting an agent",
         Some(
-            "In a terminal: bay mcp install --agent claude-code (or codex, cursor, vscode). Bay asks the first time an agent connects, and lets it use only the spaces you allow, never private windows. “Let the bay command control Bay” has to be on.",
+            "In a terminal: bay mcp install --agent claude-code (or codex, cursor, vscode). Bay asks the first time an agent connects, and lets it use only the spaces you allow, never Incognito windows. “Let the bay command control Bay” has to be on.",
         ),
     )];
     let b = view.host.store(cx);
@@ -50,7 +50,7 @@ pub(super) fn pane(
             Some(buttons(vec![
                 kit::button(
                     SharedString::from(format!("agent-refuse-{refuse}")),
-                    "Don't Allow",
+                    "Don’t Allow",
                     kit::Kind::Normal,
                     true,
                     roles,
@@ -137,11 +137,11 @@ pub(super) fn spaces_sheet(
     let sheet = crate::cli::sheet(cx)?;
     let spaces = agents::spaces(view.host.store(cx));
     let mut body = vec![
-        kit::sheet_title(format!("Spaces {} Can Use", sheet.name)),
+        kit::sheet_title(format!("Spaces {} can use", sheet.name)),
         text_in(TextRole::Support, roles.text_second)
             .mt(px(space::TIGHT))
             .mb(px(space::ROW))
-            .child("It can open, read and use web pages in these spaces. Private windows are never reachable.")
+            .child("It can open, read and use web pages in these spaces. Incognito windows are never reachable.")
             .into_any_element(),
         check(
             "agent-sheet-every".to_owned(),

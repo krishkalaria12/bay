@@ -8,8 +8,9 @@ pub const READ_TEXT: &str = r#"(() => { let text = ""; try { text = ((document.b
 
 pub const PLACEHOLDER: &str = "Ask about this page";
 pub const READING: &str = "Reading the page\u{2026}";
-pub const FAILED: &str = "Apple Intelligence couldn't answer that about this page.";
-pub const FOOTER: &str = "Answered on this Mac by Apple Intelligence. The page doesn't leave it.";
+pub const FAILED: &str = "Apple Intelligence couldn\u{2019}t answer that about this page.";
+pub const FOOTER: &str =
+    "Answered on this Mac by Apple Intelligence. The page doesn\u{2019}t leave it.";
 
 /// A tab's card (AskState): closed by default.
 #[derive(Clone, Debug, Default, PartialEq)]

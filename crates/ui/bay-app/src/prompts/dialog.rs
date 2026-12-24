@@ -148,7 +148,7 @@ fn system_alert(
                     &o.title,
                     &text(&o.message),
                     action,
-                    o.always.as_ref().map(|_| "Don’t ask me again"),
+                    o.always.as_ref().map(|_| "Don’t ask again"),
                     move |confirmed, suppressed| {
                         done(DialogAnswer::Confirm {
                             confirmed,

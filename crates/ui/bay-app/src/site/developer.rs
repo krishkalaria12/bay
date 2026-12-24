@@ -74,9 +74,9 @@ pub fn toggle(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
         Toast::new(
             "chevron.left.forwardslash.chevron.right",
             if on {
-                "Developer Mode On"
+                "Developer Mode is on"
             } else {
-                "Developer Mode Off"
+                "Developer Mode is off"
             },
         )
         .message(site),
@@ -114,9 +114,9 @@ pub fn message(shell: &Shell, tab: &str, data: &Value, cx: &mut App) {
                     Toast::new(
                         if path { "curlybraces" } else { "doc.on.doc" },
                         if path {
-                            "Copied Path"
+                            "Copied path"
                         } else {
-                            "Copied for Agent"
+                            "Copied for agent"
                         },
                     )
                     .message(if path {
@@ -172,7 +172,7 @@ pub fn buttons(
             "inspect",
             "ruler",
             if inspecting {
-                "Stop Inspecting (esc)"
+                "Stop Inspecting (Esc)"
             } else {
                 "Inspect Elements"
             },

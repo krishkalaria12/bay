@@ -363,7 +363,7 @@ fn details(
         ),
         configure(
             "incognito",
-            "Allow in private windows",
+            "Allow in Incognito windows",
             ext.incognito_description(),
             ext.incognito,
             ext.incognito_editable(),

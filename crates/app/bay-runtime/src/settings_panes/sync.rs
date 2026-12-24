@@ -11,12 +11,12 @@ pub const DATA_TYPES: [(&str, &str, &str); 6] = [
     ("history", "History", "The last 90 days."),
     (
         "tabs",
-        "Open Tabs",
+        "Open tabs",
         "Your other devices’ tabs show in the tab overflow menu.",
     ),
     (
         "pinned",
-        "Pinned Tabs and Groups",
+        "Pinned tabs and groups",
         "Pinned tabs, folders and file paths. File access stays on each Mac.",
     ),
     (

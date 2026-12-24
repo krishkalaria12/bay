@@ -155,6 +155,15 @@ impl TextInput {
         &self.content
     }
 
+    /// What the field shows: its text, or a bullet for each character of a password.
+    pub fn shown_text(&self) -> String {
+        if self.masked {
+            "\u{2022}".repeat(self.content.chars().count())
+        } else {
+            self.content.to_string()
+        }
+    }
+
     /// Shows bullets for what's typed, and keeps it off the clipboard (a password).
     pub fn set_masked(&mut self, masked: bool, cx: &mut Context<Self>) {
         if self.masked != masked {

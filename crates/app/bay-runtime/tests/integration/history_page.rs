@@ -109,7 +109,7 @@ fn clearing_takes_the_range_and_the_kinds_asked_for() {
 fn a_failed_clear_says_what_went_and_what_stayed() {
     use bay_runtime::history_page::clear_failed;
     assert!(clear_failed(true, true).contains("all the selected browsing data"));
-    assert!(clear_failed(true, false).contains("engine's history"));
+    assert!(clear_failed(true, false).contains("engine’s history"));
     assert!(clear_failed(false, true).starts_with("Cookies, site data"));
 }
 

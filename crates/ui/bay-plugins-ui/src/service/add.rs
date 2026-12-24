@@ -32,7 +32,7 @@ pub fn choose(cx: &mut App) {
             bay_platform::files::choose_folder_titled(
                 parent,
                 "Add Plugin",
-                "Choose a plugin's folder: the one with its manifest.json. Bay keeps a copy of it.",
+                "Choose a plugin’s folder: the one with its manifest.json. Bay keeps a copy of it.",
                 done,
             )
         },

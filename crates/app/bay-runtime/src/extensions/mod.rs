@@ -747,7 +747,7 @@ const PERMISSION_WARNINGS: [(&str, &str); 20] = [
     ("clipboardWrite", "Modify data you copy and paste"),
     (
         "contentSettings",
-        "Change your settings that control websites' access to features such as cookies, JavaScript, plugins, geolocation, microphone, camera etc.",
+        "Change your settings that control websites’ access to features such as cookies, JavaScript, plugins, geolocation, microphone, camera etc.",
     ),
     ("desktopCapture", "Capture content of your screen"),
     ("downloads", "Manage your downloads"),

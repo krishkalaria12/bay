@@ -1,5 +1,5 @@
 //! Mark Up (CaptureLayer.tsx MarkupEditor, Capture.swift CaptureCanvasView): a panel over the pane with the tools,
-//! colours and pen widths, Undo, Redo and Clear Marks, Cancel and Done; under it the capture fitted, drawn on with the
+//! colors and pen widths, Undo, Redo and Clear Marks, Cancel and Done; under it the capture fitted, drawn on with the
 //! pointer. The marks live in bay-runtime capture::markup in the image's pixels; Done has the engine draw them onto
 //! the picture at full size.
 
@@ -7,31 +7,42 @@ use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::time::Duration;
 
+use bay_library::easel::tools::{LINE_NAMES, choices, divider, line_width, tool};
 use bay_runtime::capture::markup::{
     MARKUP_COLORS, MARKUP_WIDTHS, Mark, Markup, Point, Shape, TOOLS, Tool, arrow_head, image_rect,
     preview_size, text_points,
 };
 use bay_runtime::capture::session::CapturedImage;
 use bay_theme::Theme;
+use bay_theme::design::{Roles, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::color;
 use bay_widgets::text_input::TextInput;
-use bay_widgets::ui::{Button, ButtonKind};
-use bay_widgets::{Icon, color};
+use bay_widgets::ui::{
+    Button, ButtonKind, ColorDot, IconButton, Surface, dim, ink, solid_look, surface_presence,
+};
 use gpui::{
-    Animation, AnimationExt, Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyBinding, KeyDownEvent, LineCap, MouseButton, MouseDownEvent, MouseMoveEvent,
-    PathBuilder, PathStyle, Pixels, Role, SharedString, Stateful, StrokeOptions, Window, canvas,
-    div, img, point, prelude::*, px,
+    Bounds, Context, Div, Entity, FocusHandle, Focusable, FontWeight, Hsla, KeyBinding,
+    KeyDownEvent, LineCap, MouseButton, MouseDownEvent, MouseMoveEvent, PathBuilder, PathStyle,
+    Pixels, Role, SharedString, Stateful, StrokeOptions, Window, canvas, div, img, point,
+    prelude::*, px,
 };
 
 const HEADER: f32 = 48.;
-const INSET: f32 = 12.;
+/// The line under the header.
+const LINE: f32 = 1.;
+const INSET: f32 = space::ROW;
+
+/// What `MARKUP_COLORS` are called.
+const COLOR_NAMES: [&str; MARKUP_COLORS.len()] = [
+    "Red", "Orange", "Yellow", "Green", "Blue", "Purple", "Black", "White",
+];
 
 gpui::actions!(capture_markup, [Undo, Redo]);
 
 /// The text being typed: its field, where it shows (points in the canvas) and where it goes (image pixels), its size
-/// in image pixels, and its colour.
+/// in image pixels, and its color.
 struct Typing {
     field: Entity<TextInput>,
     _blur: gpui::Subscription,
@@ -99,10 +110,8 @@ fn markup_key_bindings(macos: bool) -> Vec<KeyBinding> {
     }
 }
 
-fn hsla(hex: &str, alpha: f32) -> Hsla {
-    let mut c: Hsla = color(hex).into();
-    c.a *= alpha;
-    c
+fn faded(hex: &str, alpha: f32) -> Hsla {
+    Hsla::from(color(hex)).opacity(alpha)
 }
 
 impl Editor {
@@ -182,8 +191,8 @@ impl Editor {
     fn canvas_size(&self) -> (f64, f64) {
         let (w, h) = self.panel();
         (
-            f64::from(w - INSET * 2. - 1.),
-            f64::from(h - HEADER - 0.5 - INSET * 2. - 1.),
+            f64::from(w - INSET * 2.),
+            f64::from(h - HEADER - LINE - INSET * 2.),
         )
     }
 
@@ -240,7 +249,7 @@ impl Editor {
         if self.tool == Tool::Text {
             let points = text_points(self.width);
             let field = cx.new(|cx| TextInput::new("Text", cx));
-            let placeholder = hsla(self.color, 0.5);
+            let placeholder = faded(self.color, 0.5);
             field.update(cx, |f, cx| f.style(placeholder, points as f32, cx));
             let focus = field.focus_handle(cx);
             let field_id = field.entity_id();
@@ -381,6 +390,9 @@ impl Editor {
             ("escape", _, _) => super::set_markup(&self.tab_id, false, cx),
             ("z", true, false) => self.marks.undo(),
             ("z", true, true) => self.marks.redo(),
+            ("tab", false, back) if !k.modifiers.control && !k.modifiers.alt => {
+                window.focus_next_in(&self.focus, back, cx)
+            }
             _ => return,
         }
         cx.stop_propagation();
@@ -396,212 +408,136 @@ impl Editor {
         super::apply_markup(&self.tab_id, &self.marks.to_json(), ppp, cx);
     }
 
-    fn icon_button(
-        &self,
-        id: impl Into<SharedString>,
-        icon: &'static str,
-        tooltip: &'static str,
-        enabled: bool,
-        selected: bool,
-        theme: &Theme,
-    ) -> Stateful<Div> {
-        let id: SharedString = id.into();
-        self.controls.track(
-            id.to_string(),
-            div()
-                .id(id)
-                .size(px(30.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .role(Role::Button)
-                .aria_label(tooltip)
-                .tooltip(bay_widgets::tooltip(tooltip))
-                .when(selected, |b| b.bg(color(&theme.toolbar_pressed)))
-                .when(enabled, |b| {
-                    b.hover(|b| b.bg(color(&theme.toolbar_hover)))
-                        .active(|b| b.bg(color(&theme.toolbar_pressed)))
-                })
-                .child(Icon::new(icon).size(13.).color(color(if selected {
-                    &theme.accent
-                } else if enabled {
-                    &theme.icon
-                } else {
-                    &theme.icon_disabled
-                }))),
-        )
+    /// Undo, Redo or Clear Marks, from its button. A button with nothing left to do goes off, so the canvas takes the
+    /// keyboard from it.
+    fn change(
+        &mut self,
+        change: fn(&mut Markup),
+        more: fn(&Markup) -> bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.commit_text(window, cx);
+        change(&mut self.marks);
+        if !more(&self.marks) {
+            window.focus(&self.focus, cx);
+        }
+        cx.notify();
     }
 
-    fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> Div {
-        let r = &theme.roles(bay_theme::design::Ground::Panel);
-        let divider = || {
-            div().w(px(0.5)).h(px(20.)).mx(px(6.)).bg(if theme.dark {
-                gpui::hsla(0., 0., 1., 0.16)
-            } else {
-                gpui::hsla(0., 0., 0., 0.12)
-            })
-        };
-        let mut row = div()
-            .h(px(HEADER))
-            .px(px(10.))
+    fn toolbar(&self, r: &Roles, cx: &mut Context<Self>) -> Stateful<Div> {
+        let mut tools = choices("markup-tools", "Tools");
+        for (kind, icon, title) in TOOLS {
+            let id = format!("markup-tool-{icon}");
+            let pick = cx.listener(move |this, _, window, cx| {
+                if kind != Tool::Text {
+                    this.commit_text(window, cx);
+                }
+                this.tool = kind;
+                cx.notify();
+            });
+            let button = tool(id.clone(), icon, title, self.tool == kind, r, pick);
+            tools = tools.child(self.controls.track(id, button));
+        }
+        let mut colors = choices("markup-colors", "Color");
+        for (c, name) in MARKUP_COLORS.into_iter().zip(COLOR_NAMES) {
+            let id = format!("markup-color-{c}");
+            let dot = ColorDot::new(
+                SharedString::from(id.clone()),
+                name,
+                [c],
+                self.color == c,
+                r,
+            )
+            .on_click(cx.listener(move |this, _, _, cx| {
+                this.color = c;
+                cx.notify();
+            }));
+            colors = colors.child(self.controls.track(id, dot));
+        }
+        let mut widths = choices("markup-widths", "Line width");
+        for (w, name) in MARKUP_WIDTHS.into_iter().zip(LINE_NAMES) {
+            let id = format!("markup-width-{w}");
+            let pick = cx.listener(move |this, _, _, cx| {
+                this.width = w;
+                cx.notify();
+            });
+            let button = line_width(id.clone(), name, w, self.width == w, r, pick);
+            widths = widths.child(self.controls.track(id, button));
+        }
+        let undo = IconButton::new(
+            "markup-undo",
+            "arrow.uturn.backward",
+            bay_widgets::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
+            r,
+        )
+        .disabled(!self.marks.can_undo())
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.change(|m| m.undo(), |m| m.can_undo(), window, cx);
+        }));
+        let redo = IconButton::new(
+            "markup-redo",
+            "arrow.uturn.forward",
+            bay_widgets::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
+            r,
+        )
+        .disabled(!self.marks.can_redo())
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.change(|m| m.redo(), |m| m.can_redo(), window, cx);
+        }));
+        let clear = IconButton::new("markup-clear", "trash", "Clear Marks", r)
+            .disabled(self.marks.marks.is_empty())
+            .on_click(cx.listener(|this, _, window, cx| {
+                this.change(|m| m.clear(), |_| false, window, cx);
+            }));
+        div()
+            .id("markup-toolbar")
+            .role(Role::Toolbar)
+            .aria_label("Mark Up tools")
+            .flex_1()
+            .min_w_0()
+            .h_full()
+            .px(px(space::ROW))
             .flex()
             .items_center()
-            .gap(px(2.));
-        for (tool, icon, title) in TOOLS {
-            row = row.child(
-                self.icon_button(
-                    SharedString::from(format!("markup-tool-{icon}")),
-                    icon,
-                    title,
-                    true,
-                    self.tool == tool,
-                    theme,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    if tool != Tool::Text {
-                        this.commit_text(window, cx);
-                    }
-                    this.tool = tool;
-                    cx.notify();
-                })),
-            );
-        }
-        row = row.child(divider());
-        for c in MARKUP_COLORS {
-            let selected = self.color == c;
-            row = row.child(
-                self.controls.track(
-                    format!("markup-color-{c}"),
-                    div()
-                        .id(SharedString::from(format!("markup-color-{c}")))
-                        .size(px(22.))
-                        .mx(px(1.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded_full()
-                        .border(px(2.))
-                        .border_color(if selected {
-                            color(&theme.text_primary).into()
-                        } else {
-                            gpui::transparent_black()
-                        })
-                        .role(Role::Button)
-                        .aria_label(c)
-                        .child(
-                            div()
-                                .size(px(14.))
-                                .rounded_full()
-                                .bg(color(c))
-                                .border(px(0.5))
-                                .border_color(gpui::hsla(0., 0., 0., 0.2)),
-                        )
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.color = c;
-                            cx.notify();
-                        })),
-                ),
-            );
-        }
-        row = row.child(divider());
-        for w in MARKUP_WIDTHS {
-            let dot = w as f32 + 3.;
-            row = row.child(
-                self.controls.track(
-                    format!("markup-width-{w}"),
-                    div()
-                        .id(SharedString::from(format!("markup-width-{w}")))
-                        .size(px(26.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(7.))
-                        .role(Role::Button)
-                        .aria_label(SharedString::from(format!("Width {w}")))
-                        .when(self.width == w, |b| b.bg(color(&theme.toolbar_pressed)))
-                        .child(div().size(px(dot)).rounded_full().bg(color(&theme.icon)))
-                        .on_click(cx.listener(move |this, _, _, cx| {
-                            this.width = w;
-                            cx.notify();
-                        })),
-                ),
-            );
-        }
-        let (undo, redo, clear) = (
-            self.marks.can_undo(),
-            self.marks.can_redo(),
-            !self.marks.marks.is_empty(),
-        );
-        row.child(divider())
-            .child(
-                self.icon_button(
-                    "markup-undo",
-                    "arrow.uturn.backward",
-                    bay_widgets::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
-                    undo,
-                    false,
-                    theme,
-                )
-                .when(undo, |b| {
-                    b.on_click(cx.listener(|this, _, window, cx| {
-                        this.commit_text(window, cx);
-                        this.marks.undo();
-                        cx.notify();
-                    }))
-                }),
+            .gap(px(space::HAIR))
+            .overflow_x_scroll()
+            // A click leaves the keyboard on the canvas, not on the tool.
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
             )
-            .child(
-                self.icon_button(
-                    "markup-redo",
-                    "arrow.uturn.forward",
-                    bay_widgets::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
-                    redo,
-                    false,
-                    theme,
-                )
-                .when(redo, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| {
-                        this.marks.redo();
-                        cx.notify();
-                    }))
-                }),
-            )
-            .child(
-                self.icon_button("markup-clear", "trash", "Clear Marks", clear, false, theme)
-                    .when(clear, |b| {
-                        b.on_click(cx.listener(|this, _, window, cx| {
-                            this.commit_text(window, cx);
-                            this.marks.clear();
-                            cx.notify();
-                        }))
-                    }),
-            )
-            .child(div().flex_1())
+            .child(tools)
+            .child(divider(r))
+            .child(colors)
+            .child(divider(r))
+            .child(widths)
+            .child(divider(r))
+            .child(self.controls.track("markup-undo", undo))
+            .child(self.controls.track("markup-redo", redo))
+            .child(self.controls.track("markup-clear", clear))
+    }
+
+    fn header(&self, r: &Roles, cx: &mut Context<Self>) -> Div {
+        let cancel = Button::new("markup-cancel", "Cancel", r)
+            .on_click(cx.listener(|this, _, _, cx| super::set_markup(&this.tab_id, false, cx)));
+        let done = Button::new("markup-done", "Done", r)
+            .kind(ButtonKind::Main)
+            .on_click(cx.listener(|this, _, window, cx| this.done(window, cx)));
+        div()
+            .flex_none()
+            .h(px(HEADER))
+            .flex()
+            .items_center()
+            .child(self.toolbar(r, cx))
             .child(
                 div()
+                    .flex_none()
+                    .pr(px(space::ROW))
                     .flex()
-                    .gap(px(8.))
-                    .child(self.controls.track(
-                        "markup-cancel",
-                        div().id("markup-cancel-frame").child(
-                            Button::new("markup-cancel", "Cancel", r).on_click(cx.listener(
-                                |this, _, _, cx| super::set_markup(&this.tab_id, false, cx),
-                            )),
-                        ),
-                    ))
-                    .child(
-                        self.controls.track(
-                            "markup-done",
-                            div().id("markup-done-frame").child(
-                                Button::new("markup-done", "Done", r)
-                                    .kind(ButtonKind::Main)
-                                    .on_click(
-                                        cx.listener(|this, _, window, cx| this.done(window, cx)),
-                                    ),
-                            ),
-                        ),
-                    ),
+                    .gap(px(space::SMALL))
+                    .child(self.controls.track("markup-cancel", cancel))
+                    .child(self.controls.track("markup-done", done)),
             )
     }
 }
@@ -610,7 +546,7 @@ impl Editor {
 fn paint_mark(window: &mut Window, mark: &Mark, origin: gpui::Point<Pixels>, ppp: f64) {
     let at = |p: Point| origin + point(px((p.0 / ppp) as f32), px((p.1 / ppp) as f32));
     let width = (mark.width / ppp) as f32;
-    let fill = hsla(&mark.color, if mark.highlighter { 0.38 } else { 1. });
+    let fill = faded(&mark.color, if mark.highlighter { 0.38 } else { 1. });
     let mut paint = |path: PathBuilder| {
         if let Ok(path) = path.build() {
             window.paint_path(path, fill);
@@ -836,50 +772,30 @@ impl Render for Editor {
                     .child(SharedString::from(text))
             }))
             .children(typing);
-        let (fill, edge) = if theme.dark {
-            ("#262425", "rgba(255,255,255,0.14)")
-        } else {
-            ("#F6F5F6", "rgba(0,0,0,0.12)")
-        };
-        let hairline = if theme.dark {
-            gpui::hsla(0., 0., 1., 0.1)
-        } else {
-            gpui::hsla(0., 0., 0., 0.1)
-        };
+        let role = SurfaceRole::Dialog;
+        let look = solid_look(role, &theme);
+        let r = &look.roles;
+        let shown = surface_presence("markup-appear", role, true, window, cx).unwrap_or(1.);
+        bay_widgets::motion_probe::sample("markup-entry", shown);
+        let content = div()
+            .w(px(panel_w))
+            .h(px(panel_h))
+            .flex()
+            .flex_col()
+            .child(self.header(r, cx))
+            .child(div().flex_none().h(px(LINE)).bg(ink(r.separator)))
+            .child(canvas_area);
         let panel = div()
             .id("markup-panel")
             .absolute()
             .left(px((self.pane.0 as f32 - panel_w) / 2.))
             .top(px((self.pane.1 as f32 - panel_h) / 2.))
-            .w(px(panel_w))
-            .h(px(panel_h))
-            .flex()
-            .flex_col()
-            .rounded(px(14.))
-            .overflow_hidden()
-            .bg(color(fill))
-            .border(px(0.5))
-            .border_color(color(edge))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., if theme.dark { 0.5 } else { 0.22 }),
-                offset: gpui::point(px(0.), px(10.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .occlude()
             .role(Role::Dialog)
             .aria_label("Mark Up")
-            .child(self.header(&theme, cx))
-            .child(div().h(px(0.5)).bg(hairline))
-            .child(canvas_area)
-            .with_animation(
-                "markup-appear",
-                Animation::new(Duration::from_millis(180)).with_easing(|t| 1. - (1. - t).powi(3)),
-                |panel, t| {
-                    bay_widgets::motion_probe::sample("markup-entry", t);
-                    panel.opacity(t).scale(0.97 + 0.03 * t)
-                },
+            .child(
+                Surface::new("markup-surface", &look)
+                    .shown(shown)
+                    .child(content),
             );
         div()
             .id("markup")
@@ -898,11 +814,14 @@ impl Render for Editor {
             .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
                 this.key_down(event, window, cx)
             }))
-            .child(div().absolute().inset_0().occlude().bg(if theme.dark {
-                gpui::hsla(0., 0., 0., 0.55)
-            } else {
-                gpui::hsla(0., 0., 0., 0.35)
-            }))
+            .child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .occlude()
+                    .bg(dim(r))
+                    .opacity(shown),
+            )
             .child(panel)
             .into_any_element()
     }

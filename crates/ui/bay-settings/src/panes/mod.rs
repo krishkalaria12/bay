@@ -26,11 +26,9 @@ mod tabs;
 
 use bay_runtime::settings_nav::Page;
 use bay_theme::design::{Roles, corner, space};
-use bay_widgets::color;
-use bay_widgets::ui::{Notice, RadioCard, ink, letter_tile};
+use bay_widgets::ui::{Notice, RadioCard, letter_tile, picture_frame};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, px,
-    relative,
 };
 
 use super::{Host, SettingsWindow};
@@ -102,15 +100,7 @@ pub(super) fn choice_card(
     chosen: impl Fn(&mut gpui::App) + 'static,
 ) -> AnyElement {
     RadioCard::new(SharedString::from(id), title.to_owned(), selected, roles)
-        .picture(
-            picture
-                .w_full()
-                .h(px(84.))
-                .rounded(px(corner::CONTROL))
-                .overflow_hidden()
-                .border(px(1.))
-                .border_color(ink(roles.group_edge)),
-        )
+        .picture(picture_frame(picture, roles))
         .on_click(move |_, _, cx| chosen(cx))
         .into_any_element()
 }
@@ -122,38 +112,6 @@ pub(super) fn choice_cards(cards: Vec<AnyElement>) -> AnyElement {
         .gap(px(space::ROW))
         .children(cards)
         .into_any_element()
-}
-
-/// A small window: a sidebar of bars beside a page (MiniWindow), light or dark.
-pub(super) fn mini_window(dark: bool, accent_row: Option<usize>, accent: gpui::Rgba) -> gpui::Div {
-    let bar = color(if dark {
-        "rgba(255,255,255,0.22)"
-    } else {
-        "rgba(0,0,0,0.16)"
-    });
-    let page = color(if dark { "#2C2C2F" } else { "#FFFFFF" });
-    div()
-        .flex_1()
-        .h_full()
-        .p(px(6.))
-        .flex()
-        .gap(px(5.))
-        .bg(color(if dark { "#1E1E21" } else { "#EBEBED" }))
-        .child(
-            div()
-                .w(relative(0.28))
-                .pt(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .children((0..3).map(|i| {
-                    div()
-                        .h(px(5.))
-                        .rounded(px(2.5))
-                        .bg(if Some(i) == accent_row { accent } else { bar })
-                })),
-        )
-        .child(div().flex_1().rounded(px(4.)).bg(page))
 }
 
 /// A site's favicon, from the default profile's icons; its first letter or a globe until it's known.

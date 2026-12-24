@@ -376,7 +376,6 @@ impl BrowserWindow {
             } else {
                 (left, (card.top - 6.).max(8.))
             };
-        let tokens = bay_runtime::media::media_tokens(theme.dark);
         let panel = div()
             .id("hover-card")
             .absolute()
@@ -385,17 +384,9 @@ impl BrowserWindow {
             .w(px(width))
             .p(px(pad))
             .rounded(px(12.))
-            .bg(color(if media {
-                tokens.background
-            } else {
-                &theme.panel
-            }))
+            .bg(color(&theme.panel))
             .border(px(0.5))
-            .border_color(color(if media {
-                tokens.border
-            } else {
-                &theme.panel_border
-            }))
+            .border_color(color(&theme.panel_border))
             .shadow(vec![gpui::BoxShadow {
                 color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.8),
                 offset: gpui::point(px(0.), px(6.)),
@@ -415,7 +406,7 @@ impl BrowserWindow {
             .child(body);
         let panel = if surface {
             let from = if right { 4. } else { -4. };
-            let reduced = crate::new_tab::motion::reduced(cx);
+            let reduced = bay_widgets::motion::reduced(cx);
             panel
                 .with_animation(
                     SharedString::from(format!("hover-surface-{:?}", card.target)),

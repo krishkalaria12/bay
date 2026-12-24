@@ -360,7 +360,7 @@ impl Gallery {
                         .into_any_element(),
                     Checkbox::new("check-some", "Some", Check::Some, r).into_any_element(),
                     Checkbox::new("check-off", "Off", false, r).into_any_element(),
-                    Checkbox::new("check-no", "Can't", true, r)
+                    Checkbox::new("check-no", "Can’t", true, r)
                         .disabled(true)
                         .into_any_element(),
                     focused(
@@ -388,11 +388,42 @@ impl Gallery {
             ),
             titled(
                 r,
+                "Tab layout",
+                super::layout_picker(
+                    if self.samples.on { "sidebar" } else { "top" },
+                    r,
+                    cx.processor(|view, layout: &'static str, _, cx| {
+                        view.samples.on = layout == "sidebar";
+                        cx.notify();
+                    }),
+                ),
+            ),
+            shown(
+                r,
+                "Color dot",
+                [
+                    ("blue", vec!["#3B82F6"]),
+                    ("white", vec!["#FFFFFF"]),
+                    ("dusk", vec!["#F97316", "#EC4899", "#6366F1"]),
+                ]
+                .into_iter()
+                .enumerate()
+                .map(|(index, (name, colors))| {
+                    super::ColorDot::new(name, name, colors, self.samples.card == index, r)
+                        .on_click(cx.listener(move |view, _, _, cx| {
+                            view.samples.card = index;
+                            cx.notify();
+                        }))
+                        .into_any_element()
+                }),
+            ),
+            titled(
+                r,
                 "Radio card",
                 div().flex().gap(px(space::ROW)).children(
                     [
-                        ("Solid", "The space's color"),
-                        ("Glass", "Shows what's behind"),
+                        ("Solid", "The space’s color"),
+                        ("Glass", "Shows what’s behind"),
                     ]
                     .into_iter()
                     .enumerate()
@@ -444,7 +475,7 @@ impl Gallery {
             titled(r, "Search", Field::search(&self.search, r)),
             titled(
                 r,
-                "Can't be used",
+                "Can’t be used",
                 Field::new(&self.wrong, r)
                     .problem(Some("Type an address, such as example.com".into())),
             ),
@@ -482,6 +513,11 @@ impl Gallery {
                 Row::new("Passwords", r)
                     .icon(Icon::new("key").size(14.).color(ink(r.icon)))
                     .control(Button::new("row-button", "Open", r).size(ButtonSize::Small))
+                    .into_any_element(),
+                Row::new("Open Bay at login", r)
+                    .detail("Automatically open Bay when you sign in")
+                    .check(self.samples.on)
+                    .on_click("row-check", Self::flip(cx))
                     .into_any_element(),
                 Row::new("Sync", r)
                     .detail("Sign in first")
@@ -560,7 +596,7 @@ impl Gallery {
             ButtonKind::Destructive,
         );
         let form = answers(
-            Question::new("Bookmark Added", &popover)
+            Question::new("Bookmark added", &popover)
                 .icon(icon_tile(p, "bookmark"))
                 .detail(labelled(p, "Name", Field::new(&self.filled, p), None))
                 .detail(well(p).p(px(space::SMALL)).child(text(
@@ -768,7 +804,7 @@ impl Gallery {
                     Notice::loading("Loading history", r).into_any_element(),
                 ))
                 .child(boxed(
-                    Notice::error("Couldn't load history", r)
+                    Notice::error("Couldn’t load history", r)
                         .detail("Check your connection, then try again.")
                         .action(Button::new("page-retry", "Try Again", r))
                         .into_any_element(),

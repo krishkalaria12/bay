@@ -50,6 +50,10 @@ pub enum FeatureOutcome {
     DownloadsCleared,
     DownloadsRestored,
     DownloadAction(DownloadPlace),
+    /// The tour of the window, and whether it was seen to its end.
+    TourEnded {
+        seen: bool,
+    },
     PasskeyAccessRequested(bool),
     Translated(bool),
     Imported {

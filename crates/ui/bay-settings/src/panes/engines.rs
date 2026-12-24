@@ -124,10 +124,10 @@ pub(super) fn sections(
     let automatic = mode == "automatic";
     let why = match mode.as_str() {
         CHROMIUM => {
-            "Every page opens in Chromium. Streaming sites whose video needs FairPlay won't play."
+            "Every page opens in Chromium. Streaming sites whose video needs FairPlay won’t play."
         }
         WEBKIT => {
-            "Every page opens in WebKit, except Bay's own pages and extensions' pages. WebKit pages have no extensions, and a few ads get through there."
+            "Every page opens in WebKit, except Bay’s own pages and extensions’ pages. WebKit pages have no extensions, and a few ads get through there."
         }
         _ => {
             "Most pages open in the default engine. Streaming sites open in WebKit to play protected video, and your site rules apply."
@@ -191,7 +191,7 @@ pub(super) fn sections(
             "engineSwitchCarriesSignIns",
             Setting::EngineSignIns,
             Some(
-                "Copies the site's cookies and storage to the other engine, so you stay signed in. Never in private windows.",
+                "Copies the site’s cookies and storage to the other engine, so you stay signed in. Never in Incognito windows.",
             ),
             cx,
         ),
@@ -319,7 +319,7 @@ pub(super) fn site_rules(
             roles,
             "Your sites",
             Some(if automatic {
-                "A rule covers the site's subdomains too."
+                "A rule covers the site’s subdomains too."
             } else {
                 "Rules apply in Automatic mode."
             }),
@@ -348,7 +348,7 @@ pub(super) fn streaming(
     };
     let automatic = automatic(&host, cx);
     let mut about = format!(
-        "{} and {} more need WebKit's FairPlay for their protected video.",
+        "{} and {} more need WebKit’s FairPlay for their protected video.",
         PROTECTED_VIDEO_SITES[..3].join(", "),
         PROTECTED_VIDEO_SITES.len() - 3
     );
@@ -379,7 +379,7 @@ pub(super) fn streaming(
             row(
                 roles,
                 Setting::ProtectedVideoFallback,
-                Some("When a Chromium page's DRM video stalls, WebKit can usually play it."),
+                Some("When a Chromium page’s DRM video stalls, WebKit can usually play it."),
                 Some(fallback),
             ),
         ],
@@ -508,9 +508,9 @@ pub(super) fn sheet(
 ) -> Option<AnyElement> {
     if view.pane_state.engine_differences {
         let rows = [
-            ("Sign-ins", "Each engine keeps its own cookies and site data in every space. With Bring sign-ins along on, a switch copies the site's sign-in to the other engine."),
+            ("Sign-ins", "Each engine keeps its own cookies and site data in every space. With Bring sign-ins along on, a switch copies the site’s sign-in to the other engine."),
             ("Extensions", "Extensions run only in Chromium. Pages they open stay in Chromium in every mode."),
-            ("Ad blocking", "Both engines use your filter lists. WebKit pages get their network and element-hiding rules; script-based filters can't run there, so a few ads get through."),
+            ("Ad blocking", "Both engines use your filter lists. WebKit pages get their network and element-hiding rules; script-based filters can’t run there, so a few ads get through."),
             ("DevTools", "DevTools open only on Chromium pages."),
             ("Shared", "Tabs, history, bookmarks, passwords and settings are the same in both engines."),
         ].into_iter().map(|(title,text)| row(roles,title,Some(text),None)).collect();
@@ -530,7 +530,7 @@ pub(super) fn sheet(
             460.,
             roles,
             vec![
-                kit::sheet_title("How Engines Differ"),
+                kit::sheet_title("How engines differ"),
                 div()
                     .mt(px(space::ROW))
                     .child(group(roles, rows))
@@ -563,9 +563,9 @@ pub(super) fn sheet(
     let error = rule.error.clone();
     let mut body = vec![
         kit::sheet_title(if rule.editing.is_some() {
-            "Edit Site Rule"
+            "Edit site rule"
         } else {
-            "Add Site Rule"
+            "Add site rule"
         }),
         kit::labelled(roles, "Site", field_box(roles, &rule.site, None), None),
         kit::labelled(

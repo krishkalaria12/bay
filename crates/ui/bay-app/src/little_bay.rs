@@ -257,7 +257,7 @@ fn choose_space(
         let name = bay_runtime::extensions::middle_ellipsis(&destination.name, 48);
         let options = crate::prompts::ConfirmOptions::new(
             &format!("{verb} in {name}?"),
-            "The page will reload with this Space’s logins and site data. Unsaved changes may be lost.",
+            "The page will reload with this space’s sign-ins and site data. Unsaved changes may be lost.",
             action,
         ).within(&tab.window_id);
         crate::prompts::when_confirmed(options, cx, move |cx| {

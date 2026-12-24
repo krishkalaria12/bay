@@ -361,14 +361,14 @@ impl BrowserWindow {
                             div()
                                 .flex_1()
                                 .truncate()
-                                .child("Drag a tab to another Space to move it."),
+                                .child("Drag a tab to another space to move it."),
                         )
                         .child(
                             div()
                                 .id("overview-close")
                                 .role(Role::Button)
                                 .keyboard_control(theme.dark)
-                                .aria_label("Close overview")
+                                .aria_label("Close Overview")
                                 .px(px(14.))
                                 .py(px(7.))
                                 .rounded(px(9.))

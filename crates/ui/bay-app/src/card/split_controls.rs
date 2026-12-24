@@ -35,9 +35,9 @@ pub(super) fn button(view: &BrowserWindow, theme: &Theme, tab: &str) -> AnyEleme
         .left_0()
         .top_0()
         .bg(color(&theme.toolbar_hover))
-        .aria_label("Split View actions")
+        .aria_label("Split View Actions")
         .tooltip(bay_widgets::tooltip(
-            "Split View actions · Drag to swap or detach",
+            "Split View Actions · Drag to swap or detach",
         ))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_drag(drag, move |_, _, window, cx| {

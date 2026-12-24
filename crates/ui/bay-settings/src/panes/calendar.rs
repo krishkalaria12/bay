@@ -64,7 +64,7 @@ pub(super) fn preview_toggle(roles: &Roles) -> AnyElement {
         roles,
         "setting-calendarPreviewTabs",
         "Calendar",
-        "Today's events, with Join.",
+        "Today’s events, with Join.",
         on,
         "showPreview",
     )
@@ -85,7 +85,7 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, roles: &Roles
             }
         )
     } else if denied {
-        "Bay isn't allowed to read your calendars. Allow it in System Settings › Privacy & Security › Calendars.".to_owned()
+        "Bay isn’t allowed to read your calendars. Allow it in System Settings › Privacy & Security › Calendars.".to_owned()
     } else {
         "Not connected".to_owned()
     };
@@ -240,7 +240,7 @@ pub(super) fn pane(
         "Show alerts",
         vec![
             Choice::Option("always".into(), "Always".into()),
-            Choice::Option("activeOnly".into(), "Only When Active".into()),
+            Choice::Option("activeOnly".into(), "Only when active".into()),
         ],
         &settings.alert_condition,
         roles,
@@ -253,7 +253,7 @@ pub(super) fn pane(
             roles,
             "Your day in Bay",
             Some(
-                "Pin Google Calendar, Outlook, iCloud or Notion Calendar to see your day when you hover it, a countdown to your next meeting, and alerts with a Join button before meetings start. Events come from the Calendar app's accounts.",
+                "Pin Google Calendar, Outlook, iCloud or Notion Calendar to see your day when you hover it, a countdown to your next meeting, and alerts with a Join button before meetings start. Events come from the Calendar app’s accounts.",
             ),
         ),
         group(
@@ -269,7 +269,7 @@ pub(super) fn pane(
                     roles,
                     Setting::CalendarAlertMode,
                     Some(
-                        "With Always, alerts also appear in Notification Center while you're in another app.",
+                        "With Always, alerts also appear in Notification Center while you’re in another app.",
                     ),
                     Some(mode),
                 ),
@@ -326,7 +326,7 @@ pub(super) fn pane(
         out.push(section_header(
             roles,
             "Calendars that count",
-            Some("Meetings from unchecked calendars don't show or alert."),
+            Some("Meetings from unchecked calendars don’t show or alert."),
         ));
         out.push(group(roles, lists));
     } else if access == CalendarAccess::Full {

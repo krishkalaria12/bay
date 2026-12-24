@@ -228,8 +228,8 @@ pub(super) fn spaces(
             roles,
             "Your spaces",
             Some(bay_widgets::tokens::hint(
-                "Each has its own tabs, history, logins, passwords, extensions and bookmarks. Drag to reorder. ⌃1–⌃9 switch to the first nine.",
-                "Each has its own tabs, history, logins, passwords, extensions and bookmarks. Drag to reorder.",
+                "Each has its own tabs, history, sign-ins, passwords, extensions and bookmarks. Drag to reorder. ⌃1–⌃9 switch to the first nine.",
+                "Each has its own tabs, history, sign-ins, passwords, extensions and bookmarks. Drag to reorder.",
             )),
             Some(create),
         ),
@@ -364,7 +364,7 @@ pub(super) fn space_details(
                 div()
                     .id("space-detail-icon")
                     .role(gpui::Role::Button)
-                    .aria_label("Change icon")
+                    .aria_label("Change Icon")
                     .focusable()
                     .tab_stop(true)
                     .keyboard_click_on_key_down()
@@ -441,7 +441,7 @@ pub(super) fn space_details(
                 row(
                     roles,
                     "Theme color",
-                    Some("Tints this space's windows and New Tab page."),
+                    Some("Tints this space’s windows and New Tab page."),
                     Some(
                         div()
                             .flex()
@@ -459,7 +459,7 @@ pub(super) fn space_details(
                             t.colors.len(),
                             if t.colors.len() == 1 { "" } else { "s" }
                         ),
-                        None => "Your own colors, intensity and grain, as Arc's theme editor."
+                        None => "Your own colors, intensity and grain, as Arc’s theme editor."
                             .to_owned(),
                     }),
                     Some(
@@ -507,7 +507,7 @@ pub(super) fn space_details(
                 let (host, space) = (host.clone(), space_owned.clone());
                 pop_up_row(
                     roles,
-                    "Clean up tabs I haven't used in",
+                    "Clean up tabs I haven’t used in",
                     Some(
                         "Pinned, kept, grouped and playing tabs stay. Cleaned tabs are listed under Recently Cleaned.",
                     ),
@@ -577,7 +577,7 @@ pub(super) fn space_details(
                     roles,
                     "Delete this space",
                     Some(if only {
-                        "You can't delete your only space."
+                        "You can’t delete your only space."
                     } else {
                         "Removes its tabs, history, bookmarks, passwords, extensions and site data."
                     }),

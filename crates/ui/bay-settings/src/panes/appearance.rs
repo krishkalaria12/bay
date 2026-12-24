@@ -1,12 +1,12 @@
 //! Settings › Appearance.
 
-use super::{choice_card, choice_cards, mini_window};
+use super::{choice_card, choice_cards};
 use crate::SettingsWindow;
 use crate::controls::{next_group, section_header, set_setting, setting_toggle};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, corner};
 use bay_widgets::color;
-use bay_widgets::ui::{RadioCard, ink};
+use bay_widgets::ui::{PictureInks, RadioCard};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, relative};
 use serde_json::json;
 
@@ -17,7 +17,6 @@ pub(super) fn appearance(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let accent = ink(roles.accent);
     let (mode, density, material) = {
         let s = &host.store(cx).settings;
         let get = |k: &str, d: &str| s.str(k).unwrap_or(d).to_owned();
@@ -72,51 +71,53 @@ pub(super) fn appearance(
         .on_click(move |_, _, cx| chosen(cx))
         .into_any_element()
     });
-    let materials =
-        [("solid", "Solid"), ("glass", "Glass")].map(|(value, title)| {
-            let picture =
-                if value == "glass" {
+    let materials = [("solid", "Solid"), ("glass", "Glass")].map(|(value, title)| {
+        let picture = if value == "glass" {
+            div()
+                .relative()
+                .bg(color(if roles.dark { "#3A2F45" } else { "#D9D2EC" }))
+                .child(
                     div()
-                        .relative()
-                        .bg(color(if roles.dark { "#3A2F45" } else { "#D9D2EC" }))
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(-18.))
-                                .top(px(-20.))
-                                .size(px(90.))
-                                .rounded(px(45.))
-                                .bg(color("#E58BB073")),
-                        )
-                        .child(
-                            div()
-                                .absolute()
-                                .left(px(30.))
-                                .bottom(px(-36.))
-                                .size(px(90.))
-                                .rounded(px(45.))
-                                .bg(color("#6FA8F266")),
-                        )
-                        .child(div().absolute().inset_0().bg(color(if roles.dark {
-                            "rgba(30,30,33,0.45)"
-                        } else {
-                            "rgba(235,235,237,0.45)"
-                        })))
-                        .child(div().absolute().inset_0().flex().child(
-                            mini_window(roles.dark, None, accent).bg(gpui::transparent_black()),
-                        ))
+                        .absolute()
+                        .left(px(-18.))
+                        .top(px(-20.))
+                        .size(px(90.))
+                        .rounded(px(45.))
+                        .bg(color("#E58BB073")),
+                )
+                .child(
+                    div()
+                        .absolute()
+                        .left(px(30.))
+                        .bottom(px(-36.))
+                        .size(px(90.))
+                        .rounded(px(45.))
+                        .bg(color("#6FA8F266")),
+                )
+                .child(div().absolute().inset_0().bg(color(if roles.dark {
+                    "rgba(30,30,33,0.45)"
                 } else {
-                    div().flex().child(mini_window(roles.dark, None, accent))
-                };
-            choice_card(
-                format!("material-{value}"),
-                roles,
-                picture,
-                title,
-                material == value,
-                set("windowMaterial", value),
-            )
-        });
+                    "rgba(235,235,237,0.45)"
+                })))
+                .child(
+                    div()
+                        .absolute()
+                        .inset_0()
+                        .flex()
+                        .child(mini_window(roles).bg(gpui::transparent_black())),
+                )
+        } else {
+            div().flex().child(mini_window(roles))
+        };
+        choice_card(
+            format!("material-{value}"),
+            roles,
+            picture,
+            title,
+            material == value,
+            set("windowMaterial", value),
+        )
+    });
     let mut out = vec![
         section_header(
             roles,
@@ -160,7 +161,7 @@ pub(super) fn appearance(
                 roles,
                 "extendWebsiteColor",
                 Setting::ExtendWebsiteColor,
-                Some("With tabs across the top, the tab bar takes the page's color."),
+                Some("With tabs across the top, the tab bar takes the page\u{2019}s color."),
                 cx,
             )],
         ),
@@ -186,33 +187,39 @@ pub(super) fn appearance(
     out
 }
 
-/// A window in miniature for the appearance modes, light or dark: a sidebar's rows beside a page (MiniWindow).
+/// A window in miniature, in the appearance Settings has.
+fn mini_window(roles: &Roles) -> gpui::Div {
+    let PictureInks { bar, page, window } = PictureInks::new(roles);
+    miniature(0.28, bar, page).bg(window)
+}
+
+/// A window in miniature for the appearance modes, light or dark.
 fn mode_window(dark: bool) -> gpui::Div {
     let bar = color(if dark {
         "rgba(255,255,255,0.2)"
     } else {
         "rgba(0,0,0,0.12)"
     });
+    let page = color(if dark { "#1A1618" } else { "#FFFFFF" });
+    miniature(0.24, bar, page).bg(color(if dark { "#2B2226" } else { "#EDE6EA" }))
+}
+
+/// A sidebar's rows, `side` of the window wide, beside a page.
+fn miniature(side: f32, bar: gpui::Rgba, page: gpui::Rgba) -> gpui::Div {
     div()
         .flex_1()
         .h_full()
         .p(px(6.))
         .flex()
         .gap(px(5.))
-        .bg(color(if dark { "#2B2226" } else { "#EDE6EA" }))
         .child(
             div()
-                .w(relative(0.24))
+                .w(relative(side))
                 .pt(px(8.))
                 .flex()
                 .flex_col()
                 .gap(px(3.))
                 .children((0..3).map(|_| div().h(px(5.)).rounded(px(2.5)).bg(bar))),
         )
-        .child(
-            div()
-                .flex_1()
-                .rounded(px(4.))
-                .bg(color(if dark { "#1A1618" } else { "#FFFFFF" })),
-        )
+        .child(div().flex_1().rounded(px(4.)).bg(page))
 }

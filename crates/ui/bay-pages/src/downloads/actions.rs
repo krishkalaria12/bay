@@ -145,7 +145,7 @@ pub fn toast_failure(host: &Host, window_id: &str) -> Done {
     let (host, w) = (host.clone(), window_id.to_owned());
     Box::new(move |result, cx| {
         if let Err(message) = result {
-            let toast = Toast::new("exclamationmark.triangle", "Couldn’t Do That").message(message);
+            let toast = Toast::new("exclamationmark.triangle", "Couldn’t do that").message(message);
             host.toast(cx, &w, toast);
         }
     })

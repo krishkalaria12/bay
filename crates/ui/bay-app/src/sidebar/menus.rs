@@ -200,7 +200,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
             more.push(item("resetIcon", "Reset Icon", "arrow.counterclockwise"));
         }
         more.push(
-            item("copyMd", "Copy Markdown Link", "m.square")
+            item("copyMd", "Copy URL as Markdown", "m.square")
                 .enabled(has_page)
                 .shortcut("c", &["option", "shift", "command"]),
         );
@@ -297,9 +297,9 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         items.push(item(
             "essential",
             if t.pinned {
-                "Remove from Essentials"
+                "Remove from Favorites"
             } else {
-                "Add to Essentials"
+                "Add to Favorites"
             },
             "square.grid.2x2",
         ));
@@ -324,7 +324,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         );
         items.push(MenuItem::separator());
         items.push(
-            item("copy", "Copy Address", "link")
+            item("copy", "Copy URL", "link")
                 .enabled(has_page)
                 .shortcut("c", &["shift", "command"]),
         );
@@ -614,7 +614,7 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         item("split", "Open in Split View", "rectangle.split.2x1")
             .enabled((2..=4).contains(&count)),
         item("window", "Move to New Window", "macwindow.on.rectangle"),
-        item("copy", "Copy Addresses", "link"),
+        item("copy", "Copy URLs", "link"),
         MenuItem::separator(),
         item("close", &format!("Close {count} Tabs"), "xmark"),
     ];
@@ -727,7 +727,7 @@ pub fn group_menu(shell: &Entity<Shell>, window_id: &str, group_id: &str, cx: &m
             ),
             MenuItem::separator(),
             item("ungroup", "Ungroup", "folder.badge.minus"),
-            item("bookmarkBar", "Move to Bookmark Bar", "bookmark"),
+            item("bookmarkBar", "Move to Bookmarks Bar", "bookmark"),
             item("close", "Close Group", "xmark"),
             item("delete", "Delete Group", "trash"),
         ]

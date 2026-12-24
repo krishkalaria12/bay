@@ -400,7 +400,7 @@ fn off(
                         let items = [
                             MenuItem::action("new", "Set Up Without Another Device")
                                 .enabled(!no_icloud),
-                            MenuItem::action("phrase", "Enter Recovery Phrase"),
+                            MenuItem::action("phrase", "Enter Recovery Phrase…"),
                         ];
                         let this = cx.weak_entity();
                         crate::platform::menus::show(

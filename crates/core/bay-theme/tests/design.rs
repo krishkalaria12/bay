@@ -125,6 +125,17 @@ fn filled_buttons_and_links_read() {
 }
 
 #[test]
+fn an_empty_box_can_be_seen() {
+    each(|key, name, r, _| {
+        let got = contrast_on(r.mark_edge, &r.ground);
+        assert!(
+            got >= MARK_CONTRAST || name == "window",
+            "{key} {name} empty box: {got:.2}"
+        );
+    });
+}
+
+#[test]
 fn increased_contrast_strengthens_edges_and_text() {
     for key in ["blue:light", "blue:dark"] {
         let (plain, more) = (
