@@ -15,6 +15,13 @@ pub(crate) struct Hints {
 }
 
 impl BrowserWindow {
+    /// The held modifiers were for another shortcut, such as copying. A digit keeps the hints, for going on to the next.
+    pub(crate) fn hint_key(&mut self, key: &str, cx: &mut Context<Self>) {
+        if !matches!(key.as_bytes(), [b'0'..=b'9']) {
+            self.hint_modifiers(Modifiers::default(), cx);
+        }
+    }
+
     pub(crate) fn hint_modifiers(&mut self, held: Modifiers, cx: &mut Context<Self>) {
         let hints = &mut self.sidebar.hints;
         hints.ticket = hints.ticket.wrapping_add(1);
@@ -33,7 +40,8 @@ impl BrowserWindow {
                 .timer(Duration::from_millis(350))
                 .await;
             let _ = view.update(cx, |this, cx| {
-                if this.sidebar.hints.ticket == ticket {
+                // Modifiers held over the search field are for editing its text.
+                if this.sidebar.hints.ticket == ticket && !this.command_bar.read(cx).is_open(cx) {
                     this.sidebar.hints.held = Some(held);
                     this.refresh_hints(cx);
                     cx.notify();
