@@ -83,7 +83,7 @@ fn the_layer_is_thicker_only_where_text_needs_it() {
             .a
     };
     for look in LOOKS {
-        assert_eq!(layer(look, "light"), 0.55, "{look}");
+        assert_eq!(layer(look, "light"), 0.35, "{look}");
         assert!(layer(look, "dark") <= 0.45 + f32::EPSILON, "{look}");
     }
     assert_eq!(layer("neutral", "dark"), 0.40);

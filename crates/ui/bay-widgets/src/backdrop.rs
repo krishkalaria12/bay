@@ -7,7 +7,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use bay_theme::Theme;
-use bay_theme::frame::FrameGlass;
+use bay_theme::frame::{FrameGlass, GRAIN_SHARE};
 use gpui::{
     App, Bounds, ColorSpace, Corners, IntoElement, ParentElement, Pixels, RenderImage, RenderOnce,
     Rgba, Styled, VisualEffectBlending, VisualEffectMaterial, VisualEffectState, Window, div,
@@ -94,10 +94,11 @@ pub struct WindowBackdrop {
 impl WindowBackdrop {
     /// The window's own, on glass or solid (`ui::frame_on_glass`).
     pub fn new(theme: &Theme, glass: bool) -> Self {
+        let grain = theme.grain * if glass { GRAIN_SHARE } else { 1. };
         Self {
             glass: glass.then(|| theme.frame_glass()),
             solid: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
-            grain: theme.grain as f32,
+            grain: grain as f32,
             corner: 0.,
         }
     }

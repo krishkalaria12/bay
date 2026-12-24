@@ -6,9 +6,11 @@ use crate::tint::{BackdropTint, tint_share};
 use crate::{Rgba, Theme, parse_color};
 
 /// How much of the layer covers the material: white in light and black in dark. More only where text needs it.
-const LAYER_LIGHT: f32 = 0.55;
+const LAYER_LIGHT: f32 = 0.35;
 const LAYER_DARK: f32 = 0.40;
 const LAYER_STEP: f32 = 0.05;
+/// How much of a look's grain is on glass, which has a texture of its own.
+pub const GRAIN_SHARE: f64 = 0.4;
 
 /// The shade a gray desktop has through the material, from 0 (black) to 1: a fill over it, then a limit, as the
 /// material's layers say on macOS 27. Its blur and its stronger colors leave black and white as they are, so those are
