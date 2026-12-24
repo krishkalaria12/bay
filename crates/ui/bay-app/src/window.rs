@@ -4,7 +4,7 @@
 use std::{collections::HashSet, rc::Rc};
 
 use bay_runtime::sidebar_motion::PEEK_INSET;
-use bay_theme::design::{Depth, Ground, TextRole, corner};
+use bay_theme::design::{Ground, TextRole, corner};
 use bay_theme::{LookInputs, Theme, theme_for_rc, theme_key};
 use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
@@ -1411,7 +1411,8 @@ impl Render for BrowserWindow {
                 root.child(strip)
             })
             .when_some(peek, |root, peek| {
-                // Over the page: solid, in the frame's own colors, with the edge and shadow of what floats.
+                // Over the page: glass or solid as the window's tools are, in the frame's own colors, with the edge and
+                // shadow of what floats.
                 // Going to its docked place, it comes down onto the frame it will be part of.
                 let lifted = 1. - settled;
                 let radius = px(corner::CARD * lifted);
@@ -1420,22 +1421,24 @@ impl Render for BrowserWindow {
                 } else {
                     px(1. / window.scale_factor())
                 };
-                let mut shadow = bay_widgets::ui::shadow(Depth::Floating, theme.dark);
-                for layer in &mut shadow {
-                    layer.color = layer.color.opacity(lifted);
-                }
-                let ground = WindowBackdrop::ground_over_page(&theme, lifted);
-                let floating = |panel: gpui::Stateful<gpui::Div>| {
-                    panel
-                        .absolute()
-                        .rounded(radius)
-                        .bg(color(&theme.window_tint[0]).opacity(ground))
-                        .border(edge)
-                        .border_color(ink(roles.panel_edge).opacity(lifted))
-                        .shadow(shadow)
-                        .occlude()
-                };
-                let backdrop = WindowBackdrop::over_page(&theme, corner::CARD * lifted);
+                let rim = div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(radius)
+                    .border(edge)
+                    .border_color(ink(roles.panel_edge).opacity(lifted))
+                    .pointer_events_none();
+                let behind =
+                    bay_parts::page::page_behind(&self.shell.read(cx).store, &self.id, &theme)
+                        .unwrap_or(roles.ground[0]);
+                let backdrop = WindowBackdrop::over_page(
+                    &theme,
+                    self.tools,
+                    frame_on_glass(&theme, window),
+                    behind,
+                    corner::CARD * lifted,
+                    lifted,
+                );
                 if tab_layout_top {
                     return root
                         .child(
@@ -1452,7 +1455,10 @@ impl Render for BrowserWindow {
                                 })),
                         )
                         .child(
-                            floating(div().id("tab-strip-peek"))
+                            div()
+                                .id("tab-strip-peek")
+                                .absolute()
+                                .occlude()
                                 .left(px(PEEK_INSET))
                                 .right(px(PEEK_INSET))
                                 .top(px(STRIP_PEEK_TOP - (1. - peek_progress) * STRIP_PEEK_TRAVEL))
@@ -1475,7 +1481,8 @@ impl Render for BrowserWindow {
                                         .top(px(STRIP_PEEK_PAD))
                                         .h(px(layout::TOP_STRIP_HEIGHT))
                                         .child(peek),
-                                ),
+                                )
+                                .child(rim),
                         );
                 }
                 root.when(settling.is_none(), |root| {
@@ -1503,13 +1510,15 @@ impl Render for BrowserWindow {
                     )
                 })
                 .child(
-                    floating(div().id("sidebar-peek"))
+                    div()
+                        .id("sidebar-peek")
+                        .absolute()
+                        .occlude()
                         .top(px(peek_top))
                         .bottom(px(layout::CARD_INSET * lifted))
                         .w(px(sidebar_width))
                         .when(right, |d| d.right(px(peek_frame.inset)))
                         .when(!right, |d| d.left(px(peek_frame.inset)))
-                        .overflow_hidden()
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             this.pointer_in_peek = *hovered;
                             if *hovered {
@@ -1519,8 +1528,9 @@ impl Render for BrowserWindow {
                             }
                         }))
                         .opacity(peek_frame.opacity)
-                        .child(div().absolute().inset_0().opacity(ground).child(backdrop))
-                        .child(peek),
+                        .child(backdrop)
+                        .child(div().size_full().overflow_hidden().child(peek))
+                        .child(rim),
                 )
             })
             .on_modifiers_changed(cx.listener(

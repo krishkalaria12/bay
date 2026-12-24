@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use bay_theme::Theme;
-use bay_theme::design::Depth;
+use bay_theme::design::{Depth, Roles};
 use bay_theme::surface::{GlassState, SurfaceLook, SurfaceRole};
 use gpui::{
     AnyElement, App, BackdropAppearance, Bounds, BoxShadow, Corners, Element, ElementId,
@@ -13,6 +13,9 @@ use gpui::{
 };
 
 use super::ink;
+
+/// How far down the light on a control's top reaches, in points.
+const SHINE: f32 = 1.;
 
 thread_local! {
     static REDUCE_TRANSPARENCY: Cell<bool> = const { Cell::new(false) };
@@ -67,7 +70,7 @@ pub fn shadow(depth: Depth, dark: bool) -> Vec<BoxShadow> {
     vec![box_shadow(depth.shadow(dark))]
 }
 
-fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
+pub(crate) fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
     BoxShadow {
         color: gpui::hsla(0., 0., 0., s.alpha),
         offset: gpui::point(px(0.), px(s.down)),
@@ -75,6 +78,40 @@ fn box_shadow(s: bay_theme::design::Shadow) -> BoxShadow {
         spread_radius: px(0.),
         inset: false,
     }
+}
+
+/// The light along the top of a control on the glass frame, and none on a solid one.
+pub fn shine(roles: &Roles) -> Vec<BoxShadow> {
+    let light = |color| BoxShadow {
+        color: ink(color).into(),
+        offset: gpui::point(px(0.), px(SHINE)),
+        blur_radius: px(0.),
+        spread_radius: px(0.),
+        inset: true,
+    };
+    roles.shine.map(light).into_iter().collect()
+}
+
+/// The shine and, in light, the small shadow of what's raised from the glass frame: the shown tab. In dark its fill is
+/// a wash, which a shadow under it would dull.
+pub fn raised(roles: &Roles) -> Vec<BoxShadow> {
+    let mut lit = shine(roles);
+    if roles.shine.is_some() && !roles.dark {
+        lit.push(box_shadow(Depth::Knob.shadow(false)));
+    }
+    lit
+}
+
+/// Shadows round a shape with corners of `radius`, and none inside it, where glass would show them.
+pub(crate) fn outside_shadows(radius: Pixels, shadows: Vec<BoxShadow>) -> impl IntoElement {
+    canvas(
+        |_, _, _| {},
+        move |bounds, (), window, _| {
+            window.paint_outside_shadows(bounds, Corners::all(radius), &shadows);
+        },
+    )
+    .absolute()
+    .inset_0()
 }
 
 /// A floating surface round its children. It adds no padding.
@@ -173,16 +210,7 @@ impl RenderOnce for Surface {
             .flex_col()
             .min_h_0()
             .group_opacity(self.shown)
-            .child(
-                canvas(
-                    |_, _, _| {},
-                    move |bounds, (), window, _| {
-                        window.paint_outside_shadows(bounds, Corners::all(radius), &shadows);
-                    },
-                )
-                .absolute()
-                .inset_0(),
-            )
+            .child(outside_shadows(radius, shadows))
             .child(body)
     }
 }

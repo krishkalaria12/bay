@@ -4,8 +4,10 @@
 use bay_runtime::sidebar::{DragSource, Row, RowKind, Section};
 use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
-use bay_theme::design::{Ground, Roles, TextRole, corner, space};
-use bay_widgets::ui::{IconButton, IconButtonSize, Ring, even_digits, ink, text, typed};
+use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
+use bay_widgets::ui::{
+    IconButton, IconButtonSize, Ring, even_digits, ink, raised, shadow, shine, text, typed,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, Modifiers, MouseButton, Role, SharedString,
@@ -450,8 +452,8 @@ impl RowContext {
             .into_any_element()
     }
 
-    /// A pinned tab's tile. The shown one is in a ring; the others rest on a faint fill and an edge. They're painted
-    /// the same in a glass window, where the frame under them is the glass.
+    /// A pinned tab's tile. The shown one is in a ring; the others rest on a faint fill and an edge. A glass window's
+    /// are painted too, since the frame under them is the glass: clearer, with light along their top.
     fn tile(&self, id: &str, tile_width: f64, cx: &mut Context<BrowserWindow>) -> AnyElement {
         let (theme, r) = (&self.theme, &self.roles);
         let key = format!("t:{id}");
@@ -516,10 +518,14 @@ impl RowContext {
             .aria_label(SharedString::from(title.clone()))
             .when(self.is_outlined(&key), |t| t.aria_active_descendant())
             .when(selected && picture.is_none(), |t| t.bg(self.card.fill))
+            .when(selected && r.shine.is_some(), |t| {
+                t.shadow(shadow(Depth::Knob, theme.dark))
+            })
             .when(!selected, |t| {
                 t.bg(ink(if multi { r.selected } else { r.control }))
                     .border(px(if multi { 1. } else { 0.5 }))
                     .border_color(ink(if multi { r.mark_edge } else { r.control_edge }))
+                    .shadow(shine(r))
                     .hover(move |t| t.bg(hover))
                     .active(move |t| t.bg(press))
             })
@@ -828,6 +834,7 @@ impl RowContext {
                         .bottom(px(-offset))
                         .rounded(px(corner::CONTROL))
                         .bg(self.card.fill)
+                        .shadow(raised(r))
                         .border(px(SelectedRow::border(r)))
                         .border_color(self.card.edge)
                         .pointer_events_none()

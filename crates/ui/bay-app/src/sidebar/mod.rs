@@ -34,7 +34,7 @@ use bay_state::Browser;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner};
 use bay_widgets::Icon;
-use bay_widgets::ui::{IconButton, IconButtonSize, Ring, focus_ring, ink, typed};
+use bay_widgets::ui::{IconButton, IconButtonSize, Ring, focus_ring, ink, shine, typed};
 use gpui::{
     AnyElement, App, Context, CursorStyle, DragMoveEvent, ExternalPaths, KeyBinding, MouseButton,
     Pixels, Point, Role, Window, actions, div, prelude::*, px,
@@ -519,9 +519,10 @@ fn address_field(
         .flex()
         .items_center()
         .rounded(px(corner::CONTROL))
-        .border(px(1.))
+        .border(px(if roles.shine.is_some() { 0.5 } else { 1. }))
         .border_color(ink(roles.control_edge))
         .bg(ink(roles.control))
+        .shadow(shine(roles))
         .hover(move |b| b.bg(hover))
         .text_color(ink(if url.is_empty() {
             roles.text_faint

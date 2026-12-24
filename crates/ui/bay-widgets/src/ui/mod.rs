@@ -50,9 +50,10 @@ pub use panel::{
 };
 pub use row::{MenuRow, Row, found_tint, group, section_header};
 pub use surface::{
-    Surface, frame_on_glass, glass_state, reduce_transparency, see_through,
-    set_reduce_transparency, shadow, surface_look, surface_presence,
+    Surface, frame_on_glass, glass_state, raised, reduce_transparency, see_through,
+    set_reduce_transparency, shadow, shine, surface_look, surface_presence,
 };
+pub(crate) use surface::{box_shadow, outside_shadows};
 
 use std::sync::{Arc, LazyLock};
 

@@ -2,7 +2,7 @@
 
 use bay_theme::design::{Roles, TextRole, corner};
 use bay_widgets::Icon;
-use bay_widgets::ui::{Ring, Spinner, ink, text};
+use bay_widgets::ui::{Ring, Spinner, ink, shine, text};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 use serde_json::json;
 
@@ -71,6 +71,7 @@ pub fn render(
                     .bg(ink(roles.control))
                     .border(px(1.))
                     .border_color(ink(roles.control_edge))
+                    .shadow(shine(roles))
                     .when(!downloading, |d| {
                         d.hover(move |d| d.bg(hover))
                             .active(move |d| d.bg(pressed))

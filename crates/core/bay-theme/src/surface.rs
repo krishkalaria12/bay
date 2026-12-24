@@ -109,8 +109,18 @@ const SPACE_SHARE: f32 = 0.15;
 const GLASS_SHADES_LIGHT: [u32; 2] = [0x60_6060, 0xff_ffff];
 const GLASS_SHADES_DARK: [u32; 2] = [0x18_1818, 0x70_7070];
 
+/// The darkest and the lightest that Liquid Glass gets over a page.
+pub(crate) fn glass_shades(dark: bool) -> [Rgba; 2] {
+    let shades = if dark {
+        GLASS_SHADES_DARK
+    } else {
+        GLASS_SHADES_LIGHT
+    };
+    shades.map(rgb)
+}
+
 /// The soft shadow round glass.
-const GLASS_SHADOWS: [Shadow; 2] = [
+pub const GLASS_SHADOWS: [Shadow; 2] = [
     Shadow {
         down: 2.5,
         blur: 10.,
@@ -172,12 +182,8 @@ impl Theme {
             a: share,
             ..over(toward_space, solid.panel)
         };
-        let shades = if self.dark {
-            GLASS_SHADES_DARK
-        } else {
-            GLASS_SHADES_LIGHT
-        };
-        let roles = self.roles_over(shades.map(|shade| over(tint, rgb(shade))), solid.panel);
+        let shades = glass_shades(self.dark);
+        let roles = self.roles_over(shades.map(|shade| over(tint, shade)), solid.panel);
         // What's behind glass changes, so its second text also reads on a chosen row, and there's none fainter.
         let second = roles.text_second;
         let chosen = roles.ground.map(|under| over(roles.selected, under));
