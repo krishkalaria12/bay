@@ -578,7 +578,7 @@ impl Gallery {
         ]
     }
 
-    /// The two questions and a panel of tools.
+    /// The questions and a panel of tools.
     fn panels(&self, r: &Roles, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let theme = self.look.theme(false);
         let dialog = solid_look(SurfaceRole::Dialog, &theme);
@@ -601,6 +601,14 @@ impl Gallery {
             d,
             "Close 5 Tabs",
             ButtonKind::Destructive,
+        );
+        let ask_narrow = answers(
+            Question::new("Close 120 tabs?", &dialog)
+                .message("The answers go under the first button when there’s no room beside it.")
+                .lead(Some(Button::new("always-close", "Always Close Tabs", d))),
+            d,
+            "Close 120 Tabs",
+            ButtonKind::Main,
         );
         let form = answers(
             Question::new("Bookmark added", &popover)
@@ -643,6 +651,12 @@ impl Gallery {
             .child(MenuRow::new("panel-more", "Site Settings", p).icon("gearshape"));
         vec![
             framed(&dialog, "Dialog", 400., ask.into_any_element()),
+            framed(
+                &dialog,
+                "Dialog in a narrow window",
+                372.,
+                ask_narrow.into_any_element(),
+            ),
             framed(
                 &popover,
                 "Question in a popover",
