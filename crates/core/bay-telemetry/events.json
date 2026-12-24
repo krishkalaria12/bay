@@ -28,9 +28,10 @@
     },
     "app_session_ended": {
       "group": "Usage",
-      "line": "How many minutes the session lasted.",
+      "line": "How many minutes the session lasted, and whether the system or another program ended it.",
       "fields": {
-        "duration_minutes": "number"
+        "duration_minutes": "number",
+        "terminated": "boolean"
       }
     },
     "browser_action": {

@@ -23,7 +23,10 @@ fn main() {
             ),
         ),
         ("app_freeze", json!({"freeze_ms":600,"activity":"forced"})),
-        ("app_session_ended", json!({"duration_minutes":7})),
+        (
+            "app_session_ended",
+            json!({"duration_minutes":7,"terminated":true}),
+        ),
     ];
     for (index, (event, props)) in cases.into_iter().enumerate() {
         assert!(client.record(event, props, id(10 + index as u8), now));

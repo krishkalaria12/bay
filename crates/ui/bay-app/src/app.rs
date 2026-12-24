@@ -119,6 +119,9 @@ pub enum Inbound {
     /// A check's menu command, run with this window in front (test instances never make a window key).
     MenuIn(String, String),
     App(AppEvent),
+    /// The system or another program is ending Bay (SIGTERM): save, then let go of this.
+    #[cfg(unix)]
+    Terminated(bay_runtime::termination::Saving),
     /// The page's history for Back's or Forward's list.
     HistoryMenu {
         request: HistoryPopup,
@@ -285,6 +288,8 @@ pub(crate) fn launch() {
             });
         }
         listen(&sender);
+        #[cfg(unix)]
+        save_on_termination(sender.clone(), cx);
         start_refresh_channel(cx);
         prewarm_text_system(cx);
         shell.update(cx, |shell, cx| shell.start(cx));
@@ -381,6 +386,26 @@ pub(crate) fn launch() {
         .detach();
     });
     APP.with_borrow_mut(|slot| *slot = Some(app));
+}
+
+/// SIGTERM ends Bay without a quit, so it saves first. It joins the queue behind the changes already reported.
+#[cfg(unix)]
+fn save_on_termination(queue: UnboundedSender<Inbound>, cx: &mut App) {
+    use bay_runtime::termination;
+    let (to, mut terminated) = unbounded();
+    let watching = termination::watch(termination::DEADLINE, move |saving| {
+        let _ = to.unbounded_send(saving);
+    });
+    if let Err(error) = watching {
+        eprintln!("bay: changes won't be saved if Bay is terminated: {error}");
+        return;
+    }
+    cx.spawn(async move |_| {
+        if let Some(saving) = terminated.next().await {
+            let _ = queue.unbounded_send(Inbound::Terminated(saving));
+        }
+    })
+    .detach();
 }
 
 /// The engine's and AppKit's reports, queued.
@@ -2361,6 +2386,11 @@ impl Shell {
                 });
                 self.quit(cx);
             }
+            #[cfg(unix)]
+            Inbound::Terminated(saving) => {
+                self.terminated(cx);
+                drop(saving);
+            }
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
@@ -2598,19 +2628,38 @@ impl Shell {
             host::reply_terminate(false);
             return;
         }
+        self.save_and_stop(crate::sync::QUIT_DEADLINE, false, cx);
+        host::reply_terminate(true);
+    }
+
+    /// Saves everything without a question. The session goes first: the system may not wait for the rest.
+    #[cfg(unix)]
+    fn terminated(&mut self, cx: &mut Context<Self>) {
+        self.save_session();
+        // A quit under way has already stopped the rest.
+        if self.quitting {
+            return;
+        }
+        self.save_and_stop(crate::sync::TERMINATION_DEADLINE, true, cx);
+    }
+
+    fn save_and_stop(&mut self, sync_deadline: Duration, terminated: bool, cx: &mut Context<Self>) {
         self.quitting = true;
         crate::easel::flush(cx);
         crate::live::flush();
         crate::plugins::shutdown();
-        crate::sync::prepare_quit();
-        crate::telemetry::prepare_quit();
+        crate::sync::prepare_quit(sync_deadline);
+        crate::telemetry::prepare_quit(terminated);
         self.engine.flush_bookmark_cache(&self.store);
+        self.save_session();
+    }
+
+    fn save_session(&mut self) {
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
         {
             eprintln!("bay: the session couldn't be saved: {error}");
         }
-        host::reply_terminate(true);
     }
 
     /// Keep polling for active harness clients and when file watching is unavailable.
