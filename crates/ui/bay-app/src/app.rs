@@ -547,7 +547,7 @@ impl Shell {
         let (saver, launch_problem) =
             data_dir().map_or((None, None), |dir| Saver::launch(&mut store, dir));
         if let Some(problem) = &launch_problem {
-            eprintln!("bay: the saved session couldn't be loaded: {problem:?}");
+            eprintln!("bay: the saved session couldn’t be loaded: {problem:?}");
         }
         crate::diagnostics::session_loaded(launch_problem.as_ref());
         Self {
@@ -678,15 +678,15 @@ impl Shell {
                 if other_version {
                     "Your saved tabs are from another version of Bay"
                 } else {
-                    "Bay couldn't read your saved tabs"
+                    "Bay couldn’t read your saved tabs"
                 },
             )
             .message("Bay started fresh and kept the old file.")
             .reveal(kept.to_string_lossy().into_owned())
             .stays_ms(30_000),
             LaunchProblem::NotSaving(_) => {
-                bay_host::Toast::new("exclamationmark.triangle", "Bay can't open your saved tabs")
-                    .message("Tabs you open now won't be saved. Check your disk, then restart Bay.")
+                bay_host::Toast::new("exclamationmark.triangle", "Bay can’t open your saved tabs")
+                    .message("Tabs you open now won’t be saved. Check your disk, then restart Bay.")
                     .stays_ms(30_000)
             }
         };

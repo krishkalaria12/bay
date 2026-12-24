@@ -802,9 +802,9 @@ pub fn warning_notes(result: &Value) -> Vec<String> {
 pub fn link_rules_note(skipped: usize) -> Option<String> {
     match skipped {
         0 => None,
-        1 => Some("1 link rule from Arc wasn't imported. Add it in Settings › Links.".to_owned()),
+        1 => Some("1 link rule from Arc wasn’t imported. Add it in Settings › Tabs & Windows › Links and Little Bay.".to_owned()),
         n => Some(format!(
-            "{n} link rules from Arc weren't imported. Add them in Settings › Links."
+            "{n} link rules from Arc weren’t imported. Add them in Settings › Tabs & Windows › Links and Little Bay."
         )),
     }
 }
