@@ -430,7 +430,11 @@ fn header_tools(
     let trailing = TRAIL_CENTER - BUTTON / 2.;
     let nav_width = 3. * BUTTON + 2. * NAV_GAP;
     let mut out = Vec::new();
-    if width >= leading + BUTTON / 2. + NAV_GAP + nav_width + trailing {
+    // What's left between the toggle and Back beyond the usual gap.
+    let spare = width - (leading + BUTTON / 2. + NAV_GAP + nav_width + trailing);
+    if spare >= 0. {
+        // Almost the usual gap looks like a mistake, so the toggle takes up the first of it.
+        let leading = leading + spare.min(bay_theme::design::space::HAIR);
         let (shell, w) = (view.shell.clone(), view.id.clone());
         let symbol = if right {
             "sidebar.right"

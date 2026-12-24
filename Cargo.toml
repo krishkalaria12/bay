@@ -60,6 +60,7 @@ bay-live-ui = { path = "crates/ui/bay-live-ui" }
 bay-media = { path = "crates/ui/bay-media" }
 bay-new-tab = { path = "crates/ui/bay-new-tab" }
 bay-onboarding = { path = "crates/ui/bay-onboarding" }
+bay-parts = { path = "crates/ui/bay-parts" }
 bay-pages = { path = "crates/ui/bay-pages" }
 bay-platform = { path = "crates/ui/bay-platform" }
 bay-plugins-ui = { path = "crates/ui/bay-plugins-ui" }

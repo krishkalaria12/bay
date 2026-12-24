@@ -23,7 +23,7 @@ use gpui::Context;
 use serde_json::Value;
 
 pub struct ImportFlow {
-    pub(super) host: Rc<dyn AppHost>,
+    pub host: Rc<dyn AppHost>,
     pub step: Step,
     pub browsers: Vec<BrowserSource>,
     pub source: Option<BrowserSource>,
@@ -31,28 +31,28 @@ pub struct ImportFlow {
     pub spaces: Vec<String>,
     pub kinds: BTreeSet<String>,
     /// The space the first profile's data goes into.
-    pub(super) target: String,
+    pub target: String,
     pub status: Vec<(String, Status)>,
     pub failures: Vec<Failure>,
     pub counts: Counts,
-    pub(super) preparing: usize,
+    pub preparing: usize,
     pub error: Option<String>,
     pub unlocking: bool,
-    pub(super) dia_status: DiaStatus,
-    pub(super) full_disk_access: bool,
-    pub(super) safari_cookies: bool,
+    pub dia_status: DiaStatus,
+    pub full_disk_access: bool,
+    pub safari_cookies: bool,
     pub ask_primary_password: bool,
     /// What was left behind, shown at the end.
     pub notes: Vec<String>,
     /// The browser asked for when the window opened (onboarding's "Where are you coming from?").
-    pub(super) requested: Option<String>,
+    pub requested: Option<String>,
     cancel: Arc<AtomicBool>,
     /// The browser chosen last: an answer about an earlier choice isn't shown for this one.
     choice: u64,
     job: String,
     ready_job: Option<String>,
     sharing_period: Option<u64>,
-    pub(super) locked: Vec<Locked>,
+    pub locked: Vec<Locked>,
     dia: DiaTabs,
 }
 
@@ -139,7 +139,7 @@ impl ImportFlow {
         self.source.as_ref().is_some_and(BrowserSource::is_arc)
     }
 
-    pub(super) fn is_dia_tabs(&self) -> bool {
+    pub fn is_dia_tabs(&self) -> bool {
         self.source.as_ref().is_some_and(BrowserSource::is_dia_tabs)
     }
 
@@ -175,7 +175,7 @@ impl ImportFlow {
         cx.notify();
     }
 
-    pub(super) fn toggle_kind(&mut self, kind: &str, cx: &mut Context<Self>) {
+    pub fn toggle_kind(&mut self, kind: &str, cx: &mut Context<Self>) {
         if !self.kinds.remove(kind) {
             self.kinds.insert(kind.to_owned());
         }
@@ -193,7 +193,7 @@ impl ImportFlow {
     }
 
     /// Continue: the step that asks more, the keychain's step, or the import.
-    pub(super) fn next(&mut self, cx: &mut Context<Self>) {
+    pub fn next(&mut self, cx: &mut Context<Self>) {
         let Some(source) = self.source.clone() else {
             return;
         };
@@ -217,7 +217,7 @@ impl ImportFlow {
     }
 
     /// Unlock only after the person chooses Continue; test copies use an injected secret.
-    pub(super) fn unlock(&mut self, cx: &mut Context<Self>) {
+    pub fn unlock(&mut self, cx: &mut Context<Self>) {
         if self.unlocking {
             return;
         }
@@ -257,23 +257,23 @@ impl ImportFlow {
         .detach();
     }
 
-    pub(super) fn unlock_primary(&mut self, password: &str, cx: &mut Context<Self>) {
+    pub fn unlock_primary(&mut self, password: &str, cx: &mut Context<Self>) {
         run::unlock_primary(self, password, cx);
     }
 
-    pub(super) fn safari(&mut self, path: Option<String>, cx: &mut Context<Self>) {
+    pub fn safari(&mut self, path: Option<String>, cx: &mut Context<Self>) {
         run::safari(self, path, cx);
     }
 
-    pub(super) fn dia(&mut self, cx: &mut Context<Self>) {
+    pub fn dia(&mut self, cx: &mut Context<Self>) {
         run::dia(self, true, cx);
     }
 
-    pub(super) fn refresh_dia(&mut self, cx: &mut Context<Self>) {
+    pub fn refresh_dia(&mut self, cx: &mut Context<Self>) {
         run::dia(self, false, cx);
     }
 
-    pub(super) fn recheck_access(&mut self, cx: &mut Context<Self>) {
+    pub fn recheck_access(&mut self, cx: &mut Context<Self>) {
         if self.step == Step::Safari {
             self.full_disk_access = safari_access();
             cx.notify();
@@ -305,7 +305,7 @@ impl ImportFlow {
         .detach();
     }
 
-    pub(super) fn open_dia(&mut self, cx: &mut Context<Self>) {
+    pub fn open_dia(&mut self, cx: &mut Context<Self>) {
         bay_platform::services::call("import.openDia", &serde_json::json!({}), |_| {});
         self.refresh_dia(cx);
     }
@@ -379,7 +379,7 @@ impl ImportFlow {
         .detach();
     }
 
-    pub(super) fn choose_safari(&mut self, cx: &mut Context<Self>) {
+    pub fn choose_safari(&mut self, cx: &mut Context<Self>) {
         let paths = cx.prompt_for_paths(gpui::PathPromptOptions {
             files: true,
             directories: true,
@@ -399,7 +399,7 @@ impl ImportFlow {
     }
 
     /// A bookmarks HTML file into the target space (importHtml).
-    pub(super) fn import_html(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
+    pub fn import_html(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
         let Ok(html) = std::fs::read_to_string(path) else {
             self.error = Some(
                 "Couldn’t read that file. Choose a bookmarks HTML file that another browser saved."
@@ -425,7 +425,7 @@ impl ImportFlow {
     }
 
     /// Asks for a bookmarks HTML file, then imports it.
-    pub(super) fn choose_html(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
+    pub fn choose_html(&mut self, window: &gpui::Window, cx: &mut Context<Self>) {
         let owner = window.window_handle();
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         {
@@ -494,7 +494,7 @@ impl ImportFlow {
         bay_platform::services::ask("import.begin", &serde_json::json!({"job": self.job}));
     }
 
-    pub(super) fn set_target(&mut self, space: &str, cx: &mut Context<Self>) {
+    pub fn set_target(&mut self, space: &str, cx: &mut Context<Self>) {
         self.target = space.to_owned();
         cx.notify();
     }

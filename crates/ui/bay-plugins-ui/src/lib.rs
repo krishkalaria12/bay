@@ -4,5 +4,4 @@ mod service;
 pub use service::*;
 pub mod native;
 pub mod panel;
-pub mod settings;
 pub mod toolbar;

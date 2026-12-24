@@ -3,7 +3,8 @@
 use std::rc::Rc;
 
 use bay_host::AppHost;
-use bay_media::{Host, Media, MediaContext, MediaHost, MediaWindow, Page};
+use bay_media::{Host, Media, MediaContext, MediaHost, MediaWindow};
+use bay_platform::LivePage;
 use bay_theme::Theme;
 use bay_theme::design::Ground;
 use gpui::{AnyElement, App, Context, IntoElement, Styled, div, px};
@@ -19,7 +20,7 @@ impl Shell {
             media: &mut self.media,
             pages: &self.pages,
             live: &|id| {
-                self.live.get(id).map(|live| Page {
+                self.live.get(id).map(|live| LivePage {
                     view: live.page(),
                     document: live.document_stamp(),
                 })

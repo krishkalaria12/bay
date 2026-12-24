@@ -1,13 +1,14 @@
 //! `bay://design`, in development builds only: every shared control in every state, drawn by the code the app uses, in
 //! any look a window can have.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 
 use bay_theme::Theme;
 use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, IntoElement, ParentElement, Render, SharedString,
-    Styled, Window, div, prelude::*, px,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, Context, Entity, IntoElement,
+    ParentElement, Pixels, Render, ScrollHandle, SharedString, Styled, WeakEntity, Window, div,
+    point, prelude::*, px,
 };
 
 use super::{
@@ -111,6 +112,9 @@ pub struct Gallery {
     part: Part,
     look: Look,
     samples: Samples,
+    scroll: ScrollHandle,
+    /// Only the samples, to take a picture of.
+    bare: bool,
     empty: Entity<TextInput>,
     filled: Entity<TextInput>,
     search: Entity<TextInput>,
@@ -127,8 +131,11 @@ impl Gallery {
                 field
             })
         };
+        SHOWN.set(Some((window.window_handle(), cx.weak_entity())));
         Self {
             prompts,
+            scroll: ScrollHandle::new(),
+            bare: false,
             part: Part::Buttons,
             look: Look {
                 color: 1,
@@ -1060,7 +1067,54 @@ struct Float {
 }
 
 thread_local! {
+    /// The gallery opened last.
+    static SHOWN: RefCell<Option<(AnyWindowHandle, WeakEntity<Gallery>)>> = const { RefCell::new(None) };
     static FLOAT: Cell<Float> = const { Cell::new(Float { open: false, shown: None, bare: false }) };
+}
+
+/// What the open gallery shows of a part, for a picture of it.
+pub struct Shown {
+    pub window: AnyWindowHandle,
+    /// Where the samples are in the window.
+    pub bounds: Bounds<Pixels>,
+    /// How many pictures it takes to show all of the part.
+    pub pages: usize,
+}
+
+/// The names of the gallery's parts.
+pub fn parts() -> impl Iterator<Item = &'static str> {
+    Part::ALL.into_iter().map(|(_, name, _)| name)
+}
+
+/// Has the open gallery show nothing but one part's samples, scrolled to `page`: `{"part": "Buttons", "dark": true,
+/// "page": 0}`. `None` if no gallery is open or it has no such part. `Shown` is as last drawn.
+pub fn show(command: &serde_json::Value, cx: &mut App) -> Option<Shown> {
+    let (window, gallery) = SHOWN.with_borrow(Clone::clone)?;
+    let (part, ..) = Part::ALL
+        .into_iter()
+        .find(|(_, name, _)| command["part"] == *name)?;
+    let dark = command["dark"].as_bool().unwrap_or(false);
+    let page = command["page"].as_u64().unwrap_or(0);
+    gallery
+        .update(cx, |view, cx| {
+            let bounds = view.scroll.bounds();
+            let height = f32::from(bounds.size.height).max(1.);
+            let rest = f32::from(view.scroll.max_offset().y);
+            view.part = part;
+            view.bare = true;
+            view.look.dark = dark;
+            // Glass isn't in a picture of the window.
+            view.look.material = 1;
+            view.scroll
+                .set_offset(point(px(0.), px(-(page as f32 * height).min(rest))));
+            cx.notify();
+            Shown {
+                window,
+                bounds,
+                pages: 1 + (rest / height).ceil() as usize,
+            }
+        })
+        .ok()
 }
 
 /// Sets the floating samples: `{"open": true, "shown": 0.5, "bare": true}`.
@@ -1194,26 +1248,33 @@ impl Render for Gallery {
                     }))
             }));
         let width = if self.look.width == 0 { 760. } else { 340. };
-        div()
-            .size_full()
-            .flex()
-            .bg(gpui::linear_gradient(
+        let ground: gpui::Background = if self.bare {
+            // A gradient's grain makes a picture many times larger.
+            ink(r.ground[0]).into()
+        } else {
+            gpui::linear_gradient(
                 180.,
                 gpui::linear_color_stop(ink(r.ground[0]), 0.),
                 gpui::linear_color_stop(ink(r.ground[1]), 1.),
-            ))
-            .child(parts)
+            )
+        };
+        div()
+            .size_full()
+            .flex()
+            .bg(ground)
+            .when(!self.bare, |gallery| gallery.child(parts))
             .child(
                 div()
                     .id("gallery")
                     .flex_1()
                     .min_w_0()
                     .overflow_y_scroll()
+                    .track_scroll(&self.scroll)
                     .p(px(space::PAGE))
                     .flex()
                     .flex_col()
                     .gap(px(space::PAGE))
-                    .child(self.switches(r, cx))
+                    .when(!self.bare, |samples| samples.child(self.switches(r, cx)))
                     .child(
                         div()
                             .w_full()

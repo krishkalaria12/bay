@@ -131,6 +131,10 @@ pub trait AppHost {
     fn move_tab_to_space(&self, tab: &str, space: &str, window: &str, cx: &mut App);
     fn ask_done(&self) -> bool;
     fn set_sharing(&self, on: bool, source: &'static str, cx: &mut App);
+    /// Import from Another Browser, showing `browser` first when it's given.
+    fn import(&self, browser: Option<&str>, cx: &mut App);
+    /// Whether the Settings window is open.
+    fn settings_open(&self, cx: &App) -> bool;
     fn open_feedback(&self, cx: &mut App);
     fn whats_sent(&self, cx: &mut App);
     fn dismiss_ask(&self, cx: &mut App);

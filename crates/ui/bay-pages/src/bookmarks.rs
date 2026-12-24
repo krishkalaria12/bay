@@ -4,6 +4,7 @@
 use std::rc::Rc;
 
 use bay_host::{HostExt, Toast};
+use bay_parts::page::{Host, open_from_page, page_favicon, page_theme};
 use bay_runtime::bookmarks_page::{
     Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
     list_ids, path_label, select,
@@ -29,8 +30,6 @@ use gpui::{
 };
 
 use super::folder_tree::{FolderState, FolderTree};
-use super::{open_from_page, page_favicon, page_theme};
-use crate::Host;
 
 const ROW: f32 = ListRow::HEIGHT;
 const TREE_ROW: f32 = ListRow::HEIGHT;
@@ -216,7 +215,7 @@ impl BookmarksPage {
                 match choice.as_deref() {
                     Some("bookmark") => this.edit(None, false, cx),
                     Some("folder") => this.edit(None, true, cx),
-                    Some("import") => bay_import_ui::open(None, cx),
+                    Some("import") => this.host.import(None, cx),
                     _ => {}
                 }
             });
@@ -411,7 +410,7 @@ impl BookmarksPage {
             })
             .collect();
         let this = cx.weak_entity();
-        super::window_menu(
+        bay_parts::page::window_menu(
             &self.host,
             &self.window_id,
             items,

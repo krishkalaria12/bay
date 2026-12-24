@@ -497,7 +497,7 @@ impl crate::window::BrowserWindow {
                 .top(px(f.y as f32 - side / 2.))
                 .size(px(side))
                 .opacity(f.opacity as f32)
-                .child(crate::pages::downloads::file_icon_element(
+                .child(bay_parts::downloads::file_icon_element(
                     &flight.path,
                     side,
                     bay_widgets::color(&theme.icon),

@@ -6,9 +6,8 @@ pub const SMALL_BUTTON: f32 = 24.;
 
 /// The leading buttons: where the first starts, and from one's start to the next's.
 const FIRST: f32 = 6.;
-const PITCH: f32 = 35.4;
-/// The last leading button to the address.
-const TO_ADDRESS: f32 = 3.;
+const LEADING_GAP: f32 = 5.;
+const PITCH: f32 = BUTTON + LEADING_GAP;
 /// Between two trailing buttons, and from them to the address.
 const GAP: f32 = 2.;
 const BEFORE_BUTTONS: f32 = 6.;
@@ -180,7 +179,7 @@ fn place(bar: &Toolbar, keep: Keep) -> Plan {
     let mut count = 0;
     let mut lead = |shown: bool| {
         shown.then(|| {
-            let at = bar.window_start + (FIRST + PITCH * count as f32).round();
+            let at = bar.window_start + FIRST + PITCH * count as f32;
             count += 1;
             at
         })
@@ -190,7 +189,7 @@ fn place(bar: &Toolbar, keep: Keep) -> Plan {
     plan.forward = lead(keep.forward);
     plan.reload = lead(keep.reload);
     let last = plan.reload.or(plan.forward).or(plan.back).or(plan.sidebar);
-    plan.address = last.map_or(bar.window_start + EDGE, |at| at + BUTTON + TO_ADDRESS);
+    plan.address = last.map_or(bar.window_start + EDGE, |at| at + PITCH);
     let inner = trailing(bar, &mut plan, bar.sidebar == Some(End::Trailing), EDGE);
     let end = inner.map_or(bar.width - bar.window_end - ADDRESS_EDGE, |at| {
         at - BEFORE_BUTTONS
@@ -392,9 +391,9 @@ mod tests {
         let plan = plan(&wide);
         assert_eq!(
             [plan.sidebar, plan.back, plan.forward, plan.reload],
-            [Some(6.), Some(41.), Some(77.), Some(112.)]
+            [Some(6.), Some(41.), Some(76.), Some(111.)]
         );
-        assert_eq!(plan.address, 145.);
+        assert_eq!(plan.address, 146.);
         assert_eq!(plan.split, Some(962.));
         assert_eq!((plan.extras, plan.extras_at), (3, 870.));
         assert_eq!(plan.tools, Some(758.));

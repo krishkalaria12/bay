@@ -4,8 +4,8 @@
 use std::rc::Rc;
 
 use bay_host::HostExt;
-use bay_pages::downloads::{DownloadsList, Place};
-use bay_pages::page_theme;
+use bay_parts::downloads::{DownloadsList, Place};
+use bay_parts::page::page_theme;
 use bay_runtime::library::lists::{
     LIBRARY_RAIL, SPACE_COLUMN, SPACE_COLUMN_GAP, SPACES_PAD, SpaceColumn, library_width,
     public_space_ids, space_columns,

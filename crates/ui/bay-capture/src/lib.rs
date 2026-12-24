@@ -23,13 +23,13 @@ use bay_runtime::capture::session::{
     Taken,
 };
 use bay_runtime::capture::{CaptureKind, capture_name};
+use bay_runtime::library::actions::available_path;
 use bay_runtime::library::doc::{CaptureSource, LibraryMedia, file_name_of};
 use gpui::{App, Entity, Global};
 use serde_json::Value;
 
 use bay_host::Toast;
-use bay_library::sharing::sheet;
-pub use host::{CaptureHost, CapturePages, Host, PageAction};
+pub use host::{CaptureHost, CapturePages, Host, PageAction, PlacedOnEasel};
 
 pub use layer::layer;
 pub use quote::share_selection_quote;
@@ -487,7 +487,7 @@ fn downloads_dir() -> Option<PathBuf> {
 
 /// A copy in Downloads named `name` (numbered when that's taken): its path (saveImage).
 fn save_to_downloads(path: &str, name: &str) -> Option<String> {
-    let target = bay_library::library::free_path(&downloads_dir()?, name, "png");
+    let target = available_path(&downloads_dir()?, name, "png", Path::exists);
     std::fs::copy(path, &target).ok()?;
     Some(target.to_string_lossy().into_owned())
 }
@@ -579,7 +579,7 @@ fn share(host: &Host, tab_id: &str, cx: &mut App) {
     ) else {
         return;
     };
-    sheet::share_file(&image.path, &session.name, None, &window);
+    bay_parts::share::share_file(&image.path, &session.name, None, &window);
 }
 
 /// Copy Screenshot (Developer Mode): the page as it's shown, on the clipboard.
@@ -658,22 +658,7 @@ fn keep_in_library(
     if !bay_runtime::library::lists::public_window(pages.browser(), &window) {
         return None;
     }
-    let (path, width, height) = bay_library::library::retain_image(&image.path)?;
-    let media = LibraryMedia {
-        id: pages.browser().new_id("media"),
-        name: name.to_owned(),
-        path,
-        width: f64::from(width).into(),
-        height: f64::from(height).into(),
-        created_at: pages.browser().now().into(),
-        source,
-    };
-    let kept = media.clone();
-    bay_library::library::change(cx, |d| {
-        d.add_media(kept);
-        true
-    })
-    .then_some(media)
+    pages.keep_picture(&image.path, name, source, cx)
 }
 
 /// Save to Library, or Add to Easel (`to_easel`: the Easel menu, then the capture goes once it's on one).
@@ -723,12 +708,11 @@ fn to_library(host: &Host, tab_id: &str, to_easel: bool, cx: &mut App) {
     state(cx).placing.insert(tab_id.to_owned(), generation);
     let (owner, tab) = (host.clone(), tab_id.to_owned());
     let id = media.id.clone();
-    bay_library::library::choose_easel_then(
-        &host.library(),
+    host.place_on_easel(
         &window,
         &id,
         cx,
-        move |placed, cx| {
+        Box::new(move |placed, cx| {
             if state(cx).placing.get(&tab) == Some(&generation) {
                 state(cx).placing.remove(&tab);
             }
@@ -744,22 +728,9 @@ fn to_library(host: &Host, tab_id: &str, to_easel: bool, cx: &mut App) {
                 }
             } else {
                 // A canceled menu never leaves its provisional Library copy behind.
-                let removed = bay_library::library::change(cx, |data| {
-                    if data.easels.values().any(|easel| {
-                        easel
-                            .items
-                            .iter()
-                            .any(|item| item.path.as_deref() == Some(media.path.as_str()))
-                    }) {
-                        return false;
-                    }
-                    data.media.shift_remove(&media.id).is_some()
-                });
-                if removed {
-                    let _ = std::fs::remove_file(&media.path);
-                }
+                owner.forget_picture(&media, cx);
             }
-        },
+        }),
     );
 }
 

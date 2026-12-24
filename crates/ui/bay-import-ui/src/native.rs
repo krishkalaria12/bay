@@ -86,7 +86,7 @@ fn sources() -> Vec<Source> {
 /// Browser `id`'s data folder, to unlock.
 fn source(id: &str) -> Result<Source, Failure> {
     #[cfg(target_os = "macos")]
-    return super::places()
+    return bay_parts::import::places()
         .and_then(|places| places.import_source(id))
         .ok_or_else(unavailable);
     #[cfg(not(target_os = "macos"))]
@@ -99,7 +99,7 @@ fn source(id: &str) -> Result<Source, Failure> {
 /// A browser's profile by id.
 fn resolve(id: &str, profile: &str) -> Result<(Source, Value), Failure> {
     #[cfg(target_os = "macos")]
-    return super::places()
+    return bay_parts::import::places()
         .ok_or_else(unavailable)?
         .resolve(id, profile);
     #[cfg(not(target_os = "macos"))]

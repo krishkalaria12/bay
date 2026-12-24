@@ -616,7 +616,7 @@ impl CommandBar {
                 self.available_actions = bar_actions(
                     b,
                     &self.window_id,
-                    bay_library::boosts::available(url),
+                    bay_platform::boosts::available(url),
                     |id| self.host.runs(id),
                 );
                 self.addons = None;

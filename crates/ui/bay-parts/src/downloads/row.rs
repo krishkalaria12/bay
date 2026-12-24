@@ -17,7 +17,8 @@ use gpui::{
 };
 
 use super::actions::{Place, file_exists, run_in_list, show_menu};
-use crate::{Host, tidy_name};
+use crate::page::Host;
+use crate::tidy_name;
 
 const ICON: f32 = 28.;
 /// How far the pointer goes, pressed, before it's dragging the file.

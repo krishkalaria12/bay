@@ -4,6 +4,7 @@
 pub mod a11y;
 pub mod clock;
 pub mod frames;
+pub mod layout_audit;
 
 pub mod motion;
 pub mod motion_probe;

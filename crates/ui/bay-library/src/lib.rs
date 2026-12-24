@@ -17,7 +17,7 @@ pub type Host = Rc<dyn LibraryHost>;
 pub trait LibraryHost: AppHost {
     fn boost_pages<'a>(&self, cx: &'a App) -> &'a dyn BoostPages;
     fn weak_library(&self) -> Box<dyn FnOnce() -> Option<Host>>;
-    fn pages(&self) -> bay_pages::Host;
+    fn pages(&self) -> bay_parts::page::Host;
     fn close_site(&self, tab: &str, cx: &mut App);
     fn close_tab(&self, tab: &str, cx: &mut App);
     fn new_space(&self, window: &str, cx: &mut App);
@@ -52,7 +52,7 @@ fn window_menu(
 ) {
     let pages = host.pages();
     let weak = host.weak_library();
-    bay_pages::window_menu(&pages, window, items, cx, move |_, window, choice, cx| {
+    bay_parts::page::window_menu(&pages, window, items, cx, move |_, window, choice, cx| {
         if let Some(host) = weak() {
             chosen(&host, window, choice, cx);
         }
@@ -67,7 +67,7 @@ fn window_menu_result(
     chosen: impl FnOnce(&Host, &str, Option<&str>, &mut App) + 'static,
 ) {
     let host = host.clone();
-    bay_pages::window_menu_result(
+    bay_parts::page::window_menu_result(
         &host.pages(),
         window,
         items,

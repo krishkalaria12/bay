@@ -345,7 +345,7 @@ impl Render for AppDialogView {
             SETTINGS => self.shell.read(cx).store.ui.focused_window_id.clone(),
             id => Some(id.to_owned()),
         };
-        let theme = crate::pages::page_theme(
+        let theme = bay_parts::page::page_theme(
             &self.shell.read(cx).store,
             dressed_as.as_deref().unwrap_or_default(),
             window,
@@ -365,7 +365,7 @@ impl Render for AppDialogView {
                     .map(|title| answer(DialogButton::Always, "dialog-always", title)),
             );
         if request.about_bay() {
-            question = question.icon(img(crate::import::app_icon()).size(px(space::WIDE)));
+            question = question.icon(img(bay_parts::import::app_icon()).size(px(space::WIDE)));
         }
         if let Some(title) = request.cancel_title() {
             question = question.answer(answer(DialogButton::Cancel, "dialog-cancel", title));

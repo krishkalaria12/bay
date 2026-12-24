@@ -600,14 +600,8 @@ pub fn root(
     };
     UI.with_borrow_mut(|ui| ui.roots.insert(id.into(), v.plugin.clone()));
     let roles = theme.roles(Ground::Window);
-    let restore = bay_settings::kit::action(
-        "restore-stock",
-        "Restore Bay",
-        bay_settings::kit::Kind::Normal,
-        true,
-        &roles,
-        |_, _, cx| recovery::set_safe_mode(true, cx),
-    );
+    let restore = bay_widgets::ui::Button::new("restore-stock", "Restore Bay", &roles)
+        .on_click(|_, _, cx| recovery::set_safe_mode(true, cx));
     Some((
         div()
             .size_full()

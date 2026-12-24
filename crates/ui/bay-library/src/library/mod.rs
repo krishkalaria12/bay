@@ -13,7 +13,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use bay_runtime::library::boosts::BoostsDoc;
-use bay_runtime::library::doc::{LibraryMedia, file_name_of};
+use bay_runtime::library::doc::{CaptureSource, LibraryMedia, file_name_of};
 use bay_runtime::library::lists::{fits_sidebar, public_window};
 use bay_runtime::library::{LibraryData, Section, section_of};
 use bay_state::{Browser, DataDir};
@@ -372,8 +372,50 @@ fn save_to_downloads(media: &LibraryMedia) -> Result<(), String> {
         .map_err(|_| "The image couldn’t be saved to Downloads.".into())
 }
 
+/// Keeps a copy of the picture at `path` in the Library: its media, or None when it couldn't be kept.
+pub fn keep_picture(
+    b: &Browser,
+    path: &str,
+    name: &str,
+    source: Option<CaptureSource>,
+    cx: &mut App,
+) -> Option<LibraryMedia> {
+    let (path, width, height) = retain_image(path)?;
+    let media = LibraryMedia {
+        id: b.new_id("media"),
+        name: name.to_owned(),
+        path,
+        width: f64::from(width).into(),
+        height: f64::from(height).into(),
+        created_at: b.now().into(),
+        source,
+    };
+    let kept = media.clone();
+    change(cx, |data| {
+        data.add_media(kept);
+        true
+    })
+    .then_some(media)
+}
+
+/// Takes a picture `keep_picture` kept back out, unless an Easel has it.
+pub fn forget_picture(media: &LibraryMedia, cx: &mut App) {
+    let removed = change(cx, |data| {
+        let placed = data.easels.values().any(|easel| {
+            easel
+                .items
+                .iter()
+                .any(|item| item.path.as_deref() == Some(media.path.as_str()))
+        });
+        !placed && data.media.shift_remove(&media.id).is_some()
+    });
+    if removed {
+        let _ = std::fs::remove_file(&media.path);
+    }
+}
+
 /// Copies an image into the Library's own folder as a PNG (EaselFiles.retain): its path and size.
-pub fn retain_image(path: &str) -> Option<(String, u32, u32)> {
+pub(crate) fn retain_image(path: &str) -> Option<(String, u32, u32)> {
     let image = image::ImageReader::open(path)
         .ok()?
         .with_guessed_format()
@@ -535,16 +577,11 @@ fn run_media_menu(host: &Host, window_id: &str, media: &LibraryMedia, cx: &mut A
                         );
                     }
                     Some("share") => {
-                        crate::sharing::sheet::share_file(
-                            &media.path,
-                            &media.name,
-                            None,
-                            window_id,
-                        );
+                        bay_parts::share::share_file(&media.path, &media.name, None, window_id);
                     }
                     Some("source") => {
                         if let Some(source) = &media.source {
-                            bay_pages::open_from_page(
+                            bay_parts::page::open_from_page(
                                 &host.pages(),
                                 window_id,
                                 &source.url,
@@ -804,7 +841,7 @@ pub(crate) fn edit_boost_on_site(
         return;
     }
     let url = format!("https://{site}/");
-    bay_pages::open_from_page(
+    bay_parts::page::open_from_page(
         &host.pages(),
         window_id,
         &url,

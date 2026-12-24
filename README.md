@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/ui/bay-import-ui/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
+  <img src="crates/ui/bay-parts/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
 <h1 align="center">Bay</h1>
@@ -411,7 +411,7 @@ Dusk: the sun going down over the bay, three lines of water under it. The source
 | `app-icons/*.svg` | The icons people can switch to in Settings › Appearance: Navy, Coral, Noir, Cobalt and Bridge (the Golden Gate, Bay's first icon) |
 | `new-tab-bay.svg` | The mark in one colour, on tabs with no page yet |
 
-`crates/ui/bay-import-ui/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
+`crates/ui/bay-parts/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
 task manager. `packaging/macos/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
 for the 16 and 32 slots, the full mark from 128 up. The alternates sit beside it as
 `AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The website's icons

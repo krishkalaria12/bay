@@ -113,7 +113,7 @@ pub(super) fn general(
     let import = kit::button("general-import", "Import…", kit::Kind::Normal, true, roles)
         .on_click({
             let host = host.clone();
-            move |_, _, cx| host.import(cx)
+            move |_, _, cx| host.import(None, cx)
         })
         .into_any_element();
     out.push(section_header(roles, "Import and battery", None));

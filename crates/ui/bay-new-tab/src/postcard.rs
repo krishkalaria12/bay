@@ -443,7 +443,7 @@ fn stamp() -> AnyElement {
                 .bg(color("#FFFFFF"))
                 .border(px(1.5))
                 .border_color(color("#1D1B1A33"))
-                .child(img(bay_import_ui::app_icon()).size(px(54.))),
+                .child(img(bay_parts::import::app_icon()).size(px(54.))),
         )
         .child(
             div()

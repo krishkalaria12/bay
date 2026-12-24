@@ -21,7 +21,7 @@ use gpui::{
 use serde_json::json;
 
 use super::{ASK_PREF, DownloadsPanel, HEAD};
-use crate::downloads::actions::{self as download, Done, Place};
+use bay_parts::downloads::actions::{self as download, Done, Place};
 
 /// How far from the panel's edge, and how far it slides as it opens.
 const INSET: f32 = space::SMALL;
@@ -184,7 +184,7 @@ impl DownloadsPanel {
                 download::engine(&host, "nn_prefs_set", &self.profile(cx), args, cx, set);
             }
             "clear" => {
-                crate::downloads::clear(&host, &self.window_id, "", cx);
+                bay_parts::downloads::clear(&host, &self.window_id, "", cx);
                 done(Ok(()), cx);
             }
             _ => {

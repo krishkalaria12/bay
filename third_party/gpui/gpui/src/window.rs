@@ -5011,6 +5011,7 @@ impl Window {
                         scale_factor: self.scale_factor,
                         tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
                         unexposed_controls: std::mem::take(&mut self.a11y.unexposed_controls),
+                        drawn: std::mem::take(&mut self.a11y.drawn),
                         keyboard_tab_stops: self
                             .a11y
                             .focus_ids
@@ -5846,6 +5847,12 @@ impl Window {
             .last()
             .copied()
             .unwrap_or_default()
+    }
+
+    /// The part of `bounds` that is drawn here, or `None` where it is fully transparent or clipped away.
+    pub(crate) fn drawn_part(&self, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let part = bounds.intersect(&self.content_mask().bounds);
+        (self.element_opacity() > 0. && !part.is_empty()).then_some(part)
     }
 
     /// Obtain the current element opacity. This method should only be called during the

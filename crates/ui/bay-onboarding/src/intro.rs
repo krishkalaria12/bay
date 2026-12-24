@@ -145,7 +145,7 @@ pub(super) fn render(
                             div()
                                 .opacity((frame.icon / 0.4).clamp(0., 1.) as f32)
                                 .scale((0.6 + frame.icon * 0.4) as f32)
-                                .child(img(bay_import_ui::app_icon()).size(px(96.))),
+                                .child(img(bay_parts::import::app_icon()).size(px(96.))),
                         )
                         .child(
                             div()

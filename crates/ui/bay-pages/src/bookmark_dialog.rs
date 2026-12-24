@@ -22,9 +22,8 @@ use gpui::{
 };
 
 use super::folder_tree::{FolderState, FolderTree};
-use super::page_theme;
-use crate::Host;
 use bay_host::HostExt;
+use bay_parts::page::{Host, page_theme};
 use bay_runtime::prompts::dialog::PromptOptions;
 
 /// The sidebar's address field and the gap under it.

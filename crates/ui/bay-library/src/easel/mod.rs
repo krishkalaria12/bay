@@ -6,8 +6,6 @@
 mod files;
 mod live;
 mod paint;
-pub mod tools;
-pub use paint::decode as decode_image;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -40,8 +38,8 @@ use crate::Host;
 use crate::show;
 use bay_host::HostExt;
 use bay_host::Toast;
-use bay_pages::page_theme;
-use tools::{LINE_NAMES, choices, divider, line_width, tool};
+use bay_parts::drawing::{LINE_NAMES, choices, divider, line_width, tool};
+use bay_parts::page::page_theme;
 
 actions!(
     easel,
@@ -353,7 +351,7 @@ impl EaselPage {
     /// A link from the canvas opens in a new tab (onOpenLink): web ones only.
     fn open_link(&self, url: &str, cx: &mut App) {
         if web_link(url) {
-            bay_pages::open_from_page(
+            bay_parts::page::open_from_page(
                 &self.host.pages(),
                 &self.window_id,
                 url,
@@ -726,7 +724,7 @@ impl EaselPage {
         match files::share_png(&self.editor.document, window) {
             Ok(path) => {
                 let title = self.editor.document.title.clone();
-                crate::sharing::sheet::share_file(
+                bay_parts::share::share_file(
                     &path.to_string_lossy(),
                     &title,
                     None,

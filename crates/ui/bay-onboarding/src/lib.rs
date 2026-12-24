@@ -135,7 +135,7 @@ fn dismiss(cx: &mut App) {
 }
 
 fn keep_import(
-    flow: Entity<bay_import_ui::flow::ImportFlow>,
+    flow: Entity<bay_parts::import::ImportFlow>,
     window: String,
     session: u64,
     cx: &mut App,

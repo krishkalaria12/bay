@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use bay_host::HostExt;
+use bay_parts::page::{Host, open_from_page, page_favicon, page_theme};
 use bay_runtime::history_page::{HistoryItem, host_label, list_items, time_label};
 use bay_runtime::open::{OpenMode, open_mode_for};
 use bay_runtime::prompts::dialog::ConfirmOptions;
@@ -22,9 +23,6 @@ use gpui::{
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
     div, px,
 };
-
-use super::{open_from_page, page_favicon, page_theme};
-use crate::Host;
 
 /// A row with the group's edge round it, and a day's heading.
 const ROW: f32 = ListRow::HEIGHT + 2. * space::TIGHT;

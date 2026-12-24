@@ -1,10 +1,14 @@
-//! What an Easel's toolbar and Mark Up's are made of, so a tool looks and reads the same in both.
+//! What an Easel's toolbar and Mark Up's are made of, so a tool looks and reads the same in both, and the
+//! picture either is drawn over.
+
+use std::sync::Arc;
 
 use bay_theme::design::{Roles, corner, space};
 use bay_widgets::Icon;
 use bay_widgets::ui::{IconButtonSize, ink, picture_button};
 use gpui::{
-    App, ClickEvent, Div, IntoElement, Role, SharedString, Stateful, Window, div, prelude::*, px,
+    App, ClickEvent, Div, IntoElement, RenderImage, Role, SharedString, Stateful, Window, div,
+    prelude::*, px,
 };
 
 /// What the three line widths are called, thinnest first.
@@ -88,4 +92,20 @@ pub fn divider(roles: &Roles) -> Div {
         .h(px(space::GROUP))
         .mx(px(space::TIGHT))
         .bg(ink(roles.separator))
+}
+
+/// The picture at `path` as GPUI draws it; None for one that can’t be read.
+pub fn decode_image(path: &str) -> Option<Arc<RenderImage>> {
+    let mut image = image::ImageReader::open(path)
+        .ok()?
+        .with_guessed_format()
+        .ok()?
+        .decode()
+        .ok()?
+        .into_rgba8();
+    // GPUI's sprites are BGRA.
+    for pixel in image.pixels_mut() {
+        pixel.0.swap(0, 2);
+    }
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
 }

@@ -14,8 +14,7 @@ use gpui::{
     StatefulInteractiveElement, Styled, Window, div, px,
 };
 
-use super::page_theme;
-use crate::Host;
+use crate::page::{Host, page_theme};
 
 pub mod actions;
 mod row;

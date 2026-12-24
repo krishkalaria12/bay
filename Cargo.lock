@@ -806,6 +806,7 @@ dependencies = [
  "bay-new-tab",
  "bay-onboarding",
  "bay-pages",
+ "bay-parts",
  "bay-platform",
  "bay-plugins",
  "bay-plugins-ui",
@@ -854,7 +855,7 @@ name = "bay-capture"
 version = "0.1.0"
 dependencies = [
  "bay-host",
- "bay-library",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -910,8 +911,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-host",
- "bay-library",
- "bay-pages",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1009,7 +1009,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-host",
- "bay-media",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1063,6 +1062,7 @@ dependencies = [
  "bay-engine",
  "bay-host",
  "bay-import",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-secrets",
@@ -1080,7 +1080,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-host",
- "bay-pages",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-secrets",
@@ -1164,7 +1164,7 @@ name = "bay-new-tab"
 version = "0.1.0"
 dependencies = [
  "bay-host",
- "bay-import-ui",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1181,7 +1181,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-host",
- "bay-import-ui",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1197,7 +1197,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-host",
- "bay-import-ui",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1205,6 +1205,24 @@ dependencies = [
  "bay-widgets",
  "futures",
  "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-parts"
+version = "0.1.0"
+dependencies = [
+ "bay-core",
+ "bay-host",
+ "bay-import",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "image",
  "serde_json",
 ]
 
@@ -1266,7 +1284,6 @@ dependencies = [
  "bay-plugins",
  "bay-runtime",
  "bay-secrets",
- "bay-settings",
  "bay-state",
  "bay-theme",
  "bay-widgets",

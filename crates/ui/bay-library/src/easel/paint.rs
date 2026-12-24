@@ -5,6 +5,7 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bay_parts::drawing::decode_image;
 use bay_runtime::easel::draw::{DrawOp, draw_item};
 use bay_runtime::easel::editor::EaselEditor;
 use bay_runtime::easel::geometry::{Point, Rect};
@@ -22,21 +23,6 @@ thread_local! {
     static IMAGES: RefCell<HashMap<String, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
 }
 
-pub fn decode(path: &str) -> Option<Arc<RenderImage>> {
-    let mut image = image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?
-        .into_rgba8();
-    // GPUI's sprites are BGRA.
-    for pixel in image.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
-}
-
 /// How much of the selection's color is inside the marquee.
 const MARQUEE_FILL: f32 = 0.08;
 /// The canvas's text is in the system font, as EaselDrawing draws it (NSFont.systemFont).
@@ -47,7 +33,7 @@ pub fn image(path: &str) -> Option<Arc<RenderImage>> {
         cache
             .borrow_mut()
             .entry(path.to_owned())
-            .or_insert_with(|| decode(path))
+            .or_insert_with(|| decode_image(path))
             .clone()
     })
 }

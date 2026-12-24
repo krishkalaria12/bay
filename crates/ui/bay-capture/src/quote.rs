@@ -138,7 +138,7 @@ pub(super) fn selection_read(
                     .key("share-quote")
                     .action("Share…", move |cx| {
                         let shared = image.as_ref().is_some_and(|image| {
-                            bay_library::sharing::sheet::share_file(
+                            bay_parts::share::share_file(
                                 &image.path,
                                 &card.title,
                                 Some(&card.url),

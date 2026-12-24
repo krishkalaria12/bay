@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
-use bay_library::easel::tools::{LINE_NAMES, choices, divider, line_width, tool};
+use bay_parts::drawing::{LINE_NAMES, choices, divider, line_width, tool};
 use bay_runtime::capture::markup::{
     MARKUP_COLORS, MARKUP_WIDTHS, Mark, Markup, Point, Shape, TOOLS, Tool, arrow_head, image_rect,
     preview_size, text_points,
@@ -133,7 +133,7 @@ impl Editor {
         .detach();
         Self {
             tab_id,
-            decoded: bay_library::easel::decode_image(&image.path),
+            decoded: bay_parts::drawing::decode_image(&image.path),
             preview: None,
             draft: None,
             draft_size: None,
@@ -663,7 +663,7 @@ impl Render for Editor {
                     .as_ref()
                     .and_then(CapturedImage::from_json)
                 && image.path != self.image.path
-                && let Some(decoded) = bay_library::easel::decode_image(&image.path)
+                && let Some(decoded) = bay_parts::drawing::decode_image(&image.path)
             {
                 self.preview = Some(Preview {
                     key,

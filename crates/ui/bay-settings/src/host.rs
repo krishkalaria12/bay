@@ -73,8 +73,6 @@ pub trait SettingsHost: bay_host::AppHost {
     ) -> AnyView;
     /// Clear Browsing Data for a space; `done` runs when it's dismissed.
     fn clear_data(&self, space: &str, done: Box<dyn Fn(&mut App)>, cx: &mut App) -> AnyView;
-    /// Starts importing from another browser.
-    fn import(&self, cx: &mut App);
 
     // App services the rows show.
 

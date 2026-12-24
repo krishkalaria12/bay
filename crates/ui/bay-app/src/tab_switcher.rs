@@ -357,7 +357,7 @@ impl BrowserWindow {
             );
         let id = SharedString::from(format!("switcher-surface:{}", panel.opening));
         let mut surface = Surface::new(id, &look).shown(shown).child(content);
-        let behind = crate::pages::page_behind(&self.shell.read(cx).store, &self.id, theme);
+        let behind = bay_parts::page::page_behind(&self.shell.read(cx).store, &self.id, theme);
         if let Some(behind) = behind {
             surface = surface.behind(behind);
         }
