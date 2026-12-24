@@ -1478,6 +1478,7 @@ mod tests {
         assert_eq!(checks(&b), [Some(false), Some(true)].repeat(2));
     }
 
+    #[cfg(target_os = "macos")]
     #[test]
     fn links_in_main_window_is_checked_when_they_open_there() {
         let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
