@@ -15,6 +15,7 @@ use resources::SleepRequest;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::time::Duration;
 
 use bay_engine::host::{AppEvent, WindowEvent, WindowEventKind};
@@ -126,6 +127,9 @@ pub enum Inbound {
     #[cfg(feature = "harness")]
     MenuIn(String, String),
     App(AppEvent),
+    /// The system or another program is ending Bay (SIGTERM): save, then let go of this.
+    #[cfg(unix)]
+    Terminated(bay_runtime::termination::Saving),
     /// The page's history for Back's or Forward's list.
     HistoryMenu {
         request: HistoryPopup,
@@ -291,10 +295,12 @@ pub(crate) fn launch() {
                 });
             });
         }
-        listen(&sender);
+        let startup_links = listen(&sender);
+        #[cfg(unix)]
+        save_on_termination(sender.clone(), cx);
         start_refresh_channel(cx);
         prewarm_text_system(cx);
-        shell.update(cx, |shell, cx| shell.start(cx));
+        let link_only_startup = shell.update(cx, |shell, cx| shell.start(startup_links, cx));
         crate::new_tab::start(cx);
         crate::chrome_tabs::start(&shell, cx);
         crate::page_engines::start(&shell, cx);
@@ -308,7 +314,9 @@ pub(crate) fn launch() {
                     .timer(std::time::Duration::from_millis(60))
                     .await;
                 cx.update(|cx| {
-                    shell.update(cx, |shell, cx| shell.finish_deferred_start(cx));
+                    shell.update(cx, |shell, cx| {
+                        shell.finish_deferred_start(link_only_startup, cx)
+                    });
                     crate::library::start(cx);
                     crate::live::start(&crate::live_host::host(&shell), cx);
                     crate::extensions::start(
@@ -385,8 +393,28 @@ pub(crate) fn launch() {
     APP.with_borrow_mut(|slot| *slot = Some(app));
 }
 
+/// SIGTERM ends Bay without a quit, so it saves first. It joins the queue behind the changes already reported.
+#[cfg(unix)]
+fn save_on_termination(queue: UnboundedSender<Inbound>, cx: &mut App) {
+    use bay_runtime::termination;
+    let (to, mut terminated) = unbounded();
+    let watching = termination::watch(termination::DEADLINE, move |saving| {
+        let _ = to.unbounded_send(saving);
+    });
+    if let Err(error) = watching {
+        eprintln!("bay: changes won't be saved if Bay is terminated: {error}");
+        return;
+    }
+    cx.spawn(async move |_| {
+        if let Some(saving) = terminated.next().await {
+            let _ = queue.unbounded_send(Inbound::Terminated(saving));
+        }
+    })
+    .detach();
+}
+
 /// The engine's and AppKit's reports, queued.
-fn listen(sender: &UnboundedSender<Inbound>) {
+fn listen(sender: &UnboundedSender<Inbound>) -> Vec<(Vec<String>, Option<String>)> {
     let to = sender.clone();
     shell::on_window_event(move |event| {
         let _ = to.unbounded_send(Inbound::Window(event));
@@ -405,9 +433,20 @@ fn listen(sender: &UnboundedSender<Inbound>) {
         });
     });
     let to = sender.clone();
+    // The macOS bridge synchronously flushes opens it held before registration. Keep only those launch links
+    // separate; later events must continue through the usual queue.
+    let startup = Rc::new(RefCell::new(Some(Vec::new())));
+    let pending = startup.clone();
     host::on_app_event(move |event| {
+        if let AppEvent::OpenUrls { urls, source_app } = &event
+            && let Some(batches) = pending.borrow_mut().as_mut()
+        {
+            batches.push((urls.clone(), source_app.clone()));
+            return;
+        }
         let _ = to.unbounded_send(Inbound::App(event));
     });
+    startup.borrow_mut().take().unwrap_or_default()
 }
 
 fn check_engine() {
@@ -602,14 +641,27 @@ impl Shell {
         }
     }
 
-    fn start(&mut self, cx: &mut Context<Self>) {
+    fn start(
+        &mut self,
+        startup_links: Vec<(Vec<String>, Option<String>)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let link_only_startup =
+            bay_runtime::little_bay::open_startup(&mut self.store, &startup_links);
+        if !link_only_startup {
+            for (urls, source_app) in startup_links {
+                let _ = self
+                    .queue()
+                    .unbounded_send(Inbound::App(AppEvent::OpenUrls { urls, source_app }));
+            }
+        }
         if self.store.windows.is_empty() {
             self.store.create_window(CreateWindow::default());
         }
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         set_appearance(appearance);
         appearance.clone_into(&mut self.appearance);
-        crate::onboarding::at_launch(self.store.resolve_window_id(None), cx);
+        crate::onboarding::at_launch(self.launch_window(), cx);
         let now = self.store.now();
         self.lifecycle = bay_runtime::lifecycle::Lifecycle::new(now);
         self.next_sweep = now + bay_runtime::lifecycle::SWEEP_EVERY_MS;
@@ -617,15 +669,16 @@ impl Shell {
         let recent = self.lifecycle.recent_to_reload(&self.store, now);
         self.reopening = (recent, now + 3000.);
         self.sync(cx);
+        link_only_startup
     }
 
-    fn finish_deferred_start(&mut self, cx: &mut Context<Self>) {
+    fn finish_deferred_start(&mut self, link_only_startup: bool, cx: &mut Context<Self>) {
         if self.deferred_started || self.quitting {
             return;
         }
         self.deferred_started = true;
         self.tell_launch_problem(cx);
-        crate::telemetry::start();
+        crate::telemetry::start(link_only_startup);
         crate::settings::restore_app_icon();
         let (memory, low_power, on_battery) = host::system_state();
         self.lifecycle.system.physical_memory = memory;
@@ -657,12 +710,17 @@ impl Shell {
         }
     }
 
+    /// The window launch speaks in: the main one, or the focused Little Bay when a link launch opened no other.
+    fn launch_window(&self) -> Option<String> {
+        self.store
+            .resolve_window_id(None)
+            .or_else(|| self.store.ui.focused_window_id.clone())
+    }
+
     /// Says that the tabs open now aren't the ones last saved, and where those are.
     fn tell_launch_problem(&mut self, cx: &mut Context<Self>) {
-        let (Some(problem), Some(window)) = (
-            self.launch_problem.take(),
-            self.store.resolve_window_id(None),
-        ) else {
+        let (Some(problem), Some(window)) = (self.launch_problem.take(), self.launch_window())
+        else {
             return;
         };
         let toast = match problem {
@@ -2396,6 +2454,11 @@ impl Shell {
                 });
                 self.quit(cx);
             }
+            #[cfg(unix)]
+            Inbound::Terminated(saving) => {
+                self.terminated(cx);
+                drop(saving);
+            }
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
@@ -2633,20 +2696,39 @@ impl Shell {
             host::reply_terminate(false);
             return;
         }
+        self.save_and_stop(crate::sync::QUIT_DEADLINE, false, cx);
+        host::reply_terminate(true);
+    }
+
+    /// Saves everything without a question. The session goes first: the system may not wait for the rest.
+    #[cfg(unix)]
+    fn terminated(&mut self, cx: &mut Context<Self>) {
+        self.save_session();
+        // A quit under way has already stopped the rest.
+        if self.quitting {
+            return;
+        }
+        self.save_and_stop(crate::sync::TERMINATION_DEADLINE, true, cx);
+    }
+
+    fn save_and_stop(&mut self, sync_deadline: Duration, terminated: bool, cx: &mut Context<Self>) {
         self.quitting = true;
         crate::easel::flush(cx);
         crate::library::flush(cx);
         crate::live::flush();
         crate::plugins::shutdown();
-        crate::sync::prepare_quit();
-        crate::telemetry::prepare_quit();
+        crate::sync::prepare_quit(sync_deadline);
+        crate::telemetry::prepare_quit(terminated);
         self.engine.flush_bookmark_cache(&self.store);
+        self.save_session();
+    }
+
+    fn save_session(&mut self) {
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
         {
             eprintln!("bay: the session couldn't be saved: {error}");
         }
-        host::reply_terminate(true);
     }
 
     /// Keep polling for active harness clients and when file watching is unavailable.

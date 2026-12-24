@@ -71,6 +71,21 @@ pub fn shown(
     Some((width(host, section, window, cx), view.into()))
 }
 
+/// Prepare the same view the button opens without marking the Library open during a swipe.
+pub fn preview(
+    host: &Host,
+    window_id: &str,
+    window: &mut Window,
+    cx: &mut App,
+) -> Option<(f32, AnyView)> {
+    start(cx);
+    let view = view(host, window_id, window, cx)?;
+    if view.read(cx).section != Section::Media {
+        view.update(cx, |sidebar, cx| sidebar.follow(Section::Media, cx));
+    }
+    Some((width(host, Section::Media, window, cx), view.into()))
+}
+
 fn width(host: &Host, section: Section, window: &Window, cx: &App) -> f32 {
     let spaces = public_space_ids(host.store(cx)).len();
     library_width(
@@ -105,6 +120,7 @@ pub struct LibrarySidebar {
     downloads: Option<Entity<DownloadsList>>,
     only_small: bool,
     positions: bay_widgets::PanelPositions,
+    columns: gpui::ScrollHandle,
 }
 
 impl LibrarySidebar {
@@ -123,6 +139,7 @@ impl LibrarySidebar {
             downloads: None,
             only_small: false,
             positions: Default::default(),
+            columns: Default::default(),
         }
     }
 
@@ -363,6 +380,17 @@ impl LibrarySidebar {
             .flex_1()
             .min_h_0()
             .overflow_x_scroll()
+            .track_scroll(&self.columns)
+            // Leave the horizontal gesture to overflowing columns. The rail
+            // and header still let the user swipe back to the tabs.
+            .on_scroll({
+                let columns = self.columns.clone();
+                move |_, _, cx| {
+                    if columns.max_offset().x > px(0.) {
+                        cx.stop_propagation();
+                    }
+                }
+            })
             .flex()
             .px(px(SPACES_PAD as f32))
             .pb(px(SPACES_PAD as f32))
