@@ -90,7 +90,7 @@ pub use spaces::{
 pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
 pub use tabs::NewTab;
-pub use window_ui::{FindState, MAX_DOWNLOADS, download_visible_in};
+pub use window_ui::{ClearedDownloads, FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
 
 pub const DEFAULT_SPACE_ID: &str = "default";
@@ -191,11 +191,16 @@ pub enum Effect {
 pub struct Settings(pub Map<String, Value>);
 
 impl Settings {
-    /// The app's default settings (scripts/default-settings.mjs writes the file).
+    /// The app's default settings. A window on macOS is glass, where the desktop can show through it.
     pub fn defaults() -> &'static Map<String, Value> {
         static DEFAULTS: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
         DEFAULTS.get_or_init(|| {
-            serde_json::from_str(include_str!("default_settings.json")).unwrap_or_default()
+            let mut defaults: Map<String, Value> =
+                serde_json::from_str(include_str!("default_settings.json")).unwrap_or_default();
+            if cfg!(target_os = "macos") {
+                defaults.insert("windowMaterial".to_owned(), "glass".into());
+            }
+            defaults
         })
     }
 

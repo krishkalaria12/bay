@@ -23,13 +23,13 @@ use bay_runtime::capture::session::{
     Taken,
 };
 use bay_runtime::capture::{CaptureKind, capture_name};
+use bay_runtime::library::actions::available_path;
 use bay_runtime::library::doc::{CaptureSource, LibraryMedia, file_name_of};
 use gpui::{App, Entity, Global};
 use serde_json::Value;
 
 use bay_host::Toast;
-use bay_library::sharing::sheet;
-pub use host::{CaptureHost, CapturePages, Host, PageAction};
+pub use host::{CaptureHost, CapturePages, Host, PageAction, PlacedOnEasel};
 
 pub use layer::layer;
 pub use quote::share_selection_quote;
@@ -171,7 +171,7 @@ fn capturable(pages: &dyn CapturePages, tab_id: &str, cx: &mut App) -> Option<St
         bay_host::host(cx).toast(
             cx,
             &window,
-            Toast::new(ICON, "Can’t Capture This Page").message("Capture works on web pages."),
+            Toast::new(ICON, "Can’t capture this page").message("Capture works on web pages."),
         );
         return None;
     }
@@ -308,7 +308,7 @@ fn failed_to_paint(cx: &mut App, window: &str) {
     bay_host::host(cx).toast(
         cx,
         window,
-        Toast::new(ICON, "Couldn’t Capture the Page").message("The page didn’t paint in time."),
+        Toast::new(ICON, "Couldn’t capture the page").message("The page didn’t paint in time."),
     );
 }
 
@@ -487,7 +487,7 @@ fn downloads_dir() -> Option<PathBuf> {
 
 /// A copy in Downloads named `name` (numbered when that's taken): its path (saveImage).
 fn save_to_downloads(path: &str, name: &str) -> Option<String> {
-    let target = bay_library::library::free_path(&downloads_dir()?, name, "png");
+    let target = available_path(&downloads_dir()?, name, "png", Path::exists);
     std::fs::copy(path, &target).ok()?;
     Some(target.to_string_lossy().into_owned())
 }
@@ -523,7 +523,7 @@ fn saved_toast(cx: &mut App, window: &str, saved: Option<String>, title: &str) {
         return bay_host::host(cx).toast(
             cx,
             window,
-            Toast::new(ICON, "Couldn’t Save the Capture")
+            Toast::new(ICON, "Couldn’t save the capture")
                 .message("Bay couldn’t write to Downloads."),
         );
     };
@@ -556,9 +556,9 @@ fn copy(pages: &dyn CapturePages, tab_id: &str, cx: &mut App) {
         move |copied, cx| {
             drop(clipboard);
             let shown = if copied {
-                Toast::new("doc.on.doc", "Copied Capture")
+                Toast::new("doc.on.doc", "Copied capture")
             } else {
-                Toast::new(ICON, "Couldn’t Copy the Capture")
+                Toast::new(ICON, "Couldn’t copy the capture")
             };
             bay_host::host(cx).toast(cx, &window, shown);
         },
@@ -579,7 +579,7 @@ fn share(host: &Host, tab_id: &str, cx: &mut App) {
     ) else {
         return;
     };
-    sheet::share_file(&image.path, &session.name, None, &window);
+    bay_parts::share::share_file(&image.path, &session.name, None, &window);
 }
 
 /// Copy Screenshot (Developer Mode): the page as it's shown, on the clipboard.
@@ -618,9 +618,9 @@ fn screenshot_taken(pages: &dyn CapturePages, tab_id: &str, png: Option<String>,
         },
         move |copied, cx| {
             let shown = if copied {
-                Toast::new("camera", "Copied Screenshot").message("The page as it's shown now.")
+                Toast::new("camera", "Copied screenshot").message("The page as it’s shown now.")
             } else {
-                Toast::new("camera", "Couldn’t Take a Screenshot")
+                Toast::new("camera", "Couldn’t take a screenshot")
                     .message("The page didn’t paint in time.")
             };
             bay_host::host(cx).toast(cx, &window, shown);
@@ -654,36 +654,11 @@ fn keep_in_library(
     source: Option<CaptureSource>,
     cx: &mut App,
 ) -> Option<LibraryMedia> {
-    let media = retain_capture(pages.browser(), tab_id, image, name, source)?;
-    let kept = media.clone();
-    bay_library::library::change(cx, |d| {
-        d.add_media(kept);
-        true
-    })
-    .then_some(media)
-}
-
-fn retain_capture(
-    browser: &bay_state::Browser,
-    tab_id: &str,
-    image: &CapturedImage,
-    name: &str,
-    source: Option<CaptureSource>,
-) -> Option<LibraryMedia> {
-    let window = &browser.tabs.get(tab_id)?.window_id;
-    if !bay_runtime::library::lists::public_window(browser, window) {
+    let window = window_of(pages, tab_id)?;
+    if !bay_runtime::library::lists::public_window(pages.browser(), &window) {
         return None;
     }
-    let (path, width, height) = bay_library::library::retain_image(&image.path)?;
-    Some(LibraryMedia {
-        id: browser.new_id("media"),
-        name: name.to_owned(),
-        path,
-        width: f64::from(width).into(),
-        height: f64::from(height).into(),
-        created_at: browser.now().into(),
-        source,
-    })
+    pages.keep_picture(&image.path, name, source, cx)
 }
 
 fn draggable_capture<'a>(host: &Host, tab: &str, cx: &'a App) -> Option<&'a CaptureState> {
@@ -697,13 +672,13 @@ fn draggable_capture<'a>(host: &Host, tab: &str, cx: &'a App) -> Option<&'a Capt
 }
 
 /// Resolve the exact preview on release, before making a permanent copy.
-pub fn drop_on_easel(
+pub fn drop_preview(
     host: &Host,
     tab: &str,
     generation: u64,
     path: &str,
-    easel: &str,
     cx: &mut App,
+    save: impl FnOnce(&str, Option<CaptureSource>, &mut App) -> bool,
 ) -> bool {
     let Some(state) = draggable_capture(host, tab, cx) else {
         return false;
@@ -721,19 +696,10 @@ pub fn drop_on_easel(
         .documents
         .get(tab)
         .and_then(|doc| doc.source(session.area.as_ref()));
-    let b = host.store(cx);
-    let Some(media) = retain_capture(b, tab, image, &session.name, source) else {
-        return false;
-    };
-    let (item, at) = (b.new_id("item"), b.now());
-    let saved = bay_library::library::save_drop(cx, |data| {
-        data.add_media(media.clone());
-        data.add_media_to_easel(easel, &media.id, item, at)
-    });
+    let name = session.name.clone();
+    let saved = save(&name, source, cx);
     if saved {
         host.update(cx, |pages, cx| close(pages, tab, cx));
-    } else {
-        let _ = std::fs::remove_file(&media.path);
     }
     saved
 }
@@ -769,8 +735,8 @@ fn to_library(host: &Host, tab_id: &str, to_easel: bool, cx: &mut App) {
         return host.toast(
             cx,
             &window,
-            Toast::new(ICON, "Couldn't Save Capture")
-                .message("Bay couldn't save the image to Library."),
+            Toast::new(ICON, "Couldn’t save the capture")
+                .message("Bay couldn’t save the image to the Library."),
         );
     };
     if !to_easel {
@@ -785,12 +751,11 @@ fn to_library(host: &Host, tab_id: &str, to_easel: bool, cx: &mut App) {
     state(cx).placing.insert(tab_id.to_owned(), generation);
     let (owner, tab) = (host.clone(), tab_id.to_owned());
     let id = media.id.clone();
-    bay_library::library::choose_easel_then(
-        &host.library(),
+    host.place_on_easel(
         &window,
         &id,
         cx,
-        move |placed, cx| {
+        Box::new(move |placed, cx| {
             if state(cx).placing.get(&tab) == Some(&generation) {
                 state(cx).placing.remove(&tab);
             }
@@ -806,22 +771,9 @@ fn to_library(host: &Host, tab_id: &str, to_easel: bool, cx: &mut App) {
                 }
             } else {
                 // A canceled menu never leaves its provisional Library copy behind.
-                let removed = bay_library::library::change(cx, |data| {
-                    if data.easels.values().any(|easel| {
-                        easel
-                            .items
-                            .iter()
-                            .any(|item| item.path.as_deref() == Some(media.path.as_str()))
-                    }) {
-                        return false;
-                    }
-                    data.media.shift_remove(&media.id).is_some()
-                });
-                if removed {
-                    let _ = std::fs::remove_file(&media.path);
-                }
+                owner.forget_picture(&media, cx);
             }
-        },
+        }),
     );
 }
 

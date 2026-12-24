@@ -78,6 +78,8 @@ function statement(db: D1Database, source: string, resource: Attributes, record:
   if (event === "usage_counts") check(!["tabs", "windows", "profiles"].some((k) => Object.hasOwn(a, k)) && Object.keys(props).length);
   if (event === "app_launched" && source === "bay-desktop") check(props.previous_session);
   if (event === "settings_section_opened") check(props.section);
+  if (event === "settings_search_ended") check(props.result);
+  if (event === "page_prompt_answered") check(props.prompt && props.answer);
   if (event === "app_session_ended") check(typeof props.duration_minutes === "number");
   if (!site) {
     const watch = match(a.watch_report, /^FB-[A-F0-9]{16}$/);

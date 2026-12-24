@@ -34,7 +34,6 @@ fn symbol_name(name: &str) -> &str {
         "clear" => "xmark.square",
         "globe.americas" => "globe",
         "puzzlepiece" => "puzzlepiece.extension",
-        "lock.open.trianglebadge.exclamationmark" => "lock.open",
         "circle.slash" => "nosign",
         "circle.dotted" => "circle.dashed",
         "doc.text.magnifyingglass" => "text.magnifyingglass",

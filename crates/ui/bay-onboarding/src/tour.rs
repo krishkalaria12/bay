@@ -1,27 +1,54 @@
-//! Tool Tour's measured highlights and coach cards (onboarding/tour/ToolTour.tsx).
+//! The tour: what each part of the window is for, one part at a time, with the rest of the window dimmed round it.
 
-use bay_widgets::color;
-use gpui::{
-    App, AppContext, Bounds, Context, FocusHandle, Global, InteractiveElement, IntoElement,
-    ParentElement, Pixels, Render, StatefulInteractiveElement, Styled, Window, canvas, div,
-    prelude::FluentBuilder, px,
-};
 use std::collections::HashMap;
 
-use super::{Colors, Onboard, ui};
+use bay_host::FeatureOutcome;
+use bay_runtime::motion::Tween;
+use bay_runtime::tour::{BEAK, Beak, Edge, Frame, Target, note_width};
+use bay_theme::design::{Roles, TextRole, corner, motion, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::motion::{QUAD_OUT, reduced};
+use bay_widgets::ui::{Button, ButtonKind, Popover, Side, ink, solid_look, text};
+use gpui::{
+    App, AppContext, Bounds, Context, FocusHandle, Global, InteractiveElement, IntoElement,
+    MouseButton, ParentElement, Pixels, Render, Styled, Window, canvas, div,
+    prelude::FluentBuilder, px,
+};
+
+use super::Onboard;
+
+/// Where a control is, and its corner.
+#[derive(Clone, Copy)]
+struct Anchor {
+    bounds: Bounds<Pixels>,
+    corner: f32,
+}
 
 #[derive(Default)]
-struct Anchors(HashMap<(String, &'static str), Bounds<Pixels>>);
+struct Anchors(HashMap<(String, &'static str), Anchor>);
 impl Global for Anchors {}
+
+/// The corner a control has unless it says otherwise.
+fn usual_corner(name: &str) -> f32 {
+    match name {
+        "page" => bay_widgets::layout::CARD_RADIUS,
+        _ => corner::CONTROL,
+    }
+}
 
 /// A noninteractive layout probe painted inside the control it names.
 pub fn anchor(window: &str, name: &'static str) -> impl IntoElement {
+    shaped_anchor(window, name, usual_corner(name))
+}
+
+/// `anchor` for a control whose corner isn't the usual one for its kind.
+pub fn shaped_anchor(window: &str, name: &'static str, corner: f32) -> impl IntoElement {
     let window = window.to_owned();
     canvas(
         move |bounds, _, cx| {
             cx.default_global::<Anchors>()
                 .0
-                .insert((window.clone(), name), bounds);
+                .insert((window.clone(), name), Anchor { bounds, corner });
         },
         |_, (), _, _| {},
     )
@@ -42,27 +69,27 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     ),
     (
         "Your tabs live in the sidebar",
-        "New tabs land here. Drag them to reorder or group them; right-click one to pin it, so it's always a click away.",
+        "New tabs land here. Drag them to reorder or group them; right-click one to pin it, so it’s always a click away.",
         Some("tabs"),
     ),
     (
         "Room to focus",
         bay_widgets::tokens::hint(
-            "⌘S hides the sidebar. Move the pointer to the window's left edge to peek at your tabs while it's hidden.",
-            "Ctrl+B hides the sidebar. Move the pointer to the window's left edge to peek at your tabs while it's hidden.",
+            "⌘S hides the sidebar. While it’s hidden, move the pointer to that edge of the window to peek at your tabs.",
+            "Ctrl+B hides the sidebar. While it’s hidden, move the pointer to that edge of the window to peek at your tabs.",
         ),
         Some("sidebarButton"),
     ),
     (
         "Two pages, side by side",
         bay_widgets::tokens::hint(
-            "Drag a tab onto the page to split the window, or press ⌃⇧=. ⌃⇧] and ⌃⇧[ move between the panes.",
-            "Drag a tab onto the page to split the window, or press Ctrl+Shift+=. Ctrl+Shift+] and Ctrl+Shift+[ move between the panes.",
+            "Press ⌃⇧= or drag a tab onto the page to split the window. ⌃⇧[ and ⌃⇧] move between the two.",
+            "Press Ctrl+Shift+= or drag a tab onto the page to split the window. Ctrl+Shift+[ and Ctrl+Shift+] move between the two.",
         ),
         Some("page"),
     ),
     (
-        "You're all set",
+        "You’re all set",
         bay_widgets::tokens::hint(
             "Everything else is in the menu bar and in Settings (⌘,). You can take this tour again from the Help menu.",
             "Everything else is in the menu bar and in Settings (Ctrl+,). You can take this tour again from the Help menu.",
@@ -71,11 +98,96 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     ),
 ];
 
+/// How dark the rest of the window gets, and the ring round the part shown.
+const DIM: f32 = 0.58;
+const RING: f32 = 0.7;
+const RING_WIDTH: f32 = 2.;
+
+/// The dimmed window with the cut-out: one outline, so wide that it covers all but what's inside it.
+fn shade(frame: Frame) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |window_bounds, (), window, _| {
+            let dim = gpui::black().opacity(DIM);
+            if frame.shown <= 0. {
+                return window.paint_quad(gpui::fill(window_bounds, dim));
+            }
+            let hole = Bounds::new(
+                window_bounds.origin + gpui::point(px(frame.left), px(frame.top)),
+                gpui::size(px(frame.width), px(frame.height)),
+            );
+            let corner = frame.corner.min(frame.width.min(frame.height) / 2.);
+            let mut outline = |width: f32, color: gpui::Hsla| {
+                let mut quad =
+                    gpui::outline(hole.dilate(px(width)), color, gpui::BorderStyle::Solid);
+                quad.border_widths = px(width).into();
+                quad.corner_radii = px(corner + width).into();
+                window.paint_quad(quad);
+            };
+            let reach = f32::from(window_bounds.size.width + window_bounds.size.height);
+            outline(reach, dim);
+            outline(RING_WIDTH, gpui::white().opacity(RING * frame.shown));
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+/// The beak of a note `width` wide, on the note's edge, whose line it opens.
+fn draw_beak(beak: Beak, width: f32, r: &Roles) -> impl IntoElement {
+    let (fill, line): (gpui::Hsla, gpui::Hsla) = (ink(r.panel).into(), ink(r.panel_edge).into());
+    let side = 2. * BEAK;
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            // From one foot over the tip to the other; `out` is how far from the note.
+            let at = |along: f32, out: f32| {
+                let (x, y) = match beak.edge {
+                    Edge::Top => (along, BEAK - out),
+                    Edge::Left => (BEAK - out, along),
+                    Edge::Right => (out, along),
+                };
+                bounds.origin + gpui::point(px(x), px(y))
+            };
+            let trace = |mut path: gpui::PathBuilder, foot: f32| {
+                path.move_to(at(0., foot));
+                path.line_to(at(BEAK, BEAK));
+                path.line_to(at(side, foot));
+                path.build()
+            };
+            if let Ok(path) = trace(gpui::PathBuilder::fill(), -1.) {
+                window.paint_path(path, fill);
+            }
+            if let Ok(path) = trace(
+                gpui::PathBuilder::stroke(px(1. / window.scale_factor())),
+                0.,
+            ) {
+                window.paint_path(path, line);
+            }
+        },
+    )
+    .absolute()
+    .map(|d| match beak.edge {
+        Edge::Top => d.left(px(beak.along - BEAK)).top(px(-BEAK)),
+        Edge::Left => d.left(px(-BEAK)).top(px(beak.along - BEAK)),
+        Edge::Right => d.left(px(width)).top(px(beak.along - BEAK)),
+    })
+    .w(px(if beak.edge == Edge::Top { side } else { BEAK }))
+    .h(px(if beak.edge == Edge::Top { BEAK } else { side }))
+    .opacity(beak.shown)
+}
+
 pub(super) struct Tour {
     pub window: String,
     pub index: usize,
     stops: Vec<usize>,
     focus: FocusHandle,
+    /// The button that had the keyboard may be gone, so the tour takes it back.
+    refocus: bool,
+    /// What was drawn last, and what the slide to the stop shown started from.
+    frame: Option<Frame>,
+    from: Option<Frame>,
+    slide: Tween,
 }
 
 pub(super) fn start(window: &str, cx: &mut App) {
@@ -98,12 +210,19 @@ pub(super) fn start(window: &str, cx: &mut App) {
         index: 0,
         stops,
         focus: cx.focus_handle(),
+        refocus: false,
+        frame: None,
+        from: None,
+        slide: Tween::still(1.),
     });
     cx.default_global::<Onboard>().tour = Some(view);
     cx.refresh_windows();
 }
 
-fn stop(window: &str, cx: &mut App) {
+/// Puts the tour away, `seen` to its end or skipped.
+fn stop(window: &str, seen: bool, cx: &mut App) {
+    let host = bay_host::host(cx);
+    host.finished(host.sharing_period(), FeatureOutcome::TourEnded { seen });
     let window = window.to_owned();
     cx.default_global::<Onboard>().tour = None;
     cx.defer(move |cx| {
@@ -119,178 +238,148 @@ impl Tour {
     pub fn step(&mut self, delta: isize, cx: &mut Context<Self>) {
         let next = self.index as isize + delta;
         if next >= self.stops.len() as isize {
-            return stop(&self.window, cx);
+            return stop(&self.window, true, cx);
         }
-        self.index = next.max(0) as usize;
+        let next = next.max(0) as usize;
+        if next != self.index {
+            self.index = next;
+            // The first stop has no Back, and the last only Done.
+            self.refocus = next == 0 || next + 1 == self.stops.len();
+            self.from = self.frame;
+            self.slide = Tween::still(0.);
+            let now = bay_widgets::clock::now();
+            self.slide.to(1., motion::TRAVEL, QUAD_OUT, now, 0.);
+        }
         cx.notify();
+    }
+
+    /// Where the cut-out and the note are now: on their way from where they stood, or where the stop has them, which
+    /// follows the window as it changes size.
+    fn place(&mut self, target: Option<&'static str>, window: &mut Window, cx: &App) -> Frame {
+        let size = window.viewport_size();
+        let size = (f32::from(size.width), f32::from(size.height));
+        let target = target.and_then(|name| {
+            let anchors = cx.try_global::<Anchors>()?;
+            let anchor = anchors.0.get(&(self.window.clone(), name)).copied()?;
+            let (b, corner) = (anchor.bounds, anchor.corner);
+            let (left, top) = (f32::from(b.left()), f32::from(b.top()));
+            let (right, bottom) = (f32::from(b.right()), f32::from(b.bottom()));
+            let at = Target {
+                left,
+                top,
+                right,
+                bottom,
+                corner,
+            };
+            Some((name, at))
+        });
+        let to = Frame::of(target, self.from, size);
+        let now = bay_widgets::clock::now();
+        let frame = match self.from {
+            Some(from) if !self.slide.done(now) && !reduced(cx) => {
+                window.request_animation_frame();
+                from.toward(to, self.slide.value(now) as f32)
+            }
+            _ => to,
+        };
+        self.frame = Some(frame);
+        frame
+    }
+
+    /// Return and the arrows go through the stops, unless a button has the keyboard and answers Return itself.
+    fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.platform || modifiers.control || modifiers.alt {
+            return;
+        }
+        match event.keystroke.key.as_str() {
+            "escape" => stop(&self.window, self.index + 1 == self.stops.len(), cx),
+            "tab" => window.focus_next_in(&self.focus, modifiers.shift, cx),
+            "enter" if self.focus.is_focused(window) && !event.is_held => self.step(1, cx),
+            "right" => self.step(1, cx),
+            "left" => self.step(-1, cx),
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 
 impl Render for Tour {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        window.focus(&self.focus, cx);
-        let colors = Colors::of(matches!(
-            window.appearance(),
-            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-        ));
-        let (title, body, target) = STOPS[self.stops[self.index]];
-        let size = window.viewport_size();
-        let (width, height) = (f32::from(size.width), f32::from(size.height));
-        let rect = target.and_then(|a| {
-            cx.try_global::<Anchors>()?
-                .0
-                .get(&(self.window.clone(), a))
-                .copied()
-        });
-        let card_width = 340_f32.min((width - 32.).max(0.));
-        let (left, top) = rect.map_or(((width - card_width) / 2., (height - 210.) / 2.), |r| {
-            let x = if target == Some("tabs") || target == Some("sidebarButton") {
-                f32::from(r.right()) + 18.
-            } else {
-                f32::from(r.left())
-            };
-            let y = if target == Some("commandBar") {
-                f32::from(r.bottom()) + 18.
-            } else {
-                f32::from(r.top()) + 14.
-            };
-            (
-                x.clamp(16., (width - card_width - 16.).max(16.)),
-                y.clamp(16., (height - 240.).max(16.)),
-            )
-        });
-        let dim = color("rgba(0,0,0,0.58)");
-        let mut shade = Vec::new();
-        if let Some(r) = rect {
-            let (x, y) = (f32::from(r.left()).max(0.), f32::from(r.top()).max(0.));
-            let (right, bottom) = (
-                f32::from(r.right()).min(width),
-                f32::from(r.bottom()).min(height),
-            );
-            for (x, y, w, h) in [
-                (0., 0., width, y),
-                (0., y, x, bottom - y),
-                (right, y, width - right, bottom - y),
-                (0., bottom, width, height - bottom),
-            ] {
-                shade.push(
-                    div()
-                        .absolute()
-                        .left(px(x))
-                        .top(px(y))
-                        .w(px(w.max(0.)))
-                        .h(px(h.max(0.)))
-                        .bg(dim)
-                        .into_any_element(),
-                );
-            }
-            shade.push(
-                div()
-                    .absolute()
-                    .left(r.left())
-                    .top(r.top())
-                    .w(r.size.width)
-                    .h(r.size.height)
-                    .rounded(px(10.))
-                    .border(px(2.))
-                    .border_color(color("rgba(255,255,255,0.7)"))
-                    .into_any_element(),
-            );
-        } else {
-            shade.push(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(dim)
-                    .into_any_element(),
-            );
+        if std::mem::take(&mut self.refocus) || !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
         }
+        let theme = super::window_theme(&self.window, window, cx);
+        let look = solid_look(SurfaceRole::Popover, &theme);
+        let r = look.roles;
+        let (title, body, target) = STOPS[self.stops[self.index]];
+        let frame = self.place(target, window, cx);
+        let width = note_width(f32::from(window.viewport_size().width));
         let last = self.index + 1 == self.stops.len();
+        let buttons = div()
+            .mt(px(space::ITEM))
+            .flex()
+            .items_center()
+            .gap(px(space::SMALL))
+            .when(!last, |d| {
+                d.child(
+                    // Its words line up with the note's.
+                    div().ml(px(-space::ROW)).child(
+                        Button::new("tour-skip", "Skip Tour", &r)
+                            .kind(ButtonKind::Plain)
+                            .on_click(cx.listener(|this, _, _, cx| stop(&this.window, false, cx))),
+                    ),
+                )
+            })
+            .child(div().flex_1())
+            .when(self.index > 0 && !last, |d| {
+                d.child(
+                    Button::new("tour-back", "Back", &r)
+                        .on_click(cx.listener(|this, _, _, cx| this.step(-1, cx))),
+                )
+            })
+            .child(
+                Button::new("tour-next", if last { "Done" } else { "Next" }, &r)
+                    .kind(ButtonKind::Main)
+                    .on_click(cx.listener(|this, _, _, cx| this.step(1, cx))),
+            );
+        let note = Popover::new(
+            "tour-note",
+            title,
+            &look,
+            Side::Left(frame.note.0),
+            frame.note.1,
+        )
+        .width(width)
+        .child(
+            div()
+                .p(px(space::GROUP))
+                .flex()
+                .flex_col()
+                .gap(px(space::LABEL))
+                // A click leaves the keyboard with the tour, so Return still goes on to the next stop.
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(|this, _, window, cx| window.focus(&this.focus, cx)),
+                )
+                .child(text(
+                    TextRole::Badge,
+                    r.text_second,
+                    format!("{} of {}", self.index + 1, self.stops.len()),
+                ))
+                .child(text(TextRole::PanelTitle, r.text, title))
+                .child(text(TextRole::Body, r.text_second, body))
+                .child(buttons),
+        )
+        .children(frame.beak.map(|beak| draw_beak(beak, width, &r)));
         div()
             .id("tool-tour")
             .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+            .inset_0()
             .occlude()
             .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                match event.keystroke.key.as_str() {
-                    "escape" => stop(&this.window, cx),
-                    "enter" | "right" => this.step(1, cx),
-                    "left" => this.step(-1, cx),
-                    _ => return,
-                }
-                cx.stop_propagation();
-            }))
-            .children(shade)
-            .child(
-                div()
-                    .absolute()
-                    .left(px(left))
-                    .top(px(top))
-                    .w(px(card_width))
-                    .p(px(20.))
-                    .rounded(px(16.))
-                    .bg(colors.card)
-                    .border(px(1.))
-                    .border_color(colors.card_border)
-                    .child(
-                        div()
-                            .text_size(px(11.))
-                            .text_color(colors.subtitle)
-                            .child(format!("{} of {}", self.index + 1, self.stops.len())),
-                    )
-                    .child(
-                        div()
-                            .mt(px(7.))
-                            .text_size(px(18.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(colors.title)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .mt(px(8.))
-                            .text_size(px(13.))
-                            .line_height(px(19.))
-                            .text_color(colors.subtitle)
-                            .child(body),
-                    )
-                    .child(
-                        div()
-                            .mt(px(18.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .when(!last, |d| {
-                                d.child(
-                                    ui::secondary_button(&colors, "tour-skip", "Skip Tour", false)
-                                        .on_click(
-                                            cx.listener(|this, _, _, cx| stop(&this.window, cx)),
-                                        ),
-                                )
-                            })
-                            .child(div().flex_1())
-                            .when(self.index > 0 && !last, |d| {
-                                d.child(
-                                    ui::secondary_button(&colors, "tour-back", "Back", false)
-                                        .on_click(cx.listener(|this, _, _, cx| this.step(-1, cx))),
-                                )
-                            })
-                            .child(
-                                ui::secondary_button(
-                                    &colors,
-                                    "tour-next",
-                                    if last { "Done" } else { "Next" },
-                                    true,
-                                )
-                                .on_click(cx.listener(|this, _, _, cx| this.step(1, cx))),
-                            ),
-                    ),
-            )
-            .into_any_element()
+            .on_key_down(cx.listener(Self::key))
+            .child(shade(frame))
+            .child(note)
     }
 }

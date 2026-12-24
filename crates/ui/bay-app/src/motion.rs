@@ -18,6 +18,7 @@ pub struct WindowMotion {
     pub library: crate::sidebar::library_slide::LibrarySlide,
     pub sidebar_dock: Option<bay_runtime::sidebar_motion::Slide>,
     pub sidebar_peek: bay_runtime::sidebar_motion::Slide,
+    pub sidebar_settling: bay_runtime::sidebar_motion::Settling,
     /// The spaces two fingers page between (SpaceSwipe.tsx with NNPager).
     pub pager: bay_runtime::motion::Pager,
     /// The width a space's page takes (the sidebar's).
@@ -49,6 +50,7 @@ impl Default for WindowMotion {
             library: Default::default(),
             sidebar_dock: None,
             sidebar_peek: bay_runtime::sidebar_motion::Slide::new(0.),
+            sidebar_settling: Default::default(),
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             swipe: Swipe::Idle,
@@ -120,7 +122,9 @@ impl crate::window::BrowserWindow {
             || (self.motion.pager.moving() && !self.motion.pager.tracking())
             || self.motion.flight.is_some()
             || crate::live::motion::moving(&self.id)
-            || crate::new_tab::motion::moving(&self.id, cx)
+            || bay_widgets::motion::moving(&self.id, cx)
+            || crate::toast::moving(&self.id, cx)
+            || crate::peek::moving(&self.id, cx)
             || crate::tidy::divider::waving(&shell.store, &self.id, cx)
             || shell.shown_tabs(&self.id).iter().any(|t| {
                 shell
@@ -466,7 +470,9 @@ impl crate::window::BrowserWindow {
             (w - 25., 21.)
         } else if sidebar > 0. {
             (
-                sidebar_left + f64::from(crate::window::layout::SIDEBAR_INSET) + FOOTER_BUTTON / 2.,
+                sidebar_left
+                    + f64::from(crate::window::layout::SIDEBAR_INSET + crate::sidebar::LEAD - 6.)
+                    + FOOTER_BUTTON / 2.,
                 h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
             )
         } else {
@@ -491,10 +497,10 @@ impl crate::window::BrowserWindow {
                 .top(px(f.y as f32 - side / 2.))
                 .size(px(side))
                 .opacity(f.opacity as f32)
-                .child(crate::pages::downloads::file_icon_element(
+                .child(bay_parts::downloads::file_icon_element(
                     &flight.path,
                     side,
-                    theme,
+                    bay_widgets::color(&theme.icon),
                 ))
                 .into_any_element()
         });

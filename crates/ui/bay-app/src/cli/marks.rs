@@ -75,7 +75,7 @@ pub fn badge(caller: Option<&CallerInfo>, size: f32, theme: &Theme) -> AnyElemen
         if let Some(icon) = caller
             .app
             .as_deref()
-            .and_then(|app| bay_pages::downloads::file_icon_image(app, size))
+            .and_then(|app| bay_parts::downloads::file_icon_image(app, size))
         {
             return img(icon).size(px(size)).into_any_element();
         }

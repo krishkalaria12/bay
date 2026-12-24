@@ -2,7 +2,9 @@
 //! and a ring on the tab in the sidebar or the top strip.
 
 use bay_theme::Theme;
+use bay_theme::design::Depth;
 use bay_widgets::color;
+use bay_widgets::ui::shadow;
 use gpui::{AnyElement, App, div, prelude::*, px};
 
 use super::state;
@@ -92,7 +94,7 @@ pub fn page_marks(
                 .border(px(2.))
                 .border_color(color(&theme.accent))
                 .bg(fill)
-                .shadow_sm()
+                .shadow(shadow(Depth::Knob, theme.dark))
                 .opacity(pointer.strength as f32)
                 .pointer_events_none()
                 .into_any_element(),

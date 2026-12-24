@@ -257,6 +257,7 @@ pub(crate) fn launch() {
     }
     let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
+        cx.set_hover_fade(Duration::from_secs_f64(bay_theme::design::motion::HOVER));
         crate::platform::a11y::start(cx);
         crate::platform::caption::set_button_observer(|_| {
             crate::diagnostics::hit("window_caption_clicks");
@@ -825,13 +826,13 @@ impl Shell {
             return;
         }
         let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
-        let mut options = crate::prompts::ConfirmOptions::new(
+        let options = crate::prompts::ConfirmOptions::new(
             &format!("Close {count} tabs?"),
             &message,
-            "Close All Tabs",
+            &format!("Close {count} Tabs"),
         )
+        .always("Always Close Tabs")
         .within(window_id);
-        options.suppression = Some("Don’t ask me again".to_owned());
         crate::prompts::confirm(options, cx, move |confirmed, suppressed, cx| {
             crate::prompts::change_store(cx, move |b| {
                 if suppressed {
@@ -901,7 +902,7 @@ impl Shell {
                         "Are you sure you want to quit Bay?",
                         "Your windows and tabs will be restored the next time you open it.",
                         "Quit",
-                        Some("Don't ask again"),
+                        Some("Don’t ask again"),
                         move |ok, suppressed| done((ok, suppressed)),
                     )
                 },
@@ -1346,7 +1347,7 @@ impl Shell {
             crate::extensions::follow(
                 &self.store,
                 |tab| {
-                    self.live(tab).map(|live| bay_media::Page {
+                    self.live(tab).map(|live| bay_platform::LivePage {
                         view: live.page(),
                         document: live.document_stamp(),
                     })
@@ -2130,6 +2131,12 @@ impl Shell {
                     }
                     _ => {}
                 }
+                if let PageEvent::TabOut { backwards } = event
+                    && let Some(live) = self.live.get(&tab_id)
+                {
+                    let native = live.native.clone();
+                    return cx.defer(move |cx| native.tab_out(backwards, cx));
+                }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
                     && !crate::capture::escape(self, &tab_id, cx)
@@ -2764,6 +2771,10 @@ impl Shell {
             changed |= harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
                     "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "glass" => Some(Ok(crate::overlay_probe::glass(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "gallery" => Some(Ok(crate::gallery_pictures::dev(command, cx))),
                     "changes" => {
                         let shell = cx.entity();
                         Some(Ok(crate::change_probe::dev(&shell, command, cx)))
@@ -3128,7 +3139,8 @@ impl Shell {
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
                     "settings" => {
-                        if command.get("setting").is_some() || command.get("sheet").is_some() {
+                        let asked = ["setting", "sheet", "search", "reduceMotion", "recordMotion"];
+                        if asked.iter().any(|key| command.get(key).is_some()) {
                             let (entity, request) = (cx.entity(), command.clone());
                             cx.defer(move |cx| {
                                 let host = crate::settings_host::host(&entity, cx);
@@ -3555,9 +3567,7 @@ fn prewarm_ui_resources() {
             ("safari", 20.0, 400),
         ];
         for section in bay_runtime::settings_nav::SECTIONS {
-            for item in section {
-                symbols.push((item.icon, 12.0, 600));
-            }
+            symbols.push((section.look().icon, 11.0, 600));
         }
         bay_widgets::prewarm_symbols(&symbols);
     });

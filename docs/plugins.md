@@ -1,11 +1,11 @@
 # Bay plugins
 
-A plugin is a folder with a `manifest.json` and a script. Settings › Plugins › Add Plugin… copies the folder into
+A plugin is a folder with a `manifest.json` and a script. Settings › Extensions & Apps › Plugins › Add Plugin… copies the folder into
 Bay's plugins folder, says what the plugin may do, and turns it on. Changing the original folder changes nothing until
 you add it again, unless you explicitly register it with `bay plugins dev`.
 
 Follow the [authoring guide](plugins/build.md) to create a typed starter, test it in a scratch profile,
-install it and invoke a named command from the terminal. Settings › Plugins also offers the bundled
+install it and invoke a named command from the terminal. Settings › Extensions & Apps › Plugins also offers the bundled
 Focus dashboard and Tiling shell. Both are available offline.
 
 Start with [a v2 organizer](plugins/organizer) or [the original v1 example](plugins/hello-bay).
@@ -117,7 +117,7 @@ until the host can save the approval. The plugin enable/settings document keeps 
 
 `manifestVersion: 2` opts into declarations and requires the separate `apiVersion: 1`. It uses `capabilities` instead
 of `permissions`. An example is [`v2-declarations`](plugins/v2-declarations/manifest.json). These packages can be
-checked, reviewed and installed in Settings → Plugins. Approved v2 entries run in a dedicated QuickJS process.
+checked, reviewed and installed in Settings › Extensions & Apps › Plugins. Approved v2 entries run in a dedicated QuickJS process.
 The v1 host page, file bridge and host-call validator still reject v2. The declaration example intentionally throws
 when executed. Use [Workspace organizer](plugins/organizer/manifest.json) or [Page reader](plugins/page-reader/manifest.json)
 for runnable examples.
@@ -161,7 +161,7 @@ calls per turn, 1 MiB of source, 1 MiB of ordinary inbound data and 256 KiB of o
 QuickJS has a 16 MiB heap, 512 KiB stack and 250 ms wall-clock budget, including bridge calls. The supervisor
 allows two seconds to start and one second per ordinary turn. A stalled child is terminated. Idle children sleep.
 
-In Settings → Plugins, expand a plugin for recent logs, errors, denied calls, heap and resource counts.
+In Settings › Extensions & Apps › Plugins, expand a plugin for recent logs, errors, denied calls, heap and resource counts.
 Reload starts a new generation. Safe Mode stops every plugin while preserving enable choices. Start with
 `BAY_PLUGIN_SAFE_MODE=1` to force it on for a launch. An unreadable Safe Mode preference pauses plugins.
 

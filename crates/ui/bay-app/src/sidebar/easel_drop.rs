@@ -3,7 +3,7 @@
 use super::{SidebarDrag, drag_motion, tab_title};
 use crate::{library, window::BrowserWindow};
 use bay_host::Toast;
-use bay_library::library::ImageDrag;
+use bay_parts::image_drag::{ImageDrag, dragging_image};
 use bay_runtime::{
     easel::geometry::safe_url,
     library::lists::{easels_shown, public_window},
@@ -11,7 +11,9 @@ use bay_runtime::{
 };
 use bay_state::{Browser, model::Tab, store::is_incognito_space};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Depth, Ground, TextRole, corner};
+use bay_widgets::Icon;
+use bay_widgets::ui::{ink, shadow, text};
 use gpui::{AnyElement, App, Context, Role, SharedString, Window, div, prelude::*, px};
 
 fn web_tab<'a>(b: &'a Browser, source: &DragSource) -> Option<&'a Tab> {
@@ -54,7 +56,7 @@ pub(crate) fn for_image(
     window: &Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    if !library::dragging_image(window, cx) {
+    if !dragging_image(window, cx) {
         return None;
     }
     let (height, panel) = panel(view, theme, window, cx)?;
@@ -87,7 +89,8 @@ fn panel(
     }
     let height =
         (36. + 34. * docs.len() as f32).min(f32::from(window.viewport_size().height) * 0.35);
-    let accent = color(&theme.accent);
+    let roles = theme.roles(Ground::Panel);
+    let accent = ink(roles.accent);
     let highlight = accent.opacity(0.18);
     let rows = docs.into_iter().map(|doc| {
         let id = doc.id.clone();
@@ -107,7 +110,7 @@ fn panel(
             .items_center()
             .gap(px(8.))
             .px(px(8.))
-            .rounded(px(7.))
+            .rounded(px(corner::CONTROL))
             .border_1()
             .border_color(gpui::transparent_black())
             .drag_over::<ImageDrag>(move |s, _, _, _| s.bg(highlight).border_color(accent))
@@ -120,11 +123,10 @@ fn panel(
             }))
             .child(Icon::new("scribble.variable").size(15.).color(accent))
             .child(
-                div()
+                text(TextRole::Body, roles.text, title.to_owned())
                     .flex_1()
                     .min_w_0()
-                    .truncate()
-                    .child(SharedString::from(title.to_owned())),
+                    .truncate(),
             )
     });
     let panel = div()
@@ -139,14 +141,12 @@ fn panel(
         .flex()
         .flex_col()
         .p(px(5.))
-        .rounded(px(12.))
-        .bg(color(&theme.panel))
-        .shadow_md()
+        .rounded(px(corner::CARD))
+        .bg(ink(roles.panel))
+        .shadow(shadow(Depth::Floating, roles.dark))
         .occlude()
         .border_1()
-        .border_color(color(&theme.panel_border))
-        .text_size(px(13.))
-        .text_color(color(&theme.text_primary))
+        .border_color(ink(roles.panel_edge))
         .child(
             div()
                 .flex_none()
@@ -154,10 +154,7 @@ fn panel(
                 .px(px(9.))
                 .flex()
                 .items_center()
-                .text_size(px(11.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_secondary))
-                .child("Add to Easel"),
+                .child(text(TextRole::Section, roles.text_second, "Add to Easel")),
         )
         .child(
             div()
@@ -189,13 +186,17 @@ fn drop_image(view: &BrowserWindow, drag: &ImageDrag, id: &str, cx: &mut App) {
             tab,
             generation,
             path,
-        } => crate::capture::drop_on_easel(
+        } => crate::capture::drop_preview(
             &crate::capture_host::host(&view.shell),
             tab,
             *generation,
             path,
-            id,
             cx,
+            |name, source, cx| {
+                view.shell.update(cx, |shell, cx| {
+                    library::drop_picture(&shell.store, id, path, name, source, cx)
+                })
+            },
         ),
     };
     report(&view.id, id, saved, "easel_image_drop", cx);

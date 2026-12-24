@@ -785,7 +785,10 @@ fn opening_an_internal_page_reuses_the_windows_existing_tab() {
     bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
     let downloads = b.active_tab_id(&w, None).unwrap();
     assert_ne!(downloads, first);
-    assert_eq!(b.tabs[&downloads].destination(), "bay://downloads");
+    assert_eq!(
+        b.tabs[&downloads].destination(),
+        "bay://library?q=downloads"
+    );
     b.activate(&first, Some(&w));
     bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
     assert_eq!(b.active_tab_id(&w, None), Some(downloads));
@@ -1023,4 +1026,12 @@ fn alt_shift_click_opens_the_link_in_a_split_unless_turned_off() {
     pages.apply(&mut b, &other, split("https://d.example/"), false);
     assert!(b.split_of(&other).is_none());
     assert_eq!(b.windows.len(), windows + 1);
+}
+
+#[test]
+fn a_tab_out_of_the_page_says_which_way() {
+    for backwards in [false, true] {
+        let event = event("tabOut", json!({ "backwards": backwards }));
+        assert!(matches!(event, PageEvent::TabOut { backwards: to } if to == backwards));
+    }
 }

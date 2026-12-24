@@ -185,7 +185,7 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
     {
         let mut state = ui.lock().unwrap_or_else(PoisonError::into_inner);
         state.status = SyncStatus::Unavailable;
-        state.error = Some(format!("Could not start sync: {error}"));
+        state.error = Some(format!("Couldn’t start sync: {error}"));
     }
     SyncHandle {
         requests,

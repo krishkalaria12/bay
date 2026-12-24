@@ -35,7 +35,7 @@ impl Flow {
 /// What a connection says when it's done: nothing, or what went wrong.
 pub type Done = Box<dyn FnOnce(Result<(), String>, &mut App)>;
 
-const CANCELLED: &str = "Cancelled";
+const CANCELLED: &str = "Canceled";
 
 fn set_config(config: &mut LiveConfig, key: &str, value: String) {
     match key {
@@ -92,7 +92,7 @@ async fn keep(
     if ready.await.is_err() {
         return match write.await {
             Ok(SecretCommit::Cancelled) => Err(CANCELLED.to_owned()),
-            _ => Err(format!("Couldn't write to {}", secret_store())),
+            _ => Err(format!("Couldn’t write to {}", secret_store())),
         };
     }
     let kept = cx.update(|cx| {
@@ -140,7 +140,7 @@ async fn keep(
                 http::cancel_source(source);
             }
             Err(format!(
-                "Couldn't restore the previous secret in {}",
+                "Couldn’t restore the previous secret in {}",
                 secret_store()
             ))
         }
@@ -175,8 +175,14 @@ fn finish(source: &str, attempt: &Attempt) {
     });
 }
 
-fn secret_store() -> &'static str {
-    "the Keychain"
+const fn secret_store() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "the Keychain"
+    } else if cfg!(target_os = "windows") {
+        "Credential Manager"
+    } else {
+        "the keyring"
+    }
 }
 
 /// Connects a source with what the person entered (connectGithub, connectGitlab…): `fields` in the sheet's order.
@@ -187,7 +193,7 @@ pub fn connect(
     done: impl FnOnce(Result<(), String>, &mut App) + 'static,
 ) {
     let Some((generation, endpoints, attempt)) = begin(source) else {
-        return done(Err("Live folders aren't running".into()), cx);
+        return done(Err("Live folders aren’t running".into()), cx);
     };
     let source = source.to_owned();
     cx.spawn(async move |cx| {
@@ -313,14 +319,14 @@ pub fn start_device_flow(host: &Host, client_id: &str, cx: &mut App, done: Done)
     let client_id = client_id.trim().to_owned();
     cancel_flow(host, "github", cx);
     let Some((generation, endpoints, attempt)) = begin("github") else {
-        return done(Err("Live folders aren't available for saving".into()), cx);
+        return done(Err("Live folders aren’t available for saving".into()), cx);
     };
     let Some(id) = with(|m| {
         m.state.config.github_client_id = client_id.clone();
         m.next_id += 1;
         m.next_id
     }) else {
-        return done(Err("Live folders aren't running".into()), cx);
+        return done(Err("Live folders aren’t running".into()), cx);
     };
     super::change(cx, |_| ());
     let host = host.clone();
@@ -419,13 +425,13 @@ pub fn sign_in_with_google(
     let (client_id, client_secret) = (client_id.trim().to_owned(), client_secret.trim().to_owned());
     cancel_flow(host, "gdrive", cx);
     let Some((generation, endpoints, attempt)) = begin("gdrive") else {
-        return done(Err("Live folders aren't available for saving".into()), cx);
+        return done(Err("Live folders aren’t available for saving".into()), cx);
     };
     let Some(id) = with(|m| {
         m.next_id += 1;
         m.next_id
     }) else {
-        return done(Err("Live folders aren't running".into()), cx);
+        return done(Err("Live folders aren’t running".into()), cx);
     };
     let verifier = connect::random(64);
     let state = connect::random(24);
@@ -455,7 +461,7 @@ pub fn sign_in_with_google(
             }
             let url = cx.update(|cx| host.store(cx).tabs.get(&tab).map(|t| t.url.clone()));
             let Some(url) = url else {
-                break Err("Sign-in was cancelled".into());
+                break Err("Sign-in was canceled".into());
             };
             if let Some(answer) = connect::read_redirect(&url, &state) {
                 break answer.map_err(|e| e.message);

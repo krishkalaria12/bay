@@ -37,12 +37,13 @@ pub fn move_tab_to_space(tab: &str, space: &str, window: &str, cx: &mut App) {
             });
         };
         if !warn { return run(true, false, cx) }
-        let mut options = super::ConfirmOptions::new(
-            "Move Tab to Space?",
-            "Each space has separate logins and site data. The tab will reload using the destination space's data.",
+        let options = super::ConfirmOptions::new(
+            "Move tab to another space?",
+            "Each space has separate sign-ins and site data. The tab will reload using the destination space’s data.",
             "Move Tab",
-        ).within(&window);
-        options.suppression = Some("Don't warn me again".into());
+        )
+        .always("Always Move Tabs")
+        .within(&window);
         super::confirm(options, cx, run);
     });
 }

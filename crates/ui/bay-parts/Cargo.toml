@@ -1,0 +1,29 @@
+[package]
+name = "bay-parts"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "What more than one of Bay's screens draws or does: page colors and menus, the downloads list, drawing tools, sharing and the import."
+
+# The engine framework loads only inside the app bundle.
+[lib]
+test = false
+doctest = false
+
+[dependencies]
+bay-core.workspace = true
+bay-host.workspace = true
+bay-import.workspace = true
+bay-platform.workspace = true
+bay-runtime.workspace = true
+bay-state.workspace = true
+bay-theme.workspace = true
+bay-widgets.workspace = true
+futures = "0.3"
+gpui.workspace = true
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "jpeg", "png", "tiff", "webp"] }
+serde_json.workspace = true
+
+[lints]
+workspace = true

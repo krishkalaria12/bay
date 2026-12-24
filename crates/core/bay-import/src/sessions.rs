@@ -158,7 +158,7 @@ pub(crate) fn decompress_moz_lz4(input: &[u8]) -> Result<Vec<u8>> {
 
 fn parse_json(bytes: &[u8]) -> Result<Value> {
     serde_json::from_slice(bytes)
-        .map_err(|_| Failure::new("unreadable", "The saved session isn't valid JSON"))
+        .map_err(|_| Failure::new("unreadable", "The saved session isn’t valid JSON"))
 }
 
 fn leading_integer(text: &str) -> Option<i64> {
@@ -412,7 +412,7 @@ pub fn chromium_tabs(
             if !saw_marker {
                 return Err(Failure::new(
                     "locked",
-                    "Couldn't decrypt the session file with this key",
+                    "Couldn’t decrypt the session file with this key",
                 ));
             }
         }

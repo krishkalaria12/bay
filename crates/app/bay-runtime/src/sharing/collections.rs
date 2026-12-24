@@ -22,7 +22,7 @@ fn link(b: &Browser, id: &str) -> Result<SharedItem, String> {
     if is_incognito_space(&tab.space_id)
         || b.windows.get(&tab.window_id).is_some_and(|w| w.incognito)
     {
-        return Err("Private tabs cannot be shared as a collection.".into());
+        return Err("Private tabs can’t be shared as a collection.".into());
     }
     let title = [tab.custom_title.as_deref(), Some(tab.title.as_str())]
         .into_iter()
@@ -46,7 +46,7 @@ fn folder(
         .filter(|_| !seen.contains(id))
         .ok_or("This folder is no longer available.")?;
     if is_incognito_space(&f.space_id) {
-        return Err("Private folders cannot be shared.".into());
+        return Err("Private folders can’t be shared.".into());
     }
     seen.insert(id.to_owned());
     let title = if f.name.is_empty() {
@@ -142,9 +142,9 @@ pub fn prepare_share(
     Ok(SharePlan {
         url,
         count,
-        title: format!("Share \"{}\"?", collection.title),
+        title: format!("Share “{}”?", collection.title),
         message: format!(
-            "Anyone with this link can read these {count} tab titles and addresses. It is a snapshot; later changes are not included. The link contains the collection and cannot be revoked. Large collections may exceed some apps' link limits."
+            "Anyone with this link can read these {count} tab titles and addresses. It is a snapshot; later changes are not included. The link contains the collection and can’t be revoked. Large collections may exceed some apps’ link limits."
         ),
         copied: format!("{count} {} ready to send.", links_word(count)),
     })
@@ -228,14 +228,14 @@ pub fn prepare_import(
     let name = space_id
         .as_ref()
         .and_then(|s| b.spaces.get(s))
-        .map(|s| format!(" in \"{}\"", s.name))
+        .map(|s| format!(" in “{}”", s.name))
         .unwrap_or_default();
     Ok(ImportPlan {
         window_id,
         space_id,
         token: token.to_owned(),
         collection_title: collection.title.clone(),
-        title: format!("Add \"{}\" to Bay?", collection.title),
+        title: format!("Add “{}” to Bay?", collection.title),
         message: format!(
             "Add {count} {} as a folder{name}. Nested folders are preserved. Websites will load only when you open their tabs.",
             links_word(count)
@@ -481,7 +481,7 @@ mod tests {
         };
         let url = codec::app_url(&codec::encode(&collection).unwrap()).unwrap();
         let plan = prepare_import(&b, &url, Some(&w)).unwrap();
-        assert!(plan.message.starts_with("Add 1 link as a folder in \""));
+        assert!(plan.message.starts_with("Add 1 link as a folder in “"));
         let other = b.create_space("Other", None, None, None, None);
         b.switch_space(&w, &other);
         let (_, folder) = finish_import(&mut b, &plan).unwrap();

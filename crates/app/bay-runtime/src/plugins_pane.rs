@@ -45,7 +45,7 @@ pub fn summary(manifest: &Value) -> Vec<String> {
     }
     let flag = |k: &str| permissions.and_then(|p| p.get(k)).and_then(Value::as_bool) == Some(true);
     if flag("tabs") {
-        lines.push("See the address and title of the page you run its commands on (never a private window's)".to_owned());
+        lines.push("See the address and title of the page you run its commands on (never an Incognito window’s)".to_owned());
     }
     if flag("links") {
         lines.push("Choose where links from other apps open".to_owned());
@@ -100,9 +100,9 @@ pub fn access_line(claim: &str) -> String {
             } => format!(
                 "profile {profile}, window {window}, {}",
                 if private {
-                    "including private windows"
+                    "including Incognito windows"
                 } else {
-                    "excluding private windows"
+                    "excluding Incognito windows"
                 }
             ),
             Scope::Origin { origin } => origin,
@@ -121,7 +121,7 @@ pub fn access_line(claim: &str) -> String {
         return format!("{}: {scope}", capability.kind.description());
     }
     if claim == "v1.tabs" {
-        return "See the command page's address and title".into();
+        return "See the command page’s address and title".into();
     }
     if claim == "v1.links" {
         return "Choose where external links open".into();
@@ -194,7 +194,7 @@ impl SafeMode {
             });
         let error = match &saved {
             Ok((false, true)) => Some("Safe Mode is on because Bay stopped while starting a plugin window. Disable the problem plugin before resuming.".to_owned()),
-            Err(e) => Some(format!("Safe Mode is on because Bay couldn't read its setting. {e}")),
+            Err(e) => Some(format!("Safe Mode is on because Bay couldn’t read its setting. {e}")),
             _ => None,
         };
         Self {
@@ -232,7 +232,7 @@ impl SafeMode {
             match write_flag(dir, ROOT_START_DOC, false) {
                 Ok(()) => self.startup = RootStartup::Stable,
                 Err(e) => {
-                    self.error = Some(format!("Bay couldn't clear plugin startup recovery. {e}"))
+                    self.error = Some(format!("Bay couldn’t clear plugin startup recovery. {e}"))
                 }
             }
         }
@@ -264,7 +264,7 @@ impl SafeMode {
         };
         self.enabled = enabled || result.is_err();
         self.error = result.err().map(|e| {
-            format!("Plugins remain paused for this session. Bay couldn't save the Safe Mode setting. {e}")
+            format!("Plugins remain paused for this session. Bay couldn’t save the Safe Mode setting. {e}")
         });
     }
 }
@@ -415,9 +415,10 @@ mod tests {
             }}]
         }));
         assert!(
-            lines.iter().any(
-                |line| line.contains("signed-in") && line.contains("excluding private windows")
-            )
+            lines
+                .iter()
+                .any(|line| line.contains("signed-in")
+                    && line.contains("excluding Incognito windows"))
         );
         assert!(!lines.iter().any(|line| line.contains("cannot run")));
     }

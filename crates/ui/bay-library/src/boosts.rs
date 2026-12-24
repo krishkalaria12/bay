@@ -5,7 +5,9 @@ use std::{cell::Cell, rc::Rc};
 
 use bay_runtime::boosts::{self as model, Boost};
 use bay_theme::Theme;
+use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::ui::ink;
 use gpui::{AnyElement, App, AppContext, Context, Entity, Global, Window, div, prelude::*, px};
 use serde_json::{Value, json};
 
@@ -29,7 +31,7 @@ struct Editor {
     script: Entity<TextInput>,
     /// Code, in place of the Look (session.view).
     code: bool,
-    /// The advanced colour sliders show.
+    /// The advanced color sliders show.
     advanced: bool,
     /// The script changed while on: the page reloads to run it.
     dirty_script: bool,
@@ -57,10 +59,6 @@ fn patch(id: &str, patch: Value, cx: &mut App) {
     crate::library::change_boosts(cx, |d| model::patch(&mut d.0, id, &patch, now));
 }
 
-pub fn available(url: &str) -> bool {
-    model::for_url(url).is_some() && bay_platform::data_dir().is_some()
-}
-
 /// Opens the selected Boost, or creates the site's first one. A fresh request always creates one.
 pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, cx: &mut App) {
     crate::library::start(cx);
@@ -68,14 +66,14 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
         crate::show(
             cx,
             window_id,
-            bay_host::Toast::plain("Couldn't Open Boosts").message(message),
+            bay_host::Toast::plain("Couldn’t open Boosts").message(message),
         );
         return;
     }
     let Some((tab, site)) = ({
         let b = host.store(cx);
         b.active_tab_id(window_id, None).and_then(|tab| {
-            available(b.shown_address(&tab))
+            bay_platform::boosts::available(b.shown_address(&tab))
                 .then(|| model::for_url(b.shown_address(&tab)))
                 .flatten()
                 .map(|host| (tab, host))
@@ -121,15 +119,15 @@ pub fn overlay(window: &str, tab_id: &str, cx: &App) -> Option<AnyElement> {
     (e.tab == tab_id && e.valid(cx)).then(|| {
         div()
             .absolute()
-            .top(px(10.))
-            .right(px(10.))
-            .bottom(px(10.))
+            .top(px(space::ITEM))
+            .right(px(space::ITEM))
+            .bottom(px(space::ITEM))
             .child(editor.clone())
             .into_any_element()
     })
 }
 
-/// Keeps each shown page's palette and winning colour transform with its space, including newly remounted pages.
+/// Keeps each shown page's palette and winning color transform with its space, including newly remounted pages.
 pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
     use std::cell::RefCell;
     use std::hash::{Hash, Hasher};
@@ -366,8 +364,8 @@ fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &m
                 crate::show(
                     cx,
                     &window,
-                    bay_host::Toast::plain("Couldn't Export the Boost")
-                        .message("The file couldn't be saved. Try another folder."),
+                    bay_host::Toast::plain("Couldn’t export the Boost")
+                        .message("The file couldn’t be saved. Try another folder."),
                 )
             });
         }
@@ -398,8 +396,8 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Couldn't Import the Boost")
-                .message("The file isn't a Boost from Bay or Zen."),
+            bay_host::Toast::plain("Couldn’t import the Boost")
+                .message("The file isn’t a Boost from Bay or Zen."),
         );
         return;
     };
@@ -417,8 +415,8 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Boost Imported").message(format!(
-                "It's for {}. Find it in Library › Boosts.",
+            bay_host::Toast::plain("Boost imported").message(format!(
+                "It’s for {}. Find it in Library › Boosts.",
                 imported.host
             )),
         );
@@ -429,7 +427,7 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Boost Imported")
+            bay_host::Toast::plain("Boost imported")
                 .message("Its JavaScript is off until you turn it on in Code."),
         );
     }
@@ -475,6 +473,8 @@ impl Editor {
                 cx,
             );
             f.set_multiline(7, cx);
+            f.set_tab_navigation(true, cx);
+            f.set_accessibility_label("CSS", cx);
             f.set_text(b.css.clone(), cx);
             f
         });
@@ -487,6 +487,8 @@ impl Editor {
                 cx,
             );
             f.set_multiline(7, cx);
+            f.set_tab_navigation(true, cx);
+            f.set_accessibility_label("JavaScript", cx);
             f.set_text(script_code, cx);
             f
         });
@@ -566,7 +568,7 @@ impl Editor {
             });
         } else {
             let editor = cx.weak_entity();
-            bay_host::host(cx).when_confirmed(bay_runtime::prompts::dialog::ConfirmOptions::new("Run JavaScript in Boosts?", "Scripts can read and change pages on this site, including information you enter. Only run code you trust. Scripts stay on this Mac.", "Allow Scripts").within(&self.window), cx, Box::new(move |cx| {
+            bay_host::host(cx).when_confirmed(bay_runtime::prompts::dialog::ConfirmOptions::new("Run JavaScript in Boosts?", "Scripts can read and change pages on this site, including information you enter. Only run code you trust. Scripts stay on this device.", "Allow Scripts").within(&self.window), cx, Box::new(move |cx| {
                 let _ = editor.update(cx, |e, cx| {
                     if !e.valid(cx) { return }
                     crate::library::change_boosts(cx, |d| {
@@ -597,16 +599,18 @@ impl Render for Editor {
         let Some(b) = boost(&self.id, cx) else {
             return div().into_any_element();
         };
+        let roles = theme.roles(Ground::Panel);
+        let selection = bay_theme::Rgba {
+            a: 0.3,
+            ..roles.accent
+        };
+        let [least, most] = view::CODE_HEIGHT;
         for field in [&self.css, &self.script] {
             field.update(cx, |field, cx| {
-                field.style(bay_widgets::color(&theme.text_tertiary).into(), 11., cx);
-                field.set_metrics(15., 0., cx);
-                field.set_ink(
-                    bay_widgets::color(&theme.text_primary).into(),
-                    bay_widgets::color(&theme.selection).into(),
-                    cx,
-                );
-                field.set_multiline_height(134., 264., cx);
+                field.style(ink(roles.text_faint).into(), TextRole::Badge.size(), cx);
+                field.set_ink(ink(roles.text).into(), ink(selection).into(), cx);
+                field.set_metrics(view::CODE_LINE, 0., cx);
+                field.set_multiline_height(least, most, cx);
             });
         }
         view::panel(self, &b, &theme, window, cx)

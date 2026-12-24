@@ -152,6 +152,7 @@ pub(crate) struct A11y {
     pub(crate) focus_ids: FxHashMap<NodeId, FocusId>,
     pub(crate) node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
     pub(crate) unexposed_controls: Vec<serde_json::Value>,
+    pub(crate) drawn: debug::Drawn,
     pub(crate) action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
     /// The window's title, used to label the root node so assistive
     /// technology can tell windows apart.
@@ -182,6 +183,7 @@ impl A11y {
             focus_ids: FxHashMap::default(),
             node_bounds: FxHashMap::default(),
             unexposed_controls: Vec::new(),
+            drawn: debug::Drawn::default(),
             action_listeners: FxHashMap::default(),
             window_title,
             last_focus_without_node: None,
@@ -291,6 +293,7 @@ impl A11y {
         self.focus_ids.clear();
         self.node_bounds.clear();
         self.unexposed_controls.clear();
+        self.drawn = debug::Drawn::default();
         self.action_listeners.clear();
         self.nodes.begin_frame(self.window_title.as_ref());
     }

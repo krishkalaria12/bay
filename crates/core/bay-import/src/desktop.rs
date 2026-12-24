@@ -440,7 +440,7 @@ pub fn windows_key(root: &Path) -> Result<Plain> {
         )),
         None => Err(Failure::new(
             "locked",
-            "Windows could not open the browser key",
+            "Windows couldn’t open the browser key",
         )),
     }
 }
@@ -573,7 +573,7 @@ pub fn engine_passwords(
         present |= profile.join(name).try_exists().map_err(|error| {
             Failure::new(
                 "unreadable",
-                format!("Couldn't inspect saved passwords: {error}"),
+                format!("Couldn’t inspect saved passwords: {error}"),
             )
         })?;
     }
@@ -633,7 +633,7 @@ pub fn cookie_batches(cookies: &[Value], size: usize) -> Result<Vec<Vec<&Value>>
             return Err(Failure::new(
                 "tooLarge",
                 format!(
-                    "A site's {} cookies exceed the import limit of {size}",
+                    "A site’s {} cookies exceed the import limit of {size}",
                     group.len()
                 ),
             ));
@@ -906,12 +906,12 @@ pub fn read(
                     if blocked > 0 && mac {
                         notes.push((
                             "undecryptable",
-                            format!("{} couldn't be decrypted", count(blocked, "password")),
+                            format!("{} couldn’t be decrypted", count(blocked, "password")),
                         ));
                         if none {
                             return Err(Failure::new(
                                 "locked",
-                                format!("The {} key didn't decrypt any passwords", source.name),
+                                format!("The {} key didn’t decrypt any passwords", source.name),
                             ));
                         }
                     } else if blocked > 0 {
@@ -946,7 +946,7 @@ pub fn read(
                     if mac && blocked > 0 {
                         notes.push((
                             "undecryptable",
-                            format!("{} couldn't be decrypted", count(blocked, "card")),
+                            format!("{} couldn’t be decrypted", count(blocked, "card")),
                         ));
                     } else if blocked > 0 {
                         notes.push((
@@ -971,7 +971,7 @@ pub fn read(
                         notes.push((
                             "skipped",
                             format!(
-                                "{} from containers or private windows weren't imported",
+                                "{} from containers or private windows weren’t imported",
                                 count(skipped, "cookie")
                             ),
                         ));
@@ -1001,7 +1001,7 @@ pub fn read(
                     if blocked > 0 {
                         notes.push((
                             "undecryptable",
-                            format!("{} couldn't be decrypted", count(blocked, "cookie")),
+                            format!("{} couldn’t be decrypted", count(blocked, "cookie")),
                         ));
                     }
                 }

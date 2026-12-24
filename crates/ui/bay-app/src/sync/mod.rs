@@ -456,7 +456,7 @@ pub fn describe() -> Value {
 /// The harness's steps (`{"app": "sync", "do": …}`); without `do`, what sync shows, the folder and the last step's
 /// answer. Steps answer at once; what they lead to shows in a later read (`last`).
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
-    let handle = handle().ok_or("sync isn't running")?;
+    let handle = handle().ok_or("sync is off")?;
     let s = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
     let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
     match s("do").as_deref() {

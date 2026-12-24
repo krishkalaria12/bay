@@ -4,6 +4,7 @@ mod canvas;
 mod container_query;
 mod deferred;
 mod div;
+mod hover_fade;
 mod image_cache;
 mod img;
 mod liquid_glass;

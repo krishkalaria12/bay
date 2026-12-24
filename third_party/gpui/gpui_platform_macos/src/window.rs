@@ -2513,6 +2513,10 @@ impl PlatformWindow for MacWindow {
         self.0.lock().native_views.focused_callback = Some(callback);
     }
 
+    fn on_native_view_tabbed_out(&self, callback: Box<dyn FnMut(gpui::NativeViewId, bool)>) {
+        self.0.lock().native_views.tabbed_out_callback = Some(callback);
+    }
+
     fn on_key_down_before_native_view(&self, callback: Box<dyn FnMut(KeyDownEvent) -> bool>) {
         self.0.lock().native_views.key_down_before_callback = Some(callback);
     }

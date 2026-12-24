@@ -168,7 +168,7 @@ pub fn uninstall(root: &Path, approvals: &Path, id: &str) -> Result<(), Refusal>
         },
     )?;
     if !files::remove(root, id) {
-        return Err(error("could not remove the plugin folder"));
+        return Err(error("couldn’t remove the plugin folder"));
     }
     files::sync_directory(root).map_err(error)?;
     fs::remove_file(location(approvals, id)?).map_err(error)?;
@@ -399,7 +399,7 @@ pub fn prepare_development(
             if managed.try_exists().map_err(error)?
                 && canonical.starts_with(managed.canonicalize().map_err(error)?)
             {
-                return Err(error("development folders cannot be inside plugin storage"));
+                return Err(error("development folders can’t be inside plugin storage"));
             }
         }
     }

@@ -1,19 +1,18 @@
-//! Settings › Links (components/settings/panes/Links.tsx): link rules (LinkRules.tsx) with their editor, Little Bay
-//! (LittleBaySettings.tsx), and clicking links.
+//! Settings › Tabs & Windows › Links and Little Bay: link rules with their editor, Little Bay, and clicking links.
 
-use bay_runtime::links_pane as links;
-use bay_theme::Theme;
-use bay_widgets::text_input::TextInput;
-use gpui::{
-    AnyElement, App, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, prelude::FluentBuilder, px,
-};
-use serde_json::{Value, json};
-
-use super::kit::{self, Choice, rich_row};
+use super::kit::{self, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
 use crate::SettingsWindow;
-use crate::controls::{group, row, section_header, set_setting, setting_toggle, toggle};
+use crate::controls::{
+    Choice, Title, empty_row, field_box, group, row, section_header, set_setting, setting_toggle,
+};
+use bay_runtime::links_pane as links;
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, space};
+use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::Switch;
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
+use serde_json::{Value, json};
 
 /// Opens the rule editor on a rule, or empty to add one (showRuleEditor).
 fn open_rule_sheet(
@@ -134,7 +133,7 @@ fn delete_rule(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// The rule editor (RuleSheet), while it's open.
 pub(super) fn rule_sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let sheet = view.pane_state.rule_sheet.as_ref()?;
@@ -168,17 +167,15 @@ pub(super) fn rule_sheet(
         let set = set.clone();
         kit::pop_up_control(
             "rule-match",
+            "Match",
             kinds,
             &sheet.match_type,
-            240.,
-            false,
-            theme,
+            roles,
             move |v, cx| {
                 let v = v.to_owned();
                 set(Box::new(move |s| s.match_type = v.clone()))(cx)
             },
         )
-        .w_full()
         .into_any_element()
     };
     let missing = sheet
@@ -199,21 +196,19 @@ pub(super) fn rule_sheet(
         Choice::Separator,
         Choice::Option("mostRecentSpace".into(), "Most Recent Space".into()),
         Choice::Option("littleBay".into(), "Little Bay".into()),
-        Choice::Option("newWindow".into(), "New window".into()),
+        Choice::Option("newWindow".into(), "New Window".into()),
     ]);
     let target_pop_up = kit::pop_up_control(
         "rule-destination",
+        "Open in",
         targets,
         &sheet.destination,
-        240.,
-        false,
-        theme,
+        roles,
         move |v, cx| {
             let v = v.to_owned();
             set(Box::new(move |s| s.destination = v.clone()))(cx)
         },
     )
-    .w_full()
     .into_any_element();
     let (label, placeholder, help) = match sheet.match_type.as_str() {
         "domain" => (
@@ -240,79 +235,77 @@ pub(super) fn rule_sheet(
     sheet.pattern.update(cx, |f: &mut TextInput, cx| {
         f.set_placeholder(placeholder, cx);
     });
-    let form = bay_theme::form::form_colors(theme.dark);
     let body = vec![
         kit::sheet_title(if editing {
-            "Edit Link Rule"
+            "Edit link rule"
         } else {
-            "Add Link Rule"
+            "Add link rule"
         }),
-        kit::labelled(theme, "When URL", kind_pop_up, None),
+        kit::labelled(roles, "When URL", kind_pop_up, None),
         kit::labelled(
-            theme,
+            roles,
             label,
-            crate::controls::field_box(theme, &sheet.pattern, None),
+            field_box(roles, &sheet.pattern, None),
             Some(help),
         ),
         kit::labelled(
-            theme,
+            roles,
             "From app, optional",
-            crate::controls::field_box(theme, &sheet.source_app, None),
+            field_box(roles, &sheet.source_app, None),
             Some(
-                "Use the app's bundle ID, such as com.tinyspeck.slackmacgap for Slack or com.apple.mail for Mail. Applies when the sending app is known.",
+                "The app’s bundle ID, like com.apple.mail for Mail. It applies when Bay knows which app sent the link.",
             ),
         ),
-        kit::labelled(theme, "Open in", target_pop_up, None),
+        kit::labelled(
+            roles,
+            "Open in",
+            target_pop_up,
+            Some("With a space, the rule also covers links on pages that open a new tab."),
+        ),
     ];
     let mut body = body;
     if let Some(error) = &sheet.error {
         body.push(
-            kit::note(error, 12., form.destructive)
-                .mt(px(10.))
-                .line_height(px(16.))
+            kit::note(error, roles.problem)
+                .mt(px(space::ITEM))
                 .into_any_element(),
         );
     }
-    body.push(
-        div()
-            .mt(px(18.))
-            .flex()
-            .gap(px(8.))
-            .when(editing, |d| {
-                let this = cx.entity().downgrade();
-                d.child(kit::destructive_button(
-                    "rule-delete",
-                    "Delete",
-                    theme,
-                    move |_, cx| {
-                        let _ = this.update(cx, delete_rule);
-                    },
-                ))
-            })
-            .child(div().flex_1())
-            .child(
-                crate::controls::push_button("rule-cancel", "Cancel", false, theme).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.pane_state.rule_sheet = None;
-                        cx.notify();
-                    }),
-                ),
-            )
-            .child(
-                crate::controls::push_button(
-                    "rule-save",
-                    if editing { "Save" } else { "Add" },
-                    true,
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, _, cx| save_rule(this, cx))),
-            )
-            .into_any_element(),
+    let mut left = Vec::new();
+    if editing {
+        left.push(kit::sheet_action(
+            "rule-delete",
+            "Delete",
+            kit::Kind::Destructive,
+            true,
+            roles,
+            cx.listener(|this, _, _, cx| delete_rule(this, cx)),
+        ));
+    }
+    let cancel = kit::sheet_action(
+        "rule-cancel",
+        "Cancel",
+        kit::Kind::Normal,
+        true,
+        roles,
+        cx.listener(|this, _, _, cx| {
+            this.pane_state.rule_sheet = None;
+            cx.notify();
+        }),
     );
+    let save = kit::sheet_action(
+        "rule-save",
+        if editing { "Save" } else { "Add" },
+        kit::Kind::Main,
+        true,
+        roles,
+        cx.listener(|this, _, _, cx| save_rule(this, cx)),
+    );
+    body.push(kit::buttons(left, vec![cancel, save]));
     Some(kit::sheet(
         "rule-sheet",
         460.,
-        theme,
+        roles,
         body,
         |view, _| view.pane_state.rule_sheet = None,
         cx,
@@ -322,7 +315,7 @@ pub(super) fn rule_sheet(
 /// Link rules (LinkRules): where links from other apps go with no rule, and the rules in order.
 fn link_rules(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
@@ -348,32 +341,31 @@ fn link_rules(
         Choice::Option("littleBay".into(), "Little Bay".into()),
     ]);
     if selected == "newWindow" {
-        options.push(Choice::Option("newWindow".into(), "New window".into()));
+        options.push(Choice::Option("newWindow".into(), "New Window".into()));
     }
     let default_pop_up = {
         let host = host.clone();
-        kit::pop_up(
+        kit::pop_up_control(
             "link-default",
+            Setting::OpenLinksInLittleBay.title(),
             options,
             &selected,
-            180.,
-            false,
-            theme,
+            roles,
             move |v, cx| set_setting(&host, "externalLinkDefault", links::destination_of(v), cx),
         )
+        .into_any_element()
     };
     let mut rows = vec![row(
-        theme,
-        "Default",
+        roles,
+        Setting::OpenLinksInLittleBay,
         Some("Where links from other apps open when no rule matches."),
         Some(default_pop_up),
     )];
     if rules.is_empty() {
-        rows.push(row(
-            theme,
-            "No link rules",
+        rows.push(empty_row(
+            roles,
+            "No link rules yet",
             Some("Send matching links to a space, Little Bay or a new window."),
-            None,
         ));
     }
     let count = rules.len();
@@ -383,25 +375,24 @@ fn link_rules(
         });
         let mover = |dir: i32, icon: &str, tip: &str, off: bool| {
             let (host, id) = (host.clone(), rule.id.clone());
-            kit::icon_button(format!("rule-{dir}-{}", rule.id), icon, tip, off, theme)
-                .when(!off, |d| {
-                    d.on_click(move |_, _, cx| host.edit(cx, |b| links::move_rule(b, &id, dir)))
-                })
+            kit::icon_button(format!("rule-{dir}-{}", rule.id), icon, tip, off, roles)
+                .on_click(move |_, _, cx| host.edit(cx, |b| links::move_rule(b, &id, dir)))
                 .into_any_element()
         };
         let id = rule.id.clone();
         rows.push(rich_row(
-            theme,
+            roles,
             SharedString::from(title),
-            Some(kit::description(theme, text, None)),
+            Some(kit::description(roles, text, None)),
             vec![
                 mover(-1, "arrow.up", "Move rule up", index == 0),
                 mover(1, "arrow.down", "Move rule down", index + 1 == count),
-                crate::controls::push_button(
-                    SharedString::from(format!("rule-edit-{id}")),
-                    "Edit…",
+                kit::icon_button(
+                    format!("rule-edit-{id}"),
+                    "square.and.pencil",
+                    "Edit rule",
                     false,
-                    theme,
+                    roles,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
                     open_rule_sheet(this, Some(id.clone()), window, cx)
@@ -410,33 +401,25 @@ fn link_rules(
             ],
         ));
     }
-    let add = crate::controls::button(
-        "rule-add",
-        "Add…",
-        crate::controls::ButtonKind::Default,
-        Some("plus"),
-        true,
-        theme,
-    )
-    .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
-    .into_any_element();
+    let add = kit::button("rule-add", "Add…", kit::Kind::Normal, true, roles)
+        .icon("plus")
+        .on_click(cx.listener(|this, _, window, cx| open_rule_sheet(this, None, window, cx)))
+        .into_any_element();
     vec![
         kit::header_with_action(
-            theme,
-            "Link rules",
-            Some(
-                "The most specific domain wins, then other rules in order. Domain rules that target a Space also apply to new-tab links. Private tabs and sign-in popups stay put.",
-            ),
+            roles,
+            Setting::ExternalLinkRules,
+            Some("The most specific domain wins, then the rules in order."),
             vec![add],
         ),
-        group(theme, rows),
+        group(roles, rows),
     ]
 }
 
 /// Little Bay (LittleBaySettings): its shortcut from any app, the menu bar button, and when it's put away.
 fn little_bay(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
@@ -485,11 +468,11 @@ fn little_bay(
         controls.push(super::shortcuts::shortcut_field(
             view,
             "littleBay",
-            "Open Little Bay from any app",
+            Setting::LittleBayShortcut.title(),
             combo,
             true,
             recording,
-            theme,
+            roles,
             cx,
             record,
             clear,
@@ -497,65 +480,74 @@ fn little_bay(
     }
     let on = shortcut.is_some();
     controls.push(
-        toggle("setting-littleBayShortcut", on, false, theme)
-            .aria_label("Open Little Bay from any app")
-            .on_click({
-                let host = host.clone();
-                move |_, _, cx| {
-                    let next = if on {
-                        Value::Null
-                    } else {
-                        links::default_little_bay_shortcut()
-                    };
-                    set_setting(&host, "littleBayShortcut", next, cx);
-                }
-            })
-            .into_any_element(),
+        Switch::new(
+            "setting-littleBayShortcut",
+            Setting::LittleBayShortcut.title(),
+            on,
+            roles,
+        )
+        .on_click({
+            let host = host.clone();
+            move |_, _, cx| {
+                let next = if on {
+                    Value::Null
+                } else {
+                    links::default_little_bay_shortcut()
+                };
+                set_setting(&host, "littleBayShortcut", next, cx);
+            }
+        })
+        .into_any_element(),
     );
     let (value, choices) = links::put_away_choices(hours);
     let put_away = {
         let host = host.clone();
-        kit::pop_up(
+        kit::pop_up_control(
             "little-bay-put-away",
+            Setting::LittleBayPutAwayAfterHours.title(),
             choices
                 .into_iter()
                 .map(|(v, t)| Choice::Option(v, t))
                 .collect(),
             &value,
-            150.,
-            false,
-            theme,
+            roles,
             move |v, cx| {
                 let next = v.parse::<f64>().map_or(Value::Null, |h| json!(h));
                 set_setting(&host, "littleBayPutAwayAfterHours", next, cx);
             },
         )
+        .into_any_element()
     };
     vec![
-        section_header(theme, "Little Bay", None),
+        section_header(roles, "Little Bay", None),
         group(
-            theme,
+            roles,
             vec![
-                rich_row(
-                    theme,
-                    "Open Little Bay from any app",
-                    Some(kit::description(theme, text, None)),
-                    controls,
+                row(
+                    roles,
+                    Setting::LittleBayShortcut,
+                    Some(&text),
+                    Some(
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(px(space::SMALL))
+                            .children(controls)
+                            .into_any_element(),
+                    ),
                 ),
                 setting_toggle(
                     &host,
-                    theme,
+                    roles,
                     "littleBayMenuBarItem",
-                    "Show Little Bay in the menu bar",
+                    Setting::LittleBayMenuBarItem,
                     Some("A button in the menu bar that opens Little Bay."),
                     cx,
                 ),
                 row(
-                    theme,
-                    "Put away Little Bay windows",
-                    Some(
-                        "A Little Bay you've left alone closes. Its page is in the Library's archive, under Little Bay.",
-                    ),
+                    roles,
+                    Setting::LittleBayPutAwayAfterHours,
+                    Some("Closes one you’ve left alone. Its page stays in the Library’s archive."),
                     Some(put_away),
                 ),
             ],
@@ -563,55 +555,54 @@ fn little_bay(
     ]
 }
 
-/// Settings › Links (LinksPane).
+/// The page.
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let mut out = link_rules(view, theme, cx);
+    let mut out = link_rules(view, roles, cx);
     if bay_platform::capabilities::CURRENT.little_bay_global {
-        out.extend(little_bay(view, theme, cx));
+        out.extend(little_bay(view, roles, cx));
     }
     out.extend([
-        section_header(theme, "Clicking links", None),
+        section_header(roles, "Clicking links", None),
         group(
-            theme,
+            roles,
             vec![
+                setting_toggle(&host, roles, "peekLinksFromPinnedTabs", Setting::PeekLinksFromPinnedTabs, Some(bay_widgets::tokens::hint(
+                        "From pinned tabs and favorites. Shift-click peeks from any tab, and ⌘O keeps the page as a tab.",
+                        "From pinned tabs and favorites. Shift-click peeks from any tab, and Ctrl+O keeps the page as a tab.",
+                    )), cx),
                 setting_toggle(
                     &host,
-                    theme,
-                    "peekLinksFromPinnedTabs",
-                    "Open a Peek window when clicking links to other sites",
-                    Some(bay_widgets::tokens::hint(
-                        "For pinned tabs and favorites. Shift-click a link in any tab to Peek even when this is off. Esc closes it. ⌘O keeps it as a tab.",
-                        "For pinned tabs and favorites. Shift-click a link in any tab to Peek even when this is off. Esc closes it. Ctrl+O keeps it as a tab.",
-                    )),
-                    cx,
-                ),
-                setting_toggle(
-                    &host,
-                    theme,
+                    roles,
                     "cmdClickCreatesTabGroup",
-                    bay_widgets::tokens::hint(
-                        "⌘-clicking links creates tab groups",
-                        "Ctrl-clicking links creates tab groups",
+                    Title::named(
+                        Setting::CmdClickCreatesTabGroup,
+                        bay_widgets::tokens::hint(
+                            Setting::CmdClickCreatesTabGroup.title(),
+                            "Ctrl-clicking links creates tab groups",
+                        ),
                     ),
                     None,
                     cx,
                 ),
                 setting_toggle(
                     &host,
-                    theme,
+                    roles,
                     "optShiftClickOpensInGroup",
-                    bay_widgets::tokens::hint(
-                        "⌥⇧-click opens tab in group",
-                        "Alt+Shift-click opens tab in group",
+                    Title::named(
+                        Setting::OptShiftClickOpensInGroup,
+                        bay_widgets::tokens::hint(
+                            Setting::OptShiftClickOpensInGroup.title(),
+                            "Alt+Shift-click opens tab in group",
+                        ),
                     ),
                     Some(bay_widgets::tokens::hint(
-                        "⌥⇧-click a tab to open it in a group with the current tab. (⌥⇧-clicking a link opens it in a split.)",
-                        "Alt+Shift-click a tab to open it in a group with the current tab. (Alt+Shift-clicking a link opens it in a split.)",
+                        "Groups it with the current tab. On a link, ⌥⇧-click opens a split.",
+                        "Groups it with the current tab. On a link, Alt+Shift-click opens a split.",
                     )),
                     cx,
                 ),

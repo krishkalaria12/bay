@@ -2,7 +2,7 @@
 //! userScripts.ts; CliModule.swift, CliInstaller.swift, UserScripts*.swift): the terminal control follows its setting
 //! and is told the tab in use, an agent that asks is asked about in the window in use, Install runs the bundled
 //! installer, and the Scripts folder's userscripts go into every space's profile. The decisions are bay-runtime's
-//! (cli); Settings › Advanced draws them (settings/panes/coding_agents.rs).
+//! (cli); Settings › Extensions & Apps draws them (settings_host/coding_agents.rs).
 
 mod dev;
 mod dispatch;

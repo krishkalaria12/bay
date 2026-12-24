@@ -33,6 +33,7 @@
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
 // Defined in BrowserWebContentsDelegate by the companion Chromium patch.
 extern bool (*g_bay_page_target_url)(content::WebContents*, const GURL&);
+extern bool (*g_bay_page_take_focus)(content::WebContents*, bool);
 #endif
 
 namespace bay {
@@ -99,6 +100,7 @@ PageInteractionEvents::PageInteractionEvents(content::WebContents* contents,
   Instances()[contents].push_back(weak_factory_.GetWeakPtr());
 #if BUILDFLAG(IS_WIN) || BUILDFLAG(IS_LINUX)
   g_bay_page_target_url = &TargetURL;
+  g_bay_page_take_focus = &TakeFocus;
 #endif
 }
 PageInteractionEvents::~PageInteractionEvents() { Detach(); }
@@ -136,6 +138,15 @@ bool PageInteractionEvents::TargetURL(content::WebContents* contents,
     if (observer)
       observer->Status(url.spec());
   return true;
+}
+bool PageInteractionEvents::TakeFocus(content::WebContents* contents,
+                                      bool backwards) {
+  const auto observers = List(contents);
+  for (const auto& observer : observers)
+    if (observer)
+      observer->sink_.Run("onTabOut",
+                          base::DictValue().Set("backwards", backwards));
+  return !observers.empty();
 }
 void PageInteractionEvents::EmitPeek(const GURL& url) {
   sink_.Run("onPeekLink", base::DictValue().Set("url", url.spec()));

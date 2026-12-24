@@ -1,35 +1,40 @@
-//! The app's own alert for a confirm or a prompt (components/AppDialog.tsx, Dia's): in the window, the app's icon over
-//! a bold title and its message, then "Always …" where it can stop asking, Cancel (esc) and the action (↩), red when it
-//! destroys something. The window under it dims and takes no clicks. With no window to show it, the system's alert
-//! asks instead (bay_engine's shell::confirm and shell::prompt).
+//! The app's own alert for a confirm or a prompt: in the window, its title and message, then "Always …" where it can
+//! stop asking, Cancel (esc) and the action (↩), red when it destroys something; then ↩ is Cancel's. One about Bay itself
+//! wears its icon. The window under it dims and takes no clicks. With no window to show it, the
+//! system's alert asks instead (bay_engine's shell::confirm and shell::prompt).
 
 use crate::platform::dialogs;
-use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
+use bay_runtime::prompts::dialog::{ConfirmOptions, DialogButton, PromptOptions};
 use bay_runtime::prompts::{DialogAnswer, DialogKind, DialogRequest};
-use bay_widgets::color;
+use bay_theme::design::space;
 use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::{
+    Button, ButtonKind, Field, Modal, Question, SurfaceRole, solid_look, style_field,
+};
 use gpui::{
-    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, KeyBinding, MouseButton,
-    Role, SharedString, Window, actions, div, img, prelude::*, px, rgb, rgba,
+    AnyView, App, AppContext, Context, Entity, FocusHandle, Focusable, KeyBinding, SharedString,
+    Window, actions, div, img, prelude::*, px,
 };
 use serde_json::json;
 
 use super::{DialogDone, PromptState, log, refresh, shell_of, with_state};
 use crate::app::Shell;
 
-actions!(app_dialog, [Cancel, Accept]);
+actions!(app_dialog, [Cancel, Accept, Next, Previous]);
 
 pub fn bind_keys(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("escape", Cancel, Some("AppDialog")),
         KeyBinding::new("enter", Accept, Some("AppDialog")),
+        KeyBinding::new("tab", Next, Some("AppDialog")),
+        KeyBinding::new("shift-tab", Previous, Some("AppDialog")),
     ]);
 }
 
 /// The Settings window's name among those that show dialogs.
 pub const SETTINGS: &str = "settings";
 
-const DESTRUCTIVE: u32 = 0xd9271c;
+const WIDTH: f32 = 400.;
 
 /// Asks in the window `options` names, else the focused one; `done` gets (confirmed, suppressed). It asks once the
 /// current update is over, so the shell's own commands can ask too.
@@ -123,7 +128,7 @@ fn system_alert(
     let text = |t: &Option<String>| t.clone().unwrap_or_default();
     match kind {
         DialogKind::Confirm(o) => {
-            let action = o.confirm_title.as_deref().unwrap_or("Confirm");
+            let action = &o.confirm_title;
             if o.destructive {
                 dialogs::confirm_destructive(
                     parent,
@@ -143,7 +148,7 @@ fn system_alert(
                     &o.title,
                     &text(&o.message),
                     action,
-                    o.suppression.as_deref(),
+                    o.always.as_ref().map(|_| "Don’t ask again"),
                     move |confirmed, suppressed| {
                         done(DialogAnswer::Confirm {
                             confirmed,
@@ -158,7 +163,7 @@ fn system_alert(
             &o.title,
             &text(&o.message),
             &text(&o.placeholder),
-            o.confirm_title.as_deref().unwrap_or("OK"),
+            &o.confirm_title,
             move |value| done(DialogAnswer::Prompt(value)),
         ),
     }
@@ -216,6 +221,8 @@ pub struct AppDialogView {
     id: u64,
     input: Option<Entity<TextInput>>,
     focus: FocusHandle,
+    /// The buttons' keyboard stops, in the order they're drawn.
+    stops: [(DialogButton, FocusHandle); 3],
     focused: bool,
     /// What had the keyboard before, to give it back.
     before: Option<FocusHandle>,
@@ -238,6 +245,12 @@ impl AppDialogView {
             id: request.id,
             input,
             focus: cx.focus_handle(),
+            stops: [
+                DialogButton::Always,
+                DialogButton::Cancel,
+                DialogButton::Action,
+            ]
+            .map(|button| (button, cx.focus_handle().tab_stop(true))),
             focused: false,
             before: None,
         }
@@ -268,83 +281,40 @@ impl AppDialogView {
         let (id, text) = (self.id, self.text(cx));
         cx.defer(move |cx| finish(id, |r| r.accepted(&text, suppressed), cx));
     }
+
+    fn stop(&self, button: DialogButton) -> &FocusHandle {
+        &self.stops[button as usize].1
+    }
+
+    fn press(&mut self, button: DialogButton, window: &mut Window, cx: &mut Context<Self>) {
+        match button {
+            DialogButton::Cancel => self.cancel(window, cx),
+            DialogButton::Action => self.accept(false, window, cx),
+            DialogButton::Always => self.accept(true, window, cx),
+        }
+    }
+
+    /// ↩: the button the keyboard is on, else the dialog's default.
+    fn enter(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let on = self
+            .stops
+            .iter()
+            .find(|(_, stop)| stop.is_focused(window))
+            .map(|(button, _)| *button)
+            .or_else(|| {
+                let state = cx.try_global::<PromptState>()?;
+                let request = state.dialogs.requests().iter().find(|r| r.id == self.id)?;
+                Some(request.default_button())
+            });
+        if let Some(button) = on {
+            self.press(button, window, cx);
+        }
+    }
 }
 
 impl Focusable for AppDialogView {
     fn focus_handle(&self, _: &App) -> FocusHandle {
         self.focus.clone()
-    }
-}
-
-fn button(
-    id: &'static str,
-    title: &str,
-    key_cap: Option<&'static str>,
-    primary: Option<bool>,
-    dark: bool,
-    theme: &bay_theme::Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let ink = if primary.is_some() {
-        rgb(0xffffff)
-    } else {
-        color(&theme.text_primary)
-    };
-    let base = div()
-        .id(id)
-        .h(px(34.))
-        .px(px(14.))
-        .rounded(px(9.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .role(Role::Button)
-        .aria_label(SharedString::from(title.to_owned()))
-        .text_size(px(14.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(ink);
-    let base = match primary {
-        Some(true) => base.bg(rgb(DESTRUCTIVE)).hover(|b| b.opacity(0.92)),
-        Some(false) => base.bg(color(&theme.accent)).hover(|b| b.opacity(0.92)),
-        None if dark => base.bg(rgb(0x2c2c2e)).hover(|b| b.bg(rgb(0x3a3a3c))),
-        None => base.bg(rgba(0x0000000f)).hover(|b| b.bg(rgba(0x0000001a))),
-    };
-    let base = base
-        .active(|b| b.opacity(0.8))
-        .line_height(px(17.))
-        .child(SharedString::from(title.to_owned()));
-    match key_cap {
-        Some("ESC") => base.child(
-            div()
-                .border_1()
-                .border_color(if dark {
-                    rgba(0xffffff38)
-                } else {
-                    rgba(0x0000002e)
-                })
-                .rounded(px(4.))
-                .px(px(4.))
-                .py(px(1.))
-                .text_size(px(9.))
-                .line_height(px(11.))
-                .flex()
-                .gap(px(0.5))
-                .pr(px(4.5))
-                .font_weight(gpui::FontWeight::BOLD)
-                .text_color(if dark {
-                    rgba(0xffffff8c)
-                } else {
-                    rgba(0x00000073)
-                })
-                .children(["E", "S", "C"].map(|letter| div().child(letter))),
-        ),
-        Some(cap) => base.child(
-            div()
-                .text_size(px(15.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(rgba(0xffffffb3))
-                .child(cap),
-        ),
-        None => base,
     }
 }
 
@@ -364,6 +334,9 @@ impl Render for AppDialogView {
             self.before = window.focused(cx);
             match &self.input {
                 Some(input) => window.focus(&input.focus_handle(cx), cx),
+                None if request.destructive() => {
+                    window.focus(&self.stop(DialogButton::Cancel).clone(), cx)
+                }
                 None => window.focus(&self.focus, cx),
             }
         }
@@ -372,166 +345,71 @@ impl Render for AppDialogView {
             SETTINGS => self.shell.read(cx).store.ui.focused_window_id.clone(),
             id => Some(id.to_owned()),
         };
-        let theme = crate::pages::page_theme(
+        let theme = bay_parts::page::page_theme(
             &self.shell.read(cx).store,
             dressed_as.as_deref().unwrap_or_default(),
             window,
         );
-        let dark = theme.dark;
-        let message = request.message().map(|m| {
-            div()
-                .id("dialog-message")
-                .max_h(px(260.))
-                .overflow_y_scroll()
-                .mt(px(8.))
-                .text_size(px(13.))
-                .line_height(px(18.))
-                .text_color(if dark {
-                    rgba(0xffffffb8)
-                } else {
-                    rgba(0x0000009e)
-                })
-                .child(SharedString::from(m.to_owned()))
-        });
-        let field = self.input.clone().map(|input| {
-            input.update(cx, |field, cx| {
-                field.style(color(&theme.placeholder).into(), 14., cx);
-                field.set_ink(
-                    color(&theme.text_primary).into(),
-                    color(&theme.selection).into(),
-                    cx,
-                );
-            });
-            div()
-                .mt(px(14.))
-                .h(px(34.))
-                .rounded(px(9.))
-                .border_2()
-                .border_color(color(&theme.accent))
-                .bg(if dark {
-                    rgba(0x00000040)
-                } else {
-                    rgba(0xffffffff)
-                })
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .text_size(px(14.))
-                .text_color(color(&theme.text_primary))
-                .child(div().flex_1().child(input))
-        });
-        let always = request.always().map(|title| {
-            button("dialog-always", &title, None, None, dark, &theme)
-                .on_click(cx.listener(|this, _, window, cx| this.accept(true, window, cx)))
-        });
+        let look = &solid_look(SurfaceRole::Dialog, &theme);
+        let r = &look.roles;
+        let answer = |button: DialogButton, id: &'static str, title: &str| {
+            Button::new(id, title.to_owned(), r)
+                .focus(self.stop(button))
+                .on_click(cx.listener(move |this, _, window, cx| this.press(button, window, cx)))
+        };
+        let mut question = Question::new(request.title().to_owned(), look)
+            .message(request.message().unwrap_or_default().to_owned())
+            .lead(
+                request
+                    .always()
+                    .map(|title| answer(DialogButton::Always, "dialog-always", title)),
+            );
+        if request.about_bay() {
+            question = question.icon(img(bay_parts::import::app_icon()).size(px(space::WIDE)));
+        }
+        if let Some(title) = request.cancel_title() {
+            question = question.answer(answer(DialogButton::Cancel, "dialog-cancel", title));
+        }
+        let kind = if request.destructive() {
+            ButtonKind::Destructive
+        } else {
+            ButtonKind::Main
+        };
+        question = question.answer(
+            answer(
+                DialogButton::Action,
+                "dialog-confirm",
+                request.confirm_title(),
+            )
+            .kind(kind),
+        );
+        if let Some(input) = &self.input {
+            style_field(input, r, cx);
+            question = question.detail(Field::new(input, r));
+        }
         div()
-            .id(SharedString::from(format!("app-dialog-{}", self.id)))
             .absolute()
             .inset_0()
             .key_context("AppDialog")
             .track_focus(&self.focus)
             .on_action(cx.listener(|this, _: &Cancel, window, cx| this.cancel(window, cx)))
-            .on_action(cx.listener(|this, _: &Accept, window, cx| this.accept(false, window, cx)))
-            .occlude()
+            .on_action(cx.listener(|this, _: &Accept, window, cx| this.enter(window, cx)))
+            .on_action(cx.listener(|this, _: &Next, window, cx| {
+                window.focus_next_in(&this.focus, false, cx)
+            }))
+            .on_action(cx.listener(|this, _: &Previous, window, cx| {
+                window.focus_next_in(&this.focus, true, cx)
+            }))
             // A click on the window under it doesn't answer, as an alert's doesn't.
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .bg(if dark {
-                rgba(0x00000061)
-            } else {
-                rgba(0x0000002e)
-            })
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .role(Role::AlertDialog)
-            .aria_label(SharedString::from(request.title().to_owned()))
             .child(
-                div()
-                    .w(px(420.))
-                    .max_w_full()
-                    .rounded(px(14.))
-                    .bg(if dark { rgb(0x1e1e1e) } else { rgb(0xffffff) })
-                    .border_1()
-                    .border_color(if dark {
-                        rgba(0xffffff1f)
-                    } else {
-                        rgba(0x0000001a)
-                    })
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., if dark { 0.5 } else { 0.18 }),
-                        offset: gpui::point(px(0.), px(14.)),
-                        blur_radius: px(32.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .p(px(24.))
-                    .line_height(gpui::relative(1.2))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .size(px(28.))
-                            .rounded(px(7.))
-                            .overflow_hidden()
-                            .bg(rgb(0xffffff))
-                            .shadow(vec![gpui::BoxShadow {
-                                color: gpui::hsla(0., 0., 0., 0.25),
-                                offset: gpui::point(px(0.), px(1.)),
-                                blur_radius: px(3.),
-                                spread_radius: px(0.),
-                                inset: false,
-                            }])
-                            .child(img(crate::import::app_icon()).size(px(28.))),
-                    )
-                    .child(
-                        div()
-                            .mt(px(16.))
-                            .text_size(px(17.))
-                            .line_height(px(21.))
-                            .font_weight(gpui::FontWeight::BOLD)
-                            .text_color(color(&theme.text_primary))
-                            .child(SharedString::from(request.title().to_owned())),
-                    )
-                    .children(message)
-                    .children(field)
-                    .child(
-                        div()
-                            .mt(px(22.))
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .children(always)
-                            .child(div().flex_1())
-                            .child(
-                                button(
-                                    "dialog-cancel",
-                                    request.cancel_title(),
-                                    Some("ESC"),
-                                    None,
-                                    dark,
-                                    &theme,
-                                )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| this.cancel(window, cx)),
-                                ),
-                            )
-                            .child(
-                                button(
-                                    "dialog-confirm",
-                                    request.confirm_title(),
-                                    Some("↩"),
-                                    Some(request.destructive()),
-                                    dark,
-                                    &theme,
-                                )
-                                .on_click(
-                                    cx.listener(|this, _, window, cx| {
-                                        this.accept(false, window, cx)
-                                    }),
-                                ),
-                            ),
-                    ),
+                Modal::new(
+                    SharedString::from(format!("app-dialog-{}", self.id)),
+                    request.title().to_owned(),
+                    look,
+                    WIDTH,
+                )
+                .alert()
+                .child(question),
             )
             .into_any_element()
     }

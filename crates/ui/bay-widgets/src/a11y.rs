@@ -1,8 +1,28 @@
-//! Checks the in-process AccessKit dump without requesting macOS accessibility access.
+//! What screen readers are told, and a check of the in-process AccessKit dump that needs no macOS accessibility access.
 
 use std::collections::HashSet;
 
+use gpui::accesskit::Live;
+use gpui::{Role, StatefulInteractiveElement};
 use serde_json::{Value, json};
+
+/// The roles of what can be pressed, picked or typed in.
+pub(crate) const CONTROLS: [&str; 14] = [
+    "Button",
+    "Switch",
+    "CheckBox",
+    "RadioButton",
+    "Tab",
+    "TextInput",
+    "MultilineTextInput",
+    "PasswordInput",
+    "SearchInput",
+    "Slider",
+    "ComboBox",
+    "MenuItem",
+    "MenuItemCheckBox",
+    "MenuItemRadio",
+];
 
 fn name(id: &str, nodes: &serde_json::Map<String, Value>, seen: &mut HashSet<String>) -> String {
     if !seen.insert(id.to_owned()) {
@@ -34,6 +54,18 @@ fn name(id: &str, nodes: &serde_json::Map<String, Value>, seen: &mut HashSet<Str
         .join(" ")
 }
 
+/// Has a screen reader say `words` when they first show and each time they change, without moving to them.
+pub fn spoken<E: StatefulInteractiveElement>(element: E, words: impl Into<String>) -> E {
+    let words = words.into();
+    element
+        .role(Role::Status)
+        .a11y_synthetic_children(move |tree| {
+            let node = tree.parent_node();
+            node.set_value(words);
+            node.set_live(Live::Polite);
+        })
+}
+
 /// Reports unnamed controls and controls absent from keyboard focus traversal.
 pub fn audit(tree: &Value) -> Value {
     let Some(nodes) = tree["nodes"].as_object() else {
@@ -46,24 +78,7 @@ pub fn audit(tree: &Value) -> Value {
     for (id, node) in nodes {
         let aria = &node["aria"];
         let role = aria["role"].as_str().unwrap_or_default();
-        let actionable = matches!(
-            role,
-            "Button"
-                | "Switch"
-                | "CheckBox"
-                | "RadioButton"
-                | "Tab"
-                | "TextInput"
-                | "MultilineTextInput"
-                | "PasswordInput"
-                | "SearchInput"
-                | "Slider"
-                | "ComboBox"
-                | "MenuItem"
-                | "MenuItemCheckBox"
-                | "MenuItemRadio"
-        );
-        if !actionable || aria["disabled"] == true {
+        if !CONTROLS.contains(&role) || aria["disabled"] == true {
             continue;
         }
         controls += 1;

@@ -1,7 +1,7 @@
 // macOS, after scripts/gpui/build-app.sh: node scripts/gpui/test-easel-drop.mjs [gpui] [left|right]
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { copyFileSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { gpuiRequest } from "./desktop-platform.mjs";
@@ -61,21 +61,32 @@ async function point(id) {
   return { x: (x + width / 2) / tree.frame.scale_factor, y: (y + height / 2) / tree.frame.scale_factor };
 }
 
-let tab;
-async function drag(id, cancel = false) {
+async function drag(id, outcome = "save") {
   const before = await current();
   const previous = library();
   const from = await until(id, () => point(id));
   await mouse({ type: "move", ...from }, { type: "down", ...from }, { type: "drag", ...from, x: from.x + 12 });
   const to = await until("Easel destinations for " + id, () => point("easel-drop:ideas"));
   assert.ok(await point("easel-drop:other"));
-  assert.ok(Math.abs(to.x - tab.x) < 150, "Destinations should appear in the sidebar");
+  const sidebar = await point("sidebar");
+  assert.ok(Math.abs(to.x - sidebar.x) < 10, "Destinations should appear in the sidebar");
   await mouse({ type: "drag", ...to });
   assert.deepEqual(library(), previous);
-  if (cancel) await ask({ app: "keys", keys: ["escape"] });
+  if (outcome === "cancel") await ask({ app: "keys", keys: ["escape"] });
+  if (outcome === "fail") {
+    // A directory in the scratch document's place makes the atomic rename fail.
+    renameSync(file, file + ".backup");
+    mkdirSync(file);
+  }
   await mouse({ type: "up", ...to });
   await until("destinations to close", async () => !(await point("easel-drop:ideas")));
-  if (cancel) {
+  if (outcome === "fail") {
+    await until("failure toast", async () => (await ask({ app: "capture" })).toasts.w1?.title === "Couldn’t Add to Easel");
+    rmdirSync(file);
+    renameSync(file + ".backup", file);
+    assert.deepEqual(readdirSync(join(data, "Library Media")), []);
+  }
+  if (outcome !== "save") {
     assert.deepEqual(library(), previous);
     assert.ok(await point(id));
   } else {
@@ -102,8 +113,10 @@ try {
     }
   }
   await until("scrolled page", async () => (await current()).tabs.find((t) => t.id === "page").title === "Reading at 500");
-  tab = await until("source tab", () => point("t:source"));
-  await drag("t:source", true);
+  const tab = await until("source tab", () => point("t:source"));
+  const pane = await until("page pane", () => point("pane:page"));
+  assert.equal(tab.x < pane.x, sidebarPosition === "left");
+  await drag("t:source", "cancel");
   await drag("t:source");
   const link = library().easels.ideas.items[1];
   assert.equal(link.kind, "link");
@@ -114,7 +127,8 @@ try {
   const path = join(data, "preview.png");
   copyFileSync(join(root, "packaging/macos/Assets.xcassets/AppIcon.appiconset/icon_128x128_1x.png"), path);
   await ask({ app: "capture", dev: { fixture: { tab: "page", image: { path, width: 128, height: 128 } } } });
-  await drag("capture-picture", true);
+  await drag("capture-picture", "cancel");
+  await drag("capture-picture", "fail");
   assert.equal(Object.keys(library().media).length, 0);
   await drag("capture-picture");
   assert.equal((await ask({ app: "capture" })).sessions.page, undefined);
@@ -123,7 +137,7 @@ try {
   assert.equal(media.source.url, page);
   await ask({ run: "activate", args: { id: "library" } });
   await until("Library", async () => (await current()).shown === "library");
-  await drag("media-" + media.id, true);
+  await drag("media-" + media.id, "cancel");
   await drag("media-" + media.id);
   const saved = library();
   assert.equal(Object.keys(saved.media).length, 1);
@@ -140,7 +154,7 @@ try {
   await ask({ run: "newTab", args: { url: "bay://easel/ideas" } });
   await until("Easel to open", async () => (await current()).tabs.some((t) => t.url === "bay://easel/ideas"));
   assert.deepEqual((await ask({ app: "easel" })).items, items);
-  console.log("Passed background tab, capture and Library drops, cancellation, scroll retention and reopening");
+  console.log("Passed background tab, capture and Library drops, cancellation, failed save recovery, scroll retention and reopening");
 } finally {
   if (alive()) {
     child.kill();

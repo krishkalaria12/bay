@@ -1,22 +1,20 @@
-//! Settings › Calendar (components/settings/panes/Calendar.tsx): access to the Mac's calendars, meeting alerts, the
-//! pinned calendar's preview and badge, meeting tab groups, and which calendars count. The calendar's settings live in
-//! live.json (activity/activityStore.ts), beside the live folders.
+//! Settings › Extensions & Apps › Calendar: access to the Mac's calendars, meeting alerts, the pinned calendar's
+//! preview and badge, meeting tab groups, and which calendars count. The calendar's settings live in live.json, beside
+//! the live folders.
 
+use super::kit;
+use crate::SettingsWindow;
+use crate::controls::{
+    Choice, Title, empty_row, group, row, section_header, setting_toggle, switch_row, text_in,
+};
 use bay_platform::calendar::{self as system_calendar, CalendarAccess};
 use bay_runtime::live_doc::{self, ALERT_LEADS, CalendarSettings};
-use bay_theme::Theme;
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::color;
-use gpui::{
-    AnyElement, App, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, px,
-};
+use bay_widgets::ui::{Checkbox, Row, ink};
+use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
-
-use super::kit::{self, Choice, push_button, rich_row};
-use crate::SettingsWindow;
-use crate::controls::text_in;
-use crate::controls::{group, row, section_header, setting_toggle, toggle};
-use crate::focus_ring::{Focus, toggled};
 
 /// The data folder's live.json, when the app has a data folder.
 pub(super) fn live_text() -> Option<String> {
@@ -39,34 +37,40 @@ fn update(patch: Value, cx: &mut App) {
     cx.refresh_windows();
 }
 
-fn switch(id: &'static str, on: bool, key: &'static str, theme: &Theme) -> AnyElement {
-    toggle(id, on, false, theme)
-        .aria_label(match id {
-            "setting-calendarPreviewTabs" => "Calendar",
-            "setting-calendarTimeToNext" => "Show time to next meeting",
-            _ => "Show calendar preview",
-        })
-        .on_click(move |_, _, cx| update(json!({ key: !on }), cx))
-        .into_any_element()
-}
-
-/// The Calendar preview switch Tabs › Previews lists too (CalendarPreviewToggle).
-pub(super) fn preview_toggle(theme: &Theme) -> AnyElement {
-    let on = live_doc::calendar(live_text().as_deref()).show_preview;
-    row(
-        theme,
-        "Calendar",
-        Some("Today's events, with Join."),
-        Some(switch(
-            "setting-calendarPreviewTabs",
-            on,
-            "showPreview",
-            theme,
-        )),
+/// A row whose switch turns one of the calendar's settings on and off.
+fn toggle(
+    roles: &Roles,
+    id: &'static str,
+    title: impl Into<Title>,
+    description: &str,
+    on: bool,
+    key: &'static str,
+) -> AnyElement {
+    switch_row(
+        roles,
+        id,
+        title,
+        Some(description),
+        on,
+        true,
+        move |_, _, cx| update(json!({ key: !on }), cx),
     )
 }
 
-fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme) -> AnyElement {
+/// The Calendar preview switch Tabs › Previews lists too (CalendarPreviewToggle).
+pub(super) fn preview_toggle(roles: &Roles) -> AnyElement {
+    let on = live_doc::calendar(live_text().as_deref()).show_preview;
+    toggle(
+        roles,
+        "setting-calendarPreviewTabs",
+        "Calendar",
+        "Today’s events, with Join.",
+        on,
+        "showPreview",
+    )
+}
+
+fn access_row(access: CalendarAccess, count: usize, fixture: bool, roles: &Roles) -> AnyElement {
     let connected = access == CalendarAccess::Full;
     let denied = matches!(access, CalendarAccess::Denied | CalendarAccess::Restricted);
     let text = if fixture {
@@ -81,18 +85,18 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme
             }
         )
     } else if denied {
-        "Bay isn't allowed to read your calendars. Allow it in System Settings › Privacy & Security › Calendars.".to_owned()
+        "Bay isn’t allowed to read your calendars. Allow it in System Settings › Privacy & Security › Calendars.".to_owned()
     } else {
         "Not connected".to_owned()
     };
     let control = if denied {
-        Some(push_button(
+        Some(kit::action(
             "calendar-settings",
             "Open System Settings",
-            false,
-            false,
-            theme,
-            |_, _| {
+            kit::Kind::Normal,
+            true,
+            roles,
+            |_, _, _| {
                 bay_platform::desktop::open_url(
                     "x-apple.systempreferences:com.apple.preference.security?Privacy_Calendars",
                     |_| (),
@@ -100,13 +104,13 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme
             },
         ))
     } else if !connected {
-        Some(push_button(
+        Some(kit::action(
             "calendar-connect",
             "Connect Calendar…",
+            kit::Kind::Main,
             true,
-            false,
-            theme,
-            |_, cx| {
+            roles,
+            |_, _, cx| {
                 let (tx, rx) = futures::channel::oneshot::channel::<bool>();
                 // macOS asks the person; the pane shows what came of it.
                 system_calendar::request_calendar_access(move |granted| {
@@ -122,7 +126,7 @@ fn access_row(access: CalendarAccess, count: usize, fixture: bool, theme: &Theme
     } else {
         None
     };
-    row(theme, "Calendar access", Some(&text), control)
+    row(roles, Setting::CalendarAccess, Some(&text), control)
 }
 
 /// One of the calendar lists (CalendarList): a heading, then each calendar's colour, checkbox and account.
@@ -130,7 +134,7 @@ fn calendar_list(
     title: &str,
     calendars: &[&Value],
     settings: &CalendarSettings,
-    theme: &Theme,
+    roles: &Roles,
 ) -> AnyElement {
     let rows = calendars.iter().map(|cal| {
         let id = cal
@@ -151,69 +155,53 @@ fn calendar_list(
         let tint = cal
             .get("color")
             .and_then(Value::as_str)
-            .unwrap_or("#8E8E93")
-            .to_owned();
+            .map_or(ink(roles.icon), color);
         let shown = !settings.hidden_calendar_ids.contains(&id);
-        let check = div()
-            .id(SharedString::from(format!("calendar-{id}")))
-            .role(gpui::Role::CheckBox)
-            .aria_label(SharedString::from(name.clone()))
-            .aria_toggled(toggled(shown))
-            .focus_ring(theme.dark)
-            .flex()
-            .items_center()
-            .gap(px(7.))
-            .on_click({
-                let id = id.clone();
-                move |_, _, cx| {
-                    write_live(&live_doc::with_calendar_hidden(
-                        live_text().as_deref(),
-                        &id,
-                        shown,
-                    ));
-                    cx.refresh_windows();
-                }
-            })
-            .child(bay_widgets::controls::checkbox_mark(
-                SharedString::from(format!("calendar-box-{id}")),
+        let check = Checkbox::new(
+            SharedString::from(format!("calendar-{id}")),
+            name,
+            shown,
+            roles,
+        )
+        .on_click(move |_, _, cx| {
+            write_live(&live_doc::with_calendar_hidden(
+                live_text().as_deref(),
+                &id,
                 shown,
-                theme,
-            ))
-            .child(SharedString::from(name));
-        div()
-            .flex()
-            .items_center()
-            .pl(px(12.))
-            .child(div().size(px(10.)).rounded(px(3.)).bg(color(&tint)))
-            .child(div().flex_1().child(rich_row(
-                theme,
-                check,
-                (!account.is_empty()).then(|| kit::description(theme, account, None)),
-                Vec::new(),
-            )))
+            ));
+            cx.refresh_windows();
+        });
+        Row::new("", roles)
+            .icon(
+                div()
+                    .flex_none()
+                    .size(px(space::ITEM))
+                    .rounded_full()
+                    .bg(tint),
+            )
+            .content(check)
+            .when(!account.is_empty(), |row| {
+                row.control(kit::description(roles, account, None))
+            })
             .into_any_element()
     });
     div()
-        .py(px(6.))
+        .pt(px(space::ITEM))
         .flex()
         .flex_col()
         .child(
-            div()
-                .ml(px(12.))
-                .mb(px(2.))
-                .text_size(px(11.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_secondary))
+            text_in(TextRole::Support, roles.text_second)
+                .px(px(space::ROW))
                 .child(SharedString::from(title.to_owned())),
         )
         .children(rows)
         .into_any_element()
 }
 
-/// Settings › Calendar (CalendarPane).
+/// The page.
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let settings = live_doc::calendar(live_text().as_deref());
@@ -236,94 +224,85 @@ pub(super) fn pane(
                     .chain([Choice::Option((*v).to_owned(), (*t).to_owned())])
             })
             .collect();
-        kit::pop_up(
+        kit::pop_up_control(
             "calendar-lead",
+            "Show next meeting alert",
             options,
             &settings.alert_lead,
-            170.,
-            false,
-            theme,
+            roles,
             |v, cx| update(json!({ "alertLead": v }), cx),
         )
+        .into_any_element()
     };
-    let mode = kit::pop_up(
+    let mode = kit::pop_up_control(
         "calendar-mode",
+        "Show alerts",
         vec![
             Choice::Option("always".into(), "Always".into()),
-            Choice::Option("activeOnly".into(), "Only When Active".into()),
+            Choice::Option("activeOnly".into(), "Only when active".into()),
         ],
         &settings.alert_condition,
-        170.,
-        settings.alert_lead == "never",
-        theme,
+        roles,
         |v, cx| update(json!({ "alertCondition": v }), cx),
-    );
+    )
+    .disabled(settings.alert_lead == "never")
+    .into_any_element();
     let mut out = vec![
         section_header(
-            theme,
-            "Live Calendar",
+            roles,
+            "Your day in Bay",
             Some(
-                "Pin Google Calendar, Outlook, iCloud or Notion Calendar to see your day when you hover it, a countdown to your next meeting, and alerts with a Join button before meetings start. Events come from the Calendar app's accounts.",
+                "Pin Google Calendar, Outlook, iCloud or Notion Calendar, and hover it to see your day. Events come from the Calendar app.",
             ),
         ),
         group(
-            theme,
-            vec![access_row(access, calendars.len(), is_fixture, theme)],
+            roles,
+            vec![access_row(access, calendars.len(), is_fixture, roles)],
         ),
-        section_header(theme, "Meeting alerts", None),
+        section_header(roles, "Meeting alerts", None),
         group(
-            theme,
+            roles,
             vec![
-                row(theme, "Show next meeting alert", None, Some(lead)),
+                row(roles, Setting::CalendarAlertLead, None, Some(lead)),
                 row(
-                    theme,
-                    "Show alerts",
-                    Some(
-                        "With Always, alerts also appear in Notification Center while you're in another app.",
-                    ),
+                    roles,
+                    Setting::CalendarAlertMode,
+                    Some("Always also uses Notification Center while you’re in another app."),
                     Some(mode),
                 ),
             ],
         ),
-        section_header(theme, "Pinned calendar", None),
+        section_header(roles, "Pinned calendar", None),
         group(
-            theme,
+            roles,
             vec![
-                row(
-                    theme,
-                    "Show calendar preview",
-                    Some("Hover a pinned calendar tab to see the rest of your day."),
-                    Some(switch(
-                        "setting-calendarPreview",
-                        settings.show_preview,
-                        "showPreview",
-                        theme,
-                    )),
+                toggle(
+                    roles,
+                    "setting-calendarPreview",
+                    Setting::CalendarPreview,
+                    "Hover the tab to see the rest of your day.",
+                    settings.show_preview,
+                    "showPreview",
                 ),
-                row(
-                    theme,
-                    "Show time to next meeting",
-                    Some("A badge on the pinned calendar tab within the hour before a meeting."),
-                    Some(switch(
-                        "setting-calendarTimeToNext",
-                        settings.show_time_to_next,
-                        "showTimeToNext",
-                        theme,
-                    )),
+                toggle(
+                    roles,
+                    "setting-calendarTimeToNext",
+                    Setting::CalendarTimeToNext,
+                    "A badge on the tab in the hour before a meeting.",
+                    settings.show_time_to_next,
+                    "showTimeToNext",
                 ),
             ],
         ),
-        section_header(theme, "Meetings", None),
+        section_header(roles, "Meetings", None),
         group(
-            theme,
+            roles,
             vec![setting_toggle(
                 &view.host,
-                theme,
+                roles,
                 "autoGroupMeetingTabs",
                 "Automatically group tabs for meetings",
-                Some(
-                    "Joining a call makes a tab group for it; links you open from the meeting join the group.",
-                ),
+                Some("A call gets its own tab group, with the links you open from it."),
                 cx,
             )],
         ),
@@ -334,24 +313,27 @@ pub(super) fn pane(
     if !calendars.is_empty() {
         let mut lists = Vec::new();
         if !mine.is_empty() {
-            lists.push(calendar_list("My Calendars", &mine, &settings, theme));
+            lists.push(calendar_list("My calendars", &mine, &settings, roles));
         }
         if !others.is_empty() {
-            lists.push(calendar_list("Other Calendars", &others, &settings, theme));
+            lists.push(calendar_list("Other calendars", &others, &settings, roles));
         }
         out.push(section_header(
-            theme,
-            "Active calendars",
-            Some("Meetings from unchecked calendars don't show or alert."),
+            roles,
+            "Calendars that count",
+            Some("Meetings from unchecked calendars don’t show or alert."),
         ));
-        out.push(group(theme, lists));
+        out.push(group(roles, lists));
     } else if access == CalendarAccess::Full {
-        out.push(
-            text_in(12., &theme.text_secondary)
-                .mt(px(12.))
-                .child("No calendars found. Add accounts in the Calendar app.")
-                .into_any_element(),
-        );
+        out.push(section_header(roles, "Calendars that count", None));
+        out.push(group(
+            roles,
+            vec![empty_row(
+                roles,
+                "No calendars found",
+                Some("Add an account in the Calendar app."),
+            )],
+        ));
     }
     out
 }

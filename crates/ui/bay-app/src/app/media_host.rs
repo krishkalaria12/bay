@@ -3,8 +3,10 @@
 use std::rc::Rc;
 
 use bay_host::AppHost;
-use bay_media::{Host, Media, MediaContext, MediaHost, MediaWindow, Page};
+use bay_media::{Host, Media, MediaContext, MediaHost, MediaWindow};
+use bay_platform::LivePage;
 use bay_theme::Theme;
+use bay_theme::design::Ground;
 use gpui::{AnyElement, App, Context, IntoElement, Styled, div, px};
 
 use super::{Inbound, Shell};
@@ -18,7 +20,7 @@ impl Shell {
             media: &mut self.media,
             pages: &self.pages,
             live: &|id| {
-                self.live.get(id).map(|live| Page {
+                self.live.get(id).map(|live| LivePage {
                     view: live.page(),
                     document: live.document_stamp(),
                 })
@@ -70,7 +72,7 @@ impl MediaHost for ShellHost {
         let url = tab.url.clone();
         let icon = tab.favicon.clone();
         let image = self.profile_icon(&profile, &url, icon.as_deref(), cx);
-        crate::command_bar::tab_icon(None, image, &url, size, theme)
+        crate::command_bar::tab_icon(None, image, &url, size, &theme.roles(Ground::Panel))
     }
 
     fn toggle_site_controls(&self, tab_id: &str, cx: &mut App) {
