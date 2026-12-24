@@ -85,6 +85,7 @@
           "tab_keep_awake",
           "renderer_recovered",
           "renderer_stopped",
+          "page_adoption_lost",
           "background_load",
           "scroll_corrected",
           "tab_paired",

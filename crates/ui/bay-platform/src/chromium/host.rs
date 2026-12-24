@@ -840,14 +840,11 @@ pub(super) fn attach_page(
         adapter.views.borrow_mut().insert(view, id);
         adapter.pages.borrow_mut().insert(view, page.clone());
         let weak = Rc::downgrade(&adapter);
-        let recover = page.has_mount_recovery();
         page.attach(&adapter.chrome, id, move |result| {
             if let Some(adapter) = weak.upgrade() {
+                // The window stays, with nothing drawn where the page would be.
                 if let Err(e) = result {
                     adapter.operation_failed(anyhow::anyhow!(e));
-                    if !recover {
-                        adapter.detach();
-                    }
                 }
                 if let Some(h) = adapter.handle() {
                     h.resource_ready();

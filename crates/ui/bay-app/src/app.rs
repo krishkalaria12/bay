@@ -2062,6 +2062,10 @@ impl Shell {
                 let Some(tab_id) = self.tokens.get(&token).cloned() else {
                     return;
                 };
+                if name == "adoptionLost" {
+                    self.tab_metric(&tab_id, "page_adoption_lost");
+                    return;
+                }
                 if matches!(name.as_str(), "mountReady" | "mountFailed") {
                     if let Some(window) = self.store.tabs.get(&tab_id).map(|t| t.window_id.clone())
                     {
