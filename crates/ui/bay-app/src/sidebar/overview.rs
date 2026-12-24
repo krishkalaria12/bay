@@ -208,8 +208,7 @@ impl BrowserWindow {
                                 .get(&open.id)
                                 .is_some_and(|t| t.space_id == open.space)
                             {
-                                b.switch_space(&open.window, &open.space);
-                                b.activate(&open.id, Some(&open.window));
+                                b.show_tab(&open.id, &open.window);
                             }
                         });
                     }))

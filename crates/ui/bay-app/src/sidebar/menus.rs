@@ -559,7 +559,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                                 .unwrap_or_default(),
                             _ => list.into_iter().filter(|id| *id != tab).collect(),
                         };
-                        b.close_tabs(&closing);
+                        b.close_other_tabs(&closing);
                     }
                     "duplicate" => {
                         b.duplicate_tab(&tab);
@@ -1028,7 +1028,8 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
                 update_store(shell, cx, |b| {
                     crate::feature_metrics::switch(b, "sidebar", window_id, space_id)
                 });
-                crate::live::menus::run_new_folder(&crate::live::host(cx), window_id, &choice, cx);
+                let shown = shell.read(cx).store.window_showing(window_id, space_id);
+                crate::live::menus::run_new_folder(&crate::live::host(cx), &shown, &choice, cx);
                 return;
             }
             match choice.as_str() {
@@ -1051,9 +1052,10 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             edit(shell, window_id, cx, |b, w| {
                 if choice == "newFolder" {
                     crate::feature_metrics::switch(b, "sidebar", w, &space);
+                    let shown = b.window_showing(w, &space);
                     crate::feature_metrics::new_folder(
                         b,
-                        w,
+                        &shown,
                         &[],
                         "New Folder",
                         None,

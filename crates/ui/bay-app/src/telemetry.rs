@@ -201,7 +201,8 @@ impl Telemetry {
             self.record(
                 "settings_snapshot",
                 json!({"setting_tabs":there.tabs,"setting_windows":there.windows,"setting_spaces":there.spaces,
-                "setting_glass":glass_state(b, glass.unwrap_or(false)).name()}),
+                "setting_glass":glass_state(b, glass.unwrap_or(false)).name(),
+                "setting_one_window_per_space":b.one_window_per_space()}),
             );
             self.client.saved.settings_day = Some(today);
         }

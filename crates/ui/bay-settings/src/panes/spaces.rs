@@ -3,7 +3,7 @@
 use super::kit;
 use crate::controls::{
     centered, field_box, first, group, next_group, page_row, pop_up_row, row, section_header,
-    text_in,
+    setting_toggle, text_in,
 };
 use crate::{Place, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
@@ -224,6 +224,7 @@ pub(super) fn spaces(
         move |_, _, cx| host.edit_space("", false, cx)
     })
     .into_any_element();
+    let separate = host.store(cx).one_window_per_space();
     let mut out = vec![
         kit::header(
             roles,
@@ -234,12 +235,28 @@ pub(super) fn spaces(
         space_list(roles, rows),
         next_group(
             roles,
-            vec![row(
-                roles,
-                Setting::DefaultSpaceId,
-                Some("New windows open with it."),
-                Some(picker),
-            )],
+            vec![
+                row(
+                    roles,
+                    Setting::DefaultSpaceId,
+                    Some(if separate {
+                        "Bay opens with it when no window is open."
+                    } else {
+                        "New windows open with it."
+                    }),
+                    Some(picker),
+                ),
+                setting_toggle(
+                    &host,
+                    roles,
+                    "oneWindowPerSpace",
+                    Setting::OneWindowPerSpace,
+                    Some(
+                        "Each window keeps to one space. Switching spaces brings that space’s window forward.",
+                    ),
+                    cx,
+                ),
+            ],
         ),
     ];
     out.extend(host.sections(Place::Sync, view, roles, cx));

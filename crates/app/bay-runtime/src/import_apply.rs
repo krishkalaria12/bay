@@ -403,6 +403,7 @@ pub fn import_arc_space(b: &mut Browser, space_id: &str, space: &Value) -> usize
         .first()
         .and_then(|id| b.tabs.get(id))
         .map(|t| t.window_id.clone())
+        .filter(|w| b.windows.contains_key(w))
         .unwrap_or_else(|| window_for(b, space_id));
     let mut folder_ids: Vec<Option<String>> = Vec::new();
     for folder in &folders {

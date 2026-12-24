@@ -767,6 +767,7 @@ fn op_windows_switch_space(b: &mut Browser, params: &Value) -> Result<OpOutcome,
     } else {
         b.switch_space(&wid, &sid);
     }
+    let wid = b.window_showing(&wid, &sid);
     let window = b
         .windows
         .get(&wid)
@@ -840,6 +841,7 @@ fn op_spaces_switch(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
     } else {
         b.switch_space(&wid, &sid);
     }
+    let wid = b.window_showing(&wid, &sid);
     let window = b
         .windows
         .get(&wid)

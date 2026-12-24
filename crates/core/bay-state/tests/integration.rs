@@ -20,5 +20,6 @@ mod integration {
     mod store_splits;
     mod store_synced;
     mod store_tabs;
+    mod store_window_per_space;
     mod store_windows;
 }

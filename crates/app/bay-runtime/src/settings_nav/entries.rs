@@ -172,6 +172,7 @@ settings! {
 
     // spaces
     DefaultSpaceId = "spaces.defaultSpaceId", "Default space", "new windows profile";
+    OneWindowPerSpace = "spaces.oneWindowPerSpace", "One window per space", "one window per profile separate windows split chrome dia";
     SyncFolder = "spaces.syncFolder", "Sync folder", "icloud drive";
 
     // privacy

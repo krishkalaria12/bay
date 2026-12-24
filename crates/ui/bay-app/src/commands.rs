@@ -366,14 +366,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
             return;
         }
-        "toggleOpenLinksInLittleBay" => {
-            let on = b
-                .settings
-                .value("openLinksInLittleBay")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            return b.update_settings([("openLinksInLittleBay".to_owned(), json!(!on))]);
-        }
+        "toggleOpenLinksInLittleBay" => return bay_runtime::little_bay::toggle_default(b),
         "findQuery" => {
             if let Some((tab, query)) = arg.and_then(|a| a.split_once('\u{1f}')) {
                 let at = b.now() as u64;
@@ -418,6 +411,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             "newTab" => {
                 let w = b.create_window(CreateWindow::default());
                 b.open_new_tab_panel(&w, None);
+            }
+            "switchSpace" if b.one_window_per_space() => {
+                if let Some(space) = arg {
+                    b.show_space(space);
+                }
             }
             "reopenClosedTab" => b.reopen_closed(None),
             "restoreClosed" => {
@@ -714,7 +712,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     .into_iter()
                     .filter(|id| *id != t.id && b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
                     .collect();
-                b.close_tabs(&others);
+                b.close_other_tabs(&others);
             }
         }
         "closeAllTabs" => {
@@ -1076,7 +1074,11 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
         "toggleSidebarPosition" => b.settings.str("sidebarPosition") == Some("right"),
         "toggleTabLayout" => tab_layout == "sidebar",
         "toggleSidebar" => w.is_some_and(|w| !w.sidebar_open),
-        "toggleOpenLinksInLittleBay" => flag("openLinksInLittleBay"),
+        // Its item says "in Main Window".
+        "toggleOpenLinksInLittleBay" => {
+            bay_runtime::little_bay::default_destination(b)
+                != bay_state::store::LinkDestination::LittleBay
+        }
         "keepTab" => window
             .and_then(|w| b.active_tab_id(w, None))
             .and_then(|id| b.tabs.get(&id))

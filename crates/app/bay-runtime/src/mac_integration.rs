@@ -240,6 +240,10 @@ pub fn run(b: &mut Browser, command: Command) -> Result<Action, &'static str> {
             if !b.spaces.contains_key(&profile_id) {
                 return Err("That space no longer exists.");
             }
+            if b.one_window_per_space() {
+                b.show_space(&profile_id);
+                return Ok(Done(json!({})));
+            }
             let wid = b
                 .resolve_window_id(None)
                 .filter(|id| !b.windows[id].incognito)

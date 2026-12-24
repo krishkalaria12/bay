@@ -256,12 +256,13 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs, without private windows and Peek, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
+      "line": "Daily counts of spaces, windows and tabs, without private windows and Peek, whether each window keeps to one space, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
         "setting_tabs": "number",
-        "setting_glass": ["solid", "glass", "unsupported", "accessibility"]
+        "setting_glass": ["solid", "glass", "unsupported", "accessibility"],
+        "setting_one_window_per_space": "boolean"
       }
     },
     "settings_section_opened": {
