@@ -1,5 +1,6 @@
 //! The app's motion: the trackpad's taps, tab tear-off, and what each window animates on its own.
 
+use bay_runtime::library::lists::{fits_sidebar, public_window};
 use bay_runtime::space_switcher::Swipe;
 
 mod tear_off;
@@ -25,6 +26,8 @@ pub struct WindowMotion {
     /// The width a space's page takes (the sidebar's).
     pub page_width: f32,
     swipe: Swipe,
+    // The list can consume the first delta before the sidebar knows the gesture's axis.
+    initial_scroll: gpui::Point<gpui::Pixels>,
     // A missing lift can also be a long pause. Remember the original page
     // until a real lift, momentum or the next gesture resolves the ambiguity.
     paused_from: Option<usize>,
@@ -55,6 +58,7 @@ impl Default for WindowMotion {
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             swipe: Swipe::Idle,
+            initial_scroll: Default::default(),
             paused_from: None,
             swipe_timeout: None,
             space: None,
@@ -154,11 +158,22 @@ impl crate::window::BrowserWindow {
         }
     }
 
+    fn library_edge(&self, cx: &gpui::App) -> bool {
+        let b = &self.shell.read(cx).store;
+        matches!(space_index(b, &self.id), Some((0, _)))
+            && public_window(b, &self.id)
+            && fits_sidebar(b, &self.id)
+    }
+
     /// Only the start is hit-tested. The window captures the rest so moving
     /// pages, overlays or a pointer crossing the sidebar edge cannot lose the lift.
     pub fn begin_swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut gpui::Context<Self>) {
-        if crate::library::sidebar_section(&self.id, cx).is_some()
-            || !matches!(space_index(&self.shell.read(cx).store, &self.id), Some((_, count)) if count > 1)
+        let Some((_, count)) = space_index(&self.shell.read(cx).store, &self.id) else {
+            return;
+        };
+        if count == 1
+            && !self.library_edge(cx)
+            && crate::library::sidebar_section(&self.id, cx).is_none()
         {
             return;
         }
@@ -177,20 +192,45 @@ impl crate::window::BrowserWindow {
         let Some(travel) = self.motion.swipe.push(dx, dy) else {
             return false;
         };
+        if !starting && dx == 0. {
+            return true;
+        }
+        let width = f64::from(self.motion.page_width);
         if starting {
+            let open = crate::library::sidebar_section(&self.id, cx).is_some();
+            // A resumed Space swipe has already chosen its neighbours.
+            if open || (self.motion.paused_from.is_none() && self.library_edge(cx)) {
+                if !open {
+                    self.sidebar.scroll.set_offset(self.motion.initial_scroll);
+                }
+                self.motion.library.begin(open, width, now());
+            }
+        }
+        let sample = sample_time(event);
+        if self.motion.library.track(travel) {
+            // Reversing across the first Space puts its rows back under the Library.
+            if self.motion.pager.tracking() {
+                self.motion.pager.track(0., sample);
+            }
+            // A pause is not a lift. Never open the Library on a timer. If the
+            // platform loses the end event, put the preview away.
+            self.motion.swipe_timeout = Some(cx.spawn(async move |view, cx| {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_secs(2))
+                    .await;
+                let _ = view.update(cx, |this, cx| this.cancel_swipe(cx));
+            }));
+            return true;
+        }
+        if !self.motion.pager.tracking() {
             self.shell
                 .update(cx, |shell, cx| shell.set_space_swiping(&self.id, true, cx));
             self.sync_pager(cx);
-            let width = f64::from(self.motion.page_width);
             match self.motion.paused_from {
                 Some(origin) => self.motion.pager.resume(width, origin),
                 None => self.motion.pager.begin(width),
             }
         }
-        if !starting && dx == 0. {
-            return true;
-        }
-        let sample = sample_time(event);
         self.motion.pager.track(travel, sample);
 
         // A brief hold with fingers down can be silent for several hundred
@@ -217,12 +257,31 @@ impl crate::window::BrowserWindow {
     fn finish_swipe(&mut self, sample: f64, cancelled: bool, cx: &mut gpui::Context<Self>) -> bool {
         self.motion.swipe_timeout = None;
         self.motion.paused_from = None;
-        if self.motion.swipe.finish(cancelled).is_none() {
+        let Some(travel) = self.motion.swipe.finish(cancelled) else {
             return false;
-        }
-        // Release, cancellation, focus loss and the missing-lift timeout all finish here.
+        };
         self.shell
             .update(cx, |shell, cx| shell.set_space_swiping(&self.id, false, cx));
+        if let Some(drag) = self.motion.library.finish()
+            && drag.owns(travel)
+        {
+            self.motion.pager.release_at(sample, now(), true);
+            let open = crate::library::sidebar_section(&self.id, cx).is_some();
+            if drag.commits(travel, cancelled) && open == drag.from_library {
+                if open {
+                    crate::library::close_sidebar(&self.id, cx);
+                    crate::diagnostics::hit("library_swipes_closed");
+                } else if self.library_edge(cx) {
+                    crate::library::show_sidebar(
+                        &self.id,
+                        bay_runtime::library::Section::Media,
+                        cx,
+                    );
+                    crate::diagnostics::hit("library_swipes_opened");
+                }
+            }
+            return true;
+        }
         let previous = self.motion.pager.selected;
         self.motion.pager.release_at(sample, now(), cancelled);
         if !cancelled && previous != self.motion.pager.selected {
@@ -240,6 +299,12 @@ impl crate::window::BrowserWindow {
 
     pub fn continue_swipe(&mut self, event: &gpui::ScrollEvent, cx: &mut gpui::Context<Self>) {
         use gpui::ScrollPhase;
+        if matches!(
+            event.gesture_phase,
+            ScrollPhase::MayBegin | ScrollPhase::Began
+        ) {
+            self.motion.initial_scroll = self.sidebar.scroll.offset();
+        }
         if matches!(self.motion.swipe, Swipe::Idle) {
             return;
         }

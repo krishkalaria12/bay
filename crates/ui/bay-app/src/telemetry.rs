@@ -20,6 +20,7 @@ use std::{
 struct Launch {
     period: Option<runtime::Consent>,
     previous: &'static str,
+    link_only_startup: Option<bool>,
     previous_at: Option<f64>,
     previous_version: Option<String>,
     engine_match: Option<bool>,
@@ -240,7 +241,17 @@ impl Telemetry {
     }
 }
 
-pub fn start() {
+pub fn start(link_only_startup: bool) {
+    ensure_started();
+    // A privacy control may have initialized the client before deferred startup.
+    change(|c| {
+        if let Some(launch) = c.launch.as_mut() {
+            launch.link_only_startup = Some(link_only_startup);
+        }
+    });
+}
+
+fn ensure_started() {
     if CLIENT.with_borrow(Option::is_some) {
         return;
     }
@@ -258,6 +269,7 @@ pub fn start() {
     let launch = Some(Launch {
         period: client.consent(),
         previous,
+        link_only_startup: None,
         previous_at,
         previous_version: client.saved.last_version.clone(),
         engine_match: None,
@@ -372,7 +384,7 @@ pub fn ask_done() -> bool {
     })
 }
 pub fn dismiss_ask(cx: &mut App) {
-    start();
+    ensure_started();
     change(|c| {
         c.client.saved.ask_done_at.get_or_insert_with(now);
         c.save(true, false);
@@ -380,7 +392,7 @@ pub fn dismiss_ask(cx: &mut App) {
     cx.refresh_windows();
 }
 pub fn set_sharing_from(on: bool, source: &str, cx: &mut App) {
-    start();
+    ensure_started();
     cancel_request();
     change(|c| {
         let changed = on != c.client.saved.sharing;
@@ -409,7 +421,7 @@ pub fn set_sharing_from(on: bool, source: &str, cx: &mut App) {
 }
 
 pub fn set_daily_count(on: bool, cx: &mut App) {
-    start();
+    ensure_started();
     choose_daily(on);
     cx.refresh_windows();
 }
@@ -447,7 +459,7 @@ pub fn reset_id(cx: &mut App) {
 }
 
 pub fn start_watch(report: &str, cx: &mut App) {
-    start();
+    ensure_started();
     let previous = epoch();
     change(|c| {
         if !c.client.start_watch(report, identity(), now()) {
@@ -637,6 +649,12 @@ pub fn tick(b: &bay_state::Browser) {
         {
             let mut props = diagnostics::launch();
             props["previous_session"] = json!(launch.previous);
+            // Only attach the startup outcome when sharing was enabled for this launch and the consent period still matches.
+            if launch.period.is_some()
+                && let Some(link_only_startup) = launch.link_only_startup
+            {
+                props["link_only_startup"] = json!(link_only_startup);
+            }
             props["profile_cleanup_pending"] = json!(!b.orphaned_profile_data.is_empty());
             if let Some(matched) = launch.engine_match {
                 props["engine_match"] = json!(matched);
@@ -716,7 +734,7 @@ fn blocker_ready() {
     });
 }
 
-pub fn prepare_quit() {
+pub fn prepare_quit(terminated: bool) {
     expire_watch();
     diagnostics::flush();
     cancel_request();
@@ -726,7 +744,7 @@ pub fn prepare_quit() {
         c.summarize(false);
         c.record(
             "app_session_ended",
-            json!({"duration_minutes":c.launched_at.elapsed().as_secs()/60}),
+            json!({"duration_minutes":c.launched_at.elapsed().as_secs()/60,"terminated":terminated}),
         );
         c.client.saved.session_open = false;
         c.client.saved.last_quit_at = Some(now());
