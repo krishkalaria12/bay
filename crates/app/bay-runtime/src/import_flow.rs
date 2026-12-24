@@ -7,6 +7,8 @@ use std::collections::BTreeSet;
 use serde::Deserialize;
 use serde_json::Value;
 
+use crate::settings_panes::{grouped, plural};
+
 pub mod motion;
 
 /// Adds `id` to the list, or takes it out.
@@ -157,10 +159,6 @@ pub fn kind_symbol(kind: &str) -> &'static str {
         .map_or("questionmark", |(.., symbol)| symbol)
 }
 
-pub fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
-}
-
 /// The window's steps (useImportFlow Step).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -230,7 +228,7 @@ impl Counts {
         .into_iter()
         .filter(|(n, _)| *n > 0)
         .map(|(n, word)| match (n, word) {
-            (2.., "address") => format!("{n} addresses"),
+            (2.., "address") => format!("{} addresses", grouped(n as u64)),
             _ => plural(n, word),
         })
         .collect()
