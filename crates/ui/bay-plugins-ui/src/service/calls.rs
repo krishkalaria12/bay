@@ -138,7 +138,7 @@ pub(super) async fn execute(
     let desktop = || {
         MODEL
             .with_borrow(|m| m.desktop.clone())
-            .ok_or_else(|| "Plugins aren't running".to_owned())
+            .ok_or_else(|| "Plugins aren’t running".to_owned())
     };
     match call {
         Call::Fetch { url, init } => fetch(id, generation, manifest, url, init).await,

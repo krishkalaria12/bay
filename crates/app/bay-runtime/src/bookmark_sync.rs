@@ -7,14 +7,14 @@
 
 use std::collections::{HashMap, HashSet, VecDeque};
 
-use bay_state::Browser;
-use bay_state::JsNumber;
 use bay_state::store::{BookmarkNode, Bookmarks, Roots, is_incognito_space, root_ids_for};
+use bay_state::{Browser, DataDir, JsNumber};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bookmark_move::{LEGACY_FILE, launch_trees, moves, read_legacy};
+use crate::saver::{Writer, retry_after};
 
 pub const CACHE_FILE: &str = "bookmarks-cache.json";
 
@@ -646,6 +646,7 @@ pub struct BookmarkSync {
     seen_rev: Option<u64>,
     started: bool,
     cache_due: bool,
+    cache_writer: Option<Writer>,
     moving: Move,
 }
 
@@ -884,6 +885,50 @@ impl BookmarkSync {
     /// Whether the cache was read and Chrome asked for the trees.
     pub fn is_started(&self) -> bool {
         self.started
+    }
+
+    /// Serialize writes to the cache's single staging file. True if this save queued behind another.
+    pub fn write_cache(
+        &mut self,
+        b: &Browser,
+        dir: &DataDir,
+    ) -> Result<bool, bay_state::DocumentError> {
+        let Some(json) = self.take_cache(b) else {
+            return Ok(false);
+        };
+        if self.cache_writer.is_none() {
+            self.cache_writer =
+                Writer::start(dir.clone(), CACHE_FILE, "bay-bookmarks-cache", retry_after);
+        }
+        if let Some(writer) = &self.cache_writer {
+            return Ok(writer.send(json));
+        }
+        self.save_cache_now(dir, &json)?;
+        Ok(false)
+    }
+
+    fn save_cache_now(
+        &mut self,
+        dir: &DataDir,
+        json: &str,
+    ) -> Result<(), bay_state::DocumentError> {
+        dir.write(CACHE_FILE, json)
+            .inspect_err(|_| self.cache_due = true)
+    }
+
+    /// Quit must drain an earlier timed save even when no newer edit is pending.
+    pub fn flush_cache(
+        &mut self,
+        b: &Browser,
+        dir: &DataDir,
+    ) -> Result<(), bay_state::DocumentError> {
+        if let Some(writer) = &self.cache_writer {
+            self.cache_due |= writer.settle();
+        }
+        if let Some(json) = self.take_cache(b) {
+            self.save_cache_now(dir, &json)?;
+        }
+        Ok(())
     }
 
     /// Whether the trees changed since the cache was last written.

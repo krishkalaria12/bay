@@ -48,7 +48,7 @@ pub fn render_png(doc: &Easel, window: &Window) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn downloads() -> Result<PathBuf, String> {
-    crate::library::downloads_dir().ok_or_else(|| "Bay couldn't write to Downloads.".to_owned())
+    crate::library::downloads_dir().ok_or_else(|| "Bay couldn’t write to Downloads.".to_owned())
 }
 
 /// Export PNG: the picture in Downloads, named for the Easel (writeEaselPNG); its path.
@@ -61,7 +61,7 @@ pub fn export_png(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
         title
     };
     let path = crate::library::free_path(&downloads()?, &name, "png");
-    std::fs::write(&path, png).map_err(|_| "Bay couldn't write to Downloads.".to_owned())?;
+    std::fs::write(&path, png).map_err(|_| "Bay couldn’t write to Downloads.".to_owned())?;
     Ok(path)
 }
 
@@ -69,9 +69,9 @@ pub fn export_png(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
 pub fn share_png(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
     let (png, ..) = render_png(doc, window).ok_or("Try again after the images finish loading.")?;
     let dir = std::env::temp_dir().join("Bay Easel Shares");
-    std::fs::create_dir_all(&dir).map_err(|_| "Bay couldn't prepare the image.".to_owned())?;
+    std::fs::create_dir_all(&dir).map_err(|_| "Bay couldn’t prepare the image.".to_owned())?;
     let path = dir.join(format!("{}.png", super::fresh_id()));
-    std::fs::write(&path, png).map_err(|_| "Bay couldn't prepare the image.".to_owned())?;
+    std::fs::write(&path, png).map_err(|_| "Bay couldn’t prepare the image.".to_owned())?;
     Ok(path)
 }
 
@@ -81,7 +81,7 @@ pub fn embedded_png(doc: &Easel, window: &Window) -> Result<Option<Png>, String>
         return Ok(None);
     }
     let (png, width, height) =
-        render_png(doc, window).ok_or("Couldn't render this Easel. Try again.")?;
+        render_png(doc, window).ok_or("Couldn’t render this Easel. Try again.")?;
     Ok(Some(Png {
         base64: base64::engine::general_purpose::STANDARD.encode(png),
         width,
@@ -92,7 +92,7 @@ pub fn embedded_png(doc: &Easel, window: &Window) -> Result<Option<Png>, String>
 /// Export as HTML…: a standalone page with the picture embedded, in Downloads (writeEaselHTML); its path.
 pub fn export_html(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
     let png =
-        embedded_png(doc, window).map_err(|_| "Bay couldn't write the HTML file.".to_owned())?;
+        embedded_png(doc, window).map_err(|_| "Bay couldn’t write the HTML file.".to_owned())?;
     let page = html(doc, png.as_ref());
     let title: String = doc.title.chars().take(120).collect();
     let name = if title.is_empty() {
@@ -101,7 +101,7 @@ pub fn export_html(doc: &Easel, window: &Window) -> Result<PathBuf, String> {
         title
     };
     let path = crate::library::free_path(&downloads()?, &name, "html");
-    std::fs::write(&path, page).map_err(|_| "Bay couldn't write the HTML file.".to_owned())?;
+    std::fs::write(&path, page).map_err(|_| "Bay couldn’t write the HTML file.".to_owned())?;
     Ok(path)
 }
 

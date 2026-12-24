@@ -2,7 +2,6 @@
 //! SAVE_DELAY_MS, or MAX_WAIT_MS after it when the store never is, and at once on quit. The same document is never
 //! written twice, and one that couldn't be written is tried again without waiting for another change.
 
-use std::hash::Hasher;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -19,7 +18,7 @@ const RETRY_MS: [u64; 3] = [2_000, 10_000, 30_000];
 /// How long launch waits before reading a session the disk refused once more.
 const READ_AGAIN_MS: [u64; 2] = [100, 400];
 
-fn retry_after(failures: u32) -> Duration {
+pub(crate) fn retry_after(failures: u32) -> Duration {
     let nth = (failures.max(1) as usize - 1).min(RETRY_MS.len() - 1);
     Duration::from_millis(RETRY_MS[nth])
 }
@@ -110,7 +109,7 @@ impl Saver {
     /// waits for them, then writes on the caller's.
     pub fn in_background(dir: DataDir) -> Self {
         Self {
-            writer: Writer::start(dir.clone(), retry_after),
+            writer: Writer::start(dir.clone(), SESSION, "bay-session-saver", retry_after),
             ..Self::new(dir)
         }
     }
@@ -185,16 +184,15 @@ impl Saver {
     }
 
     fn write(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
-        let json = b.to_session_json()?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hasher.write(json.as_bytes());
-        let hash = hasher.finish();
+        let (json, hash) = b.to_session_json_and_hash()?;
         if self.last == Some(hash) {
             return Ok(false);
         }
         // A timed save goes to the writer; one on quit is written here, after the writer's.
         match &self.writer {
-            Some(writer) if !now => writer.send(json),
+            Some(writer) if !now => {
+                writer.send(json);
+            }
             _ => self.dir.write(SESSION, &json)?,
         }
         self.last = Some(hash);
@@ -202,8 +200,8 @@ impl Saver {
     }
 }
 
-/// The thread that writes timed saves. It keeps the newest document until that one is on disk.
-struct Writer {
+/// The thread that writes a file's timed saves. It keeps the newest document until that one is on disk.
+pub(crate) struct Writer {
     shared: Arc<(Mutex<Queue>, Condvar)>,
 }
 
@@ -224,11 +222,16 @@ fn locked(queue: &Mutex<Queue>) -> MutexGuard<'_, Queue> {
 }
 
 impl Writer {
-    fn start(dir: DataDir, retry_after: fn(u32) -> Duration) -> Option<Self> {
+    pub(crate) fn start(
+        dir: DataDir,
+        file: &'static str,
+        thread: &'static str,
+        retry_after: fn(u32) -> Duration,
+    ) -> Option<Self> {
         let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let theirs = shared.clone();
         std::thread::Builder::new()
-            .name("bay-session-saver".into())
+            .name(thread.into())
             .spawn(move || {
                 let (queue, changed) = &*theirs;
                 let mut queue = locked(queue);
@@ -254,7 +257,7 @@ impl Writer {
                     let json = queue.next.take().unwrap_or_default();
                     queue.writing = true;
                     drop(queue);
-                    let written = dir.write(SESSION, &json);
+                    let written = dir.write(file, &json);
                     queue = locked(&theirs.0);
                     queue.writing = false;
                     match written {
@@ -265,7 +268,7 @@ impl Writer {
                             (queue.failures, queue.retry_at) = (0, None);
                         }
                         Err(error) => {
-                            eprintln!("bay: the session couldn't be saved: {error}");
+                            eprintln!("bay: couldn't save {file}: {error}");
                             queue.report.failed += 1;
                             queue.failures += 1;
                             queue.retry_at = Some(Instant::now() + retry_after(queue.failures));
@@ -284,15 +287,17 @@ impl Writer {
         locked(&self.shared.0)
     }
 
-    /// Queues the document in place of any older one still waiting.
-    fn send(&self, json: String) {
-        self.lock().next = Some(json);
+    /// Queues the document in place of any older one still waiting. Returns whether an earlier one wasn't written yet.
+    pub(crate) fn send(&self, json: String) -> bool {
+        let mut queue = self.lock();
+        let earlier = queue.next.replace(json).is_some() || queue.writing;
         self.shared.1.notify_all();
+        earlier
     }
 
     /// Waits for the write under way and any that's due, then takes back one that failed: the caller writes a newer
     /// document itself, and the old one must not land over it. Returns whether there was one.
-    fn settle(&self) -> bool {
+    pub(crate) fn settle(&self) -> bool {
         let mut queue = self.lock();
         while queue.writing || (queue.next.is_some() && queue.retry_at.is_none()) {
             queue = self
@@ -328,7 +333,9 @@ mod tests {
     #[test]
     fn a_failed_write_is_tried_again_by_itself() {
         let (scratch, path) = blocked();
-        let writer = Writer::start(DataDir::new(scratch.path()), |_| Duration::from_millis(20));
+        let writer = Writer::start(DataDir::new(scratch.path()), SESSION, "test-saver", |_| {
+            Duration::from_millis(20)
+        });
         let writer = writer.unwrap();
         writer.send("first".into());
         while writer.lock().report.failed == 0 {
@@ -347,7 +354,9 @@ mod tests {
     #[test]
     fn settling_takes_back_a_document_waiting_to_be_tried_again() {
         let (scratch, path) = blocked();
-        let writer = Writer::start(DataDir::new(scratch.path()), |_| Duration::from_millis(200));
+        let writer = Writer::start(DataDir::new(scratch.path()), SESSION, "test-saver", |_| {
+            Duration::from_millis(200)
+        });
         let writer = writer.unwrap();
         writer.send("old".into());
         assert!(writer.settle());

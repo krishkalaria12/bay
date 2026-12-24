@@ -76,6 +76,24 @@ struct TabParagraphStyle(CFType);
 unsafe impl Send for TabParagraphStyle {}
 unsafe impl Sync for TabParagraphStyle {}
 
+struct CachedColorSpace(CGColorSpace);
+// CoreGraphics device color spaces are immutable and thread-safe.
+unsafe impl Send for CachedColorSpace {}
+unsafe impl Sync for CachedColorSpace {}
+
+fn device_rgb_color_space() -> &'static CGColorSpace {
+    static RGB: std::sync::OnceLock<CachedColorSpace> = std::sync::OnceLock::new();
+    &RGB.get_or_init(|| CachedColorSpace(CGColorSpace::create_device_rgb()))
+        .0
+}
+
+fn device_gray_color_space() -> &'static CGColorSpace {
+    static GRAY: std::sync::OnceLock<CachedColorSpace> = std::sync::OnceLock::new();
+    &GRAY
+        .get_or_init(|| CachedColorSpace(CGColorSpace::create_device_gray()))
+        .0
+}
+
 struct AppleTextSystemState {
     memory_source: MemSource,
     system_source: SystemSource,
@@ -241,7 +259,19 @@ impl PlatformTextSystem for AppleTextSystem {
         glyph_id: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
-        self.0.read().rasterize_glyph(glyph_id, raster_bounds)
+        let key = (glyph_id.font_id, f32::from(glyph_id.font_size).to_bits());
+        let font = {
+            let state = self.0.read();
+            state.sized_fonts.get(&key).cloned()
+        };
+        let font = match font {
+            Some(font) => font,
+            None => self
+                .0
+                .write()
+                .sized_font(glyph_id.font_id, glyph_id.font_size),
+        };
+        AppleTextSystemState::rasterize_glyph_with_font(&font, glyph_id, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, font_runs: &[FontRun]) -> LineLayout {
@@ -472,8 +502,8 @@ impl AppleTextSystemState {
         Ok(bounds.dilate(DevicePixels(1)))
     }
 
-    fn rasterize_glyph(
-        &self,
+    fn rasterize_glyph_with_font(
+        font: &CTFont,
         params: &RenderGlyphParams,
         glyph_bounds: Bounds<DevicePixels>,
     ) -> Result<(Size<DevicePixels>, Vec<u8>)> {
@@ -500,7 +530,7 @@ impl AppleTextSystemState {
                     bitmap_size.height.0 as usize,
                     8,
                     bitmap_size.width.0 as usize * 4,
-                    &CGColorSpace::create_device_rgb(),
+                    device_rgb_color_space(),
                     kCGImageAlphaPremultipliedLast,
                 );
             } else {
@@ -511,7 +541,7 @@ impl AppleTextSystemState {
                     bitmap_size.height.0 as usize,
                     8,
                     bitmap_size.width.0 as usize,
-                    &CGColorSpace::create_device_gray(),
+                    device_gray_color_space(),
                     kCGImageAlphaOnly,
                 );
             }
@@ -545,17 +575,14 @@ impl AppleTextSystemState {
             } else {
                 cx.set_gray_fill_color(0.0, 1.0);
             }
-            self.fonts[params.font_id.0]
-                .native_font()
-                .clone_with_font_size(f32::from(params.font_size) as CGFloat)
-                .draw_glyphs(
-                    &[params.glyph_id.0 as CGGlyph],
-                    &[CGPoint::new(
-                        (subpixel_shift.x / params.scale_factor) as CGFloat,
-                        (subpixel_shift.y / params.scale_factor) as CGFloat,
-                    )],
-                    cx,
-                );
+            font.draw_glyphs(
+                &[params.glyph_id.0 as CGGlyph],
+                &[CGPoint::new(
+                    (subpixel_shift.x / params.scale_factor) as CGFloat,
+                    (subpixel_shift.y / params.scale_factor) as CGFloat,
+                )],
+                cx,
+            );
 
             if params.is_emoji {
                 // Convert from RGBA with premultiplied alpha to BGRA with straight alpha.

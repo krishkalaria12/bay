@@ -17,7 +17,7 @@ use crate::js;
 /// Why saved state couldn't be read at all.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum StateError {
-    #[error("The saved browsing state could not be read.")]
+    #[error("The saved browsing state couldn’t be read.")]
     Unreadable,
 }
 

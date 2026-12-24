@@ -46,6 +46,31 @@ def gnu_tar():
 
 
 class EngineStateTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which("zstd"), "Windows engine state requires zstd")
+    def test_python_restore_drains_tar_padding_and_checks_zstd(self):
+        with tempfile.TemporaryDirectory() as directory:
+            base = Path(directory)
+            source = base / "source.cc"
+            source.write_bytes(b"source\n")
+            raw = base / "state.tar"
+            with tarfile.open(raw, "w") as tar:
+                tar.add(source, arcname=source.name)
+            # More padding than fits in the pipe, even on hosts with large buffers.
+            with raw.open("ab") as padding:
+                padding.write(bytes(1024 * 1024))
+            archive = base / "state.tar.zst"
+            subprocess.run(["zstd", "-q", "--check", str(raw), "-o", str(archive)], check=True)
+            restored = base / "restored"
+            state.restore_python_zstd(restored, archive)
+            self.assertEqual((restored / source.name).read_bytes(), source.read_bytes())
+
+            # A checksum error after the tar end marker must still fail the restore.
+            damaged = bytearray(archive.read_bytes())
+            damaged[-1] ^= 1
+            archive.write_bytes(damaged)
+            with self.assertRaisesRegex(OSError, "zstd exited"):
+                state.restore_python_zstd(base / "damaged", archive)
+
     @unittest.skipUnless(gnu_tar(), "GNU tar and zstd write the Linux state archive")
     def test_zstd_round_trip_preserves_links_and_nanosecond_times(self):
         with tempfile.TemporaryDirectory() as directory:

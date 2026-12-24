@@ -105,7 +105,7 @@ fn the_sheet_adds_edits_and_renames() {
         (is_folder, bookmark_id.as_deref(), space_id.as_str()),
         (&false, Some(id.as_str()), space.as_str())
     );
-    assert_eq!(editor_heading(false, true), "Edit Bookmark");
+    assert_eq!(editor_heading(false, true), "Edit bookmark");
     assert!(save_editor(
         &mut b,
         &edit.dialog,

@@ -220,7 +220,7 @@ class ExtensionsState : public ProfileState {
                            const extensions::PreloadCheck::Errors& errors) {
     if (!errors.empty()) {
       Drop(key);
-      return reply.Error("The extension's requirements aren't met");
+      return reply.Error("The extension’s requirements aren’t met");
     }
     Drop(key);
     CheckPermissionsIncrease(id, std::move(reply));
@@ -268,7 +268,7 @@ class ExtensionsState : public ProfileState {
 
   void Finish(const std::string& id, Reply reply, bool allowed) {
     if (!allowed) {
-      return reply.Error("The user didn't re-enable the extension");
+      return reply.Error("The user didn’t re-enable the extension");
     }
     if (!Find(profile(), id)) {
       return reply.Error("No such extension");
@@ -366,7 +366,7 @@ NN_ENGINE_CALL(nn_extensions_install) {
         scripts_install.RunAndReset();
         if (!extension) {
           return reply.Error(error.empty()
-                                 ? std::string("Could not load the extension")
+                                 ? std::string("Couldn’t load the extension")
                                  : base::UTF16ToUTF8(error));
         }
         const std::string id = extension->id();
@@ -403,7 +403,7 @@ NN_ENGINE_CALL(nn_extensions_set_enabled) {
     return call.TakeReply().Error("No such extension");
   }
   if (!bay::UserMayModify(profile, extension)) {
-    return call.TakeReply().Error("The extension can't be changed");
+    return call.TakeReply().Error("The extension can’t be changed");
   }
   extensions::ExtensionRegistry* registry =
       extensions::ExtensionRegistry::Get(profile);
@@ -421,7 +421,7 @@ NN_ENGINE_CALL(nn_extensions_set_enabled) {
   if (extensions::ExtensionSystem::Get(profile)
           ->management_policy()
           ->MustRemainDisabled(extension, nullptr)) {
-    return call.TakeReply().Error("The extension can't be changed");
+    return call.TakeReply().Error("The extension can’t be changed");
   }
   bay::StateFor<bay::ExtensionsState>(profile).Enable(
       extension, call.TakeReply());
@@ -439,7 +439,7 @@ NN_ENGINE_CALL(nn_extensions_uninstall) {
       extensions::ExtensionSystem::Get(profile)
           ->management_policy()
           ->MustRemainInstalled(extension, nullptr)) {
-    return call.TakeReply().Error("The extension can't be removed");
+    return call.TakeReply().Error("The extension can’t be removed");
   }
   // The app asked the user already (chrome.management.uninstall with
   // showConfirmDialog: false, as chrome://extensions called it).
@@ -473,11 +473,11 @@ NN_ENGINE_CALL(nn_extensions_configure) {
   }
   if (call.args().FindBool("incognito")) {
     if (!bay::UserMayModify(profile, extension)) {
-      return call.TakeReply().Error("The extension can't be changed");
+      return call.TakeReply().Error("The extension can’t be changed");
     }
     if (!extensions::util::CanBeIncognitoEnabled(extension)) {
       return call.TakeReply().Error(
-          "This extension doesn't support private windows");
+          "This extension doesn’t support private windows");
     }
   }
   // Pinning first: it needs the extension loaded, and file access and
@@ -487,7 +487,7 @@ NN_ENGINE_CALL(nn_extensions_configure) {
     ToolbarActionsModel* model = ToolbarActionsModel::Get(profile);
     if (!model->HasAction(id)) {
       return call.TakeReply().Error(
-          "Cannot pin an extension without an action");
+          "Can’t pin an extension without an action");
     }
     if (model->IsActionPinned(id) != *pinned) {
       model->SetActionVisibility(id, *pinned);
@@ -504,7 +504,7 @@ NN_ENGINE_CALL(nn_extensions_configure) {
     extensions::PermissionsManager* manager =
         extensions::PermissionsManager::Get(profile);
     if (!extension || !manager->CanAffectExtension(*extension)) {
-      return call.TakeReply().Error("Can't change this extension's site access");
+      return call.TakeReply().Error("Can’t change this extension’s site access");
     }
     extensions::ScriptingPermissionsModifier modifier(profile, extension);
     if (*access == "onClick") {

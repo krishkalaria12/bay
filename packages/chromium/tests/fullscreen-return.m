@@ -47,6 +47,8 @@ static void Step(NSString *folder) {
     [host devAction:@"fakeAppActive:1" window:window];
   } else if ([action isEqual:@"state"]) {
     reply = [host devAction:@"fullScreen" window:window];
+  } else if ([action isEqual:@"window"]) {
+    reply = @(window.windowNumber).stringValue;
   } else if ([action isEqual:@"frame"]) {
     // The video is green, the inline page magenta. The still must be above the entire window.
     reply = @"missing";

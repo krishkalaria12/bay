@@ -4,7 +4,7 @@
 
 use bay_state::model::Download;
 
-use crate::downloads::{FILTERS, Filter, is_finished};
+use crate::downloads::{FILTERS, Filter, is_finished, show_file_title};
 
 /// One of the menu's actions.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -86,71 +86,69 @@ pub fn filter_actions(current: Filter) -> Vec<PaletteAction> {
         .collect()
 }
 
-/// What ⌘K offers: for the selected download (`exists`: its file is there; `tidy`: Tidy Name's offer), then the
-/// palette's own (`ask`: Ask Where to Save Each File, once known; `clearable`: a finished one to clear).
+/// What can be done with a download, wherever it's listed. `exists`: its file is there; `tidy`: Tidy Name's offer.
 pub fn download_actions(
-    d: Option<&Download>,
+    d: &Download,
     exists: bool,
     when_done: bool,
     tidy: Option<&str>,
-    ask: Option<bool>,
-    clearable: bool,
 ) -> Vec<PaletteAction> {
-    let mut actions = Vec::new();
-    if let Some(d) = d {
-        let copy = PaletteAction::new("copy", "Copy Download Link", "link").hint("⇧⌘C");
-        if d.state == "downloading" {
-            actions.push(if d.paused == Some(true) {
+    let copy = PaletteAction::new("copy", "Copy Download Link", "link").hint("⇧⌘C");
+    if d.state == "downloading" {
+        return vec![
+            if d.paused == Some(true) {
                 PaletteAction::new("resume", "Resume", "play").hint("↩")
             } else {
                 PaletteAction::new("pause", "Pause", "pause").hint("↩")
-            });
-            actions.push(
-                PaletteAction::new("whenDone", "Open When Done", "arrow.up.forward.app")
-                    .checked(when_done),
-            );
-            actions.push(PaletteAction::new(
-                "cancel",
-                "Cancel Download",
-                "xmark.circle",
-            ));
-            actions.push(copy);
-        } else {
-            if let Some(name) = tidy.filter(|_| is_finished(d)) {
-                actions.push(
-                    PaletteAction::new("tidy", format!("Rename to “{name}”"), "wand.and.stars")
-                        .hint("⌘K"),
-                );
-            }
-            if exists {
-                actions.push(PaletteAction::new("open", "Open", "arrow.up.forward.app").hint("↩"));
-                actions.push(PaletteAction::new("reveal", "Show in Finder", "finder").hint("⌘↩"));
-                actions.push(PaletteAction::new("copyFile", "Copy File", "doc.on.doc"));
-            }
-            if is_finished(d) && !d.path.is_empty() {
-                actions.push(PaletteAction::new(
-                    "copyPath",
-                    "Copy Path",
-                    "text.alignleft",
-                ));
-            }
-            actions.push(copy);
-            if exists {
-                actions.push(PaletteAction::new("trash", "Move to Trash", "trash").separator(true));
-            }
-            actions.push(
-                PaletteAction::new("remove", "Remove from List", "minus.circle")
-                    .hint(if exists { "⇧⌫" } else { "↩" })
-                    .separator(!exists),
-            );
-        }
+            },
+            PaletteAction::new("whenDone", "Open When Done", "arrow.up.forward.app")
+                .checked(when_done),
+            PaletteAction::new("cancel", "Cancel Download", "xmark.circle"),
+            copy,
+        ];
     }
-    let mut folder =
-        PaletteAction::new("folder", "Open Downloads Folder", "folder").separator(d.is_some());
-    if d.is_none() {
-        folder = folder.hint("↩");
+    let mut actions = Vec::new();
+    if let Some(name) = tidy.filter(|_| is_finished(d)) {
+        actions.push(PaletteAction::new(
+            "tidy",
+            format!("Rename to “{name}”"),
+            "wand.and.stars",
+        ));
     }
-    actions.push(folder);
+    if exists {
+        actions.extend([
+            PaletteAction::new("open", "Open", "arrow.up.forward.app").hint("↩"),
+            PaletteAction::new("reveal", show_file_title(), "folder").hint("⌘↩"),
+            PaletteAction::new("copyFile", "Copy File", "doc.on.doc"),
+        ]);
+    }
+    if is_finished(d) && !d.path.is_empty() {
+        actions.push(PaletteAction::new(
+            "copyPath",
+            "Copy Path",
+            "text.alignleft",
+        ));
+    }
+    actions.push(copy);
+    if exists {
+        actions.push(PaletteAction::new("trash", "Move to Trash", "trash").separator(true));
+    }
+    actions.push(
+        PaletteAction::new("remove", "Remove from List", "minus.circle")
+            .hint(if exists { "⇧⌫" } else { "↩" })
+            .separator(!exists),
+    );
+    actions
+}
+
+/// What the quick panel offers under a download's actions. `alone`: there's no download, so ↩ is the first one's.
+/// `ask`: Ask Where to Save Each File, once known; `clearable`: a finished download to clear.
+pub fn panel_actions(alone: bool, ask: Option<bool>, clearable: bool) -> Vec<PaletteAction> {
+    let folder = PaletteAction::new("folder", "Open Downloads Folder", "folder").separator(!alone);
+    let mut actions = vec![
+        if alone { folder.hint("↩") } else { folder },
+        PaletteAction::new("all", "Show All Downloads", "books.vertical"),
+    ];
     if let Some(ask) = ask {
         actions.push(
             PaletteAction::new(

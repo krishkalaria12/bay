@@ -44,7 +44,7 @@ constexpr auto kCheckInterval = base::Hours(24);
 std::string Success(base::Value value = base::Value()) {
   return base::WriteJson(base::DictValue().Set("value", std::move(value)))
       .value_or(
-          "{\"error\":{\"code\":\"updater_failed\",\"message\":\"Could not "
+          "{\"error\":{\"code\":\"updater_failed\",\"message\":\"Couldn’t "
           "encode updater response\"}}");
 }
 
@@ -213,7 +213,7 @@ UpdaterCommandResult RunUpdater(const base::FilePath& executable,
   // PowerShell independently enforces the embedded policy and publisher pins.
   if (!TrustedSignature(executable)) {
     result.error =
-        "The installed application's signature could not be verified";
+        "The installed application’s signature couldn’t be verified";
     return result;
   }
   // Deny replacement and writes while PowerShell opens/executes this script.
@@ -256,7 +256,7 @@ UpdaterCommandResult RunUpdater(const base::FilePath& executable,
   options.current_directory = script.DirName();
   base::FilePath local;
   if (!base::PathService::Get(base::DIR_LOCAL_APP_DATA, &local)) {
-    result.error = "Could not locate the update cache";
+    result.error = "Couldn’t locate the update cache";
     return result;
   }
   // The script and native cancellation-path validator must use the same OS
@@ -632,7 +632,7 @@ void UpdaterService::Completed(Operation operation,
     }
     if (manual && !quitting_) {
       chrome::ShowWarningMessageBoxAsync(gfx::NativeWindow(),
-                                         u"Could not check for updates",
+                                         u"Couldn’t check for updates",
                                          base::UTF8ToUTF16(error_));
     }
     if (operation == Operation::kDeferredInstall ||
@@ -693,7 +693,7 @@ void UpdaterService::PromptForUpdate(const std::string& version) {
       prompt_browser_->GetWindow()->GetNativeWindow(), u"Update Bay",
       base::UTF8ToUTF16("Bay " + version +
                         " is available. Install it now and restart Bay?"),
-      chrome::MESSAGE_BOX_TYPE_QUESTION, u"Install and restart", u"Later", u"",
+      chrome::MESSAGE_BOX_TYPE_QUESTION, u"Install and Restart", u"Later", u"",
       base::BindOnce(&UpdaterService::PromptAnswered,
                      weak_factory_.GetWeakPtr()));
 }
@@ -760,7 +760,7 @@ void UpdaterService::PreferencesSaved(bool checks,
     }
     std::move(callback).Run(Success());
   } else {
-    std::move(callback).Run(Failure("Could not save update preferences"));
+    std::move(callback).Run(Failure("Couldn’t save update preferences"));
   }
   Publish();
   ScheduleAutomaticCheck();
@@ -854,7 +854,7 @@ void UpdaterService::WorkerCancelled(const base::FilePath& path, bool success) {
   }
   // Keep the cancellation path so a later quit retries rather than allowing
   // the unacknowledged worker to install after the process exits.
-  error_ = "Could not cancel the pending update worker";
+  error_ = "Couldn’t cancel the pending update worker";
   status_ = "error";
   if (quitting_)
     FinishQuit(false);

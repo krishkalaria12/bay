@@ -5,11 +5,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
+use bay_parts::drawing::decode_image;
 use bay_runtime::easel::draw::{DrawOp, draw_item};
 use bay_runtime::easel::editor::EaselEditor;
 use bay_runtime::easel::geometry::{Point, Rect};
 use bay_runtime::library::doc::EaselItem;
+use bay_theme::design::Roles;
 use bay_widgets::color;
+use bay_widgets::ui::ink;
 use gpui::{
     App, BorderStyle, Bounds, ContentMask, Corners, Hsla, LineCap, PathBuilder, PathStyle, Pixels,
     RenderImage, SharedString, StrokeOptions, TextAlign, TextRun, Window, point, px, quad, size,
@@ -20,21 +23,8 @@ thread_local! {
     static IMAGES: RefCell<HashMap<String, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
 }
 
-pub fn decode(path: &str) -> Option<Arc<RenderImage>> {
-    let mut image = image::ImageReader::open(path)
-        .ok()?
-        .with_guessed_format()
-        .ok()?
-        .decode()
-        .ok()?
-        .into_rgba8();
-    // GPUI's sprites are BGRA.
-    for pixel in image.pixels_mut() {
-        pixel.0.swap(0, 2);
-    }
-    Some(Arc::new(RenderImage::new(vec![image::Frame::new(image)])))
-}
-
+/// How much of the selection's color is inside the marquee.
+const MARQUEE_FILL: f32 = 0.08;
 /// The canvas's text is in the system font, as EaselDrawing draws it (NSFont.systemFont).
 const SYSTEM_FONT: &str = ".SystemUIFont";
 /// The image at `path`, decoded the first time it's asked for.
@@ -43,7 +33,7 @@ pub fn image(path: &str) -> Option<Arc<RenderImage>> {
         cache
             .borrow_mut()
             .entry(path.to_owned())
-            .or_insert_with(|| decode(path))
+            .or_insert_with(|| decode_image(path))
             .clone()
     })
 }
@@ -72,10 +62,8 @@ pub fn measure(window: &Window, text: &str, size: f64) -> f64 {
     f64::from(f32::from(layout.width))
 }
 
-fn hsla(text: &str, alpha: f64) -> Hsla {
-    let mut c: Hsla = color(text).into();
-    c.a *= alpha as f32;
-    c
+fn faded(text: &str, alpha: f64) -> Hsla {
+    Hsla::from(color(text)).opacity(alpha as f32)
 }
 
 struct View {
@@ -127,7 +115,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
     let z = v.zoom as f32;
     match op {
         DrawOp::Fill { rect, color, alpha } => {
-            window.paint_quad(gpui::fill(v.rect(*rect), hsla(color, *alpha)));
+            window.paint_quad(gpui::fill(v.rect(*rect), faded(color, *alpha)));
         }
         DrawOp::StrokeRect { rect, color, width } => {
             // A canvas's stroke straddles the edge; a quad's border is inside it.
@@ -142,7 +130,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
                 Corners::default(),
                 gpui::transparent_black(),
                 px(w),
-                hsla(color, 1.),
+                faded(color, 1.),
                 BorderStyle::Solid,
             ));
         }
@@ -161,7 +149,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
                     ))
                 })
                 .collect();
-            stroke(window, &points, (*width as f32) * z, hsla(color, 1.));
+            stroke(window, &points, (*width as f32) * z, faded(color, 1.));
         }
         DrawOp::Stroke {
             points,
@@ -169,7 +157,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
             width,
         } => {
             let points: Vec<_> = points.iter().map(|p| v.at(*p)).collect();
-            stroke(window, &points, (*width as f32) * z, hsla(color, 1.));
+            stroke(window, &points, (*width as f32) * z, faded(color, 1.));
         }
         DrawOp::Text {
             at,
@@ -183,7 +171,7 @@ fn paint_op(op: &DrawOp, v: &View, window: &mut Window, cx: &mut App) {
             let run = TextRun {
                 len: text.len(),
                 font: gpui::font(SYSTEM_FONT),
-                color: hsla(color, 1.),
+                color: faded(color, 1.),
                 background_color: None,
                 underline: None,
                 strikethrough: None,
@@ -234,7 +222,6 @@ fn paint_ops(ops: &[DrawOp], v: &View, window: &mut Window, cx: &mut App) {
 /// What a frame of the canvas shows, taken from the editor when the page renders.
 pub struct Snapshot {
     items: Vec<EaselItem>,
-    background: String,
     selected: Option<Rect>,
     marquee: Option<Rect>,
     viewport: Point,
@@ -250,7 +237,6 @@ impl Snapshot {
                 .chain(editor.draft.as_ref())
                 .cloned()
                 .collect(),
-            background: editor.document.background.clone(),
             selected: editor.selected_bounds(),
             marquee: editor.marquee,
             viewport: editor.viewport,
@@ -259,22 +245,15 @@ impl Snapshot {
     }
 }
 
-/// Paints the canvas into `bounds`.
+/// Paints the canvas into `bounds`; `roles` are its color's own.
 pub fn paint(
     editor: &Snapshot,
     bounds: Bounds<Pixels>,
-    dark: bool,
+    roles: &Roles,
     window: &mut Window,
     cx: &mut App,
 ) {
-    let background = if bay_theme::parse_color(&editor.background).is_some() {
-        hsla(&editor.background, 1.)
-    } else if dark {
-        gpui::hsla(0., 0., 0.10, 1.)
-    } else {
-        gpui::white()
-    };
-    window.paint_quad(gpui::fill(bounds, background));
+    window.paint_quad(gpui::fill(bounds, ink(roles.ground[0])));
     let v = View {
         origin: bounds.origin,
         viewport: editor.viewport,
@@ -288,18 +267,18 @@ pub fn paint(
             .flat_map(|item| draw_item(item, &image_shown, &measure))
             .collect();
         paint_ops(&ops, &v, window, cx);
-        let blue = gpui::rgb(0x007AFF);
+        let edge = ink(roles.accent);
         if let Some(selected) = editor.selected {
             let b = v.rect(selected);
-            window.paint_quad(gpui::outline(b, blue, BorderStyle::Solid));
+            window.paint_quad(gpui::outline(b, edge, BorderStyle::Solid));
             for c in [b.origin, b.top_right(), b.bottom_right(), b.bottom_left()] {
                 let handle = Bounds::new(c - point(px(4.), px(4.)), size(px(8.), px(8.)));
                 window.paint_quad(quad(
                     handle,
                     Corners::default(),
-                    gpui::white(),
+                    ink(roles.on_accent),
                     px(1.),
-                    blue,
+                    edge,
                     BorderStyle::Solid,
                 ));
             }
@@ -309,14 +288,12 @@ pub fn paint(
                 bounds.origin + point(px(m.x as f32), px(m.y as f32)),
                 size(px(m.width as f32), px(m.height as f32)),
             );
-            let mut tint: Hsla = blue.into();
-            tint.a = 0.08;
             window.paint_quad(quad(
                 b,
                 Corners::default(),
-                tint,
+                edge.opacity(MARQUEE_FILL),
                 px(1.),
-                blue,
+                edge,
                 BorderStyle::Solid,
             ));
         }

@@ -22,7 +22,7 @@ pub fn add_from_web_store(window_id: &str, link: &str, profile: &str, cx: &mut A
             icon: None,
             path: String::new(),
             warnings: Vec::new(),
-            error: Some("That isn't a link to an extension in the Chrome Web Store.".to_owned()),
+            error: Some("That isn’t a link to an extension in the Chrome Web Store.".to_owned()),
             prompt: None,
             store_id: None,
         };
@@ -99,7 +99,7 @@ fn offer_unpacked(window_id: &str, profile: &str, path: String, pkg: Value, cx: 
         .map(str::to_owned)
         .or_else(|| {
             pkg.is_null()
-                .then(|| "The folder couldn't be read.".to_owned())
+                .then(|| "The folder couldn’t be read.".to_owned())
         });
     let request = InstallRequest {
         window_id: window_id.to_owned(),
@@ -264,7 +264,7 @@ pub(super) fn installed(
     cx: &mut App,
 ) {
     let error = match answer.as_deref() {
-        None => Some("The extension couldn't be installed.".to_owned()),
+        None => Some("The extension couldn’t be installed.".to_owned()),
         some => error_of(some),
     };
     let current = with(cx, |s| {

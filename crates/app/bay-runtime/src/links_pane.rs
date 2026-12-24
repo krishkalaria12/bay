@@ -55,7 +55,7 @@ pub fn rule_row(
             .unwrap_or_else(|| "Missing space. Edit this rule to choose another.".to_owned()),
         LinkDestination::MostRecentSpace => "Most Recent Space".to_owned(),
         LinkDestination::LittleBay => "Little Bay".to_owned(),
-        LinkDestination::NewWindow => "New window".to_owned(),
+        LinkDestination::NewWindow => "New Window".to_owned(),
     };
     let kind = match rule.match_type {
         Some(LinkMatchType::Domain) => "Domain and subdomains",
@@ -275,7 +275,7 @@ pub fn little_bay_description(
     });
     match clash {
         Some(item) => format!(
-            "Also Bay's {}: in Bay, {keys} opens Little Bay instead.",
+            "Also Bay’s {}: in Bay, {keys} opens Little Bay instead.",
             item.title
         ),
         None => format!("{keys} opens Little Bay ready to type, from any app."),

@@ -4,7 +4,7 @@
 use std::cell::Cell;
 
 use bay_runtime::bookmark_sync::{
-    BookmarkSync, Flat, Job, apply_ops, apply_ops_counted, flat_from_store,
+    BookmarkSync, CACHE_FILE, Flat, Job, apply_ops, apply_ops_counted, flat_from_store, read_cache,
 };
 use bay_state::Browser;
 use bay_state::store::{BookmarkNode, Clock, CreateWindow, root_ids_for};
@@ -278,6 +278,64 @@ fn the_cache_shows_until_chromes_tree_loads_and_isnt_written_back() {
     );
     let written = sync.take_cache(&b).expect("the trees changed");
     assert!(written.contains("https://now.example/") && !written.contains("gone.example"));
+}
+
+#[test]
+fn quitting_drains_queued_cache_writes_and_keeps_the_latest_tree() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = bay_state::DataDir::new(folder.path());
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    for i in 0..8 {
+        b.add_bookmark(
+            &space,
+            &format!("https://site.example/{i}"),
+            "Site",
+            None,
+            None,
+            None,
+        );
+        chrome.run(&mut sync, &mut b, &profile);
+        sync.write_cache(&b, &dir).unwrap();
+    }
+    assert!(!sync.cache_due());
+    sync.flush_cache(&b, &dir).unwrap();
+    let read = || read_cache(dir.read(CACHE_FILE).unwrap().as_deref());
+    assert_eq!(read()[&profile], flat_from_store(&b.bookmarks, &profile));
+
+    b.add_bookmark(&space, "https://last.example/", "Last", None, None, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    sync.flush_cache(&b, &dir).unwrap();
+    assert_eq!(read()[&profile], flat_from_store(&b.bookmarks, &profile));
+}
+
+#[test]
+fn a_failed_background_cache_write_is_retried_even_without_another_edit() {
+    let folder = tempfile::tempdir().unwrap();
+    let dir = bay_state::DataDir::new(folder.path());
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    Chrome::new(&profile).run(&mut sync, &mut b, &profile);
+
+    // Block the atomic rename for both the worker and the first quit attempt.
+    let path = dir.path(CACHE_FILE).unwrap();
+    std::fs::create_dir(&path).unwrap();
+    sync.write_cache(&b, &dir).unwrap();
+    assert!(!sync.cache_due());
+    assert!(sync.flush_cache(&b, &dir).is_err());
+    assert!(sync.cache_due());
+
+    std::fs::remove_dir(path).unwrap();
+    sync.flush_cache(&b, &dir).unwrap();
+    assert!(!sync.cache_due());
+    let trees = read_cache(dir.read(CACHE_FILE).unwrap().as_deref());
+    assert_eq!(trees[&profile], flat_from_store(&b.bookmarks, &profile));
 }
 
 #[test]

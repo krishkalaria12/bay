@@ -27,12 +27,12 @@ pub struct Address {
 pub const ADDRESS_FIELDS: [(&str, &str); 10] = [
     ("name", "Name"),
     ("organization", "Organization"),
-    ("line1", "Street Address"),
+    ("line1", "Street address"),
     ("line2", "Apt, Suite, etc."),
     ("city", "City"),
-    ("state", "State / Province"),
-    ("postalCode", "ZIP / Postal Code"),
-    ("country", "Country / Region"),
+    ("state", "State / province"),
+    ("postalCode", "ZIP / postal code"),
+    ("country", "Country / region"),
     ("phone", "Phone"),
     ("email", "Email"),
 ];

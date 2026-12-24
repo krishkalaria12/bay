@@ -5,7 +5,6 @@
 
 pub(crate) mod easels;
 pub mod folders;
-pub mod sheet;
 
 use std::cell::RefCell;
 use std::collections::HashSet;
@@ -21,13 +20,12 @@ use bay_host::HostExt;
 use bay_host::Toast;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 
-/// Says what went wrong: a toast in the window, else an alert with only an OK (importCollectionUrl).
+/// Says what went wrong: a toast in the window, else a notice (importCollectionUrl).
 fn tell(title: &str, message: &str, window_id: Option<&str>, cx: &mut App) {
     if let Some(window) = window_id {
         return show(cx, window, Toast::plain(title).message(message));
     }
-    let mut options = ConfirmOptions::new(title, message, "OK");
-    options.cancel_title = Some("Close".to_owned());
+    let options = ConfirmOptions::notice(title, message);
     bay_host::host(cx).when_confirmed(options, cx, Box::new(|_| {}));
 }
 
@@ -47,12 +45,12 @@ pub fn share_collection(host: &Host, window_id: &str, source: CollectionSource, 
                     show(
                         cx,
                         &window,
-                        Toast::new("link", "Share Link Copied").message(plan.copied),
+                        Toast::new("link", "Share link copied").message(plan.copied),
                     );
                 }),
             );
         }
-        Err(message) => tell("Cannot Share Collection", &message, Some(window_id), cx),
+        Err(message) => tell("Can’t share this collection", &message, Some(window_id), cx),
     }
 }
 
@@ -90,7 +88,7 @@ pub(crate) fn import_url(host: &Host, url: &str, window_id: Option<&str>, cx: &m
         Err(message) => {
             PENDING.with(|p| p.borrow_mut().remove(url));
             return tell(
-                "Cannot Add Shared Folder",
+                "Can’t add this shared folder",
                 &message,
                 plan_window(host, window_id, cx).as_deref(),
                 cx,
@@ -114,10 +112,10 @@ pub(crate) fn import_url(host: &Host, url: &str, window_id: Option<&str>, cx: &m
                 Ok((window, _)) => show(
                     cx,
                     &window,
-                    Toast::new("folder", "Folder Added").message(plan.collection_title.clone()),
+                    Toast::new("folder", "Folder added").message(plan.collection_title.clone()),
                 ),
                 Err(message) => tell(
-                    "Cannot Add Shared Folder",
+                    "Can’t add this shared folder",
                     &message,
                     plan.window_id.as_deref(),
                     cx,

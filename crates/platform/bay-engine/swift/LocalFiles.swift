@@ -28,7 +28,7 @@ func registerLocalFileServices() {
     for path in args["paths"] as? [String] ?? [] {
       let url = URL(fileURLWithPath: path)
       do { files.append(try LocalFileBookmarks.shared.grant(url, alias: args["alias"] as? String)) } catch {
-        errors.append("Could not pin \(url.lastPathComponent): \(error.localizedDescription)")
+        errors.append("Couldn’t pin \(url.lastPathComponent): \(error.localizedDescription)")
       }
     }
     reply(["files": files, "errors": errors])

@@ -123,7 +123,7 @@ async fn extension_call(method: &str, profile: &str, args: Value) -> Value {
         .ok()
         .flatten()
         .and_then(|answer| serde_json::from_str(&answer).ok())
-        .unwrap_or_else(|| json!({ "error": "The engine didn't answer." }))
+        .unwrap_or_else(|| json!({ "error": "The engine didn’t answer." }))
 }
 
 fn done(answer: &Value) -> Result<(), String> {

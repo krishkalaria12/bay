@@ -85,7 +85,7 @@ pub fn check(
             handle.update(cx, |_, window, cx| {
                 window.prompt(
                     PromptLevel::Info,
-                    "Already Downloaded",
+                    "Already downloaded",
                     Some(&name),
                     &["Open", "Download Again", "Cancel"],
                     cx,

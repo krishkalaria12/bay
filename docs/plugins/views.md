@@ -1,6 +1,6 @@
 # Native views and window layouts
 
-Install [Focus dashboard](dashboard/) from Settings → Plugins, then run **Show Focus Dashboard**.
+Install [Focus dashboard](dashboard/) from Settings › Extensions & Apps › Plugins, then run **Show Focus Dashboard**.
 Use Tab to move between controls. Type a task and press Enter to add it. Use **Close** to unmount
 the dashboard. To change the source, edit [main.tsx](dashboard/main.tsx), run
 `bay plugins build docs/plugins/dashboard` and install the resulting `dist` folder.
@@ -30,7 +30,7 @@ Each plugin has one contribution per window and slot. Mounting again replaces th
 Window IDs can pin a request to the current public window. A mismatched window rejects the call.
 The host retains up to eight contributions per window slot and sixteen across a plugin's windows.
 A replacement wins over appends. Ties go to the first plugin ID in lexical order. With no
-replacement, appends share space in that order. Open the inspector under Settings → Plugins to
+replacement, appends share space in that order. Open the inspector under Settings › Extensions & Apps › Plugins to
 see conflicts or mute a named contribution across windows. Muting persists across restarts.
 
 The version 1 protocol accepts a tree of up to 1,024 nodes with depth up to 16 and at most

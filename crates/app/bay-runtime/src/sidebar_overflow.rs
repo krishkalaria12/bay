@@ -6,6 +6,7 @@ use bay_state::model::TabSnapshot;
 use bay_state::store::DELETED_GROUP_MS;
 
 use crate::history_page::host_label;
+use crate::settings_panes::plural;
 
 /// A row of one of the menu's lists: its choice's id, its title, and its symbol.
 #[derive(Clone, Debug, PartialEq)]
@@ -13,11 +14,6 @@ pub struct Entry {
     pub id: String,
     pub title: String,
     pub symbol: Option<&'static str>,
-}
-
-/// "3 Tabs", "1 Tab".
-pub fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
 }
 
 /// A closed tab's name: its own, its page's title, else its site.

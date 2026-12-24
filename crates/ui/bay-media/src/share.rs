@@ -9,13 +9,16 @@ use bay_runtime::media::share::{
 };
 use bay_runtime::media::{CAPTURE_RED, SHARE_BAR_HEIGHT, SHARE_PICKER_WIDTH};
 use bay_theme::Theme;
+use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, MenuRow, Question, RadioCard, Side, SurfaceRole, icon_tile,
+    ink, panel_heading, solid_look, text, typed, well,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Context, Div, FontWeight, Image, ImageFormat, SharedString, Stateful, div,
-    img, prelude::*, px, rgba,
+    AnyElement, App, Context, Image, ImageFormat, SharedString, canvas, div, img, prelude::*, px,
 };
 
-use super::kit;
 use super::popover::{Kind, MediaPopover, Panel};
 use crate::{Host, MediaContext, MediaWindow};
 
@@ -39,8 +42,6 @@ struct Bar {
     share: TabShare,
     presence: bay_runtime::overlay_motion::Presence,
 }
-
-const BAR_MS: u64 = 180;
 
 // MARK: The picker
 
@@ -85,7 +86,6 @@ fn app_icon(host: &Host, pid: i64, cx: &mut App) -> Option<Arc<Image>> {
 
 pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) -> Option<Panel> {
     let host = view.host.clone();
-    let theme = view.theme.clone();
     let (request, sources, tabs, choice) = host.cache(cx, |s| {
         let shares = &s.media.state.shares;
         let request = shares.request_of(tab_id)?.clone();
@@ -94,20 +94,22 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
         let choice = shares.chosen(tab_id, |id| tabs.iter().any(|t| t == id));
         Some((request, sources, tabs, choice))
     })?;
-    let width = (SHARE_PICKER_WIDTH as f32).min(view.area.0 - 24.);
+    let look = solid_look(SurfaceRole::Popover, &view.theme);
+    let r = &look.roles;
+    let width = (SHARE_PICKER_WIDTH as f32).min(view.area.0 - 2. * space::ROW);
     let picker = Picker {
         host: host.clone(),
         tab_id: tab_id.to_owned(),
         choice: choice.clone(),
-        theme: theme.clone(),
+        roles: *r,
     };
     let tab_rows: Vec<AnyElement> = tabs
         .iter()
         .filter_map(|id| {
             let t = host.store(cx).tabs.get(id)?.clone();
             let title = if t.title.is_empty() { &t.url } else { &t.title };
-            let icon = host.tab_icon(id, 16., &theme, cx);
-            let note = (id == tab_id).then(|| "This Tab".to_owned());
+            let icon = host.tab_icon(id, space::BLOCK, &view.theme, cx);
+            let note = (id == tab_id).then(|| "This tab".to_owned());
             Some(picker.row(&format!("{TAB_CHOICE}{id}"), icon, title, note))
         })
         .collect();
@@ -119,8 +121,8 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
             .collect::<Vec<_>>()
     };
     let (screens, windows) = (of(SourceKind::Screen), of(SourceKind::Window));
-    // Two in a row, within the popover's edge.
-    let tile_width = (width - 1. - 20. - 12. - 8.) / 2.;
+    // Two in a row, inside the question's padding and the list's own.
+    let tile_width = (width - 2. * (space::BLOCK + space::LABEL + 1.) - space::SMALL - 1.) / 2.;
     let window_rows: Vec<AnyElement> = windows
         .iter()
         .map(|s| {
@@ -131,146 +133,74 @@ pub fn panel(view: &MediaPopover, tab_id: &str, cx: &mut Context<MediaPopover>) 
                 (name, _) => name.to_owned(),
             };
             let icon = match s.pid.and_then(|pid| app_icon(&host, pid, cx)) {
-                Some(image) => img(image).size(px(20.)).into_any_element(),
+                Some(image) => img(image).size(px(space::BLOCK)).into_any_element(),
                 None => Icon::new("macwindow")
-                    .size(14.)
-                    .color(color(&theme.text_secondary))
+                    .size(TextRole::Body.size())
+                    .color(ink(r.icon))
                     .into_any_element(),
             };
-            let icon = div()
-                .size(px(20.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(icon)
-                .into_any_element();
             picker.row(&s.id, icon, &title, app.filter(|a| *a != title))
         })
         .collect();
     let tab_chosen = choice.as_ref().is_some_and(|c| c.starts_with(TAB_CHOICE));
     let nothing = sources.is_empty() && tabs.is_empty();
-    let list = div()
-        .id("share-list")
-        .max_h(px(340.))
-        .mt(px(12.))
-        .px(px(10.))
-        .overflow_y_scroll()
-        .when(!tab_rows.is_empty(), |d| {
-            d.child(section("Tabs", &theme)).children(tab_rows)
-        })
-        .when(!screens.is_empty(), |d| {
-            let title = if screens.len() == 1 {
-                "Screen"
-            } else {
-                "Screens"
-            };
-            d.child(section(title, &theme)).child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(px(8.))
-                    .px(px(6.))
-                    .children(screens.iter().map(|s| picker.screen(s, tile_width))),
-            )
-        })
-        .when(!window_rows.is_empty(), |d| {
-            d.child(section("Windows", &theme)).children(window_rows)
-        })
-        .when(nothing, |d| {
-            d.child(
-                div()
-                    .p(px(12.))
-                    .text_size(px(12.))
-                    .line_height(px(15.))
-                    .text_center()
-                    .text_color(color(&theme.text_secondary))
-                    .child("Nothing can be shared right now."),
-            )
-        });
-    let header = div()
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .px(px(16.))
-        .child(
-            div()
-                .size(px(32.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(8.))
-                .bg(kit::quiet(theme.dark))
-                .child(
-                    Icon::new("rectangle.inset.filled.and.person.filled")
-                        .size(15.)
-                        .color(color(&theme.icon)),
-                ),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    kit::line(
-                        format!("Share your screen with {}", origin_host(&request.origin)),
-                        14.,
-                    )
-                    .font_weight(FontWeight::SEMIBOLD),
-                )
-                .child(
+    let list = well(r).child(
+        div()
+            .id("share-list")
+            .max_h(px(340.))
+            .p(px(space::LABEL))
+            .overflow_y_scroll()
+            .when(!tab_rows.is_empty(), |d| {
+                d.child(panel_heading(r, "Tabs", None)).children(tab_rows)
+            })
+            .when(!screens.is_empty(), |d| {
+                let title = if screens.len() == 1 {
+                    "Screen"
+                } else {
+                    "Screens"
+                };
+                d.child(panel_heading(r, title, None)).child(
                     div()
-                        .mt(px(1.))
-                        .text_size(px(11.5))
-                        .line_height(px(14.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(picker_note(request.audio, tab_chosen)),
-                ),
-        );
-    let (cancel, share) = (picker.clone(), picker);
-    let body = div()
-        .pt(px(16.))
-        .pb(px(12.))
-        .child(header)
-        .child(list)
-        .child(
-            div()
-                .flex()
-                .justify_end()
-                .gap(px(8.))
-                .px(px(16.))
-                .mt(px(12.))
-                .child(
-                    kit::prompt_button("share-cancel", "Cancel", false, &theme)
-                        .on_click(move |_, _, cx| cancel.answer(None, cx)),
+                        .flex()
+                        .flex_wrap()
+                        .gap(px(space::SMALL))
+                        .children(screens.iter().map(|s| picker.screen(s, tile_width))),
                 )
-                .child(
-                    kit::prompt_button("share-share", "Share", true, &theme)
-                        .when(choice.is_none(), |b| b.opacity(0.4).pointer_events_none())
-                        .when_some(choice, |b, choice| {
-                            b.on_click(move |_, _, cx| share.answer(Some(&choice), cx))
-                        }),
-                ),
+            })
+            .when(!window_rows.is_empty(), |d| {
+                d.child(panel_heading(r, "Windows", None))
+                    .children(window_rows)
+            })
+            .when(nothing, |d| {
+                let words = "Nothing can be shared right now.";
+                d.child(text(TextRole::Support, r.text_second, words).p(px(space::SMALL)))
+            }),
+    );
+    let title = format!("Share your screen with {}?", origin_host(&request.origin));
+    let (cancel, share) = (picker.clone(), picker);
+    let body = Question::new(title.clone(), &look)
+        .icon(icon_tile(r, "rectangle.inset.filled.and.person.filled"))
+        .message(picker_note(request.audio, tab_chosen))
+        .detail(list)
+        .answer(
+            Button::new("share-cancel", "Cancel", r)
+                .on_click(move |_, _, cx| cancel.answer(None, cx)),
+        )
+        .answer(
+            Button::new("share-share", "Share", r)
+                .kind(ButtonKind::Main)
+                .disabled(choice.is_none())
+                .on_click(move |_, _, cx| share.answer(choice.as_deref(), cx)),
         );
     Some(Panel {
-        left: (view.area.0 - width) / 2.,
-        top: 4.,
+        name: title.into(),
+        look,
+        side: Side::Left((view.area.0 - width) / 2.),
+        top: space::HAIR,
         width,
         opening: request.id,
         body: body.into_any_element(),
     })
-}
-
-fn section(title: &'static str, theme: &Theme) -> Div {
-    div()
-        .px(px(8.))
-        .my(px(6.))
-        .text_size(px(11.))
-        .line_height(px(13.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_secondary))
-        .child(title)
 }
 
 /// The open picker: its rows choose on a click and share on a double click.
@@ -279,7 +209,7 @@ struct Picker {
     host: Host,
     tab_id: String,
     choice: Option<String>,
-    theme: Theme,
+    roles: Roles,
 }
 
 impl Picker {
@@ -293,121 +223,64 @@ impl Picker {
         self.choice.as_deref() == Some(id)
     }
 
-    /// A choice's frame: its fill when chosen or under the pointer, and its clicks.
-    fn choice(&self, id: &str) -> Stateful<Div> {
-        let theme = &self.theme;
-        let selected = self.selected(id);
+    /// A click on a choice picks it, a double click shares it.
+    fn pick(&self, id: &str) -> impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + use<> {
         let (picker, id) = (self.clone(), id.to_owned());
-        div()
-            .id(SharedString::from(format!("share:{id}")))
-            .when(selected, |d| {
-                d.bg(if theme.dark {
-                    rgba(0xFFFFFF24)
-                } else {
-                    rgba(0x00000014)
-                })
-            })
-            .when(!selected, |d| d.hover(|d| d.bg(color(&theme.row_hover))))
-            .on_click(move |event, _, cx| {
-                if event.click_count() > 1 {
-                    return picker.answer(Some(&id), cx);
-                }
-                picker.host.change(cx, |host| {
-                    let selected = &mut host.media.state.shares.selected;
-                    selected.insert(picker.tab_id.clone(), id.clone());
-                });
-            })
+        move |event, _, cx| {
+            if event.click_count() > 1 {
+                return picker.answer(Some(&id), cx);
+            }
+            picker.host.change(cx, |host| {
+                let selected = &mut host.media.state.shares.selected;
+                selected.insert(picker.tab_id.clone(), id.clone());
+            });
+        }
     }
 
     fn row(&self, id: &str, icon: AnyElement, title: &str, note: Option<String>) -> AnyElement {
-        let theme = &self.theme;
-        self.choice(id)
-            .h(px(34.))
-            .flex()
-            .items_center()
-            .gap(px(9.))
-            .px(px(8.))
-            .rounded(px(7.))
-            .child(icon)
-            .child(kit::line(title.to_owned(), 13.))
-            .when_some(note, |d, note| {
-                d.child(
-                    kit::line(note, 12.)
-                        .flex_none()
-                        .text_color(color(&theme.text_secondary)),
-                )
-            })
-            .child(div().flex_1())
-            .when(self.selected(id), |d| {
-                d.child(
-                    div()
-                        .size(px(16.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new("checkmark")
-                                .size(11.)
-                                .weight(600)
-                                .color(color(&theme.accent)),
-                        ),
-                )
-            })
+        let row_id = SharedString::from(format!("share:{id}"));
+        MenuRow::new(row_id, title.to_owned(), &self.roles)
+            .role(gpui::Role::ListBoxOption)
+            .lead(icon)
+            .when_some(note, MenuRow::detail)
+            .chosen(self.selected(id))
+            .on_click(self.pick(id))
             .into_any_element()
     }
 
     fn screen(&self, s: &DisplaySource, width: f32) -> AnyElement {
-        let theme = &self.theme;
+        let r = &self.roles;
         let selected = self.selected(&s.id);
         let aspect = if s.width > 0. && s.height > 0. {
             (s.height / s.width) as f32
         } else {
             10. / 16.
         };
-        let preview = width - 16.;
-        self.choice(&s.id)
-            .w(px(width))
-            .p(px(8.))
+        let picture = div()
+            .w_full()
+            .h(px((width * aspect).min(80.)))
             .flex()
-            .flex_col()
             .items_center()
-            .rounded(px(10.))
+            .justify_center()
+            .rounded(px(corner::SMALL))
+            .bg(ink(r.control))
             .child(
-                div()
-                    .w(px(preview))
-                    .h(px((preview * aspect).min(80.)))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(6.))
-                    .border(px(if selected { 2. } else { 1. }))
-                    .border_color(if selected {
-                        color(&theme.accent)
-                    } else if theme.dark {
-                        rgba(0xFFFFFF26)
-                    } else {
-                        rgba(0x0000001F)
-                    })
-                    .bg(if theme.dark {
-                        rgba(0xFFFFFF0D)
-                    } else {
-                        rgba(0x00000008)
-                    })
-                    .child(
-                        Icon::new("display")
-                            .size(22.)
-                            .color(color(&theme.text_secondary)),
-                    ),
-            )
-            .child(kit::line(s.name.clone(), 12.).max_w(px(preview)).mt(px(6.)))
-            .when(s.width > 0., |d| {
-                d.child(
-                    kit::line(format!("{} × {}", s.width, s.height), 10.5)
-                        .font_features(super::seek::tabular())
-                        .text_color(color(&theme.text_tertiary)),
-                )
+                Icon::new("display")
+                    .size(TextRole::PageTitle.size())
+                    .color(ink(r.icon)),
+            );
+        let id = SharedString::from(format!("share:{}", s.id));
+        let card = RadioCard::new(id, s.name.clone(), selected, r)
+            .picture(picture)
+            .when(s.width > 0., |card| {
+                card.detail(format!("{} × {}", s.width, s.height))
             })
+            .on_click(self.pick(&s.id));
+        div()
+            .w(px(width))
+            .flex_none()
+            .flex()
+            .child(card)
             .into_any_element()
     }
 }
@@ -452,7 +325,8 @@ pub fn share_bar<W: MediaWindow>(
         if reduced {
             bar.presence = Presence::at_rest(!gone);
         } else {
-            bar.presence.set(!gone, 0.180, Curve::OutCubic, now);
+            bar.presence
+                .set(!gone, motion::SWITCH, Curve::OutCubic, now);
         }
         let progress = bar.presence.value(now, reduced);
         let moving = bar.presence.moving(now, reduced);
@@ -475,9 +349,6 @@ pub fn share_bar<W: MediaWindow>(
             moving,
         ))
     })?;
-    if moving {
-        super::seek::tick(&format!("share-bar:{tab_id}"), BAR_MS + 20, cx);
-    }
     let shared = share.captured_tab_id == tab_id;
     let press = |run: fn(&mut MediaContext, &str, &str)| {
         let (host, capturer, tab) = (host.clone(), capturer.clone(), tab_id.to_owned());
@@ -487,26 +358,27 @@ pub fn share_bar<W: MediaWindow>(
             });
         }
     };
+    let r = &theme.roles(Ground::Page);
     let act = if shared {
-        kit::prompt_button("share-stop", "Stop Sharing", false, theme)
+        Button::new("share-stop", "Stop Sharing", r)
             .on_click(press(|s, capturer, _| super::stop_sharing(s, capturer)))
     } else {
-        kit::prompt_button("share-instead", "Share This Tab Instead", true, theme)
+        Button::new("share-instead", "Share This Tab Instead", r)
+            .kind(ButtonKind::Main)
             .on_click(press(super::share_instead))
     };
+    let dismiss = Button::new("share-dismiss", "Dismiss", r).on_click(press(|s, capturer, tab| {
+        s.media.state.shares.dismiss(capturer, tab)
+    }));
     let row = div()
         .h(px(SHARE_BAR_HEIGHT as f32))
         .flex()
         .items_center()
-        .gap(px(10.))
-        .pl(px(12.))
-        .pr(px(8.))
-        .border_b(px(0.5))
-        .border_color(if theme.dark {
-            rgba(0xFFFFFF1A)
-        } else {
-            rgba(0x00000014)
-        })
+        .gap(px(space::ITEM))
+        .pl(px(space::ROW))
+        .pr(px(space::SMALL))
+        .border_b(px(1.))
+        .border_color(ink(r.separator))
         .child(
             div()
                 .size(px(20.))
@@ -520,40 +392,43 @@ pub fn share_bar<W: MediaWindow>(
                     Icon::new("rectangle.inset.filled")
                         .size(9.)
                         .weight(700)
-                        .color(rgba(0xFFFFFFFF)),
+                        .color(ink(r.on_destructive)),
                 ),
         )
         .child(
-            div()
+            typed(div(), TextRole::Body)
                 .flex_1()
                 .min_w_0()
                 .flex()
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .text_size(px(13.))
-                .line_height(px(16.))
-                .text_color(color(&theme.text_secondary))
+                .text_color(ink(r.text_second))
                 .child("Sharing\u{a0}")
-                .child(
-                    div()
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child(if shared { "this tab" } else { "another tab" }),
-                )
+                .child(text(
+                    TextRole::Label,
+                    r.text,
+                    if shared { "this tab" } else { "another tab" },
+                ))
                 .child(SharedString::from(format!("\u{a0}with {domain}"))),
         )
-        .child(act)
-        .child(
-            kit::prompt_button("share-dismiss", "Dismiss", false, theme).on_click(press(
-                |s, capturer, tab| s.media.state.shares.dismiss(capturer, tab),
-            )),
-        );
+        .child(act.size(ButtonSize::Small))
+        .child(dismiss.size(ButtonSize::Small));
+    // Only what's drawn has the window to ask for a frame.
+    let next_frame = moving.then(|| {
+        canvas(
+            |_, window, _| window.request_animation_frame(),
+            |_, (), _, _| {},
+        )
+        .absolute()
+        .size_0()
+    });
     Some(
         div()
             .w_full()
             .flex_none()
             .overflow_hidden()
             .child(row)
+            .children(next_frame)
             .h(px(SHARE_BAR_HEIGHT as f32 * progress))
             .into_any_element(),
     )

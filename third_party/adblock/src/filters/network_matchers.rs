@@ -7,8 +7,8 @@
 
 use memchr::memmem;
 
+use crate::blocker::RegexManagerProvider;
 use crate::filters::network::{NetworkFilterMask, NetworkFilterMaskHelper};
-use crate::regex_manager::RegexManager;
 use crate::request;
 use crate::utils::{self, Hash};
 use std::collections::HashMap;
@@ -145,13 +145,15 @@ fn check_pattern_regex_filter_at<'a, FiltersIter>(
     key: u64,
     request: &request::Request,
     start_from: usize,
-    regex_manager: &mut RegexManager,
+    regex_manager: &mut impl RegexManagerProvider,
 ) -> bool
 where
     FiltersIter: Iterator<Item = &'a str> + ExactSizeIterator,
 {
     let request_url = request.get_url(mask.match_case());
-    regex_manager.matches(mask, filters, key, &request_url[start_from..])
+    regex_manager
+        .get_mut()
+        .matches(mask, filters, key, &request_url[start_from..])
 }
 
 fn check_pattern_regex_filter<'a, FiltersIter>(
@@ -159,7 +161,7 @@ fn check_pattern_regex_filter<'a, FiltersIter>(
     filters: FiltersIter,
     key: u64,
     request: &request::Request,
-    regex_manager: &mut RegexManager,
+    regex_manager: &mut impl RegexManagerProvider,
 ) -> bool
 where
     FiltersIter: Iterator<Item = &'a str> + ExactSizeIterator,
@@ -174,7 +176,7 @@ fn check_pattern_hostname_anchor_regex_filter<'a, FiltersIter>(
     hostname: Option<&'a str>,
     key: u64,
     request: &request::Request,
-    regex_manager: &mut RegexManager,
+    regex_manager: &mut impl RegexManagerProvider,
 ) -> bool
 where
     FiltersIter: Iterator<Item = &'a str> + ExactSizeIterator,
@@ -365,7 +367,7 @@ pub fn check_pattern<'a, FiltersIter>(
     hostname: Option<&'a str>,
     key: u64,
     request: &request::Request,
-    regex_manager: &mut RegexManager,
+    regex_manager: &mut impl RegexManagerProvider,
 ) -> bool
 where
     FiltersIter: Iterator<Item = &'a str> + ExactSizeIterator,

@@ -18,7 +18,6 @@ bay-runtime.workspace = true
 bay-state.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true
-bay-new-tab.workspace = true
 futures = "0.3"
 gpui.workspace = true
 serde_json.workspace = true

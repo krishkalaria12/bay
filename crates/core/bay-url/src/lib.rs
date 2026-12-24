@@ -1,12 +1,14 @@
 //! Strip trackers without reserializing the URL or breaking signed requests.
 
+use std::borrow::Cow;
+
 fn split_query(url: &str) -> Option<(&str, &str, &str)> {
     let (address, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
     let (base, query) = address.split_once('?')?;
     Some((base, query, fragment))
 }
 
-fn name(pair: &str) -> String {
+fn name(pair: &str) -> Cow<'_, str> {
     decode_name(pair.split_once('=').map_or(pair, |(key, _)| key))
 }
 
@@ -48,12 +50,36 @@ pub fn strip_tracking(url: &str, is_tracking: impl Fn(&str) -> bool) -> Option<S
 }
 
 /// `decodeURIComponent` of a parameter name, with `+` as a space, lowercased; the raw name if it isn't valid.
-fn decode_name(raw: &str) -> String {
-    let bytes = raw.replace('+', " ").into_bytes();
+fn decode_name(raw: &str) -> Cow<'_, str> {
+    let bytes = raw.as_bytes();
+    let mut needs_decode = false;
+    let mut has_upper_or_non_ascii = false;
+    for &b in bytes {
+        if b == b'%' || b == b'+' {
+            needs_decode = true;
+            break;
+        }
+        if b.is_ascii_uppercase() || !b.is_ascii() {
+            has_upper_or_non_ascii = true;
+        }
+    }
+    if !needs_decode {
+        return if has_upper_or_non_ascii {
+            Cow::Owned(raw.to_lowercase())
+        } else {
+            Cow::Borrowed(raw)
+        };
+    }
     let mut decoded = Vec::with_capacity(bytes.len());
     let mut index = 0;
     while index < bytes.len() {
-        if bytes[index] == b'%' {
+        let b = bytes[index];
+        if b == b'+' {
+            decoded.push(b' ');
+            index += 1;
+            continue;
+        }
+        if b == b'%' {
             let hex = bytes
                 .get(index + 1..index + 3)
                 .and_then(|h| std::str::from_utf8(h).ok())
@@ -64,13 +90,15 @@ fn decode_name(raw: &str) -> String {
                     index += 3;
                     continue;
                 }
-                None => return raw.to_lowercase(),
+                None => return Cow::Owned(raw.to_lowercase()),
             }
         }
-        decoded.push(bytes[index]);
+        decoded.push(b);
         index += 1;
     }
-    String::from_utf8(decoded).map_or_else(|_| raw.to_lowercase(), |name| name.to_lowercase())
+    Cow::Owned(
+        String::from_utf8(decoded).map_or_else(|_| raw.to_lowercase(), |name| name.to_lowercase()),
+    )
 }
 
 #[cfg(test)]

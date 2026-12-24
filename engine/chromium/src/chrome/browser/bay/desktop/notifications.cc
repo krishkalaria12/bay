@@ -453,7 +453,7 @@ bool Notifications::DispatchNow(const HostContext& context,
     std::move(callback).Run(
         result > 32
             ? Success()
-            : Failure("unavailable", "Couldn't open notification settings"));
+            : Failure("unavailable", "Couldn’t open notification settings"));
     return true;
   }
   if (method == "notificationPermission" ||
@@ -470,7 +470,7 @@ bool Notifications::DispatchNow(const HostContext& context,
               std::move(callback).Run(
                   !allowed
                       ? Failure("unavailable",
-                                "Couldn't query Windows notification settings")
+                                "Couldn’t query Windows notification settings")
                       : Success(request ? base::Value(*allowed)
                                         : base::Value(*allowed ? "granted"
                                                                : "denied")));
@@ -501,7 +501,7 @@ bool Notifications::DispatchNow(const HostContext& context,
                     if (!profile || !supported) {
                       std::move(response).Run(Failure(
                           "unavailable",
-                          "Couldn't query native notification history"));
+                          "Couldn’t query native notification history"));
                       return;
                     }
                     auto* service =
@@ -570,7 +570,7 @@ bool Notifications::DispatchNow(const HostContext& context,
                   if (!profile || !supported) {
                     std::move(response).Run(
                         Failure("unavailable",
-                                "Couldn't query native notification history"));
+                                "Couldn’t query native notification history"));
                     return;
                   }
                   std::set<std::string> closing;
@@ -600,7 +600,7 @@ bool Notifications::DispatchNow(const HostContext& context,
                                 ? Success()
                                 : Failure(
                                       "io_error",
-                                      "Couldn't remove native notifications"));
+                                      "Couldn’t remove native notifications"));
                       },
                       std::move(response), std::move(closing)));
                 },

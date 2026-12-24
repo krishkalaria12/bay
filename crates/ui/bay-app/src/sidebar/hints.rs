@@ -1,7 +1,8 @@
 //! Holding the modifiers of a numbered shortcut reveals its current target without taking focus.
 use crate::window::BrowserWindow;
 use bay_theme::Theme;
-use bay_widgets::color;
+use bay_theme::design::{TextRole, corner};
+use bay_widgets::{color, ui::typed};
 use gpui::{AnyElement, Context, Modifiers, SharedString, div, prelude::*, px};
 use std::{collections::BTreeMap, time::Duration};
 
@@ -59,18 +60,18 @@ impl BrowserWindow {
     }
 }
 
-pub(crate) fn badge(label: &str, theme: &Theme) -> AnyElement {
-    div()
-        .size(px(16.))
+/// A numbered shortcut's key over what it goes to: a tab in the sidebar or across the top, or a space. It's as big as
+/// their icons, which it stands in for.
+pub(crate) fn badge(label: &str, size: f32, theme: &Theme) -> AnyElement {
+    typed(div(), TextRole::Badge)
+        .size(px(size))
         .flex_none()
-        .rounded(px(5.))
+        .rounded(px(corner::MARK))
         .flex()
         .items_center()
         .justify_center()
         .bg(color(&theme.text_primary))
         .text_color(color(&theme.panel))
-        .text_size(px(11.))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
         .pointer_events_none()
         .child(SharedString::from(label.to_owned()))
         .into_any_element()

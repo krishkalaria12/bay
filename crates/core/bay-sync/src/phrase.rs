@@ -11,9 +11,9 @@ pub const PHRASE_WORDS: usize = 24;
 pub enum PhraseProblem {
     #[error("A recovery phrase has 24 words; this has {count}")]
     WordCount { count: u32 },
-    #[error("\"{word}\" isn't a recovery phrase word")]
+    #[error("“{word}” isn’t a recovery phrase word")]
     UnknownWord { word: String },
-    #[error("These words aren't a recovery phrase: one may be wrong or out of order")]
+    #[error("These words aren’t a recovery phrase: one may be wrong or out of order")]
     Checksum,
 }
 

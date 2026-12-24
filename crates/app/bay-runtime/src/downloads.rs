@@ -4,7 +4,7 @@
 use bay_state::{Browser, model::Download, store::is_incognito_space};
 use serde_json::Value;
 
-use crate::history_page::matches_query;
+use crate::history_page::{matches_query, site_beside};
 
 /// A download as nn_downloads_list or downloads.changed reports it, of `profile` (NNCoreServices adds the profile).
 pub fn parse_download(value: &Value, profile: &str) -> Option<Download> {
@@ -155,8 +155,8 @@ pub fn download_status(d: &Download, exists: bool) -> String {
                 "Deleted".to_owned()
             }
         }
-        "failed" | "interrupted" => "Failed to Download".to_owned(),
-        "cancelled" => "Cancelled".to_owned(),
+        "failed" | "interrupted" => "Couldn\u{2019}t download".to_owned(),
+        "cancelled" => "Canceled".to_owned(),
         _ => {
             let progress = if total > 0. {
                 format!("{} of {}", format_bytes(received), format_bytes(total))
@@ -164,10 +164,10 @@ pub fn download_status(d: &Download, exists: bool) -> String {
                 format_bytes(received)
             };
             if d.paused == Some(true) {
-                format!("{progress} \u{2014} Paused")
+                format!("{progress} · Paused")
             } else if speed > 0. && total > 0. {
                 format!(
-                    "{progress}, {}/s \u{2014} {}",
+                    "{progress} · {}/s · {}",
                     format_bytes(speed),
                     format_duration((total - received) / speed)
                 )
@@ -175,6 +175,33 @@ pub fn download_status(d: &Download, exists: bool) -> String {
                 progress
             }
         }
+    }
+}
+
+/// The line under a download's name: the site it came from, then how it's doing.
+pub fn download_detail(d: &Download, exists: bool) -> String {
+    let from = [d.tab_url.as_deref(), d.referrer.as_deref(), Some(&d.url)]
+        .into_iter()
+        .flatten()
+        .find(|url| !url.is_empty())
+        .and_then(|url| site_beside(&d.filename, url))
+        .unwrap_or_default();
+    let status = download_status(d, exists);
+    match (from.is_empty(), status.is_empty()) {
+        (true, _) => status,
+        (false, true) => from,
+        (false, false) => format!("{from} · {status}"),
+    }
+}
+
+/// What the command that shows a file in the system's file manager is called.
+pub const fn show_file_title() -> &'static str {
+    if cfg!(target_os = "macos") {
+        "Show in Finder"
+    } else if cfg!(target_os = "windows") {
+        "Show in File Explorer"
+    } else {
+        "Show in Files"
     }
 }
 
@@ -193,11 +220,25 @@ pub fn progress(d: &Download) -> f64 {
     }
 }
 
+/// Whether the download's name or address matches the search.
+pub fn matches(d: &Download, query: &str) -> bool {
+    matches_query(query, &[&d.filename, &d.url])
+}
+
+/// What the button that clears finished downloads says: how many the search found, else all.
+pub fn clear_label(query: &str, found: usize) -> String {
+    match found {
+        _ if query.trim().is_empty() => "Clear Downloads".to_owned(),
+        1 => "Clear 1 Result".to_owned(),
+        n => format!("Clear {n} Results"),
+    }
+}
+
 /// The downloads whose name or address match the search.
 pub fn matching<'a>(downloads: &[&'a Download], query: &str) -> Vec<&'a Download> {
     downloads
         .iter()
-        .filter(|d| matches_query(query, &[&d.filename, &d.url]))
+        .filter(|d| matches(d, query))
         .copied()
         .collect()
 }

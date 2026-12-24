@@ -207,6 +207,7 @@ mod native {
     unsafe extern "C" {
         fn bay_menu_popup_capture(view: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_capture_window(window: *mut c_void) -> *mut c_void;
+        fn bay_menu_popup_place(parent: *mut c_void, x: f64, y: f64);
         fn bay_menu_popup_release(parent: *mut c_void);
         fn bay_menu_popup_show(
             parent: *mut c_void,
@@ -240,6 +241,12 @@ mod native {
         pub unsafe fn from_window(window: *mut c_void) -> Option<Self> {
             // SAFETY: forwarded caller contract; native capture owns its request.
             NonNull::new(unsafe { bay_menu_popup_capture_window(window) }).map(Self)
+        }
+
+        /// Opens the menu at a point in the window, from its top left, rather than at the pointer.
+        pub fn place(&self, x: f64, y: f64) {
+            // SAFETY: the retained request is live until `show` or drop.
+            unsafe { bay_menu_popup_place(self.0.as_ptr(), x, y) };
         }
 
         /// Posts native presentation. Neither presentation nor completion runs inline.

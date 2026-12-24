@@ -186,7 +186,7 @@ fn read_file(path: &Path, max: usize) -> Result<Vec<u8>, String> {
         }
         Ok(bytes)
     };
-    read().map_err(|e| format!("Could not read release file: {e}"))
+    read().map_err(|e| format!("Couldn’t read release file: {e}"))
 }
 
 /// Offline distribution uses a metadata file and a sibling payload, both

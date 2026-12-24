@@ -268,14 +268,14 @@ impl<'a> Fields<'a> {
         let what = what.into();
         match value.as_object() {
             Some(map) => Ok(Self { map, what }),
-            None => refuse(format!("{what} isn't an object")),
+            None => refuse(format!("{what} isn’t an object")),
         }
     }
 
     /// Fails on a field the format doesn't have, which is usually a typo.
     fn only(&self, known: &[&str]) -> Result<(), Refusal> {
         match self.map.keys().find(|key| !known.contains(&key.as_str())) {
-            Some(key) => refuse(format!("{} has an unknown field \"{key}\"", self.what)),
+            Some(key) => refuse(format!("{} has an unknown field “{key}”", self.what)),
             None => Ok(()),
         }
     }
@@ -290,13 +290,13 @@ impl<'a> Fields<'a> {
                 }
                 if text.chars().count() > max || text.chars().any(char::is_control) {
                     return refuse(format!(
-                        "{}'s {key} is longer than {max} characters or has control characters",
+                        "{}’s {key} is longer than {max} characters or has control characters",
                         self.what
                     ));
                 }
                 Ok(Some(text.to_owned()))
             }
-            Some(_) => refuse(format!("{}'s {key} isn't text", self.what)),
+            Some(_) => refuse(format!("{}’s {key} isn’t text", self.what)),
         }
     }
 
@@ -309,7 +309,7 @@ impl<'a> Fields<'a> {
         match self.map.get(key) {
             None | Some(Value::Null) => Ok(false),
             Some(Value::Bool(on)) => Ok(*on),
-            Some(_) => refuse(format!("{}'s {key} isn't true or false", self.what)),
+            Some(_) => refuse(format!("{}’s {key} isn’t true or false", self.what)),
         }
     }
 
@@ -318,7 +318,7 @@ impl<'a> Fields<'a> {
             None | Some(Value::Null) => Ok(&[]),
             Some(Value::Array(items)) if items.len() <= max => Ok(items),
             Some(Value::Array(_)) => refuse(format!("{} has more than {max} {key}", self.what)),
-            Some(_) => refuse(format!("{}'s {key} isn't a list", self.what)),
+            Some(_) => refuse(format!("{}’s {key} isn’t a list", self.what)),
         }
     }
 
@@ -326,7 +326,7 @@ impl<'a> Fields<'a> {
         let id = self.required("id", 40)?;
         if !valid_item_id(&id) {
             return refuse(format!(
-                "{}'s id \"{id}\" should be letters, digits, - or _",
+                "{}’s id “{id}” should be letters, digits, - or _",
                 self.what
             ));
         }
@@ -338,10 +338,7 @@ impl<'a> Fields<'a> {
             .text("icon", 60)?
             .unwrap_or_else(|| fallback.to_owned());
         if !valid_icon(&icon) {
-            return refuse(format!(
-                "{}'s icon \"{icon}\" isn't a symbol name",
-                self.what
-            ));
+            return refuse(format!("{}’s icon “{icon}” isn’t a symbol name", self.what));
         }
         Ok(icon)
     }
@@ -352,7 +349,7 @@ fn unique<'a>(ids: impl IntoIterator<Item = &'a String>, what: &str) -> Result<(
     let mut seen = std::collections::HashSet::new();
     for id in ids {
         if !seen.insert(id) {
-            return refuse(format!("Two {what} have the id \"{id}\""));
+            return refuse(format!("Two {what} have the id “{id}”"));
         }
     }
     Ok(())
@@ -375,7 +372,7 @@ pub fn valid_path(path: &str) -> bool {
 /// The manifest in `text`, checked and with its defaults filled in.
 pub fn check(text: &str) -> Result<Manifest, Refusal> {
     let value: Value = serde_json::from_str(text)
-        .map_err(|error| Refusal(format!("manifest.json isn't JSON: {error}")))?;
+        .map_err(|error| Refusal(format!("manifest.json isn’t JSON: {error}")))?;
     let root = Fields::new(&value, "The manifest")?;
     root.only(&[
         "manifestVersion",
@@ -426,7 +423,7 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
     let id = root.required("id", 40)?;
     if !valid_id(&id) {
         return refuse(format!(
-            "The id \"{id}\" should be 2–40 lowercase letters, digits and dashes, starting with a letter"
+            "The id “{id}” should be 2–40 lowercase letters, digits and dashes, starting with a letter"
         ));
     }
 
@@ -435,7 +432,7 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         .unwrap_or_else(|| "main.js".to_owned());
     if !valid_path(&main) || !main.ends_with(".js") {
         return refuse(format!(
-            "main \"{main}\" isn't a .js file in the plugin's folder"
+            "main “{main}” isn’t a .js file in the plugin’s folder"
         ));
     }
 
@@ -495,12 +492,12 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
     let key = s.required("key", 40)?;
     if !valid_item_id(&key) {
         return refuse(format!(
-            "The setting key \"{key}\" should be letters, digits, - or _"
+            "The setting key “{key}” should be letters, digits, - or _"
         ));
     }
     let s = Fields {
         map: s.map,
-        what: format!("The setting \"{key}\""),
+        what: format!("The setting “{key}”"),
     };
     let kind = s.required("type", 10)?;
     let default = value.get("default").cloned().unwrap_or(Value::Null);
@@ -510,12 +507,12 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
         "text" => match default {
             Value::Null => Value::String(String::new()),
             Value::String(text) if text.chars().count() <= 4096 => Value::String(text),
-            _ => return refuse(format!("{}'s default isn't text", s.what)),
+            _ => return refuse(format!("{}’s default isn’t text", s.what)),
         },
         "secret" => {
             if !default.is_null() {
                 return refuse(format!(
-                    "{} is a secret, so it can't have a default",
+                    "{} is a secret, so it can’t have a default",
                     s.what
                 ));
             }
@@ -524,11 +521,11 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
         "toggle" => match default {
             Value::Null => Value::Bool(false),
             Value::Bool(on) => Value::Bool(on),
-            _ => return refuse(format!("{}'s default isn't true or false", s.what)),
+            _ => return refuse(format!("{}’s default isn’t true or false", s.what)),
         },
         "choice" => {
             for (i, option) in s.list("options", MAX_ITEMS)?.iter().enumerate() {
-                let o = Fields::new(option, format!("{}'s option {}", s.what, i + 1))?;
+                let o = Fields::new(option, format!("{}’s option {}", s.what, i + 1))?;
                 o.only(&["value", "title"])?;
                 options.push(SettingOption {
                     value: o.required("value", 100)?,
@@ -544,12 +541,12 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
                 Value::String(choice) if options.iter().any(|o| o.value == choice) => {
                     Value::String(choice)
                 }
-                _ => return refuse(format!("{}'s default isn't one of its options", s.what)),
+                _ => return refuse(format!("{}’s default isn’t one of its options", s.what)),
             }
         }
         other => {
             return refuse(format!(
-                "{}'s type \"{other}\" should be text, secret, toggle or choice",
+                "{}’s type “{other}” should be text, secret, toggle or choice",
                 s.what
             ));
         }
@@ -584,14 +581,14 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         for keyword in f.list("keywords", MAX_KEYWORDS)? {
             match keyword.as_str().map(str::trim) {
                 Some(k) if !k.is_empty() && k.chars().count() <= 40 => keywords.push(k.to_owned()),
-                _ => return refuse(format!("{}'s keywords should be short text", f.what)),
+                _ => return refuse(format!("{}’s keywords should be short text", f.what)),
             }
         }
         let page = match f.text("needs", 10)?.as_deref() {
             None => false,
             Some("page") => true,
             Some(other) => {
-                return refuse(format!("{}'s needs \"{other}\" should be \"page\"", f.what));
+                return refuse(format!("{}’s needs “{other}” should be “page”", f.what));
             }
         };
         out.commands.push(Command {
@@ -606,7 +603,7 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
     let command = |id: &Option<String>, what: &str| -> Result<(), Refusal> {
         match id {
             Some(id) if !out.commands.iter().any(|c| &c.id == id) => refuse(format!(
-                "{what} runs the command \"{id}\", which the plugin doesn't add"
+                "{what} runs the command “{id}”, which the plugin doesn’t add"
             )),
             _ => Ok(()),
         }
@@ -636,7 +633,7 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
             && !out.sidebar_views.iter().any(|v| &v.id == view)
         {
             return refuse(format!(
-                "{} opens the view \"{view}\", which the plugin doesn't add",
+                "{} opens the view “{view}”, which the plugin doesn’t add",
                 f.what
             ));
         }
@@ -670,7 +667,7 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         let kind = f.required("kind", 20)?;
         if kind != "pullRequests" && kind != "documents" {
             return refuse(format!(
-                "{}'s kind should be pullRequests or documents",
+                "{}’s kind should be pullRequests or documents",
                 f.what
             ));
         }
@@ -679,7 +676,7 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
             && host_pattern(site).is_none_or(|p| p.contains('*'))
         {
             return refuse(format!(
-                "{}'s site should look like https://example.com",
+                "{}’s site should look like https://example.com",
                 f.what
             ));
         }
@@ -699,11 +696,11 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         for color in f.list("colors", MAX_THEME_COLORS)? {
             match color.as_str() {
                 Some(c) if valid_color(c) => colors.push(c.to_ascii_uppercase()),
-                _ => return refuse(format!("{}'s colours should look like #3A6073", f.what)),
+                _ => return refuse(format!("{}’s colors should look like #3A6073", f.what)),
             }
         }
         if colors.is_empty() {
-            return refuse(format!("{} has no colours", f.what));
+            return refuse(format!("{} has no colors", f.what));
         }
         out.themes.push(Theme {
             id: f.id()?,
@@ -738,9 +735,9 @@ mod tests {
             (json!({ "id": "Hello" }), "lowercase"),
             (json!({ "id": "a" }), "2–40"),
             (json!({ "manifestVersion": 2 }), "requires apiVersion 1"),
-            (json!({ "nmae": "x" }), "unknown field \"nmae\""),
-            (json!({ "main": "../escape.js" }), "isn't a .js file"),
-            (json!({ "main": "__bay/runtime.js" }), "isn't a .js file"),
+            (json!({ "nmae": "x" }), "unknown field “nmae”"),
+            (json!({ "main": "../escape.js" }), "isn’t a .js file"),
+            (json!({ "main": "__bay/runtime.js" }), "isn’t a .js file"),
         ] {
             let error = check(&manifest(extra.clone())).unwrap_err().0;
             assert!(error.contains(expect), "{extra}: {error}");
@@ -796,7 +793,7 @@ mod tests {
         let secret = check(&manifest(
             json!({ "settings": [{ "key": "t", "title": "T", "type": "secret", "default": "x" }] }),
         ));
-        assert!(secret.unwrap_err().0.contains("can't have a default"));
+        assert!(secret.unwrap_err().0.contains("can’t have a default"));
         let twice = check(&manifest(
             json!({ "settings": [{ "key": "t", "title": "T", "type": "text" }, { "key": "t", "title": "U", "type": "text" }] }),
         ));
@@ -821,7 +818,7 @@ mod tests {
         for (contributes, expect) in [
             (
                 json!({ "toolbar": [{ "id": "a", "title": "Hi", "command": "nope" }] }),
-                "doesn't add",
+                "doesn’t add",
             ),
             (
                 json!({ "toolbar": [{ "id": "a", "title": "Hi" }] }),
@@ -829,7 +826,7 @@ mod tests {
             ),
             (
                 json!({ "tabMenu": [{ "id": "m", "title": "Hi", "command": "nope" }] }),
-                "doesn't add",
+                "doesn’t add",
             ),
             (
                 json!({ "liveSources": [{ "id": "s", "name": "S", "kind": "mail" }] }),

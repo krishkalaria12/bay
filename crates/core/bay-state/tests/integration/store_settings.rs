@@ -37,6 +37,19 @@ fn defaults_fill_what_wasnt_saved_and_older_names_move_to_todays() {
 }
 
 #[test]
+fn a_new_window_is_glass_on_a_mac_and_a_saved_material_stays() {
+    let material = |saved| restore(saved).str("windowMaterial").map(str::to_owned);
+    let default = if cfg!(target_os = "macos") {
+        "glass"
+    } else {
+        "solid"
+    };
+    assert_eq!(material(json!({})).as_deref(), Some(default));
+    let solid = material(json!({"windowMaterial": "solid"}));
+    assert_eq!(solid.as_deref(), Some("solid"));
+}
+
+#[test]
 fn engine_settings_that_cant_be_used_take_the_default_and_site_rules_key_by_domain() {
     let s = restore(json!({
         "engineMode": "gecko",

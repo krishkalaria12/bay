@@ -1,0 +1,2 @@
+# Design values typed into screens, by file and kind (cargo xtask design). This list can only get shorter:
+# take a value from bay_theme::design or a control from bay_widgets::ui, then run cargo xtask design --update.
