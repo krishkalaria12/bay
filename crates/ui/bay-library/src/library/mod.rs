@@ -32,8 +32,8 @@ pub use page::LibraryPage;
 pub use saving::{change, change_boosts, flush, sync_boosts, try_change_boosts};
 pub(crate) use saving::{flush_boosts, keep_boost_edit, keep_easel_edit};
 pub use sidebar::{
-    LibrarySidebar, close as close_sidebar, show as show_sidebar, shown as shown_sidebar,
-    sidebar_section,
+    LibrarySidebar, close as close_sidebar, preview as preview_sidebar, show as show_sidebar,
+    shown as shown_sidebar, sidebar_section,
 };
 
 /// The Library's documents as the app has them, and the section each window's sidebar shows it at (sidebarState.ts):
@@ -338,16 +338,7 @@ pub fn keep_picture(
     source: Option<CaptureSource>,
     cx: &mut App,
 ) -> Option<LibraryMedia> {
-    let (path, width, height) = retain_image(path)?;
-    let media = LibraryMedia {
-        id: b.new_id("media"),
-        name: name.to_owned(),
-        path,
-        width: f64::from(width).into(),
-        height: f64::from(height).into(),
-        created_at: b.now().into(),
-        source,
-    };
+    let media = retain_picture(b, path, name, source)?;
     let kept = media.clone();
     let saved = change(cx, |data| {
         data.add_media(kept);
@@ -358,6 +349,46 @@ pub fn keep_picture(
         return None;
     }
     Some(media)
+}
+
+/// A preview drop publishes the retained picture and its Easel item together.
+pub fn drop_picture(
+    b: &Browser,
+    easel: &str,
+    path: &str,
+    name: &str,
+    source: Option<CaptureSource>,
+    cx: &mut App,
+) -> bool {
+    let Some(media) = retain_picture(b, path, name, source) else {
+        return false;
+    };
+    let saved = change(cx, |data| {
+        data.add_media(media.clone());
+        data.add_media_to_easel(easel, &media.id, b.new_id("item"), b.now())
+    });
+    if !saved {
+        let _ = std::fs::remove_file(&media.path);
+    }
+    saved
+}
+
+fn retain_picture(
+    b: &Browser,
+    path: &str,
+    name: &str,
+    source: Option<CaptureSource>,
+) -> Option<LibraryMedia> {
+    let (path, width, height) = retain_image(path)?;
+    Some(LibraryMedia {
+        id: b.new_id("media"),
+        name: name.to_owned(),
+        path,
+        width: f64::from(width).into(),
+        height: f64::from(height).into(),
+        created_at: b.now().into(),
+        source,
+    })
 }
 
 /// Takes a picture `keep_picture` kept back out, unless an Easel has it.
