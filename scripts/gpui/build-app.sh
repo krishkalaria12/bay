@@ -155,6 +155,9 @@ TARGET_BUILD_DIR="$out" PLUGINS_FOLDER_PATH="$app_name.app/Contents/PlugIns" \
 mkdir -p "$contents/Resources/FilterLists" "$contents/Resources/ContentBlocker"
 rsync -a --include '*.txt' --exclude '*' "$repo/packages/chromium/vendor/filter-lists/" "$contents/Resources/FilterLists/"
 rsync -a "$repo/packages/chromium/vendor/blocker-resources/" "$contents/Resources/ContentBlocker/"
+# An engine of those lists, already compiled: a new profile blocks with it while its own compiles.
+(cd "$workspace" && cargo run -p bay-lists --example stand-in-engine --profile "$profile" --locked -- \
+  "$contents/Resources/FilterLists" "$glue/filter_lists.json")
 
 # The bay command's installer (packages/desktop/scripts/bundle-cli-installer.sh): a release build pins its CLI checksum;
 # a development build has none, so its Install says there's no verified release.

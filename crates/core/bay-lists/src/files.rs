@@ -4,6 +4,9 @@
 //! - `lists.json`: when each list was fetched and how long it stays fresh, `{"<id>": {"fetched": s, "expires": s}}`.
 //! - `engine.dat`, `engine.key`, `engine.lists.json`: the compiled engine, the key it was built for and its lists.
 //!
+//! The app may bundle a stand-in engine beside its lists (`engine.dat` and `engine.json`, [`write_stand_in`]), which
+//! blocks from a new profile's first page while the lists there compile ([`stand_in`]).
+//!
 //! Everything here blocks on the disk; the hosts call it off their main threads.
 
 use std::io;
@@ -13,9 +16,10 @@ use std::time::{Instant, UNIX_EPOCH};
 
 use bay_adblock::{Blocker, FilterList, ListCounts};
 use regex::bytes::Regex;
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::ENGINE_FORMAT;
+use crate::{ENGINE_FORMAT, MY_FILTERS};
 
 /// The longest list accepted, as both hosts capped downloads.
 const MAX_LIST: usize = 32 * 1024 * 1024;
@@ -42,14 +46,35 @@ pub enum Stored {
     Changed,
 }
 
+/// Where a build's engine came from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Source {
+    /// Loaded from `engine.dat`.
+    Cache,
+    /// The app's stand-in engine: replace it with [`build`]'s.
+    StandIn,
+    /// Compiled from the lists.
+    Lists,
+}
+
+impl Source {
+    /// Its name in the hosts' JSON.
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Cache => "cache",
+            Self::StandIn => "standIn",
+            Self::Lists => "lists",
+        }
+    }
+}
+
 /// An engine and what it was built from.
 pub struct Built {
     pub blocker: Blocker,
     /// Each compiled list with its rule counts, in compile order.
     pub counts: Vec<(String, ListCounts)>,
     pub ms: f64,
-    /// Loaded from `engine.dat` rather than compiled.
-    pub cached: bool,
+    pub source: Source,
     /// The scriptlet and redirect resources loaded.
     pub resources: bool,
 }
@@ -217,12 +242,13 @@ fn load_engine(path: &Path) -> Option<Blocker> {
     Blocker::deserialize(bytes)
 }
 
-fn compile(directory: &Path, lists: &[ListSource]) -> Blocker {
+/// Compiles `lists`, each from the file `path` names.
+fn compile(lists: &[ListSource], path: impl Fn(&str) -> PathBuf) -> Blocker {
     // Lossy, so a list with a stray byte that isn't UTF-8 still gives its rules (a strict read would give none).
     let texts: Vec<String> = lists
         .iter()
         .map(|list| {
-            std::fs::read(list_path(directory, &list.id))
+            std::fs::read(path(&list.id))
                 .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
                 .unwrap_or_default()
         })
@@ -247,7 +273,7 @@ fn compile_and_cache(
     ids: &[String],
     key: &str,
 ) -> Blocker {
-    let compiled = compile(directory, present);
+    let compiled = compile(present, |id| list_path(directory, id));
     let engine_path = directory.join("engine.dat");
     if write_atomically(&engine_path, &compiled.serialize()).is_err() {
         return compiled;
@@ -265,16 +291,8 @@ fn compile_and_cache(
     load_engine(&engine_path).unwrap_or(compiled)
 }
 
-/// The engine for `lists` (in order; those without a file are left out), from the cache when `use_cache` and it was
-/// built from the same files, else compiled and cached. `resources`: the scriptlet and redirect resources, which the
-/// cache doesn't hold, so they're loaded either way.
-pub fn build(
-    directory: &Path,
-    lists: &[ListSource],
-    resources: Option<&Path>,
-    use_cache: bool,
-) -> Built {
-    let start = Instant::now();
+/// The `lists` with a file, in order, and the cache key for an engine of them.
+fn present(directory: &Path, lists: &[ListSource]) -> (Vec<ListSource>, Vec<String>, String) {
     let present: Vec<ListSource> = lists
         .iter()
         .filter(|list| list_path(directory, &list.id).exists())
@@ -282,19 +300,22 @@ pub fn build(
         .collect();
     let ids: Vec<String> = present.iter().map(|list| list.id.clone()).collect();
     let key = engine_key(directory, &ids);
-    let cache_matches = use_cache
-        && std::fs::read_to_string(directory.join("engine.key")).is_ok_and(|cached| cached == key)
-        && read_json(&directory.join("engine.lists.json")) == Some(json!(ids));
-    let from_cache = if cache_matches {
-        load_engine(&directory.join("engine.dat"))
-    } else {
-        None
-    };
-    let cached = from_cache.is_some();
-    let blocker = match from_cache {
-        Some(blocker) => blocker,
-        None => compile_and_cache(directory, &present, &ids, &key),
-    };
+    (present, ids, key)
+}
+
+/// Whether `engine.dat` was built from these files.
+fn cache_matches(directory: &Path, ids: &[String], key: &str) -> bool {
+    std::fs::read_to_string(directory.join("engine.key")).is_ok_and(|cached| cached == key)
+        && read_json(&directory.join("engine.lists.json")) == Some(json!(ids))
+}
+
+fn finish(
+    blocker: Blocker,
+    ids: Vec<String>,
+    resources: Option<&Path>,
+    source: Source,
+    start: Instant,
+) -> Built {
     let resources = resources.is_some_and(|path| blocker.use_resources_file(path));
     let counts = blocker.list_counts();
     let counts = if counts.len() == ids.len() {
@@ -306,9 +327,96 @@ pub fn build(
         blocker,
         counts,
         ms: start.elapsed().as_secs_f64() * 1000.0,
-        cached,
+        source,
         resources,
     }
+}
+
+/// The engine for `lists` (in order; those without a file are left out), from the cache when `use_cache` and it was
+/// built from the same files, else compiled and cached. `resources`: the scriptlet and redirect resources, which the
+/// cache doesn't hold, so they're loaded either way.
+pub fn build(
+    directory: &Path,
+    lists: &[ListSource],
+    resources: Option<&Path>,
+    use_cache: bool,
+) -> Built {
+    let start = Instant::now();
+    let (present, ids, key) = present(directory, lists);
+    let cached = (use_cache && cache_matches(directory, &ids, &key))
+        .then(|| load_engine(&directory.join("engine.dat")))
+        .flatten();
+    let (blocker, source) = match cached {
+        Some(blocker) => (blocker, Source::Cache),
+        None => (
+            compile_and_cache(directory, &present, &ids, &key),
+            Source::Lists,
+        ),
+    };
+    finish(blocker, ids, resources, source, start)
+}
+
+/// The app's stand-in engine (`bundled/engine.dat`), to block with while [`build`] compiles `lists`: that takes a
+/// second or more, this a few hundredths. None when the cache answers for them anyway, or the stand-in doesn't fit: it's
+/// from another engine format, holds a list the person turned off, or they have rules of their own, whose exceptions it
+/// would miss. It's read from the bundle, never kept in `directory`.
+pub fn stand_in(
+    directory: &Path,
+    bundled: &Path,
+    lists: &[ListSource],
+    resources: Option<&Path>,
+) -> Option<Built> {
+    let start = Instant::now();
+    let (_, ids, key) = present(directory, lists);
+    if ids.iter().any(|id| id == MY_FILTERS) || cache_matches(directory, &ids, &key) {
+        return None;
+    }
+    let made: StandIn =
+        serde_json::from_slice(&std::fs::read(bundled.join("engine.json")).ok()?).ok()?;
+    if made.format != ENGINE_FORMAT || !made.lists.iter().all(|id| ids.contains(id)) {
+        return None;
+    }
+    let blocker = load_engine(&bundled.join("engine.dat"))?;
+    Some(finish(
+        blocker,
+        made.lists,
+        resources,
+        Source::StandIn,
+        start,
+    ))
+}
+
+/// What `engine.json` says of the stand-in beside it.
+#[derive(Serialize, Deserialize)]
+struct StandIn {
+    format: String,
+    lists: Vec<String>,
+}
+
+/// Compiles those of `lists` with a file in `bundled` (`<id>.txt`) into the stand-in engine beside them, for the app's
+/// build. The ids it holds; none (and nothing written) when no list is there.
+pub fn write_stand_in(bundled: &Path, lists: &[ListSource]) -> io::Result<Vec<String>> {
+    let path = |id: &str| bundled.join(format!("{id}.txt"));
+    let present: Vec<ListSource> = lists
+        .iter()
+        .filter(|list| path(&list.id).exists())
+        .cloned()
+        .collect();
+    let ids: Vec<String> = present.iter().map(|list| list.id.clone()).collect();
+    if ids.is_empty() {
+        return Ok(ids);
+    }
+    write_atomically(
+        &bundled.join("engine.dat"),
+        &compile(&present, path).serialize(),
+    )?;
+    let made = StandIn {
+        format: ENGINE_FORMAT.to_owned(),
+        lists: ids.clone(),
+    };
+    let text = serde_json::to_vec(&made).map_err(io::Error::other)?;
+    write_atomically(&bundled.join("engine.json"), &text)?;
+    Ok(ids)
 }
 
 /// Bump with a change to how lists become WebKit rules: every WebKit rule list a host compiled is rebuilt.
@@ -447,7 +555,7 @@ mod tests {
             },
         ];
         let first = build(dir, &lists, None, true);
-        assert!(!first.cached);
+        assert_eq!(first.source, Source::Lists);
         let counted: Vec<_> = first.counts.iter().map(|(id, _)| id.as_str()).collect();
         assert_eq!(counted, ["ublock-filters", "hosts"]);
         assert_eq!(first.counts[0].1.network_filters, 1);
@@ -464,14 +572,14 @@ mod tests {
         );
 
         let second = build(dir, &lists, None, true);
-        assert!(second.cached);
+        assert_eq!(second.source, Source::Cache);
         assert_eq!(second.counts, first.counts);
-        assert!(!build(dir, &lists, None, false).cached);
+        assert_eq!(build(dir, &lists, None, false).source, Source::Lists);
 
         // A changed list changes the key.
         store(dir, "hosts", b"0.0.0.0 tracker.example\n", 2.0).unwrap();
         let rebuilt = build(dir, &lists, None, true);
-        assert!(!rebuilt.cached);
+        assert_eq!(rebuilt.source, Source::Lists);
         assert_eq!(rebuilt.counts[1].1.network_filters, 1);
     }
 
@@ -487,8 +595,91 @@ mod tests {
         build(dir, &lists, None, true);
         std::fs::write(dir.join("engine.dat"), b"damaged").unwrap();
         let built = build(dir, &lists, None, true);
-        assert!(!built.cached);
+        assert_eq!(built.source, Source::Lists);
         assert_eq!(built.counts.len(), 1);
+    }
+
+    fn sources(values: &[&str]) -> Vec<ListSource> {
+        ids(values)
+            .into_iter()
+            .map(|id| ListSource { id, hosts: false })
+            .collect()
+    }
+
+    fn blocks(built: &Built, host: &str) -> bool {
+        built.blocker.should_block(
+            &format!("https://{host}/a.js"),
+            "https://site.example/",
+            "script",
+            "GET",
+        )
+    }
+
+    #[test]
+    fn the_stand_in_blocks_until_the_lists_are_compiled() {
+        let bundled = tempfile::tempdir().unwrap();
+        let bundled = bundled.path();
+        assert!(
+            write_stand_in(bundled, &sources(&["a"]))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(!bundled.join("engine.dat").exists());
+        std::fs::write(bundled.join("a.txt"), LIST).unwrap();
+        std::fs::write(bundled.join("b.txt"), "||other.example^\n@@||ok.example^\n").unwrap();
+        std::fs::write(bundled.join("large.txt"), "||malware.example^\n").unwrap();
+        // The app's build leaves the large list out; "gone" didn't download.
+        assert_eq!(
+            write_stand_in(bundled, &sources(&["a", "b", "gone"])).unwrap(),
+            ids(&["a", "b"])
+        );
+
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        let selected = ids(&["a", "b", "large", "DEU-0"]);
+        assert_eq!(seed(dir, Some(bundled), &selected), ids(&["DEU-0"]));
+        let lists = sources(&["a", "b", "large", "DEU-0"]);
+        let first = stand_in(dir, bundled, &lists, None).unwrap();
+        assert_eq!(first.source, Source::StandIn);
+        let counted: Vec<_> = first.counts.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(counted, ["a", "b"]);
+        assert!(blocks(&first, "ads.example") && blocks(&first, "other.example"));
+        assert!(!blocks(&first, "malware.example"));
+        // It leaves no cache behind, so the real build still compiles every list.
+        let built = build(dir, &lists, None, true);
+        assert_eq!(built.source, Source::Lists);
+        assert!(blocks(&built, "ads.example") && blocks(&built, "malware.example"));
+        // Next launch the cache answers.
+        assert!(stand_in(dir, bundled, &lists, None).is_none());
+    }
+
+    #[test]
+    fn a_stand_in_that_does_not_fit_is_not_used() {
+        let bundled = tempfile::tempdir().unwrap();
+        let bundled = bundled.path();
+        std::fs::write(bundled.join("a.txt"), LIST).unwrap();
+        std::fs::write(bundled.join("b.txt"), LIST).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let dir = directory.path();
+        seed(dir, Some(bundled), &ids(&["a", "b"]));
+        let fits = |lists: &[&str]| stand_in(dir, bundled, &sources(lists), None).is_some();
+        assert!(!fits(&["a", "b"]), "none is bundled");
+        write_stand_in(bundled, &sources(&["a", "b"])).unwrap();
+        assert!(fits(&["a", "b"]));
+        assert!(!fits(&["a"]), "a list the person turned off");
+        std::fs::write(list_path(dir, MY_FILTERS), "@@||ads.example^\n").unwrap();
+        assert!(!fits(&["a", "b", MY_FILTERS]), "rules of their own");
+
+        let manifest = std::fs::read_to_string(bundled.join("engine.json")).unwrap();
+        std::fs::write(
+            bundled.join("engine.json"),
+            manifest.replace(ENGINE_FORMAT, "bay-adblock 0"),
+        )
+        .unwrap();
+        assert!(!fits(&["a", "b"]), "another engine format");
+        std::fs::write(bundled.join("engine.json"), manifest).unwrap();
+        std::fs::write(bundled.join("engine.dat"), b"damaged").unwrap();
+        assert!(!fits(&["a", "b"]), "damaged");
     }
 
     #[test]

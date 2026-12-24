@@ -71,6 +71,15 @@ def fetch_content_blocker(repository):
     env = {**os.environ, "PYTHON": pathlib.Path(sys.executable).as_posix()}
     for script in ("filter-lists.sh", "blocker-resources.sh"):
         subprocess.run([git_bash(), (scripts / script).as_posix()], cwd=repository, check=True, env=env)
+    compile_stand_in(repository)
+
+
+def compile_stand_in(repository):
+    """An engine of those lists, already compiled: a new profile blocks with it while its own compiles."""
+    package = repository / "packages/chromium"
+    subprocess.run(["cargo", "run", "--locked", "--profile", "app", "--package", "bay-lists", "--example",
+                    "stand-in-engine", "--", package / "vendor/filter-lists", package / "macos/filter_lists.json"],
+                   cwd=repository, check=True)
 
 
 def stage_content_blocker(repository, destination):
@@ -89,6 +98,9 @@ def stage_content_blocker(repository, destination):
         (target / "FilterLists").mkdir()
         for path in lists:
             shutil.copy2(path, target / "FilterLists")
+        for name in ("engine.dat", "engine.json"):
+            if (package / "vendor/filter-lists" / name).is_file():
+                shutil.copy2(package / "vendor/filter-lists" / name, target / "FilterLists")
 
 
 def check_gpui_files(directory, names):
