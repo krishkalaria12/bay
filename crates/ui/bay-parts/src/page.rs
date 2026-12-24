@@ -5,13 +5,15 @@ use std::rc::Rc;
 use bay_core::tidy_downloads::TidyName;
 use bay_host::{AppHost, HostExt};
 use bay_runtime::bookmark_dialog::DialogRequest;
+use bay_runtime::history_page::DateStyle;
 use bay_runtime::site::address::own_page;
 use bay_state::model::Download;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, corner, space};
 use bay_widgets::ui::{ink, letter_tile};
 use bay_widgets::{Icon, MenuItem};
-use gpui::{AnyElement, AnyView, App, IntoElement, Styled, Window, px};
+use gpui::{AnyElement, AnyView, App, IntoElement, ParentElement, Styled, Window, div, px};
+use serde_json::json;
 
 pub type Host = Rc<dyn PagesHost>;
 
@@ -85,6 +87,15 @@ pub fn page_behind(
     Some(theme.roles(ground).ground[0])
 }
 
+/// How the system writes dates and times, for every one a page shows.
+pub fn date_style() -> DateStyle {
+    DateStyle::of(|at, time| {
+        let args = json!({ "now": at, "time": time });
+        let written = bay_platform::services::ask("pages.dateText", &args);
+        written.as_str().map(str::to_owned)
+    })
+}
+
 /// A page's icon: the symbol of one of Bay's own, else the engine's, else its site's first letter.
 pub fn page_favicon(
     host: &dyn bay_host::AppHost,
@@ -95,9 +106,17 @@ pub fn page_favicon(
     cx: &mut App,
 ) -> AnyElement {
     if let Some(page) = own_page(url) {
-        return Icon::new(page.symbol)
-            .size(space::BLOCK - space::HAIR)
-            .color(ink(roles.icon))
+        return div()
+            .flex_none()
+            .size(px(space::BLOCK))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(
+                Icon::new(page.symbol)
+                    .size(space::BLOCK - space::HAIR)
+                    .color(ink(roles.icon)),
+            )
             .into_any_element();
     }
     let framed = |image| {
@@ -111,7 +130,7 @@ pub fn page_favicon(
         .or_else(|| host.bundled_icon(url, roles.dark))
         .map_or_else(
             || {
-                let letter = bay_runtime::history_page::favicon_initial(url);
+                let letter = bay_runtime::tab_icon::host_initial(url);
                 letter_tile(roles, &letter, space::BLOCK).into_any_element()
             },
             framed,

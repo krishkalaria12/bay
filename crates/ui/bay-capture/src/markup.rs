@@ -385,7 +385,7 @@ impl Editor {
             }
             return;
         }
-        match (k.key.as_str(), k.modifiers.platform, k.modifiers.shift) {
+        match (k.key.as_str(), k.modifiers.secondary(cx), k.modifiers.shift) {
             // Esc leaves Mark Up as it was.
             ("escape", _, _) => super::set_markup(&self.tab_id, false, cx),
             ("z", true, false) => self.marks.undo(),

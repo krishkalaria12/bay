@@ -254,10 +254,11 @@ impl DownloadsPanel {
         }
     }
 
+    /// The menu that's open. `room` is what there is to one side of the panel's foot or head, to the window's edge.
     pub(super) fn render_menu(
         &mut self,
         theme: &Theme,
-        (panel_width, panel_height): (f32, f32),
+        (panel_width, room): (f32, f32),
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
@@ -275,7 +276,7 @@ impl DownloadsPanel {
         style_field(&menu.list.field, &r, cx);
         let filter = menu.on == MenuFor::Filter;
         let width = (if filter { 240f32 } else { 320. }).min(panel_width - 2. * INSET);
-        let most = panel_height - 2. * INSET - if filter { HEAD } else { 0. };
+        let most = room - INSET - if filter { HEAD } else { 0. };
         let actions = menu.list.shown(cx);
         let selected = menu.list.selected.min(actions.len().saturating_sub(1));
         let rows = actions.iter().enumerate().map(|(index, action)| {

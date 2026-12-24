@@ -7,7 +7,7 @@ use std::collections::BTreeMap;
 use bay_state::store::NewTab;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
-use bay_widgets::ui::{IconButton, ink, picture_button, text};
+use bay_widgets::ui::{IconButton, Notice, ink, picture_button, text};
 use bay_widgets::{Icon, color};
 use gpui::{AnyElement, App, Role, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
@@ -134,25 +134,15 @@ pub fn render(window_id: &str, theme: &Theme, cx: &App) -> Option<(f32, AnyEleme
         .overflow_y_scroll()
         .p(px(space::LABEL));
     match items.as_deref() {
-        Some(items) if !items.is_empty() => {
+        None => list = list.child(Notice::loading("Loading…", r)),
+        Some([]) => {
+            list = list.child(Notice::empty(&spec.icon, "Nothing here right now", r));
+        }
+        Some(items) => {
             list = list.children(
                 items
                     .iter()
                     .map(|i| row(window_id, &plugin, &view_id, i, r)),
-            );
-        }
-        other => {
-            list = list.child(
-                text(
-                    TextRole::Support,
-                    r.text_second,
-                    if other.is_some() {
-                        "Nothing here right now."
-                    } else {
-                        "Loading…"
-                    },
-                )
-                .m(px(space::ITEM)),
             );
         }
     }

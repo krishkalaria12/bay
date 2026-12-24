@@ -9,7 +9,9 @@ use bay_parts::page::page_theme;
 use bay_runtime::library::{SECTIONS, Section, section_of};
 use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::ui::{Button, Field, Notice, Tab, by_width, ink, page_header, style_field, text};
+use bay_widgets::ui::{
+    Button, Field, Notice, Tab, by_width, gallery_margin, ink, page_header, style_field, text,
+};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, ParentElement,
     Render, SharedString, StatefulInteractiveElement, Styled, Window, div, px,
@@ -103,7 +105,12 @@ impl LibraryPage {
 }
 
 pub(super) fn placeholder(section: Section) -> String {
-    format!("Search {}", section.title().to_lowercase())
+    let title = section.title();
+    match section {
+        // Things of Bay's own, written as names everywhere.
+        Section::Easels | Section::Boosts => format!("Search {title}"),
+        _ => format!("Search {}", title.to_lowercase()),
+    }
 }
 
 impl Render for LibraryPage {
@@ -171,12 +178,13 @@ impl Render for LibraryPage {
             Box::new(move |width, cx| body(&b, section, width, cx))
         };
         by_width(move |width, _, cx| {
+            let side = gallery_margin(width);
             let tabs = (!tabs.is_empty()).then(|| {
                 div()
                     .id("library-sections")
                     .flex_none()
                     .overflow_x_scroll()
-                    .px(px(space::PAGE))
+                    .px(px(side))
                     .pb(px(space::ROW))
                     .flex()
                     .gap(px(space::TIGHT))
@@ -188,12 +196,12 @@ impl Render for LibraryPage {
                 .size_full()
                 .flex()
                 .flex_col()
-                .child(page_header(&r, width, "Library", search, action))
+                .child(page_header(&r, width, side, "Library", search, action))
                 .children(tabs)
                 .child(div().flex_none().h(px(1.)).bg(ink(r.separator)))
                 .children(error.map(|error| {
                     text(TextRole::Body, r.problem, error)
-                        .px(px(space::PAGE))
+                        .px(px(side))
                         .pt(px(space::ROW))
                 }))
                 .child(

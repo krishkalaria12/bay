@@ -10,16 +10,26 @@ use super::{ButtonSize, Spinner, ink, text};
 use crate::Icon;
 
 /// The widest a search field or a message gets.
-const SEARCH_WIDTH: f32 = 480.;
+const SEARCH_WIDTH: f32 = 320.;
 const MESSAGE_WIDTH: f32 = 360.;
-/// The narrowest page whose search still fits beside its title and actions.
+/// The narrowest header whose search still fits beside its title and actions.
 const ONE_LINE: f32 = 560.;
 
-/// How wide a page's content gets. Grids take the whole page.
+/// How wide a page of rows gets, and one with pictures among its lists.
 const COLUMN: f32 = 760.;
+const GALLERY: f32 = 1080.;
 
 /// The page's column, in the middle of it.
 pub fn column(content: impl IntoElement) -> Div {
+    centered(COLUMN, content)
+}
+
+/// Rows on a gallery's page, as wide as its pictures.
+pub fn gallery_column(content: impl IntoElement) -> Div {
+    centered(GALLERY, content)
+}
+
+fn centered(width: f32, content: impl IntoElement) -> Div {
     div()
         .size_full()
         .px(px(space::PAGE))
@@ -28,16 +38,26 @@ pub fn column(content: impl IntoElement) -> Div {
         .child(
             div()
                 .w_full()
-                .max_w(px(COLUMN))
+                .max_w(px(width))
                 .h_full()
                 .min_w_0()
                 .child(content),
         )
 }
 
-/// The room each side of the column on a page `width` wide, for a list whose scroll bar stays at the page's edge.
+fn margin(width: f32, content: f32) -> f32 {
+    ((width - content) / 2.).max(space::PAGE)
+}
+
+/// The room each side of the column on a page `width` wide, for its header and for a list whose scroll bar stays at
+/// the page's edge.
 pub fn column_margin(width: f32) -> f32 {
-    ((width - COLUMN) / 2.).max(space::PAGE)
+    margin(width, COLUMN)
+}
+
+/// The room each side of a gallery's page, whose tabs all share it.
+pub fn gallery_margin(width: f32) -> f32 {
+    margin(width, GALLERY)
 }
 
 /// Draws a page for the width it turns out to have.
@@ -55,25 +75,29 @@ pub fn by_width(
     .size_full()
 }
 
-/// The top of a page `width` wide: its title, its search field in the middle, and its actions at the end. On a narrow
-/// page the search goes under them.
+/// The top of a page `width` wide, over its content, which has `side` of room each side: its title, then its search
+/// field and its actions at the end. On a narrow page the search goes under them, and what doesn't fit beside the title
+/// under that.
 pub fn page_header(
     roles: &Roles,
     width: f32,
+    side: f32,
     title: impl Into<SharedString>,
     search: Option<AnyElement>,
     actions: impl IntoIterator<Item = AnyElement>,
 ) -> Div {
-    let (beside, under) = if width < ONE_LINE {
+    let narrow = width - 2. * side < ONE_LINE;
+    let (beside, under) = if narrow {
         (None, search)
     } else {
         (search, None)
     };
     let line = div()
-        .h(px(ButtonSize::Regular.height()))
+        .min_h(px(ButtonSize::Regular.height()))
         .flex()
         .items_center()
-        .gap(px(space::BLOCK))
+        .when(narrow, |d| d.flex_wrap())
+        .gap(px(space::SMALL))
         .child(
             text(TextRole::PageTitle, roles.text, title)
                 .flex_1()
@@ -86,18 +110,14 @@ pub fn page_header(
                 .min_w_0()
                 .child(search)
         }))
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .items_center()
-                .justify_end()
-                .gap(px(space::SMALL))
-                .children(actions),
+        .children(
+            actions
+                .into_iter()
+                .map(|action| div().flex_none().child(action)),
         );
     div()
         .flex_none()
-        .px(px(space::PAGE))
+        .px(px(side))
         .py(px(space::BLOCK))
         .flex()
         .flex_col()

@@ -11,7 +11,8 @@ use super::{Click, DISABLED, Ring, ink, key_hint, pressable, text, typed};
 use crate::Icon;
 
 /// A heading over a group, with what the group is for under it and an action at its end. It starts where the group's
-/// rows do.
+/// rows do. The words stop before the action, which is on the title's line and adds no height, so every heading is as
+/// far from its group.
 pub fn section_header(
     roles: &Roles,
     title: impl Into<SharedString>,
@@ -22,7 +23,7 @@ pub fn section_header(
         .px(px(space::ROW))
         .pb(px(space::SMALL))
         .flex()
-        .items_end()
+        .items_start()
         .gap(px(space::ROW))
         .child(
             div()
@@ -38,7 +39,14 @@ pub fn section_header(
                         .child(detail)
                 })),
         )
-        .children(action)
+        .children(action.map(|action| {
+            div()
+                .flex_none()
+                .h(px(TextRole::Section.line()))
+                .flex()
+                .items_center()
+                .child(action)
+        }))
 }
 
 /// Rows in one rounded box, a line between each two.

@@ -770,7 +770,14 @@ impl Gallery {
                 .rounded(px(corner::CARD))
                 .border(px(1.))
                 .border_color(ink(r.group_edge))
-                .child(page_header(r, width, "History", search(), [clear(id)]))
+                .child(page_header(
+                    r,
+                    width,
+                    space::PAGE,
+                    "History",
+                    search(),
+                    [clear(id)],
+                ))
         };
         let boxed = |content: AnyElement| {
             div()

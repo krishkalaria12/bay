@@ -206,14 +206,15 @@ impl CaptureLayer {
 
     fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        let command = k.modifiers.secondary(cx);
         let (host, tab) = (self.host.clone(), self.tab_id.clone());
         match k.key.as_str() {
             "escape" => host.update(cx, |s, cx| super::close(s, &tab, cx)),
             // Return on one of the bar's buttons is that button's.
-            "enter" if !k.modifiers.platform && self.focus.is_focused(window) => {
+            "enter" if !command && self.focus.is_focused(window) => {
                 host.update(cx, |s, cx| super::copy(s, &tab, cx))
             }
-            "c" if k.modifiers.platform && !k.modifiers.shift => {
+            "c" if command && !k.modifiers.shift => {
                 host.update(cx, |s, cx| super::copy(s, &tab, cx))
             }
             "tab" if !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt => {

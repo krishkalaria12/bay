@@ -17,8 +17,8 @@ type Dress = Box<dyn FnOnce(Stateful<Div>) -> Stateful<Div>>;
 const BAR: f32 = 3.;
 /// How far below the words it is.
 const BAR_GAP: f32 = 5.;
-/// How much sooner what's beside a title is cut than the title.
-const BESIDE_SHRINKS: f32 = 8.;
+/// The most of a row's line that what's beside its title takes, so a long title is cut before a site is.
+const BESIDE: f32 = 0.4;
 
 /// How far something has got, for the bar along the foot of its row.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -275,8 +275,8 @@ impl RenderOnce for ListRow {
                 .child(title)
                 .children(self.beside.map(|beside| {
                     text(TextRole::Support, r.text_faint, beside)
-                        .min_w_0()
-                        .flex_shrink(BESIDE_SHRINKS)
+                        .flex_none()
+                        .max_w(gpui::relative(BESIDE))
                         .truncate()
                 })),
             Some(under) => div()

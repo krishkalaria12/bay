@@ -30,8 +30,10 @@ use bay_parts::downloads::download_row;
 use bay_parts::page::{Host, page_behind, page_theme};
 
 const WIDTH: f32 = 760.;
-/// The panel's height, in the window's room.
-const HEIGHT: std::ops::RangeInclusive<f32> = 240. ..=560.;
+/// The panel's height, in the window's room: what its rows take, with space for a word where there are none.
+const HEIGHT: std::ops::RangeInclusive<f32> = 208. ..=560.;
+/// Its height with nothing downloaded yet.
+const EMPTY: f32 = 288.;
 const HEAD: f32 = 52.;
 const FOOT: f32 = 44.;
 /// How far it rises as it opens.
@@ -89,6 +91,16 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     keys
 }
 
+/// How tall the panel is for `count` downloads in a window `window` tall.
+fn panel_height(count: usize, window: f32) -> f32 {
+    let wanted = match count {
+        0 => EMPTY,
+        n => HEAD + n as f32 * ListRow::TALL + 2. * space::LABEL + FOOT,
+    };
+    let most = (window - 2. * space::WIDE).min(*HEIGHT.end());
+    wanted.min(most).max(*HEIGHT.start())
+}
+
 pub struct DownloadsPanel {
     host: Host,
     window_id: String,
@@ -99,6 +111,8 @@ pub struct DownloadsPanel {
     /// Whether the panel showed last time the store changed, to start over when it opens.
     shown: bool,
     revealed: Option<String>,
+    /// The most downloads there were since it opened. It keeps their room, so it doesn't shrink under the pointer.
+    most: usize,
     /// "Ask Where to Save Each File", once the engine has said.
     ask_where: Option<bool>,
     scroll: ScrollHandle,
@@ -127,6 +141,7 @@ impl DownloadsPanel {
             selected: 0,
             shown: false,
             revealed: None,
+            most: 0,
             opened: 0,
             ask_where: None,
             scroll: ScrollHandle::new(),
@@ -155,6 +170,7 @@ impl DownloadsPanel {
         if open && (!was_shown || destination.is_some() && destination != self.revealed) {
             self.revealed.clone_from(&destination);
             self.opened += 1;
+            self.most = 0;
             self.menu = None;
             self.filter = Filter::All;
             self.selected = 0;
@@ -360,12 +376,14 @@ impl Render for DownloadsPanel {
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
         let width = (vw - 2. * space::BLOCK).min(WIDTH);
-        let height = (vh - 2. * space::WIDE).clamp(*HEIGHT.start(), *HEIGHT.end());
+        let count = self.host.store(cx).downloads_in(&self.window_id).len();
+        self.most = self.most.max(count);
+        // Once the last one's gone, there's room for the words that say so.
+        let height = panel_height(self.most, vh).max(panel_height(count, vh));
         let top = ((vh - height) / 2.).max(space::BLOCK) + RISE * (1. - shown);
 
         let rows = self.rows(cx);
         let selected = self.selected.min(rows.len().saturating_sub(1));
-        let any = !self.host.store(cx).downloads_in(&self.window_id).is_empty();
         let current = rows.get(selected);
         let primary = primary_of(current, current.is_some_and(download::file_exists));
         let content = div()
@@ -374,7 +392,7 @@ impl Render for DownloadsPanel {
             .flex_col()
             .child(self.head(&r, cx))
             .child(match rows.is_empty() {
-                true => self.nothing(&r, any, cx),
+                true => self.nothing(&r, count > 0, cx),
                 false => self.list(&r, &rows, selected, cx),
             })
             .child(foot(&r, primary, cx));
@@ -383,7 +401,9 @@ impl Render for DownloadsPanel {
         if let Some(behind) = page_behind(self.host.store(cx), &self.window_id, &theme) {
             surface = surface.behind(behind);
         }
-        let menu = self.render_menu(&theme, (width, height), window, cx);
+        // A menu may be taller than a short panel: it goes on over the page, up to the window's edge.
+        let room = (vh + height) / 2. - space::BLOCK;
+        let menu = self.render_menu(&theme, (width, room), window, cx);
 
         let panel = div()
             .id("downloads-panel")
