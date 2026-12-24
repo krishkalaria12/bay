@@ -4,10 +4,11 @@ use std::collections::HashMap;
 
 use bay_host::FeatureOutcome;
 use bay_runtime::motion::Tween;
-use bay_theme::design::{TextRole, corner, motion, space};
+use bay_runtime::tour::{BEAK, Beak, Edge, Frame, Target, note_width};
+use bay_theme::design::{Roles, TextRole, corner, motion, space};
 use bay_theme::surface::SurfaceRole;
 use bay_widgets::motion::{QUAD_OUT, reduced};
-use bay_widgets::ui::{Button, ButtonKind, Popover, Side, solid_look, text};
+use bay_widgets::ui::{Button, ButtonKind, Popover, Side, ink, solid_look, text};
 use gpui::{
     App, AppContext, Bounds, Context, FocusHandle, Global, InteractiveElement, IntoElement,
     MouseButton, ParentElement, Pixels, Render, Styled, Window, canvas, div,
@@ -74,16 +75,16 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     (
         "Room to focus",
         bay_widgets::tokens::hint(
-            "⌘S hides the sidebar. Move the pointer to the window’s left edge to peek at your tabs while it’s hidden.",
-            "Ctrl+B hides the sidebar. Move the pointer to the window’s left edge to peek at your tabs while it’s hidden.",
+            "⌘S hides the sidebar. While it’s hidden, move the pointer to that edge of the window to peek at your tabs.",
+            "Ctrl+B hides the sidebar. While it’s hidden, move the pointer to that edge of the window to peek at your tabs.",
         ),
         Some("sidebarButton"),
     ),
     (
         "Two pages, side by side",
         bay_widgets::tokens::hint(
-            "Drag a tab onto the page to split the window, or press ⌃⇧=. ⌃⇧] and ⌃⇧[ move between the panes.",
-            "Drag a tab onto the page to split the window, or press Ctrl+Shift+=. Ctrl+Shift+] and Ctrl+Shift+[ move between the panes.",
+            "Press ⌃⇧= or drag a tab onto the page to split the window. ⌃⇧[ and ⌃⇧] move between the two.",
+            "Press Ctrl+Shift+= or drag a tab onto the page to split the window. Ctrl+Shift+[ and Ctrl+Shift+] move between the two.",
         ),
         Some("page"),
     ),
@@ -97,97 +98,10 @@ const STOPS: [(&str, &str, Option<&str>); 5] = [
     ),
 ];
 
-/// The note's width, the room it's given in height, and how far it stays from the window's edge and from what it's
-/// about.
-const NOTE_WIDTH: f32 = 340.;
-const NOTE_HEIGHT: f32 = 240.;
-const MARGIN: f32 = space::BLOCK;
-const GAP: f32 = 18.;
-
 /// How dark the rest of the window gets, and the ring round the part shown.
 const DIM: f32 = 0.58;
 const RING: f32 = 0.7;
 const RING_WIDTH: f32 = 2.;
-
-fn note_width(window_width: f32) -> f32 {
-    NOTE_WIDTH.min((window_width - 2. * MARGIN).max(0.))
-}
-
-/// What the tour draws for a stop: the cut-out in the dimmed window, and where its note goes.
-#[derive(Clone, Copy)]
-struct Frame {
-    left: f32,
-    top: f32,
-    width: f32,
-    height: f32,
-    corner: f32,
-    /// Whether there's a cut-out, from 0 to 1.
-    shown: f32,
-    note: (f32, f32),
-}
-
-impl Frame {
-    /// The frame for `target`, or one with no cut-out and its note in the middle.
-    fn of(target: Option<(&str, Anchor)>, before: Option<Self>, window: (f32, f32)) -> Self {
-        let (width, height) = window;
-        let note = note_width(width);
-        let Some((name, anchor)) = target else {
-            // The cut-out closes on its own middle.
-            let (left, top) = before.map_or((width / 2., height / 2.), |f| {
-                (f.left + f.width / 2., f.top + f.height / 2.)
-            });
-            return Self {
-                left,
-                top,
-                width: 0.,
-                height: 0.,
-                corner: 0.,
-                shown: 0.,
-                note: ((width - note) / 2., (height - NOTE_HEIGHT) / 2.),
-            };
-        };
-        let b = anchor.bounds;
-        let (left, top) = (f32::from(b.left()).max(0.), f32::from(b.top()).max(0.));
-        let (right, bottom) = (
-            f32::from(b.right()).min(width).max(left),
-            f32::from(b.bottom()).min(height).max(top),
-        );
-        let x = match name {
-            "tabs" | "sidebarButton" => right + GAP,
-            _ => left,
-        };
-        let y = match name {
-            "commandBar" => bottom + GAP,
-            _ => top + GAP,
-        };
-        Self {
-            left,
-            top,
-            width: right - left,
-            height: bottom - top,
-            corner: anchor.corner,
-            shown: 1.,
-            note: (
-                x.clamp(MARGIN, (width - note - MARGIN).max(MARGIN)),
-                y.clamp(MARGIN, (height - NOTE_HEIGHT).max(MARGIN)),
-            ),
-        }
-    }
-
-    /// `t` of the way to `to`.
-    fn toward(self, to: Self, t: f32) -> Self {
-        let mix = |a: f32, b: f32| a + (b - a) * t;
-        Self {
-            left: mix(self.left, to.left),
-            top: mix(self.top, to.top),
-            width: mix(self.width, to.width),
-            height: mix(self.height, to.height),
-            corner: mix(self.corner, to.corner),
-            shown: mix(self.shown, to.shown),
-            note: (mix(self.note.0, to.note.0), mix(self.note.1, to.note.1)),
-        }
-    }
-}
 
 /// The dimmed window with the cut-out: one outline, so wide that it covers all but what's inside it.
 fn shade(frame: Frame) -> impl IntoElement {
@@ -217,6 +131,50 @@ fn shade(frame: Frame) -> impl IntoElement {
     )
     .absolute()
     .inset_0()
+}
+
+/// The beak of a note `width` wide, on the note's edge, whose line it opens.
+fn draw_beak(beak: Beak, width: f32, r: &Roles) -> impl IntoElement {
+    let (fill, line): (gpui::Hsla, gpui::Hsla) = (ink(r.panel).into(), ink(r.panel_edge).into());
+    let side = 2. * BEAK;
+    canvas(
+        |_, _, _| (),
+        move |bounds, (), window, _| {
+            // From one foot over the tip to the other; `out` is how far from the note.
+            let at = |along: f32, out: f32| {
+                let (x, y) = match beak.edge {
+                    Edge::Top => (along, BEAK - out),
+                    Edge::Left => (BEAK - out, along),
+                    Edge::Right => (out, along),
+                };
+                bounds.origin + gpui::point(px(x), px(y))
+            };
+            let trace = |mut path: gpui::PathBuilder, foot: f32| {
+                path.move_to(at(0., foot));
+                path.line_to(at(BEAK, BEAK));
+                path.line_to(at(side, foot));
+                path.build()
+            };
+            if let Ok(path) = trace(gpui::PathBuilder::fill(), -1.) {
+                window.paint_path(path, fill);
+            }
+            if let Ok(path) = trace(
+                gpui::PathBuilder::stroke(px(1. / window.scale_factor())),
+                0.,
+            ) {
+                window.paint_path(path, line);
+            }
+        },
+    )
+    .absolute()
+    .map(|d| match beak.edge {
+        Edge::Top => d.left(px(beak.along - BEAK)).top(px(-BEAK)),
+        Edge::Left => d.left(px(-BEAK)).top(px(beak.along - BEAK)),
+        Edge::Right => d.left(px(width)).top(px(beak.along - BEAK)),
+    })
+    .w(px(if beak.edge == Edge::Top { side } else { BEAK }))
+    .h(px(if beak.edge == Edge::Top { BEAK } else { side }))
+    .opacity(beak.shown)
 }
 
 pub(super) struct Tour {
@@ -300,12 +258,22 @@ impl Tour {
     fn place(&mut self, target: Option<&'static str>, window: &mut Window, cx: &App) -> Frame {
         let size = window.viewport_size();
         let size = (f32::from(size.width), f32::from(size.height));
-        let anchor = target.and_then(|name| {
+        let target = target.and_then(|name| {
             let anchors = cx.try_global::<Anchors>()?;
             let anchor = anchors.0.get(&(self.window.clone(), name)).copied()?;
-            Some((name, anchor))
+            let (b, corner) = (anchor.bounds, anchor.corner);
+            let (left, top) = (f32::from(b.left()), f32::from(b.top()));
+            let (right, bottom) = (f32::from(b.right()), f32::from(b.bottom()));
+            let at = Target {
+                left,
+                top,
+                right,
+                bottom,
+                corner,
+            };
+            Some((name, at))
         });
-        let to = Frame::of(anchor, self.from, size);
+        let to = Frame::of(target, self.from, size);
         let now = bay_widgets::clock::now();
         let frame = match self.from {
             Some(from) if !self.slide.done(now) && !reduced(cx) => {
@@ -355,9 +323,12 @@ impl Render for Tour {
             .gap(px(space::SMALL))
             .when(!last, |d| {
                 d.child(
-                    Button::new("tour-skip", "Skip Tour", &r)
-                        .kind(ButtonKind::Plain)
-                        .on_click(cx.listener(|this, _, _, cx| stop(&this.window, false, cx))),
+                    // Its words line up with the note's.
+                    div().ml(px(-space::ROW)).child(
+                        Button::new("tour-skip", "Skip Tour", &r)
+                            .kind(ButtonKind::Plain)
+                            .on_click(cx.listener(|this, _, _, cx| stop(&this.window, false, cx))),
+                    ),
                 )
             })
             .child(div().flex_1())
@@ -399,7 +370,8 @@ impl Render for Tour {
                 .child(text(TextRole::PanelTitle, r.text, title))
                 .child(text(TextRole::Body, r.text_second, body))
                 .child(buttons),
-        );
+        )
+        .children(frame.beak.map(|beak| draw_beak(beak, width, &r)));
         div()
             .id("tool-tour")
             .absolute()

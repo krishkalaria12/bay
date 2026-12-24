@@ -551,7 +551,7 @@ pub fn pinned_titles(count: usize) -> (String, Vec<String>) {
 
 // MARK: Privacy (privacyStep.tsx, telemetry/copy.ts)
 
-pub const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
+pub const SHARING_TOGGLE: &str = "Share crash reports and usage stats";
 pub const SHARING_TITLE: &str = "Help us fix what breaks";
 pub const SHARING_ROW: &str =
     "Crashes, errors, feature counts and speed. Never your sites, typing or tabs.";

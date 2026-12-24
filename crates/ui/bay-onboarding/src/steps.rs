@@ -224,21 +224,22 @@ fn pick_color(view: &OnboardingView, color: Option<&str>, cx: &mut Cx) {
     });
 }
 
-/// A site's favicon from the default profile's icons; its letter until it's known.
-fn favicon(view: &OnboardingView, roles: &Roles, url: &str, size: f32, cx: &mut Cx) -> AnyElement {
-    match view.host.favicon(url, cx) {
+/// The favicon of the site at `url` from the default profile's icons; its name's first letter until it's known.
+fn favicon(
+    view: &OnboardingView,
+    roles: &Roles,
+    (name, url): (&str, &str),
+    size: f32,
+    cx: &mut Cx,
+) -> AnyElement {
+    match view.host.site_icon(url, roles.dark, cx) {
         Some(image) => img(image)
             .flex_none()
             .size(px(size))
             .rounded(px(corner::MARK))
             .into_any_element(),
         None => {
-            let host = url
-                .split("://")
-                .nth(1)
-                .unwrap_or(url)
-                .trim_start_matches("www.");
-            let letter = host
+            let letter = name
                 .chars()
                 .next()
                 .map_or(String::new(), |c| c.to_uppercase().to_string());
@@ -282,6 +283,11 @@ fn two_groups(roles: &Roles, mut rows: Vec<AnyElement>) -> gpui::Div {
             .filter(|rows| !rows.is_empty())
             .map(|rows| group(roles, rows).flex_1().min_w_0()),
     )
+}
+
+/// The title of some of a step's choices, in line with the step's own.
+fn section_title(roles: &Roles, title: &'static str) -> gpui::Div {
+    section_header(roles, title, None, None).px_0()
 }
 
 /// A choice that's on or off, and what it does.
@@ -382,21 +388,10 @@ fn personalize(
         .flex()
         .flex_col()
         .gap(px(space::GROUP))
+        .child(div().flex().justify_between().children(dots))
         .child(
             div()
-                .flex()
-                .flex_wrap()
-                .gap(px(space::SMALL))
-                .children(dots),
-        )
-        .child(
-            div()
-                .child(section_header(
-                    roles,
-                    logic::PERSONALIZE_LAYOUTS,
-                    None,
-                    None,
-                ))
+                .child(section_title(roles, logic::PERSONALIZE_LAYOUTS))
                 .child(layouts),
         )
         .child(div().flex().child(appearances));
@@ -460,7 +455,7 @@ fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
             continue;
         };
         let url = engine_url(id).unwrap_or_default();
-        let picture = favicon(view, roles, &url, space::BLOCK, cx);
+        let picture = favicon(view, roles, (&e.name, &url), space::BLOCK, cx);
         let chosen = *id == view.steps.engine;
         let id = id.clone();
         engines.push(
@@ -497,17 +492,15 @@ fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
         .child(two_groups(roles, engines))
         .child(
             div()
-                .child(section_header(
-                    roles,
-                    "When you type a single word",
-                    None,
-                    None,
-                ))
+                .child(section_title(roles, "When you type a single word"))
                 .child(div().flex().gap(px(space::SMALL)).children(typed)),
         );
-    let github = favicon(view, roles, "https://github.com", 14., cx);
-    let engine_icon = match current.as_ref().and_then(|e| engine_url(&e.id)) {
-        Some(url) => favicon(view, roles, &url, 14., cx),
+    let github = favicon(view, roles, ("GitHub", "https://github.com"), 14., cx);
+    let engine_icon = match current
+        .as_ref()
+        .and_then(|e| Some((e.name.as_str(), engine_url(&e.id)?)))
+    {
+        Some((name, url)) => favicon(view, roles, (name, &url), 14., cx),
         None => Icon::new("magnifyingglass")
             .size(11.)
             .color(ink(roles.icon))
@@ -548,8 +541,14 @@ fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
                         .size(12.)
                         .color(ink(roles.icon)),
                 )
-                .child(text(TextRole::Prompt, roles.text, "github"))
-                .child(div().w(px(1.5)).h(px(17.)).bg(ink(roles.text))),
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(1.))
+                        .child(text(TextRole::Prompt, roles.text, "github"))
+                        .child(div().w(px(1.5)).h(px(17.)).bg(ink(roles.text))),
+                ),
         )
         .child(
             div()
@@ -613,7 +612,7 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let picked = view.steps.sites.clone();
     let mut sites = Vec::new();
     for (id, title, url) in PINNABLE_SITES {
-        let icon = favicon(view, roles, url, space::BLOCK, cx);
+        let icon = favicon(view, roles, (title, url), space::BLOCK, cx);
         let toggled = cx.listener(move |this, _, _, cx| {
             toggle(&mut this.steps.sites, id);
             cx.notify();
@@ -626,10 +625,10 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
                 .into_any_element(),
         );
     }
-    let chosen: Vec<&str> = PINNABLE_SITES
+    let chosen: Vec<(&str, &str)> = PINNABLE_SITES
         .iter()
         .filter(|(id, ..)| picked.iter().any(|s| s == id))
-        .map(|(.., url)| *url)
+        .map(|(_, title, url)| (*title, *url))
         .collect();
     let slots = 6.max(chosen.len().div_ceil(3) * 3);
     let mut cells = Vec::new();
@@ -642,9 +641,9 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
             .items_center()
             .justify_center();
         cells.push(match chosen.get(i) {
-            Some(url) => cell
+            Some(site) => cell
                 .bg(ink(roles.control))
-                .child(favicon(view, roles, url, 18., cx)),
+                .child(favicon(view, roles, *site, 18., cx)),
             None => cell
                 .border(px(1.))
                 .border_dashed()
@@ -679,7 +678,7 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
         title: step_title(
             roles,
             "Keep your favorite apps handy",
-            "Pin important apps so they’re always available when you open Bay.",
+            "Pinned apps are there whenever you open Bay.",
         ),
         choices: two_groups(roles, sites).into_any_element(),
         actions: actions(roles, view.state.step, title, true, cx),
@@ -898,7 +897,7 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
                 id: "trial",
                 icon: "calendar",
                 title: "Check in after 7 days",
-                detail: "Show a reminder on New Tab. Your default won’t change.",
+                detail: "New Tab asks how you’re liking Bay",
                 on: s.check_in,
                 settled: false,
             },
@@ -921,7 +920,7 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
     ));
     let section = |title: &'static str, rows: Vec<AnyElement>| {
         div()
-            .child(section_header(roles, title, None, None))
+            .child(section_title(roles, title))
             .child(group(roles, rows))
     };
     let choices = div()
@@ -1013,7 +1012,7 @@ fn outro(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
         title: step_title(
             roles,
             "Welcome to your new\nhome on the internet",
-            "Everything you set up is saved. Change any of it later in Settings.",
+            "It’s all saved, and you can change it in Settings.",
         ),
         choices: keys.into_any_element(),
         actions,
