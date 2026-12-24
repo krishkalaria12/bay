@@ -202,17 +202,14 @@ fn profiles(b: &Browser, window_id: &str) -> (String, Vec<String>) {
         return (String::new(), Vec::new());
     };
     let profile = b.engine_profile(&w.space_id);
-    let at = if w.incognito {
-        None
-    } else {
-        b.space_order.iter().position(|id| *id == w.space_id)
-    };
+    let spaces = b.window_spaces(window_id);
+    let at = spaces.iter().position(|id| *id == w.space_id);
     let neighbours = at
         .map(|at| {
             [at.checked_sub(1), Some(at + 1)]
                 .into_iter()
                 .flatten()
-                .filter_map(|i| b.space_order.get(i))
+                .filter_map(|i| spaces.get(i))
                 .map(|id| b.engine_profile(id))
                 .collect()
         })

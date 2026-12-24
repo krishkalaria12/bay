@@ -67,17 +67,14 @@ impl Progress {
 }
 
 /// Where links open when no rule matches (defaultLinkDestination): the saved choice, else Little Bay when "open links
-/// in Little Bay" is on, else the space last shown.
+/// in Little Bay" is on, else the space last shown. With one window per space and no choice made, it's the window last
+/// in front.
 pub fn default_destination(b: &Browser) -> LinkDestination {
     b.settings
         .value("externalLinkDefault")
         .and_then(normalize_link_destination)
         .unwrap_or_else(|| {
-            if b.settings
-                .value("openLinksInLittleBay")
-                .and_then(|v| v.as_bool())
-                == Some(true)
-            {
+            if !b.one_window_per_space() && b.settings.flag("openLinksInLittleBay") == Some(true) {
                 LinkDestination::LittleBay
             } else {
                 LinkDestination::MostRecentSpace
