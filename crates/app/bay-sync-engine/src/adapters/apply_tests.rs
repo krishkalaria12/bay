@@ -1,11 +1,12 @@
 use std::sync::{Arc, Mutex};
 
 use bay_core::sync::scope::Adapter;
-use bay_state::store::HistoryEntry;
+use bay_state::store::{CreateWindow, HistoryEntry, NewTab};
 use bay_state::{Browser, DataDir, JsNumber};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
 
+use super::devices::device_tabs;
 use super::{
     BookmarksAdapter, BoostsAdapter, HistoryAdapter, PasswordsAdapter, PasswordsState, SavedLogin,
 };
@@ -225,4 +226,27 @@ fn spaces_sharing_a_profile_sync_one_history() {
         let urls: Vec<&str> = b.history_of(space).iter().map(|h| h.url.as_str()).collect();
         assert_eq!(urls, ["https://c.example/", "https://b.example/"]);
     }
+}
+
+#[test]
+fn tabs_waiting_to_load_show_on_the_other_devices() {
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let w = b.create_window(CreateWindow {
+        url: Some("https://shown.example/".into()),
+        ..Default::default()
+    });
+    b.opening_together(|b| {
+        for i in 0..7 {
+            let tab = NewTab {
+                url: Some(format!("https://t{i}.example/")),
+                background: true,
+                ..Default::default()
+            };
+            b.new_tab(&w, tab).unwrap();
+        }
+    });
+    assert_eq!(b.tabs.values().filter(|t| t.is_unloaded()).count(), 2);
+    assert_eq!(device_tabs(&b, "default", host.as_ref()).len(), 8);
 }
