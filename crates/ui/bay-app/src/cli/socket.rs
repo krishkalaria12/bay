@@ -3,35 +3,29 @@
 //! Runs the blocking stdlib socket server in `bay-runtime::control::ControlServer` and dispatches
 //! every inbound request cleanly on GPUI's main thread without re-entrancy or Tokio dependencies.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use bay_runtime::control::peer::DoorbellQuestion;
 use bay_runtime::control::{
-    ALL_EVENT_NAMES, ApprovalDecision, CallerInfo, CallerKind, ControlError, ControlEvent,
-    ControlPillState, ControlReply, ControlServer, Doorbell, DoorbellStatus, Driving, EventBus,
-    InboundRequest, LifecycleEvent, PillDisplay, StoreEventTracker, check_client_protocol,
-    control_channel, control_socket_path, devtools_control_file, hello_payload,
-    method_catalog_filtered_json, method_mutates, reply_err, reply_ok, sanitize_caller,
-    shows_control_pill,
+    ALL_EVENT_NAMES, CallerInfo, CallerKind, ControlError, ControlEvent, ControlPillState,
+    ControlReply, ControlServer, Driving, EventBus, InboundRequest, LifecycleEvent, PillDisplay,
+    StoreEventTracker, check_client_protocol, control_channel, control_socket_path,
+    devtools_control_file, hello_payload, method_catalog_filtered_json, method_mutates, reply_err,
+    reply_ok, sanitize_caller, shows_control_pill,
 };
-use bay_runtime::prompts::dialog::ConfirmOptions;
 use gpui::{App, Task};
 use serde_json::{Value, json};
 
 use super::pill::PillView;
 use super::{control_on, state, turn_control_off, with};
 
-/// Live native control socket, peer doorbell, caller map, and Control Pill state.
+/// Live native control socket, caller map, and Control Pill state.
 #[derive(Default)]
 pub(super) struct SocketRuntime {
     data_dir: Option<PathBuf>,
     server: Option<ControlServer>,
-    doorbell: Doorbell,
-    admitted: HashSet<u64>,
     callers: HashMap<u64, CallerInfo>,
-    waiting_requests: HashMap<u64, Vec<InboundRequest>>,
     pill: ControlPillState,
     pub(super) pill_view: PillView,
     linger_scheduled: bool,
@@ -100,27 +94,8 @@ impl SocketRuntime {
         if let Some(mut server) = self.server.take() {
             server.stop();
         }
-        self.admitted.clear();
         self.callers.clear();
         self.events.clear();
-        for resolved in self.doorbell.clear_pending() {
-            for conn in resolved.connections {
-                if let Some(reqs) = self.waiting_requests.remove(&conn) {
-                    for req in reqs {
-                        let _ = req
-                            .reply
-                            .try_send(reply_err(req.request.id, ControlError::control_off()));
-                    }
-                }
-            }
-        }
-        for (_, reqs) in self.waiting_requests.drain() {
-            for req in reqs {
-                let _ = req
-                    .reply
-                    .try_send(reply_err(req.request.id, ControlError::control_off()));
-            }
-        }
         self.pill.stop();
         self.driving.clear();
         self.fade_wakeup = None;
@@ -278,11 +253,8 @@ fn handle_event(event: ControlEvent, cx: &mut App) {
     match event {
         ControlEvent::Disconnected(conn_id) => {
             let linger = with(cx, |s| {
-                s.socket.admitted.remove(&conn_id);
                 s.socket.callers.remove(&conn_id);
-                s.socket.waiting_requests.remove(&conn_id);
                 s.socket.events.unsubscribe(conn_id);
-                s.socket.doorbell.leave(conn_id);
                 let now = now_secs();
                 s.socket.pill.note_native_disconnect(conn_id, now);
                 s.socket.pill.linger_remaining(now)
@@ -311,142 +283,10 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
         return;
     }
 
-    let already_admitted =
-        state(cx).is_some_and(|s| s.socket.admitted.contains(&inbound.connection_id));
-    if already_admitted {
-        dispatch_admitted(inbound, cx);
-        return;
-    }
-
-    let now = now_secs();
-    let status = with(cx, |s| {
-        s.socket
-            .doorbell
-            .check_or_ring(inbound.connection_id, &inbound.peer, now)
-    });
-
-    match status {
-        Some(DoorbellStatus::Admitted) => {
-            with(cx, |s| {
-                s.socket.admitted.insert(inbound.connection_id);
-            });
-            dispatch_admitted(inbound, cx);
-        }
-        Some(DoorbellStatus::Joined(_)) => {
-            with(cx, |s| {
-                s.socket
-                    .waiting_requests
-                    .entry(inbound.connection_id)
-                    .or_default()
-                    .push(inbound);
-            });
-        }
-        Some(DoorbellStatus::Ask(question)) => {
-            with(cx, |s| {
-                s.socket
-                    .waiting_requests
-                    .entry(inbound.connection_id)
-                    .or_default()
-                    .push(inbound);
-            });
-            prompt_doorbell(question, cx);
-        }
-        Some(DoorbellStatus::Refused(reason)) => {
-            record_telemetry(
-                method_area(&inbound.request.method),
-                method_mutates(&inbound.request.method),
-                0,
-                CallerKind::Unknown,
-                "unauthorized",
-            );
-            let _ = inbound.reply.try_send(reply_err(
-                inbound.request.id,
-                ControlError::unauthorized(reason),
-            ));
-        }
-        None => {
-            let _ = inbound
-                .reply
-                .try_send(reply_err(inbound.request.id, ControlError::control_off()));
-        }
-    }
+    dispatch(inbound, cx);
 }
 
-fn prompt_doorbell(question: DoorbellQuestion, cx: &mut App) {
-    let path_line = question
-        .executable
-        .as_deref()
-        .map(|p| format!("\n\nProgram path: {p}"))
-        .unwrap_or_default();
-    let scope_note = if question.allow_persistent {
-        "It will be able to control Bay while Terminal Control is enabled."
-    } else {
-        "Because this program runs or forwards arbitrary commands, approval applies to this connection only."
-    };
-    let mut options = ConfirmOptions::new(
-        &format!("Allow {} to control Bay?", question.name),
-        &format!(
-            "{} wants to connect to Bay’s control socket. {scope_note}{path_line}",
-            question.name
-        ),
-        if question.allow_persistent {
-            "Allow"
-        } else {
-            "Allow Once"
-        },
-    );
-    options.cancel_title = Some("Don’t Allow".to_owned());
-    if question.allow_persistent {
-        options.always = Some("Always Allow".to_owned());
-    }
-    let ask_id = question.ask_id;
-    let allow_persistent = question.allow_persistent;
-    crate::prompts::confirm(options, cx, move |confirmed, always, cx| {
-        let decision = if !confirmed {
-            ApprovalDecision::Deny
-        } else if always && allow_persistent {
-            ApprovalDecision::AlwaysAllow
-        } else {
-            ApprovalDecision::AllowOnce
-        };
-        resolve_doorbell(ask_id, decision, cx);
-    });
-}
-
-fn resolve_doorbell(ask_id: u64, decision: ApprovalDecision, cx: &mut App) {
-    let resolved = with(cx, |s| {
-        s.socket.doorbell.answer(ask_id, decision, now_secs())
-    })
-    .flatten();
-    let Some(resolved) = resolved else {
-        return;
-    };
-    let mut to_dispatch: Vec<InboundRequest> = Vec::new();
-    with(cx, |s| {
-        for conn_id in &resolved.connections {
-            if resolved.allowed {
-                s.socket.admitted.insert(*conn_id);
-            }
-            if let Some(reqs) = s.socket.waiting_requests.remove(conn_id) {
-                to_dispatch.extend(reqs);
-            }
-        }
-    });
-    if resolved.allowed {
-        for req in to_dispatch {
-            dispatch_admitted(req, cx);
-        }
-    } else {
-        for req in to_dispatch {
-            let _ = req.reply.try_send(reply_err(
-                req.request.id,
-                ControlError::unauthorized("Control access was denied in Bay."),
-            ));
-        }
-    }
-}
-
-fn dispatch_admitted(inbound: InboundRequest, cx: &mut App) {
+fn dispatch(inbound: InboundRequest, cx: &mut App) {
     let started = Instant::now();
     let conn_id = inbound.connection_id;
     let method = inbound.request.method;

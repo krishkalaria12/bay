@@ -1,6 +1,6 @@
 //! Caller attribution sanitization for the floating Control Pill and telemetry categories.
 //!
-//! Caller identity is strictly display-only: it never grants permissions or bypasses peer auth.
+//! Caller identity is strictly display-only: it never grants anything.
 
 use serde_json::Value;
 
