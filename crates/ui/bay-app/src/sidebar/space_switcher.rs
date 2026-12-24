@@ -70,7 +70,11 @@ pub fn render(
                 .role(Role::Button)
                 .rounded(px(corner::SMALL))
                 .keyboard_stop(Ring::Within(corner::SMALL), roles)
-                .aria_label(SharedString::from(name.clone()))
+                .aria_label(SharedString::from(if *id == current {
+                    format!("{name}, current space")
+                } else {
+                    name.clone()
+                }))
                 .when(!lifted, |d| d.tooltip(bay_widgets::tooltip(name.clone())))
                 .on_mouse_down(
                     MouseButton::Left,
@@ -136,8 +140,8 @@ pub fn render(
                                 .scale(0.4 + 0.6 * grown)
                                 .child(
                                     div()
-                                        .opacity(alpha(if lifted { 0.6 } else { 0.38 }, 0.95))
-                                        .group_hover("space-cell", |d| d.opacity(alpha(0.6, 0.95)))
+                                        .opacity(alpha(if lifted { 0.75 } else { 0.55 }, 0.95))
+                                        .group_hover("space-cell", |d| d.opacity(alpha(0.75, 0.95)))
                                         .child(space_glyph(icon.as_deref(), name, 15., theme)),
                                 ),
                         ),
@@ -150,7 +154,7 @@ pub fn render(
                             .flex()
                             .items_center()
                             .justify_center()
-                            .child(super::hints::badge(key, theme)),
+                            .child(super::hints::badge(key, 16., theme)),
                     )
                 })
                 .into_any_element();

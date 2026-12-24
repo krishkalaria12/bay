@@ -542,7 +542,7 @@ impl Rows {
         let collapsed = node.space_fold && space_folded
             || node.row.as_ref().is_some_and(|r| match &r.kind {
                 RowKind::Group { collapsed, .. } | RowKind::Folder { collapsed, .. } => *collapsed,
-                RowKind::Divider => {
+                RowKind::Divider { .. } => {
                     space_folded && b.sidebar_entries(window, Some(space)).list.is_empty()
                 }
                 _ => false,
@@ -633,7 +633,7 @@ impl Rows {
         if node
             .row
             .as_ref()
-            .is_some_and(|row| matches!(row.kind, RowKind::Divider))
+            .is_some_and(|row| matches!(row.kind, RowKind::Divider { .. }))
         {
             frame.height *= p;
             frame.opacity = p;

@@ -37,7 +37,7 @@ use bay_widgets::Icon;
 use bay_widgets::ui::{IconButton, IconButtonSize, Ring, focus_ring, ink, shine, typed};
 use gpui::{
     AnyElement, App, Context, CursorStyle, DragMoveEvent, ExternalPaths, KeyBinding, MouseButton,
-    Pixels, Point, Role, Window, actions, div, prelude::*, px,
+    Pixels, Point, Role, SharedString, Window, actions, div, prelude::*, px,
 };
 
 use crate::app::update_store;
@@ -73,8 +73,9 @@ const EDGE: f32 = 7.;
 pub(crate) const CONTROL: f32 = IconButtonSize::Small.side();
 /// The line down the middle of those controls, from the sidebar's edge.
 const TRAIL_CENTER: f32 = layout::SIDEBAR_INSET + TRAIL + CONTROL / 2.;
-/// The room round the Library button's glyph, a row's icon in size.
-const LIBRARY_PAD: f32 = 6.;
+/// The foot's buttons, Library's and +'s, and the size of their glyphs.
+const FOOT_BUTTON: f32 = 28.;
+const FOOT_GLYPH: f32 = 15.;
 const FOOTER: f32 = 41.;
 const DOTS_CELL: f32 = 12.;
 const DOT: f32 = 6.;
@@ -199,7 +200,7 @@ pub fn sidebar_layout(
         false,
     );
     if crate::tidy::divider::has_buttons(b, window_id, space_id) {
-        layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
+        crate::tidy::divider::make_room(&mut layout);
     }
     layout
 }
@@ -534,6 +535,9 @@ fn address_field(
         .text_ellipsis()
         .role(Role::Button)
         .aria_label("Address")
+        .aria_value(SharedString::from(bay_core::input::suggest::display_url(
+            url,
+        )))
         .keyboard_stop(Ring::Around(corner::CONTROL), roles)
         .child(label)
         .children(site)
@@ -705,6 +709,7 @@ fn footer(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     // The Library button (LibraryButton.tsx) where the Downloads button was.
+    let icon = bay_runtime::sidebar::metrics(&view.shell.read(cx).store).icon as f32;
     let bounce = view.library_bounce();
     let downloads = crate::library::library_button(
         &crate::library_host::host(&view.shell),
@@ -716,8 +721,8 @@ fn footer(
     )
     .absolute()
     // Its glyph is in the rows' column of icons.
-    .left(px(layout::SIDEBAR_INSET + LEAD - LIBRARY_PAD))
-    .bottom(px(3. + (FOOTER - 3. - 28.) / 2.));
+    .left(px(layout::SIDEBAR_INSET + LEAD + (icon - FOOT_BUTTON) / 2.))
+    .bottom(px(3. + (FOOTER - 3. - FOOT_BUTTON) / 2.));
     let menu_present = new_menu::is_open(&view.id, cx);
     let now = crate::motion::now();
     let turn = view
@@ -734,27 +739,29 @@ fn footer(
     );
     let plus = {
         let (shell, w) = (view.shell.clone(), view.id.clone());
+        let (hover, pressed) = (ink(roles.control), ink(roles.control_pressed));
         div()
             .id("sidebar-new")
             .relative()
             .child(new_menu::anchor(&view.id))
             .absolute()
-            .right(px(layout::SIDEBAR_INSET + TRAIL))
-            .top(px((FOOTER - 3. - CONTROL) / 2.))
-            .size(px(CONTROL))
+            // Under the controls at the rows' ends.
+            .right(px(TRAIL_CENTER - FOOT_BUTTON / 2.))
+            .top(px((FOOTER - 3. - FOOT_BUTTON) / 2.))
+            .size(px(FOOT_BUTTON))
             .flex()
             .items_center()
             .justify_center()
             .role(Role::Button)
             .aria_label("New")
-            .rounded(px(corner::SMALL))
-            .keyboard_stop(Ring::Around(corner::SMALL), roles)
+            .rounded(px(corner::CONTROL))
+            .keyboard_stop(Ring::Around(corner::CONTROL), roles)
             .when(!menu_present, |d| d.tooltip(bay_widgets::tooltip("New")))
-            // Just the +: no hover or press fill behind it (SpaceSwitcher.tsx NewButton).
-            .active(|b| b.opacity(0.6))
+            .hover(move |d| d.bg(hover))
+            .active(move |d| d.bg(pressed))
             .child(
                 Icon::new("plus")
-                    .size(14.)
+                    .size(FOOT_GLYPH)
                     .rotated(angle)
                     .color(ink(roles.icon)),
             )
@@ -936,7 +943,7 @@ fn keyboard_stops(b: &Browser, window_id: &str, width: f32) -> Stops {
             RowKind::Live(folder) => {
                 rows.extend(crate::live::keyboard::entries(b, window_id, folder))
             }
-            RowKind::EmptyFolder | RowKind::Divider => {}
+            RowKind::EmptyFolder | RowKind::Divider { .. } => {}
         }
     }
     Stops { rows, tiles }
