@@ -6,7 +6,8 @@ use bay_runtime::{
     sidebar_drag::{Landing as Position, Motion, scroll_speed},
 };
 use bay_theme::Theme;
-use bay_widgets::color;
+use bay_theme::design::{Depth, Ground, TextRole, corner};
+use bay_widgets::ui::{ink, shadow, text, typed};
 use gpui::{
     AnyElement, App, Bounds, Context, Entity, Global, IntoElement, ParentElement, Pixels, Point,
     Render, SharedString, Styled, WeakEntity, Window, div, prelude::*, px,
@@ -64,6 +65,10 @@ pub struct State {
 }
 
 impl State {
+    pub(super) fn source(&self) -> Option<&DragSource> {
+        self.run.as_ref().map(|run| &run.source)
+    }
+
     pub fn is_idle(&self) -> bool {
         self.run.is_none() && self.landing.is_none() && self.motion.is_idle()
     }
@@ -98,28 +103,34 @@ struct Picture {
 }
 pub struct Ghost {
     title: SharedString,
-    fill: gpui::Rgba,
-    text: gpui::Rgba,
     picture: Option<Picture>,
+    over_easels: bool,
 }
+/// How many tabs are dragged, on the card's corner.
+const COUNT: f32 = 18.;
+
 impl Render for Ghost {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let Some(p) = &self.picture else {
-            return div()
-                .w(px(200.))
-                .h(px(36.))
-                .bg(self.fill)
-                .text_color(self.text)
-                .child(self.title.clone())
-                .into_any_element();
+            return div().into_any_element();
         };
+        // The tab preview is as wide as the sidebar and would cover the highlighted name.
+        if self.over_easels {
+            return div().into_any_element();
+        }
         let glyph = p
             .view
             .update(cx, |view, cx| {
                 super::rows::ghost_icon(&view.shell, &p.theme, &p.source, p.icon, cx)
             })
             .ok();
-        let tokens = bay_widgets::tokens::sidebar_tokens(p.theme.dark);
+        let r = p.theme.roles(Ground::Panel);
+        let heading = matches!(p.source, DragSource::Group(_) | DragSource::Folder(_));
+        let name = if heading {
+            TextRole::Label
+        } else {
+            TextRole::Body
+        };
         div()
             .relative()
             .w(px(p.width))
@@ -128,69 +139,47 @@ impl Render for Ghost {
             .child(
                 div()
                     .size_full()
-                    .rounded(px(10.))
-                    .border(px(0.5))
-                    .border_color(tokens.drag_border)
-                    .bg(if p.theme.dark {
-                        gpui::rgb(0x0f0f14)
+                    .rounded(px(if p.tile {
+                        super::rows::TILE_CORNER
                     } else {
-                        gpui::rgb(0xffffff)
-                    })
-                    .opacity(0.96)
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., if p.theme.dark { 0.45 } else { 0.18 }),
-                        offset: gpui::point(px(0.), px(4.)),
-                        blur_radius: px(10.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .pl(px(if p.tile { 0. } else { 9. }))
-                    .pr(px(6.))
+                        corner::CONTROL
+                    }))
+                    .border(px(1.))
+                    .border_color(ink(r.panel_edge))
+                    .bg(ink(r.panel))
+                    .shadow(shadow(Depth::Floating, r.dark))
+                    .pl(px(if p.tile { 0. } else { super::LEAD }))
+                    .pr(px(if p.tile { 0. } else { super::TRAIL }))
                     .flex()
                     .items_center()
                     .when(p.tile, |d| d.justify_center())
                     .children(glyph)
                     .when(!p.tile, |d| {
                         d.child(
-                            div()
+                            typed(div(), name)
                                 .flex_1()
                                 .min_w_0()
-                                .h(px(18.))
-                                .ml(px(7.))
-                                .text_size(px(13.))
-                                .font_weight(
-                                    if matches!(
-                                        p.source,
-                                        DragSource::Group(_) | DragSource::Folder(_)
-                                    ) {
-                                        gpui::FontWeight::MEDIUM
-                                    } else {
-                                        gpui::FontWeight::NORMAL
-                                    },
-                                )
-                                .text_color(color(&p.theme.text_primary))
+                                .h(px(name.line()))
+                                .ml(px(super::TITLE_GAP))
+                                .text_color(ink(r.text))
                                 .child(crate::site::fade_text_over(self.title.to_string(), 24.)),
                         )
                     }),
             )
             .when(p.count > 1, |d| {
                 d.child(
-                    div()
+                    text(TextRole::Badge, r.on_accent, p.count.to_string())
                         .absolute()
                         .top(px(-6.))
                         .right(px(-4.))
-                        .min_w(px(18.))
-                        .h(px(18.))
+                        .min_w(px(COUNT))
+                        .h(px(COUNT))
                         .px(px(5.))
-                        .rounded(px(9.))
-                        .bg(color(&p.theme.accent))
+                        .rounded_full()
+                        .bg(ink(r.accent))
                         .flex()
                         .items_center()
-                        .justify_center()
-                        .text_size(px(11.))
-                        .font_weight(gpui::FontWeight::BOLD)
-                        .text_color(gpui::white())
-                        .child(p.count.to_string()),
+                        .justify_center(),
                 )
             })
             .into_any_element()
@@ -201,11 +190,10 @@ pub fn begin(
     owner: &WeakEntity<BrowserWindow>,
     drag: &super::SidebarDrag,
     grab: Point<Pixels>,
-    label: (SharedString, gpui::Rgba, gpui::Rgba),
+    title: SharedString,
     window: &mut Window,
     cx: &mut App,
 ) -> Entity<Ghost> {
-    let (title, fill, text) = label;
     let view = owner.upgrade();
     let window_id = &drag.window_id;
     let setup = view.as_ref().map(|view| {
@@ -267,9 +255,8 @@ pub fn begin(
     let picture = setup.as_ref().map(|(_, _, p)| p.clone());
     let ghost = cx.new(|_| Ghost {
         title,
-        fill,
-        text,
         picture,
+        over_easels: false,
     });
     if let (Some(view), Some((keys, frame, p))) = (view, setup) {
         let now = crate::motion::now();
@@ -376,7 +363,8 @@ pub fn end(
         } else {
             f64::from(f32::from(point.x)) > width + 40.
         };
-    let retain = run.keys.len() == 1
+    let retain = !run.ghost.read(cx).over_easels
+        && run.keys.len() == 1
         && !run.tile
         && !target.is_some_and(|t| {
             t.into.is_some() || matches!(&t.drop,bay_runtime::sidebar::Drop::Tabs(p) if p.pinned)
@@ -460,9 +448,20 @@ pub fn cancel(
     true
 }
 
+pub(super) fn over_easels(view: &BrowserWindow, over: bool, cx: &mut App) {
+    if let Some(run) = &view.sidebar.drag.run
+        && run.ghost.read(cx).over_easels != over
+    {
+        run.ghost.update(cx, |ghost, cx| {
+            ghost.over_easels = over;
+            cx.notify();
+        });
+    }
+}
+
 pub fn scroll(view: &mut BrowserWindow, point: Point<Pixels>, bounds: Bounds<Pixels>) {
     if let Some(run) = &mut view.sidebar.drag.run {
-        run.scroll = Some((point, bounds));
+        run.scroll = bounds.contains(&point).then_some((point, bounds));
     }
 }
 

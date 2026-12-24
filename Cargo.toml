@@ -6,7 +6,7 @@
 #   crates/app       the desktop app's headless orchestration: store plans, sync, the dev harness's in-app side
 #   crates/ui        the GPUI desktop app, its widgets and its host adapters
 #   crates/ffi       the libraries the native hosts link (C ABI)
-#   crates/tools     the bay CLI, UniFFI's generator and xtask
+#   crates/tools     the bay CLI, the plugins' network helper, UniFFI's generator and xtask
 #   apps/sync-relay  the sync relay (a Cloudflare Worker, built for wasm32): core only
 [workspace]
 resolver = "3"
@@ -60,6 +60,7 @@ bay-live-ui = { path = "crates/ui/bay-live-ui" }
 bay-media = { path = "crates/ui/bay-media" }
 bay-new-tab = { path = "crates/ui/bay-new-tab" }
 bay-onboarding = { path = "crates/ui/bay-onboarding" }
+bay-parts = { path = "crates/ui/bay-parts" }
 bay-pages = { path = "crates/ui/bay-pages" }
 bay-platform = { path = "crates/ui/bay-platform" }
 bay-plugins-ui = { path = "crates/ui/bay-plugins-ui" }
@@ -68,6 +69,7 @@ bay-space-panel = { path = "crates/ui/bay-space-panel" }
 bay-translate = { path = "crates/ui/bay-translate" }
 bay-widgets = { path = "crates/ui/bay-widgets" }
 bay-desktop = { path = "crates/ffi/bay-desktop" }
+bay-plugin-network = { path = "crates/tools/bay-plugin-network" }
 
 # Shared third-party versions.
 async-trait = "0.1"
@@ -92,6 +94,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11"
 subtle = "2"
+same-file = "1"
 tempfile = "3"
 thiserror = "2"
 unicode-normalization = "0.1"
@@ -112,6 +115,7 @@ gpui_platform_apple = { path = "third_party/gpui/gpui_platform_apple" }
 gpui_platform_linux = { path = "third_party/gpui/gpui_platform_linux" }
 gpui_platform_macos = { path = "third_party/gpui/gpui_platform_macos" }
 gpui_platform_windows = { path = "third_party/gpui/gpui_platform_windows" }
+gpui_renderer_d3d11 = { path = "third_party/gpui/gpui_renderer_d3d11" }
 gpui_renderer_wgpu = { path = "third_party/gpui/gpui_renderer_wgpu" }
 
 # GPUI is unusably slow unoptimized: debug builds optimize the dependencies and lightly optimize Bay's own crates.

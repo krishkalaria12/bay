@@ -48,7 +48,7 @@ fn bench<F: FnMut()>(name: &str, iters: usize, mut f: F) {
 }
 
 fn build_seeded_browser() -> (Browser, String, String, Vec<String>) {
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     let w = b.create_window(CreateWindow::default());
     let s1 = b.windows[&w].space_id.clone();
     let _s2 = b.create_space("Work", Some("#3366ff"), None, None, None);
@@ -358,7 +358,7 @@ fn main() {
         .iter()
         .filter_map(|id| b.tabs.get(id))
         .collect();
-    let hist = b.history.get(&s1).map(Vec::as_slice).unwrap_or(&[]);
+    let hist = b.history_of(&s1);
     bench("7b. palette_start (500 tabs, 5000 history)", 30, || {
         black_box(palette_start(&space_tabs, hist, &active, |t| {
             t.title.clone()
@@ -381,12 +381,17 @@ fn main() {
     });
 
     // 8b-8d. history_page::list_items search (5000 entries)
-    let hist_for_search = b.history.get(&s1).unwrap().clone();
+    let hist_for_search = b.history_of(&s1).to_vec();
     bench("8b. history_page::list_items search (5000)", 30, || {
-        black_box(list_items(&hist_for_search, "rust gpui", now));
+        black_box(list_items(
+            &hist_for_search,
+            "rust gpui",
+            now,
+            Default::default(),
+        ));
     });
     bench("8c. history_page::list_items empty (5000)", 30, || {
-        black_box(list_items(&hist_for_search, "", now));
+        black_box(list_items(&hist_for_search, "", now, Default::default()));
     });
     bench("8d. matches_query x5000", 30, || {
         let mut hits = 0usize;
@@ -417,7 +422,7 @@ fn main() {
     // 9b. Session::read + Browser::hydrate (500 tabs startup)
     bench("9b. Session::read + hydrate startup (500 tabs)", 20, || {
         let (s, _) = Session::read(&data_dir, now).unwrap().unwrap();
-        let mut fresh = Browser::new(resolve_typed);
+        let mut fresh = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
         fresh.hydrate(s, true);
         black_box(fresh.tabs.len());
     });

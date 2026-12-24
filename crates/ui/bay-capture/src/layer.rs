@@ -5,21 +5,26 @@
 use std::cell::Cell;
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::time::Duration;
 
+use bay_parts::drawing::divider;
 use bay_runtime::capture::session::{Phase, Session};
 use bay_runtime::capture::{
     CAPTURE_BAR_HEIGHT, COMPACT_BAR_BELOW, SIZE_HIDDEN_BELOW, bar_left, place_capture, source_box,
 };
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Depth, Roles, TextRole, corner, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::ui::{Button, ButtonKind, IconButton, Surface, shadow, solid_look, text};
 use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Div, Entity, FocusHandle, FontWeight,
-    KeyDownEvent, Pixels, Role, SharedString, Stateful, TextRun, Window, div, img, prelude::*, px,
+    AnimationExt, AnyElement, App, ClickEvent, Context, Entity, FocusHandle, KeyDownEvent, Role,
+    SharedString, SpringAnimation, SpringConfig, Window, div, img, prelude::*, px,
 };
 
 use super::Host;
 use super::markup::Editor;
+
+/// How dark the page gets under the picture, in light and in dark.
+const SHADE: [f32; 2] = [0.3, 0.45];
 
 /// A button in the bar: its symbol, title, tooltip and what it does.
 struct BarButton {
@@ -93,7 +98,7 @@ pub struct CaptureLayer {
     /// The picture last given the keyboard, so each new one takes it once.
     focused: Option<String>,
     editor: Option<Entity<Editor>>,
-    /// The bar's width as last laid out (onLayout), to centre it under the picture.
+    /// The bar's width as last laid out, to center it under the picture.
     measured: Rc<Cell<f32>>,
     controls: super::probe::Controls,
 }
@@ -159,55 +164,24 @@ pub fn layer(
     Some(div().absolute().inset_0().child(entity).into_any_element())
 }
 
-fn text_width(window: &mut Window, text: &str, size: f32, weight: FontWeight) -> f32 {
-    let mut font = window.text_style().font();
-    font.weight = weight;
-    let run = TextRun {
-        len: text.len(),
-        font,
-        color: gpui::black(),
-        background_color: None,
-        underline: None,
-        strikethrough: None,
-    };
-    let width: Pixels = window
-        .text_system()
-        .shape_line(SharedString::from(text.to_owned()), px(size), &[run], None)
-        .width;
-    f32::from(width)
-}
-
-fn bar_button(theme: &Theme, b: &BarButton, compact: bool) -> Stateful<Div> {
-    div()
-        .id(b.id)
-        .h(px(30.))
-        .px(px(9.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(8.))
-        .role(Role::Button)
-        .aria_label(b.title)
-        .hover(|s| s.bg(color(&theme.toolbar_hover)))
-        .active(|s| s.bg(color(&theme.toolbar_pressed)))
-        .tooltip(bay_widgets::tooltip(b.tooltip))
-        .child(
-            div()
-                .size(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(Icon::new(b.icon).size(13.).color(color(&theme.icon))),
-        )
-        .when(!compact, |d| {
-            d.child(
-                div()
-                    .text_size(px(12.5))
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(color(&theme.text_primary))
-                    .child(b.title),
-            )
-        })
+/// A button of the bar, its symbol alone where the pane is narrow.
+fn bar_button(
+    b: &BarButton,
+    compact: bool,
+    roles: &Roles,
+    click: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+) -> AnyElement {
+    if compact {
+        return IconButton::new(b.id, b.icon, b.tooltip, roles)
+            .on_click(click)
+            .into_any_element();
+    }
+    Button::new(b.id, b.title, roles)
+        .kind(ButtonKind::Plain)
+        .icon(b.icon)
+        .tip(b.tooltip)
+        .on_click(click)
+        .into_any_element()
 }
 
 impl CaptureLayer {
@@ -230,14 +204,21 @@ impl CaptureLayer {
         ))
     }
 
-    fn key_down(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
+    fn key_down(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
         let k = &event.keystroke;
+        let command = k.modifiers.secondary(cx);
         let (host, tab) = (self.host.clone(), self.tab_id.clone());
         match k.key.as_str() {
             "escape" => host.update(cx, |s, cx| super::close(s, &tab, cx)),
-            "enter" if !k.modifiers.platform => host.update(cx, |s, cx| super::copy(s, &tab, cx)),
-            "c" if k.modifiers.platform && !k.modifiers.shift => {
+            // Return on one of the bar's buttons is that button's.
+            "enter" if !command && self.focus.is_focused(window) => {
                 host.update(cx, |s, cx| super::copy(s, &tab, cx))
+            }
+            "c" if command && !k.modifiers.shift => {
+                host.update(cx, |s, cx| super::copy(s, &tab, cx))
+            }
+            "tab" if !k.modifiers.platform && !k.modifiers.control && !k.modifiers.alt => {
+                window.focus_next_in(&self.focus, k.modifiers.shift, cx)
             }
             _ => return,
         }
@@ -264,64 +245,40 @@ impl CaptureLayer {
         let to = placed.image;
         let compact = pane.0 < COMPACT_BAR_BELOW;
         let show_size = pane.0 >= SIZE_HIDDEN_BELOW;
-        let size_text = format!("{} × {}", image.width as i64, image.height as i64);
-
-        // The bar's width, from its contents, to centre it under the picture.
-        let titles: f32 = if compact {
-            0.
-        } else {
-            BUTTONS
-                .iter()
-                .map(|b| 6. + text_width(window, b.title, 12.5, FontWeight::MEDIUM))
-                .sum()
-        };
-        let size_width = if show_size {
-            text_width(window, &size_text, 11., FontWeight::NORMAL) + 8.
-        } else {
-            0.
-        };
-        let buttons = BUTTONS.len() as f32;
-        let estimate = 8. + buttons * 34. + titles + (buttons + 2.) * 2. + 8.5 + size_width + 28.;
-        let bar_width = match self.measured.get() {
-            w if w > 0. => w,
-            _ => estimate,
-        };
+        let size = format!("{} × {}", image.width as i64, image.height as i64);
+        let bar_width = self.measured.get();
         let left = bar_left(to, f64::from(bar_width), pane.0);
 
-        let shade = if theme.dark {
-            gpui::hsla(0., 0., 0., 0.45)
-        } else {
-            gpui::hsla(0., 0., 0., 0.3)
-        };
-        let lift = Animation::new(Duration::from_millis(900)).with_easing(lift_easing);
+        let look = solid_look(SurfaceRole::Popover, theme);
+        let r = &look.roles;
         let key = SharedString::from(format!("capture-lift:{}", image.path));
         let shade_click = (self.host.clone(), self.tab_id.clone());
         let picture = div()
             .id("capture-picture")
             .absolute()
-            .rounded(px(6.))
+            .rounded(px(corner::SMALL))
             .bg(gpui::white())
             .overflow_hidden()
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., 0.35),
-                offset: gpui::point(px(0.), px(10.)),
-                blur_radius: px(22.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .shadow(shadow(Depth::Modal, theme.dark))
             .occlude()
             .role(Role::Image)
             .aria_label(SharedString::from(session.name.clone()))
-            .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .rounded(px(6.))
-                    .border(px(1.))
-                    .border_color(gpui::hsla(0., 0., 1., 0.7)),
+            .when_some(
+                super::draggable_capture(&self.host, &self.tab_id, cx),
+                |picture, state| {
+                    bay_parts::image_drag::draggable_image(
+                        picture,
+                        bay_parts::image_drag::ImageDrag::Capture {
+                            tab: self.tab_id.clone(),
+                            generation: state.captures.generation(&self.tab_id),
+                            path: image.path.clone(),
+                        },
+                        PathBuf::from(&image.path),
+                    )
+                },
             )
             .child(img(PathBuf::from(&image.path)).size_full())
-            .with_animation(key.clone(), lift.clone(), move |p, t| {
+            .with_spring(key, lift(), move |p, t| {
                 bay_widgets::motion_probe::sample("capture-picture", t);
                 let at = |a: f64, b: f64| px((a + (b - a) * f64::from(t)) as f32);
                 p.left(at(from.x, to.x))
@@ -330,36 +287,14 @@ impl CaptureLayer {
                     .h(at(from.height, to.height))
             });
 
-        let separator = if theme.dark {
-            gpui::hsla(0., 0., 1., 0.16)
-        } else {
-            gpui::hsla(0., 0., 0., 0.12)
-        };
-        let (fill, edge) = if theme.dark {
-            ("rgba(38,36,37,0.97)", "rgba(255,255,255,0.14)")
-        } else {
-            ("rgba(252,251,252,0.98)", "rgba(0,0,0,0.12)")
-        };
         let mut row = div()
             .id("capture-bar")
             .relative()
             .h(px(CAPTURE_BAR_HEIGHT as f32))
-            .px(px(4.))
+            .px(px(space::TIGHT))
             .flex()
             .items_center()
-            .gap(px(2.))
-            .rounded(px(12.))
-            .bg(color(fill))
-            .border(px(0.5))
-            .border_color(color(edge))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.18 }),
-                offset: gpui::point(px(0.), px(6.)),
-                blur_radius: px(16.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .occlude()
+            .gap(px(space::HAIR))
             .role(Role::Toolbar)
             .aria_label("Capture");
         for b in BUTTONS.iter().filter(|b| match b.id {
@@ -368,62 +303,58 @@ impl CaptureLayer {
             _ => true,
         }) {
             let (host, tab, run) = (self.host.clone(), self.tab_id.clone(), b.run);
-            row = row.child(
-                self.controls
-                    .track(b.id, bar_button(theme, b, compact))
-                    .on_click(move |_, _, cx| run(&host, &tab, cx)),
-            );
+            let focus = self.focus.clone();
+            let click = move |event: &ClickEvent, window: &mut Window, cx: &mut App| {
+                // The mouse leaves the keyboard on the capture, so Return still copies it.
+                if !event.is_keyboard() {
+                    window.focus(&focus, cx);
+                }
+                run(&host, &tab, cx);
+            };
+            row = row.child(self.controls.track(b.id, bar_button(b, compact, r, click)));
         }
         let close = (self.host.clone(), self.tab_id.clone());
         row = row
-            .child(div().w(px(0.5)).h(px(20.)).mx(px(4.)).bg(separator))
-            .when(show_size, |r| {
-                r.child(
-                    div()
-                        .mx(px(4.))
-                        .text_size(px(11.))
-                        .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                            "tnum".into(),
-                            1,
-                        )])))
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(size_text.clone())),
+            .child(divider(r))
+            .when(show_size, |row| {
+                row.child(
+                    text(TextRole::Support, r.text_second, size)
+                        .mx(px(space::TIGHT))
+                        .whitespace_nowrap(),
                 )
             })
             .child(
-                div()
-                    .id("capture-close")
-                    .size(px(28.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .role(Role::Button)
-                    .aria_label("Close")
-                    .hover(|s| s.bg(color(&theme.toolbar_hover)))
-                    .active(|s| s.bg(color(&theme.toolbar_pressed)))
-                    .tooltip(bay_widgets::tooltip("Close (esc)"))
-                    .child(Icon::new("xmark").size(12.).color(color(&theme.icon)))
-                    .on_click(move |_, _, cx| {
+                IconButton::new("capture-close", "xmark", "Close (Esc)", r).on_click(
+                    move |_, _, cx| {
                         let (host, tab) = close.clone();
                         host.update(cx, |s, cx| super::close(s, &tab, cx));
-                    }),
-            );
-        let above = placed.bar_above;
+                    },
+                ),
+            )
+            .child(measure(self.measured.clone(), cx.entity().downgrade()));
+        let slide = if placed.bar_above {
+            space::LABEL
+        } else {
+            -space::LABEL
+        };
         let bar = div()
             .absolute()
             .top(px(placed.bar_top as f32))
             .left(px(left as f32))
-            .child(row.child(measure(self.measured.clone(), cx.entity().downgrade())))
-            .with_animation(
+            .child(Surface::new("capture-bar-surface", &look).child(row))
+            .with_spring(
                 SharedString::from(format!("capture-bar:{}", image.path)),
-                lift.clone(),
+                lift(),
                 move |bar, t| {
                     bay_widgets::motion_probe::sample("capture-bar", t);
-                    bar.opacity((t * 1.4).clamp(0., 1.))
-                        .mt(px(if above { 6. } else { -6. } * (1. - t)))
+                    // It shows once its width, and so its place, is known.
+                    let shown = if bar_width > 0. { t * 1.4 } else { 0. };
+                    bar.group_opacity(shown.clamp(0., 1.))
+                        .mt(px(slide * (1. - t)))
                 },
             );
+        let [light, dark] = SHADE;
+        let shade = gpui::black().opacity(if theme.dark { dark } else { light });
 
         div()
             .id("capture-result")
@@ -431,7 +362,9 @@ impl CaptureLayer {
             .inset_0()
             .track_focus(&self.focus)
             .key_context("CaptureLayer")
-            .on_key_down(cx.listener(|this, event: &KeyDownEvent, _, cx| this.key_down(event, cx)))
+            .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
+                this.key_down(event, window, cx)
+            }))
             .child(
                 div()
                     .id("capture-shade")
@@ -443,9 +376,9 @@ impl CaptureLayer {
                         let (host, tab) = shade_click.clone();
                         host.update(cx, |s, cx| super::close(s, &tab, cx));
                     })
-                    .with_animation(
+                    .with_spring(
                         SharedString::from(format!("capture-shade:{}", image.path)),
-                        lift,
+                        lift(),
                         |shade, t| {
                             bay_widgets::motion_probe::sample("capture-shade", t);
                             shade.opacity(t.clamp(0., 1.))
@@ -476,9 +409,15 @@ fn measure(measured: Rc<Cell<f32>>, layer: gpui::WeakEntity<CaptureLayer>) -> im
     .inset_0()
 }
 
-/// The lift's spring, as bouncySpring(14, 4): out quickly, a little past, and back.
-fn lift_easing(t: f32) -> f32 {
-    bay_runtime::motion::Spring::bouncy(14., 4.).progress(f64::from(t) * 0.9) as f32
+/// The lift: out quickly, a little past, and back.
+fn lift() -> SpringAnimation<f32> {
+    let spring = bay_runtime::motion::Spring::bouncy(14., 4.);
+    let config = SpringConfig::new(
+        spring.stiffness as f32,
+        spring.damping as f32,
+        spring.mass as f32,
+    );
+    SpringAnimation::new(config).to(1.).from(0.)
 }
 
 impl Render for CaptureLayer {
@@ -488,6 +427,7 @@ impl Render for CaptureLayer {
         };
         self.image = session.image.clone();
         let theme = self.theme(window, cx);
+        bay_widgets::theme_tooltips(&theme, window, cx);
         if session.phase == Phase::Markup {
             let editor = match self.editor.clone() {
                 Some(editor) => editor,

@@ -102,6 +102,7 @@ fn with_key(cx: &mut App, then: impl FnOnce(Vec<String>, [u8; 32], &mut App) + '
 }
 
 /// Writes the kit to `path` (a check's, or the one the save panel chose); `done` hears where, or None.
+#[cfg(feature = "harness")]
 pub fn save_to(path: PathBuf, text: bool, cx: &mut App) {
     with_key(cx, move |words, entropy, _| {
         let written =
@@ -177,7 +178,7 @@ pub fn share_kit(cx: &mut App) {
             .open(&path)
         {
             if file.write_all(&bytes).is_ok() {
-                crate::sharing::sheet::share_file(
+                bay_parts::share::share_file(
                     &path.to_string_lossy(),
                     "Bay Recovery Kit",
                     None,

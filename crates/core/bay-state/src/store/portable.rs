@@ -156,14 +156,32 @@ impl Browser {
                         .map(|v| v as usize)
                 })
                 .unwrap_or_default();
+            let shares = |sizes: &[JsNumber]| sizes.iter().map(|s| s.0).collect::<Vec<f64>>();
+            let (stack, stacks) = match split.stacks.as_slice() {
+                [pair] if pair.sizes.len() == 2 => (
+                    Some(Stack {
+                        index: pair.index.0 as usize,
+                        sizes: [pair.sizes[0].0, pair.sizes[1].0],
+                    }),
+                    vec![],
+                ),
+                stacks => (
+                    None,
+                    stacks
+                        .iter()
+                        .map(|s| Stack {
+                            index: s.index.0 as usize,
+                            sizes: shares(&s.sizes),
+                        })
+                        .collect(),
+                ),
+            };
             file.layouts.push(Layout::Split {
                 pages: members,
                 orientation: split.orientation.clone(),
-                sizes: split.sizes.iter().map(|s| s.0).collect(),
-                stack: split.stack.as_ref().map(|s| Stack {
-                    index: s.index.0 as usize,
-                    sizes: s.sizes.map(|n| n.0),
-                }),
+                sizes: shares(&split.sizes),
+                stack,
+                stacks,
                 focus,
             });
         }
@@ -191,13 +209,15 @@ impl Browser {
             grain: JsNumber(t.grain),
             extra: Default::default(),
         });
-        let space_id = self.create_space(
-            &name,
-            Some(&file.color),
-            Some(theme),
-            file.icon.as_deref(),
-            None,
-        );
+        let space_id = self.uncounted(|b| {
+            b.create_space(
+                &name,
+                Some(&file.color),
+                Some(theme),
+                file.icon.as_deref(),
+                None,
+            )
+        });
         let created_at = JsNumber(self.now());
         let folders: Vec<_> = file.folders.iter().map(|_| self.new_id("f")).collect();
         let mut pages = Vec::new();
@@ -272,6 +292,7 @@ impl Browser {
                 orientation,
                 sizes,
                 stack,
+                stacks,
                 focus,
             } = layout
             else {
@@ -281,6 +302,8 @@ impl Browser {
                 first_regular = Some(members[focus]);
             }
             let id = self.new_id("split");
+            let pair = stack.map(|s| (s.index, s.sizes.to_vec()));
+            let stacks = stacks.into_iter().map(|s| (s.index, s.sizes));
             let mut extra = crate::model::Extra::new();
             extra.insert("portableFocus".into(), focus.into());
             self.splits.insert(
@@ -290,17 +313,23 @@ impl Browser {
                     tab_ids: ids(members),
                     orientation,
                     sizes: sizes.into_iter().map(JsNumber).collect(),
-                    stack: stack.map(|s| SplitStack {
-                        index: JsNumber(s.index as f64),
-                        sizes: s.sizes.map(JsNumber),
-                        extra: Default::default(),
-                    }),
+                    stacks: pair
+                        .into_iter()
+                        .chain(stacks)
+                        .map(|(index, sizes)| SplitStack {
+                            index: JsNumber(index as f64),
+                            sizes: sizes.into_iter().map(JsNumber).collect(),
+                            extra: Default::default(),
+                        })
+                        .collect(),
                     extra,
                 },
             );
         }
         if let Some(i) = first_regular
-            && let Some(window) = self.main_window_for(None)
+            && let Some(window) = self
+                .main_window_for(None)
+                .filter(|w| self.window_takes(&self.windows[w], &space_id))
         {
             self.windows[&window]
                 .active_tab_ids

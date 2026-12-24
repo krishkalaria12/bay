@@ -123,11 +123,7 @@ pub fn open_easel_tab(
 
 /// A tab in the Library opened: its space shown, then the tab (Library rows' press).
 pub fn show_tab(b: &mut Browser, window_id: &str, tab_id: &str) {
-    let Some(space) = b.tabs.get(tab_id).map(|t| t.space_id.clone()) else {
-        return;
-    };
-    b.switch_space(window_id, &space);
-    b.activate(tab_id, Some(window_id));
+    b.show_tab(tab_id, window_id);
 }
 
 #[cfg(test)]

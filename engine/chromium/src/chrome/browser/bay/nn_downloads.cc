@@ -12,6 +12,7 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/functional/callback.h"
 #include "base/memory/raw_ptr.h"
 #include "base/memory/weak_ptr.h"
 #include "base/scoped_observation.h"
@@ -130,6 +131,7 @@ class Watch : public download::AllDownloadItemNotifier::Observer,
 
  private:
   // download::AllDownloadItemNotifier::Observer
+  void OnManagerInitialized(content::DownloadManager*) override;
   void OnDownloadCreated(content::DownloadManager*, DownloadItem* item) override;
   void OnDownloadUpdated(content::DownloadManager*, DownloadItem* item) override;
   void OnDownloadRemoved(content::DownloadManager*, DownloadItem* item) override;
@@ -165,6 +167,48 @@ class DownloadsState : public ProfileState {
     for (Profile* off_the_record : profile->GetAllOffTheRecordProfiles()) {
       OnOffTheRecordProfileCreated(off_the_record);
     }
+  }
+
+  // Runs |call| once the profile's download history has loaded. Before that
+  // earlier sessions' downloads are missing, and no event reports them later.
+  void WhenLoaded(base::OnceClosure call) {
+    content::DownloadManager* manager =
+        watches_.empty() ? nullptr : watches_.front()->manager();
+    if (manager && !manager->IsManagerInitialized()) {
+      waiting_.push_back(std::move(call));
+    } else {
+      std::move(call).Run();
+    }
+  }
+
+  void Loaded() {
+    for (base::OnceClosure& call : std::exchange(waiting_, {})) {
+      std::move(call).Run();
+    }
+  }
+
+  void List(Reply reply) const {
+    base::ListValue downloads;
+    for (DownloadItem* item : All()) {
+      downloads.Append(Describe(item));
+    }
+    reply.Send(base::DictValue().Set("downloads", std::move(downloads)));
+  }
+
+  void Remove(base::ListValue ids, Reply reply) {
+    base::ListValue missing;
+    for (const base::Value& id : ids) {
+      if (!id.is_string()) {
+        continue;
+      }
+      DownloadItem* item = Find(id.GetString());
+      if (!item) {
+        missing.Append(id.GetString());
+      } else if (item->GetState() != DownloadItem::IN_PROGRESS) {
+        item->Remove();
+      }
+    }
+    reply.Send(base::DictValue().Set("missing", std::move(missing)));
   }
 
   std::vector<DownloadItem*> All() const {
@@ -346,6 +390,7 @@ class DownloadsState : public ProfileState {
 
   void Release() override {
     weak_factory_.InvalidateWeakPtrs();
+    waiting_.clear();  // each replies with an error
     watches_.clear();
     entries_.clear();
   }
@@ -377,6 +422,7 @@ class DownloadsState : public ProfileState {
     }
   }
 
+  std::vector<base::OnceClosure> waiting_;
   std::vector<std::unique_ptr<Watch>> watches_;
   std::map<std::string, Entry> entries_;
   base::WeakPtrFactory<DownloadsState> weak_factory_{this};
@@ -396,6 +442,12 @@ Watch::Watch(DownloadsState* owner, Profile* profile)
         prefs::kPromptForDownload,
         profile->GetOriginalProfile()->GetPrefs()->GetBoolean(
             prefs::kPromptForDownload));
+  }
+}
+
+void Watch::OnManagerInitialized(content::DownloadManager*) {
+  if (!profile_->IsOffTheRecord()) {
+    owner_->Loaded();
   }
 }
 
@@ -434,13 +486,9 @@ NN_ENGINE_CALL(nn_downloads_list) {
   if (!call) {
     return;
   }
-  base::ListValue downloads;
-  for (download::DownloadItem* item :
-       bay::StateFor<bay::DownloadsState>(call.profile()).All()) {
-    downloads.Append(bay::Describe(item));
-  }
-  call.TakeReply().Send(
-      base::DictValue().Set("downloads", std::move(downloads)));
+  auto& state = bay::StateFor<bay::DownloadsState>(call.profile());
+  state.WhenLoaded(base::BindOnce(&bay::DownloadsState::List,
+                                  base::Unretained(&state), call.TakeReply()));
 }
 
 NN_ENGINE_CALL(nn_downloads_cancel) {
@@ -479,3 +527,17 @@ NN_ENGINE_CALL(nn_downloads_resume) {
   }
 }
 
+NN_ENGINE_CALL(nn_downloads_remove) {
+  bay::Call call(profile_dir, args_json, reply, context);
+  if (!call) {
+    return;
+  }
+  const base::ListValue* ids = call.args().FindList("ids");
+  if (!ids) {
+    return call.TakeReply().Error("no ids");
+  }
+  auto& state = bay::StateFor<bay::DownloadsState>(call.profile());
+  state.WhenLoaded(base::BindOnce(&bay::DownloadsState::Remove,
+                                  base::Unretained(&state), ids->Clone(),
+                                  call.TakeReply()));
+}

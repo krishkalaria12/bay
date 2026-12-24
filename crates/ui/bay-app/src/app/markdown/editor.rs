@@ -2,11 +2,9 @@
 //! tab tears down a draft. Only a native file selection can grant write access.
 use super::{Event, Inbound, Shell};
 use bay_runtime::markdown::MarkdownFile;
-use bay_widgets::{
-    color,
-    controls::button,
-    text_input::{TextChanged, TextInput},
-};
+use bay_theme::design::{Ground, TextRole, space};
+use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::ui::{Button, ButtonKind, ink, text, typed};
 use futures::channel::mpsc::UnboundedSender;
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Focusable, TitlebarOptions, Window, WindowAppearance,
@@ -234,6 +232,7 @@ impl Render for Editor {
             None,
             &look,
         ));
+        let roles = theme.roles(Ground::Page);
         let height = f32::from(window.viewport_size().height) - 116.;
         self.input.update(cx, |field, cx| {
             field.set_multiline_height(height, height, cx)
@@ -247,15 +246,19 @@ impl Render for Editor {
         } else {
             "Saved"
         });
-        div()
+        let status_ink = if self.error.is_some() {
+            roles.problem
+        } else {
+            roles.text_second
+        };
+        typed(div(), TextRole::Body)
             .size_full()
             .flex()
             .flex_col()
-            .p_4()
-            .gap_2()
-            .bg(color(if theme.dark { "#1E1E1E" } else { "#FAFAFA" }))
-            .text_color(color(&theme.text_primary))
-            .text_sm()
+            .p(px(space::BLOCK))
+            .gap(px(space::SMALL))
+            .bg(ink(roles.ground[0]))
+            .text_color(ink(roles.text))
             .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, window, cx| {
                 let keys = &event.keystroke;
                 if keys.key == "s"
@@ -270,10 +273,12 @@ impl Render for Editor {
                 }
             }))
             .child(
-                div()
-                    .truncate()
-                    .text_color(color(&theme.text_secondary))
-                    .child(self.file.path().to_string_lossy().into_owned()),
+                text(
+                    TextRole::Support,
+                    roles.text_second,
+                    self.file.path().to_string_lossy().into_owned(),
+                )
+                .truncate(),
             )
             .child(
                 div()
@@ -286,11 +291,11 @@ impl Render for Editor {
                 div()
                     .flex()
                     .items_center()
-                    .gap_2()
-                    .child(div().flex_1().child(status))
+                    .gap(px(space::SMALL))
+                    .child(text(TextRole::Support, status_ink, status).flex_1())
                     .when(self.warning && !self.saving, |row| {
                         row.child(
-                            button("keep-editing", "Keep Editing", false, &theme).on_click(
+                            Button::new("keep-editing", "Keep Editing", &roles).on_click(
                                 cx.listener(|this, _, window, cx| {
                                     this.warning = false;
                                     window.focus(&this.input.focus_handle(cx), cx);
@@ -299,7 +304,7 @@ impl Render for Editor {
                             ),
                         )
                         .child(
-                            button("discard", "Discard Changes", false, &theme).on_click(
+                            Button::new("discard", "Discard Changes", &roles).on_click(
                                 cx.listener(|this, _, window, _| {
                                     if this.warning && !this.saving {
                                         window.remove_window();
@@ -309,27 +314,25 @@ impl Render for Editor {
                         )
                     })
                     .when(!self.warning, |row| {
-                        row.child(
-                            button("close", "Close", false, &theme).on_click(cx.listener(
-                                |this, _, window, cx| {
-                                    if this.can_close(cx) {
-                                        window.remove_window();
-                                    }
-                                },
-                            )),
-                        )
+                        row.child(Button::new("close", "Close", &roles).on_click(cx.listener(
+                            |this, _, window, cx| {
+                                if this.can_close(cx) {
+                                    window.remove_window();
+                                }
+                            },
+                        )))
                     })
                     .child(
-                        button(
+                        Button::new(
                             "save",
                             if self.warning {
                                 "Save and Close"
                             } else {
                                 "Save"
                             },
-                            true,
-                            &theme,
+                            &roles,
                         )
+                        .kind(ButtonKind::Main)
                         .on_click(cx.listener(|this, _, window, cx| this.save(window, cx))),
                     ),
             )

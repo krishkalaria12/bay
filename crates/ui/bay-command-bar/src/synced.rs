@@ -10,11 +10,8 @@ use gpui::{App, Context, Window};
 use super::{CommandBar, Disposition};
 
 impl CommandBar {
-    pub(super) fn add_synced_tabs(&mut self, query: &str, cx: &App) {
-        if query.is_empty() {
-            return;
-        }
-        self.synced_tabs = self.host.synced_tabs(&self.window_id, query, cx);
+    /// Lists the other devices' tabs that match, in a section after the rows.
+    pub(super) fn add_synced_tabs(&mut self, cx: &App) {
         if self.synced_tabs.is_empty() {
             return;
         }
@@ -80,7 +77,7 @@ impl CommandBar {
         actions.push(
             MenuItem::action(
                 format!("behind:{}", tab.sources[0].device_id),
-                "Open in Background Tab",
+                "Open in Background",
             )
             .symbol("plus"),
         );

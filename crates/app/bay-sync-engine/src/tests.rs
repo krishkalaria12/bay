@@ -27,7 +27,9 @@ struct TestHost {
 
 impl TestHost {
     fn new(name: &str) -> Arc<Self> {
-        let mut store = Browser::new(bay_state::store::resolve_typed);
+        let mut store = Browser::new(bay_state::store::resolve_typed, || {
+            crate::host::now_ms() as f64
+        });
         // Chrome's tree has been read.
         store.bookmarks_ready.insert("default".into());
         Arc::new(Self {
@@ -397,7 +399,7 @@ fn a_broken_sync_json_locks_sync_and_writes_nothing() {
         a.ui()
             .error
             .unwrap()
-            .starts_with("Couldn't read the saved sync metadata")
+            .starts_with("Couldn’t read the saved sync metadata")
     );
     assert_eq!(a.file(SYNC_DOC), "{broken");
 }

@@ -71,6 +71,8 @@ pub enum BrowserAction {
     MarkdownOpened,
     ElementHidden,
     ElementLayout,
+    WallpaperColor,
+    WallpaperGrain,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
@@ -122,6 +124,14 @@ fn read(path: &Path) -> Option<String> {
     fs::read_to_string(path).ok()
 }
 
+/// The daily count's file; one that can't be read comes back empty, which means off.
+fn read_daily(path: &Path) -> Option<String> {
+    let missing = path
+        .symlink_metadata()
+        .is_err_and(|e| e.kind() == std::io::ErrorKind::NotFound);
+    (!missing).then(|| read(path).unwrap_or_default())
+}
+
 fn replace(path: &Path, text: &str) -> std::io::Result<()> {
     let pending = path.with_extension("tmp");
     fs::write(&pending, text)?;
@@ -154,6 +164,13 @@ impl PhoneTelemetry {
             local::LIMIT,
         );
         saved
+    }
+
+    fn save_daily(&self, daily: &Daily) -> bool {
+        let path = self.dir.join(DAILY_DOC);
+        let text = daily.document();
+        // A refusal that can't be renamed into place is written over the old file: a partial one means off.
+        replace(&path, &text).is_ok() || (!daily.on() && fs::write(&path, &text).is_ok())
     }
 
     async fn post(&self, http: &dyn HttpClient, body: &Value) -> u16 {
@@ -189,7 +206,7 @@ impl PhoneTelemetry {
             read(&dir.join(QUEUE_DOC)).as_deref(),
         );
         let daily = Daily::read(
-            read(&dir.join(DAILY_DOC)).as_deref(),
+            read_daily(&dir.join(DAILY_DOC)).as_deref(),
             now,
             getrandom::u32().unwrap_or_default() % 300_000,
         );
@@ -248,6 +265,21 @@ impl PhoneTelemetry {
             client.set_sharing(false, String::new(), now);
         }
         client.saved.sharing
+    }
+
+    pub fn daily_count(&self) -> bool {
+        self.lock().daily.on()
+    }
+
+    /// The daily count's own switch; whether it is on now. Off drops what waits and ignores a late answer.
+    pub fn set_daily_count(&self, on: bool, now_ms: i64) -> bool {
+        let mut state = self.lock();
+        let now = now_ms as f64;
+        state.daily.set_on(on, now);
+        if !self.save_daily(&state.daily) && on {
+            state.daily.set_on(false, now);
+        }
+        state.daily.on()
     }
 
     /// The OS can repeat an interval on every launch. Compare a whole batch with one cursor
@@ -347,15 +379,16 @@ impl PhoneTelemetry {
             let mut state = self.lock();
             let count = state.daily.prepare(now, random_id(now), &self.resource);
             if count.is_some() {
-                let _ = replace(&self.dir.join(DAILY_DOC), &state.daily.document());
+                self.save_daily(&state.daily);
             }
             count
         };
-        if let Some(body) = count {
+        if let Some((ticket, body)) = count {
             let status = self.post(http.as_ref(), &body).await;
             let mut state = self.lock();
-            state.daily.completed(status, now);
-            let _ = replace(&self.dir.join(DAILY_DOC), &state.daily.document());
+            if state.daily.completed(ticket, status, now) {
+                self.save_daily(&state.daily);
+            }
         }
         let delivery = self.lock().client.prepare(now, &self.resource);
         if let Some(delivery) = delivery {
@@ -426,6 +459,27 @@ mod tests {
                     && !body.contains("23.4")
             );
         }
+    }
+
+    #[test]
+    fn both_switches_off_send_nothing_and_a_reopened_app_stays_off() {
+        let dir = tempfile::tempdir().unwrap();
+        let sink = Arc::new(Sink::default());
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        assert!(phone.daily_count() && !phone.sharing());
+        assert!(!phone.set_daily_count(false, START));
+        pollster::block_on(phone.tick(sink.clone(), START + 60_000));
+        drop(phone);
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        assert!(!phone.daily_count());
+        pollster::block_on(phone.tick(sink.clone(), START + 2 * 86_400_000));
+        assert!(sink.0.lock().unwrap().is_empty());
+
+        assert!(phone.set_daily_count(true, START + 2 * 86_400_000));
+        pollster::block_on(phone.tick(sink.clone(), START + 2 * 86_400_000 + 600_000));
+        assert_eq!(sink.0.lock().unwrap().len(), 1);
+        fs::write(dir.path().join(DAILY_DOC), "{").unwrap();
+        assert!(!open(dir.path(), SettingsPlatform::Ios, true).daily_count());
     }
 
     #[test]

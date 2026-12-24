@@ -745,7 +745,9 @@ private fun TabCard(
                         // Unclipped: a card scrolled out of sight still has its place, which boundsInRoot cuts to nothing.
                         browser.cardFrames[tab.id] = Rect(it.positionInRoot(), it.size.toSize())
                     }
-                    .carry(drop, Landing.Card(tab.id), enabled = !selecting && !dismissing, tap = ::choose, hold = { browser.showPinMenu(tab) })
+                    // A lambda, not ::choose: two references to a local function are equal whatever they captured, so
+                    // `carry` kept the first one, and a tap while selecting opened the tab.
+                    .carry(drop, Landing.Card(tab.id), enabled = !selecting && !dismissing, tap = { choose() }, hold = { browser.showPinMenu(tab) })
                     .clip(shape)
                     .background(if (tab.private) Color(0xFF171717) else Theme.colors.surface, shape)
                     .border(if (marked) 2.5.dp else 1.dp, if (marked) tint else Theme.colors.hairline, shape),

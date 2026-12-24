@@ -17,3 +17,10 @@ pub mod network;
 pub mod protocol;
 pub mod release;
 pub mod view;
+
+/// Takes a lock, also after a thread panicked while holding it. Only for state that is whole after every statement.
+pub fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}

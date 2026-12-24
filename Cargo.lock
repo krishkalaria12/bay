@@ -806,6 +806,7 @@ dependencies = [
  "bay-new-tab",
  "bay-onboarding",
  "bay-pages",
+ "bay-parts",
  "bay-platform",
  "bay-plugins",
  "bay-plugins-ui",
@@ -839,7 +840,6 @@ name = "bay-calendar"
 version = "0.1.0"
 dependencies = [
  "bay-host",
- "bay-new-tab",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -855,8 +855,7 @@ name = "bay-capture"
 version = "0.1.0"
 dependencies = [
  "bay-host",
- "bay-library",
- "bay-media",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -872,6 +871,7 @@ name = "bay-cli"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bay-plugin-network",
  "bay-plugins",
  "bay-runtime",
  "bay-script-engine",
@@ -912,8 +912,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-host",
- "bay-library",
- "bay-pages",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1011,7 +1010,6 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-host",
- "bay-media",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1065,6 +1063,7 @@ dependencies = [
  "bay-engine",
  "bay-host",
  "bay-import",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-secrets",
@@ -1082,7 +1081,7 @@ version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
  "bay-host",
- "bay-pages",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-secrets",
@@ -1133,7 +1132,6 @@ dependencies = [
  "bay-core",
  "bay-host",
  "bay-live",
- "bay-new-tab",
  "bay-platform",
  "bay-runtime",
  "bay-secrets",
@@ -1167,7 +1165,7 @@ name = "bay-new-tab"
 version = "0.1.0"
 dependencies = [
  "bay-host",
- "bay-import-ui",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1184,7 +1182,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-host",
- "bay-import-ui",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1200,8 +1198,7 @@ version = "0.1.0"
 dependencies = [
  "bay-core",
  "bay-host",
- "bay-import-ui",
- "bay-new-tab",
+ "bay-parts",
  "bay-platform",
  "bay-runtime",
  "bay-state",
@@ -1209,6 +1206,24 @@ dependencies = [
  "bay-widgets",
  "futures",
  "gpui",
+ "serde_json",
+]
+
+[[package]]
+name = "bay-parts"
+version = "0.1.0"
+dependencies = [
+ "bay-core",
+ "bay-host",
+ "bay-import",
+ "bay-platform",
+ "bay-runtime",
+ "bay-state",
+ "bay-theme",
+ "bay-widgets",
+ "futures",
+ "gpui",
+ "image",
  "serde_json",
 ]
 
@@ -1241,6 +1256,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "bay-plugin-network"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-plugins",
+ "bay-runtime",
+ "futures-util",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
+]
+
+[[package]]
 name = "bay-plugins"
 version = "0.1.0"
 dependencies = [
@@ -1248,6 +1278,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-tempfile",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "libc",
  "png",
  "semver",
@@ -1270,7 +1301,6 @@ dependencies = [
  "bay-plugins",
  "bay-runtime",
  "bay-secrets",
- "bay-settings",
  "bay-state",
  "bay-theme",
  "bay-widgets",
@@ -1293,14 +1323,13 @@ dependencies = [
  "bay-state",
  "bay-telemetry",
  "chrono",
- "core-foundation",
  "ed25519-dalek",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",
  "percent-encoding",
  "regex",
- "security-framework",
+ "same-file",
  "semver",
  "serde",
  "serde_json",
@@ -1362,6 +1391,7 @@ dependencies = [
  "gpui",
  "image",
  "serde_json",
+ "zeroize",
 ]
 
 [[package]]
@@ -1371,7 +1401,6 @@ dependencies = [
  "bay-host",
  "bay-platform",
  "bay-runtime",
- "bay-settings",
  "bay-state",
  "bay-theme",
  "bay-widgets",
@@ -1483,7 +1512,6 @@ name = "bay-theme"
 version = "0.1.0"
 dependencies = [
  "bay-state",
- "serde",
  "serde_json",
 ]
 
@@ -3680,8 +3708,6 @@ dependencies = [
 [[package]]
 name = "gpui_renderer_d3d11"
 version = "0.3.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45d177a9bb51b2ce8ec40209b89bee463d9571e4cb6844546ee8455512e07447"
 dependencies = [
  "anyhow",
  "etagere",
@@ -9870,6 +9896,7 @@ name = "xtask"
 version = "0.1.0"
 dependencies = [
  "cbindgen",
+ "proc-macro2",
  "regex",
  "serde_json",
 ]

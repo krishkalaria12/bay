@@ -107,23 +107,37 @@ pub enum FolderMode {
 /// More links than this ask first (openFolder's "Open N tabs?").
 pub const FOLDER_CONFIRM_OVER: usize = 15;
 
-/// The folder's links, every level down, in order.
-pub fn folder_urls(b: &Browser, folder_id: &str) -> Vec<String> {
+/// The folder's links, every level down, in order: each one's address and title.
+fn folder_pages(b: &Browser, folder_id: &str) -> Vec<(String, String)> {
     b.bookmarks
         .folder_links(folder_id)
         .into_iter()
         .filter_map(|n| match n {
-            bay_state::store::BookmarkNode::Url { url, .. } => Some(url.clone()),
+            bay_state::store::BookmarkNode::Url { url, title, .. } => {
+                Some((url.clone(), title.clone()))
+            }
             bay_state::store::BookmarkNode::Folder { .. } => None,
         })
+        .collect()
+}
+
+/// The folder's addresses, every level down, in order.
+pub fn folder_urls(b: &Browser, folder_id: &str) -> Vec<String> {
+    folder_pages(b, folder_id)
+        .into_iter()
+        .map(|(url, _)| url)
         .collect()
 }
 
 /// Opens every link in the folder (openFolder), in the folder's order whatever the new-tab position setting: the first
 /// in front, the rest behind it. A new window from a private one stays private.
 pub fn open_folder(b: &mut Browser, folder_id: &str, window_id: Option<&str>, mode: FolderMode) {
-    let urls = folder_urls(b, folder_id);
-    let Some((first, rest)) = urls.split_first() else {
+    b.opening_together(|b| open_pages(b, folder_id, window_id, mode));
+}
+
+fn open_pages(b: &mut Browser, folder_id: &str, window_id: Option<&str>, mode: FolderMode) {
+    let pages = folder_pages(b, folder_id);
+    let Some(((first, _), rest)) = pages.split_first() else {
         return;
     };
     let id = b.resolve_window_id(window_id);
@@ -153,7 +167,7 @@ pub fn open_folder(b: &mut Browser, folder_id: &str, window_id: Option<&str>, mo
             (created, shown)
         }
     };
-    for url in rest {
+    for (url, title) in rest {
         let key = b
             .windows
             .get(&window)
@@ -173,6 +187,10 @@ pub fn open_folder(b: &mut Browser, folder_id: &str, window_id: Option<&str>, mo
                 ..Default::default()
             },
         );
+        // A tab that waits to load shows its bookmark's title.
+        if let Some(tab) = opened.as_ref().and_then(|id| b.tabs.get_mut(id)) {
+            tab.title.clone_from(title);
+        }
         after = opened.or(after);
     }
 }

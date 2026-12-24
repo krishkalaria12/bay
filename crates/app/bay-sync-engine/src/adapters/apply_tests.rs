@@ -1,11 +1,15 @@
 use std::sync::{Arc, Mutex};
 
 use bay_core::sync::scope::Adapter;
-use bay_state::{Browser, DataDir};
+use bay_state::store::{CreateWindow, HistoryEntry, NewTab};
+use bay_state::{Browser, DataDir, JsNumber};
 use indexmap::{IndexMap, IndexSet};
 use serde_json::{Map, Value, json};
 
-use super::{BookmarksAdapter, BoostsAdapter, PasswordsAdapter, PasswordsState, SavedLogin};
+use super::devices::device_tabs;
+use super::{
+    BookmarksAdapter, BoostsAdapter, HistoryAdapter, PasswordsAdapter, PasswordsState, SavedLogin,
+};
 use crate::{BoostsWork, Host, StoreWork};
 
 struct TestHost {
@@ -17,7 +21,9 @@ struct TestHost {
 
 impl TestHost {
     fn new(dir: DataDir) -> Arc<Self> {
-        let mut store = Browser::new(bay_state::store::resolve_typed);
+        let mut store = Browser::new(bay_state::store::resolve_typed, || {
+            crate::host::now_ms() as f64
+        });
         store.bookmarks_ready.insert("default".into());
         Arc::new(Self {
             store: Mutex::new(store),
@@ -161,4 +167,90 @@ fn malformed_visible_bookmarks_leave_the_existing_tree_untouched() {
         assert_eq!(host.store.lock().unwrap().bookmarks, before);
     }
     assert!(host.calls.lock().unwrap().is_empty());
+}
+
+fn visited(url: &str, at: f64) -> HistoryEntry {
+    HistoryEntry {
+        url: url.into(),
+        title: "Page".into(),
+        favicon: None,
+        visits: JsNumber(2.),
+        last_visit: JsNumber(at),
+        visit_times: Some(vec![JsNumber(at - 5.), JsNumber(at)]),
+    }
+}
+
+#[test]
+fn spaces_sharing_a_profile_sync_one_history() {
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    let now = host.now() as f64;
+    let mut adapter = HistoryAdapter::new(host.clone(), "default");
+    assert!(adapter.extract(&|_| None).is_none(), "not read yet");
+    let work = {
+        let mut b = host.store.lock().unwrap();
+        let work = b.create_space("Work", None, None, None, Some("default"));
+        b.set_history_view(
+            "",
+            vec![
+                visited("https://a.example/", now - 20.),
+                visited("https://b.example/", now - 10.),
+            ],
+        );
+        work
+    };
+    let sent = adapter.extract(&|_| None).unwrap().values;
+    assert_eq!(
+        json!(sent).to_string(),
+        format!(
+            r#"{{"h:https://b.example/":{{"t":"Page","n":2,"vt":[{},{}]}},"h:https://a.example/":{{"t":"Page","n":2,"vt":[{},{}]}}}}"#,
+            now - 15.,
+            now - 10.,
+            now - 25.,
+            now - 20.
+        )
+    );
+    // Another device visited one page and removed the other: every space sees both.
+    let mut remote = sent.clone();
+    remote.shift_remove("h:https://a.example/");
+    remote.insert(
+        "h:https://c.example/".into(),
+        json!({ "t": "C", "n": 1, "vt": [now - 1.] }),
+    );
+    let changed = IndexSet::from(["h:https://a.example/".into(), "h:https://c.example/".into()]);
+    assert!(adapter.apply(&remote, &changed, &|key| sent.get(key).cloned()));
+    assert_eq!(
+        *host.calls.lock().unwrap(),
+        ["nn_history_add", "nn_history_delete_urls"]
+    );
+    let b = host.store.lock().unwrap();
+    for space in ["default", &work] {
+        let urls: Vec<&str> = b.history_of(space).iter().map(|h| h.url.as_str()).collect();
+        assert_eq!(urls, ["https://c.example/", "https://b.example/"]);
+    }
+}
+
+#[test]
+fn tabs_waiting_to_load_show_on_the_other_devices() {
+    let root = tempfile::tempdir().unwrap();
+    let host = TestHost::new(DataDir::new(root.path()));
+    let mut b = Browser::new(bay_state::store::resolve_typed, || {
+        crate::host::now_ms() as f64
+    });
+    let w = b.create_window(CreateWindow {
+        url: Some("https://shown.example/".into()),
+        ..Default::default()
+    });
+    b.opening_together(|b| {
+        for i in 0..7 {
+            let tab = NewTab {
+                url: Some(format!("https://t{i}.example/")),
+                background: true,
+                ..Default::default()
+            };
+            b.new_tab(&w, tab).unwrap();
+        }
+    });
+    assert_eq!(b.tabs.values().filter(|t| t.is_unloaded()).count(), 2);
+    assert_eq!(device_tabs(&b, "default", host.as_ref()).len(), 8);
 }

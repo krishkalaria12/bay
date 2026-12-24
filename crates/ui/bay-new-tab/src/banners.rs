@@ -5,11 +5,18 @@ use std::time::Duration;
 
 use bay_runtime::motion::Spring;
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{AnyElement, App, Global, MouseButton, SharedString, div, img, prelude::*, px};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, Surface, SurfaceRole, icon_tile,
+    ink, picture_button, solid_look, text,
+};
+use bay_widgets::{Icon, motion};
+use gpui::{AnyElement, App, Div, Global, MouseButton, SharedString, div, img, prelude::*, px};
 
-use super::motion;
-use crate::NewTab;
+use crate::{FOOT, INSET, NewTab, over_page};
+
+/// How wide a banner is.
+const WIDTH: f32 = 320.;
 
 #[derive(Clone, Copy, Default)]
 struct State {
@@ -37,10 +44,10 @@ fn state(window: &str, check_in: bool, cx: &mut App) -> State {
         .or_default()
 }
 
-fn hover(window: &str, check_in: bool, hovered: bool, cx: &mut App) {
+fn hover(window: &str, hovered: bool, cx: &mut App) {
     cx.default_global::<Banners>()
         .0
-        .entry((window.to_owned(), check_in))
+        .entry((window.to_owned(), true))
         .or_default()
         .hovered = hovered;
     cx.refresh_windows();
@@ -100,85 +107,138 @@ fn leave(
     cx.refresh_windows();
 }
 
-fn close(view: &NewTab, theme: &Theme, check_in: bool) -> AnyElement {
-    let view_id = view.id.to_owned();
-    let host = view.host.clone();
-    let fill = color(if theme.dark { "#FFFFFF14" } else { "#00000033" });
-    let hover = color(if theme.dark { "#FFFFFF4D" } else { "#0000004D" });
-    div()
-        .id(if check_in {
-            "check-in-dismiss"
-        } else {
-            "telemetry-dismiss"
-        })
-        .absolute()
-        .right(px(-8.))
-        .top(px(-8.))
-        .size(px(23.))
-        .rounded(px(11.5))
-        .bg(fill)
-        .hover(move |d| d.bg(hover))
-        .border(px(1.))
-        .border_color(color(if theme.dark { "#FFFFFF1F" } else { "#00000014" }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(bay_widgets::tooltip("Dismiss"))
-        .role(gpui::Role::Button)
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
-        .aria_label("Dismiss")
-        .on_click(move |_, _, cx| {
-            leave(&host, &view_id, check_in, false, None, cx);
-        })
-        .child(
-            Icon::new("xmark")
-                .size(10.)
-                .weight(500)
-                .color(color("#FFFFFFE6")),
-        )
-        .into_any_element()
+fn close(view: &NewTab, roles: &Roles, check_in: bool) -> IconButton {
+    let (host, window) = (view.host.clone(), view.id.to_owned());
+    let id = if check_in {
+        "check-in-dismiss"
+    } else {
+        "telemetry-dismiss"
+    };
+    IconButton::new(id, "xmark", "Dismiss", roles)
+        .size(IconButtonSize::Small)
+        .on_click(move |_, _, cx| leave(&host, &window, check_in, false, None, cx))
 }
 
-fn action(view: &NewTab, theme: &Theme, share: bool) -> AnyElement {
-    let (host, window) = (view.host.clone(), view.id.to_owned());
-    let (base, hover, pressed) = if theme.dark {
-        ("#FFFFFF17", "#FFFFFF24", "#FFFFFF2E")
-    } else {
-        ("#0000000D", "#00000017", "#0000001F")
-    };
-    let title = if share { "Share" } else { "Not now" };
-    div()
-        .id(if share {
-            "telemetry-share"
-        } else {
-            "telemetry-not-now"
-        })
+/// Asks how Bay is going. All of it but the close button opens feedback.
+fn check_in_body(view: &NewTab, roles: &Roles) -> Div {
+    const PICTURE: f32 = 37.;
+    let window = || view.id.to_owned();
+    let (over, down, up, out) = (window(), window(), window(), window());
+    let words = div()
         .flex_1()
-        .h(px(26.))
-        .rounded(px(7.))
-        .bg(color(base))
-        .hover(move |d| d.bg(color(hover)))
-        .active(move |d| d.bg(color(pressed)))
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(space::HAIR))
+        .child(text(TextRole::Label, roles.text, "How are you liking Bay?").truncate())
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::TIGHT))
+                .child(text(
+                    TextRole::Support,
+                    roles.text_second,
+                    "Leave us feedback",
+                ))
+                .child(
+                    Icon::new("arrow.up.right")
+                        .size(9.)
+                        .weight(500)
+                        .color(ink(roles.text_second)),
+                ),
+        );
+    let feedback = div()
+        .id("check-in-feedback")
+        .child(motion::probe(view.id, "check-in-feedback"))
+        .flex_1()
+        .min_w_0()
         .flex()
         .items_center()
-        .justify_center()
-        .text_size(px(12.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color(if theme.dark { "#FFFFFFD9" } else { "#000000CC" }))
-        .role(gpui::Role::Button)
-        .focusable()
-        .tab_stop(true)
-        .keyboard_click_on_key_down()
-        .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
-        .aria_label(title)
-        .on_click(move |_, _, cx| {
-            leave(&host, &window, false, false, Some(share), cx);
-        })
-        .child(title)
-        .into_any_element()
+        .gap(px(space::ITEM))
+        .rounded(px(corner::CONTROL))
+        .on_hover(move |hovered, _, cx| hover(&over, *hovered, cx))
+        .on_mouse_down(MouseButton::Left, move |_, _, cx| press(&down, true, cx))
+        .on_mouse_up(MouseButton::Left, move |_, _, cx| press(&up, false, cx))
+        .on_mouse_up_out(MouseButton::Left, move |_, _, cx| press(&out, false, cx))
+        .child(
+            img(bay_parts::import::app_icon())
+                .flex_none()
+                .size(px(PICTURE)),
+        )
+        .child(words);
+    let (host, window) = (view.host.clone(), window());
+    div()
+        .p(px(space::SMALL))
+        .flex()
+        .items_center()
+        .gap(px(space::TIGHT))
+        .child(picture_button(
+            feedback,
+            "How are you liking Bay? Leave us feedback",
+            corner::CONTROL,
+            roles,
+            move |_, _, cx| leave(&host, &window, true, true, None, cx),
+        ))
+        .child(close(view, roles, true))
+}
+
+/// Asks whether Bay may send crash reports and usage. Neither answer stands out.
+fn telemetry_body(view: &NewTab, roles: &Roles) -> Div {
+    let answer = |id: &'static str, title: &'static str, share: bool| {
+        let (host, window) = (view.host.clone(), view.id.to_owned());
+        Button::new(id, title, roles)
+            .size(ButtonSize::Small)
+            .on_click(move |_, _, cx| leave(&host, &window, false, false, Some(share), cx))
+    };
+    let host = view.host.clone();
+    let sent = Button::new("telemetry-details", "What\u{2019}s Sent", roles)
+        .kind(ButtonKind::Plain)
+        .size(ButtonSize::Small)
+        .on_click(move |_, _, cx| host.whats_sent(cx));
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .gap(px(space::HAIR))
+        .child(
+            text(TextRole::Label, roles.text, "Help fix Bay?").pr(px(IconButtonSize::Small.side())),
+        )
+        .child(text(
+            TextRole::Support,
+            roles.text_second,
+            "Share anonymous crash reports and usage stats. You can turn off the separate daily count in Settings.",
+        ));
+    div()
+        .p(px(space::ROW))
+        .flex()
+        .flex_col()
+        .gap(px(space::ROW))
+        .child(
+            div()
+                .flex()
+                .gap(px(space::ITEM))
+                .child(icon_tile(roles, "stethoscope"))
+                .child(words),
+        )
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SMALL))
+                .child(sent)
+                .child(div().flex_1())
+                .child(answer("telemetry-not-now", "Not Now", false))
+                .child(answer("telemetry-share", "Share", true)),
+        )
+        .child(
+            div()
+                .absolute()
+                .top(px(space::SMALL))
+                .right(px(space::SMALL))
+                .child(close(view, roles, false)),
+        )
 }
 
 pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> AnyElement {
@@ -209,7 +269,7 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
     } else {
         1.
     };
-    let spring_scale = motion::spring(
+    let scale = motion::spring(
         view.id,
         &format!("{id}-scale"),
         1.,
@@ -221,188 +281,33 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
         motion::timing(
             view.id,
             &format!("{id}-leave-scale"),
-            f64::from(spring_scale),
+            f64::from(scale),
             0.98,
             (0.22, 0., motion::QUAD_OUT),
             cx,
         )
     } else {
-        motion::spring(
-            view.id,
-            &format!("{id}-scale"),
-            1.,
-            target,
-            Spring::response(0.2, 0.5),
-            cx,
-        )
+        scale
     };
-    let w = view.id.to_owned();
-    let primary = color(if theme.dark { "#FFFFFFCC" } else { "#000000CC" });
-    let secondary = color(if theme.dark { "#FFFFFF99" } else { "#00000087" });
-    let card = div()
+    let look = solid_look(SurfaceRole::Toast, theme);
+    let body = if check_in {
+        check_in_body(view, &look.roles)
+    } else {
+        telemetry_body(view, &look.roles)
+    };
+    div()
         .child(motion::probe(view.id, id))
         .id(SharedString::from(format!("new-tab-{id}")))
         .absolute()
-        .left(px(8.))
-        .top(px(8.))
-        .w(px(if check_in { 266. } else { 284. }))
-        .rounded(px(10.))
-        .border(px(1.))
-        .border_color(color(if theme.dark { "#FFFFFF0A" } else { "#00000014" }))
-        .bg(color(if theme.dark { "#FFFFFF17" } else { "#FFFFFF80" }))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., if theme.dark { 0.3 } else { 0.1 }),
-            offset: gpui::point(px(0.), px(8.)),
-            blur_radius: px(24.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .opacity(opacity)
+        .right(px(INSET))
+        .bottom(px(FOOT))
+        .w(px(WIDTH))
         .when(s.leaving, |d| d.pointer_events_none())
         .scale(scale)
-        .occlude()
-        .on_hover(move |over, _, cx| hover(&w, check_in, *over, cx));
-    let card = if check_in {
-        let (host, w) = (view.host.clone(), view.id.to_owned());
-        let (down, up, out) = (view.id.to_owned(), view.id.to_owned(), view.id.to_owned());
-        card.h(px(53.))
-            .on_mouse_down(MouseButton::Left, move |_, _, cx| press(&down, true, cx))
-            .on_mouse_up(MouseButton::Left, move |_, _, cx| press(&up, false, cx))
-            .on_mouse_up_out(MouseButton::Left, move |_, _, cx| press(&out, false, cx))
-            .child(
-                div()
-                    .id("check-in-feedback")
-                    .child(motion::probe(view.id, "check-in-feedback"))
-                    .size_full()
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .role(gpui::Role::Button)
-                    .focusable()
-                    .tab_stop(true)
-                    .keyboard_click_on_key_down()
-                    .on_focus_visible_paint(bay_widgets::controls::focus_ring(theme.dark))
-                    .aria_label("How are you liking Bay? Leave us feedback")
-                    .on_click(move |_, _, cx| {
-                        leave(&host, &w, true, true, None, cx);
-                    })
-                    .child(
-                        div()
-                            .size(px(37.))
-                            .rounded(px(6.))
-                            .overflow_hidden()
-                            .child(img(bay_import_ui::app_icon()).size(px(37.))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .pl(px(4.))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(13.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(primary)
-                                    .child("How are you liking Bay?"),
-                            )
-                            .child(
-                                div()
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(3.))
-                                    .text_size(px(12.))
-                                    .text_color(secondary)
-                                    .child("Leave us feedback")
-                                    .child(
-                                        Icon::new("arrow.up.right")
-                                            .size(9.)
-                                            .weight(500)
-                                            .color(secondary),
-                                    ),
-                            ),
-                    ),
-            )
-    } else {
-        let host = view.host.clone();
-        let body = "Share anonymous crash reports and usage stats. A daily count is sent either way. What's Sent";
-        let link = body.len() - "What's Sent".len()..body.len();
-        let text = gpui::StyledText::new(body).with_highlights([(
-            link.clone(),
-            gpui::HighlightStyle {
-                underline: Some(gpui::UnderlineStyle {
-                    thickness: px(1.),
-                    color: Some(secondary.into()),
-                    wavy: false,
-                }),
-                ..Default::default()
-            },
-        )]);
-        card.p(px(12.))
-            .flex()
-            .flex_col()
-            .gap(px(12.))
-            .child(
-                div()
-                    .flex()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .size(px(30.))
-                            .flex_none()
-                            .rounded(px(7.))
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .bg(color(if theme.dark { "#FFFFFF14" } else { "#0000000A" }))
-                            .child(
-                                Icon::new("stethoscope").size(14.).weight(500).color(color(
-                                    if theme.dark { "#FFFFFFCC" } else { "#000000B3" },
-                                )),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_weight(gpui::FontWeight::MEDIUM)
-                                    .text_color(primary)
-                                    .child("Help fix Bay?"),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .line_height(px(15.))
-                                    .text_color(secondary)
-                                    .child(
-                                        gpui::InteractiveText::new("telemetry-details", text)
-                                            .on_click(vec![link], move |_, _, cx| {
-                                                host.whats_sent(cx)
-                                            }),
-                                    ),
-                            ),
-                    ),
-            )
-            .child(
-                div()
-                    .flex()
-                    .gap(px(8.))
-                    .child(action(view, theme, false))
-                    .child(action(view, theme, true)),
-            )
-    };
-    card.when(s.hovered && !s.leaving, |d| {
-        d.child(close(view, theme, check_in))
-    })
-    .into_any_element()
+        .child(
+            Surface::new("banner-surface", &look)
+                .shown(opacity)
+                .child(over_page(body)),
+        )
+        .into_any_element()
 }

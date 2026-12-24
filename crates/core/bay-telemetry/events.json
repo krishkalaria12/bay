@@ -7,16 +7,26 @@
   "events": {
     "app_launched": {
       "group": "Speed",
-      "line": "Launch time, memory size, tab and window counts, engine match, whether deleted space data awaits cleanup, previous session status and whether the computer restarted after an unclean exit.",
+      "line": "Launch time, memory size, tab and window counts, whether an external-link launch opened only Little Bay without creating a main window, engine match, whether deleted space data awaits cleanup, previous session status, whether the saved session loaded, was damaged, came from another version or could not be read, and whether the computer restarted after an unclean exit.",
       "fields": {
         "launch_ms": "number",
         "memory_gb": "number",
         "tabs": "number",
         "windows": "number",
+        "link_only_startup": "boolean",
         "rebooted_since": "boolean",
         "engine_match": "boolean",
         "profile_cleanup_pending": "boolean",
-        "previous_session": ["none", "clean", "unclean"]
+        "previous_session": ["none", "clean", "unclean"],
+        "session_load": ["ok", "damaged", "other_version", "unreadable"]
+      }
+    },
+    "blocker_ready": {
+      "group": "Speed",
+      "line": "How long after launch ad blocking was ready, and whether it used saved rules, the rules that come with Bay or rules it had to prepare.",
+      "fields": {
+        "ready_ms": "number",
+        "ready_from": ["cache", "stand_in", "lists"]
       }
     },
     "app_updated": {
@@ -28,14 +38,15 @@
     },
     "app_session_ended": {
       "group": "Usage",
-      "line": "How many minutes the session lasted.",
+      "line": "How many minutes the session lasted, and whether the system or another program ended it.",
       "fields": {
-        "duration_minutes": "number"
+        "duration_minutes": "number",
+        "terminated": "boolean"
       }
     },
     "browser_action": {
       "group": "Usage",
-      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, and imports and exports of Spaces and preferences.",
+      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tabs shared from their menu, tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts Downloads lists cleared and put back, tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, wallpaper color and grain changes, images and links dropped onto Easels, and imports and exports of Spaces and preferences.",
       "fields": {
         "action": [
           "find_case",
@@ -99,17 +110,32 @@
           "preferences_exported",
           "element_hidden",
           "element_layout",
+          "wallpaper_color",
+          "wallpaper_grain",
+          "easel_image_drop",
+          "easel_link_drop",
           "space_export",
-          "space_import"
+          "space_import",
+          "downloads_cleared",
+          "downloads_restored",
+          "tab_share_opened"
         ]
       }
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel and choose each result type and position range (0, 1–2, 3–5 or 6+). Counts of Open search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, interrupted space swipes, background pages warmed for space swipes, download animations, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of fullscreen returns after Picture in Picture and whether a frame was available during the switch. No images are sent.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Open Search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. How often you press the skip buttons in Picture in Picture. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out.",
       "fields": {
         "period_minutes": "number",
+        "session_saves_failed": "number",
+        "session_saves_recovered": "number",
+        "removed_downloads_reported": "number",
+        "library_saves_failed": "number",
+        "library_saves_recovered": "number",
+        "passwords_not_imported": "number",
+        "password_changes_failed": "number",
         "tabs_opened": "number",
+        "tabs_held_back": "number",
         "windows_opened": "number",
         "new_tab_search_activations": "number",
         "chromium_tabs_grouped": "number",
@@ -129,6 +155,11 @@
         "sidebar_toggled": "number",
         "spaces_switched": "number",
         "splits_opened": "number",
+        "split_divider_evened": "number",
+        "split_divider_keys": "number",
+        "sidebar_rows_focus": "number",
+        "tab_strip_focus": "number",
+        "strip_keyboard_actions": "number",
         "command_bar_opened": "number",
         "command_bar_completions_opened": "number",
         "command_bar_completions_rejected": "number",
@@ -154,6 +185,8 @@
         "little_windows_opened": "number",
         "easels_created": "number",
         "library_opened": "number",
+        "library_swipes_opened": "number",
+        "library_swipes_closed": "number",
         "space_swipes_recovered": "number",
         "import_opened": "number",
         "extensions_opened": "number",
@@ -186,7 +219,13 @@
         "screenshots_taken": "number",
         "engine_rejected": "number",
         "engine_process_gone": "number",
+        "engine_pip_skips": "number",
         "folders_created": "number",
+        "tours_finished": "number",
+        "tours_skipped": "number",
+        "download_actions_panel": "number",
+        "download_actions_library": "number",
+        "download_actions_sidebar": "number",
         "live_folders_opened": "number",
         "feeds_subscribed": "number",
         "boosts_opened": "number",
@@ -199,7 +238,10 @@
         "space_swipe_previews": "number",
         "fullscreen_pip_with_frame": "number",
         "fullscreen_pip_without_frame": "number",
+        "fullscreen_returned_live": "number",
         "command_bar_new_tab_switches": "number",
+        "command_bar_suggestions_failed": "number",
+        "command_bar_tabs_searched_web": "number",
         "favicon_stale_replies": "number",
         "window_caption_clicks": "number",
         "window_controls_revealed": "number",
@@ -219,11 +261,13 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs, and whether the window controls bar is hidden.",
+      "line": "Daily counts of spaces, windows and tabs, without private windows and Peek, whether each window keeps to one space, whether the window controls bar is hidden, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
         "setting_tabs": "number",
+        "setting_glass": ["solid", "glass", "unsupported", "accessibility"],
+        "setting_one_window_per_space": "boolean",
         "setting_window_controls_hidden": "boolean"
       }
     },
@@ -248,13 +292,29 @@
           "plugins",
           "advanced",
           "spaces",
-          "engines"
+          "engines",
+          "apps"
         ]
       }
     },
+    "settings_search_ended": {
+      "group": "Usage",
+      "line": "Whether a Settings search led to a setting, or found nothing.",
+      "fields": {
+        "result": ["opened", "needs_another", "not_found"]
+      }
+    },
+    "page_prompt_answered": {
+      "group": "Usage",
+      "line": "Which kind of prompt a page showed, such as a permission or a password to save, and whether you accepted, refused or closed it. Never the site or what it asked for. Private windows are not counted.",
+      "fields": {
+        "prompt": ["popups", "device", "permission", "external_app", "password", "autofill"],
+        "answer": ["accepted", "refused", "closed"]
+      }
+    },
     "daily_active": {
-      "group": "Even with sharing off",
-      "line": "One daily count with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID.",
+      "group": "The daily count",
+      "line": "One count a day while the daily count is on, with app version, channel, OS family and major version, CPU architecture and first, weekly and monthly activity flags. No install or session ID. It has its own switch.",
       "fields": {
         "os_major": "number",
         "first": "boolean",
@@ -264,8 +324,9 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, CPU and memory use, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, how many internal errors the content blocker and plugins recovered from, CPU and memory use, how often Bay wakes to check for work, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
+        "wakeups": "number",
         "stall_250_500": "number",
         "stall_500_1000": "number",
         "stall_1000_2000": "number",
@@ -390,7 +451,9 @@
         "blocker_scripts_rewritten": "number",
         "blocker_cookie_checks": "number",
         "blocker_cookie_matches": "number",
-        "blocker_max_prune_candidates": "number"
+        "blocker_max_prune_candidates": "number",
+        "blocker_panics_caught": "number",
+        "plugin_panics_caught": "number"
       }
     },
     "$exception": {
@@ -699,9 +762,10 @@
     },
     "split_view_opened": {
       "group": "Usage",
-      "line": "How you opened Split View.",
+      "line": "How you opened Split View, and how many panes it then had.",
       "fields": {
-        "source": ["command", "sidebar", "address", "card"]
+        "source": ["command", "sidebar", "address", "card"],
+        "panes": "number"
       }
     },
     "space_switched": {
@@ -756,10 +820,12 @@
     },
     "browser_import": {
       "group": "Usage",
-      "line": "Source browser category and whether an import succeeded.",
+      "line": "Source browser category, whether an import succeeded and how many split views and link rules it kept.",
       "fields": {
         "kind": ["chrome", "chromium", "arc", "edge", "brave", "firefox", "safari", "vivaldi", "other"],
-        "success": "boolean"
+        "success": "boolean",
+        "splits": "number",
+        "link_rules": "number"
       }
     }
   }

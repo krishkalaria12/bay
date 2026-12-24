@@ -69,7 +69,7 @@ pub struct SyncKeys {
     file_cipher: Aes256Gcm,
     name_key: Zeroizing<[u8; 32]>,
     /// The bearer secret a relay knows this chain by.
-    pub relay_secret: String,
+    pub relay_secret: Zeroizing<String>,
     pub chain_tag: String,
 }
 
@@ -78,7 +78,8 @@ impl SyncKeys {
         let file_key = Zeroizing::new(hkdf32(&entropy, Some(SALT), b"file-key"));
         let file_cipher = Aes256Gcm::new((&*file_key).into());
         let name_key = Zeroizing::new(hkdf32(&entropy, Some(SALT), b"name-key"));
-        let relay_secret = base64url(&hkdf32(&entropy, Some(SALT), b"relay-auth"));
+        let relay_key = Zeroizing::new(hkdf32(&entropy, Some(SALT), b"relay-auth"));
+        let relay_secret = Zeroizing::new(base64url(&*relay_key));
         let chain_tag = base32(&hmac_sha256(&*name_key, b"chain")[..16]);
         Self {
             entropy: Zeroizing::new(entropy),

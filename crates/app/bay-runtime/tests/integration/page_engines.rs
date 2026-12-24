@@ -222,7 +222,7 @@ struct Setup {
 }
 
 fn setup(settings: Value) -> Setup {
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, bay_runtime::clock::now_ms);
     b.set_webkit_on(true);
     for (key, value) in settings.as_object().unwrap() {
         b.settings.0.insert(key.clone(), value.clone());

@@ -4,8 +4,10 @@
 use std::cell::Cell;
 
 use bay_runtime::sidebar::{
-    DragSource, Drop, RowKind, apply_drop, drop_at, sidebar_layout, sidebar_layout_files,
+    DragSource, Drop, FOLDER_INDENT, ROW_GAP, RowKind, TabMarks, apply_drop, drop_at,
+    sidebar_layout, sidebar_layout_files,
 };
+use bay_runtime::unread::Unread;
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
 use serde_json::json;
@@ -101,8 +103,35 @@ fn rows_run_tiles_title_pinned_line_then_the_list_and_new_tab() {
     );
     let layout = sidebar_layout(&s, &f.w, None, INNER, true);
     let a = layout.row(&format!("t:{}", f.a)).unwrap();
-    assert_eq!(a.indent, 12.);
+    assert_eq!(a.indent, FOLDER_INDENT);
     assert_eq!(a.parent.as_deref(), Some(f.group.as_str()));
+}
+
+#[test]
+fn rows_are_one_gap_apart_but_for_the_line_which_parts_only_what_is_pinned() {
+    let (s, f) = fixture();
+    let layout = sidebar_layout(&s, &f.w, None, INNER, true);
+    let title = layout
+        .rows
+        .iter()
+        .position(|r| r.key == "space-title")
+        .unwrap();
+    for pair in layout.rows[title..].windows(2) {
+        let gap = pair[1].y - pair[0].y - pair[0].height;
+        let line = pair.iter().any(|r| r.key == "divider");
+        assert_eq!(gap, if line { 0. } else { ROW_GAP }, "{}", pair[1].key);
+    }
+    let line = |s: &Browser, w: &str| {
+        let layout = sidebar_layout(s, w, None, INNER, true);
+        layout.row("divider").unwrap().kind.clone()
+    };
+    assert_eq!(line(&s, &f.w), RowKind::Divider { parts: true });
+    let mut bare = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
+    let w = bare.create_window(CreateWindow {
+        url: Some("https://page.example".into()),
+        ..Default::default()
+    });
+    assert_eq!(line(&bare, &w), RowKind::Divider { parts: false });
 }
 
 #[test]
@@ -305,4 +334,27 @@ fn hiding_the_only_space_header_keeps_its_folded_pins_accessible() {
             .iter()
             .any(|r| matches!(r.kind, RowKind::Folder { .. }))
     );
+}
+
+#[test]
+fn a_tab_is_called_what_its_row_shows() {
+    let name = || "Inbox".to_owned();
+    assert_eq!(TabMarks::default().spoken(name(), None), "Inbox");
+    let marks = TabMarks {
+        unread: Some(&Unread::Dot),
+        muted: true,
+        playing: true,
+        loading: true,
+        asleep: false,
+    };
+    assert_eq!(
+        marks.spoken(name(), Some("mail.example/b".to_owned())),
+        "Inbox, mail.example/b, unread, muted, loading"
+    );
+    let marks = TabMarks {
+        playing: true,
+        asleep: true,
+        ..TabMarks::default()
+    };
+    assert_eq!(marks.spoken(name(), None), "Inbox, playing audio, asleep");
 }

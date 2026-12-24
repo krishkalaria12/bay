@@ -9,7 +9,9 @@
 # id (in.krishkalaria.bay.gpui), never the installed Bay's data.
 #
 #   scripts/gpui/build-app.sh [--release|--distribution] [--out <dir>]     (default out: target/gpui)
-# --distribution builds Bay.app with the shipping identity; requires BAY_VERSION, BAY_BUILD and
+# Development and --release bundles have the dev harness (bay-app's `harness` feature), which tests, films and
+# benchmarks drive the app with.
+# --distribution builds Bay.app with the shipping identity and without the harness; requires BAY_VERSION, BAY_BUILD and
 # BAY_UPDATE_CHANNEL. It stays ad-hoc signed until release.sh signs the private archive.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -55,13 +57,15 @@ else
   unset BAY_DISTRIBUTION
 fi
 cargo_args=(build -p bay-app --bin bay-gpui --profile "$profile" --locked)
-if [ "$distribution" = 1 ]; then
+if [ "$distribution" = 0 ]; then
+  cargo_args+=(--features harness)
+else
   # Rust runs dsymutil before its temporary native archive paths disappear.
   cargo_args[0]=rustc
   cargo_args+=(--config 'profile.app.strip="none"' --config 'profile.app.debug=1' -- -C split-debuginfo=packed)
 fi
-# The trusted plugin broker shares the CLI's TLS stack. Never look for a command on PATH.
-(cd "$workspace" && cargo build -p bay-cli --bin bay --profile "$profile" --locked)
+# The trusted plugin broker goes in the bundle. Never look for a command on PATH.
+(cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network --profile "$profile" --locked)
 (cd "$workspace" && cargo "${cargo_args[@]}")
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")
 binary="$workspace/target/$target_dir/bay-gpui"
@@ -84,7 +88,16 @@ otool -L "$contents/MacOS/$executable" | grep -F 'Chromium Framework.framework/'
   echo "build-app: the copied executable does not link NNCore" >&2
   exit 1
 }
-cp "$workspace/target/$target_dir/bay" "$contents/MacOS/bay-plugin-network"
+# The harness is named by its request file. grep reads the file itself: a pipe into grep -q fails under pipefail.
+if LC_ALL=C grep -aq 'dev-eval\.js' "$contents/MacOS/$executable"; then harness=1; else harness=0; fi
+if [ "$distribution" = 1 ] && [ "$harness" = 1 ]; then
+  echo "build-app: the distribution executable contains the dev harness (dev-eval.js)" >&2
+  exit 1
+elif [ "$distribution" = 0 ] && [ "$harness" = 0 ]; then
+  echo "build-app: the copied executable has no dev harness (dev-eval.js); another cargo build may have replaced it, run this again" >&2
+  exit 1
+fi
+cp "$workspace/target/$target_dir/bay-plugin-network" "$contents/MacOS/"
 cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/crates/ui/bay-app/Cargo.toml" | head -1)
@@ -142,6 +155,9 @@ TARGET_BUILD_DIR="$out" PLUGINS_FOLDER_PATH="$app_name.app/Contents/PlugIns" \
 mkdir -p "$contents/Resources/FilterLists" "$contents/Resources/ContentBlocker"
 rsync -a --include '*.txt' --exclude '*' "$repo/packages/chromium/vendor/filter-lists/" "$contents/Resources/FilterLists/"
 rsync -a "$repo/packages/chromium/vendor/blocker-resources/" "$contents/Resources/ContentBlocker/"
+# An engine of those lists, already compiled: a new profile blocks with it while its own compiles.
+(cd "$workspace" && cargo run -p bay-lists --example stand-in-engine --profile "$profile" --locked -- \
+  "$contents/Resources/FilterLists" "$glue/filter_lists.json")
 
 # The bay command's installer (packages/desktop/scripts/bundle-cli-installer.sh): a release build pins its CLI checksum;
 # a development build has none, so its Install says there's no verified release.

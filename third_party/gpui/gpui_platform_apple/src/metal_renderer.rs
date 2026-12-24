@@ -85,6 +85,7 @@ struct SharedMetalState {
     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    groups_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
 }
@@ -132,7 +133,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "path_tile_vertex",
         "path_tile_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     let shadows_pipeline_state = build_pipeline_state(
         &device,
@@ -141,7 +142,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "shadow_vertex",
         "shadow_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     let quads_pipeline_state = build_pipeline_state(
         &device,
@@ -150,7 +151,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "quad_vertex",
         "quad_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     let opaque_quads_pipeline_state = build_pipeline_state(
         &device,
@@ -159,7 +160,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "opaque_quad_vertex",
         "opaque_quad_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        false,
+        Blending::Off,
     )?;
     let underlines_pipeline_state = build_pipeline_state(
         &device,
@@ -168,7 +169,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "underline_vertex",
         "underline_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     let monochrome_sprites_pipeline_state = build_pipeline_state(
         &device,
@@ -177,7 +178,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "monochrome_sprite_vertex",
         "monochrome_sprite_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     let polychrome_sprites_pipeline_state = build_pipeline_state(
         &device,
@@ -186,7 +187,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "polychrome_sprite_vertex",
         "polychrome_sprite_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     let surfaces_pipeline_state = build_pipeline_state(
         &device,
@@ -195,7 +196,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "surface_vertex",
         "surface_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        true,
+        Blending::Straight,
     )?;
     // Blending is off so that the transparent output replaces what was drawn beneath it.
     let native_views_pipeline_state = build_pipeline_state(
@@ -205,7 +206,16 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         "native_view_vertex",
         "native_view_fragment",
         MTLPixelFormat::BGRA8Unorm,
-        false,
+        Blending::Off,
+    )?;
+    let groups_pipeline_state = build_pipeline_state(
+        &device,
+        &library,
+        "groups",
+        "polychrome_sprite_vertex",
+        "group_fragment",
+        MTLPixelFormat::BGRA8Unorm,
+        Blending::Premultiplied,
     )?;
 
     let depth_write_state = build_depth_stencil_state(&device, true)?;
@@ -226,6 +236,7 @@ fn init_shared_metal_state() -> Result<SharedMetalState> {
         polychrome_sprites_pipeline_state,
         surfaces_pipeline_state,
         native_views_pipeline_state,
+        groups_pipeline_state,
         depth_write_state,
         depth_test_state,
     })
@@ -322,9 +333,12 @@ pub struct MetalRenderer {
     polychrome_sprites_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     surfaces_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     native_views_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
+    groups_pipeline_state: Retained<ProtocolObject<dyn MTLRenderPipelineState>>,
     depth_write_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_test_state: Retained<ProtocolObject<dyn MTLDepthStencilState>>,
     depth_texture: Option<Retained<ProtocolObject<dyn MTLTexture>>>,
+    /// The pictures this frame's groups were drawn to, kept for the next frame's.
+    group_textures: Vec<Retained<ProtocolObject<dyn MTLTexture>>>,
     instance_buffer_pool: Arc<Mutex<InstanceBufferPool>>,
     sprite_atlas: Arc<MetalAtlas>,
     core_video_texture_cache: CFRetained<CVMetalTextureCache>,
@@ -484,9 +498,11 @@ impl MetalRenderer {
             polychrome_sprites_pipeline_state: shared.polychrome_sprites_pipeline_state.clone(),
             surfaces_pipeline_state: shared.surfaces_pipeline_state.clone(),
             native_views_pipeline_state: shared.native_views_pipeline_state.clone(),
+            groups_pipeline_state: shared.groups_pipeline_state.clone(),
             depth_write_state: shared.depth_write_state.clone(),
             depth_test_state: shared.depth_test_state.clone(),
             depth_texture: None,
+            group_textures: Vec::new(),
             instance_buffer_pool,
             sprite_atlas,
             core_video_texture_cache,
@@ -664,26 +680,24 @@ impl MetalRenderer {
             &self.instance_buffer_pool,
             self.is_unified_memory,
         )?;
-        let instance_bindings = write_instances(scene, &mut writer).with_context(|| {
-            format!(
-                "writing instance data: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
-                scene.paths.len(),
-                scene.shadows.len(),
-                scene.quads.len(),
-                scene.underlines.len(),
-                scene.monochrome_sprites.len(),
-                scene.polychrome_sprites.len(),
-                scene.surfaces.len(),
-            )
-        })?;
         let mut surface_textures = Vec::new();
-        let command_buffer = self.draw_primitives_to_texture(
+        let command_buffer = self
+            .command_queue
+            .commandBuffer()
+            .context("creating command buffer")?;
+        let mut groups_drawn = 0;
+        let alpha = if self.opaque { 1. } else { 0. };
+        self.draw_scene_to_texture(
             scene,
-            &instance_bindings,
             texture,
             viewport_size,
+            alpha,
+            &command_buffer,
+            &mut writer,
             &mut surface_textures,
+            &mut groups_drawn,
         )?;
+        self.group_textures.truncate(groups_drawn);
 
         let instance_buffer_pool = self.instance_buffer_pool.clone();
         let atlas_frame = self.sprite_atlas.begin_frame();
@@ -847,23 +861,52 @@ impl MetalRenderer {
         })
     }
 
-    fn draw_primitives_to_texture(
+    /// Draws the scene's groups to their pictures, and then the scene, with the groups laid into it.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_scene_to_texture(
         &mut self,
         scene: &Scene,
-        instance_bindings: &InstanceBindings,
         texture: &ProtocolObject<dyn MTLTexture>,
         viewport_size: Size<DevicePixels>,
+        alpha: f64,
+        command_buffer: &ProtocolObject<dyn MTLCommandBuffer>,
+        writer: &mut InstanceBufferWriter,
         surface_textures: &mut Vec<CFRetained<CVMetalTexture>>,
-    ) -> Result<Retained<ProtocolObject<dyn MTLCommandBuffer>>> {
-        let command_queue = self.command_queue.clone();
-        let command_buffer = command_queue
-            .commandBuffer()
-            .context("creating command buffer")?;
-        let alpha = if self.opaque { 1. } else { 0. };
+        groups_drawn: &mut usize,
+    ) -> Result<()> {
+        let mut group_textures = Vec::with_capacity(scene.groups.len());
+        for group in &scene.groups {
+            let picture = self.group_texture(*groups_drawn, texture)?;
+            *groups_drawn += 1;
+            self.draw_scene_to_texture(
+                &group.scene,
+                &picture,
+                viewport_size,
+                0.,
+                command_buffer,
+                writer,
+                surface_textures,
+                groups_drawn,
+            )?;
+            group_textures.push(picture);
+        }
+
+        let instance_bindings = &write_instances(scene, viewport_size, writer).with_context(|| {
+            format!(
+                "writing instance data: {} paths, {} shadows, {} quads, {} underlines, {} mono, {} poly, {} surfaces",
+                scene.paths.len(),
+                scene.shadows.len(),
+                scene.quads.len(),
+                scene.underlines.len(),
+                scene.monochrome_sprites.len(),
+                scene.polychrome_sprites.len(),
+                scene.surfaces.len(),
+            )
+        })?;
         let depth_texture = self.depth_texture_matching(texture)?;
 
         let command_encoder = new_command_encoder_for_texture(
-            &command_buffer,
+            command_buffer,
             texture,
             &depth_texture,
             viewport_size,
@@ -965,13 +1008,88 @@ impl MetalRenderer {
                 PrimitiveBatch::NativeViews(range) => {
                     self.draw_native_views(range, instance_bindings, &command_encoder)
                 }
+                PrimitiveBatch::Groups(range) => {
+                    self.draw_groups(range, &group_textures, instance_bindings, &command_encoder)
+                }
                 PrimitiveBatch::SubpixelSprites { .. } => unreachable!(),
             }
         }
 
         command_encoder.endEncoding();
 
-        Ok(command_buffer)
+        Ok(())
+    }
+
+    /// The frame's `index`th picture for a group, the size of the target it's laid into.
+    fn group_texture(
+        &mut self,
+        index: usize,
+        target: &ProtocolObject<dyn MTLTexture>,
+    ) -> Result<Retained<ProtocolObject<dyn MTLTexture>>> {
+        if let Some(texture) = self.group_textures.get(index)
+            && texture.width() == target.width()
+            && texture.height() == target.height()
+        {
+            return Ok(texture.clone());
+        }
+        let descriptor = MTLTextureDescriptor::new();
+        // SAFETY: The size is the size of an existing render target, which the device supports.
+        unsafe {
+            descriptor.setWidth(target.width());
+            descriptor.setHeight(target.height());
+        }
+        descriptor.setPixelFormat(MTLPixelFormat::BGRA8Unorm);
+        descriptor.setUsage(MTLTextureUsage::RenderTarget | MTLTextureUsage::ShaderRead);
+        descriptor.setStorageMode(MTLStorageMode::Private);
+        let texture = self
+            .device
+            .newTextureWithDescriptor(&descriptor)
+            .context("allocating group texture")?;
+        self.group_textures.truncate(index);
+        self.group_textures.push(texture.clone());
+        Ok(texture)
+    }
+
+    fn draw_groups(
+        &self,
+        groups: Range<usize>,
+        textures: &[Retained<ProtocolObject<dyn MTLTexture>>],
+        instance_bindings: &InstanceBindings,
+        command_encoder: &ProtocolObject<dyn MTLRenderCommandEncoder>,
+    ) {
+        command_encoder.setRenderPipelineState(&self.groups_pipeline_state);
+        for index in groups {
+            let texture = &textures[index];
+            let texture_size: Size<DevicePixels> = size(
+                (texture.width() as i32).into(),
+                (texture.height() as i32).into(),
+            );
+            // SAFETY: The scene's group sprites and the copied size match the shader layouts and slots.
+            // Metal retains the buffer and the texture, and writer.finish publishes CPU writes before submission.
+            unsafe {
+                command_encoder.setVertexBuffer_offset_atIndex(
+                    Some(&instance_bindings.groups.buffer),
+                    instance_bindings.groups.offset,
+                    SpriteInputIndex::Sprites as usize,
+                );
+                command_encoder.setVertexBytes_length_atIndex(
+                    ptr::NonNull::from(&texture_size).cast(),
+                    mem::size_of_val(&texture_size),
+                    SpriteInputIndex::AtlasTextureSize as usize,
+                );
+                command_encoder.setFragmentTexture_atIndex(
+                    Some(texture),
+                    SpriteInputIndex::AtlasTexture as usize,
+                );
+                command_encoder.drawPrimitives_vertexStart_vertexCount_instanceCount_baseInstance(
+                    MTLPrimitiveType::TriangleStrip,
+                    0,
+                    4,
+                    1,
+                    index,
+                );
+            }
+        }
     }
 
     fn depth_texture_matching(
@@ -1501,6 +1619,17 @@ fn read_texture_to_image(texture: &ProtocolObject<dyn MTLTexture>) -> Result<Rgb
     RgbaImage::from_raw(width, height, pixels).context("creating RGBA image from pixel data")
 }
 
+/// How what a pipeline draws goes over what's there.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Blending {
+    /// It replaces it.
+    Off,
+    /// By its alpha.
+    Straight,
+    /// By its alpha, which its color is already multiplied by.
+    Premultiplied,
+}
+
 fn build_pipeline_state(
     device: &ProtocolObject<dyn MTLDevice>,
     library: &ProtocolObject<dyn MTLLibrary>,
@@ -1508,7 +1637,7 @@ fn build_pipeline_state(
     vertex_fn_name: &str,
     fragment_fn_name: &str,
     pixel_format: MTLPixelFormat,
-    blending: bool,
+    blending: Blending,
 ) -> Result<Retained<ProtocolObject<dyn MTLRenderPipelineState>>> {
     let vertex_fn = library
         .newFunctionWithName(&NSString::from_str(vertex_fn_name))
@@ -1524,10 +1653,13 @@ fn build_pipeline_state(
     // SAFETY: Index zero is within the pipeline's color attachment array.
     let color_attachment = unsafe { descriptor.colorAttachments().objectAtIndexedSubscript(0) };
     color_attachment.setPixelFormat(pixel_format);
-    color_attachment.setBlendingEnabled(blending);
+    color_attachment.setBlendingEnabled(blending != Blending::Off);
     color_attachment.setRgbBlendOperation(MTLBlendOperation::Add);
     color_attachment.setAlphaBlendOperation(MTLBlendOperation::Add);
-    color_attachment.setSourceRGBBlendFactor(MTLBlendFactor::SourceAlpha);
+    color_attachment.setSourceRGBBlendFactor(match blending {
+        Blending::Premultiplied => MTLBlendFactor::One,
+        Blending::Off | Blending::Straight => MTLBlendFactor::SourceAlpha,
+    });
     color_attachment.setSourceAlphaBlendFactor(MTLBlendFactor::One);
     color_attachment.setDestinationRGBBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
     color_attachment.setDestinationAlphaBlendFactor(MTLBlendFactor::OneMinusSourceAlpha);
@@ -1567,9 +1699,14 @@ struct InstanceBindings {
     polychrome_sprites: InstanceBinding,
     surfaces: InstanceBinding,
     native_views: InstanceBinding,
+    groups: InstanceBinding,
 }
 
-fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<InstanceBindings> {
+fn write_instances(
+    scene: &Scene,
+    viewport_size: Size<DevicePixels>,
+    writer: &mut InstanceBufferWriter,
+) -> Result<InstanceBindings> {
     let mut path_paints = Vec::with_capacity(scene.paths.len());
     let mut path_curves = Vec::new();
     let mut path_tiles = Vec::new();
@@ -1595,6 +1732,7 @@ fn write_instances(scene: &Scene, writer: &mut InstanceBufferWriter) -> Result<I
                 content_mask: native_view.content_mask,
             }
         }))?,
+        groups: writer.write_iter(scene.groups.iter().map(|group| group.sprite(viewport_size)))?,
     })
 }
 

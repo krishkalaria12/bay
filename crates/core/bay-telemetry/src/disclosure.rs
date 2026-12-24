@@ -2,11 +2,12 @@
 use crate::sanitize::REGISTRY;
 use std::sync::OnceLock;
 
-const GROUPS: [&str; 7] = [
+const GROUPS: [&str; 8] = [
     "With everything",
     "Crashes and errors",
     "Usage",
     "Speed",
+    "The daily count",
     "Even with sharing off",
     "The local copy",
     "Never",

@@ -23,11 +23,17 @@ val engineVersion: String = Properties().run {
     getProperty("version")
         ?: throw GradleException("Bay's engine isn't installed. From apps/android, run: node scripts/fetch-engine.mjs")
 }
+// "158.0.8127.108-<engine id>": the Chromium in front, which the engine gives pages as its version (Engine.nameChromium).
+val chromiumVersion = engineVersion.substringBefore('-').also {
+    if (!Regex("""\d+(\.\d+){3}""").matches(it)) throw GradleException("No Chromium version in the engine's version: $engineVersion")
+}
 val engineAar = engineDir.resolve("repo/org/bay/engine/bay-engine/$engineVersion/bay-engine-$engineVersion.aar")
 val engineRClasses = layout.buildDirectory.dir("generated/source/bayEngineR")
 
 android {
     namespace = "bay.engine"
+    buildFeatures { buildConfig = true }
+    defaultConfig { buildConfigField("String", "CHROMIUM_VERSION", "\"$chromiumVersion\"") }
 
     sourceSets {
         getByName("main") {

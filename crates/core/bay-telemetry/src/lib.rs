@@ -20,7 +20,9 @@ pub const MAX_EVENTS: usize = 1000;
 pub const MAX_LOGS: usize = 200;
 pub const MAX_DOC: usize = 16 * 1024 * 1024;
 pub const SHARING_TITLE: &str = "Share anonymous crash reports and usage stats";
-pub const SHARING_SUMMARY: &str = "Share crashes, errors, feature counts and speed. Even when off, Bay sends a daily count without your install ID and keeps a local copy of diagnostics for up to seven days.";
+pub const SHARING_SUMMARY: &str = "Share crashes, errors, feature counts and speed. Even when off, Bay keeps a local copy of diagnostics for up to seven days.";
+pub const DAILY_TITLE: &str = "Count me once a day";
+pub const DAILY_SUMMARY: &str = "Once a day, Bay sends its version, channel, system and processor type, with no ID for you or this computer.";
 
 pub mod keys {
     pub const DESKTOP: &str = "bay-desktop-v1";

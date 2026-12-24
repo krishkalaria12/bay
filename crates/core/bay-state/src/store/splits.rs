@@ -1,4 +1,4 @@
-//! Split View: two or three tabs side by side, one row in their list (store/splits.ts).
+//! Split View: two to four tabs side by side, one row in their list (store/splits.ts).
 
 use std::collections::HashSet;
 
@@ -11,19 +11,47 @@ use crate::model::{SplitStack, SplitView, Tab};
 
 use crate::number::JsNumber;
 
-/// A split's slots: one pane each, or two stacked (`stack`).
-pub fn slots_of(split: &SplitView) -> Vec<Vec<String>> {
-    let mut slots = Vec::new();
-    let stack_at = split.stack.as_ref().map(|s| s.index.0);
-    let mut i = 0;
-    while i < split.tab_ids.len() {
-        if stack_at == Some(i as f64) && i + 1 < split.tab_ids.len() {
-            slots.push(vec![split.tab_ids[i].clone(), split.tab_ids[i + 1].clone()]);
-            i += 2;
-        } else {
-            slots.push(vec![split.tab_ids[i].clone()]);
-            i += 1;
+/// A part of a split along its orientation: its share, and its panes across it, each with its share of the slot.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slot {
+    pub share: f64,
+    pub panes: Vec<(String, f64)>,
+}
+
+impl Slot {
+    fn one(tab_id: &str) -> Self {
+        Self {
+            share: 1.,
+            panes: vec![(tab_id.to_owned(), 1.)],
         }
+    }
+}
+
+/// A split's slots, in its tabs' order. Shares that don't fit its panes are equal ones.
+pub fn slots_of(split: &SplitView) -> Vec<Slot> {
+    let mut slots = Vec::new();
+    let mut i = 0;
+    while let Some(id) = split.tab_ids.get(i) {
+        let stack = split.stacks.iter().find_map(|stack| {
+            let ids = split.tab_ids.get(i..i + stack.sizes.len())?;
+            (stack.index.0 == i as f64 && ids.len() > 1).then_some((ids, &stack.sizes))
+        });
+        let slot = match stack {
+            Some((ids, sizes)) => Slot {
+                share: 1.,
+                panes: ids.iter().cloned().zip(sizes.iter().map(|s| s.0)).collect(),
+            },
+            None => Slot::one(id),
+        };
+        i += slot.panes.len();
+        slots.push(slot);
+    }
+    if split.sizes.len() == slots.len() {
+        for (slot, size) in slots.iter_mut().zip(&split.sizes) {
+            slot.share = size.0;
+        }
+    } else {
+        even(slots.iter_mut().map(|slot| &mut slot.share));
     }
     slots
 }
@@ -32,62 +60,99 @@ fn equal(n: usize) -> Vec<JsNumber> {
     vec![JsNumber(1.0 / n as f64); n]
 }
 
-fn from_slots(split: &SplitView, slots: &[Vec<String>], sizes: Option<Vec<JsNumber>>) -> SplitView {
-    let tab_ids: Vec<String> = slots.iter().flatten().cloned().collect();
-    let stack = slots.iter().position(|slot| slot.len() == 2).map(|at| {
-        let index = slots[..at].iter().map(Vec::len).sum::<usize>();
-        match &split.stack {
-            Some(old) => SplitStack {
-                index: JsNumber(index as f64),
-                ..old.clone()
-            },
-            None => SplitStack {
-                index: JsNumber(index as f64),
-                sizes: [JsNumber(0.5), JsNumber(0.5)],
-                extra: Default::default(),
-            },
-        }
-    });
-    SplitView {
-        tab_ids,
-        sizes: sizes
-            .filter(|s| s.len() == slots.len())
-            .unwrap_or_else(|| equal(slots.len())),
-        stack,
-        ..split.clone()
+/// Gives each the same share.
+fn even<'a>(shares: impl ExactSizeIterator<Item = &'a mut f64>) {
+    let each = 1. / shares.len().max(1) as f64;
+    shares.for_each(|share| *share = each);
+}
+
+/// What's left shares the room as it did.
+fn fill(mut shares: Vec<&mut f64>) {
+    let total: f64 = shares.iter().map(|share| **share).sum();
+    if total.is_finite() && total > 0. {
+        shares.iter_mut().for_each(|share| **share /= total);
+    } else {
+        even(shares.into_iter());
     }
+}
+
+fn across(orientation: &str) -> &'static str {
+    if orientation == "horizontal" {
+        "vertical"
+    } else {
+        "horizontal"
+    }
+}
+
+/// The split with these slots. A stack left alone is a split the other way.
+fn arrange(split: &SplitView, mut slots: Vec<Slot>) -> SplitView {
+    let mut orientation = split.orientation.clone();
+    if slots.len() == 1 {
+        orientation = across(&orientation).to_owned();
+        slots = slots
+            .remove(0)
+            .panes
+            .into_iter()
+            .map(|(id, share)| Slot {
+                share,
+                ..Slot::one(&id)
+            })
+            .collect();
+    }
+    let mut tab_ids = Vec::new();
+    let mut stacks = Vec::new();
+    for slot in &slots {
+        if slot.panes.len() > 1 {
+            stacks.push(SplitStack {
+                index: JsNumber(tab_ids.len() as f64),
+                sizes: slot.panes.iter().map(|pane| JsNumber(pane.1)).collect(),
+                extra: Default::default(),
+            });
+        }
+        tab_ids.extend(slot.panes.iter().map(|pane| pane.0.clone()));
+    }
+    SplitView {
+        id: split.id.clone(),
+        tab_ids,
+        orientation,
+        sizes: slots.iter().map(|slot| JsNumber(slot.share)).collect(),
+        stacks,
+        extra: split.extra.clone(),
+    }
+}
+
+/// The split with only the panes `keep` says yes to, `None` with fewer than two.
+fn keeping(split: &SplitView, mut keep: impl FnMut(&str) -> bool) -> Option<SplitView> {
+    let mut slots = slots_of(split);
+    for slot in &mut slots {
+        slot.panes.retain(|(id, _)| keep(id));
+        fill(slot.panes.iter_mut().map(|pane| &mut pane.1).collect());
+    }
+    slots.retain(|slot| !slot.panes.is_empty());
+    let left: usize = slots.iter().map(|slot| slot.panes.len()).sum();
+    if left == split.tab_ids.len() {
+        return Some(split.clone());
+    }
+    if left < 2 {
+        return None;
+    }
+    fill(slots.iter_mut().map(|slot| &mut slot.share).collect());
+    Some(arrange(split, slots))
 }
 
 /// The splits without these tabs; a split left with one pane goes.
 pub(crate) fn remove_from_splits(splits: &mut IndexMap<String, SplitView>, gone: &HashSet<String>) {
-    splits.retain(|_, v| {
-        if !v.tab_ids.iter().any(|id| gone.contains(id)) {
+    splits.retain(|_, split| {
+        if !split.tab_ids.iter().any(|id| gone.contains(id)) {
             return true;
         }
-        let old = slots_of(v);
-        let slots: Vec<Vec<String>> = old
-            .iter()
-            .map(|slot| {
-                slot.iter()
-                    .filter(|id| !gone.contains(*id))
-                    .cloned()
-                    .collect::<Vec<_>>()
-            })
-            .filter(|slot| !slot.is_empty())
-            .collect();
-        if slots.iter().map(Vec::len).sum::<usize>() < 2 {
-            return false;
+        match keeping(split, |id| !gone.contains(id)) {
+            Some(left) => {
+                *split = left;
+                true
+            }
+            None => false,
         }
-        let sizes: Vec<f64> = old
-            .iter()
-            .zip(&v.sizes)
-            .filter(|(slot, _)| slot.iter().any(|id| !gone.contains(id)))
-            .map(|(_, size)| size.0)
-            .collect();
-        let total: f64 = sizes.iter().sum();
-        let sizes = (total > 0.0).then(|| sizes.iter().map(|x| JsNumber(x / total)).collect());
-        *v = from_slots(v, &slots, sizes);
-        true
     });
 }
 
@@ -98,41 +163,22 @@ pub(crate) fn sanitize_splits(
 ) -> IndexMap<String, SplitView> {
     let mut next = IndexMap::new();
     let mut used: HashSet<String> = HashSet::new();
-    for v in splits.values() {
-        let first = v.tab_ids.first().and_then(|id| tabs.get(id));
-        let ok = |id: &String| {
-            tabs.get(id).map(|t| &t.space_id) == first.map(|t| &t.space_id)
-                && tabs.contains_key(id)
-                && !used.contains(id)
-        };
-        let gone: HashSet<String> = v.tab_ids.iter().filter(|id| !ok(id)).cloned().collect();
-        let fixed = if gone.is_empty() {
-            Some(v.clone())
-        } else {
-            let mut one = IndexMap::from([(v.id.clone(), v.clone())]);
-            remove_from_splits(&mut one, &gone);
-            one.shift_remove(&v.id)
-        };
-        let Some(mut fixed) = fixed else {
-            continue;
-        };
+    for split in splits.values() {
+        let space = split
+            .tab_ids
+            .first()
+            .and_then(|id| tabs.get(id))
+            .map(|tab| &tab.space_id);
         // A damaged session can repeat a tab within one split, not just across splits.
         let mut unique = HashSet::new();
-        let slots: Vec<Vec<String>> = slots_of(&fixed)
-            .into_iter()
-            .map(|slot| {
-                slot.into_iter()
-                    .filter(|id| unique.insert(id.clone()))
-                    .collect()
-            })
-            .filter(|slot: &Vec<String>| !slot.is_empty())
-            .collect();
-        if unique.len() != fixed.tab_ids.len() {
-            fixed = from_slots(&fixed, &slots, None);
-        }
-        if !(2..=MAX_SPLIT_PANES).contains(&fixed.tab_ids.len()) {
+        let fixed = keeping(split, |id| {
+            tabs.get(id).is_some_and(|tab| Some(&tab.space_id) == space)
+                && !used.contains(id)
+                && unique.insert(id.to_owned())
+        });
+        let Some(fixed) = fixed.filter(|v| (2..=MAX_SPLIT_PANES).contains(&v.tab_ids.len())) else {
             continue;
-        }
+        };
         used.extend(fixed.tab_ids.iter().cloned());
         next.insert(fixed.id.clone(), fixed);
     }
@@ -190,7 +236,7 @@ impl Browser {
         out
     }
 
-    /// Two or three tabs of one list side by side, `orientation` "horizontal" or "vertical".
+    /// Two to four tabs of one list side by side, `orientation` "horizontal" or "vertical".
     pub fn create_split(&mut self, tab_ids: &[String], orientation: &str) -> Option<String> {
         let mut ids: Vec<String> = Vec::new();
         for id in tab_ids {
@@ -216,7 +262,7 @@ impl Browser {
             sizes: equal(ids.len()),
             tab_ids: ids.clone(),
             orientation: orientation.to_owned(),
-            stack: None,
+            stacks: Vec::new(),
             extra: Default::default(),
         };
         let id = split.id.clone();
@@ -289,7 +335,7 @@ pub enum SplitSide {
 /// Why a pane didn't open.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PaneRefused {
-    /// The split has three panes.
+    /// The split has as many panes as it can.
     Max,
     Invalid,
 }
@@ -327,7 +373,7 @@ impl Browser {
                 tab_ids: ids.iter().map(|s| (*s).to_owned()).collect(),
                 orientation: if horizontal { "horizontal" } else { "vertical" }.to_owned(),
                 sizes: vec![JsNumber(0.5), JsNumber(0.5)],
-                stack: None,
+                stacks: Vec::new(),
                 extra: Default::default(),
             });
         };
@@ -335,26 +381,20 @@ impl Browser {
             return None;
         }
         let mut slots = slots_of(existing);
-        let k = slots
-            .iter()
-            .position(|slot| slot.iter().any(|id| id == anchor_id))?;
+        let (k, at) = slots.iter().enumerate().find_map(|(k, slot)| {
+            let at = slot.panes.iter().position(|(id, _)| id == anchor_id)?;
+            Some((k, at))
+        })?;
+        let after = usize::from(!before);
         if (existing.orientation == "horizontal") == horizontal {
-            slots.insert(if before { k } else { k + 1 }, vec![tab_id.to_owned()]);
-            return Some(from_slots(existing, &slots, None));
-        }
-        slots[k] = if before {
-            vec![tab_id.to_owned(), anchor_id.to_owned()]
+            slots.insert(k + after, Slot::one(tab_id));
+            even(slots.iter_mut().map(|slot| &mut slot.share));
         } else {
-            vec![anchor_id.to_owned(), tab_id.to_owned()]
-        };
-        let index = slots[..k].iter().map(Vec::len).sum::<usize>();
-        let mut split = from_slots(existing, &slots, Some(existing.sizes.clone()));
-        split.stack = Some(SplitStack {
-            index: JsNumber(index as f64),
-            sizes: [JsNumber(0.5), JsNumber(0.5)],
-            extra: Default::default(),
-        });
-        Some(split)
+            let panes = &mut slots[k].panes;
+            panes.insert(at + after, (tab_id.to_owned(), 1.));
+            even(panes.iter_mut().map(|pane| &mut pane.1));
+        }
+        Some(arrange(existing, slots))
     }
 
     /// Read-only counterpart of opening an existing tab beside an anchor. A pane already in
@@ -397,7 +437,7 @@ impl Browser {
         t.folder_id = anchor_folder;
     }
 
-    /// Opens a pane beside the anchor: a split of two, or a third pane. The pane's tab and the split.
+    /// Opens a pane beside the anchor: a split of two, or one more pane. The pane's tab and the split.
     pub fn open_split_pane(
         &mut self,
         window_id: &str,
@@ -521,21 +561,28 @@ impl Browser {
         self.close_tab(tab);
     }
 
-    /// New pane sizes (as many as it has slots), or the stacked pair's.
+    /// New shares for its slots (as many as it has), or for the panes of the stack that starts at a pane.
     pub fn update_split(
         &mut self,
         id: &str,
         sizes: Option<Vec<f64>>,
-        stack_sizes: Option<[f64; 2]>,
+        stack_sizes: Option<(usize, Vec<f64>)>,
     ) {
         let Some(split) = self.splits.get_mut(id) else {
             return;
         };
-        if let Some(sizes) = sizes.filter(|s| s.len() == split.sizes.len()) {
-            split.sizes = sizes.into_iter().map(JsNumber).collect();
+        let set = |old: &mut Vec<JsNumber>, new: Vec<f64>| {
+            if new.len() == old.len() {
+                *old = new.into_iter().map(JsNumber).collect();
+            }
+        };
+        if let Some(sizes) = sizes {
+            set(&mut split.sizes, sizes);
         }
-        if let (Some([a, b]), Some(stack)) = (stack_sizes, split.stack.as_mut()) {
-            stack.sizes = [JsNumber(a), JsNumber(b)];
+        if let Some((index, sizes)) = stack_sizes
+            && let Some(stack) = split.stack_at_mut(index)
+        {
+            set(&mut stack.sizes, sizes);
         }
     }
 
@@ -546,20 +593,13 @@ impl Browser {
         };
         let mut slots = slots_of(split);
         slots.reverse();
-        let mut sizes = split.sizes.clone();
-        sizes.reverse();
-        let flipped = from_slots(split, &slots, Some(sizes));
+        let flipped = arrange(split, slots);
         self.splits.insert(split_id.to_owned(), flipped);
     }
 
     pub fn toggle_split_orientation(&mut self, split_id: &str) {
         if let Some(split) = self.splits.get_mut(split_id) {
-            split.orientation = if split.orientation == "horizontal" {
-                "vertical"
-            } else {
-                "horizontal"
-            }
-            .to_owned();
+            split.orientation = across(&split.orientation).to_owned();
         }
     }
 

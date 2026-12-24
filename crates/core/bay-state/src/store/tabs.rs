@@ -10,6 +10,9 @@ use super::{Browser, MAX_CLOSED_TABS, Panel, TabLive, keep_last};
 use crate::model::{BrowserWindow, ClosedTab, GroupRef, Tab, TabGroup, TabSnapshot};
 use crate::number::JsNumber;
 
+/// How many tabs load behind the shown ones when one action opens many.
+pub const BATCH_LOADS: usize = 5;
+
 /// How `new_tab` opens a tab.
 #[derive(Clone, Debug, Default)]
 pub struct NewTab {
@@ -97,7 +100,7 @@ impl Browser {
         if w.incognito || is_incognito_space(&tab.space_id) {
             return tab.space_id == w.space_id;
         }
-        true
+        self.window_takes(w, &tab.space_id)
     }
 
     /// The window a tab opens in: the one asked for, else the frontmost one on its list (the focused one first),
@@ -133,13 +136,11 @@ impl Browser {
     /// Shows the tab in a window (`window_id`, else `window_for`'s): its page moves there, as Arc's, from a window that
     /// showed it. A tab that hasn't loaded loads.
     pub(crate) fn activate_in(&mut self, id: &str, window_id: Option<&str>) {
-        let Some(tab) = self.tabs.get(id) else {
-            return;
-        };
-        let Some(wid) = self.window_for(tab, window_id) else {
+        let Some(wid) = self.window_to_show(id, window_id) else {
             return;
         };
         let now = JsNumber(self.now());
+        let tab = &self.tabs[id];
         if !tab.url.is_empty() && !tab.is_loaded() {
             self.wake_tab(id);
         }
@@ -175,7 +176,24 @@ impl Browser {
             Some(space) if self.spaces.contains_key(space) => space.clone(),
             _ => w.space_id.clone(),
         };
-        let key = if w.is_small() {
+        let own;
+        let window_id = if self.window_takes(w, &space_id) {
+            window_id
+        } else {
+            // Behind, with no page made yet, it waits in its space's list for a window to show it.
+            own = match self.main_window_for(Some(&space_id)) {
+                None if o.background && o.adopt_id.is_none() => String::new(),
+                None => self.open_window_on(&space_id, o.background),
+                Some(on) => {
+                    if !o.background {
+                        self.set_focused_window(&on);
+                    }
+                    on
+                }
+            };
+            own.as_str()
+        };
+        let key = if let Some(w) = self.windows.get(window_id).filter(|w| w.is_small()) {
             w.id.clone()
         } else {
             self.space_list_key(&space_id)
@@ -216,7 +234,12 @@ impl Browser {
             tab.wake_adopt_id = Some(wake.clone());
             tab.navigation = None;
         }
+        if window_id.is_empty() {
+            tab.navigation = None;
+            tab.unloaded = Some(true);
+        }
         let id = tab.id.clone();
+        self.opened.tabs += usize::from(!is_incognito_space(&space_id));
         let list = self.list_ids(&key);
         let at = o.index.unwrap_or_else(|| {
             if tab.pinned {
@@ -239,6 +262,11 @@ impl Browser {
             self.activate_in(&id, Some(window_id));
         }
         Some(id)
+    }
+
+    /// The tab Bay puts in a window left with none to show; not one the person opened.
+    pub(crate) fn with_blank_tab(&mut self, window_id: &str, o: &NewTab) -> Option<String> {
+        self.uncounted(|b| b.with_new_tab(window_id, o))
     }
 
     /// The window's shown tab for each space, with each of `gone` replaced by the tab it shows next: one its opener
@@ -558,7 +586,7 @@ impl Browser {
                 .get(&window_id)
                 .is_some_and(|w| w.space_id == space_id);
             let pick = pick.or_else(|| {
-                self.with_new_tab(
+                self.with_blank_tab(
                     &window_id,
                     &NewTab {
                         space_id: Some(space_id.clone()),
@@ -589,9 +617,9 @@ impl Browser {
         self.on_url_change(&mut t, &home);
         // The page's title and icon from history, when it was visited.
         let visited = self
-            .history
-            .get(&t.space_id)
-            .and_then(|h| h.iter().find(|e| same_page(&e.url, &home)));
+            .history_of(&t.space_id)
+            .iter()
+            .find(|e| same_page(&e.url, &home));
         if let Some(entry) = visited {
             t.title.clone_from(&entry.title);
         }
@@ -710,6 +738,39 @@ impl Browser {
         Some(id)
     }
 
+    /// Runs one action that may open many tabs. The shown ones load, then the first `BATCH_LOADS` in list order; the
+    /// rest wait, unloaded, until opened. Tabs opened one by one don't go through this.
+    pub fn opening_together<R>(&mut self, open: impl FnOnce(&mut Self) -> R) -> R {
+        let before: HashSet<String> = self
+            .tabs
+            .values()
+            .filter(|t| t.wants_page())
+            .map(|t| t.id.clone())
+            .collect();
+        let result = open(self);
+        let shown = self.shown_tab_ids();
+        let held: Vec<String> = self
+            .tab_lists
+            .values()
+            .flatten()
+            .filter(|id| !before.contains(*id) && !shown.contains(*id))
+            .filter(|id| {
+                self.tabs
+                    .get(*id)
+                    .is_some_and(|t| t.wants_page() && t.adopt_id.is_none() && !t.opens_blank())
+            })
+            .skip(BATCH_LOADS)
+            .cloned()
+            .collect();
+        for id in &held {
+            let tab = &mut self.tabs[id];
+            self.tabs_held_back += u64::from(!is_incognito_space(&tab.space_id));
+            tab.navigation = None;
+            tab.unloaded = Some(true);
+        }
+        result
+    }
+
     pub fn close_tab(&mut self, id: &str) {
         let Some(tab) = self.tabs.get(id) else {
             return;
@@ -726,6 +787,15 @@ impl Browser {
     }
 
     pub fn close_tabs(&mut self, ids: &[String]) {
+        self.closing_tabs(ids, false);
+    }
+
+    /// Closes the tabs around one that stays, so no window closes with them.
+    pub fn close_other_tabs(&mut self, ids: &[String]) {
+        self.closing_tabs(ids, true);
+    }
+
+    fn closing_tabs(&mut self, ids: &[String], keep_windows: bool) {
         self.unload_pinned_tabs(ids);
         let closing: Vec<String> = ids
             .iter()
@@ -733,18 +803,26 @@ impl Browser {
             .cloned()
             .collect();
         let closes: HashSet<&String> = closing.iter().collect();
+        let emptied = if keep_windows {
+            Vec::new()
+        } else {
+            self.windows_emptied_by(&closing)
+        };
         let windows: Vec<String> = self.windows.keys().cloned().collect();
-        for w in windows {
+        for w in windows.into_iter().filter(|w| !emptied.contains(w)) {
             let view = self.view_tab_ids(&w, None);
             if view.iter().any(|id| closes.contains(id))
                 && view
                     .iter()
-                    .all(|id| closes.contains(id) || self.tabs[id].is_unloaded())
+                    .all(|id| closes.contains(id) || self.put_away(id, &w))
             {
-                self.with_new_tab(&w, &NewTab::default());
+                self.with_blank_tab(&w, &NewTab::default());
             }
         }
         self.remove_tabs(&closing, true);
+        for w in emptied {
+            self.close_window(&w);
+        }
     }
 
     /// Removes the tab from its list even when it's pinned; Reopen Closed Tab brings it back.
@@ -762,12 +840,17 @@ impl Browser {
     pub fn activate(&mut self, id: &str, window_id: Option<&str>) {
         let opener = self.tabs.get(id).and_then(|t| t.peek_of.clone());
         let id = opener.as_deref().unwrap_or(id);
-        let Some(tab) = self.tabs.get(id) else {
+        // A favorite its profile's spaces share comes to the window asked for, not the window to it.
+        if self.one_window_per_space()
+            && self.tabs.get(id).is_some_and(|t| t.pinned)
+            && let Some(asked) = window_id
+        {
+            self.bring_favorites(asked, std::slice::from_ref(&id.to_owned()));
+        }
+        let Some(w) = self.window_to_show(id, window_id) else {
             return;
         };
-        let Some(w) = self.window_for(tab, window_id) else {
-            return;
-        };
+        let tab = &self.tabs[id];
         if tab.pinned && tab.space_id != self.windows[&w].space_id {
             self.bring_favorites(&w, std::slice::from_ref(&id.to_owned()));
         }

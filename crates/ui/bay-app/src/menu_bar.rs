@@ -467,7 +467,7 @@ const EXTRA_ACTIONS: &[(&str, &str)] = &[
     ("toggleDeveloperMode", "Toggle Developer Mode"),
     ("tidyTabs", "Tidy Tabs"),
     ("undoPinnedFolderMove", "Undo Sidebar Change"),
-    ("showOnboarding", "Set up Bay"),
+    ("showOnboarding", "Set Up Bay"),
     ("clearCookiesAndCache", "Clear Cookies and Cache"),
     ("alwaysOpenSiteIn|chromium", "Always Open Site in Chromium"),
     ("alwaysOpenSiteIn|webkit", "Always Open Site in WebKit"),
@@ -518,13 +518,13 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
         key(cmd("Move Tab Up", "moveTabUp"), PAGE_UP, CTRL_SHIFT).hidden(),
         key(cmd("Search Tabs…", "searchTabs"), "a", CMD_SHIFT),
         key(
-            cmd_arg("Tab Switcher (forward)", "tabSwitcher", "forward"),
+            cmd_arg("Tab Switcher (Forward)", "tabSwitcher", "forward"),
             "\t",
             CTRL,
         )
         .hidden(),
         key(
-            cmd_arg("Tab Switcher (backward)", "tabSwitcher", "backward"),
+            cmd_arg("Tab Switcher (Backward)", "tabSwitcher", "backward"),
             "\t",
             CTRL_SHIFT,
         )
@@ -536,7 +536,7 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
         key(cmd("Last Tab", "selectLastTab"), "9", CMD).hidden(),
         MenuItem::separator(),
         key(cmd("Pin Tab", "togglePinRow"), "d", CMD_SHIFT),
-        cmd("Add to Essentials", "togglePin"),
+        cmd("Add to Favorites", "togglePin"),
         cmd("Keep Tab", "keepTab"),
         cmd("Duplicate", "duplicateTab"),
         key(cmd("New Group with Tab", "newGroupWithTabs"), "n", CMD_CTRL),
@@ -552,7 +552,7 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
             CMD_OPT_SHIFT,
         ),
         MenuItem::separator(),
-        key(cmd("Add to Bookmarks…", "bookmarkPage"), "d", CMD),
+        key(cmd("Bookmark This Page", "bookmarkPage"), "d", CMD),
         MenuItem::submenu("Add Bookmark to Folder", bookmark_to_folder(d)),
         MenuItem::separator(),
         key(cmd("Rename…", "renameTab"), "r", CMD_CTRL),
@@ -770,8 +770,8 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                     ],
                 ),
                 cmd("Stop", "stop"),
-                key(cmd("Refresh", "reload"), "r", CMD),
-                key(cmd("Force Refresh the Page", "forceReload"), "r", CMD_SHIFT).alternate(),
+                key(cmd("Reload Page", "reload"), "r", CMD),
+                key(cmd("Force Reload Page", "forceReload"), "r", CMD_SHIFT).alternate(),
                 MenuItem::separator(),
                 key(
                     cmd("Show Tabs in Sidebar", "toggleTabLayout"),
@@ -834,7 +834,7 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 ),
                 cmd("Cast…", "cast"),
                 MenuItem::separator(),
-                key(cmd("Zoom to Actual Size", "zoomReset"), "0", CMD),
+                key(cmd("Actual Size", "zoomReset"), "0", CMD),
                 key(cmd("Zoom In", "zoomIn"), "+", CMD),
                 key(cmd("Zoom In", "zoomIn"), "=", CMD).hidden(),
                 key(cmd("Zoom Out", "zoomOut"), "-", CMD),
@@ -1453,7 +1453,7 @@ mod tests {
     #[cfg(target_os = "macos")]
     #[test]
     fn space_checkmarks_move_in_both_menus() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         let window = b.create_window(Default::default());
         let home = b.windows[&window].space_id.clone();
         let work = b.create_space("Work", None, None, None, None);
@@ -1479,8 +1479,35 @@ mod tests {
     }
 
     #[test]
+    fn links_in_main_window_is_checked_when_they_open_there() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
+        b.create_window(Default::default());
+        let facts = commands::AppFacts {
+            markdown: &|_| false,
+            back_to_new_tab: &|_| false,
+            on_top: &|_| false,
+            app_dark: false,
+        };
+        let ids = ["toggleOpenLinksInLittleBay".to_owned()];
+        let checked = |b: &Browser| commands::states(b, &facts, &ids)[0].checked;
+        assert_eq!(checked(&b), Some(false), "Little Bay takes them at first");
+        bay_runtime::little_bay::toggle_default(&mut b);
+        assert_eq!(checked(&b), Some(true));
+        bay_runtime::little_bay::toggle_default(&mut b);
+        assert_eq!(checked(&b), Some(false));
+
+        // A space chosen in Settings, which the older switch didn't change.
+        let space = b.space_order[0].clone();
+        let chosen = serde_json::json!({ "kind": "space", "spaceId": space });
+        b.update_settings([("externalLinkDefault".to_owned(), chosen)]);
+        assert_eq!(checked(&b), Some(true));
+        bay_runtime::little_bay::toggle_default(&mut b);
+        assert_eq!(checked(&b), Some(false));
+    }
+
+    #[test]
     fn desktop_commands_keep_every_key_the_table_gives_them() {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         b.create_window(Default::default());
         let work = b.create_space("Work", None, None, None, None);
         let items = native_items(bar(&Dynamic::of(&b, &mut None)), None, false, false);

@@ -1,5 +1,6 @@
 //! Command bar suggestions, row ordering, destinations and remote request lifetimes.
 
+pub mod lines;
 pub mod presentation;
 
 use crate::bar_actions::BarAction;
@@ -17,7 +18,7 @@ use std::collections::{HashMap, HashSet};
 /// Maximum rows in the command bar, including matched actions.
 pub const ROW_LIMIT: u32 = 20;
 
-#[derive(Clone, Copy, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Disposition {
     Current,
     NewTab,
@@ -63,6 +64,7 @@ pub struct SuggestionRequests {
     context: Context,
     generation: u64,
     pending: Option<u64>,
+    held: Option<(Disposition, bool)>,
 }
 
 impl SuggestionRequests {
@@ -96,7 +98,7 @@ impl SuggestionRequests {
             return None;
         }
         // A timed-out attempt may still deliver its cancellation after a retry.
-        self.generation += 1;
+        self.invalidate();
         self.pending = Some(self.generation);
         Some(self.generation)
     }
@@ -108,6 +110,19 @@ impl SuggestionRequests {
     pub fn invalidate(&mut self) {
         self.generation += 1;
         self.pending = None;
+        self.held = None;
+    }
+
+    /// Return pressed while the reply is awaited. Anything that drops the request drops it too.
+    pub fn hold(&mut self, disposition: Disposition, background: bool) {
+        if self.pending.is_some() {
+            self.held = Some((disposition, background));
+        }
+    }
+
+    /// The Return to carry out now that the reply is here, once.
+    pub fn take_held(&mut self) -> Option<(Disposition, bool)> {
+        self.held.take()
     }
 
     pub fn finish(&mut self, generation: u64) -> bool {
@@ -120,6 +135,83 @@ impl SuggestionRequests {
         self.pending = None;
         true
     }
+}
+
+/// Where the bar looks for what's typed. A site and a plugin are named as the person knows them.
+#[derive(Clone, Copy)]
+pub enum Place<'a> {
+    Web,
+    Tabs,
+    Site(&'a str),
+    Plugin(&'a str),
+}
+
+/// How a site's or a plugin's suggestions for what's typed are doing.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Asked {
+    /// The site offers none, or these words aren't sent.
+    #[default]
+    Nothing,
+    Loading,
+    Answered,
+    Failed,
+}
+
+/// What the bar says where rows would be.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Message<'a> {
+    NothingYet,
+    NoTabs,
+    NoTabsMatch(&'a str),
+    TypeToSearch(&'a str),
+    Searching(&'a str),
+    NoSuggestions(&'a str),
+    Failed(&'a str),
+}
+
+impl<'a> Message<'a> {
+    /// The row that searches for the typed words themselves is not something found.
+    pub fn of(place: Place<'a>, typed: &'a str, rows: &[Suggestion], asked: Asked) -> Option<Self> {
+        if !rows.iter().all(is_typed) {
+            return None;
+        }
+        match (place, typed.is_empty()) {
+            (Place::Web, true) => Some(Self::NothingYet),
+            // Predictions nobody asked for stay out quietly.
+            (Place::Web, false) => None,
+            (Place::Tabs, true) => Some(Self::NoTabs),
+            (Place::Tabs, false) => Some(Self::NoTabsMatch(typed)),
+            (Place::Site(name), true) => Some(Self::TypeToSearch(name)),
+            (Place::Site(name) | Place::Plugin(name), _) => match asked {
+                Asked::Nothing => None,
+                Asked::Loading => Some(Self::Searching(name)),
+                Asked::Answered => Some(Self::NoSuggestions(name)),
+                Asked::Failed => Some(Self::Failed(name)),
+            },
+        }
+    }
+
+    pub fn text(&self) -> String {
+        match self {
+            Self::NothingYet => "Your recent tabs will show up here".to_owned(),
+            Self::NoTabs => "No open tabs".to_owned(),
+            Self::NoTabsMatch(typed) => format!("No open tabs match “{typed}”"),
+            Self::TypeToSearch(name) => format!("Type to search {name}"),
+            Self::Searching(name) => format!("Searching {name}…"),
+            Self::NoSuggestions(name) => format!("No suggestions from {name}"),
+            Self::Failed(name) => format!("Couldn’t load suggestions from {name}"),
+        }
+    }
+}
+
+/// Whether Search Tabs offers to search the web: when no tab here or on another device matches. Once it's what Return
+/// does (`chosen`), a match that arrives late leaves it there.
+pub fn offers_web_search(query: &str, tabs: usize, synced: usize, chosen: bool) -> bool {
+    !query.is_empty() && (chosen || tabs + synced == 0)
+}
+
+pub fn web_search_title(query: &str) -> String {
+    format!("Search the web for “{query}”")
 }
 
 /// Ordinary submission is available even when a site has no suggestion endpoint.
@@ -207,6 +299,47 @@ pub fn same_destination(
         | (Suggestion::Result { url: a, .. }, Suggestion::Result { url: b, .. }) => a == b,
         (Suggestion::Create { id: a, .. }, Suggestion::Create { id: b, .. }) => a == b,
         _ => left == right,
+    }
+}
+
+/// The row that searches for the typed words themselves.
+pub fn typed_row(rows: &[Suggestion]) -> Option<usize> {
+    rows.iter().position(is_typed)
+}
+
+fn is_typed(row: &Suggestion) -> bool {
+    matches!(
+        row,
+        Suggestion::Search {
+            suggested: false,
+            ..
+        }
+    )
+}
+
+/// Where a row is after the rows changed under it. The typed words' own search stays itself if the engine changes.
+pub fn kept_row(
+    rows: &[Suggestion],
+    row: Option<&Suggestion>,
+    source: Option<&CommandBarSource>,
+) -> Option<usize> {
+    let row = row?;
+    rows.iter()
+        .position(|other| same_destination(other, row, source))
+        .or_else(|| typed_row(rows).filter(|_| is_typed(row)))
+}
+
+/// Adds the selected row back, last, when the new rows leave it out.
+pub fn keep_selected(
+    rows: &mut Vec<Suggestion>,
+    selected: Option<&Suggestion>,
+    source: Option<&CommandBarSource>,
+) {
+    if let Some(selected) = selected
+        && kept_row(rows, Some(selected), source).is_none()
+    {
+        rows.truncate(ROW_LIMIT as usize - 1);
+        rows.push(selected.clone());
     }
 }
 
@@ -304,8 +437,7 @@ impl CommandBarSource {
         b.windows
             .get(window)
             .filter(|w| !w.incognito)
-            .and_then(|w| b.history.get(&w.space_id))
-            .map_or(0, Vec::len)
+            .map_or(0, |w| b.history_of(&w.space_id).len())
             < self.history_len
     }
 
@@ -379,24 +511,39 @@ impl CommandBarSource {
         SuggestionResult { items, completion }
     }
 
+    /// A row from before the rows changed, if it can still be offered: its tab is open, its command is there, and it
+    /// isn't from history that was just cleared.
+    pub fn still_offered(
+        &self,
+        row: &Suggestion,
+        rows: &[Suggestion],
+        cleared: bool,
+    ) -> Option<Suggestion> {
+        let listed = kept_row(rows, Some(row), Some(self)).map(|index| rows[index].clone());
+        let gone = match row {
+            Suggestion::Page {
+                tab_id: Some(id), ..
+            } => !self.suggestions.tabs.iter().any(|tab| tab.id == *id),
+            Suggestion::Page { .. } => cleared,
+            Suggestion::Create { id, .. } => id.starts_with(ACTION),
+            _ => false,
+        };
+        listed.or_else(|| (!gone).then(|| row.clone()))
+    }
+
     /// Keep the published default and any keyboard preview even if predictions fill the list.
     pub fn preserve_rows(
         &self,
         items: &mut Vec<Suggestion>,
-        first: &Suggestion,
+        first: Option<&Suggestion>,
         selected: Option<&Suggestion>,
     ) {
-        items.retain(|row| !same_destination(row, first, Some(self)));
-        items.insert(0, first.clone());
-        items.truncate(ROW_LIMIT as usize);
-        if let Some(selected) = selected
-            && !items
-                .iter()
-                .any(|row| same_destination(row, selected, Some(self)))
-        {
-            items.truncate(ROW_LIMIT as usize - 1);
-            items.push(selected.clone());
+        if let Some(first) = first {
+            items.retain(|row| !same_destination(row, first, Some(self)));
+            items.insert(0, first.clone());
         }
+        items.truncate(ROW_LIMIT as usize);
+        keep_selected(items, selected, Some(self));
     }
 }
 
@@ -506,10 +653,11 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
             source.hosts.insert(host.into_owned());
         }
     }
-    if !w.incognito
-        && let Some(history) = b.history.get(&space)
-    {
-        source.add_history(history, &SearchTemplates::new(b.settings.search_engines()));
+    if !w.incognito {
+        source.add_history(
+            b.history_of(&space),
+            &SearchTemplates::new(b.settings.search_engines()),
+        );
     }
     source
 }
@@ -749,7 +897,7 @@ mod tests {
 
     #[test]
     fn tracking_variants_share_a_row_and_forget_keeps_other_filters_and_engines() {
-        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let mut b = Browser::new(|raw, _| raw.to_owned(), crate::clock::now_ms);
         let window = b.create_window(CreateWindow::default());
         let space = b.windows[&window].space_id.clone();
         let newest = "https://google.com/search?q=red+pandas&client=chrome";
@@ -765,7 +913,7 @@ mod tests {
             visit("https://google.com/search?q=red+pandas&tbm=vid"),
             visit("https://duckduckgo.com/?q=red+pandas"),
         ]);
-        b.history.insert(space.clone(), visits);
+        b.set_history_view(&b.engine_profile(&space), visits);
         let source = suggestion_source(&b, &window);
         let rows = source.suggest("red pan", &options()).items;
         let searches: Vec<_> = rows.iter().filter_map(|row| source.search(row)).collect();
@@ -793,8 +941,8 @@ mod tests {
             incognito: true,
             ..Default::default()
         });
-        b.history
-            .insert(b.windows[&private].space_id.clone(), vec![visit(newest)]);
+        let private_profile = b.engine_profile(&b.windows[&private].space_id);
+        b.set_history_view(&private_profile, vec![visit(newest)]);
         assert!(
             suggestion_source(&b, &private)
                 .suggestions
@@ -805,7 +953,7 @@ mod tests {
 
     #[test]
     fn new_tab_panel_switches_to_a_folder_pin_in_place() {
-        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let mut b = Browser::new(|raw, _| raw.to_owned(), crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.org/tools".into()),
             ..Default::default()
@@ -1037,7 +1185,7 @@ mod tests {
         let rows = source.with_commands(result.clone(), Some(&action), &[]);
         assert!(rows.completion.is_empty());
         let mut late = result.items.clone();
-        source.preserve_rows(&mut late, &rows.items[0], rows.items.get(2));
+        source.preserve_rows(&mut late, Some(&rows.items[0]), rows.items.get(2));
         assert_eq!(late, rows.items);
         let merged = with_actions(vec![result.items[0].clone()], None, &[action]);
         assert_eq!(merged[0], result.items[0]);
@@ -1094,5 +1242,185 @@ mod tests {
             !requests.finish(old),
             "a reopened panel cannot use an old reply"
         );
+    }
+
+    #[test]
+    fn return_waits_for_suggestions_once_and_only_for_the_same_search() {
+        let mut requests = SuggestionRequests::default();
+        requests.update(Some("panel"), None, "!wiki rust", true);
+        requests.hold(Disposition::Current, false);
+        assert_eq!(requests.take_held(), None, "nothing is awaited yet");
+
+        let reply = requests.begin().unwrap();
+        requests.hold(Disposition::Current, false);
+        requests.hold(Disposition::NewTab, true);
+        assert!(!requests.update(Some("panel"), None, "!wiki rust", true));
+        assert!(requests.finish(reply));
+        assert_eq!(requests.take_held(), Some((Disposition::NewTab, true)));
+        assert_eq!(requests.take_held(), None);
+
+        for (session, query, enabled) in [
+            (Some("panel"), "!wiki rusty", true),
+            (Some("reopened"), "!wiki rust", true),
+            (None, "!wiki rust", false),
+        ] {
+            requests.update(Some("panel"), None, "!wiki rust", true);
+            requests.begin().unwrap();
+            requests.hold(Disposition::Current, false);
+            requests.update(session, None, query, enabled);
+            requests.update(Some("panel"), None, "!wiki rust", true);
+            let reply = requests.begin().unwrap();
+            assert!(requests.finish(reply));
+            assert_eq!(requests.take_held(), None);
+        }
+    }
+
+    #[test]
+    fn empty_searching_unmatched_and_failed_each_have_their_own_words() {
+        fn say(place: Place, typed: &str, rows: &[Suggestion], asked: Asked) -> Option<String> {
+            Message::of(place, typed, rows, asked).map(|message| message.text())
+        }
+        fn text(place: Place, typed: &str, asked: Asked) -> String {
+            say(place, typed, &[], asked).unwrap()
+        }
+        let (site, plugin) = (Place::Site("YouTube"), Place::Plugin("wiki"));
+        assert_eq!(text(Place::Tabs, "", Asked::Nothing), "No open tabs");
+        assert_eq!(
+            text(Place::Tabs, "zzqq", Asked::Nothing),
+            "No open tabs match “zzqq”"
+        );
+        assert_eq!(text(site, "", Asked::Nothing), "Type to search YouTube");
+        for (place, name) in [(site, "YouTube"), (plugin, "wiki")] {
+            assert_eq!(
+                text(place, "a", Asked::Loading),
+                format!("Searching {name}…")
+            );
+            assert_eq!(
+                text(place, "a", Asked::Answered),
+                format!("No suggestions from {name}")
+            );
+            assert_eq!(
+                text(place, "a", Asked::Failed),
+                format!("Couldn’t load suggestions from {name}")
+            );
+            let typed = search_row("a", "one.example", false);
+            assert_eq!(say(place, "a", &[], Asked::Nothing), None);
+            assert!(say(place, "a", std::slice::from_ref(&typed), Asked::Failed).is_some());
+            let found = [typed, search_row("ab", "one.example", true)];
+            assert_eq!(say(place, "a", &found, Asked::Failed), None);
+        }
+        assert!(say(Place::Web, "", &[], Asked::Nothing).is_some());
+        assert_eq!(
+            say(Place::Web, "a", &[], Asked::Failed),
+            None,
+            "nobody asked for ordinary predictions"
+        );
+    }
+
+    #[test]
+    fn search_tabs_offers_the_web_only_without_a_match_until_it_is_chosen() {
+        assert!(offers_web_search("zzqq", 0, 0, false));
+        assert!(!offers_web_search("", 0, 0, false));
+        assert!(!offers_web_search("zzqq", 1, 0, false));
+        assert!(!offers_web_search("zzqq", 0, 1, false));
+        assert!(
+            offers_web_search("zzqq", 0, 1, true),
+            "a late match from another device leaves the selected search"
+        );
+        assert_eq!(web_search_title("zzqq"), "Search the web for “zzqq”");
+    }
+
+    fn search_row(words: &str, engine: &str, suggested: bool) -> Suggestion {
+        Suggestion::Search {
+            query: words.into(),
+            url: format!("https://{engine}/?q={words}"),
+            engine: engine.into(),
+            suggested,
+        }
+    }
+
+    fn page(url: &str, tab_id: Option<&str>) -> Suggestion {
+        Suggestion::Page {
+            url: url.into(),
+            title: String::new(),
+            favicon: None,
+            tab_id: tab_id.map(str::to_owned),
+            cleaned_id: None,
+            bookmarked: false,
+            visited: tab_id.is_none(),
+            location: None,
+        }
+    }
+
+    #[test]
+    fn late_rows_keep_what_return_opens() {
+        let source = CommandBarSource::default();
+        let typed = search_row("rust", "one.example", false);
+        let prediction = search_row("rust book", "one.example", true);
+        let better = page("https://rust.example/", None);
+
+        // A page that now ranks first goes under the row Return already opens.
+        let mut rows = vec![better.clone(), typed.clone()];
+        source.preserve_rows(&mut rows, Some(&typed), Some(&typed));
+        assert_eq!(rows, [typed.clone(), better.clone()]);
+        assert_eq!(kept_row(&rows, Some(&typed), None), Some(0));
+
+        // A selected prediction the new answer leaves out stays, even when the list is full.
+        let mut rows = vec![better.clone(); ROW_LIMIT as usize];
+        keep_selected(&mut rows, Some(&prediction), None);
+        assert_eq!(rows.len(), ROW_LIMIT as usize);
+        assert_eq!(
+            kept_row(&rows, Some(&prediction), None),
+            Some(ROW_LIMIT as usize - 1)
+        );
+
+        // Nothing selected stays so, and a row that's gone never hands Return to its neighbor.
+        assert_eq!(kept_row(&rows, None, None), None);
+        assert_eq!(
+            kept_row(std::slice::from_ref(&better), Some(&prediction), None),
+            None
+        );
+
+        // Another engine: the typed words are still what's searched for.
+        let other = search_row("rust", "two.example", false);
+        let rows = [better, other];
+        assert_eq!(kept_row(&rows, Some(&typed), None), Some(1));
+        assert_eq!(typed_row(&rows), Some(1));
+    }
+
+    #[test]
+    fn a_kept_row_must_still_lead_somewhere() {
+        let mut source = CommandBarSource::default();
+        source.suggestions.tabs.push(SuggestTab {
+            id: "open".into(),
+            url: "https://tab.example/".into(),
+            title: String::new(),
+            favicon: None,
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: None,
+        });
+        let kept = |row: &Suggestion, rows: &[Suggestion], cleared| {
+            source.still_offered(row, rows, cleared).is_some()
+        };
+        let tab = |id| page("https://tab.example/", Some(id));
+        assert!(kept(&tab("open"), &[], false));
+        assert!(!kept(&tab("closed"), &[], false));
+        let visited = page("https://seen.example/", None);
+        assert!(kept(&visited, &[], false));
+        assert!(
+            !kept(&visited, &[], true),
+            "cleared history isn't shown again"
+        );
+        assert!(kept(&visited, std::slice::from_ref(&visited), true));
+        let action = action_row(&BarAction {
+            id: "extension:gone".into(),
+            title: "Gone".into(),
+            icon: String::new(),
+            hint: None,
+            keywords: vec![],
+        });
+        assert!(!kept(&action, &[], false));
+        assert!(kept(&action, std::slice::from_ref(&action), false));
     }
 }

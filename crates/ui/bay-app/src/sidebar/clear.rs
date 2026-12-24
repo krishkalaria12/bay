@@ -72,7 +72,9 @@ pub fn start(view: &mut BrowserWindow, window: &Window, cx: &mut App) {
         })
     });
     view.sidebar.clear = Some(burst);
-    crate::diagnostics::hit("clear_animations");
+    if crate::feature_metrics::counted(&view.shell.read(cx).store, &view.id) {
+        crate::diagnostics::hit("clear_animations");
+    }
 }
 
 /// The specks, over the window.

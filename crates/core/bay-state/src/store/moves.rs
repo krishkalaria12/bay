@@ -32,6 +32,14 @@ fn page_to(browser: &Browser, t: &mut Tab, window_id: &str) {
 }
 
 impl Browser {
+    /// The tab's page moves to the window, and its peek's with it.
+    pub(crate) fn page_to_window(&mut self, id: &str, window_id: &str) {
+        let mut tab = self.tabs[id].clone();
+        page_to(self, &mut tab, window_id);
+        self.tabs.insert(id.to_owned(), tab);
+        self.follow_peek_parent(id);
+    }
+
     /// The group back under its id, or a new one when a group has that id now.
     fn restore_group(&mut self, mut g: TabGroup, tab_ids: Vec<String>) {
         if self.groups.contains_key(&g.id) {
@@ -227,10 +235,55 @@ impl Browser {
         for (window_id, tab) in woken {
             self.activate_in(&tab, Some(&window_id));
         }
+        // A tab from another space joins the window's.
+        if self.one_window_per_space() && !small && !target.incognito {
+            for t in moving.iter().rev() {
+                self.relocate(&t.id, &target.space_id, false);
+            }
+            if let Some(w) = self.windows.get_mut(target_id) {
+                w.active_tab_ids.retain(|space, _| *space == w.space_id);
+            }
+        }
     }
 
-    /// Shows the tabs in the window (a new one for None): their pages move there. The window's id.
+    /// Shows the tabs in the window (a new one for None): their pages move there. The window's id. With one window per
+    /// space, tabs from another space join the window's, which comes forward, and a window left with no tab of its own
+    /// closes.
     pub fn move_tabs_to_window(
+        &mut self,
+        tab_ids: &[String],
+        window_id: Option<&str>,
+    ) -> Option<String> {
+        let emptied = self.windows_emptied_by(tab_ids);
+        let joins = self.one_window_per_space()
+            && window_id
+                .and_then(|w| self.windows.get(w))
+                .is_some_and(|w| {
+                    tab_ids
+                        .iter()
+                        .any(|id| self.tabs.get(id).is_some_and(|t| t.space_id != w.space_id))
+                });
+        let target = self.show_tabs_in_window(tab_ids, window_id)?;
+        if joins {
+            self.set_focused_window(&target);
+        }
+        self.close_left(&emptied, tab_ids);
+        Some(target)
+    }
+
+    /// Closes the windows the moved tabs were the last of.
+    fn close_left(&mut self, emptied: &[String], moved: &[String]) {
+        for w in emptied {
+            if !moved
+                .iter()
+                .any(|id| self.tabs.get(id).is_some_and(|t| t.window_id == *w))
+            {
+                self.close_window(w);
+            }
+        }
+    }
+
+    pub(crate) fn show_tabs_in_window(
         &mut self,
         tab_ids: &[String],
         window_id: Option<&str>,
@@ -260,7 +313,20 @@ impl Browser {
     }
 
     /// The tab joins the space, shown in `window_id` (by default the window it's in, which goes to that space with it).
+    /// With one window per space it goes to the space's own window, and a window it was the last tab of closes.
     pub fn move_tab_to_space(&mut self, tab_id: &str, space_id: &str, window_id: Option<&str>) {
+        let moved = [tab_id.to_owned()];
+        let emptied = self.windows_emptied_by(&moved);
+        self.show_tab_in_space(tab_id, space_id, window_id);
+        self.close_left(&emptied, &moved);
+    }
+
+    pub(crate) fn show_tab_in_space(
+        &mut self,
+        tab_id: &str,
+        space_id: &str,
+        window_id: Option<&str>,
+    ) {
         let window = window_id.map(str::to_owned).or_else(|| {
             self.tabs.get(tab_id).and_then(|tab| {
                 self.windows
@@ -338,6 +404,19 @@ impl Browser {
             moved.navigation = loaded.then(|| self.navigation_to(&tab.url, false));
             self.live.insert(tab_id.to_owned(), TabLive::default());
         }
+        // Its window can't show the space it joins: its page goes to one that can, or waits for one.
+        if self
+            .windows
+            .get(&moved.window_id)
+            .is_some_and(|w| !self.window_takes(w, space_id))
+        {
+            moved.window_id = self.main_window_for(Some(space_id)).unwrap_or_default();
+            if moved.window_id.is_empty() {
+                moved.adopt_id = None;
+                moved.navigation = None;
+                moved.unloaded = Some(true);
+            }
+        }
         self.tabs.insert(tab_id.to_owned(), moved);
         self.follow_peek_parent(tab_id);
         for (w, picks) in successors {
@@ -366,7 +445,7 @@ impl Browser {
         true
     }
 
-    /// The other main windows close; their pages move into this one.
+    /// The other main windows close; their pages move into this one. With one window per space, only its space's do.
     pub fn merge_all_windows(&mut self, window_id: &str) {
         let main = |w: Option<&BrowserWindow>| w.is_some_and(|w| !w.incognito && !w.is_small());
         let target = if main(self.windows.get(window_id)) {
@@ -381,6 +460,7 @@ impl Browser {
             .window_order
             .iter()
             .filter(|id| **id != target && main(self.windows.get(*id)))
+            .filter(|id| self.window_takes(&self.windows[&target], &self.windows[*id].space_id))
             .cloned()
             .collect();
         if others.is_empty() {
@@ -467,7 +547,7 @@ impl Browser {
             .find(|c| c.id == entry_id)
             .cloned();
         if let Some(entry) = group {
-            self.restoring_group(entry, window_id.as_deref());
+            self.opening_together(|b| b.restoring_group(entry, window_id.as_deref()));
         }
     }
 
@@ -695,9 +775,10 @@ impl Browser {
         match self.tab_to_show(&id, &space) {
             Some(shown) => self.activate_in(&shown, Some(&id)),
             None => {
-                self.with_new_tab(&id, &NewTab::default());
+                self.with_blank_tab(&id, &NewTab::default());
             }
         }
+        self.split_mixed_windows();
     }
 
     /// Where a closed group comes back: its window, else the one asked for, else the frontmost one not private.

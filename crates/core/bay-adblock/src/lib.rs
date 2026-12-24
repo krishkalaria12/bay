@@ -12,6 +12,7 @@ mod body;
 pub mod cookie_metrics;
 /// The C ABI the engines call; public so a crate that links this one (the mobile core, plan D16) exports it too.
 pub mod ffi;
+pub mod guard;
 mod html;
 pub mod metrics;
 mod modifiers;

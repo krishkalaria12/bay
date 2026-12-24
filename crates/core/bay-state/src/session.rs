@@ -62,12 +62,9 @@ pub struct Session {
 }
 
 impl Session {
-    /// The saved session, or `None` when there is none or it is another version (the app then starts afresh). A session
-    /// from before spaces had that name (`profiles`) is migrated.
-    pub fn load(dir: &DataDir) -> Result<Option<Self>, DocumentError> {
-        let now = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map_or(0.0, |d| d.as_millis() as f64);
+    /// The saved session, or `None` when there is none. A session from before spaces had that name (`profiles`) is
+    /// migrated, `now` (milliseconds since 1970) stamping what the migration makes.
+    pub fn load(dir: &DataDir, now: f64) -> Result<Option<Self>, DocumentError> {
         Ok(Self::read(dir, now)?.map(|(session, _)| session))
     }
 
@@ -80,10 +77,9 @@ impl Session {
         // Single-pass fast path for modern v2 sessions: deserialize directly into `Session`
         // without running a full `Probe` parse first. Fall back to `Probe` / legacy migration
         // only when the document isn't a plain v2 spaces session.
-        if let Ok(session) = serde_json::from_str::<Self>(&text) {
-            if session.version != SESSION_VERSION {
-                return Ok(None);
-            }
+        if let Ok(session) = serde_json::from_str::<Self>(&text)
+            && session.version == SESSION_VERSION
+        {
             let legacy_profiles =
                 session.spaces.is_empty() && session.extra.contains_key("profiles");
             if !legacy_profiles {
@@ -98,7 +94,9 @@ impl Session {
         }
         let probe: Probe = serde_json::from_str(&text).map_err(unreadable)?;
         if probe.version != Some(u64::from(SESSION_VERSION)) {
-            return Ok(None);
+            return Err(DocumentError::OtherVersion {
+                name: SESSION.to_owned(),
+            });
         }
         let migrated = probe.spaces.is_none() && probe.profiles.is_some();
         if !migrated {

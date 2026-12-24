@@ -148,11 +148,137 @@ fn later_profiles_get_spaces_of_their_own() {
     assert_eq!(clash(&b, "work ", &[]), Some(s.clone()));
     assert_eq!(clash(&b, "work", std::slice::from_ref(&s)), None);
     assert_eq!(clash(&b, "Home", &[]), None);
-    let made = new_space(&mut b, "Work", Some("#3366CC"), Some("💼"));
+    let made = new_space(&mut b, "Work", Some("#3366CC"), Some("💼"), None);
     assert_ne!(made, s);
     assert_eq!(b.spaces[&made].name, "Work");
     assert_eq!(b.spaces[&made].color, "blue");
     assert_eq!(b.spaces[&made].icon.as_deref(), Some("💼"));
+
+    // Spaces of one profile there share its sign-ins; another profile's never do.
+    let shared = new_space(&mut b, "Side", None, None, Some(&made));
+    let apart = new_space(&mut b, "Other", None, None, None);
+    assert_eq!(b.engine_profile(&shared), b.engine_profile(&made));
+    assert_ne!(b.engine_profile(&apart), b.engine_profile(&made));
+    assert_ne!(b.engine_profile(&made), b.engine_profile(&s));
+}
+
+fn tab_at<'a>(b: &'a Browser, url: &str) -> &'a bay_state::model::Tab {
+    b.tabs.values().find(|t| t.url == url).unwrap()
+}
+
+#[test]
+fn imported_tabs_keep_the_order_they_were_used_in_and_their_icons() {
+    let mut b = store();
+    let s = space(&b);
+    let now = b.now();
+    let day = 24. * 3_600_000.;
+    let space = json!({
+        "pinned": [{"type": "url", "title": "P", "url": "https://p.example/", "lastActive": now - 2. * day}],
+        "tabs": [
+            {"url": "https://old.example/", "lastActive": now - 400. * day, "favicon": "data:image/png;base64,aA=="},
+            {"url": "https://newest.example/", "lastActive": now - 60_000.},
+            {"url": "https://middle.example/", "lastActive": now - 3. * day},
+        ],
+    });
+    import_arc_space(&mut b, &s, &space);
+    let at = |url: &str| tab_at(&b, url).last_active_at.0;
+    assert!(at("https://newest.example/") > at("https://p.example/"));
+    assert!(at("https://p.example/") > at("https://middle.example/"));
+    assert!(at("https://middle.example/") > at("https://old.example/"));
+    assert!(at("https://old.example/") > now - 11. * 60_000.);
+    assert_eq!(
+        tab_at(&b, "https://old.example/").favicon.as_deref(),
+        Some("data:image/png;base64,aA==")
+    );
+    let open = b.tabs.len();
+    b.clean_up_inactive_tabs();
+    assert_eq!(b.tabs.len(), open, "none is put away for its age");
+}
+
+#[test]
+fn arcs_split_views_come_as_splits() {
+    let mut b = store();
+    let s = space(&b);
+    let pane = |url: &str, split: &str, way: &str| json!({"type": "url", "url": url, "title": url, "splitId": split, "splitOrientation": way});
+    let space = json!({
+        "pinned": [
+            {"type": "folder", "title": "Basics", "children": [
+                {"type": "url", "title": "Before", "url": "https://before.example/"},
+                pane("https://l.example/", "one", "vertical"),
+                pane("https://r.example/", "one", "vertical"),
+            ]},
+        ],
+        "tabs": [
+            pane("https://1.example/", "two", "horizontal"),
+            pane("https://2.example/", "two", "horizontal"),
+            pane("https://3.example/", "two", "horizontal"),
+            pane("https://4.example/", "two", "horizontal"),
+            pane("https://5.example/", "two", "horizontal"),
+            pane("https://alone.example/", "three", "horizontal"),
+        ],
+    });
+    assert_eq!(import_arc_space(&mut b, &s, &space), 9);
+    let splits: Vec<(Vec<&str>, &str)> = b
+        .splits
+        .values()
+        .map(|split| {
+            let urls = split.tab_ids.iter().map(|id| b.tabs[id].url.as_str());
+            (urls.collect(), split.orientation.as_str())
+        })
+        .collect();
+    assert_eq!(
+        splits,
+        [
+            (vec!["https://l.example/", "https://r.example/"], "vertical"),
+            (
+                vec![
+                    "https://1.example/",
+                    "https://2.example/",
+                    "https://3.example/",
+                    "https://4.example/"
+                ],
+                "horizontal"
+            ),
+        ]
+    );
+    let folder = b.pinned_folders.values().next().unwrap().id.clone();
+    for url in [
+        "https://before.example/",
+        "https://l.example/",
+        "https://r.example/",
+    ] {
+        assert_eq!(tab_at(&b, url).folder_id.as_deref(), Some(folder.as_str()));
+    }
+}
+
+#[test]
+fn arcs_link_rules_follow_the_persons_own_to_the_spaces_they_became() {
+    let mut b = store();
+    let s = space(&b);
+    let mine = json!({"id": "mine", "pattern": "mine.example", "matchType": "contains", "destination": {"kind": "littleBay"}});
+    b.update_settings([("externalLinkRules".into(), json!([mine]))]);
+    let to = |id: &str| json!({"kind": "space", "spaceId": id});
+    let from = json!({"skipped": 1, "rules": [
+        {"pattern": "work.example", "matchType": "contains", "destination": to("arc-work")},
+        {"pattern": "gone.example", "matchType": "contains", "destination": to("arc-gone")},
+        {"pattern": "not an address", "matchType": "equals", "destination": to("arc-work")},
+        {"pattern": "https://front.example/", "matchType": "equals", "destination": {"kind": "mostRecentSpace"}},
+    ]});
+    let spaces = [("arc-work".to_owned(), s.clone())].into();
+    assert_eq!(import_link_rules(&mut b, &from, &spaces), (2, 3));
+    let rules = b.settings.value("externalLinkRules").unwrap().clone();
+    let patterns: Vec<&str> = rules
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|rule| rule["pattern"].as_str().unwrap())
+        .collect();
+    assert_eq!(
+        patterns,
+        ["mine.example", "work.example", "https://front.example/"]
+    );
+    assert_eq!(rules[1]["destination"], to(&s));
+    assert_eq!(import_link_rules(&mut b, &from, &spaces).0, 0, "once");
 }
 
 #[test]

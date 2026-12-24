@@ -1,7 +1,8 @@
 //! components/pages/HistoryPage.tsx's list and PageLayout.tsx's labels.
 
 use bay_runtime::history_page::{
-    HistoryItem, day_start, host_label, list_items, matches_query, time_label,
+    DateStyle, HistoryItem, day_start, edited_label, host_label, list_items, matches_query,
+    moment_label, site_beside, time_label,
 };
 use bay_state::number::JsNumber;
 use bay_state::store::HistoryEntry;
@@ -33,8 +34,9 @@ fn pages_group_under_their_day_newest_first() {
         entry("https://b.com/", "B", at(2026, 11, 29, 9, 0)),
         entry("https://c.com/", "Cats", at(2026, 11, 28, 23, 59)),
         entry("https://d.com/", "D", at(2026, 11, 20, 12, 0)),
+        entry("https://e.com/", "E", at(2025, 12, 31, 12, 0)),
     ];
-    let items = list_items(&history, "", now);
+    let items = list_items(&history, "", now, DateStyle::default());
     let labels: Vec<String> = items
         .iter()
         .map(|i| match i {
@@ -45,26 +47,89 @@ fn pages_group_under_their_day_newest_first() {
     assert_eq!(
         labels,
         [
-            "Today \u{2013} Sunday, November 29, 2026",
+            "Today \u{2013} Sunday, November 29",
             "https://a.com/ true false",
             "https://b.com/ false true",
-            "Yesterday \u{2013} Saturday, November 28, 2026",
+            "Yesterday \u{2013} Saturday, November 28",
             "https://c.com/ true true",
-            "Friday, November 20, 2026",
+            "Friday, November 20",
             "https://d.com/ true true",
+            "Wednesday, December 31, 2025",
+            "https://e.com/ true true",
         ]
     );
     assert_eq!(
-        list_items(&history, "cat", now).len(),
+        list_items(&history, "cat", now, DateStyle::default()).len(),
         2,
         "a day and its one match"
     );
 }
 
+const DAY_FIRST: DateStyle = DateStyle {
+    day_first: true,
+    hours_24: true,
+};
+
+#[test]
+fn a_moment_reads_by_how_long_ago_it_was() {
+    let now = at(2026, 12, 24, 11, 0);
+    let label = |when| moment_label(when, now, DateStyle::default());
+    assert_eq!(label(at(2026, 12, 24, 10, 50)), "Today, 10:50 AM");
+    assert_eq!(label(at(2026, 12, 23, 16, 12)), "Yesterday, 4:12 PM");
+    assert_eq!(label(at(2026, 12, 22, 9, 0)), "Tue, Dec 22");
+    assert_eq!(label(at(2025, 12, 24, 9, 0)), "Dec 24, 2025");
+    let edited = |when| edited_label(when, now, DateStyle::default());
+    assert_eq!(edited(at(2026, 12, 24, 0, 0)), "Edited today");
+    assert_eq!(edited(at(2026, 12, 23, 23, 59)), "Edited yesterday");
+    assert_eq!(edited(at(2026, 12, 22, 9, 0)), "Edited Tue, Dec 22");
+}
+
+#[test]
+fn every_date_follows_the_systems_order_and_hours() {
+    let now = at(2026, 12, 24, 11, 0);
+    let label = |when| moment_label(when, now, DAY_FIRST);
+    assert_eq!(label(at(2026, 12, 23, 16, 12)), "Yesterday, 16:12");
+    assert_eq!(label(at(2026, 12, 24, 0, 7)), "Today, 00:07");
+    assert_eq!(label(at(2026, 12, 22, 9, 0)), "Tue, 22 Dec");
+    assert_eq!(label(at(2025, 12, 24, 9, 0)), "24 Dec 2025");
+    let heading = |when| {
+        let items = list_items(&[entry("https://a.com/", "A", when)], "", now, DAY_FIRST);
+        match &items[0] {
+            HistoryItem::Day { label, .. } => label.clone(),
+            HistoryItem::Page { .. } => unreachable!("a day comes first"),
+        }
+    };
+    assert_eq!(heading(at(2026, 12, 22, 9, 0)), "Tuesday, 22 December");
+    assert_eq!(
+        heading(at(2025, 12, 31, 9, 0)),
+        "Wednesday, 31 December 2025"
+    );
+}
+
+#[test]
+fn the_date_style_is_read_from_how_the_system_writes() {
+    let read = |date: &'static str, both: &'static str| {
+        let style = DateStyle::of(|_, time| Some(if time { both } else { date }.to_owned()));
+        (style.day_first, style.hours_24)
+    };
+    assert_eq!(
+        read("11/22/2001", "11/22/2001, 3:04:05\u{202f}PM"),
+        (false, false)
+    );
+    assert_eq!(
+        read("22/11/2001", "22/11/2001, 3:04:05\u{202f}pm"),
+        (true, false)
+    );
+    assert_eq!(read("22.11.2001", "22.11.2001, 15:04:05"), (true, true));
+    assert_eq!(read("2001-11-22", "2001-11-22 15:04:05"), (false, true));
+    assert_eq!(DateStyle::of(|_, _| None), DateStyle::default());
+}
+
 #[test]
 fn labels_read_as_the_page_writes_them() {
-    assert_eq!(time_label(at(2026, 11, 29, 0, 7)), "12:07 AM");
-    assert_eq!(time_label(at(2026, 11, 29, 21, 5)), "9:05 PM");
+    let time = |when| time_label(when, DateStyle::default());
+    assert_eq!(time(at(2026, 11, 29, 0, 7)), "12:07 AM");
+    assert_eq!(time(at(2026, 11, 29, 21, 5)), "9:05 PM");
     assert_eq!(
         day_start(at(2026, 11, 29, 15, 0)),
         at(2026, 11, 29, 0, 0) as i64
@@ -79,6 +144,17 @@ fn labels_read_as_the_page_writes_them() {
         "exam com",
         &["Example", "https://example.com"]
     ));
+}
+
+#[test]
+fn a_title_that_says_its_site_isnt_followed_by_it() {
+    let url = "https://www.example.com/a";
+    assert_eq!(site_beside("Cats", url).as_deref(), Some("example.com"));
+    for title in ["example.com", "www.example.com", "Example.com", url] {
+        assert_eq!(site_beside(title, url), None, "{title}");
+    }
+    assert_eq!(site_beside("History", "bay://history"), None);
+    assert_eq!(site_beside("Cats", ""), None);
 }
 
 #[test]
@@ -109,16 +185,18 @@ fn clearing_takes_the_range_and_the_kinds_asked_for() {
 fn a_failed_clear_says_what_went_and_what_stayed() {
     use bay_runtime::history_page::clear_failed;
     assert!(clear_failed(true, true).contains("all the selected browsing data"));
-    assert!(clear_failed(true, false).contains("engine's history"));
+    assert!(clear_failed(true, false).contains("engine’s history"));
     assert!(clear_failed(false, true).starts_with("Cookies, site data"));
 }
 
 #[test]
-fn favicon_initial_uses_the_displayed_host_and_skips_numeric_hosts() {
-    use bay_runtime::history_page::favicon_initial;
-    assert_eq!(favicon_initial("https://www.example.com/a"), "E");
-    assert_eq!(favicon_initial("HTTPS://user:secret@example.com:443/"), "E");
-    assert_eq!(favicon_initial("ftp://files.example.com/"), "F");
+fn a_sites_letter_is_its_names_and_numeric_hosts_have_none() {
+    use bay_runtime::tab_icon::host_initial;
+    assert_eq!(host_initial("https://www.example.com/a"), "E");
+    assert_eq!(host_initial("HTTPS://user:secret@example.com:443/"), "E");
+    assert_eq!(host_initial("ftp://files.example.com/"), "F");
+    assert_eq!(host_initial("https://web.telegram.org/a"), "T");
+    assert_eq!(host_initial("https://app.com/"), "A");
     for url in [
         "https://127.0.0.1/",
         "http://[::1]/",
@@ -126,6 +204,6 @@ fn favicon_initial_uses_the_displayed_host_and_skips_numeric_hosts() {
         "file:///tmp/a",
         "",
     ] {
-        assert!(favicon_initial(url).is_empty(), "{url}");
+        assert!(host_initial(url).is_empty(), "{url}");
     }
 }

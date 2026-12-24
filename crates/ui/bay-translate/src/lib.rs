@@ -350,7 +350,7 @@ async fn drain(host: &Host, job: &Job, progress: bool, cx: &mut AsyncApp) -> Res
                 }
                 let texts = strings(answer.get("value").unwrap_or(&Value::Null));
                 if texts.len() != loose.len() {
-                    return Err("the translation didn't answer".to_owned());
+                    return Err("the translation didn’t answer".to_owned());
                 }
                 results.extend(
                     loose
@@ -425,7 +425,13 @@ fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
         s.tabs.revert(tab);
         s.progress.start(tab, &window, generation);
     });
-    let period = host.sharing_period();
+    let private = host
+        .store(cx)
+        .windows
+        .get(&window)
+        .is_none_or(|w| w.incognito);
+    // A private window's translations aren't counted.
+    let period = host.sharing_period().filter(|_| !private);
     let (host, tab, target) = (host.clone(), tab.to_owned(), target.to_owned());
     cx.spawn(async move |cx| {
         let outcome = run(&host, &tab, &target, generation, period, cx).await;
@@ -516,7 +522,7 @@ async fn run(
     if page(host, tab, "start", &[json!(job.token)], cx).await != Some(json!(true)) {
         STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
         return Outcome::Failed {
-            reason: "the page isn't ready".to_owned(),
+            reason: "the page isn’t ready".to_owned(),
         };
     }
     match drain(host, &job, true, cx).await {

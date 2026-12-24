@@ -129,19 +129,19 @@ fn dispatch(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
                             s.store.navigate(&tab_id, &url, true);
                         }
                     } else {
-                        return Err("The tab hasn't loaded yet; focus it first.".into());
+                        return Err("The tab hasn’t loaded yet; focus it first.".into());
                     }
                     json!({})
                 }
                 Action::Execute { tab_id, code } => {
                     if s.live(&tab_id).is_none() {
-                        return Err("The tab hasn't loaded yet; focus it first.".into());
+                        return Err("The tab hasn’t loaded yet; focus it first.".into());
                     }
                     let id = id.clone();
                     s.evaluate_in(&tab_id, &logic::execute_wrapper(&code), move |answer| {
                         let result = answer
                             .and_then(|a| serde_json::from_str::<Value>(&a).ok())
-                            .ok_or_else(|| "The page didn't answer.".to_owned())
+                            .ok_or_else(|| "The page didn’t answer.".to_owned())
                             .and_then(|v| {
                                 if let Some(error) = v["error"].as_str() {
                                     Err(error.to_owned())
@@ -173,6 +173,7 @@ fn dispatch(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
 }
 
 /// Runs the same command path without sending an Apple event or publishing a real activity.
+#[cfg(feature = "harness")]
 pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     if request["do"] == "command" {
         return dispatch(&request["request"], shell, cx);

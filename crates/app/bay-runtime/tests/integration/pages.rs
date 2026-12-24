@@ -3,6 +3,7 @@
 
 use std::cell::Cell;
 
+use bay_runtime::open::{FolderMode, open_folder};
 use bay_runtime::{Change, PageEvent, PageOp, Pages};
 use bay_state::Browser;
 use bay_state::store::{Clock, CreateWindow, NewTab};
@@ -544,7 +545,7 @@ fn only_a_swiping_window_warms_its_neighbours_until_release_or_cancellation() {
     let mut life = Lifecycle::new(0.);
     life.track_shown(&b, &neighbours, 0.);
     assert!(
-        life.freeze_candidates(&b, &neighbours, FREEZE_AFTER_MS)
+        life.freeze_candidates(&b, &Default::default(), &neighbours, FREEZE_AFTER_MS)
             .contains(&left)
     );
 
@@ -669,7 +670,21 @@ fn a_report_says_how_far_it_reached() {
         Change::Nothing
     );
     assert_eq!(
-        apply(&mut b, "fullscreenReturn", json!({ "restored": true })),
+        event(
+            "fullscreenReturn",
+            json!({ "restored": true, "live": true })
+        ),
+        PageEvent::FullscreenReturn {
+            restored: true,
+            live: true
+        }
+    );
+    assert_eq!(
+        apply(
+            &mut b,
+            "fullscreenReturn",
+            json!({ "restored": true, "live": false })
+        ),
         Change::Nothing
     );
     assert_eq!(apply(&mut b, "unresponsive", json!({})), Change::Facts);
@@ -771,7 +786,10 @@ fn opening_an_internal_page_reuses_the_windows_existing_tab() {
     bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
     let downloads = b.active_tab_id(&w, None).unwrap();
     assert_ne!(downloads, first);
-    assert_eq!(b.tabs[&downloads].destination(), "bay://downloads");
+    assert_eq!(
+        b.tabs[&downloads].destination(),
+        "bay://library?q=downloads"
+    );
     b.activate(&first, Some(&w));
     bay_runtime::pages::open_internal_page(&mut b, &w, "downloads");
     assert_eq!(b.active_tab_id(&w, None), Some(downloads));
@@ -1009,4 +1027,162 @@ fn alt_shift_click_opens_the_link_in_a_split_unless_turned_off() {
     pages.apply(&mut b, &other, split("https://d.example/"), false);
     assert!(b.split_of(&other).is_none());
     assert_eq!(b.windows.len(), windows + 1);
+}
+
+fn open_behind(b: &mut Browser, w: &str, url: &str, adopt_id: Option<&str>) -> String {
+    b.new_tab(
+        w,
+        NewTab {
+            url: Some(url.into()),
+            background: true,
+            adopt_id: adopt_id.map(str::to_owned),
+            ..Default::default()
+        },
+    )
+    .unwrap()
+}
+
+/// Every page made as each one finishes loading, by tab.
+fn load_all(pages: &mut Pages, b: &mut Browser) -> Vec<String> {
+    let mut made = Vec::new();
+    loop {
+        let ops = pages.plan(b, false, &|_| true);
+        let before = made.len();
+        for op in ops {
+            if let PageOp::Create(spec) = op {
+                let loaded = event("navigation", json!({"url": spec.url, "isLoading": false}));
+                pages.apply(b, &spec.tab_id, loaded, false);
+                made.push(spec.tab_id);
+            }
+        }
+        if made.len() == before {
+            return made;
+        }
+    }
+}
+
+fn bookmark_folder(b: &mut Browser, links: usize) -> String {
+    let space = b.space_order[0].clone();
+    let folder = b.add_bookmark_folder(&space, "Links", None, None);
+    for i in 0..links {
+        b.add_bookmark(
+            &space,
+            &format!("https://page-{i}.example/"),
+            &format!("Page {i}"),
+            None,
+            Some(&folder),
+            None,
+        );
+    }
+    folder
+}
+
+#[test]
+fn blank_tabs_behind_have_no_page_until_shown_or_sent_somewhere() {
+    let mut b = browser();
+    let (w, shown) = window(&mut b, "https://a.example/");
+    let blank: Vec<String> = (0..40)
+        .map(|i| open_behind(&mut b, &w, ["", "about:blank"][i % 2], None))
+        .collect();
+    let mut pages = Pages::default();
+    assert_eq!(load_all(&mut pages, &mut b), std::slice::from_ref(&shown));
+    assert!(pages.background_due().is_none());
+
+    b.navigate(&blank[0], "https://b.example/", true);
+    b.navigate(&blank[1], "https://c.example/", true);
+    assert_eq!(load_all(&mut pages, &mut b).len(), 2);
+
+    // Shown, it's a page like any other, and keeps it behind.
+    b.activate(&blank[3], Some(&w));
+    assert_eq!(load_all(&mut pages, &mut b), [blank[3].clone()]);
+    b.activate(&shown, Some(&w));
+    assert!(pages.plan(&b, false, &|_| true).is_empty());
+}
+
+#[test]
+fn a_blank_page_a_site_or_tool_made_is_adopted_behind() {
+    let mut b = browser();
+    let (w, _) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    load_all(&mut pages, &mut b);
+    let popup = open_behind(&mut b, &w, "about:blank", Some("tab:7"));
+    let ops = pages.plan(&b, false, &|_| true);
+    let [PageOp::Create(spec)] = ops.as_slice() else {
+        panic!("expected the adopted page, got {ops:?}");
+    };
+    assert_eq!(
+        (&spec.tab_id, spec.adopt_id.as_deref()),
+        (&popup, Some("tab:7"))
+    );
+}
+
+#[test]
+fn a_big_folder_loads_its_first_tabs_and_the_rest_when_opened() {
+    let mut b = browser();
+    let (w, _) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    load_all(&mut pages, &mut b);
+    let folder = bookmark_folder(&mut b, 12);
+    open_folder(&mut b, &folder, Some(&w), FolderMode::Tabs);
+
+    let at = |b: &Browser, i: usize| {
+        let url = format!("https://page-{i}.example/");
+        b.tabs.values().find(|t| t.url == url).unwrap().clone()
+    };
+    let made = load_all(&mut pages, &mut b);
+    let first: Vec<String> = (0..6).map(|i| at(&b, i).id).collect();
+    assert_eq!(made, first, "the shown one and five behind it");
+    assert_eq!(b.tabs_held_back, 6);
+    for i in 6..12 {
+        let t = at(&b, i);
+        assert!(t.is_unloaded() && t.navigation.is_none());
+        assert_eq!(t.title, format!("Page {i}"));
+    }
+
+    let ninth = at(&b, 9).id;
+    b.activate(&ninth, Some(&w));
+    assert_eq!(load_all(&mut pages, &mut b), std::slice::from_ref(&ninth));
+    assert!(!b.tabs[&ninth].is_unloaded());
+}
+
+#[test]
+fn a_small_folder_and_links_opened_one_by_one_all_load() {
+    let mut b = browser();
+    let (w, tab) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    load_all(&mut pages, &mut b);
+    let folder = bookmark_folder(&mut b, 6);
+    open_folder(&mut b, &folder, Some(&w), FolderMode::Tabs);
+    assert_eq!(load_all(&mut pages, &mut b).len(), 6);
+
+    for i in 0..20 {
+        let link =
+            json!({ "url": format!("https://link-{i}.example/"), "disposition": "background" });
+        pages.apply(&mut b, &tab, event("openWindow", link), false);
+    }
+    assert_eq!(load_all(&mut pages, &mut b).len(), 20);
+    assert_eq!(b.tabs_held_back, 0);
+}
+
+#[test]
+fn many_links_from_another_app_are_one_batch() {
+    let mut b = browser();
+    window(&mut b, "https://a.example/");
+    b.update_settings([("openLinksInLittleBay".to_owned(), json!(false))]);
+    let mut pages = Pages::default();
+    load_all(&mut pages, &mut b);
+    let urls: Vec<String> = (0..12)
+        .map(|i| format!("https://page-{i}.example/"))
+        .collect();
+    bay_runtime::little_bay::open_external(&mut b, &urls, None);
+    assert_eq!(load_all(&mut pages, &mut b).len(), 6);
+    assert_eq!(b.tabs_held_back, 6);
+}
+
+#[test]
+fn a_tab_out_of_the_page_says_which_way() {
+    for backwards in [false, true] {
+        let event = event("tabOut", json!({ "backwards": backwards }));
+        assert!(matches!(event, PageEvent::TabOut { backwards: to } if to == backwards));
+    }
 }

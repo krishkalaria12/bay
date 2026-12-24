@@ -12,6 +12,7 @@ final class SettingsModel: ObservableObject {
   let strings: Strings
   @Published var visible = false
   @Published private var telemetrySharing: Bool
+  @Published private var dailyCount: Bool
   /// The saved sign-ins Settings › Passwords lists, read when Settings opens and after one is forgotten.
   @Published private(set) var logins: [LoginSummary] = []
   /// The pages over the index, the one in front last.
@@ -25,6 +26,7 @@ final class SettingsModel: ObservableObject {
   init(app: AppModel, browser: BrowserModel, strings: Strings) {
     self.app = app
     telemetrySharing = app.telemetry.sharing()
+    dailyCount = app.telemetry.dailyCount()
     self.browser = browser
     self.strings = strings
     appIcon = AppIcon.supported ? AppIcon.current : nil
@@ -68,6 +70,7 @@ final class SettingsModel: ObservableObject {
       engines: builtInEngines().map { EngineChoice(id: $0.id, name: $0.name) },
       blockerDetail: blockerDetail,
       telemetrySharing: telemetrySharing,
+      dailyCount: dailyCount,
       wallpaperName: strings.t("settings.wallpapers.\(prefs.wallpaper)"),
       appIconName: appIcon.map { strings.t($0.label) },
       language: LanguageState(saved: strings.saved, current: strings.locale, device: strings.device),
@@ -130,6 +133,7 @@ final class SettingsModel: ObservableObject {
     case .chooseEngine(let id): app.dispatch(.searchEngine(id: id, customUrl: nil))
     case .setArchiveAfterDays(let days): app.dispatch(.archiveDays(days: days))
     case .setTelemetry(let on): telemetrySharing = app.telemetry.setSharing(on: on, nowMs: AppModel.now())
+    case .setDailyCount(let on): dailyCount = app.telemetry.setDailyCount(on: on, nowMs: AppModel.now())
     case .setBlockContent(let on): app.dispatch(.blockContent(enabled: on))
     case .resumeBlocking(let host): app.dispatch(.pauseBlocking(host: host, paused: false))
     case .setLockPrivateTabs(let on): app.dispatch(.lockPrivateTabs(enabled: on))

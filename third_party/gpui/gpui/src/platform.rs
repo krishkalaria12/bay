@@ -1417,6 +1417,13 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
     /// Registers the callback invoked when the user moves keyboard input to
     /// a native view through the platform, such as by clicking in it.
     fn on_native_view_focused(&self, _callback: Box<dyn FnMut(crate::NativeViewId)>) {}
+    /// Called when Tab leaves the end of the focused view's content, or
+    /// Shift-Tab its start (`backwards`).
+    fn on_native_view_tabbed_out(
+        &self,
+        _callback: Box<dyn FnMut(crate::NativeViewId, bool)>,
+    ) {
+    }
     /// Registers the callback offered each key press before the native view
     /// that has keyboard input, which returns whether it used the key.
     ///

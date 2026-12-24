@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn the_store_and_the_engine_meet_through_effects() {
-        let mut b = bay_state::Browser::new(bay_state::store::resolve_typed);
+        let mut b = bay_state::Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         b.import_history(
             "default",
             &[HistoryRow {

@@ -35,7 +35,7 @@ fn seeded_color_formats_agree_and_unicode_input_never_panics() {
 fn a_solid_window_takes_its_pages_colour_unless_its_space_has_a_theme_and_glass_never() {
     use bay_state::store::{CreateWindow, LivePatch};
     use bay_theme::{LookInputs, theme_key};
-    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed, || 1_764_000_000_000.0);
     b.update_settings([("windowMaterial".to_owned(), serde_json::json!("solid"))]);
     let w = b.create_window(CreateWindow {
         url: Some("https://a.com".into()),
@@ -99,4 +99,22 @@ fn backdrop_controls_have_a_solid_fallback_when_the_desktop_or_a_clashing_page_s
     assert!(theme_for("blue:light@#141414").backdrop_plate);
     assert!(!theme_for("blue:light@#FAFAFA").backdrop_plate);
     assert!(!theme_for("blue:dark@#141414").backdrop_plate);
+}
+
+#[test]
+fn a_glass_window_runs_the_same_gradient_as_a_solid_one() {
+    let theme = |solid: &str| {
+        bay_theme::theme_for(&format!(
+            "custom|#3A6073,#733A43,#736A3A|0.50|0.30:dark{solid}"
+        ))
+    };
+    let (solid, glass) = (theme(""), theme(":glass"));
+    assert!(glass.glass && !solid.glass);
+    for t in [&solid, &glass] {
+        assert_eq!(t.backdrop.tint_color, "#3A6073", "from the first colour");
+        assert_eq!(t.backdrop.tint_end, "#736A3A", "to the last");
+        assert_ne!(t.window_tint[0], t.window_tint[1]);
+    }
+    let preset = bay_theme::theme_for("blue:light:glass");
+    assert_ne!(preset.backdrop.tint_color, preset.backdrop.tint_end);
 }

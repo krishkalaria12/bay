@@ -110,6 +110,11 @@ This builds the GPUI app (`scripts/gpui/build-app.sh`), staging the engine you b
 foreground with its log in the terminal, on its own scratch data, so it never touches your everyday profile. The
 bundle lands in `target/gpui/Bay GPUI.app`. To build without opening it, run `scripts/gpui/build-app.sh`.
 
+Development and `--release` bundles include the dev harness: a script writes a command to `dev-eval.js` in the app's
+`BAY_DATA_DIR` and reads the answer from `dev-eval-result.json`. It is bay-app's `harness` feature, off by default and
+never in a released build. A Windows or Linux engine build leaves it out unless `BAY_HARNESS=1` is set for
+`scripts/engine.py build`.
+
 The bundle is signed ad hoc, which works without an Apple Developer account. It leaves out the restricted keychain
 entitlements, so passkeys saved in the Chrome profile (Touch ID) aren't available. Passkeys from your phone or a
 security key still work. An ad hoc build never opens your installed data (it picks a scratch folder unless
@@ -125,6 +130,7 @@ These are the checks CI runs on every push and pull request:
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
 cargo fmt --check --all
 cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo clippy --locked -p bay-app --all-targets --features harness -- -D warnings
 cargo test --locked --workspace --exclude bay-desktop --exclude bay-desktop-app
 cargo xtask check
 pnpm typecheck

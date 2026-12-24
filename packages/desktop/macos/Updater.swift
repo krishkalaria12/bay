@@ -39,17 +39,29 @@ public final class AppUpdater: NSObject {
     UserDefaults.standard.set(Self.buildChannel, forKey: Self.channelDefaultsKey)
   }
 
-  static var feedOverride: String? {
-    let env = ProcessInfo.processInfo.environment
-    if let feed = env["BAY_UPDATE_FEED_URL"] ?? UserDefaults.standard.string(forKey: "NNUpdateFeedURL") { return feed }
+  /// The feed this copy checks, or nil for none. Only a test copy with its own data folder (NNIsolation.h) can be given
+  /// a feed, over plain http from this Mac alone, and it checks no other. The rest read Bay's own feed over https.
+  static func feed(environment: String?, preference: String?, isolated: Bool, background: Bool, plist: String?) -> String? {
     // SUFeedURL (baybrowser.in) counts checks as copies in use; background instances go straight to the same file.
-    return env["BAY_BACKGROUND"] == "1" ? "https://github.com/krishkalaria12/bay/releases/latest/download/appcast.xml" : nil
+    let own = background ? "https://github.com/krishkalaria12/bay/releases/latest/download/appcast.xml" : plist
+    guard let feed = (isolated ? environment ?? preference : own)?.trimmingCharacters(in: .whitespacesAndNewlines),
+      let url = URL(string: feed), let host = url.host?.lowercased(), !host.isEmpty
+    else { return nil }
+    switch url.scheme?.lowercased() {
+    case "https": return feed
+    case "http": return isolated && ["localhost", "127.0.0.1", "::1", "[::1]"].contains(host) ? feed : nil
+    default: return nil
+    }
   }
 
-  // A test instance (NNIsolation.h) checks for updates only when it's given a feed, and keeps Sparkle's state
-  // (last check, skipped version, its settings) in its data dir's defaults.
-  private static var isOff: Bool {
-    NNIsolatedDataDirectory() != nil && ProcessInfo.processInfo.environment["BAY_UPDATE_FEED_URL"] == nil
+  private static var feed: String? {
+    let env = ProcessInfo.processInfo.environment
+    return feed(
+      environment: env["BAY_UPDATE_FEED_URL"],
+      preference: UserDefaults.standard.string(forKey: "NNUpdateFeedURL"),
+      isolated: NNIsolatedDataDirectory() != nil,
+      background: env["BAY_BACKGROUND"] == "1",
+      plist: Bundle.main.object(forInfoDictionaryKey: "SUFeedURL") as? String)
   }
 
   #if canImport(Sparkle)
@@ -78,12 +90,9 @@ public final class AppUpdater: NSObject {
   }
 
   public var isConfigured: Bool {
-    guard isAvailable, !Self.isOff else { return false }
-    let info = Bundle.main.infoDictionary ?? [:]
-    let feed = (Self.feedOverride ?? info["SUFeedURL"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-    let key = (info["SUPublicEDKey"] as? String ?? "").trimmingCharacters(in: .whitespaces)
-    guard let scheme = URL(string: feed)?.scheme?.lowercased() else { return false }
-    return (scheme == "https" || scheme == "http") && !key.isEmpty
+    guard isAvailable, Self.feed != nil else { return false }
+    let key = Bundle.main.object(forInfoDictionaryKey: "SUPublicEDKey") as? String ?? ""
+    return !key.trimmingCharacters(in: .whitespaces).isEmpty
   }
 
   public func start() {
@@ -182,8 +191,8 @@ public final class AppUpdater: NSObject {
   private func showNotSetUp() {
     let alert = NSAlert()
     let name = ProcessInfo.processInfo.processName
-    alert.messageText = "Updates aren't set up for this build"
-    alert.informativeText = "This copy of \(name) doesn't have an update feed, so it can't check for new versions. Get newer versions from wherever you got this one."
+    alert.messageText = "Updates aren’t set up for this build"
+    alert.informativeText = "This copy of \(name) doesn’t have an update feed, so it can’t check for new versions. Get newer versions from wherever you got this one."
     alert.addButton(withTitle: "OK")
     if let window = NSApp.keyWindow, window.attachedSheet == nil {
       alert.beginSheetModal(for: window)
@@ -209,7 +218,8 @@ public final class AppUpdater: NSObject {
 
 #if canImport(Sparkle)
 extension AppUpdater: SPUUpdaterDelegate {
-  public func feedURLString(for updater: SPUUpdater) -> String? { Self.feedOverride }
+  // Always answered: without it Sparkle prefers an SUFeedURL in the app's defaults to the one in Info.plist.
+  public func feedURLString(for updater: SPUUpdater) -> String? { Self.feed }
 
   public func allowedChannels(for updater: SPUUpdater) -> Set<String> {
     channel == "nightly" ? ["nightly"] : []

@@ -49,12 +49,21 @@ fn session(fields: Value) -> Session {
     serde_json::from_value(doc).unwrap()
 }
 
+/// Each space's history the engine has reported.
+fn histories(b: &Browser) -> HashMap<String, Vec<HistoryEntry>> {
+    b.spaces
+        .keys()
+        .filter(|id| b.history_is_ready(id))
+        .map(|id| (id.clone(), b.history_of(id).to_vec()))
+        .collect()
+}
+
 /// What the TypeScript test's save() keeps: the session, the history view and the bookmarks.
 fn save(b: &Browser) -> HydrateData {
     HydrateData {
         session: b.to_session(),
         launch: false,
-        history: Some(b.history.clone()),
+        history: Some(histories(b)),
         bookmarks: Some(b.bookmarks.clone()),
     }
 }
@@ -63,7 +72,7 @@ fn saved_json(b: &Browser) -> Value {
     let s = b.to_session();
     json!({
         "spaces": s.spaces, "spaceOrder": s.space_order, "tabs": s.tabs, "tabLists": s.tab_lists,
-        "bookmarks": b.bookmarks, "history": b.history, "orphanedProfileData": s.orphaned_profile_data,
+        "bookmarks": b.bookmarks, "history": histories(b), "orphanedProfileData": s.orphaned_profile_data,
     })
 }
 
@@ -94,9 +103,10 @@ fn a_space_with_its_own_sign_ins_has_separate_native_history_and_bookmarks() {
     let work = b.create_space("Work", None, None, None, None);
     assert_ne!(b.engine_profile(&personal), b.engine_profile(&work));
     assert_ne!(b.bookmarks.roots[&personal], b.bookmarks.roots[&work]);
-    assert!(!b.history.contains_key(&work));
+    assert!(b.history_of(&work).is_empty());
     b.import_history(&work, &[row("https://work.example/")]);
-    let urls: Vec<&str> = b.history[&personal]
+    let urls: Vec<&str> = b
+        .history_of(&personal)
         .iter()
         .map(|h| h.url.as_str())
         .collect();
@@ -155,9 +165,9 @@ fn legacy_sharing_preserves_the_named_owner_its_native_directory_and_bookmarks()
     });
     assert_eq!(b.engine_profile("default"), "");
     assert_eq!(b.engine_profile("work"), "work");
-    assert_eq!(b.history["default"], visited());
-    assert!(!b.history.contains_key("work"));
-    assert!(!b.history_ready.contains("work"));
+    assert_eq!(b.history_of("default"), visited());
+    assert!(b.history_of("work").is_empty());
+    assert!(!b.history_is_ready("work"));
     assert!(!b.bookmarks_ready.contains("work"));
     assert!(b.bookmarks.nodes.contains_key(&bookmark));
     assert_ne!(b.bookmarks.roots["default"], b.bookmarks.roots["work"]);
@@ -186,11 +196,11 @@ fn a_legacy_profile_without_its_named_space_belongs_to_the_first_ordered_space()
     );
     assert_eq!(b.engine_profile("a"), "a");
     assert_eq!(
-        b.history["b"],
+        b.history_of("b"),
         visited(),
         "the shared saved view stays with its native owner"
     );
-    assert!(!b.history.contains_key("a"));
+    assert!(b.history_of("a").is_empty());
     assert!(b.orphaned_profile_data.is_empty());
 }
 
@@ -305,7 +315,7 @@ fn unique_historical_aliases_keep_their_native_data_and_tab_list_becomes_space_o
         }
     );
     assert_eq!(b.space_list_key("work"), "work");
-    assert_eq!(b.history["work"], visited());
+    assert_eq!(b.history_of("work"), visited());
     b.hydrate(Session::default(), false);
     assert_eq!(
         b.engine_profile("work"),

@@ -20,7 +20,7 @@ fn ext(id: &str) -> Extension {
 
 /// A store with a normal and a private window.
 fn windows() -> (Browser, String, String) {
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let normal = b.create_window(CreateWindow {
         url: Some("https://normal.example".into()),
         ..Default::default()
@@ -204,8 +204,6 @@ fn toolbar_buttons_badges_and_actions() {
     let (on_bar, overflow) = toolbar_extensions(&shown);
     assert_eq!(on_bar.len(), 1);
     assert!(overflow);
-    assert_eq!(toolbar_width(2), 62.);
-    assert_eq!(toolbar_width(0), 0.);
     assert_eq!(action_ids(&shown, None), ["a"]);
     assert_eq!(action_ids(&shown, Some("b")), ["a"]);
 
@@ -511,7 +509,7 @@ fn opening_extension_tabs_preserves_background_selection_and_uses_the_store_prof
 
 #[test]
 fn unfocused_extension_windows_and_background_polling_keep_focus_and_cpu_quiet() {
-    let b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let b = bay_state::Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let request = TabsRequest {
         url: "https://opened.example".into(),
         active: Some(false),
@@ -576,7 +574,7 @@ fn a_link_from_a_popup_opens_in_its_window() {
 #[test]
 fn the_store_script_waits_once_in_each_loaded_document_and_drops_old_callbacks() {
     use super::web_store::{StoreContext, StorePages, removed_id};
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let w = b.create_window(CreateWindow {
         url: Some("https://chromewebstore.google.com/detail/a".into()),
         ..Default::default()
@@ -630,7 +628,7 @@ fn the_store_script_waits_once_in_each_loaded_document_and_drops_old_callbacks()
 #[test]
 fn a_store_reply_never_uses_a_windows_new_profile() {
     use super::web_store::{StoreContext, StorePages};
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let window = b.create_window(CreateWindow {
         url: Some("https://chromewebstore.google.com/detail/a".into()),
         ..Default::default()
@@ -661,7 +659,7 @@ fn replaced_or_canceled_install_work_cannot_complete_a_new_dialog() {
 
 #[test]
 fn asynchronous_actions_remain_bound_to_the_selected_document_and_profiles() {
-    let mut b = Browser::new(bay_state::store::resolve_typed);
+    let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let window = b.create_window(CreateWindow {
         url: Some("https://source.example/".into()),
         ..Default::default()

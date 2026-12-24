@@ -1,35 +1,38 @@
 //! Sync's recovery, connection and stop sheets.
 
 use super::*;
-use crate::settings::controls::centered;
-use crate::settings::controls::text_in;
-use crate::settings::focus_ring::toggled;
+use bay_settings::controls::{centered, text_in};
+use bay_settings::kit;
+use bay_theme::design::{Roles, TextRole, corner};
+use bay_widgets::Icon;
+use bay_widgets::ui::{Checkbox, ink, typed};
+#[cfg(feature = "harness")]
 use gpui::App;
 
 /// The sheet the pane has open, if any.
 pub(in crate::settings_host) fn sync_sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let (id, width, body) = match view.slot::<SyncPane>().sheet.as_ref()? {
         SyncSheet::Kit { preview, saved } => (
             "sync-kit",
             460.,
-            kit_sheet(preview.clone(), saved.clone(), theme, cx),
+            kit_sheet(preview.clone(), saved.clone(), roles, cx),
         ),
         SyncSheet::Phrase { input, busy, error } => {
             let (input, busy, error) = (input.clone(), *busy, error.clone());
             (
                 "sync-phrase",
                 440.,
-                phrase_sheet(&input, busy, error, theme, cx),
+                phrase_sheet(&input, busy, error, roles, cx),
             )
         }
         SyncSheet::Connect { qr, words } => (
             "sync-connect",
             480.,
-            connect_sheet(qr.clone(), words.clone(), theme, cx),
+            connect_sheet(qr.clone(), words.clone(), roles, cx),
         ),
         SyncSheet::AddPhone {
             input,
@@ -43,25 +46,23 @@ pub(in crate::settings_host) fn sync_sheet(
             (
                 "sync-add-phone",
                 420.,
-                phone_sheet(&input, busy, error, digits, done, theme, cx),
+                phone_sheet(&input, busy, error, digits, done, roles, cx),
             )
         }
-        SyncSheet::Stop => ("sync-stop", 420., stop_sheet(theme, cx)),
+        SyncSheet::Stop => ("sync-stop", 420., stop_sheet(roles, cx)),
         SyncSheet::Delete { understood, busy } => {
             let (understood, busy) = (*understood, *busy);
             (
                 "sync-delete",
                 420.,
-                delete_sheet(understood, busy, theme, cx),
+                delete_sheet(understood, busy, roles, cx),
             )
         }
     };
-    let panel = kit::sheet_panel(id, id, width, theme, body)
-        .line_height(gpui::relative(1.2))
-        .whitespace_normal();
+    let panel = kit::sheet_panel(id, id, width, roles, body);
     Some(kit::sheet_over(
         id,
-        theme,
+        roles,
         probe::track(id, panel),
         close,
         cx,
@@ -71,32 +72,27 @@ pub(in crate::settings_host) fn sync_sheet(
 fn kit_sheet(
     preview: Option<Arc<Image>>,
     saved: Option<String>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
-    let warning_text = "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.";
+    let warning_text =
+        "Keep a copy on another device or in the cloud. You’ll need it if you lose this one.";
     let warning = div()
-        .mt(px(14.))
-        .p(px(10.))
-        .rounded(px(8.))
+        .mt(px(space::ROW))
+        .p(px(space::ITEM))
+        .rounded(px(corner::CONTROL))
         .flex()
-        .gap(px(8.))
-        .bg(color(if theme.dark {
-            "rgba(255,159,10,0.12)"
-        } else {
-            "rgba(255,149,0,0.1)"
-        }))
+        .gap(px(space::SMALL))
+        .bg(ink(roles.group))
         .child(
             centered().size(px(16.)).flex_none().child(
                 Icon::new("exclamationmark.triangle.fill")
                     .size(12.)
-                    .color(color("#FF9500")),
+                    .color(ink(roles.problem)),
             ),
         )
         .child(
-            text_in(12., &theme.text_primary)
-                .line_height(px(16.))
+            text_in(TextRole::Support, roles.text)
                 .flex_1()
                 .min_w_0()
                 .child(gpui::StyledText::new(warning_text).with_highlights(
@@ -120,67 +116,75 @@ fn kit_sheet(
         .min_w_0()
         .flex()
         .flex_col()
-        .child(kit::sheet_title("Save Your Recovery Kit"))
+        .child(kit::sheet_title("Save your Recovery Kit"))
         .child(body(
-            "Your Recovery Kit contains all you need to recover your data should you lose access to this device.",
-            theme,
+            "It has all you need to get your data back if you lose this device.",
+            roles,
         ))
         .child(warning)
         .when_some(saved, |d, path| {
             d.child(
-                kit::note(&format!("Saved to {}.", model::folder_label(&path)), 12.5, &theme.text_secondary)
-                    .mt(px(10.)),
+                kit::note(
+                    &format!("Saved to {}.", model::folder_label(&path)),
+                    roles.text_second,
+                )
+                .mt(px(space::ITEM)),
             )
         });
     let page = div()
         .flex_none()
         .w(px(168.))
         .h(px(217.))
-        .rounded(px(4.))
+        .rounded(px(corner::MARK))
         .overflow_hidden()
         .border(px(1.))
-        .border_color(color(form.group_border))
+        .border_color(ink(roles.group_edge))
         .bg(gpui::white())
         .when_some(preview, |d, image| {
             d.child(gpui::img(image).w(px(168.)).h(px(217.)))
         });
     let more = probe::track(
         "sync-kit-more",
-        kit::button("sync-kit-more", "Other Options", Kind::Default, true, theme),
-    )
-    .on_click(cx.listener(|_, _, window, cx| {
-        let items = [
-            MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
-            MenuItem::action("share", "Share…")
-                .symbol("square.and.arrow.up")
-                .enabled(
-                    crate::platform::capabilities::CURRENT.share_sheet
-                        && crate::platform::capabilities::CURRENT.recovery_kit_pdf,
-                ),
-            MenuItem::separator(),
-            MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
-        ];
-        let this = cx.weak_entity();
-        crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
-            let Ok(choice) = answer else { return };
-            let _ = this.update(cx, |view, cx| {
-                if !matches!(view.slot::<SyncPane>().sheet, Some(SyncSheet::Kit { .. })) {
-                    return;
-                };
-                match choice.as_deref() {
-                    Some("copy") => crate::sync::kit::copy_kit(cx),
-                    Some("share") => crate::sync::kit::share_kit(cx),
-                    Some("text") => save_kit(view, true, cx),
-                    _ => {}
-                }
-            });
-        });
-    }))
-    .into_any_element();
+        kit::sheet_action(
+            "sync-kit-more",
+            "Other Options",
+            Kind::Normal,
+            true,
+            roles,
+            cx.listener(|_, _, window, cx| {
+                let items = [
+                    MenuItem::action("copy", "Copy").symbol("doc.on.doc"),
+                    MenuItem::action("share", "Share…")
+                        .symbol("square.and.arrow.up")
+                        .enabled(
+                            crate::platform::capabilities::CURRENT.share_sheet
+                                && crate::platform::capabilities::CURRENT.recovery_kit_pdf,
+                        ),
+                    MenuItem::separator(),
+                    MenuItem::action("text", "Save as Text…").symbol("doc.plaintext"),
+                ];
+                let this = cx.weak_entity();
+                crate::platform::menus::show(window, items.into(), cx, move |answer, cx| {
+                    let Ok(choice) = answer else { return };
+                    let _ = this.update(cx, |view, cx| {
+                        if !matches!(view.slot::<SyncPane>().sheet, Some(SyncSheet::Kit { .. })) {
+                            return;
+                        };
+                        match choice.as_deref() {
+                            Some("copy") => crate::sync::kit::copy_kit(cx),
+                            Some("share") => crate::sync::kit::share_kit(cx),
+                            Some("text") => save_kit(view, true, cx),
+                            _ => {}
+                        }
+                    });
+                });
+            }),
+        ),
+    );
     vec![
         div()
             .flex()
-            .gap(px(18.))
+            .gap(px(space::BLOCK))
             .child(text)
             .when(
                 crate::platform::capabilities::CURRENT.recovery_kit_pdf,
@@ -193,18 +197,18 @@ fn kit_sheet(
                 sheet_button(
                     "sync-kit-close",
                     "Close",
-                    Kind::Default,
+                    Kind::Normal,
                     true,
-                    theme,
+                    roles,
                     cx,
                     close,
                 ),
                 sheet_button(
                     "sync-kit-save",
                     "Save…",
-                    Kind::Primary,
+                    Kind::Main,
                     true,
-                    theme,
+                    roles,
                     cx,
                     |view, cx| {
                         save_kit(
@@ -235,27 +239,16 @@ fn phrase_sheet(
     input: &Entity<TextInput>,
     busy: bool,
     error: Option<String>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
-    let placeholder = bay_widgets::color(&theme.text_tertiary).into();
-    input.update(cx, |field, cx| {
-        field.style(placeholder, 13., cx);
-        field.set_metrics(18., 0., cx);
-        field.set_selection_color(color(&theme.selection).into(), cx);
-    });
     let text = input.read(cx).text().to_string();
     let count = word_count(&text);
     let info = crate::sync::folder_info();
     let counter = if count > WORDS {
-        kit::note("too many words", 11.5, form.destructive)
+        kit::note("too many words", roles.problem)
     } else {
-        kit::note(
-            &format!("{count}/{WORDS} words"),
-            11.5,
-            &theme.text_tertiary,
-        )
+        kit::note(&format!("{count}/{WORDS} words"), roles.text_second)
     };
     let submit = {
         let input = input.clone();
@@ -293,63 +286,41 @@ fn phrase_sheet(
         }
     };
     vec![
-        kit::sheet_title("Connect with Recovery Phrase"),
+        kit::sheet_title("Connect with a recovery phrase"),
         body(
             "Enter your 24-word recovery phrase to sync with another device.",
-            theme,
+            roles,
         ),
-        div()
-            .mt(px(12.))
-            .h(px(96.))
-            .p(px(8.))
-            .rounded(px(7.))
-            .bg(bay_widgets::color(form.field))
-            .border(px(1.))
-            .border_color(bay_widgets::color(if error.is_some() {
-                form.destructive
-            } else {
-                form.field_border
-            }))
+        kit::text_area(input, 96., error.is_some(), roles)
+            .mt(px(space::ROW))
             .font_family(bay_widgets::tokens::mono_font())
-            .child(input.clone())
             .into_any_element(),
         div()
-            .mt(px(6.))
+            .mt(px(space::LABEL))
             .flex()
-            .child(
-                kit::note(error.as_deref().unwrap_or(""), 11.5, form.destructive)
-                    .line_height(px(15.))
-                    .flex_1(),
-            )
-            .child(counter.line_height(gpui::relative(1.2)))
+            .child(kit::note(error.as_deref().unwrap_or(""), roles.problem).flex_1())
+            .child(counter)
             .into_any_element(),
         div()
-            .mt(px(10.))
+            .mt(px(space::ITEM))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(space::LABEL))
             .child(
-                centered().size(px(14.)).flex_none().child(
-                    Icon::new("folder")
-                        .size(11.)
-                        .color(color(&theme.text_secondary)),
-                ),
+                centered()
+                    .size(px(14.))
+                    .flex_none()
+                    .child(Icon::new("folder").size(11.).color(ink(roles.text_second))),
             )
             .child(
-                kit::note(
-                    &model::folder_label(&info.path),
-                    11.5,
-                    &theme.text_secondary,
-                )
-                .line_height(gpui::relative(1.2))
-                .flex_1()
-                .min_w_0()
-                .truncate(),
+                kit::note(&model::folder_label(&info.path), roles.text_second)
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
             )
             .when(!crate::sync::ui().enabled, |d| {
                 d.child(
-                    kit::button("sync-phrase-folder", "Change…", Kind::Link, true, theme)
-                        .line_height(px(16.))
+                    kit::button("sync-phrase-folder", "Change…", Kind::Plain, true, roles)
                         .on_click(cx.listener(|_, _, _, cx| choose_folder(cx))),
                 )
             })
@@ -360,18 +331,18 @@ fn phrase_sheet(
                 sheet_button(
                     "sync-phrase-cancel",
                     "Cancel",
-                    Kind::Default,
+                    Kind::Normal,
                     true,
-                    theme,
+                    roles,
                     cx,
                     close,
                 ),
                 sheet_button(
                     "sync-phrase-connect",
                     if busy { "Connecting…" } else { "Connect" },
-                    Kind::Primary,
+                    Kind::Main,
                     !busy && count == WORDS,
-                    theme,
+                    roles,
                     cx,
                     submit,
                 ),
@@ -383,24 +354,23 @@ fn phrase_sheet(
 fn connect_sheet(
     qr: Option<Arc<Image>>,
     words: Option<Vec<String>>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
     let shown = words.is_some();
     let mut out = vec![
-        kit::sheet_title("Connect Another Device"),
-        body("On your other Mac, open Bay › Settings › Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.", theme),
+        kit::sheet_title("Connect another device"),
+        body("On your other device, open Bay › Settings › Spaces & Sync and choose the same sync folder. Then click Enter Recovery Phrase and enter the 24 words of your recovery phrase.", roles),
         div()
-            .mt(px(16.))
+            .mt(px(space::BLOCK))
             .flex()
             .items_center()
-            .gap(px(16.))
+            .gap(px(space::BLOCK))
             .child(
                 div()
                     .flex_none()
                     .size(px(132.))
-                    .rounded(px(8.))
+                    .rounded(px(corner::CONTROL))
                     .bg(gpui::white())
                     .flex()
                     .items_center()
@@ -408,12 +378,7 @@ fn connect_sheet(
                     .when_some(qr, |d, image| d.child(gpui::img(image).size(px(120.)))),
             )
             .child(
-                kit::note(
-                    "Or scan this code with your iPhone’s camera to copy the words, then paste them on your other Mac with Universal Clipboard.",
-                    12.,
-                    &theme.text_secondary,
-                )
-                .line_height(px(16.))
+                kit::note("Or scan this code with your iPhone’s camera to copy the words, then paste them on your other Mac with Universal Clipboard.", roles.text_second)
                 .flex_1(),
             )
             .into_any_element(),
@@ -421,23 +386,22 @@ fn connect_sheet(
     if let Some(words) = words {
         out.push(
             div()
-                .mt(px(14.))
-                .p(px(10.))
-                .rounded(px(8.))
-                .bg(color(form.group))
+                .mt(px(space::ROW))
+                .p(px(space::ITEM))
+                .rounded(px(corner::CONTROL))
+                .bg(ink(roles.group))
                 .flex()
                 .flex_wrap()
                 .children(words.iter().enumerate().map(|(i, w)| {
-                    div()
+                    text_in(TextRole::Support, roles.text)
                         .w(gpui::relative(0.25))
-                        .py(px(3.))
+                        .py(px(space::HAIR))
                         .flex()
-                        .gap(px(7.5))
-                        .text_size(px(12.5))
+                        .gap(px(space::SMALL))
                         .font_family(bay_widgets::tokens::mono_font())
                         .child(
                             div()
-                                .text_color(color(&theme.text_tertiary))
+                                .text_color(ink(roles.text_second))
                                 .child(SharedString::from(format!("{:>2}", i + 1))),
                         )
                         .child(SharedString::from(w.clone()))
@@ -450,9 +414,9 @@ fn connect_sheet(
             sheet_button(
                 "sync-connect-words",
                 if shown { "Hide Words" } else { "Show Words" },
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx,
                 move |view, cx| {
                     if shown {
@@ -478,9 +442,9 @@ fn connect_sheet(
             sheet_button(
                 "sync-connect-copy",
                 "Copy Words",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx,
                 |_, cx| crate::sync::kit::copy_words(cx),
             ),
@@ -488,9 +452,9 @@ fn connect_sheet(
         vec![sheet_button(
             "sync-connect-done",
             "Done",
-            Kind::Primary,
+            Kind::Main,
             true,
-            theme,
+            roles,
             cx,
             close,
         )],
@@ -505,38 +469,35 @@ fn phone_sheet(
     error: Option<String>,
     digits: Option<String>,
     done: bool,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
-    let has_digits = digits.is_some();
     let error_line = |error: Option<String>| {
         error.map(|e| {
-            kit::note(&e, 11.5, form.destructive)
-                .line_height(px(15.))
-                .mt(px(if has_digits { 10. } else { 6. }))
+            kit::note(&e, roles.problem)
+                .mt(px(space::SMALL))
                 .into_any_element()
         })
     };
     if done {
         return vec![
-            kit::sheet_title("Your Phone Is In"),
+            kit::sheet_title("Your phone is in"),
             body(
                 if cfg!(target_os = "macos") {
                     "It syncs in a moment. This Mac now syncs through Bay’s relay as well as its folder, so the phone sees the same tabs, bookmarks and history."
                 } else {
                     "It syncs in a moment. This device now syncs through Bay’s relay as well as its folder, so the phone sees the same tabs, bookmarks and history."
                 },
-                theme,
+                roles,
             ),
             kit::buttons(
                 vec![],
                 vec![sheet_button(
                     "sync-phone-done",
                     "Done",
-                    Kind::Primary,
+                    Kind::Main,
                     true,
-                    theme,
+                    roles,
                     cx,
                     close,
                 )],
@@ -545,21 +506,16 @@ fn phone_sheet(
     }
     if let Some(digits) = digits {
         let mut out = vec![
-            kit::sheet_title("Does Your Phone Show These Digits?"),
+            kit::sheet_title("Does your phone show these digits?"),
             body(
                 "Let the phone in only if it shows the same four digits. If it doesn’t, someone else answered the code: cancel.",
-                theme,
+                roles,
             ),
-            div()
-                .mt(px(16.))
+            typed(div(), TextRole::Welcome)
+                .mt(px(space::BLOCK))
                 .flex()
                 .justify_center()
-                .text_size(px(34.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .font_features(gpui::FontFeatures(std::sync::Arc::new(vec![(
-                    "tnum".into(),
-                    1,
-                )])))
+                .font_features(bay_widgets::ui::even_digits())
                 .gap(px(6.))
                 .pr(px(6.))
                 .children(
@@ -576,18 +532,18 @@ fn phone_sheet(
                 sheet_button(
                     "sync-phone-cancel",
                     "Cancel",
-                    Kind::Default,
+                    Kind::Normal,
                     true,
-                    theme,
+                    roles,
                     cx,
                     close,
                 ),
                 sheet_button(
                     "sync-phone-let-in",
                     if busy { "Letting In…" } else { "Let In" },
-                    Kind::Primary,
+                    Kind::Main,
                     !busy,
-                    theme,
+                    roles,
                     cx,
                     |view, cx| {
                         let Some(handle) = crate::sync::handle() else {
@@ -618,41 +574,36 @@ fn phone_sheet(
         return out;
     }
     input.update(cx, |field, cx| {
-        field.style(color(&theme.text_tertiary).into(), 20., cx);
+        field.set_text_size(20., cx);
         field.set_metrics(26., 0., cx);
         field.set_tracking(2., cx);
         // NSTextField paints this 20 pt Menlo placeholder above the field editor's text.
         field.set_placeholder_offset(-5., cx);
-        field.set_selection_color(color(&theme.selection).into(), cx);
-        field.set_caret_color(color(&theme.text_primary).into(), cx);
     });
     let code = bay_sync_engine::normalize_code(input.read(cx).text());
     let ready = bay_sync_engine::is_code(&code);
     let mut out = vec![
-        kit::sheet_title("Add a Phone"),
+        kit::sheet_title("Add a phone"),
         body(
             "On your iPhone or Android phone, open Bay › Settings › Sync › Join with a Code, and type the code it shows.",
-            theme,
+            roles,
         ),
         div()
-            .mt(px(14.))
-            .child(
-                div()
-                    .h(px(bay_theme::form::FIELD_HEIGHT))
-                    .px(px(bay_theme::form::FIELD_PADDING))
-                    .flex()
-                    .items_center()
-                    .rounded(px(bay_theme::form::FIELD_RADIUS))
-                    .bg(color(form.field))
-                    .border(px(1.))
-                    .border_color(color(if error.is_some() {
-                        form.destructive
-                    } else {
-                        form.field_border
-                    }))
-                    .font_family(bay_widgets::tokens::mono_font())
-                    .child(input.clone()),
-            )
+            .mt(px(space::ROW))
+            .h(px(40.))
+            .px(px(space::ITEM))
+            .flex()
+            .items_center()
+            .rounded(px(corner::CONTROL))
+            .bg(ink(roles.field))
+            .border(px(1.))
+            .border_color(ink(if error.is_some() {
+                roles.problem
+            } else {
+                roles.field_edge
+            }))
+            .font_family(bay_widgets::tokens::mono_font())
+            .child(input.clone())
             .into_any_element(),
     ];
     out.extend(error_line(error));
@@ -662,18 +613,18 @@ fn phone_sheet(
             sheet_button(
                 "sync-phone-cancel",
                 "Cancel",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx,
                 close,
             ),
             sheet_button(
                 "sync-phone-continue",
                 if busy { "Finding…" } else { "Continue" },
-                Kind::Primary,
+                Kind::Main,
                 !busy && ready,
-                theme,
+                roles,
                 cx,
                 find_phone,
             ),
@@ -725,24 +676,24 @@ pub(super) fn find_phone(view: &mut SettingsWindow, cx: &mut Context<SettingsWin
     cx.notify();
 }
 
-fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
+fn stop_sheet(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     vec![
-        kit::sheet_title("Stop Syncing This Device?"),
+        kit::sheet_title("Stop syncing this device?"),
         body(
             if cfg!(target_os = "macos") {
                 "Syncing will stop on this device. To re-enable sync, you’ll need another device that is currently syncing, or the recovery phrase from your Recovery Kit. Everything on this Mac stays as it is."
             } else {
                 "Syncing will stop on this device. To re-enable sync, you’ll need another device that is currently syncing, or the recovery phrase from your Recovery Kit. Everything on this device stays as it is."
             },
-            theme,
+            roles,
         ),
         kit::buttons(
             vec![sheet_button(
                 "sync-stop-kit",
                 "Save Recovery Kit",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx,
                 |view, cx| show(view, "kit", cx),
             )],
@@ -750,9 +701,9 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
                 sheet_button(
                     "sync-stop-cancel",
                     "Cancel",
-                    Kind::Default,
+                    Kind::Normal,
                     true,
-                    theme,
+                    roles,
                     cx,
                     close,
                 ),
@@ -761,7 +712,7 @@ fn stop_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
                     "Stop Syncing",
                     Kind::Destructive,
                     true,
-                    theme,
+                    roles,
                     cx,
                     |view, cx| show(view, "delete", cx),
                 ),
@@ -791,65 +742,41 @@ pub(super) fn finish_stop(
 fn delete_sheet(
     understood: bool,
     busy: bool,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let form = form_colors(theme.dark);
-    let check = div()
-        .id("sync-delete-understood")
-        .mt(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(7.))
-        .role(gpui::Role::CheckBox)
-        .aria_toggled(toggled(understood))
-        .on_click(cx.listener(|view, _, _, cx| {
-            if let Some(SyncSheet::Delete { understood, .. }) =
-                view.slot::<SyncPane>().sheet.as_mut()
-            {
-                *understood = !*understood;
-            }
-            cx.notify();
-        }))
-        .child(
-            centered()
-                .size(px(14.))
-                .rounded(px(3.5))
-                .when(!understood, |d| {
-                    d.bg(color(form.control))
-                        .border(px(1.))
-                        .border_color(color(form.control_border))
-                })
-                .when(understood, |d| {
-                    d.bg(color(form.accent)).child(
-                        Icon::new("checkmark")
-                            .size(9.)
-                            .weight(700)
-                            .color(gpui::white().into()),
-                    )
-                }),
-        )
-        .child(kit::note(
-            "I understand this cannot be undone",
-            13.,
-            &theme.text_primary,
-        ));
+    let check = Checkbox::new(
+        "sync-delete-understood",
+        "I understand this can’t be undone",
+        understood,
+        roles,
+    )
+    .on_click(cx.listener(|view, _, _, cx| {
+        if let Some(SyncSheet::Delete { understood, .. }) = view.slot::<SyncPane>().sheet.as_mut() {
+            *understood = !*understood;
+        }
+        cx.notify();
+    }));
     vec![
-        kit::sheet_title("Delete Sync Data?"),
+        kit::sheet_title("Delete sync data?"),
         body(
-            "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each Mac stays.",
-            theme,
+            "Would you also like to permanently delete your synced data from the sync folder? This will stop syncing on all your other devices too. To sync again, you’ll need to set up each device from scratch. Your data on each device stays.",
+            roles,
         ),
-        probe::track("sync-delete-understood", check).into_any_element(),
+        div()
+            .mt(px(space::ROW))
+            .flex()
+            .child(probe::track("sync-delete-understood", check))
+            .into_any_element(),
         kit::buttons(
             vec![],
             vec![
                 sheet_button(
                     "sync-delete-keep",
                     "Keep Sync Data",
-                    Kind::Default,
+                    Kind::Normal,
                     !busy,
-                    theme,
+                    roles,
                     cx,
                     |view, cx| finish_stop(view, false, cx),
                 ),
@@ -858,7 +785,7 @@ fn delete_sheet(
                     "Delete My Sync Data",
                     Kind::Destructive,
                     understood && !busy,
-                    theme,
+                    roles,
                     cx,
                     |view, cx| finish_stop(view, true, cx),
                 ),
@@ -868,6 +795,7 @@ fn delete_sheet(
 }
 
 /// Opens Settings › Sync with a sheet (the harness's `{"app": "sync", "do": "sheet", "sheet": …}`).
+#[cfg(feature = "harness")]
 pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
     crate::settings_host::open(shell, Some("sync"), None, cx);
     let Some(handle) = crate::settings::window(cx) else {
@@ -965,6 +893,7 @@ pub fn open_sheet(shell: &Entity<Shell>, name: &str, cx: &mut App) {
 }
 
 /// The fixture sheet's input path and state, without touching a relay or the clipboard.
+#[cfg(feature = "harness")]
 pub fn check_sheet(text: Option<&str>, cx: &mut App) -> serde_json::Value {
     use gpui::EntityInputHandler;
     use serde_json::json;

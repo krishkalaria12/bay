@@ -164,7 +164,25 @@ struct SiteIcon: View {
 struct WallpaperView: View {
   @EnvironmentObject private var app: AppModel
   let id: WallpaperId
+  /// What the picker is trying out; the user's own when nil.
+  var color: WallpaperColor?
+  var grain: Int64?
   @Environment(\.colorScheme) private var scheme
+
+  /// The colours from top to bottom and the grain over them; nil for Plain.
+  private var wash: (colors: [Color], grain: Double)? {
+    let dark = scheme == .dark
+    if id == .color {
+      let wash = wallpaperWash(color: color ?? app.preferences.wallpaperColor, dark: dark)
+      // Under as much grain as Bay's own have.
+      return ([wash.top, wash.middle, wash.bottom].map(Self.color), dark ? 0.05 : 0.07)
+    }
+    return Wallpapers.palette("\(id)", dark: dark).map { ([$0.top, $0.middle, $0.bottom], $0.grain) }
+  }
+
+  private static func color(_ argb: UInt32) -> Color {
+    Color(RGBA(Double(argb >> 16 & 0xFF), Double(argb >> 8 & 0xFF), Double(argb & 0xFF)))
+  }
 
   var body: some View {
     Group {
@@ -174,12 +192,13 @@ struct WallpaperView: View {
           Image(uiImage: photo.image).resizable().scaledToFill()
             .opacity(1 - Double(photo.contrast.wash))
         ).clipped()
-      } else if let palette = Wallpapers.palette("\(id)", dark: scheme == .dark) {
+      } else if let wash {
         ZStack {
           LinearGradient(
-            stops: [.init(color: palette.top, location: 0), .init(color: palette.middle, location: 0.55), .init(color: palette.bottom, location: 1)],
+            stops: zip(wash.colors, [0, 0.55, 1]).map { Gradient.Stop(color: $0, location: $1) },
             startPoint: .top, endPoint: .bottom)
-          Image(uiImage: Grain.tile).resizable(resizingMode: .tile).interpolation(.none).opacity(palette.grain)
+          Image(uiImage: Grain.tile).resizable(resizingMode: .tile).interpolation(.none)
+            .opacity(wash.grain * Double(wallpaperGrainScale(level: grain ?? app.preferences.wallpaperGrain)))
         }
       } else {
         BayColor.background

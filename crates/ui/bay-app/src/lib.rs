@@ -12,6 +12,7 @@ mod ask;
 mod bookmarks_bar;
 mod capture_host;
 mod card;
+#[cfg(feature = "harness")]
 mod change_probe;
 mod chrome_tabs;
 mod cli;
@@ -23,6 +24,8 @@ mod engine;
 mod extensions_host;
 mod feature_metrics;
 mod feedback;
+#[cfg(all(feature = "harness", debug_assertions))]
+mod gallery_pictures;
 mod host;
 mod host_hooks;
 mod icon_grid;
@@ -34,6 +37,7 @@ mod live_host;
 mod mac;
 mod menu_bar;
 mod motion;
+#[cfg(feature = "harness")]
 mod overlay_probe;
 mod page_engines;
 mod pages_host;

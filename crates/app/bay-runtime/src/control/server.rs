@@ -16,7 +16,6 @@ use std::time::{Duration, Instant};
 
 use serde_json::Value;
 
-use super::peer::PeerIdentity;
 use super::protocol::{ControlError, MAX_LINE_BYTES, Request, parse_request, reply_err};
 
 pub const MAX_CONNECTIONS: usize = 16;
@@ -35,7 +34,6 @@ pub fn channel() -> (ControlSender, ControlReceiver) {
 /// A single validated control request awaiting dispatch on the desktop app's main thread.
 pub struct InboundRequest {
     pub connection_id: u64,
-    pub peer: PeerIdentity,
     pub request: Request,
     pub reply: ControlReply,
 }
@@ -203,7 +201,6 @@ fn write_subscription(mut stream: Stream, rx: mpsc::Receiver<Value>) {
 /// Shared per-connection NDJSON request/reply loop used by both Unix and Windows transports.
 fn serve_stream(
     connection_id: u64,
-    peer: PeerIdentity,
     mut reader: BufReader<Stream>,
     tx: async_channel::Sender<ControlEvent>,
     stop: Arc<AtomicBool>,
@@ -246,7 +243,6 @@ fn serve_stream(
                 let (reply_tx, reply_rx) = async_channel::bounded::<Value>(1);
                 let inbound = Box::new(InboundRequest {
                     connection_id,
-                    peer: peer.clone(),
                     request,
                     reply: reply_tx,
                 });
@@ -375,56 +371,6 @@ pub(super) fn recv_with_timeout(
         }
         std::thread::park_timeout(remaining.min(STOP_CHECK));
     }
-}
-
-/// Whether the program at the other end is Bay's own command. A signed Bay goes by the signature alone, so the command
-/// it installed outside the app counts and a program that only sits in the app's folder doesn't.
-#[cfg(unix)]
-fn is_ours(code: Option<&super::code::CodeIdentity>, executable: Option<&Path>) -> bool {
-    #[cfg(target_os = "macos")]
-    if super::code::own().team.is_some() {
-        return code.is_some_and(|code| code.is_ours(super::code::own()));
-    }
-    #[cfg(not(target_os = "macos"))]
-    let _ = code;
-    is_bundled_bay_cli(executable)
-}
-
-/// Checks whether an executable path belongs to Bay's own bundled `bay` CLI binary or current
-/// test binary (under `cfg(test)`).
-#[cfg(unix)]
-fn is_bundled_bay_cli(executable: Option<&Path>) -> bool {
-    let Some(exe) = executable else {
-        return false;
-    };
-    let Ok(canonical_peer) = std::fs::canonicalize(exe) else {
-        return false;
-    };
-    let Ok(current) = std::env::current_exe().and_then(std::fs::canonicalize) else {
-        return false;
-    };
-    if canonical_peer == current {
-        return true;
-    }
-    let name = canonical_peer
-        .file_name()
-        .and_then(|n| n.to_str())
-        .unwrap_or_default();
-    if name != "bay" && name != "bay.exe" {
-        return false;
-    }
-    // Accept `bay` bundled alongside Bay's desktop executable (Resources/cli/bay or same folder).
-    if let Some(app_dir) = current.parent()
-        && canonical_peer.starts_with(app_dir)
-    {
-        return true;
-    }
-    if let Some(contents_dir) = current.parent().and_then(Path::parent)
-        && canonical_peer.starts_with(contents_dir)
-    {
-        return true;
-    }
-    false
 }
 
 #[cfg(unix)]
@@ -608,10 +554,10 @@ mod unix_impl {
             loop {
                 match listener.accept() {
                     Ok((stream, _)) => {
-                        let Some(peer) = verify_peer(&stream) else {
+                        if !same_account(&stream) {
                             let _ = stream.shutdown(std::net::Shutdown::Both);
                             continue;
-                        };
+                        }
                         if active_count.load(Ordering::Acquire) >= MAX_CONNECTIONS {
                             let _ = stream.shutdown(std::net::Shutdown::Both);
                             continue;
@@ -641,7 +587,6 @@ mod unix_impl {
                             .spawn(move || {
                                 serve_stream(
                                     conn_id,
-                                    peer,
                                     BufReader::new(stream),
                                     tx,
                                     stop,
@@ -657,77 +602,22 @@ mod unix_impl {
         }
     }
 
-    fn verify_peer(stream: &UnixStream) -> Option<PeerIdentity> {
+    /// Whether the program at the other end runs as the person Bay runs as.
+    fn same_account(stream: &UnixStream) -> bool {
         // SAFETY: `geteuid` has no preconditions.
-        let expected_uid = unsafe { libc::geteuid() };
-        let (uid, pid) = peer_credentials(stream)?;
-        if uid != expected_uid {
-            return None;
-        }
-        let executable = pid.and_then(executable_for_pid);
-        #[cfg(target_os = "macos")]
-        let code = crate::control::code::peer(stream);
-        #[cfg(not(target_os = "macos"))]
-        let code = None;
-        let ours = is_ours(code.as_ref(), executable.as_deref());
-        let mut peer = PeerIdentity::from_process(pid.unwrap_or(0), Some(uid), executable, ours);
-        peer.code = code;
-        Some(peer)
+        peer_uid(stream) == Some(unsafe { libc::geteuid() })
     }
 
-    #[cfg(target_os = "macos")]
-    fn peer_credentials(stream: &UnixStream) -> Option<(u32, Option<u32>)> {
-        let fd = stream.as_raw_fd();
+    #[cfg(not(target_os = "linux"))]
+    fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
         let mut uid: libc::uid_t = 0;
         let mut gid: libc::gid_t = 0;
         // SAFETY: `getpeereid` writes into valid stack variables for an open Unix socket.
-        if unsafe { libc::getpeereid(fd, &mut uid, &mut gid) } != 0 {
-            return None;
-        }
-        let mut pid: libc::pid_t = 0;
-        let mut len = std::mem::size_of::<libc::pid_t>() as libc::socklen_t;
-        // SAFETY: `LOCAL_PEERPID` reads a `pid_t` into `pid` of size `len`.
-        let got_pid = unsafe {
-            libc::getsockopt(
-                fd,
-                libc::SOL_LOCAL,
-                libc::LOCAL_PEERPID,
-                (&mut pid as *mut libc::pid_t).cast(),
-                &mut len,
-            )
-        } == 0
-            && pid > 0;
-        Some((uid, got_pid.then_some(pid as u32)))
-    }
-
-    #[cfg(target_os = "macos")]
-    fn executable_for_pid(pid: u32) -> Option<PathBuf> {
-        unsafe extern "C" {
-            fn proc_pidpath(
-                pid: libc::c_int,
-                buffer: *mut libc::c_void,
-                buffersize: u32,
-            ) -> libc::c_int;
-        }
-        let mut buf = [0u8; 4096];
-        // SAFETY: `buf` is a writable stack buffer of length `buf.len()`.
-        let len = unsafe {
-            proc_pidpath(
-                pid as libc::c_int,
-                buf.as_mut_ptr().cast(),
-                buf.len() as u32,
-            )
-        };
-        if len <= 0 {
-            return None;
-        }
-        let path = std::str::from_utf8(&buf[..len as usize]).ok()?;
-        Some(PathBuf::from(path))
+        (unsafe { libc::getpeereid(stream.as_raw_fd(), &mut uid, &mut gid) } == 0).then_some(uid)
     }
 
     #[cfg(target_os = "linux")]
-    fn peer_credentials(stream: &UnixStream) -> Option<(u32, Option<u32>)> {
-        let fd = stream.as_raw_fd();
+    fn peer_uid(stream: &UnixStream) -> Option<libc::uid_t> {
         let mut cred = libc::ucred {
             pid: 0,
             uid: 0,
@@ -735,35 +625,16 @@ mod unix_impl {
         };
         let mut len = std::mem::size_of::<libc::ucred>() as libc::socklen_t;
         // SAFETY: `SO_PEERCRED` reads a `ucred` into `cred` of size `len`.
-        if unsafe {
+        let read = unsafe {
             libc::getsockopt(
-                fd,
+                stream.as_raw_fd(),
                 libc::SOL_SOCKET,
                 libc::SO_PEERCRED,
                 (&mut cred as *mut libc::ucred).cast(),
                 &mut len,
             )
-        } != 0
-        {
-            return None;
-        }
-        let pid = (cred.pid > 0).then_some(cred.pid as u32);
-        Some((cred.uid, pid))
-    }
-
-    #[cfg(target_os = "linux")]
-    fn executable_for_pid(pid: u32) -> Option<PathBuf> {
-        std::fs::read_link(format!("/proc/{pid}/exe")).ok()
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fn peer_credentials(_stream: &UnixStream) -> Option<(u32, Option<u32>)> {
-        None
-    }
-
-    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
-    fn executable_for_pid(_pid: u32) -> Option<PathBuf> {
-        None
+        };
+        (read == 0).then_some(cred.uid)
     }
 }
 
@@ -890,8 +761,7 @@ mod tcp_impl {
             active.fetch_sub(1, Ordering::AcqRel);
             return;
         }
-        let peer = PeerIdentity::from_process(0, None, None, true);
-        serve_stream(conn_id, peer, reader, tx, stop, open, active);
+        serve_stream(conn_id, reader, tx, stop, open, active);
     }
 
     fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {

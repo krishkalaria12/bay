@@ -1,30 +1,26 @@
-//! Settings › Spaces and a space's details (components/settings/panes/Spaces.tsx).
+//! Settings › Spaces & Sync, and a space's details.
 
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
+use super::kit;
+use crate::controls::{
+    centered, field_box, first, group, next_group, page_row, pop_up_row, row, section_header,
+    setting_toggle, text_in,
 };
-
-use crate::SettingsWindow;
-use crate::controls::centered;
-use crate::controls::push_button as button;
-use crate::controls::text_in;
-use crate::controls::{group, not_yet, pop_up_row, row, section_header};
-use crate::focus_ring::Focus;
+use crate::{Place, SettingsWindow};
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, TextRole, corner, space as gap};
+use bay_widgets::ui::{Notice, Ring, focus_ring, ink};
+use bay_widgets::{Icon, color};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 
 type SpaceSummary = (String, String, Option<String>, String, Option<String>);
 
-/// Settings › Spaces (SpacesPane): the default space, and every space with its menu.
+/// Settings › Spaces & Sync: every space with its menu, the default one, then sync and live folders.
 pub(super) fn spaces(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let form = form_colors(theme.dark);
     let (list, default) = {
         let b = host.store(cx);
         let list: Vec<SpaceSummary> = b
@@ -54,31 +50,21 @@ pub(super) fn spaces(
                 .to_owned(),
         )
     };
-    let default_name = list
-        .iter()
-        .find(|(id, ..)| *id == default)
-        .map_or("", |(_, n, ..)| n.as_str())
-        .to_owned();
     let picker = {
-        let (host, list, default) = (host.clone(), list.clone(), default.clone());
-        crate::controls::pop_up("default-space", &default_name, 160., true, theme)
-            .on_click(move |_, window, cx| {
-                let items: Vec<bay_widgets::MenuItem> = list
-                    .iter()
-                    .map(|(id, name, ..)| {
-                        bay_widgets::MenuItem::action(id.clone(), name.clone())
-                            .checked(*id == default)
-                    })
-                    .collect();
-                let host = host.clone();
-                bay_platform::menus::show(window, items, cx, move |answer, cx| {
-                    let Ok(Some(id)) = answer else { return };
-                    if host.store(cx).spaces.contains_key(&id) {
-                        host.edit(cx, |b| b.set_default_space(&id));
-                    }
-                });
-            })
-            .into_any_element()
+        let host = host.clone();
+        kit::pop_up_control(
+            "default-space",
+            Setting::DefaultSpaceId.title(),
+            kit::choices(list.iter().map(|(id, name, ..)| (id.clone(), name.clone()))),
+            &default,
+            roles,
+            move |id, cx| {
+                if host.store(cx).spaces.contains_key(id) {
+                    host.edit(cx, |b| b.set_default_space(id));
+                }
+            },
+        )
+        .into_any_element()
     };
     let ids: Vec<String> = list.iter().map(|(id, ..)| id.clone()).collect();
     view.space_reorder.follow(&ids);
@@ -100,7 +86,12 @@ pub(super) fn spaces(
             );
             let row = div()
                 .id(SharedString::from(format!("space-row-{id}")))
-                .focus_ring(theme.dark)
+                .role(gpui::Role::Button)
+                .aria_label(SharedString::from(name.clone()))
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(focus_ring(Ring::Within(corner::CONTROL), roles))
                 .relative()
                 .top(px(offset))
                 .child(crate::controls::probe(format!("space-row-{id}")))
@@ -115,17 +106,16 @@ pub(super) fn spaces(
                     SPACE_ROW - if index == 0 { 0. } else { 1. } + if lifted { 2. } else { 0. }
                 ))
                 .when(lifted, |d| {
-                    d.rounded(px(8.))
+                    d.rounded(px(corner::CONTROL))
                         .border(px(1.))
-                        .border_color(color(form.group_border))
-                        .bg(color(&theme.panel))
+                        .border_color(ink(roles.group_edge))
+                        .bg(ink(roles.panel))
                 })
-                .pl(px(8.))
-                .pr(px(12.))
+                .px(px(gap::ROW))
                 .flex()
                 .items_center()
-                .gap(px(10.))
-                .when(!lifted, |d| d.hover(|d| d.bg(color(form.selected))))
+                .gap(px(gap::ITEM))
+                .when(!lifted, |d| d.hover(|d| d.bg(ink(roles.hovered))))
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if this.space_reorder.suppress_click {
                         return;
@@ -179,10 +169,10 @@ pub(super) fn spaces(
                         .child(
                             Icon::new("line.3.horizontal")
                                 .size(11.)
-                                .color(color(&theme.text_tertiary)),
+                                .color(ink(roles.text_faint)),
                         ),
                 )
-                .child(super::kit::space_badge(
+                .child(kit::space_badge(
                     name,
                     colour,
                     theme_colour.as_deref(),
@@ -195,23 +185,19 @@ pub(super) fn spaces(
                         .flex()
                         .flex_col()
                         .child(
-                            text_in(13., &theme.text_primary)
+                            text_in(TextRole::Body, roles.text)
                                 .child(SharedString::from(name.clone())),
                         )
                         .when(is_default, |d| {
-                            d.child(
-                                text_in(11.5, &theme.text_secondary)
-                                    .mt(px(2.))
-                                    .child("Default"),
-                            )
+                            d.child(text_in(TextRole::Support, roles.text_second).child("Default"))
                         }),
                 )
                 .child(
                     centered().w(px(12.)).h(px(14.)).child(
                         Icon::new("chevron.right")
-                            .size(11.)
+                            .size(TextRole::Badge.size())
                             .weight(600)
-                            .color(color(&theme.text_tertiary)),
+                            .color(ink(roles.text_faint)),
                     ),
                 )
                 .into_any_element();
@@ -225,50 +211,91 @@ pub(super) fn spaces(
             )
         })
         .collect();
-    vec![
-        text_in(12.5, &theme.text_secondary)
-            .mt(px(20.))
-            .line_height(px(17.))
-            .child("Each space has its own browsing profile, with separate tabs, pinned tabs, history, logins, cookies, passwords, extensions and bookmarks. Its icon and theme help you tell it apart.")
-            .into_any_element(),
-        section_header(theme, "New windows open with", None),
-        group(theme, vec![row(theme, "Default space", Some("Used for new windows."), Some(picker))]),
-        super::kit::header_with_action(
-            theme,
-            "Spaces",
-            Some(bay_widgets::tokens::hint(
-                "Drag to reorder. ⌃1–⌃9 switch to the first nine.",
-                "Drag to reorder.",
-            )),
-            vec![crate::controls::button("space-create", "Create Space", crate::controls::ButtonKind::Default, Some("plus"), true, theme).on_click({
-                let host = host.clone();
-                move |_, _, cx| host.edit_space("", false, cx)
-            }).into_any_element()],
+    let create = kit::button(
+        "space-create",
+        "Create Space",
+        kit::Kind::Normal,
+        true,
+        roles,
+    )
+    .icon("plus")
+    .on_click({
+        let host = host.clone();
+        move |_, _, cx| host.edit_space("", false, cx)
+    })
+    .into_any_element();
+    let separate = host.store(cx).one_window_per_space();
+    let mut out = vec![
+        kit::header(
+            roles,
+            "Your spaces",
+            Some("Each has its own tabs, history and sign-ins. Drag to reorder."),
+            Some(create),
         ),
-        space_list(theme, rows),
-    ]
+        space_list(roles, rows),
+        next_group(
+            roles,
+            vec![
+                row(
+                    roles,
+                    Setting::DefaultSpaceId,
+                    Some(if separate {
+                        "Bay opens with it when no window is open."
+                    } else {
+                        "New windows open with it."
+                    }),
+                    Some(picker),
+                ),
+                setting_toggle(
+                    &host,
+                    roles,
+                    "oneWindowPerSpace",
+                    Setting::OneWindowPerSpace,
+                    Some(
+                        "Each window keeps to one space. Switching spaces brings that space’s window forward.",
+                    ),
+                    cx,
+                ),
+            ],
+        ),
+    ];
+    out.extend(host.sections(Place::Sync, view, roles, cx));
+    out.push(section_header(roles, "From other services", None));
+    out.push(group(
+        roles,
+        vec![page_row(
+            roles,
+            "liveFolders",
+            Some("Pull requests and documents, kept up to date in the sidebar."),
+            host.page_value("liveFolders", cx),
+            cx,
+        )],
+    ));
+    out
 }
 
 const SPACE_CLEAN_UP: [(&str, &str); 6] = [
-    ("app", "Tabs setting"),
-    ("12", "12 hours"),
-    ("24", "24 hours"),
-    ("168", "7 days"),
-    ("720", "30 days"),
+    ("app", "Same as other spaces"),
+    ("12", "After 12 hours"),
+    ("24", "After 24 hours"),
+    ("168", "After 7 days"),
+    ("720", "After 30 days"),
     ("never", "Never"),
 ];
 
-/// A space's details (SpaceDetailsPane): its name, colour and theme, its clean-up time, and making it the default
+/// A space's details (SpaceDetailsPane): its name, colour and roles, its clean-up time, and making it the default
 /// or deleting it.
 pub(super) fn space_details(
     view: &SettingsWindow,
     space: &str,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
     let Some(profile) = host.store(cx).spaces.get(space).cloned() else {
-        return vec![not_yet(theme, "square.stack.fill", "This space is gone")];
+        return vec![
+            Notice::empty("square.stack.fill", "This space is gone", roles).into_any_element(),
+        ];
     };
     let (is_default, only) = {
         let b = host.store(cx);
@@ -292,17 +319,19 @@ pub(super) fn space_details(
             let (host, space, id) = (host.clone(), space_owned.clone(), (*id).to_owned());
             div()
                 .id(SharedString::from(format!("swatch-{id}")))
-                .focus_ring(theme.dark)
+                .role(gpui::Role::RadioButton)
+                .aria_label(*name)
+                .aria_toggled(chosen.into())
+                .tooltip(bay_widgets::tooltip(*name))
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(focus_ring(Ring::Around(10.), roles))
                 .size(px(20.))
-                .rounded(px(10.))
+                .rounded_full()
                 .p(px(2.))
                 .border(px(2.))
-                .border_color(if chosen {
-                    color(swatch)
-                } else {
-                    color("#00000000")
-                })
-                .aria_label(*name)
+                .when(chosen, |d| d.border_color(color(swatch)))
                 .on_click(move |_, _, cx| {
                     let (space, id) = (space.clone(), id.clone());
                     host.edit(cx, |b| {
@@ -316,7 +345,7 @@ pub(super) fn space_details(
                         )
                     })
                 })
-                .child(div().size_full().rounded(px(8.)).bg(color(swatch)))
+                .child(div().size_full().rounded_full().bg(color(swatch)))
         });
     let clean_up = match profile.clean_up_after_hours {
         None => "app".to_owned(),
@@ -340,40 +369,26 @@ pub(super) fn space_details(
         ..Default::default()
     });
     vec![
-        div()
-            .mt(px(6.))
-            .flex()
-            .child(
-                crate::controls::button(
-                    "spaces-all",
-                    "All Spaces",
-                    crate::controls::ButtonKind::Link,
-                    Some("chevron.left"),
-                    true,
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.nav.go("spaces", None);
-                    cx.notify();
-                })),
-            )
-            .into_any_element(),
-        div()
-            .mt(px(24.))
+        first(div())
             .flex()
             .flex_col()
             .items_center()
-            .gap(px(10.))
+            .gap(px(gap::ITEM))
             .child(
                 div()
                     .id("space-detail-icon")
-                    .focus_ring(theme.dark)
+                    .role(gpui::Role::Button)
+                    .aria_label("Change Icon")
+                    .focusable()
+                    .tab_stop(true)
+                    .keyboard_click_on_key_down()
+                    .on_focus_visible_paint(focus_ring(Ring::Around(32.), roles))
                     .tooltip(bay_widgets::tooltip("Change Icon"))
                     .on_click(cx.listener({
                         let space = space_owned.clone();
                         move |this, _, window, cx| this.toggle_icon_grid(&space, window, cx)
                     }))
-                    .child(super::kit::space_badge(
+                    .child(kit::space_badge(
                         &profile.name,
                         &profile.color,
                         custom_theme
@@ -385,20 +400,20 @@ pub(super) fn space_details(
                     )),
             )
             .child(
-                text_in(12., &theme.text_secondary).child(SharedString::from(
+                text_in(TextRole::Support, roles.text_second).child(SharedString::from(
                     bay_runtime::settings_panes::spaces::stats(host.store(cx), space),
                 )),
             )
             .into_any_element(),
-        section_header(theme, "Space", None),
+        section_header(roles, "Name and look", None),
         group(
-            theme,
+            roles,
             vec![
                 row(
-                    theme,
+                    roles,
                     "Name",
                     None,
-                    name_field.map(|field| crate::controls::field_box(theme, &field, Some(220.))),
+                    name_field.map(|field| field_box(roles, &field, Some(220.))),
                 ),
                 {
                     let picking = view.icon_grid.as_ref().is_some_and(|(id, _)| id == space);
@@ -408,17 +423,18 @@ pub(super) fn space_details(
                         .filter(|(id, _)| id == space)
                         .map(|(_, g)| g.clone());
                     let icon_row = row(
-                        theme,
+                        roles,
                         "Icon",
                         Some(&bay_runtime::space_icons::space_icon_title(
                             profile.icon.as_deref(),
                         )),
                         Some(
-                            button(
+                            kit::button(
                                 "space-icon",
                                 if picking { "Done" } else { "Change…" },
-                                false,
-                                theme,
+                                kit::Kind::Normal,
+                                true,
+                                roles,
                             )
                             .on_click(cx.listener({
                                 let space = space_owned.clone();
@@ -432,54 +448,60 @@ pub(super) fn space_details(
                         .flex_col()
                         .child(icon_row)
                         .when_some(grid, |d, grid| {
-                            d.child(div().p(px(12.)).flex().justify_center().child(grid))
+                            d.child(div().p(px(gap::ROW)).flex().justify_center().child(grid))
                         })
                         .into_any_element()
                 },
                 row(
-                    theme,
-                    "Theme colour",
-                    Some("Tints this space's windows and New Tab page."),
+                    roles,
+                    "Theme color",
+                    Some("Tints this space’s windows and New Tab page."),
                     Some(
                         div()
                             .flex()
-                            .gap(px(7.))
+                            .gap(px(gap::LABEL))
                             .children(swatches)
                             .into_any_element(),
                     ),
                 ),
                 row(
-                    theme,
+                    roles,
                     "Custom theme",
                     Some(&match &custom_theme {
                         Some(t) => format!(
-                            "{} colour{}, its own intensity and grain.",
+                            "{} color{}, its own intensity and grain.",
                             t.colors.len(),
                             if t.colors.len() == 1 { "" } else { "s" }
                         ),
-                        None => "Your own colours, intensity and grain, as Arc's theme editor."
-                            .to_owned(),
+                        None => "Your own colors, intensity and grain.".to_owned(),
                     }),
                     Some(
                         div()
                             .flex()
-                            .gap(px(8.))
+                            .gap(px(gap::SMALL))
                             .when(custom_theme.is_some(), |d| {
                                 d.child(
-                                    button("theme-remove", "Remove", false, theme)
-                                        .on_click(move |_, _, cx| remove_theme(cx)),
+                                    kit::button(
+                                        "theme-remove",
+                                        "Remove",
+                                        kit::Kind::Normal,
+                                        true,
+                                        roles,
+                                    )
+                                    .on_click(move |_, _, cx| remove_theme(cx)),
                                 )
                             })
                             .child(
-                                button(
+                                kit::button(
                                     "theme-edit",
                                     if custom_theme.is_some() {
                                         "Edit…"
                                     } else {
                                         "Customize…"
                                     },
-                                    false,
-                                    theme,
+                                    kit::Kind::Normal,
+                                    true,
+                                    roles,
                                 )
                                 .on_click({
                                     let (host, space) = (host.clone(), space_owned.clone());
@@ -491,20 +513,19 @@ pub(super) fn space_details(
                 ),
             ],
         ),
-        section_header(theme, "Tabs", None),
+        section_header(roles, "Tabs", None),
         group(
-            theme,
+            roles,
             vec![{
                 let (host, space) = (host.clone(), space_owned.clone());
                 pop_up_row(
-                    theme,
-                    "Clean up tabs I haven't used in",
+                    roles,
+                    "Clean up tabs I haven’t used in",
                     Some(
-                        "Pinned, kept, grouped and playing tabs stay. Cleaned tabs are listed under Recently Cleaned.",
+                        "Pinned, kept, grouped and playing tabs stay. Find closed ones under Recently Cleaned.",
                     ),
                     &SPACE_CLEAN_UP,
                     &clean_up,
-                    180.,
                     move |v, cx| {
                         let hours = match v {
                             "app" => None,
@@ -525,44 +546,39 @@ pub(super) fn space_details(
                 )
             }],
         ),
-        section_header(theme, "Browsing Data", None),
+        section_header(roles, "This space", None),
         group(
-            theme,
+            roles,
             vec![
                 row(
-                    theme,
-                    "Make Default Space",
+                    roles,
+                    "Make it the default space",
                     Some(if is_default {
                         "New windows already open with this space."
                     } else {
                         "Open new windows with this space."
                     }),
                     Some(
-                        crate::controls::button(
+                        kit::button(
                             "space-default",
                             "Make Default",
-                            crate::controls::ButtonKind::Default,
-                            None,
+                            kit::Kind::Normal,
                             !is_default,
-                            theme,
+                            roles,
                         )
                         .on_click({
                             let (host, space) = (host.clone(), space_owned.clone());
-                            move |_, _, cx| {
-                                if !is_default {
-                                    host.edit(cx, |b| b.set_default_space(&space));
-                                }
-                            }
+                            move |_, _, cx| host.edit(cx, |b| b.set_default_space(&space))
                         })
                         .into_any_element(),
                     ),
                 ),
                 row(
-                    theme,
-                    "Clear Browsing Data",
+                    roles,
+                    "Clear browsing data",
                     Some("History, cookies, site data and cached files for this space."),
                     Some(
-                        button("space-clear", "Clear…", false, theme)
+                        kit::button("space-clear", "Clear…", kit::Kind::Normal, true, roles)
                             .on_click(cx.listener({
                                 let space = space_owned.clone();
                                 move |this, _, _, cx| this.open_clear(&space, cx)
@@ -571,28 +587,25 @@ pub(super) fn space_details(
                     ),
                 ),
                 row(
-                    theme,
-                    "Delete Selected Space",
+                    roles,
+                    "Delete this space",
                     Some(if only {
-                        "You can't delete your only space."
+                        "You can’t delete your only space."
                     } else {
                         "Removes its tabs, history, bookmarks, passwords, extensions and site data."
                     }),
                     Some(
-                        crate::controls::button(
+                        kit::button(
                             "space-delete",
                             "Delete…",
-                            crate::controls::ButtonKind::Destructive,
-                            None,
+                            kit::Kind::Destructive,
                             !only,
-                            theme,
+                            roles,
                         )
-                        .when(!only, |button| {
-                            button.on_click(cx.listener({
-                                let space = space_owned.clone();
-                                move |this, _, _, cx| this.host.delete_space(&space, cx)
-                            }))
-                        })
+                        .on_click(cx.listener({
+                            let space = space_owned.clone();
+                            move |this, _, _, cx| this.host.delete_space(&space, cx)
+                        }))
                         .into_any_element(),
                     ),
                 ),
@@ -601,18 +614,16 @@ pub(super) fn space_details(
     ]
 }
 
-/// "120 pages in history · 8 bookmarks" (the space's details).
 /// A row including its separator (PROFILE_ROW_HEIGHT).
 const SPACE_ROW: f32 = 46.;
 
-/// The spaces' box (SpaceList): a group with a 10-point radius, a line between rows.
-fn space_list(theme: &Theme, rows: Vec<(bool, AnyElement)>) -> AnyElement {
-    let form = form_colors(theme.dark);
+/// The spaces' box (SpaceList): a group whose rows can be dragged past its edge, a line between rows.
+fn space_list(roles: &Roles, rows: Vec<(bool, AnyElement)>) -> AnyElement {
     div()
-        .rounded(px(10.))
-        .bg(color(form.group))
+        .rounded(px(corner::CARD))
+        .bg(ink(roles.group))
         .border(px(1.))
-        .border_color(color(form.group_border))
+        .border_color(ink(roles.group_edge))
         .children(
             rows.into_iter()
                 .enumerate()
@@ -620,8 +631,8 @@ fn space_list(theme: &Theme, rows: Vec<(bool, AnyElement)>) -> AnyElement {
                     let line = (i > 0 && !lifted).then(|| {
                         div()
                             .h(px(1.))
-                            .mx(px(12.))
-                            .bg(color(form.separator))
+                            .mx(px(gap::ROW))
+                            .bg(ink(roles.separator))
                             .into_any_element()
                     });
                     line.into_iter().chain([row])

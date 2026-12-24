@@ -207,7 +207,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     if command == "copyLastFreeze" {
         return crate::diagnostics::copy_last(cx);
     }
-    crate::diagnostics::command(command);
+    if target
+        .as_deref()
+        .is_none_or(|w| crate::feature_metrics::counted(&shell.store, w))
+    {
+        crate::diagnostics::command(command);
+    }
     // The harness's trace hears which command a key or menu ran (the shortcut sweep reads it).
     crate::sidebar::dev::record(|| serde_json::json!({ "kind": "command", "id": id }));
     if command == "toolTour" {
@@ -361,14 +366,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
             return;
         }
-        "toggleOpenLinksInLittleBay" => {
-            let on = b
-                .settings
-                .value("openLinksInLittleBay")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
-            return b.update_settings([("openLinksInLittleBay".to_owned(), json!(!on))]);
-        }
+        "toggleOpenLinksInLittleBay" => return bay_runtime::little_bay::toggle_default(b),
         "findQuery" => {
             if let Some((tab, query)) = arg.and_then(|a| a.split_once('\u{1f}')) {
                 let at = b.now() as u64;
@@ -414,6 +412,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 let w = b.create_window(CreateWindow::default());
                 b.open_new_tab_panel(&w, None);
             }
+            "switchSpace" if b.one_window_per_space() => {
+                if let Some(space) = arg {
+                    b.show_space(space);
+                }
+            }
             "reopenClosedTab" => b.reopen_closed(None),
             "restoreClosed" => {
                 if let Some(entry) = arg {
@@ -451,7 +454,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         // The page into a folder, or into a new one named in a prompt.
         "addBookmarkToFolder" => {
             if arg == Some("new") {
-                let options = PromptOptions::new("New Folder", "Create")
+                let options = PromptOptions::new("New folder", "Create")
                     .placeholder("Folder name")
                     .within(&window_id);
                 crate::prompts::prompt(options, cx, move |name, cx| {
@@ -709,7 +712,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     .into_iter()
                     .filter(|id| *id != t.id && b.tabs.get(id).is_some_and(|o| !o.pinned_page()))
                     .collect();
-                b.close_tabs(&others);
+                b.close_other_tabs(&others);
             }
         }
         "closeAllTabs" => {
@@ -799,16 +802,18 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                 |done| crate::platform::files::choose_files(parent, done),
                 move |files, cx| {
                     crate::prompts::change_store(cx, move |b| {
-                        for url in files {
-                            b.new_tab(
-                                &window_id,
-                                NewTab {
-                                    url: Some(url),
-                                    space_id: space.clone(),
-                                    ..Default::default()
-                                },
-                            );
-                        }
+                        b.opening_together(|b| {
+                            for url in files {
+                                b.new_tab(
+                                    &window_id,
+                                    NewTab {
+                                        url: Some(url),
+                                        space_id: space.clone(),
+                                        ..Default::default()
+                                    },
+                                );
+                            }
+                        });
                     });
                 },
             );
@@ -1069,7 +1074,11 @@ fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
         "toggleSidebarPosition" => b.settings.str("sidebarPosition") == Some("right"),
         "toggleTabLayout" => tab_layout == "sidebar",
         "toggleSidebar" => w.is_some_and(|w| !w.sidebar_open),
-        "toggleOpenLinksInLittleBay" => flag("openLinksInLittleBay"),
+        // Its item says "in Main Window".
+        "toggleOpenLinksInLittleBay" => {
+            bay_runtime::little_bay::default_destination(b)
+                != bay_state::store::LinkDestination::LittleBay
+        }
         "keepTab" => window
             .and_then(|w| b.active_tab_id(w, None))
             .and_then(|id| b.tabs.get(&id))

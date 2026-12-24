@@ -6,12 +6,16 @@
 //
 //   nn_downloads_list    {} -> {downloads: [Download]}: every download the
 //       profile and its private profiles' managers hold, earlier sessions'
-//       history included, newest first.
+//       history included, newest first. Replies once that has loaded.
 //   nn_downloads_cancel  {id} -> {ok}
 //   nn_downloads_pause   {id} -> {ok}
 //   nn_downloads_resume  {id} -> {ok}: an interrupted download too, when
 //       Chrome can resume it.
-//   Each control replies {error: "no such download"} for an unknown id.
+//   nn_downloads_remove  {ids} -> {missing: [id]}: erases the records of
+//       finished, failed and cancelled downloads (never their files), and names
+//       those there was no record of. Running downloads stay. It too waits for
+//       the download history.
+//   Each other control replies {error: "no such download"} for an unknown id.
 //
 // Download, the JS `Download` (packages/nncore/src/module.ts) without profile:
 //   {id, url, suggestedFilename, filename, path, referrer, tabUrl, state:
@@ -57,6 +61,7 @@ NN_ENGINE_CALL(nn_downloads_list);
 NN_ENGINE_CALL(nn_downloads_cancel);
 NN_ENGINE_CALL(nn_downloads_pause);
 NN_ENGINE_CALL(nn_downloads_resume);
+NN_ENGINE_CALL(nn_downloads_remove);
 
 namespace bay {
 

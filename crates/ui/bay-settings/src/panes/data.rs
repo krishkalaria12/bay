@@ -1,16 +1,14 @@
 //! What Privacy, Passwords, Autofill and Extensions read from the engine while Settings is open, the sheet one of them
 //! shows, and the way their engine calls answer back into the window.
 
+use crate::SettingsWindow;
+use bay_runtime::settings_panes::{autofill, extensions, passwords, privacy};
+use bay_theme::design::Roles;
+use bay_widgets::text_input::TextInput;
+use gpui::{AnyElement, Context, Entity, Image, Task};
+use serde_json::{Value, json};
 use std::collections::HashMap;
 use std::sync::Arc;
-
-use bay_runtime::settings_panes::{autofill, extensions, passwords, privacy};
-use bay_theme::Theme;
-use bay_widgets::text_input::TextInput;
-use gpui::{AnyElement, Context, Entity, Image};
-use serde_json::{Value, json};
-
-use crate::SettingsWindow;
 
 /// A value read for one key (a profile, mostly): asked once per key, and an answer for a key since left dropped.
 pub struct Slot<T> {
@@ -59,7 +57,6 @@ impl<T> Slot<T> {
 /// The sheet over Settings that one of these panes opened.
 pub enum Sheet {
     Preferences(super::preferences::Review),
-    FilterLists,
     Site(super::privacy::SiteSheet),
     AddList(super::privacy::AddListSheet),
     MyFilters(super::privacy::MyFiltersSheet),
@@ -79,21 +76,26 @@ pub struct PaneData {
     pub origins: Slot<Vec<String>>,
     pub apps: Slot<Vec<privacy::AppAllowance>>,
     pub zoom: Slot<Vec<(String, String)>>,
-    pub logins: Slot<(Vec<passwords::Login>, Vec<String>)>,
+    /// A profile's logins and never-saved sites; None when the engine couldn't read them.
+    pub logins: Slot<Option<(Vec<passwords::Login>, Vec<String>)>>,
     pub password_autofill: Slot<Option<passwords::Manager>>,
     /// Until when each profile's passwords are unlocked.
     pub unlocked_until: HashMap<String, f64>,
+    /// Locks them again when that ends.
+    pub lock_timer: Option<Task<()>>,
+    pub never_saved_problem: Option<&'static str>,
     pub password_search: Option<Entity<TextInput>>,
     pub preference_status: Option<&'static str>,
     pub transferring: bool,
     pub import_status: String,
+    pub importing: bool,
     pub export_status: String,
     pub addresses: Slot<Vec<autofill::Address>>,
     pub cards: Slot<Vec<autofill::Card>>,
     pub autofill_on: Slot<(bool, bool)>,
     pub extensions: Slot<Vec<extensions::Extension>>,
-    /// The extension whose details show.
-    pub extension: Option<String>,
+    /// The extension whose details show: its id and name.
+    pub extension: Option<(String, String)>,
     pub extension_link: Option<Entity<TextInput>>,
     pub images: HashMap<String, Option<Arc<Image>>>,
     pub sheet: Option<Sheet>,
@@ -102,6 +104,14 @@ pub struct PaneData {
 }
 
 impl PaneData {
+    /// The extension whose details show on `page`, by its name.
+    pub fn extension_name(&self, page: &str) -> Option<String> {
+        self.extension
+            .as_ref()
+            .filter(|_| page == "extensions")
+            .map(|(_, name)| name.clone())
+    }
+
     /// Forgets what was read when Settings moves to another pane.
     pub fn follow(&mut self, pane: &str) {
         if self.shown == pane {
@@ -199,22 +209,21 @@ pub fn profile_of(view: &SettingsWindow, space: &str, cx: &gpui::App) -> String 
 /// The sheet one of these panes shows, drawn over Settings.
 pub fn sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let pane = view.nav.pane.clone();
     view.data.follow(&pane);
     let kind = view.data.sheet.as_ref()?;
     Some(match kind {
-        Sheet::Preferences(review) => super::preferences::sheet(review, theme, cx),
-        Sheet::FilterLists
-        | Sheet::Site(_)
+        Sheet::Preferences(review) => super::preferences::sheet(review, roles, cx),
+        Sheet::Site(_)
         | Sheet::AddList(_)
         | Sheet::MyFilters(_)
         | Sheet::DnsTemplate(_)
-        | Sheet::WhatsSent => super::privacy::sheet(view, theme, cx)?,
-        Sheet::Password(_) => super::passwords::sheet(view, theme, cx)?,
-        Sheet::Address(_) | Sheet::Card(_) => super::autofill::sheet(view, theme, cx)?,
+        | Sheet::WhatsSent => super::privacy::sheet(view, roles, cx)?,
+        Sheet::Password(_) => super::passwords::sheet(view, roles, cx)?,
+        Sheet::Address(_) | Sheet::Card(_) => super::autofill::sheet(view, roles, cx)?,
     })
 }
 

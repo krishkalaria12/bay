@@ -6,7 +6,7 @@ For iOS and Android, see the [phone lab](mobile.md). The [initial measurements](
 
 ## Desktop
 
-Use a staged GPUI development build and Node 22 or newer. The default on macOS is the bundle from `scripts/gpui/build-app.sh`. Use `--app` to pass a different staged bundle or a Windows/Linux build directory.
+Use a staged GPUI development build and Node 22 or newer. The default on macOS is the bundle from `scripts/gpui/build-app.sh`. Use `--app` to pass a different staged bundle or a Windows/Linux build directory. The runner needs the dev harness, so a released Bay won't work: use `scripts/gpui/build-app.sh` (with `--release` for optimized), or a Windows/Linux engine built with `BAY_HARNESS=1`.
 
 ```sh
 node scripts/benchmarks/foreground/desktop.mjs --runs 3 > before.jsonl

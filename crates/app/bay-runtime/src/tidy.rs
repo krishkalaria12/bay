@@ -3,6 +3,8 @@
 //! named once each (TidyDownloads), with the Mac's on-device model refining the cleaner's answer where it can.
 
 use std::collections::HashSet;
+use std::fs::File;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use bay_core::tidy_downloads::{
@@ -54,18 +56,13 @@ pub fn page_for_download(b: &Browser, d: &Download) -> (Option<String>, Option<S
         return (Some(t.title.clone()), Some(t.url.clone()));
     }
     let profile = d.profile.clone().unwrap_or_default();
-    let mut spaces: Vec<&String> = b
-        .space_order
-        .iter()
-        .filter(|s| b.engine_profile(s) == profile)
-        .collect();
-    spaces.extend(b.history.keys());
-    for space in spaces {
-        let found = b.history.get(space).and_then(|entries| {
-            entries
-                .iter()
-                .find(|h| !h.title.is_empty() && urls.iter().any(|u| same_document(&h.url, u)))
-        });
+    let mut histories: Vec<_> = b.histories().collect();
+    // Its own profile's first.
+    histories.sort_by_key(|(p, _)| *p != profile);
+    for (_, entries) in histories {
+        let found = entries
+            .iter()
+            .find(|h| !h.title.is_empty() && urls.iter().any(|u| same_document(&h.url, u)));
         if let Some(h) = found {
             return (Some(h.title.clone()), Some(h.url.clone()));
         }
@@ -105,9 +102,37 @@ fn cleaned_name(b: &Browser, d: &Download) -> Option<TidyName> {
     })
 }
 
+/// Renames the file to `name` and returns where it went, never over another file: the name is claimed with an empty
+/// file first, which only succeeds while it's free. None when the file couldn't take the name.
+pub fn rename_download(from: &Path, name: &str) -> Option<PathBuf> {
+    let mut claimed = false;
+    let to = rename_target(from, name, |to| match File::create_new(to) {
+        Ok(_) => {
+            claimed = true;
+            false
+        }
+        // Where capitals don't matter, a change of case finds the file itself.
+        Err(error) => {
+            error.kind() == ErrorKind::AlreadyExists
+                && !same_file::is_same_file(from, to).unwrap_or(false)
+        }
+    })?;
+    if to != from && std::fs::rename(from, &to).is_err() {
+        if claimed {
+            let _ = std::fs::remove_file(&to);
+        }
+        return None;
+    }
+    Some(to)
+}
+
 /// Where renaming `path` to `name` puts it, beside it: " (1)", " (2)"… while a name is taken (System.swift
 /// renameFile, Chromium's own disambiguation). None for a name a file can't have; the path itself when unchanged.
-pub fn rename_target(path: &Path, name: &str, exists: impl Fn(&Path) -> bool) -> Option<PathBuf> {
+pub fn rename_target(
+    path: &Path,
+    name: &str,
+    mut taken: impl FnMut(&Path) -> bool,
+) -> Option<PathBuf> {
     let clean = name.trim();
     if clean.is_empty()
         || clean.len() > 200
@@ -132,14 +157,8 @@ pub fn rename_target(path: &Path, name: &str, exists: impl Fn(&Path) -> bool) ->
     if destination == path {
         return Some(destination);
     }
-    // A change of case alone: the "taken" name is the file itself.
-    if destination.file_name()?.to_string_lossy().to_lowercase()
-        == path.file_name()?.to_string_lossy().to_lowercase()
-    {
-        return Some(destination);
-    }
     let mut copy = 1;
-    while exists(&destination) {
+    while taken(&destination) {
         if copy >= 1000 {
             return None;
         }
@@ -288,9 +307,63 @@ mod tests {
             rename_target(Path::new("/d/a.pdf"), ".hidden", |_| false),
             None
         );
+    }
+
+    #[test]
+    fn a_rename_never_replaces_another_file() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let read = |name: &str| std::fs::read_to_string(at(name)).unwrap();
+        std::fs::write(at("IMG_1.pdf"), "mine").unwrap();
+        std::fs::write(at("Report.pdf"), "theirs").unwrap();
         assert_eq!(
-            rename_target(Path::new("/d/report.pdf"), "Report.pdf", |_| true),
-            Some(PathBuf::from("/d/Report.pdf"))
+            rename_download(&at("IMG_1.pdf"), "Report.pdf"),
+            Some(at("Report (1).pdf"))
         );
+        assert_eq!(
+            (read("Report.pdf"), read("Report (1).pdf")),
+            ("theirs".into(), "mine".into())
+        );
+        assert!(!at("IMG_1.pdf").exists());
+    }
+
+    #[test]
+    fn a_change_of_case_renames_the_file_itself_and_never_another() {
+        let folder = tempfile::tempdir().unwrap();
+        let at = |name: &str| folder.path().join(name);
+        let listed = || {
+            let mut names: Vec<_> = std::fs::read_dir(folder.path())
+                .unwrap()
+                .map(|file| file.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        std::fs::write(at("report.pdf"), "mine").unwrap();
+        if File::create_new(at("REPORT.pdf")).is_err() {
+            // Capitals don't matter on this disk.
+            assert_eq!(
+                rename_download(&at("report.pdf"), "Report.pdf"),
+                Some(at("Report.pdf"))
+            );
+            assert_eq!(listed(), ["Report.pdf"]);
+            return;
+        }
+        std::fs::write(at("Report.pdf"), "theirs").unwrap();
+        assert_eq!(
+            rename_download(&at("report.pdf"), "Report.pdf"),
+            Some(at("Report (1).pdf"))
+        );
+        assert_eq!(std::fs::read_to_string(at("Report.pdf")).unwrap(), "theirs");
+    }
+
+    #[test]
+    fn a_rename_that_fails_leaves_nothing_behind() {
+        let folder = tempfile::tempdir().unwrap();
+        assert_eq!(
+            rename_download(&folder.path().join("gone.pdf"), "Report.pdf"),
+            None
+        );
+        assert_eq!(std::fs::read_dir(folder.path()).unwrap().count(), 0);
     }
 }

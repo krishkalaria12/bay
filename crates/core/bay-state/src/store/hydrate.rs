@@ -365,8 +365,7 @@ impl Browser {
         };
         self.extra = data.extra;
         // A view handed in (tests) counts as read; the app's history and bookmarks come from the engine later.
-        self.history_ready = history.keys().cloned().collect();
-        self.history = history;
+        self.restore_histories(history);
         self.bookmarks = bookmarks;
         self.bookmarks_ready = bookmarks_ready;
         self.bookmark_undo.clear();
@@ -378,6 +377,8 @@ impl Browser {
         self.private_cleaned_tabs.clear();
         self.private_site_mutes.clear();
         self.prune_pinned_folders();
+
+        self.part_mixed_windows();
 
         // Each window shows the tab it showed, else its space's most recent one, else a new tab. A launch that starts
         // on a new tab shows a blank one, its space's tabs waiting in the sidebar.
@@ -396,7 +397,7 @@ impl Browser {
             match shown {
                 Some(tab) => self.activate_in(&tab, Some(&id)),
                 None => {
-                    self.with_new_tab(&id, &NewTab::default());
+                    self.with_blank_tab(&id, &NewTab::default());
                 }
             }
         }
@@ -548,15 +549,6 @@ impl Browser {
         Ok(String::from_utf8(buf).unwrap_or_default())
     }
 
-    /// Serializes the session once and returns both its JSON text and content hash.
-    pub fn to_session_json_and_hash(&self) -> Result<(String, u64), crate::DocumentError> {
-        use std::hash::Hasher;
-        let json = self.to_session_json()?;
-        let mut hasher = std::collections::hash_map::DefaultHasher::new();
-        hasher.write(json.as_bytes());
-        Ok((json, hasher.finish()))
-    }
-
     /// Hashes the serialized session bytes directly without allocating a `Session` or JSON `String`.
     pub fn session_json_hash(&self) -> Result<u64, crate::DocumentError> {
         use std::hash::Hasher;
@@ -695,7 +687,7 @@ impl Browser {
 }
 
 /// Shared native data stays with its owner: the history view and bookmark roots of each profile go to the space it's
-/// named after (or its first); the spaces split off it start clean.
+/// named after (or its first); the spaces split off it start clean. The histories come back by engine profile.
 fn shared_data(
     spaces: &IndexMap<String, Space>,
     order: &[String],
@@ -711,7 +703,8 @@ fn shared_data(
     for (owner, ids) in owners {
         let users = || std::iter::once(owner).chain(ids);
         if let Some(source) = users().find(|id| saved_history.contains_key(*id)) {
-            history.insert(owner.clone(), saved_history[source].clone());
+            let engine = engine_id_of(&spaces[owner]).to_owned();
+            history.insert(engine, saved_history[source].clone());
         }
         let Some(roots) = users().find_map(|id| bookmarks.roots.get(id)).cloned() else {
             continue;

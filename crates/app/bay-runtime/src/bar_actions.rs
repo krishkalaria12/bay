@@ -428,7 +428,7 @@ const DEFS: &[Def] = &[
     .keywords(&["import bookmarks", "import passwords"]),
     def("keyboardShortcuts", "Keyboard Shortcuts", "keyboard").keywords(&["shortcuts", "hotkeys"]),
     def("sendFeedback", "Report a Problem", "text.bubble").keywords(&["feedback", "bug report"]),
-    def("showOnboarding", "Set up Bay", "checklist").keywords(&["onboarding", "welcome"]),
+    def("showOnboarding", "Set Up Bay", "checklist").keywords(&["onboarding", "welcome"]),
     def("changelog", "Changelog", "doc.text").keywords(&["release notes", "what's new"]),
     def("mergeAllWindows", "Merge All Windows", "rectangle.stack").needs(Needs::Spaces),
     def("newSpace", "New Space", "plus.square.on.square")
@@ -780,7 +780,7 @@ mod tests {
     use bay_state::store::{CreateWindow, NewTab, resolve_typed};
 
     fn browser(url: &str) -> (Browser, String) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow::default());
         b.new_tab(
             &w,

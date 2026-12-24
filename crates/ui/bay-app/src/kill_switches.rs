@@ -150,10 +150,12 @@ async fn refresh(cx: &mut AsyncApp) {
 }
 
 /// The harness: `{"app": "switches"}` reads what's off, `"do": "refresh"` fetches the feed again.
+#[cfg(feature = "harness")]
 pub fn describe() -> Value {
     json!({ "active": active(), "url": feed_url() })
 }
 
+#[cfg(feature = "harness")]
 pub fn dev(request: &Value, cx: &mut App) {
     if request.get("do").and_then(Value::as_str) == Some("refresh") {
         cx.spawn(async move |cx| refresh(cx).await).detach();

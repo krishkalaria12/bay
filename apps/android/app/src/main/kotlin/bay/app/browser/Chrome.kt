@@ -98,9 +98,12 @@ import bay.app.Strings
 import bay.core.BrowserTab
 import bay.core.PageErrorId
 import bay.core.PageErrorKind
+import bay.core.WallpaperColor
 import bay.core.WallpaperId
 import bay.core.describePageError
 import bay.core.pageErrorId
+import bay.core.wallpaperGrainScale
+import bay.core.wallpaperWash
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -112,6 +115,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.WallpaperPalette
 import bay.design.baySurface
 import bay.design.pressFeedback
 import bay.design.style
@@ -229,7 +233,10 @@ private fun Monogram(letter: String, fontSize: TextUnit, color: Color) {
 
 /** Bay's start-page wallpaper: a wash under fine grain, the theme's background for Plain. */
 @Composable
-fun Wallpaper(app: AppModel, id: WallpaperId = app.preferences.wallpaper, modifier: Modifier = Modifier) {
+fun Wallpaper(
+    app: AppModel, id: WallpaperId = app.preferences.wallpaper, modifier: Modifier = Modifier,
+    color: WallpaperColor = app.preferences.wallpaperColor, grain: Long = app.preferences.wallpaperGrain,
+) {
     val photo = if (id == WallpaperId.PHOTO) app.wallpaperPhoto else null
     if (photo != null) {
         val paper = if (photo.contrast.darkSurface) Color.Black else Color.White
@@ -239,17 +246,24 @@ fun Wallpaper(app: AppModel, id: WallpaperId = app.preferences.wallpaper, modifi
         )
         return
     }
-    val palette = wallpaperPalette(id.name.lowercase(), isSystemInDarkTheme())
+    val dark = isSystemInDarkTheme()
+    val palette = if (id == WallpaperId.COLOR) remember(color, dark) { washPalette(color, dark) } else wallpaperPalette(id.name.lowercase(), dark)
     if (palette == null) {
         Box(modifier.fillMaxSize().background(Theme.colors.background).semantics { invisibleToUser() })
         return
     }
     val density = LocalDensity.current.density
-    val grain = remember(density) { ShaderBrush(ImageShader(Grain.tile(density), TileMode.Repeated, TileMode.Repeated)) }
+    val tile = remember(density) { ShaderBrush(ImageShader(Grain.tile(density), TileMode.Repeated, TileMode.Repeated)) }
     Canvas(modifier.fillMaxSize().semantics { invisibleToUser() }) {
         drawRect(Brush.verticalGradient(0f to palette.top, 0.55f to palette.middle, 1f to palette.bottom))
-        drawRect(grain, alpha = palette.grain)
+        drawRect(tile, alpha = palette.grain * wallpaperGrainScale(grain))
     }
+}
+
+/** A colour from the wheel as a wallpaper, under as much grain as Bay's own have. */
+private fun washPalette(color: WallpaperColor, dark: Boolean): WallpaperPalette {
+    val wash = wallpaperWash(color, dark)
+    return WallpaperPalette(Color(wash.top.toInt()), Color(wash.middle.toInt()), Color(wash.bottom.toInt()), if (dark) 0.05f else 0.07f)
 }
 
 /**

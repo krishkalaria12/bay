@@ -270,7 +270,7 @@ pub fn html(doc: &Easel, png: Option<&Png>) -> String {
 /// What a shared Easel's page shows (easelShareSnapshot): only the rendered picture and its unique safe links.
 pub fn share_snapshot(doc: &Easel, title: &str, png: Option<&Png>) -> Result<String, String> {
     if !doc.items.is_empty() && png.is_none() {
-        return Err("Couldn't render this Easel. Try again.".into());
+        return Err("Couldn’t render this Easel. Try again.".into());
     }
     let links: Vec<_> = source_links(doc, true)
         .into_iter()

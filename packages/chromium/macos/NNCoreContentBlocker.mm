@@ -11,7 +11,8 @@
 //
 // The filter lists are uBO's default catalogue (filter_lists.json): each one on or off, downloaded into
 // <app support>/Content Blocker/lists and updated when its `! Expires:` says so. The default lists are bundled
-// (Resources/FilterLists, packages/chromium/scripts/filter-lists.sh), so a new install blocks from its first page. The
+// (Resources/FilterLists, packages/chromium/scripts/filter-lists.sh) with a stand-in engine of them already compiled
+// (scripts/gpui/build-app.sh), so a new install blocks from its first page while its own lists compile. The
 // compiled engine is cached (engine.dat), loads in milliseconds at launch and reads its rules from the mapped file, so
 // they aren't dirty memory; it's rebuilt when a list or the selection changes. Settings (on/off, the lists, the hosts
 // it's paused on) live in settings.json and apply to every profile, private ones included. All of that is bay-lists'
@@ -158,6 +159,12 @@ dispatch_queue_t Work() {
   return queue;
 }
 
+// Work() at `qos` rather than its own background class, still in the queue's order. On a busy Mac a background block can
+// wait for seconds; until the first engine is live, nothing is blocked.
+void WorkAt(qos_class_t qos, dispatch_block_t work) {
+  dispatch_async(Work(), dispatch_block_create_with_qos_class(DISPATCH_BLOCK_ENFORCE_QOS_CLASS, qos, 0, work));
+}
+
 // The request filter's timing, for the stats.
 NSString *Timing() {
   const bay_blocker::Timings &timing = bay_blocker::Timing();
@@ -217,52 +224,77 @@ void Download(NSString *listId, NSArray<NSString *> *urls, NSUInteger urlIndex, 
 
 // MARK: Building the engine
 
+// Reports a build, then hands it to the main thread, which makes it the live engine unless a newer selection replaced it
+// meanwhile; `then` runs there with whether it did. A failed build (null) leaves the engine there is.
+void Apply(BayListsBuilt *_Nullable built, NSUInteger generation, void (^_Nullable then)(BOOL current)) {
+  if (built) {
+    NSDictionary *report = JSONFrom(bay_lists_built_report(built));
+    NSLog(@"[blocker] %@ lists in %.0f ms (%@)", report[@"lists"], [report[@"ms"] doubleValue], report[@"source"]);
+    if (![report[@"resources"] boolValue]) NSLog(@"[blocker] missing or invalid bundled scriptlet/redirect resources");
+  } else {
+    NSLog(@"[blocker] couldn't build the engine");
+  }
+  dispatch_async(dispatch_get_main_queue(), ^{
+    BayBlocker *blocker = nullptr;
+    if (generation == gGeneration.load()) blocker = bay_lists_apply(Lists(), built);
+    else bay_lists_built_free(built);
+    const BOOL current = blocker != nullptr;
+    if (current) {
+      gEngine = std::make_shared<Engine>(blocker);
+      PublishLive();
+      Emit();
+    }
+    if (then) then(current);
+  });
+}
+
 // Builds from the available files first, then rebuilds once missing lists have downloaded. Bundled rules must
 // already block while an optional regional list is downloading. completion(missing) runs on the main thread.
+//
+// Nothing is blocked until the first engine is live, so that one is hurried: the cached engine, else the app's stand-in
+// while the lists compile, else the lists. Later ones replace a live engine in the background.
 void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *missing)) {
   completion = [completion copy];
   const NSUInteger generation = ++gGeneration;
+  const BOOL first = gEngine == nullptr;
   NSString *ids = StringFrom(bay_lists_selected_ids(Lists()));
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
-  dispatch_async(Work(), ^{
-    NSString *resourcePath = NSBundle.mainBundle.resourcePath;
-    NSString *bundled = [resourcePath stringByAppendingPathComponent:@"FilterLists"];
-    NSString *resources = [resourcePath stringByAppendingPathComponent:@"ContentBlocker/blocker-resources.json"];
-    NSArray<NSString *> *absent = JSONFrom(bay_lists_seed(Directory().fileSystemRepresentation, bundled.fileSystemRepresentation, ids.UTF8String)) ?: @[];
-    void (^buildAndPublish)(BOOL, NSArray<NSString *> *) = ^(BOOL finished, NSArray<NSString *> *missing) {
-      // A newer selection is on its way: this one would be replaced at once. Nothing counts as missing, so a stale
-      // failure can't turn off a list a newer selection has on.
-      if (generation != gGeneration.load()) {
-        if (finished && completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@[]); });
-        return;
-      }
-      BayListsBuilt *built = bay_lists_build(Directory().fileSystemRepresentation, lists.UTF8String, resources.fileSystemRepresentation, useCache);
-      NSDictionary *report = JSONFrom(bay_lists_built_report(built));
-      NSLog(@"[blocker] %@ lists in %.0f ms", report[@"lists"], [report[@"ms"] doubleValue]);
-      if (![report[@"resources"] boolValue]) NSLog(@"[blocker] missing or invalid bundled scriptlet/redirect resources");
-      void (^apply)(void) = ^{
-        const BOOL current = generation == gGeneration.load();
-        if (current) {
-          gEngine = std::make_shared<Engine>(bay_lists_apply(Lists(), built));
-          PublishLive();
-          Emit();
-        } else {
-          bay_lists_built_free(built);
-        }
-        if (finished && completion) completion(current ? missing : @[]);
-      };
-      dispatch_async(dispatch_get_main_queue(), apply);
-    };
-    buildAndPublish(absent.count == 0, @[]);
-    if (!absent.count) return;
-    dispatch_group_t group = dispatch_group_create();
-    for (NSString *listId in absent) {
-      dispatch_group_enter(group);
-      Download(listId, URLs(listId), 0, ^(BOOL) { dispatch_group_leave(group); });
+  NSString *resourcePath = NSBundle.mainBundle.resourcePath;
+  NSString *bundled = [resourcePath stringByAppendingPathComponent:@"FilterLists"];
+  NSString *resources = [resourcePath stringByAppendingPathComponent:@"ContentBlocker/blocker-resources.json"];
+  void (^buildAndPublish)(BOOL, NSArray<NSString *> *) = ^(BOOL finished, NSArray<NSString *> *missing) {
+    // A newer selection is on its way: this one would be replaced at once. Nothing counts as missing, so a stale
+    // failure can't turn off a list a newer selection has on.
+    if (generation != gGeneration.load()) {
+      if (finished && completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@[]); });
+      return;
     }
-    dispatch_group_notify(group, Work(), ^{
-      buildAndPublish(YES, JSONFrom(bay_lists_absent(Directory().fileSystemRepresentation, ids.UTF8String)) ?: @[]);
+    BayListsBuilt *built = bay_lists_build(Directory().fileSystemRepresentation, lists.UTF8String, resources.fileSystemRepresentation, useCache);
+    Apply(built, generation, ^(BOOL current) {
+      if (finished && completion) completion(current ? missing : @[]);
     });
+  };
+  WorkAt(first ? QOS_CLASS_USER_INITIATED : QOS_CLASS_BACKGROUND, ^{
+    NSArray<NSString *> *absent = JSONFrom(bay_lists_seed(Directory().fileSystemRepresentation, bundled.fileSystemRepresentation, ids.UTF8String)) ?: @[];
+    dispatch_block_t build = ^{
+      buildAndPublish(absent.count == 0, @[]);
+      if (!absent.count) return;
+      dispatch_group_t group = dispatch_group_create();
+      for (NSString *listId in absent) {
+        dispatch_group_enter(group);
+        Download(listId, URLs(listId), 0, ^(BOOL) { dispatch_group_leave(group); });
+      }
+      dispatch_group_notify(group, Work(), ^{
+        buildAndPublish(YES, JSONFrom(bay_lists_absent(Directory().fileSystemRepresentation, ids.UTF8String)) ?: @[]);
+      });
+    };
+    BayListsBuilt *standIn = first && useCache
+        ? bay_lists_stand_in(Directory().fileSystemRepresentation, bundled.fileSystemRepresentation, lists.UTF8String, resources.fileSystemRepresentation)
+        : nullptr;
+    if (!standIn) return build();
+    Apply(standIn, generation, nil);
+    // Out of the first pages' way, but not in the background: the stand-in lacks some of the lists.
+    WorkAt(QOS_CLASS_UTILITY, build);
   });
 }
 
@@ -343,16 +375,18 @@ void PrepareContentBlocker() {
       [NNCoreEngine setScriptletSource:Scriptlets];
       gEngineRunsScriptlets = YES;
     }
-    // Load the filter list catalogue and rebuild/mmap the compiled engine off the startup critical path so
-    // cold launch doesn't block before ChromeMain or starve first paint for CPU/disk.
+    // Load the filter list catalogue and the compiled engine off the main thread, so cold launch doesn't wait for them
+    // before ChromeMain. Both are quick, and wanted before the first page asks for anything.
     NSString *oldCopies = [[NNCoreHost.dataDirectory stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"Built-in Extensions"];
-    dispatch_async(Work(), ^{
+    WorkAt(QOS_CLASS_USER_INITIATED, ^{
       Lists();
       dispatch_async(dispatch_get_main_queue(), ^{
         PublishLive();
         Rebuild(YES, nil);
         ScheduleUpdates(bay_lists_first_update_seconds());
       });
+    });
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_BACKGROUND, 0), ^{
       if ([NSFileManager.defaultManager fileExistsAtPath:oldCopies])
         [NSFileManager.defaultManager removeItemAtPath:oldCopies error:nil];
     });
@@ -407,8 +441,9 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
   NSString *lists = StringFrom(bay_lists_selected(Lists()));
   completion = [completion copy];
   dispatch_async(Work(), ^{
-    NSString *key = StringFrom(bay_lists_webkit_key(Directory().fileSystemRepresentation, lists.UTF8String, nullptr)) ?: @"";
-    dispatch_async(dispatch_get_main_queue(), ^{ completion(key); });
+    NSString *key = StringFrom(bay_lists_webkit_key(Directory().fileSystemRepresentation, lists.UTF8String, nullptr));
+    // No key: WebKit pages keep the rules they have, rather than compiling some under an empty one.
+    if (key) dispatch_async(dispatch_get_main_queue(), ^{ completion(key); });
   });
 }
 
@@ -436,7 +471,8 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
 
 + (void)setList:(NSString *)listId enabled:(BOOL)enabled completion:(void (^)(NSString *))completion {
   if (!bay_lists_known(Lists(), listId.UTF8String)) return completion([@"no list " stringByAppendingString:listId ?: @""]);
-  if (bay_lists_set_list(Lists(), listId.UTF8String, enabled) == 0) return completion(nil);
+  const int32_t changed = bay_lists_set_list(Lists(), listId.UTF8String, enabled);
+  if (changed <= 0) return completion(changed ? [@"couldn't change list " stringByAppendingString:listId] : nil);
   SaveSettings();
   // Done when the engine has it (a new list downloads first), as uBO answered once its lists had reloaded. A list that
   // couldn't be downloaded isn't turned on.

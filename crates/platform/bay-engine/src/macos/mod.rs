@@ -27,6 +27,7 @@ struct HostedHooks {
         unsafe extern "C" fn(*mut c_void, *mut c_void, BoolSuper, *mut c_void) -> bool,
     perform_key_equivalent:
         unsafe extern "C" fn(*mut c_void, *mut c_void, BoolSuper, *mut c_void) -> bool,
+    tab_out: unsafe extern "C" fn(*mut c_void, bool) -> bool,
 }
 
 #[cfg(not(bay_engine_stub))]
@@ -303,6 +304,9 @@ pub trait HostedRoutes {
         event: NonNull<c_void>,
         call_super: &mut dyn FnMut() -> bool,
     ) -> bool;
+    /// Tab went past the last thing in the page that has the keyboard, or Shift-Tab (`backwards`) past the first. True
+    /// when the window's own controls take it from there.
+    fn tab_out(&self, window: NonNull<c_void>, backwards: bool) -> bool;
 }
 
 thread_local! {
@@ -328,6 +332,7 @@ pub fn route_ns_window(ns_window: NonNull<c_void>, routes: impl HostedRoutes + '
         key_down: key_down_hook,
         make_first_responder: make_first_responder_hook,
         perform_key_equivalent: perform_key_equivalent_hook,
+        tab_out: tab_out_hook,
     };
     // SAFETY: main thread; the bridge copies the table.
     unsafe { bay_engine_route_window(ns_window.as_ptr(), &hooks) }
@@ -413,6 +418,11 @@ unsafe extern "C" fn perform_key_equivalent_hook(
         ),
         _ => call(),
     }
+}
+
+unsafe extern "C" fn tab_out_hook(window: *mut c_void, backwards: bool) -> bool {
+    NonNull::new(window)
+        .is_some_and(|window| with_routes(|routes| routes.tab_out(window, backwards), || false))
 }
 
 pub mod boosts;

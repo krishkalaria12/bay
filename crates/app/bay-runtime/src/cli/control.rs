@@ -50,7 +50,7 @@ impl ControlStatus {
                 answer
                     .get("error")
                     .and_then(Value::as_str)
-                    .unwrap_or("The engine didn't answer.")
+                    .unwrap_or("The engine didn’t answer.")
                     .to_owned(),
             ),
             ..Default::default()
@@ -204,4 +204,4 @@ pub fn describe_control(server: Option<&ControlStatus>) -> String {
     }
 }
 
-const OFF: &str = "Commands can interact with open Chromium pages, install userscripts, request plugin changes and run approved plugin commands. Turning this off disconnects them.";
+const OFF: &str = "Any program you run can use your open pages, install userscripts and use plugins without asking. Turning this off disconnects them.";

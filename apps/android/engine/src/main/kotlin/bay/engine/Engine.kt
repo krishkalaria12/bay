@@ -2,12 +2,14 @@ package bay.engine
 
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageInfo
 import android.net.Uri
 import bay.core.DownloadEvent
 import java.lang.ref.WeakReference
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 import kotlin.coroutines.suspendCoroutine
+import org.chromium.base.ApkInfo
 
 /**
  * What every page view shares: content blocking, private browsing, spaces' website data, downloads, media controls,
@@ -22,6 +24,23 @@ object Engine {
     set(value) {
       hostRef = value?.let(::WeakReference)
     }
+
+  /**
+   * Tells the engine which Chromium it is. Since 158, Chromium on Android takes its version from the app's
+   * versionName, as Chrome's is the same number: left alone, pages were told Bay is Chrome 1, and reCAPTCHA and others
+   * turned it away as too old. Call it in the app's own process, from Application.attachBaseContext: ApkInfo reads
+   * this once, and passes it on to the engine's other processes.
+   */
+  fun nameChromium(context: Context) {
+    val bay = context.packageManager.getPackageInfo(context.packageName, 0)
+    // A new one: the system hands every caller the same PackageInfo, and Bay's own version is read from it.
+    ApkInfo.setBrowserPackageInfo(PackageInfo().apply {
+      packageName = bay.packageName
+      longVersionCode = bay.longVersionCode
+      versionName = BuildConfig.CHROMIUM_VERSION
+      applicationInfo = context.applicationInfo
+    })
+  }
 
   /** `downloads` hears each download's progress (for the store); `media` what the system's media controls asked for. */
   fun start(downloads: (DownloadEvent) -> Unit, media: (MediaControl) -> Unit) {

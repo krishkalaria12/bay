@@ -473,6 +473,8 @@ if [ "$runtime" = gpui ]; then
 fi
 [ "$(info BayUpdateChannel)" = "$channel" ] || die "BayUpdateChannel is '$(info BayUpdateChannel)', not $channel"
 [ "$(lipo "$app/Contents/MacOS/Bay" -archs)" = arm64 ] || die "the app's executable is $(lipo "$app/Contents/MacOS/Bay" -archs), not arm64"
+# The dev harness runs commands from a file: only local builds have it (scripts/gpui/build-app.sh).
+if LC_ALL=C grep -aq 'dev-eval\.js' "$app/Contents/MacOS/Bay"; then die "the app contains the dev harness (dev-eval.js)"; fi
 for key in SUFeedURL SUPublicEDKey NSDockTilePlugIn NSCameraUsageDescription NSMicrophoneUsageDescription \
   NSBluetoothAlwaysUsageDescription NSLocationUsageDescription NSLocalNetworkUsageDescription; do
   [ -n "$(info "$key")" ] || die "Info.plist has no $key"
@@ -481,6 +483,7 @@ done
 [ -d "$app/Contents/PlugIns/BayDockTile.plugin" ] || die "no dock tile plug-in"
 [ -f "$app/Contents/embedded.provisionprofile" ] || die "no Developer ID provisioning profile (keychain groups need it)"
 [ -f "$app/Contents/Resources/FilterLists/easylist.txt" ] || die "no bundled filter lists in the app"
+[ -s "$app/Contents/Resources/FilterLists/engine.dat" ] || die "no compiled filter lists in the app"
 [ -s "$app/Contents/Resources/ContentBlocker/blocker-resources.json" ] || die "no bundled scriptlet and redirect resources"
 [ ! -e "$app/Contents/Resources/Extensions/ublock" ] || die "the app still bundles uBlock Origin"
 designated="$(codesign -d -r- "$app" 2>&1 | sed -n 's/^designated => //p')"

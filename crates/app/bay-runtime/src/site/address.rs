@@ -1,9 +1,11 @@
 //! The address as its field shows it (toolbar/Toolbar.tsx AddressField): the site, and after it the rest of the
-//! address under the pointer or with Show Full URL, else an app page's title.
+//! address under the pointer or with Show Full URL, else a file's title; Bay's own pages go by their names. And how
+//! many of the field's buttons leave the address room to read.
 
 use bay_core::input::idn::display_host;
 use bay_core::input::url::{parse_url, url_for_display};
 use bay_core::js::decode_uri_component;
+use bay_state::model::{INTERNAL_PAGES, internal_page_of, internal_query};
 
 /// The address's parts.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -15,7 +17,42 @@ pub struct Address {
     pub path: String,
 }
 
-/// The site's name in `full`, the address as shown: an app page's keeps its scheme ("bay://history").
+/// One of Bay's own pages, by the name and symbol people know it by.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct OwnPage {
+    pub name: &'static str,
+    pub symbol: &'static str,
+}
+
+/// The page of Bay's own that `url` opens, if it's one. The Library opened at its downloads is Downloads.
+pub fn own_page(url: &str) -> Option<OwnPage> {
+    let id = match internal_page_of(url)? {
+        "library" if internal_query(url) == "downloads" => "downloads",
+        id => id,
+    };
+    let (_, name) = INTERNAL_PAGES.iter().find(|(page, _)| *page == id)?;
+    let symbol = match id {
+        "history" => "clock",
+        "bookmarks" => "bookmark",
+        "downloads" => "arrow.down.circle",
+        "easel" => "scribble.variable",
+        "library" => "books.vertical",
+        _ => "paintpalette",
+    };
+    Some(OwnPage { name, symbol })
+}
+
+/// The least room the address keeps from its field's buttons.
+pub const READABLE: f32 = 80.;
+
+/// How many of the field's `count` buttons, each `button` wide, fit in a field `width` across beside an address that
+/// stays readable. `taken` is the room for what's never dropped.
+pub fn buttons_that_fit(width: f32, taken: f32, button: f32, count: usize) -> usize {
+    let room = (width - taken - READABLE).max(0.);
+    ((room / button) as usize).min(count)
+}
+
+/// The site's name in `full`, the address as shown: a Chromium page's keeps its scheme ("bay://version").
 fn site_name(url: &str, full: &str) -> String {
     if let Some((scheme, rest)) = full.split_once("://") {
         let page = rest.split(['/', '?', '#']).next().unwrap_or(rest);
@@ -29,6 +66,18 @@ fn site_name(url: &str, full: &str) -> String {
 }
 
 pub fn address(url: &str, title: &str, show_full: bool) -> Address {
+    if let Some(page) = own_page(url) {
+        let path = if show_full {
+            format!(" {url}")
+        } else {
+            String::new()
+        };
+        return Address {
+            host: page.name.into(),
+            trail: path.clone(),
+            path,
+        };
+    }
     if let Some(file) = url.strip_prefix("file://") {
         let path = format!(
             " {}",
@@ -121,7 +170,33 @@ mod tests {
     }
 
     #[test]
-    fn files_and_app_pages_show_their_title() {
+    fn bays_own_pages_go_by_their_names() {
+        assert_eq!(
+            parts("bay://history?q=cats", "History", false),
+            owned("History", "", "")
+        );
+        assert_eq!(
+            parts("bay://bookmarks", "Bookmarks", true),
+            owned("Bookmarks", " bay://bookmarks", " bay://bookmarks")
+        );
+        let name = |url: &str| own_page(url).map(|page| page.name);
+        assert_eq!(name("bay://library"), Some("Library"));
+        assert_eq!(name("bay://library?q=easels"), Some("Library"));
+        assert_eq!(name("bay://library?q=downloads"), Some("Downloads"));
+        assert_eq!(name("bay://version"), None);
+        assert_eq!(name("https://history.example"), None);
+    }
+
+    #[test]
+    fn buttons_go_before_the_address_gets_too_short_to_read() {
+        assert_eq!(buttons_that_fit(400., 40., 24., 3), 3);
+        assert_eq!(buttons_that_fit(168., 40., 24., 3), 2);
+        assert_eq!(buttons_that_fit(167., 40., 24., 3), 1);
+        assert_eq!(buttons_that_fit(100., 40., 24., 3), 0);
+    }
+
+    #[test]
+    fn files_and_chromiums_pages_show_their_title() {
         assert_eq!(
             parts("file:///tmp/a%20b.html", "Notes", false),
             owned("File", " / Notes", " /tmp/a b.html")

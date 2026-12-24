@@ -48,7 +48,7 @@ routed verbs use `call`/`services::answer`.
 | localFiles.grant / watch / changed | none | none | unsupported: no security-scoped grants are needed; folder watching needs a host watch service, so pinned folders refresh on reopen |
 | sharing.saveText / openText | BayShell.saveTextFile [name, text] / openTextFile [extensions] | same | parent |
 | sharing.watch / folderChanged | BaySharedFolders.watch [path, on] per changed path, serialized until all replies settle / onChange {path} | same | wired; session-owned watchers and events |
-| sharing.file / folder | none | none | unsupported (`share_sheet`): Share hidden |
+| sharing.file / link / folder | none | none | unsupported (`share_sheet`): Share hidden |
 | sync.readPasswords | BaySync.readPasswords [profile] | same | wired through shared native data dispatch |
 | syncKit.pdf / preview | none (BaySync.recoveryKitPreview / saveRecoveryKit have other shapes) | same | unsupported (`recovery_kit_pdf`) |
 | plugins.start / stop / post, plugins.message / exit | none (plugins.cc serves list/install/remove/reveal/fetch only) | same | unsupported (`plugin_processes`) |
@@ -58,8 +58,8 @@ routed verbs use `call`/`services::answer`.
 | import.list / begin / read / write / unlock / forget / extensions / extension / debug | bay-import-ui/src/native.rs, in process: bay_import::desktop reads on a worker; writes are nn_cookies_import / nn_autofill_import / nn_extensions_import | same | in process; bookmarks HTML and password CSV files come from files::choose_file |
 | import.settings | none | none | unsupported; Safari/Dia privacy settings are capability-disabled |
 | integration.* (Handoff, Dock, Spotlight, scripting) | none | none | unsupported (`mac_integration`) |
-| accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
-| settings.watch / grouped / focusRing / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
+| accessibility.start / changed | BayShell.accessibilityPreferences / BayShell.onAppEvent (`type: "accessibility"`) | same | wired (`accessibility_state`: `reduceMotion` + `increaseContrast` from `NativeTheme` / `gfx::Animation`, and on macOS `reduceTransparency`; AccessKit tree & actions bridged via `GpuiA11y` → `AXVirtualView`) |
+| settings.watch / grouped / icon, settings.colorsChanged / blockerChanged | none | none | unsupported: system colour/blocker change events and AppKit-drawn previews; Settings falls back to its own drawing |
 | pinnedTile.render, switcher.capture / fixture / input | none | none | unsupported (AppKit renderers / dev harness) |
 | onboarding.intro / introStop / introSkip / mute / system / reduceMotion | none (BayApp.playIntroMusic family lives in the WebUI host) | same | unsupported (`mac_integration`): the intro and its sweep (bay-widgets power_up) play without music or the mute button; GPUI reduce-motion remains active |
 | calendar.shortDate, pages.dateText | none | none | unsupported: callers fall back to their Rust formatting |
@@ -300,7 +300,6 @@ Paths below are relative to `bay-app/src` unless they name another crate under `
 | `profiles.deleteData` | `profile_cleanup.rs:48` | BayCEF.deleteProfileData, wired |
 | `settings.blockerChanged` | `bay-settings/src/lib.rs:291` | event adapter missing; no event delivered |
 | `settings.colorsChanged` | `bay-settings/src/lib.rs:293` | event adapter missing; no event delivered |
-| `settings.focusRing` | `bay-settings/src/focus_ring.rs:53` | unsupported; see capability/UI policy above |
 | `settings.grouped` | `bay-settings/src/lib.rs:329` | unsupported; see capability/UI policy above |
 | `settings.icon` | `bay-settings/src/panes/engine_icons.rs:68` | unsupported; see capability/UI policy above |
 | `settings.watch` | `bay-settings/src/lib.rs:298` | unsupported; see capability/UI policy above |

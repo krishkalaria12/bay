@@ -7,6 +7,7 @@
 
 pub mod adaptive_dark;
 mod bookmarks;
+mod downloads;
 mod engines;
 mod folders;
 mod groups;
@@ -32,22 +33,24 @@ mod spaces;
 mod splits;
 mod synced;
 mod tabs;
+mod window_per_space;
 mod window_ui;
 mod windows;
 
 use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
-use std::time::{SystemTime, UNIX_EPOCH};
 
 use indexmap::IndexMap;
 use serde_json::{Map, Value};
 
+use crate::downloads::RemovedDownload;
 use crate::model::{
     BrowserWindow, ClosedGroup, ClosedTab, ClosedWindow, Download, Extra, LocalFilePin, Navigation,
     PinnedFolder, Space, SplitView, Tab, TabGroup,
 };
 use crate::session::Session;
 
+pub use bay_core::portable_space::MAX_SPLIT_PANES;
 pub use bookmarks::{
     BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots,
     bookmark_uuid_for, is_bookmark_uuid, root_ids_for,
@@ -77,7 +80,7 @@ pub use organize::{
     away_from_pin,
 };
 pub use pages::{LivePatch, TabPatch};
-pub use peeks::{ClosedPeek, Peek, peek_site_of};
+pub use peeks::{ClosedPeek, Peek};
 pub use placing::TabPlacement;
 pub use settings::{EngineInput, normalize_awake_site, site_from_input};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
@@ -87,17 +90,16 @@ pub use spaces::{
     Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
     theme_of_color, unused_space_color, unused_space_look,
 };
-pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
+pub use splits::{OpenPane, PaneRefused, Slot, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
-pub use tabs::NewTab;
-pub use window_ui::{FindState, MAX_DOWNLOADS, download_visible_in};
+pub use tabs::{BATCH_LOADS, NewTab};
+pub use window_ui::{ClearedDownloads, FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
 
 pub const DEFAULT_SPACE_ID: &str = "default";
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_CLOSED_WINDOWS: usize = 10;
 pub const MAX_CLOSED_GROUPS: usize = 20;
-pub const MAX_SPLIT_PANES: usize = 3;
 /// How long a deleted group can be brought back.
 pub const DELETED_GROUP_MS: f64 = 7.0 * 86_400_000.0;
 
@@ -109,11 +111,20 @@ pub fn resolve_typed(raw: &str, settings: &Settings) -> String {
     bay_core::input::url::resolve_input(raw, &settings.search_url_prefix())
 }
 
-/// Where the store's time comes from: the system's, in whole milliseconds as `Date.now()`, or a test's.
+/// Where the store's time comes from: the host's clock, in whole milliseconds as `Date.now()`, or a test's.
 #[derive(Clone, Debug)]
 pub enum Clock {
-    System,
+    Host(fn() -> f64),
     Manual(Cell<f64>),
+}
+
+impl Clock {
+    fn now(&self) -> f64 {
+        match self {
+            Self::Host(now) => now(),
+            Self::Manual(at) => at.get(),
+        }
+    }
 }
 
 /// A tab's page as the engine last reported it. Never saved.
@@ -191,11 +202,16 @@ pub enum Effect {
 pub struct Settings(pub Map<String, Value>);
 
 impl Settings {
-    /// The app's default settings (scripts/default-settings.mjs writes the file).
+    /// The app's default settings. A window on macOS is glass, where the desktop can show through it.
     pub fn defaults() -> &'static Map<String, Value> {
         static DEFAULTS: std::sync::OnceLock<Map<String, Value>> = std::sync::OnceLock::new();
         DEFAULTS.get_or_init(|| {
-            serde_json::from_str(include_str!("default_settings.json")).unwrap_or_default()
+            let mut defaults: Map<String, Value> =
+                serde_json::from_str(include_str!("default_settings.json")).unwrap_or_default();
+            if cfg!(target_os = "macos") {
+                defaults.insert("windowMaterial".to_owned(), "glass".into());
+            }
+            defaults
         })
     }
 
@@ -369,6 +385,14 @@ struct Env {
     resolve: ResolveInput,
 }
 
+/// A number of regular tabs, windows and spaces, for usage counts: never private ones or peeks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub tabs: usize,
+    pub windows: usize,
+    pub spaces: usize,
+}
+
 /// The browser's state: spaces, windows, tabs and what was closed, as the TypeScript `BrowserState` holds them.
 #[derive(Clone)]
 pub struct Browser {
@@ -391,12 +415,8 @@ pub struct Browser {
     pub closed_groups: Vec<ClosedGroup>,
     pub deleted_groups: Vec<ClosedGroup>,
     pub cleaned_tabs: Vec<ClosedTab>,
-    /// The engine's history, as the app shows it, by space. Never saved.
-    pub history: HashMap<String, Vec<HistoryEntry>>,
-    /// Spaces whose history the engine has reported (until then it's empty, not "no history").
-    pub history_ready: HashSet<String>,
-    /// Where a full view ends, by space: an address last visited at or before this may only be missing from it.
-    pub history_floor: HashMap<String, f64>,
+    /// The engine's history, as the app shows it, by engine profile. Never saved.
+    history: HashMap<String, history::ProfileHistory>,
     pub bookmarks: Bookmarks,
     pub bookmarks_ready: HashSet<String>,
     /// Recent bookmark removals Undo can put back, newest last. Not saved.
@@ -416,6 +436,8 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
+    /// Regular tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
+    pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
     /// Live peeks by parent tab ID. Reopen history stays per window.
@@ -425,27 +447,34 @@ pub struct Browser {
     pub find: HashMap<String, FindState>,
     /// The Downloads list, newest first.
     pub downloads: Vec<Download>,
+    /// Older downloads the engine has a record of, past the list's end.
+    pub(super) unlisted_downloads: Vec<Download>,
+    /// Downloads taken off the list that the engine may still report.
+    pub(super) removed_downloads: Vec<RemovedDownload>,
     /// Whether the app shows dark (the system's appearance or the person's choice).
     pub app_dark: bool,
     /// The session's fields this build doesn't model.
     pub extra: Extra,
+    /// Opened by use since launch; only grows. Never saved.
+    opened: Tally,
     env: Env,
 }
 
 impl Browser {
-    /// A browser with one space and no windows, as the app is before it reads its session.
-    pub fn new(resolve: ResolveInput) -> Self {
-        Self::with_clock(resolve, Clock::System)
+    /// A browser with one space and no windows, as the app is before it reads its session. `now` is the host's clock,
+    /// in whole milliseconds since 1970.
+    pub fn new(resolve: ResolveInput, now: fn() -> f64) -> Self {
+        Self::with_clock(resolve, Clock::Host(now))
     }
 
     pub fn with_clock(resolve: ResolveInput, clock: Clock) -> Self {
         let launch = format!(
             "{}{}",
-            base36(now_ms() as u64),
+            base36(clock.now() as u64),
             base36(u64::from(std::process::id()) % 1_679_616)
         );
         let seed = match &clock {
-            Clock::System => now_ms().to_bits() ^ u64::from(std::process::id()),
+            Clock::Host(now) => now().to_bits() ^ u64::from(std::process::id()),
             Clock::Manual(at) => at.get().to_bits(),
         };
         let mut browser = Self {
@@ -468,8 +497,6 @@ impl Browser {
             deleted_groups: Vec::new(),
             cleaned_tabs: Vec::new(),
             history: HashMap::new(),
-            history_ready: HashSet::new(),
-            history_floor: HashMap::new(),
             bookmarks: Bookmarks::default(),
             bookmarks_ready: HashSet::new(),
             bookmark_undo: Vec::new(),
@@ -482,14 +509,18 @@ impl Browser {
             sidebar_undo: HashMap::new(),
             undo_depth: 0,
             selection: HashMap::new(),
+            tabs_held_back: 0,
             ui: Ui::default(),
             window_ui: HashMap::new(),
             peeks: HashMap::new(),
             closed_peeks: HashMap::new(),
             find: HashMap::new(),
             downloads: Vec::new(),
+            unlisted_downloads: Vec::new(),
+            removed_downloads: Vec::new(),
             app_dark: true,
             extra: Extra::new(),
+            opened: Tally::default(),
             env: Env {
                 clock,
                 launch,
@@ -503,15 +534,39 @@ impl Browser {
         browser
     }
 
-    /// The time, in milliseconds since 1970.
-    pub fn now(&self) -> f64 {
-        match &self.env.clock {
-            Clock::System => now_ms(),
-            Clock::Manual(at) => at.get(),
+    /// The tabs, windows and spaces opened by use since launch. A restored session, synced and imported tabs, moves
+    /// and the blank tab Bay puts in an emptied window aren't in it.
+    pub fn opened(&self) -> Tally {
+        self.opened
+    }
+
+    /// The tabs, windows and spaces there are now.
+    pub fn regular_counts(&self) -> Tally {
+        Tally {
+            tabs: self
+                .tabs
+                .values()
+                .filter(|t| t.peek_of.is_none() && !is_incognito_space(&t.space_id))
+                .count(),
+            windows: self.windows.values().filter(|w| !w.incognito).count(),
+            spaces: self.spaces.len(),
         }
     }
 
-    /// Moves a test's clock on. The system clock moves itself.
+    /// Makes a change whose new tabs, windows and spaces aren't in `opened`.
+    pub fn uncounted<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let opened = self.opened;
+        let result = change(self);
+        self.opened = opened;
+        result
+    }
+
+    /// The time, in milliseconds since 1970.
+    pub fn now(&self) -> f64 {
+        self.env.clock.now()
+    }
+
+    /// Moves a test's clock on. The host's clock moves itself.
     pub fn advance(&self, ms: f64) {
         if let Clock::Manual(at) = &self.env.clock {
             at.set(at.get() + ms);
@@ -564,12 +619,16 @@ impl Browser {
     /// Changes settings, as `updateSettings` does with the fields it's given.
     pub fn update_settings(&mut self, patch: impl IntoIterator<Item = (String, Value)>) {
         let mut adaptive_dark = false;
+        let was_split = self.one_window_per_space();
         for (key, value) in patch {
             adaptive_dark |= adaptive_dark::KEYS.contains(&key.as_str());
             self.settings.0.insert(key, value);
         }
         if adaptive_dark {
             adaptive_dark::normalize(&mut self.settings);
+        }
+        if !was_split {
+            self.split_mixed_windows();
         }
     }
 }
@@ -578,12 +637,6 @@ impl Browser {
 pub(crate) fn keep_last<T>(list: &mut Vec<T>, max: usize) {
     let over = list.len().saturating_sub(max);
     list.drain(..over);
-}
-
-fn now_ms() -> f64 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
 fn base36(mut n: u64) -> String {

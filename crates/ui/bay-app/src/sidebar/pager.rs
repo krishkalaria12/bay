@@ -31,7 +31,7 @@ pub fn paged(
                 let slot = selected as isize + d;
                 usize::try_from(slot)
                     .ok()
-                    .and_then(|i| b.space_order.get(i))
+                    .and_then(|i| b.window_spaces(&view.id).get(i))
                     .map(|id| (d, id.clone()))
             })
             .collect()

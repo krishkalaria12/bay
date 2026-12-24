@@ -1,7 +1,9 @@
 //! Popup presentation leaves GPUI's mutable App borrow before entering a native menu loop.
 
 use bay_widgets::MenuItem;
-use gpui::{AnyWindowHandle, App, Window};
+use std::cell::Cell;
+
+use gpui::{AnyWindowHandle, App, Pixels, Point, Window};
 
 mod wire;
 use wire::result_for_origin;
@@ -13,6 +15,19 @@ use wire::result_for_origin;
 use wire::{decode, portable_items};
 
 pub type MenuResult = Result<Option<String>, String>;
+
+thread_local! {
+    /// Where the menus opened now go, when it isn't the pointer.
+    static AT: Cell<Option<Point<Pixels>>> = const { Cell::new(None) };
+}
+
+/// Opens `menu` at a point in its window: for a key, which has nothing to do with the pointer. None keeps the pointer.
+pub fn open_at<T>(at: Option<Point<Pixels>>, menu: impl FnOnce() -> T) -> T {
+    AT.set(at);
+    let opened = menu();
+    AT.set(None);
+    opened
+}
 
 /// An owned exact GPUI/native parent captured before releasing the interaction's borrows.
 pub struct MenuParent {
@@ -33,7 +48,7 @@ impl MenuParent {
             // SAFETY: Shell owns this exact browser NSWindow during capture, on the main thread.
             let parent =
                 unsafe { bay_widgets::PopupParent::from_window(chrome.ns_window().as_ptr()) }?;
-            Parent::AppKit(parent)
+            Parent::from_app_kit(parent)
         };
         #[cfg(any(target_os = "windows", target_os = "linux"))]
         let parent = {
@@ -48,6 +63,21 @@ impl MenuParent {
         Self {
             origin: window.window_handle(),
             parent: Parent::capture(window),
+        }
+    }
+
+    /// Where its menu opens, in points from the window's top left: for what a choice opens there next.
+    pub fn point(&self) -> Option<[f64; 2]> {
+        match &self.parent {
+            Parent::Closed => None,
+            #[cfg(target_os = "macos")]
+            Parent::AppKit(parent) => parent.point(),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                feature = "chromium-host-tests"
+            ))]
+            Parent::Chromium(_, at) => Some(at.map(f64::from)),
         }
     }
 
@@ -112,6 +142,14 @@ enum Parent {
 }
 
 impl Parent {
+    #[cfg(target_os = "macos")]
+    fn from_app_kit(parent: bay_widgets::PopupParent) -> Self {
+        if let Some(at) = AT.get() {
+            parent.place(at.x.into(), at.y.into());
+        }
+        Self::AppKit(parent)
+    }
+
     fn capture(window: &Window) -> Self {
         #[cfg(target_os = "macos")]
         {
@@ -123,7 +161,7 @@ impl Parent {
                 if let Some(parent) =
                     unsafe { bay_widgets::PopupParent::from_view(handle.ns_view.as_ptr()) }
                 {
-                    return Self::AppKit(parent);
+                    return Self::from_app_kit(parent);
                 }
             }
             Self::Closed
@@ -143,13 +181,16 @@ impl Parent {
     )]
     fn from_chromium_handle(origin: AnyWindowHandle) -> Self {
         let parent = super::chromium::registered_window(origin);
-        let anchor = parent
-            .as_ref()
-            .map(|window| {
-                let state = window.state();
-                [state.mouse_x, state.mouse_y]
-            })
-            .unwrap_or_default();
+        let anchor = match AT.get() {
+            Some(at) => [at.x.into(), at.y.into()],
+            None => parent
+                .as_ref()
+                .map(|window| {
+                    let state = window.state();
+                    [state.mouse_x, state.mouse_y]
+                })
+                .unwrap_or_default(),
+        };
         Self::Chromium(parent, anchor)
     }
 

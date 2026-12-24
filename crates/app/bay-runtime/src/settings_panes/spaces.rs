@@ -2,9 +2,11 @@
 
 use bay_state::Browser;
 
+use super::plural;
+
 /// What a space holds, as its details say: "3 pages in history · 1 bookmark".
 pub fn stats(b: &Browser, space: &str) -> String {
-    let pages = b.history.get(space).map_or(0, Vec::len);
+    let pages = b.history_of(space).len();
     let bookmarks = b.bookmarks.roots.get(space).map_or(0, |r| {
         b.bookmarks.folder_links(&r.bar).len() + b.bookmarks.folder_links(&r.other).len()
     });
@@ -15,10 +17,6 @@ pub fn stats(b: &Browser, space: &str) -> String {
     )
 }
 
-fn plural(n: usize, word: &str) -> String {
-    format!("{n} {word}{}", if n == 1 { "" } else { "s" })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -26,7 +24,7 @@ mod tests {
 
     #[test]
     fn counts_an_empty_space() {
-        let b = Browser::new(resolve_typed);
+        let b = Browser::new(resolve_typed, crate::clock::now_ms);
         assert_eq!(stats(&b, "nowhere"), "0 pages in history · 0 bookmarks");
         assert_eq!(plural(1, "page"), "1 page");
     }

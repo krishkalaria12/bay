@@ -11,6 +11,7 @@ import bay.core.PhoneDiagnostic
 import bay.core.PhoneFault
 import bay.core.PhoneTelemetry
 import bay.core.SettingsPlatform
+import bay.engine.Engine
 import org.bay.engine.BayEngineApplication
 
 /**
@@ -34,6 +35,7 @@ class BayApplication : Application() {
     override fun attachBaseContext(base: Context) {
         super.attachBaseContext(base)
         appProcess = BayEngineApplication.attachBaseContext(this)
+        if (appProcess) Engine.nameChromium(this)
     }
 
     override fun onCreate() {

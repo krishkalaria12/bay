@@ -82,14 +82,12 @@ pub fn permission_step(status: Permission, asked: &mut bool) -> PermissionStep {
 /// The question before System Settings opens.
 pub fn settings_question(window_id: Option<&str>) -> ConfirmOptions {
     ConfirmOptions {
-        title: "Bay Needs Notifications Permission".into(),
-        message: Some(
-            "You need to open System Settings to give Bay permission to show you Notifications."
-                .into(),
-        ),
-        confirm_title: Some("Open System Settings".into()),
+        title: "Bay needs permission to show notifications".into(),
+        message: Some("Open System Settings to let Bay show you notifications.".into()),
+        confirm_title: "Open System Settings".into(),
         cancel_title: Some("Not Now".into()),
         window_id: window_id.map(str::to_owned),
+        about_bay: true,
         ..Default::default()
     }
 }
@@ -284,7 +282,7 @@ mod tests {
     }
 
     fn browser(incognito: bool) -> (Browser, String) {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow {
             url: Some("https://chat.example/".into()),
             incognito,
@@ -353,8 +351,8 @@ mod tests {
             "an answer that can't be read is a refusal"
         );
         let q = settings_question(Some("w1"));
-        assert_eq!(q.title, "Bay Needs Notifications Permission");
-        assert_eq!(q.confirm_title.as_deref(), Some("Open System Settings"));
+        assert_eq!(q.title, "Bay needs permission to show notifications");
+        assert_eq!(q.confirm_title, "Open System Settings");
         assert_eq!(q.window_id.as_deref(), Some("w1"));
     }
 

@@ -6,7 +6,6 @@ mod address;
 mod controls;
 pub mod developer;
 pub mod palette;
-pub use bay_widgets::popover;
 mod preview;
 mod repair;
 mod selection;
@@ -26,8 +25,10 @@ use crate::prompts::{ConfirmOptions, when_confirmed};
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-pub(crate) use address::{copy_page_url, url_menu};
-pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub(crate) use address::{copy_page_url, toolbar_roles, url_menu};
+pub use address::{
+    label, sidebar_field_accessories, sidebar_label, toolbar_accessories, toolbar_padding,
+};
 pub use bay_widgets::copy_text;
 pub use bay_widgets::{fade_text, fade_text_over};
 pub use controls::sidebar_controls;
@@ -38,7 +39,6 @@ pub use selection::{copy_link_to_selection, quoted};
 pub struct SiteState {
     pub tabs: SiteTabs,
     developer: bay_runtime::site::developer::Developer,
-    developer_offers: std::collections::HashMap<String, Entity<developer::Offer>>,
     shell: Option<Entity<Shell>>,
 }
 
@@ -90,10 +90,38 @@ pub fn share_page(shell: &Entity<Shell>, tab_id: &str, cx: &App) {
     let (Some(tab), Some(live)) = (s.store.tabs.get(tab_id), s.live(tab_id)) else {
         return;
     };
-    if origin_of(&tab.url).is_some() {
-        let url = bay_core::input::clean::clean_url(&tab.url);
+    if let Some(url) = shared_url(tab) {
         crate::platform::site::share(live.page(), &url, page_title(tab));
     }
+}
+
+/// The share sheet for a tab from its menu, at the point the menu opened. The tab isn't shown or loaded for it, so it
+/// may be in the background, asleep or in another window.
+pub fn share_tab(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    tab_id: &str,
+    at: Option<[f64; 2]>,
+    cx: &App,
+) {
+    let b = &shell.read(cx).store;
+    let Some((tab, url)) = b.tabs.get(tab_id).and_then(|t| Some((t, shared_url(t)?))) else {
+        return;
+    };
+    if bay_parts::share::share_link(&url, page_title(tab), window_id, at)
+        && crate::feature_metrics::counted(b, window_id)
+    {
+        crate::telemetry::record(
+            "browser_action",
+            serde_json::json!({"action": "tab_share_opened"}),
+        );
+    }
+}
+
+/// The address sharing a tab sends, without its trackers. None for a tab that isn't on a website.
+pub fn shared_url(tab: &bay_state::model::Tab) -> Option<String> {
+    origin_of(&tab.url)?;
+    Some(bay_core::input::clean::clean_url(&tab.url))
 }
 
 /// The name a tab's page goes by: the person's, else its own.
@@ -131,7 +159,6 @@ pub fn page_layer(
     let zoom = if zoom > 0. { zoom } else { 1. };
     let site = tab(tab_id, cx);
     let mut out = Vec::new();
-    out.extend(developer::offer(view, theme, tab_id, area.0, cx));
     out.extend(selection::bar(view, theme, tab_id, &site, zoom, area, cx));
     out.extend(preview::card(view, theme, tab_id, &site, zoom, area, cx));
     match site.popover {
@@ -160,7 +187,6 @@ pub struct PopoverSide {
     pub in_sidebar: bool,
 }
 
-/// The engine profile of the tab's space.
 /// The tab's engine profile and its page's origin.
 fn site_of(shell: &Shell, tab_id: &str) -> Option<(String, String)> {
     let t = shell.store.tabs.get(tab_id)?;
@@ -360,7 +386,7 @@ pub fn set_blocking(shell: &Entity<Shell>, tab_id: &str, on: bool, cx: &mut App)
                             &window,
                             Toast::new(
                                 "exclamationmark.triangle",
-                                "Couldn't Change the Ad Blocker",
+                                "Couldn’t change the Ad Blocker",
                             )
                             .message(format!("Blocking on {host} is as it was. Try again.")),
                         );
@@ -612,6 +638,7 @@ pub fn page_event(
 /// command (`data`: {command, text, modifiers}); "more" runs a More menu item
 /// (`id`); "message" posts a page message (`kind`, `data`) as the page's script would; "search" and "quote" press the
 /// selection's buttons; "preview" presses a link card's button (`id`); "boost" switches one (`id`, `on`).
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let tab_id = text("tab").to_owned();
@@ -633,6 +660,11 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
         "details" => {
             let t = state(cx).tabs.tab(&tab_id);
             t.details_open = !t.details_open;
+            cx.refresh_windows();
+        }
+        "repair" => {
+            let t = state(cx).tabs.tab(&tab_id);
+            t.repair_open = !t.repair_open;
             cx.refresh_windows();
         }
         "certificate" => {
@@ -710,6 +742,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
 }
 
 /// The harness's read of the tab named in a site command, before the command runs.
+#[cfg(feature = "harness")]
 pub fn dev_state(command: &Value, cx: &App) -> Value {
     describe(
         command
@@ -721,6 +754,7 @@ pub fn dev_state(command: &Value, cx: &App) -> Value {
 }
 
 /// The tab's site chrome, for the harness.
+#[cfg(feature = "harness")]
 fn describe(tab_id: &str, cx: &App) -> Value {
     let t = tab(tab_id, cx);
     json!({
@@ -738,6 +772,9 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "toolbar": toolbar::describe(tab_id, cx),
         "developerOffer": cx.try_global::<SiteState>().and_then(|s| s.developer.offer(tab_id)),
         "inspecting": cx.try_global::<SiteState>().is_some_and(|s| s.developer.inspecting(tab_id)),
-        "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),
+        "preview": t.preview.as_ref().map(|p| {
+            let summary = p.summary.as_ref();
+            json!({ "url": p.link.url, "title": summary.map(|s| &s.title), "summary": summary.map(|s| &s.text) })
+        }),
     })
 }

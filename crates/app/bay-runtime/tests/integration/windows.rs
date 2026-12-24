@@ -2,6 +2,7 @@
 
 use std::cell::Cell;
 
+use bay_runtime::saver::LaunchProblem;
 use bay_runtime::{Saver, WindowOp, Windows};
 use bay_state::store::{Clock, CreateWindow};
 use bay_state::{Browser, DataDir};
@@ -157,33 +158,126 @@ fn a_space_switch_shows_its_profile() {
 }
 
 #[test]
-fn an_unreadable_session_never_enables_the_saver() {
-    for original in [
-        b"{\"version\":2,\"tabs\":[".as_slice(),
-        b"{\"version\":2,\"tabs\":[{}]}".as_slice(),
-        b"\xff".as_slice(),
+fn a_session_this_build_cant_use_is_set_aside_and_saving_goes_on() {
+    for (original, newer) in [
+        (b"{\"version\":2,\"tabs\":[".as_slice(), false),
+        (b"{\"version\":2,\"tabs\":[{}]}".as_slice(), false),
+        (b"".as_slice(), false),
+        (b"\xff".as_slice(), false),
+        (b"{\"version\":3,\"tabs\":[]}".as_slice(), true),
     ] {
         let scratch = tempfile::tempdir().unwrap();
         let dir = DataDir::new(scratch.path());
-        let path = dir.path("session.json").unwrap();
-        std::fs::write(&path, original).unwrap();
+        std::fs::write(dir.path("session.json").unwrap(), original).unwrap();
         let mut b = browser();
-        assert!(Saver::launch(&mut b, dir).is_err());
-        assert_eq!(std::fs::read(path).unwrap(), original);
+        let (saver, problem) = Saver::launch(&mut b, dir.clone());
+        let Some(LaunchProblem::SetAside {
+            kept,
+            other_version,
+        }) = problem
+        else {
+            panic!("{problem:?}");
+        };
+        assert_eq!(other_version, newer);
+        assert_eq!(std::fs::read(&kept).unwrap(), original, "kept untouched");
+        window(&mut b, "https://afresh.example/");
+        assert!(saver.unwrap().flush(&b).unwrap());
+        assert!(
+            dir.read("session.json")
+                .unwrap()
+                .unwrap()
+                .contains("https://afresh.example/")
+        );
+        // The next launch is an ordinary one, and another bad file never replaces the first.
+        let (_, problem) = Saver::launch(&mut browser(), dir.clone());
+        assert!(problem.is_none(), "{problem:?}");
+        std::fs::write(dir.path("session.json").unwrap(), "{").unwrap();
+        let (_, again) = Saver::launch(&mut browser(), dir);
+        assert!(
+            matches!(again, Some(LaunchProblem::SetAside { kept: other, .. }) if other != kept)
+        );
+        assert_eq!(std::fs::read(&kept).unwrap(), original);
     }
+}
 
+#[test]
+fn a_session_the_disk_wont_give_up_is_left_alone() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    // Reading a folder fails as a failing disk does.
+    let path = dir.path("session.json").unwrap();
+    std::fs::create_dir(&path).unwrap();
+    let mut b = browser();
+    let (saver, problem) = Saver::launch(&mut b, dir);
+    assert!(saver.is_none());
+    assert!(matches!(problem, Some(LaunchProblem::NotSaving(_))));
+    assert!(path.is_dir());
+    assert!(!b.space_order.is_empty(), "Bay still opens, afresh");
+}
+
+#[test]
+fn a_damaged_downloads_list_never_costs_the_session() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = DataDir::new(scratch.path());
     let mut b = browser();
-    let mut saver = Saver::launch(&mut b, dir.clone()).unwrap();
-    window(&mut b, "https://new-session.example/");
-    assert!(saver.flush(&b).unwrap());
-    assert!(
-        dir.read("session.json")
-            .unwrap()
-            .unwrap()
-            .contains("https://new-session.example/")
-    );
+    window(&mut b, "https://kept.example/");
+    b.to_session().save(&dir).unwrap();
+    dir.write("downloads.json", "{\"version\":1,").unwrap();
+    let mut b = browser();
+    let (saver, problem) = Saver::launch(&mut b, dir.clone());
+    assert!(saver.is_some() && problem.is_none(), "{problem:?}");
+    assert!(b.tabs.values().any(|t| t.url == "https://kept.example/"));
+    assert!(b.downloads.is_empty());
+    assert!(dir.read("downloads.json").unwrap().is_none());
+    let kept = std::fs::read_dir(scratch.path())
+        .unwrap()
+        .filter_map(|file| file.unwrap().file_name().into_string().ok())
+        .any(|name| name.starts_with("downloads.unreadable-"));
+    assert!(kept);
+}
+
+#[test]
+fn a_store_that_never_goes_quiet_still_saves() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut b = browser();
+    window(&mut b, "https://a.com");
+    let mut saver = Saver::new(DataDir::new(dir.path()));
+    let mut waited = 0.0;
+    loop {
+        saver.changed(&b);
+        b.advance(350.0);
+        waited += 350.0;
+        if saver.tick(&b).unwrap() {
+            break;
+        }
+        assert!(waited <= 5_000.0, "not saved after {waited} ms");
+    }
+    assert!(!saver.pending());
+}
+
+#[test]
+fn a_failed_save_is_tried_again_without_another_change() {
+    let scratch = tempfile::tempdir().unwrap();
+    // A file stands where the data folder goes.
+    let folder = scratch.path().join("data");
+    std::fs::write(&folder, "").unwrap();
+    let mut b = browser();
+    window(&mut b, "https://a.com");
+    let mut saver = Saver::new(DataDir::new(&folder));
+    saver.changed(&b);
+    b.advance(800.0);
+    assert!(saver.tick(&b).is_err());
+    assert_eq!(saver.due_at(), Some(b.now() + 2_000.0));
+    b.advance(2_000.0);
+    assert!(saver.tick(&b).is_err());
+    assert_eq!(saver.due_at(), Some(b.now() + 10_000.0));
+    std::fs::remove_file(&folder).unwrap();
+    b.advance(10_000.0);
+    assert!(saver.tick(&b).unwrap());
+    assert!(folder.join("session.json").exists());
+    assert!(!saver.pending());
+    let report = saver.take_report();
+    assert_eq!((report.failed, report.recovered), (2, 1));
 }
 
 #[test]
@@ -301,4 +395,42 @@ fn a_window_dragging_out_its_only_tab_keeps_it() {
         bay_runtime::windows::drop_tabs_outside(&mut b, &[tab], &one, -50., 10.),
         None
     );
+}
+
+#[test]
+fn a_downloads_list_that_cant_be_written_never_holds_up_the_session() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    // A folder stands in its place.
+    let blocked = dir.path("downloads.json").unwrap();
+    std::fs::create_dir_all(blocked.join("inside")).unwrap();
+    let mut b = browser();
+    window(&mut b, "https://a.com");
+    let mut saver = Saver::new(dir.clone());
+    saver.changed(&b);
+    b.advance(800.0);
+    assert!(saver.tick(&b).is_err());
+    assert!(dir.read("session.json").unwrap().is_some());
+    std::fs::remove_dir_all(&blocked).unwrap();
+    assert_eq!(saver.due_at(), Some(b.now() + 2_000.0));
+    b.advance(2_000.0);
+    assert!(saver.tick(&b).unwrap());
+    assert!(dir.read("downloads.json").unwrap().is_some());
+}
+
+#[test]
+fn a_downloads_list_from_another_version_is_kept() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    dir.write("downloads.json", "{\"version\":99,\"downloads\":[]}")
+        .unwrap();
+    let mut b = browser();
+    let (saver, problem) = Saver::launch(&mut b, dir.clone());
+    assert!(saver.is_some() && problem.is_none(), "{problem:?}");
+    assert!(dir.read("downloads.json").unwrap().is_none());
+    let kept = std::fs::read_dir(scratch.path())
+        .unwrap()
+        .filter_map(|file| file.unwrap().file_name().into_string().ok())
+        .any(|name| name.starts_with("downloads.unreadable-"));
+    assert!(kept);
 }

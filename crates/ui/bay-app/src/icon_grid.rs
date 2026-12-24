@@ -5,14 +5,16 @@
 use std::rc::Rc;
 
 use bay_core::input::emoji::emoji_groups;
+use bay_runtime::sidebar_tiles::{Way, line_step};
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, ListItem, color, virtual_list};
+use bay_widgets::ui::{Field, IconButton, IconButtonSize, Segmented, ink, style_field, text};
+use bay_widgets::{Icon, ListItem, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, Context, EventEmitter, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, point, prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, EventEmitter, FocusHandle, InteractiveElement,
+    IntoElement, KeyDownEvent, ParentElement, Render, Role, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, point, prelude::FluentBuilder, px,
 };
 
 use bay_runtime::space_icons::SYMBOL_PREFIX;
@@ -41,6 +43,13 @@ impl Row {
             Row::Icons(_) => cell,
         }
     }
+
+    fn icons(&self) -> usize {
+        match self {
+            Row::Header(_) => 0,
+            Row::Icons(icons) => icons.len(),
+        }
+    }
 }
 
 pub struct IconGrid {
@@ -52,6 +61,9 @@ pub struct IconGrid {
     tab: Tab,
     search: gpui::Entity<TextInput>,
     scroll: ScrollHandle,
+    /// The grid is one keyboard stop: the icon the arrows are on, by its row and place in it.
+    focus: FocusHandle,
+    at: (usize, usize),
     /// The emoji category the bar marks (the one scrolled to).
     group: String,
     columns: usize,
@@ -80,8 +92,7 @@ impl IconGrid {
             &search,
             window,
             |this: &mut Self, _, _: &TextChanged, _, cx| {
-                this.scroll.set_offset(point(px(0.), px(0.)));
-                cx.notify();
+                this.back_to_top(cx);
             },
         )
         .detach();
@@ -97,6 +108,8 @@ impl IconGrid {
             tab,
             search,
             scroll: ScrollHandle::new(),
+            focus: cx.focus_handle().tab_stop(true),
+            at: (0, 0),
             group: emoji_groups()
                 .first()
                 .map(|g| g.id.clone())
@@ -174,75 +187,116 @@ impl IconGrid {
 
     fn set_tab(&mut self, tab: Tab, cx: &mut Context<Self>) {
         self.tab = tab;
+        self.back_to_top(cx);
+    }
+
+    fn back_to_top(&mut self, cx: &mut Context<Self>) {
+        self.at = (0, 0);
         self.scroll.set_offset(point(px(0.), px(0.)));
+        cx.notify();
+    }
+
+    fn key(&mut self, event: &KeyDownEvent, rows: &[Row], cx: &mut Context<Self>) {
+        let way = match event.keystroke.key.as_str() {
+            "left" => Way::Left,
+            "right" => Way::Right,
+            "up" => Way::Up,
+            "down" => Way::Down,
+            "enter" | "space" => {
+                let (row, place) = first_icon(rows, self.at);
+                if let Some(Row::Icons(icons)) = rows.get(row)
+                    && let Some(icon) = icons.get(place)
+                {
+                    self.choose(icon.clone(), cx);
+                }
+                return cx.stop_propagation();
+            }
+            _ => return,
+        };
+        cx.stop_propagation();
+        let lines: Vec<usize> = rows.iter().map(Row::icons).collect();
+        self.at = line_step(&lines, first_icon(rows, self.at), way);
+        self.scroll.scroll_to_item(self.at.0);
         cx.notify();
     }
 }
 
-fn cell(
-    icon: &str,
+/// `at`, or the first icon if there's none there: the rows start with a heading.
+fn first_icon(rows: &[Row], at: (usize, usize)) -> (usize, usize) {
+    if rows.get(at.0).is_some_and(|row| row.icons() > at.1) {
+        return at;
+    }
+    let first = rows.iter().position(|row| row.icons() > 0);
+    (first.unwrap_or(0), 0)
+}
+
+/// What the grid's cells are drawn with.
+struct Look {
+    theme: Theme,
+    roles: Roles,
     size: f32,
     bold: bool,
-    selected: bool,
-    highlight: gpui::Rgba,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let body: AnyElement = match icon.strip_prefix(SYMBOL_PREFIX) {
+    current: Option<String>,
+    /// The icon the keyboard is on, while it's in the grid.
+    at: Option<(usize, usize)>,
+}
+
+fn cell(icon: &str, outlined: bool, look: &Look) -> gpui::Stateful<gpui::Div> {
+    let (r, size) = (&look.roles, look.size);
+    let selected = look.current.as_deref() == Some(icon);
+    let hover = ink(r.hovered);
+    let (name, body): (_, AnyElement) = match icon.strip_prefix(SYMBOL_PREFIX) {
         Some(symbol) => {
-            let tint = bay_runtime::symbol_colors::icon_color(Some(icon), theme.dark)
-                .map_or(color(&theme.icon), gpui::rgb);
-            let icon = Icon::new(symbol).size((size * 0.48).round()).color(tint);
-            if bold { icon.weight(600) } else { icon }.into_any_element()
+            let tint = bay_runtime::symbol_colors::icon_color(Some(icon), look.theme.dark)
+                .map_or(ink(r.icon), gpui::rgb);
+            let glyph = Icon::new(symbol).size((size * 0.48).round()).color(tint);
+            let glyph = if look.bold { glyph.weight(600) } else { glyph };
+            (symbol.replace('.', " "), glyph.into_any_element())
         }
-        None => div()
-            .text_size(px((size * 0.62).round()))
-            .child(SharedString::from(icon.to_owned()))
-            .into_any_element(),
+        None => (
+            icon.to_owned(),
+            div()
+                .text_size(px((size * 0.62).round()))
+                .child(SharedString::from(icon.to_owned()))
+                .into_any_element(),
+        ),
     };
     div()
         .id(SharedString::from(format!("icon-{icon}")))
+        .relative()
         .size(px(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(8.))
-        .when(selected, |d| d.bg(highlight))
-        .hover(move |d| d.bg(highlight))
+        .rounded(px(corner::CONTROL))
+        .role(Role::ListBoxOption)
+        .aria_label(SharedString::from(name))
+        .aria_selected(selected)
+        .when(selected, |d| d.bg(ink(r.selected)))
+        .when(!selected, |d| d.hover(move |d| d.bg(hover)))
+        .when(outlined, |d| {
+            d.aria_active_descendant().child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(corner::CONTROL))
+                    .border(px(2.))
+                    .border_color(ink(r.accent)),
+            )
+        })
         .child(body)
 }
 
 impl Render for IconGrid {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let (theme, highlight) = window_look(&self.shell, self.window_id.as_deref(), window, cx);
+        let theme = window_theme(&self.shell, self.window_id.as_deref(), window, cx);
+        let roles = theme.roles(Ground::Panel);
+        style_field(&self.search, &roles, cx);
         let query = self.search.read(cx).text().to_owned();
         let browsing = self.tab == Tab::Emoji && query.trim().is_empty();
         let (rows, group_at) = self.data(&query);
         let jumps = group_at.clone();
-        let form = form_colors(theme.dark);
-        let accent = color(form.accent);
-        let segment = |tab: Tab, title: &'static str, cx: &mut Context<Self>| {
-            let on = self.tab == tab;
-            div()
-                .id(title)
-                .h(px(24.))
-                .min_w(px(64.))
-                .px(px(12.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .when(on, |d| d.bg(accent))
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(if on {
-                    gpui::white().into()
-                } else {
-                    color(&theme.text_primary)
-                })
-                .on_click(cx.listener(move |this, _, _, cx| this.set_tab(tab, cx)))
-                .child(title)
-        };
         let width = self.columns as f32 * self.cell;
         let height = self.cell * self.rows as f32 + if browsing { HEADER } else { 0. };
         let items: Vec<ListItem> = rows
@@ -251,105 +305,75 @@ impl Render for IconGrid {
             .map(|(i, r)| ListItem::new(i.to_string(), r.height(self.cell)))
             .collect();
         let empty = rows.is_empty();
-        let ctx = Rc::new((
-            cx.entity(),
-            rows,
-            self.current.clone(),
-            self.cell,
-            self.bold,
-            highlight,
-            theme.clone(),
-        ));
+        let using = window.last_input_was_keyboard() && self.focus.is_focused(window);
+        let look = Look {
+            theme,
+            roles,
+            size: self.cell,
+            bold: self.bold,
+            current: self.current.clone(),
+            at: using.then(|| first_icon(&rows, self.at)),
+        };
+        let rows = Rc::new(rows);
         let list = virtual_list("icon-grid", &items, &self.scroll, {
-            let ctx = ctx.clone();
+            let (this, rows) = (cx.entity(), rows.clone());
             move |range, _, _| {
-                let (this, rows, current, size, bold, highlight, theme) = &*ctx;
                 range
-                    .filter_map(|i| rows.get(i))
-                    .map(|row| match row {
+                    .filter_map(|i| Some((i, rows.get(i)?)))
+                    .map(|(line, row)| match row {
                         Row::Header(title) => div()
                             .h(px(HEADER))
-                            .px(px(4.))
+                            .px(px(space::TIGHT))
                             .flex()
                             .items_center()
-                            .text_size(px(11.))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .text_color(color(&theme.text_tertiary))
-                            .child(SharedString::from(title.clone()))
+                            .child(text(TextRole::Badge, look.roles.text_faint, title.clone()))
                             .into_any_element(),
                         Row::Icons(icons) => div()
                             .flex()
-                            .h(px(*size))
-                            .children(icons.iter().map(|icon| {
+                            .h(px(look.size))
+                            .children(icons.iter().enumerate().map(|(place, icon)| {
                                 let (this, chosen) = (this.clone(), icon.clone());
-                                cell(
-                                    icon,
-                                    *size,
-                                    *bold,
-                                    current.as_deref() == Some(icon.as_str()),
-                                    *highlight,
-                                    theme,
+                                cell(icon, look.at == Some((line, place)), &look).on_click(
+                                    move |_, _, cx| {
+                                        this.update(cx, |grid, cx| {
+                                            grid.at = (line, place);
+                                            grid.choose(chosen.clone(), cx);
+                                        });
+                                    },
                                 )
-                                .on_click(move |_, _, cx| {
-                                    this.update(cx, |grid, cx| grid.choose(chosen.clone(), cx));
-                                })
                             }))
                             .into_any_element(),
                     })
                     .collect()
             }
         });
-        let bar_line = color(if theme.dark {
-            "rgba(255,255,255,0.1)"
-        } else {
-            "rgba(0,0,0,0.08)"
+        let grid = cx.entity();
+        let kinds = Segmented::new(
+            "icon-kind",
+            "Kind of icon",
+            ["Emoji", "Icon"],
+            usize::from(self.tab == Tab::Symbols),
+            &roles,
+        )
+        .on_pick(move |at, _, cx| {
+            let tab = if at == 0 { Tab::Emoji } else { Tab::Symbols };
+            grid.update(cx, |grid, cx| grid.set_tab(tab, cx));
         });
         div()
             .w(px(width))
             .flex()
             .flex_col()
-            .gap(px(8.))
-            .child(
-                div().flex().justify_center().child(
-                    div()
-                        .flex()
-                        .p(px(2.))
-                        .rounded(px(9.))
-                        .bg(color(if theme.dark {
-                            "rgba(255,255,255,0.08)"
-                        } else {
-                            "rgba(0,0,0,0.06)"
-                        }))
-                        .child(segment(Tab::Emoji, "Emoji", cx))
-                        .child(segment(Tab::Symbols, "Icon", cx)),
-                ),
-            )
-            .child(
-                div()
-                    .h(px(30.))
-                    .px(px(10.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(15.))
-                    .bg(color(&theme.url_pill))
-                    .child(
-                        Icon::new("magnifyingglass")
-                            .size(12.)
-                            .color(color(&theme.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .child(self.search.clone()),
-                    ),
-            )
+            .gap(px(space::SMALL))
+            .child(div().flex().justify_center().child(kinds))
+            .child(Field::search(&self.search, &roles))
             .child(
                 div()
                     .id("icon-grid-scroll")
                     .h(px(height))
+                    .track_focus(&self.focus)
+                    .role(Role::ListBox)
+                    .aria_label("Icons")
+                    .on_key_down(cx.listener(move |this, event, _, cx| this.key(event, &rows, cx)))
                     .on_scroll(cx.listener(move |this, _, _, cx| {
                         // The bar marks the category scrolled to.
                         let y = -f32::from(this.scroll.offset().y) + 1.;
@@ -362,11 +386,8 @@ impl Render for IconGrid {
                     }))
                     .when(empty, |d| {
                         d.child(
-                            div()
-                                .p(px(8.))
-                                .text_size(px(12.))
-                                .text_color(color(&theme.text_tertiary))
-                                .child("No matches"),
+                            text(TextRole::Support, roles.text_second, "No matches")
+                                .p(px(space::SMALL)),
                         )
                     })
                     .when(!empty, |d| d.child(list)),
@@ -374,15 +395,13 @@ impl Render for IconGrid {
             .when(browsing, |d| {
                 d.child(
                     div()
-                        .h(px(30.))
-                        .pt(px(4.))
+                        .pt(px(space::LABEL))
                         .flex()
                         .justify_between()
                         .items_center()
-                        .border_t(px(0.5))
-                        .border_color(bar_line)
+                        .border_t(px(1.))
+                        .border_color(ink(roles.separator))
                         .children(emoji_groups().iter().map(|g| {
-                            let on = g.id == self.group;
                             let (id, y) = (
                                 g.id.clone(),
                                 jumps
@@ -390,54 +409,46 @@ impl Render for IconGrid {
                                     .find(|(gid, _)| *gid == g.id)
                                     .map_or(0., |(_, y)| *y),
                             );
-                            div()
-                                .id(SharedString::from(format!("emoji-group-{}", g.id)))
-                                .w(px(28.))
-                                .h(px(24.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .rounded(px(7.))
-                                .when(on, |d| d.bg(highlight))
-                                .tooltip(bay_widgets::tooltip(g.title.clone()))
-                                .on_click(cx.listener(move |this, _, _, cx| {
+                            IconButton::new(
+                                SharedString::from(format!("emoji-group-{}", g.id)),
+                                g.symbol.clone(),
+                                g.title.clone(),
+                                &roles,
+                            )
+                            .size(IconButtonSize::Small)
+                            .on(g.id == self.group)
+                            .on_click(cx.listener(
+                                move |this, _, _, cx| {
                                     this.group = id.clone();
                                     this.scroll.set_offset(point(px(0.), px(-y)));
                                     cx.notify();
-                                }))
-                                .child(Icon::new(&g.symbol).size(13.).color(color(if on {
-                                    &theme.text_primary
-                                } else {
-                                    &theme.text_secondary
-                                })))
+                                },
+                            ))
                         })),
                 )
             })
     }
 }
 
-/// The window's colours, and the chosen and hovered cell's fill (the form's selected fill).
-fn window_look(
+/// The look of the window it shows in.
+fn window_theme(
     shell: &gpui::Entity<crate::app::Shell>,
     window_id: Option<&str>,
     window: &Window,
     cx: &App,
-) -> (Theme, gpui::Rgba) {
-    let dark = matches!(
-        window.appearance(),
-        gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-    );
+) -> Theme {
     let look = bay_theme::LookInputs {
         contrast: crate::platform::a11y::increase_contrast(),
-        app_dark: dark,
+        app_dark: matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        ),
         ..Default::default()
     };
-    let theme = bay_theme::theme_for(&bay_theme::theme_key(
+    bay_theme::theme_for(&bay_theme::theme_key(
         &shell.read(cx).store,
         window_id,
         None,
         &look,
-    ));
-    let highlight = color(form_colors(theme.dark).selected);
-    (theme, highlight)
+    ))
 }

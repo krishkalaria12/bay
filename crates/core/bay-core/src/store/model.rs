@@ -12,7 +12,7 @@ use super::bookmarks::{
 };
 use super::parse::{
     parse_preferences, parse_reader_settings, parse_selectors, parse_site_setting_input,
-    preferences_json,
+    preferences_json, wallpaper_color,
 };
 use super::types::*;
 use crate::js;
@@ -685,6 +685,15 @@ pub enum Action {
         id: WallpaperId,
         #[serde(default)]
         photo: Option<String>,
+    },
+    /// Shows the wallpaper in a colour picked on the wheel.
+    WallpaperColor {
+        hue: f64,
+        saturation: f64,
+    },
+    /// The wallpaper's grain in percent.
+    WallpaperGrain {
+        level: i64,
     },
     /// Choosing the custom engine carries its address; one that isn't https with `%s` is refused.
     SearchEngine {
@@ -1655,6 +1664,24 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
             next.preferences.wallpaper = *id;
             next.preferences.wallpaper_photo = photo;
+        }
+
+        Action::WallpaperColor { hue, saturation } => {
+            let color = wallpaper_color(*hue, *saturation)?;
+            let current = &data.preferences;
+            if current.wallpaper == WallpaperId::Color && current.wallpaper_color == color {
+                return None;
+            }
+            next.preferences.wallpaper = WallpaperId::Color;
+            next.preferences.wallpaper_color = color;
+        }
+
+        Action::WallpaperGrain { level } => {
+            let level = (*level).clamp(0, 100);
+            if level == data.preferences.wallpaper_grain {
+                return None;
+            }
+            next.preferences.wallpaper_grain = level;
         }
 
         Action::ClearHistory { space_id } => {

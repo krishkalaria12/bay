@@ -85,6 +85,8 @@ The GPUI archive uses `scripts/gpui/build-app.sh --distribution`, with the same 
 `in.krishkalaria.bay` identity, document handlers, URL schemes, update key and feed. Its plist comes from
 `packaging/macos/Info.plist` through `scripts/gpui/bundle-info.py`. The Developer ID export supplies the existing keychain groups and provisioning profile.
 The data stays in `~/Library/Application Support/in.krishkalaria.bay`, including `Chromium/Default` and `Profile <id>`.
+It has no dev harness: the build and the signature checks fail if the executable contains `dev-eval.js`. Films and
+benchmarks that drive the app use `scripts/gpui/build-app.sh --release` instead of a released copy.
 Development bundles keep their `.gpui` identity and separate scratch data. An ad-hoc distribution still requires
 `BAY_DATA_DIR`; NNCore refuses an unsigned build access to the installed profile.
 
@@ -98,7 +100,7 @@ profile. Without the grant, Chromium still supports a phone or security key and 
 
 On a signed candidate with the grant, use a test account and check both paths independently.
 
-- In Settings › Passwords, open iCloud Passwords in the Web Store, install Apple's extension in the selected
+- In Settings › Privacy & Passwords › Passwords, open iCloud Passwords in the Web Store, install Apple's extension in the selected
   space and pair it with the Mac. Check filling in Chromium and the password manager setting after disabling the extension.
 - Allow passkeys in Settings, then register and sign in with a passkey in Chromium and WebKit. Cancel a request
   and check the site can offer another sign-in method. Change access in System Settings and check Bay updates on return.

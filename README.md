@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="crates/ui/bay-import-ui/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
+  <img src="crates/ui/bay-parts/assets/app-icon.png" width="128" height="128" alt="Bay's icon: the sun going down over the bay">
 </p>
 
 <h1 align="center">Bay</h1>
@@ -129,7 +129,7 @@ Download them from [baybrowser.in/downloads](https://baybrowser.in/downloads/#li
 - **Peek.** A link opens over the page. Keep it as a tab or move it beside the page.
 - **Split View.** Two or more tabs side by side in one tab.
 - **Little Bay.** Links from Slack, Mail or Discord open in a small window of their own. Open one from any app
-  with a shortcut or the menu bar (Settings › Links). Use the Space picker to switch Spaces in Little Bay
+  with a shortcut or the menu bar (Settings › Tabs & Windows › Links and Little Bay). Use the Space picker to switch Spaces in Little Bay
   or choose Open in Bay to send the page to a Space in the main window. Idle windows move to the Library's
   archive after six hours.
 - **Command bar.** One place for addresses, searches, open tabs and the ones put away (⌘L, or ⌘T for a
@@ -278,8 +278,9 @@ fix, open an issue first so we can agree on the approach before you spend time o
    pnpm fmt:check
    ```
    Rust checks run from the repo root (one Cargo workspace): `cargo fmt --check --all`,
-   `cargo clippy --locked --workspace --all-targets -- -D warnings`, `cargo xtask check` (the crate layers, and C headers
-   against the Rust FFI), and the affected crate's tests. Native builds and platform acceptance are separate checks.
+   `cargo clippy --locked --workspace --all-targets -- -D warnings`, the same for `-p bay-app --features harness`,
+   `cargo xtask check` (the crate layers, no dev harness in what ships, and C headers against the Rust FFI), and the
+   affected crate's tests. Native builds and platform acceptance are separate checks.
 5. Commit with a [Conventional Commits](https://www.conventionalcommits.org) message on one line, such
    as `feat(sidebar): show previews for folders` or `fix(peek): keep the page's scroll position`.
 6. Open a pull request against `main`. Say what changed and why, and add a screenshot or recording
@@ -312,7 +313,7 @@ crates/               One Cargo workspace (root Cargo.toml); layers in ARCHITECT
   platform/           OS and engine adapters: Chromium/NNCore, secrets
   ui/                 The GPUI desktop app, its widgets, and its host adapters (bay-platform)
   ffi/                The C libraries the native hosts link
-  tools/              The bay CLI, the dev harness, UniFFI's generator, xtask
+  tools/              The bay CLI, the plugins' network helper, the dev harness, UniFFI's generator, xtask
 third_party/          adblock-rust and GPUI crates with Bay's changes
 apps/
   cli/                Packaging for the Rust bay command
@@ -365,7 +366,8 @@ Use the optimized app profile when measuring a local build:
 scripts/gpui/build-app.sh --release
 ```
 
-Both commands produce an ad-hoc development bundle at `target/gpui/Bay GPUI.app`.
+Both commands produce an ad-hoc development bundle at `target/gpui/Bay GPUI.app`. Both include the dev harness, which
+test scripts, films and benchmarks use to drive the app; released builds don't (bay-app's `harness` feature).
 Windows and Linux build and stage the GPUI app through their native Chromium hosts (`scripts/engine.py --runtime
 gpui`). The standalone Cargo executable is the macOS launcher.
 
@@ -411,7 +413,7 @@ Dusk: the sun going down over the bay, three lines of water under it. The source
 | `app-icons/*.svg` | The icons people can switch to in Settings › Appearance: Navy, Coral, Noir, Cobalt and Bridge (the Golden Gate, Bay's first icon) |
 | `new-tab-bay.svg` | The mark in one colour, on tabs with no page yet |
 
-`crates/ui/bay-import-ui/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
+`crates/ui/bay-parts/assets/app-icon.png` is the rasterised full mark, used by the onboarding, the check-in banner and the
 task manager. `packaging/macos/Assets.xcassets/AppIcon.appiconset/` is the macOS set: the small cut
 for the 16 and 32 slots, the full mark from 128 up. The alternates sit beside it as
 `AppIcon<Name>.imageset`, which the app and the Dock tile plug-in read by name. The website's icons

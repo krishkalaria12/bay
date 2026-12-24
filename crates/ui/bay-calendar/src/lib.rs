@@ -349,8 +349,7 @@ pub fn follow(b: &mut Browser, cx: &mut App) {
     }
 }
 
-/// "Would you like to see meeting alerts for this calendar?" (offerAlerts): Show Alerts connects the calendar,
-/// Don't Show These Alerts turns them off. Asked once. A test instance (BAY_BACKGROUND) never shows it.
+/// "Show meeting alerts?" (offerAlerts): Show Alerts connects the calendar, Don't Show turns them off. Asked once. A test instance (BAY_BACKGROUND) never shows it.
 fn offer_alerts(host: &dyn AppHost, cx: &mut App) {
     if std::env::var_os("BAY_BACKGROUND").is_some() {
         return;
@@ -360,11 +359,11 @@ fn offer_alerts(host: &dyn AppHost, cx: &mut App) {
         serde_json::json!({ "prompted": true }),
     ));
     let mut options = bay_runtime::prompts::dialog::ConfirmOptions::new(
-        "Would you like to see meeting alerts for this calendar?",
-        "Bay can alert you when a new meeting is about to begin. You can hide these alerts or manage how close to a meeting start they show up.",
+        "Show meeting alerts?",
+        "Bay can tell you when a meeting is about to start. You choose how early in Settings.",
         "Show Alerts",
     );
-    options.cancel_title = Some("Don't Show These Alerts".to_owned());
+    options.cancel_title = Some("Don’t Show".to_owned());
     host.confirm(
         options,
         cx,

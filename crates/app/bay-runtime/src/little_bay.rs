@@ -67,22 +67,31 @@ impl Progress {
 }
 
 /// Where links open when no rule matches (defaultLinkDestination): the saved choice, else Little Bay when "open links
-/// in Little Bay" is on, else the space last shown.
+/// in Little Bay" is on, else the space last shown. With one window per space and no choice made, it's the window last
+/// in front.
 pub fn default_destination(b: &Browser) -> LinkDestination {
     b.settings
         .value("externalLinkDefault")
         .and_then(normalize_link_destination)
         .unwrap_or_else(|| {
-            if b.settings
-                .value("openLinksInLittleBay")
-                .and_then(|v| v.as_bool())
-                == Some(true)
-            {
+            if !b.one_window_per_space() && b.settings.flag("openLinksInLittleBay") == Some(true) {
                 LinkDestination::LittleBay
             } else {
                 LinkDestination::MostRecentSpace
             }
         })
+}
+
+/// Links with no rule open in Little Bay, or in the main window if they did: the choice Settings › Links makes.
+pub fn toggle_default(b: &mut Browser) {
+    let kind = match default_destination(b) {
+        LinkDestination::LittleBay => "mostRecentSpace",
+        _ => "littleBay",
+    };
+    b.update_settings([(
+        "externalLinkDefault".to_owned(),
+        serde_json::json!({ "kind": kind }),
+    )]);
 }
 
 /// Where one incoming link goes: the best matching rule for it and the app it came from, else the default. A
@@ -124,15 +133,49 @@ fn opens_in_little_bay(url: &str) -> bool {
     lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("file:")
 }
 
+/// A cold launch exclusively for Little Bay links needs no synthetic main window. Leave restored windows, mixed
+/// destinations, and application links to the ordinary launch and link paths.
+pub fn open_startup(b: &mut Browser, batches: &[(Vec<String>, Option<String>)]) -> bool {
+    if !b.windows.is_empty()
+        || batches.iter().all(|(urls, _)| urls.is_empty())
+        || !batches.iter().all(|(urls, source_app)| {
+            urls.iter().all(|url| {
+                opens_in_little_bay(url)
+                    && !crate::sharing::collections::is_shared_collection_url(url)
+                    && destination_for(b, url, source_app.as_deref()) == LinkDestination::LittleBay
+            })
+        })
+    {
+        return false;
+    }
+    for (urls, source_app) in batches {
+        open_external(b, urls, source_app.as_deref());
+    }
+    true
+}
+
 /// Opens links from another app (openExternalUrls) where each one's destination says. The window to bring forward.
 pub fn open_external(b: &mut Browser, urls: &[String], source_app: Option<&str>) -> Option<String> {
-    urls.iter()
-        .filter_map(|url| open_link(b, url, source_app, None))
-        .last()
+    let links = urls.iter().map(|url| (url.clone(), None)).collect();
+    open_links(b, links, source_app)
+}
+
+/// Opens links that came together, each with where a plugin `decided`, if one did.
+pub fn open_links(
+    b: &mut Browser,
+    links: Vec<(String, Option<LinkDestination>)>,
+    source_app: Option<&str>,
+) -> Option<String> {
+    b.opening_together(|b| {
+        links
+            .into_iter()
+            .filter_map(|(url, decided)| open_link(b, &url, source_app, decided))
+            .last()
+    })
 }
 
 /// Opens one link from another app where a plugin `decided`, else where the rules say.
-pub fn open_link(
+fn open_link(
     b: &mut Browser,
     url: &str,
     source_app: Option<&str>,
@@ -443,6 +486,85 @@ mod tests {
 
     fn set(b: &mut Browser, key: &str, value: serde_json::Value) {
         b.update_settings([(key.to_owned(), value)]);
+    }
+
+    #[test]
+    fn cold_launch_for_little_bay_has_no_main_window() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let url = "https://github.com/login/device";
+        assert!(open_startup(&mut b, &[(vec![url.into()], None)]));
+        assert_eq!(b.windows.len(), 1);
+        assert!(b.windows.values().all(|w| w.is_small()));
+        assert!(b.main_window_for(None).is_none());
+        assert_eq!(
+            b.tabs.values().filter(|t| t.destination() == url).count(),
+            1
+        );
+    }
+
+    #[test]
+    fn startup_keeps_ordinary_launch_and_restored_windows() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let links = [(vec!["https://example.com/".into()], None)];
+        assert!(!open_startup(&mut b, &[]));
+        assert!(!open_startup(&mut b, &[(Vec::new(), None)]));
+        set(&mut b, "openLinksInLittleBay", json!(false));
+        assert!(!open_startup(&mut b, &links));
+        assert!(b.windows.is_empty());
+        set(&mut b, "openLinksInLittleBay", json!(true));
+        let main = b.create_window(CreateWindow::default());
+        assert!(!open_startup(&mut b, &links));
+        assert_eq!(b.windows.len(), 1);
+        assert!(b.windows.contains_key(&main));
+    }
+
+    #[test]
+    fn startup_respects_link_rules_and_does_not_consume_mixed_or_app_links() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        set(
+            &mut b,
+            "externalLinkRules",
+            json!([
+                {"id": "r1", "pattern": "github.com", "matchType": "domain", "sourceApp": "com.apple.Terminal", "destination": {"kind": "mostRecentSpace"}}
+            ]),
+        );
+        let urls = vec![
+            "https://example.com/".into(),
+            "https://github.com/login/device".into(),
+        ];
+        assert!(!open_startup(
+            &mut b,
+            &[(urls, Some("com.apple.Terminal".into()))]
+        ));
+        assert!(!open_startup(
+            &mut b,
+            &[(
+                vec!["https://example.com/".into(), "bay://share/#abc".into()],
+                None
+            )]
+        ));
+        assert!(b.windows.is_empty());
+    }
+
+    #[test]
+    fn cold_launch_preserves_all_little_bay_links_in_order() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let urls = ["https://example.com/one", "https://example.com/two"];
+        assert!(open_startup(
+            &mut b,
+            &[(vec![urls[0].into()], None), (vec![urls[1].into()], None)]
+        ));
+        assert_eq!(b.windows.len(), 2);
+        assert!(b.windows.values().all(|w| w.is_small()));
+        for url in urls {
+            assert_eq!(
+                b.tabs.values().filter(|t| t.destination() == url).count(),
+                1
+            );
+        }
+        let focused = b.ui.focused_window_id.as_deref().unwrap();
+        let active = b.active_tab_id_ref(focused, None).unwrap();
+        assert_eq!(b.tabs[active].destination(), urls[1]);
     }
 
     #[test]

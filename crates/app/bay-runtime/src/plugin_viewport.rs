@@ -8,6 +8,7 @@ use bay_plugins::{
     protocol::{host_allowed, web_address},
 };
 use bay_state::Browser;
+use bay_state::store::MAX_SPLIT_PANES;
 use serde_json::Value;
 use url::Url;
 
@@ -39,8 +40,10 @@ fn collect(node: &Value, surfaces: &mut Vec<Surface>) -> Result<(), String> {
         return Err("A virtual list cannot own a page".into());
     }
     if let Some(surface) = Surface::from_node(node) {
-        if surfaces.len() >= 3 || surfaces.contains(&surface) {
-            return Err("Use up to three distinct pages per layout".into());
+        if surfaces.len() >= MAX_SPLIT_PANES || surfaces.contains(&surface) {
+            return Err(format!(
+                "Use up to {MAX_SPLIT_PANES} distinct pages per layout"
+            ));
         }
         surfaces.push(surface);
     }
@@ -166,7 +169,7 @@ mod tests {
     }
 
     fn setup() -> (Browser, String, String) {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.com".into()),
             ..Default::default()

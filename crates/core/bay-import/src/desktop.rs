@@ -440,7 +440,7 @@ pub fn windows_key(root: &Path) -> Result<Plain> {
         )),
         None => Err(Failure::new(
             "locked",
-            "Windows could not open the browser key",
+            "Windows couldn’t open the browser key",
         )),
     }
 }
@@ -573,7 +573,7 @@ pub fn engine_passwords(
         present |= profile.join(name).try_exists().map_err(|error| {
             Failure::new(
                 "unreadable",
-                format!("Couldn't inspect saved passwords: {error}"),
+                format!("Couldn’t inspect saved passwords: {error}"),
             )
         })?;
     }
@@ -633,7 +633,7 @@ pub fn cookie_batches(cookies: &[Value], size: usize) -> Result<Vec<Vec<&Value>>
             return Err(Failure::new(
                 "tooLarge",
                 format!(
-                    "A site's {} cookies exceed the import limit of {size}",
+                    "A site’s {} cookies exceed the import limit of {size}",
                     group.len()
                 ),
             ));
@@ -753,21 +753,16 @@ fn with_values(
     Ok((answer, cookies, dropped))
 }
 
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0.0, |since| since.as_secs_f64() * 1000.0)
-}
-
 /// One profile's `kinds` read for the import window, with what goes straight to the engine kept apart. A kind that
 /// fails is listed in `failed` with a warning, and one with nothing to read warns it's empty; only cancelling fails
-/// the read.
+/// the read. Cookies that expired before `now` (milliseconds since 1970) are left out.
 pub fn read(
     source: &Source,
     profile: &Value,
     kinds: &[String],
     space_ids: Option<&[Value]>,
     unlocked: Option<&Unlocked>,
+    now: f64,
     cancel: Cancel<'_>,
 ) -> Result<(Value, Sensitive)> {
     let mac = cfg!(target_os = "macos");
@@ -829,6 +824,7 @@ pub fn read(
                     if !sidebar.exists() {
                         return Err(Failure::new("notFound", "No Arc sidebar data"));
                     }
+                    let routing = sidebar.with_file_name("StorableLinkRouting.json");
                     let sidebar = crate::arc_sidebar(&sidebar)?;
                     if kind == "favorites" {
                         result["favorites"] = sidebar["favorites"]
@@ -855,6 +851,14 @@ pub fn read(
                         .collect();
                     if kind == "tabs" {
                         result["tabs"] = tabs_of(&spaces);
+                    }
+                    if result.get("linkRules").is_none() {
+                        // The rules are extra: without them, the spaces still come.
+                        result["linkRules"] =
+                            crate::arc_link_rules(&routing).unwrap_or_else(|_| json!({}));
+                        if let Some(said) = crate::arc::changed_on_the_way(&spaces) {
+                            notes.push(("changed", said));
+                        }
                     }
                     result["spaces"] = Value::Array(spaces);
                 }
@@ -906,12 +910,12 @@ pub fn read(
                     if blocked > 0 && mac {
                         notes.push((
                             "undecryptable",
-                            format!("{} couldn't be decrypted", count(blocked, "password")),
+                            format!("{} couldn’t be decrypted", count(blocked, "password")),
                         ));
                         if none {
                             return Err(Failure::new(
                                 "locked",
-                                format!("The {} key didn't decrypt any passwords", source.name),
+                                format!("The {} key didn’t decrypt any passwords", source.name),
                             ));
                         }
                     } else if blocked > 0 {
@@ -946,7 +950,7 @@ pub fn read(
                     if mac && blocked > 0 {
                         notes.push((
                             "undecryptable",
-                            format!("{} couldn't be decrypted", count(blocked, "card")),
+                            format!("{} couldn’t be decrypted", count(blocked, "card")),
                         ));
                     } else if blocked > 0 {
                         notes.push((
@@ -962,7 +966,7 @@ pub fn read(
                         return Err(Failure::new("notFound", "No cookies in this profile"));
                     }
                     let (answer, cookies, dropped) = with_values(|secrets| {
-                        crate::firefox_cookies(&database, secrets, now_ms(), cancel)
+                        crate::firefox_cookies(&database, secrets, now, cancel)
                     })?;
                     sensitive.cookies = cookies;
                     sensitive.dropped_cookies += dropped;
@@ -971,7 +975,7 @@ pub fn read(
                         notes.push((
                             "skipped",
                             format!(
-                                "{} from containers or private windows weren't imported",
+                                "{} from containers or private windows weren’t imported",
                                 count(skipped, "cookie")
                             ),
                         ));
@@ -991,7 +995,7 @@ pub fn read(
                             &database,
                             &mut unlock(key, &mut open),
                             secrets,
-                            now_ms(),
+                            now,
                             cancel,
                         )
                     })?;
@@ -1001,7 +1005,7 @@ pub fn read(
                     if blocked > 0 {
                         notes.push((
                             "undecryptable",
-                            format!("{} couldn't be decrypted", count(blocked, "cookie")),
+                            format!("{} couldn’t be decrypted", count(blocked, "cookie")),
                         ));
                     }
                 }
@@ -1044,6 +1048,23 @@ pub fn read(
                 .push(note);
         }
     }
+    if !source.firefox() {
+        let brought = ["tabs", "spaces", "favorites"];
+        let mut pages = HashSet::new();
+        for key in brought {
+            crate::icons::pages_of(&result[key], &mut pages);
+        }
+        // An icon that can't be read is only a letter in its place.
+        match crate::chromium_icons(path, &pages, cancel) {
+            Ok(icons) => {
+                for key in brought {
+                    crate::icons::put_icons(&mut result[key], &icons);
+                }
+            }
+            Err(error) if error.code == "cancelled" => return Err(error),
+            Err(_) => {}
+        }
+    }
     cancel.check()?;
     result["cookieCount"] = json!(sensitive.cookies.len());
     result["addressCount"] = json!(sensitive.addresses.len());
@@ -1055,6 +1076,9 @@ pub fn read(
 mod tests {
     use super::*;
     use std::sync::atomic::AtomicBool;
+
+    /// The time the tests read at, in milliseconds since 1970.
+    const NOW: f64 = 1_764_000_000_000.0;
 
     fn put(path: &Path, text: &str) {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
@@ -1191,7 +1215,7 @@ mod tests {
         let (_, profile) = resolve(std::slice::from_ref(&source), "chrome", "Default").unwrap();
         assert_eq!(profile["name"], "Person 1");
         let (result, sensitive) =
-            read(&source, &profile, &kinds, None, None, Cancel(&stop)).unwrap();
+            read(&source, &profile, &kinds, None, None, NOW, Cancel(&stop)).unwrap();
         assert!(sensitive.is_empty());
         assert_eq!(result["profile"]["name"], "Person 1");
         assert!(result["bookmarks"].is_object());
@@ -1207,7 +1231,7 @@ mod tests {
         assert_eq!(result["warnings"][1]["kind"], "history");
         assert_eq!(result["warnings"][1]["code"], "empty");
         stop.store(true, std::sync::atomic::Ordering::Relaxed);
-        let cancelled = read(&source, &profile, &kinds, None, None, Cancel(&stop));
+        let cancelled = read(&source, &profile, &kinds, None, None, NOW, Cancel(&stop));
         assert_eq!(cancelled.err().map(|e| e.code), Some("cancelled"));
     }
 

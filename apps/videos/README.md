@@ -37,7 +37,7 @@ recordings in `public/clips` (one drawn scene: the update channel, since a dev b
 - **Score:** `scripts/music/bay-1.5.4.py` synthesizes it (numpy, scipy, ffmpeg) into `public/music/bay-1.5.4.wav`: a lo-fi
   groove at 85.7 BPM, so a bar is the intro's 2.8 s and the film is 16 bars, with a swell into every scene change.
 - **Recordings:** made in Bay Dev (`scripts/run-app`) with a staged profile, driven by `scripts/capture`: `ev` runs
-  JavaScript in the app through the dev harness (put a `perf-probe` file in Bay Dev's data folder first), `rec` pins the
+  JavaScript in the app through the dev harness (local builds only, `scripts/gpui/build-app.sh --release`; put a `perf-probe` file in Bay Dev's data folder first), `rec` pins the
   window and records it, `drag` makes a real drag with `cliclick`. Return, Escape and arrows only arrive through
   `osascript -e 'tell application "System Events" to key code …'`.
 

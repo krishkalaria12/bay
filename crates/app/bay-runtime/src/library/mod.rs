@@ -3,6 +3,8 @@
 pub mod actions;
 pub mod boosts;
 pub mod doc;
+pub mod import;
+pub mod kept;
 pub mod lists;
 
 pub use doc::{Easel, LibraryData, LibraryMedia};

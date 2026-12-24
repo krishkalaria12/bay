@@ -223,6 +223,7 @@ impl Pages {
         &self,
         b: &'a Browser,
         ready: &dyn Fn(&str) -> bool,
+        shown: &HashSet<String>,
     ) -> HashMap<&'a str, Wanted<'a>> {
         let mut wanted: HashMap<&'a str, Wanted<'a>> = HashMap::with_capacity(b.tabs.len());
         // Resolve a space's profile once, borrowing it until a new view needs its own copy.
@@ -255,6 +256,14 @@ impl Pages {
             let Some(t) = b.tabs.get(tab_id).filter(|t| t.wants_page()) else {
                 continue;
             };
+            // A blank tab costs a process and shows nothing: no page until it's shown or has an address.
+            if t.opens_blank()
+                && !shown.contains(tab_id)
+                && !self.mounted.contains_key(tab_id)
+                && !self.handed_off.contains_key(tab_id)
+            {
+                continue;
+            }
             wanted.insert(
                 tab_id,
                 Wanted {
@@ -275,13 +284,14 @@ impl Pages {
                 && !w.incognito
                 && !w.is_small()
         }) {
-            let Some(at) = b.space_order.iter().position(|id| *id == w.space_id) else {
+            let spaces = b.window_spaces(window_id);
+            let Some(at) = spaces.iter().position(|id| *id == w.space_id) else {
                 continue;
             };
             let neighbours = [at.checked_sub(1), Some(at + 1)]
                 .into_iter()
                 .flatten()
-                .filter_map(|i| b.space_order.get(i));
+                .filter_map(|i| spaces.get(i));
             for space in neighbours {
                 let Some(tab_id) = w.active_tab_ids.get(space) else {
                     continue;
@@ -324,7 +334,8 @@ impl Pages {
     ) -> Vec<PageOp> {
         // Closing a window mid-gesture can drop its view before the lift arrives.
         self.swiping.retain(|id| b.windows.contains_key(id));
-        let wanted = self.wanted(b, ready);
+        let shown = crate::lifecycle::shown_tabs(b);
+        let wanted = self.wanted(b, ready, &shown);
         let mut ops = Vec::new();
         // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
         for window_id in b.windows.keys() {
@@ -365,7 +376,6 @@ impl Pages {
             });
         }
 
-        let shown = crate::lifecycle::shown_tabs(b);
         let now = b.now();
         self.waiting = false;
         self.background.retain(|id, deadline| {
@@ -714,11 +724,12 @@ impl Pages {
                     },
                 );
             }
-            // The app's own keys pressed in the page (Esc) and its swipes: the app runs them (crate users, bay-app's
-            // commands).
+            // The app's own keys pressed in the page (Esc), a Tab out of it and its swipes: the app runs them (crate
+            // users, bay-app's commands).
             PageEvent::FullscreenPip { .. }
-            | PageEvent::FullscreenReturn(_)
+            | PageEvent::FullscreenReturn { .. }
             | PageEvent::Command { .. }
+            | PageEvent::TabOut { .. }
             | PageEvent::Swipe { .. }
             | PageEvent::Other => {
                 return Change::Nothing;
@@ -996,11 +1007,19 @@ pub enum PageEvent {
     FullscreenPip {
         frame: bool,
     },
-    /// The user came back to a page Picture in Picture took out of full screen: whether it went back in.
-    FullscreenReturn(bool),
+    /// The user came back to a page Picture in Picture took out of full screen: whether it went back in, and whether
+    /// its live video showed on the way (else a frame from before they left).
+    FullscreenReturn {
+        restored: bool,
+        live: bool,
+    },
     Crashed,
     /// A click into the page.
     Focus,
+    /// Tab went past the page's last control, or Shift-Tab past its first: the window's own come next.
+    TabOut {
+        backwards: bool,
+    },
     /// The page asked to be shown (its picture in picture's "back to tab").
     ActivateRequest,
     PeekLink {
@@ -1094,7 +1113,10 @@ impl PageEvent {
             "fullscreenPip" => Self::FullscreenPip {
                 frame: flag("frame"),
             },
-            "fullscreenReturn" => Self::FullscreenReturn(flag("restored")),
+            "fullscreenReturn" => Self::FullscreenReturn {
+                restored: flag("restored"),
+                live: flag("live"),
+            },
             "crashed" => Self::Crashed,
             "unresponsive" => Self::Unresponsive(true),
             "responsive" => Self::Unresponsive(false),
@@ -1112,6 +1134,9 @@ impl PageEvent {
                 text: text("text"),
             },
             "focus" => Self::Focus,
+            "tabOut" => Self::TabOut {
+                backwards: flag("backwards"),
+            },
             "activateRequest" => Self::ActivateRequest,
             "peekLink" => Self::PeekLink {
                 explicit: flag("explicit"),
@@ -1238,6 +1263,9 @@ pub fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
     }
 }
 
+/// Where `bay://downloads` goes: the Library's Downloads.
+const DOWNLOADS_PAGE: &str = "bay://library?q=downloads";
+
 /// A tab going to one of the app's pages takes its address and title, with nothing loading and no Back or Forward
 /// (tabCommands.ts syncInternalPage). False when it already had them, or isn't going to one. An Easel keeps the page's
 /// own title until the Library comes.
@@ -1249,6 +1277,10 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
     let Some(page) = bay_state::model::internal_page_of(url) else {
         return false;
     };
+    if page == "downloads" {
+        b.navigate(tab_id, DOWNLOADS_PAGE, false);
+        return sync_internal_page(b, tab_id);
+    }
     let title = bay_state::model::INTERNAL_PAGES
         .iter()
         .find(|(id, _)| *id == page)
@@ -1280,6 +1312,9 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
 
 /// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
 pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
+    if page == "downloads" {
+        return crate::library::actions::open_library_page(b, window_id, Some("downloads"));
+    }
     let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
         b.tabs
             .get(id)

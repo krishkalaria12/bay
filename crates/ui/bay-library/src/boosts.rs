@@ -5,8 +5,12 @@ use std::{cell::Cell, rc::Rc};
 
 use bay_runtime::boosts::{self as model, Boost};
 use bay_theme::Theme;
+use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use gpui::{AnyElement, App, AppContext, Context, Entity, Global, Window, div, prelude::*, px};
+use bay_widgets::ui::ink;
+use gpui::{
+    AnyElement, App, AppContext, Context, Entity, Global, Subscription, Window, div, prelude::*, px,
+};
 use serde_json::{Value, json};
 
 use crate::BoostPages;
@@ -29,7 +33,7 @@ struct Editor {
     script: Entity<TextInput>,
     /// Code, in place of the Look (session.view).
     code: bool,
-    /// The advanced colour sliders show.
+    /// The advanced color sliders show.
     advanced: bool,
     /// The script changed while on: the page reloads to run it.
     dirty_script: bool,
@@ -38,6 +42,8 @@ struct Editor {
     review: Option<(String, Option<bool>)>,
     element_undo: Vec<elements::Batch>,
     wheel_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
+    /// Writes what was typed when a window closes, which may take this editor with it.
+    _window_closed: Subscription,
 }
 
 fn now_ms() -> f64 {
@@ -54,11 +60,7 @@ fn boost(id: &str, cx: &App) -> Option<Boost> {
 
 fn patch(id: &str, patch: Value, cx: &mut App) {
     let now = now_ms();
-    crate::library::change_boosts(cx, |d| model::patch(&mut d.0, id, &patch, now));
-}
-
-pub fn available(url: &str) -> bool {
-    model::for_url(url).is_some() && bay_platform::data_dir().is_some()
+    crate::library::keep_boost_edit(cx, |d| model::patch(&mut d.0, id, &patch, now));
 }
 
 /// Opens the selected Boost, or creates the site's first one. A fresh request always creates one.
@@ -68,14 +70,14 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
         crate::show(
             cx,
             window_id,
-            bay_host::Toast::plain("Couldn't Open Boosts").message(message),
+            bay_host::Toast::plain("Couldn’t open Boosts").message(message),
         );
         return;
     }
     let Some((tab, site)) = ({
         let b = host.store(cx);
         b.active_tab_id(window_id, None).and_then(|tab| {
-            available(b.shown_address(&tab))
+            bay_platform::boosts::available(b.shown_address(&tab))
                 .then(|| model::for_url(b.shown_address(&tab)))
                 .flatten()
                 .map(|host| (tab, host))
@@ -93,12 +95,12 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
     let selected = found.or_else(|| {
         let id = format!("boost-{}", crate::easel::fresh_id());
         let b = model::new_boost(&id, &site, now_ms(), "My Boost")?;
-        crate::library::change_boosts(cx, |d| {
+        crate::library::try_change_boosts(cx, |d| {
             model::put(&mut d.0, &b);
             d.set_on(true);
             true
-        });
-        Some(b)
+        })
+        .then_some(b)
     });
     let Some(selected) = selected else { return };
     show(host, window_id, &tab, &selected, cx);
@@ -108,6 +110,7 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
 /// The editor for `b` over the tab's page, in place of its site controls.
 fn show(host: &Host, window: &str, tab: &str, b: &Boost, cx: &mut App) {
     host.close_site(tab, cx);
+    take_editor(window, cx);
     let editor = cx.new(|cx| Editor::new(host.clone(), window, tab, b, cx));
     cx.default_global::<Editors>()
         .0
@@ -121,15 +124,15 @@ pub fn overlay(window: &str, tab_id: &str, cx: &App) -> Option<AnyElement> {
     (e.tab == tab_id && e.valid(cx)).then(|| {
         div()
             .absolute()
-            .top(px(10.))
-            .right(px(10.))
-            .bottom(px(10.))
+            .top(px(space::ITEM))
+            .right(px(space::ITEM))
+            .bottom(px(space::ITEM))
             .child(editor.clone())
             .into_any_element()
     })
 }
 
-/// Keeps each shown page's palette and winning colour transform with its space, including newly remounted pages.
+/// Keeps each shown page's palette and winning color transform with its space, including newly remounted pages.
 pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
     use std::cell::RefCell;
     use std::hash::{Hash, Hasher};
@@ -205,6 +208,12 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
     });
 }
 
+/// Takes the window's editor away, what was typed in it written.
+fn take_editor(window: &str, cx: &mut App) {
+    cx.default_global::<Editors>().0.remove(window);
+    crate::library::flush_boosts(cx);
+}
+
 /// Closes the editor in `window`. From one of the editor's own listeners, use `Editor::close`.
 fn close(window: &str, cx: &mut App) {
     let editor = cx
@@ -224,7 +233,7 @@ fn editor_on(tab: &str, cx: &App) -> Option<Entity<Editor>> {
 
 /// Closes the editor in `window` over `tab`, its picker gone from the page.
 fn close_on(host: &dyn BoostPages, window: &str, tab: &str, cx: &mut App) {
-    cx.default_global::<Editors>().0.remove(window);
+    take_editor(window, cx);
     host.evaluate_picker(tab, &model::picker::picker(None, None));
     cx.refresh_windows();
 }
@@ -366,8 +375,8 @@ fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &m
                 crate::show(
                     cx,
                     &window,
-                    bay_host::Toast::plain("Couldn't Export the Boost")
-                        .message("The file couldn't be saved. Try another folder."),
+                    bay_host::Toast::plain("Couldn’t export the Boost")
+                        .message("The file couldn’t be saved. Try another folder."),
                 )
             });
         }
@@ -398,12 +407,12 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Couldn't Import the Boost")
-                .message("The file isn't a Boost from Bay or Zen."),
+            bay_host::Toast::plain("Couldn’t import the Boost")
+                .message("The file isn’t a Boost from Bay or Zen."),
         );
         return;
     };
-    crate::library::change_boosts(cx, |d| {
+    let saved = crate::library::try_change_boosts(cx, |d| {
         model::put(&mut d.0, &imported);
         model::set_script(
             &mut d.0,
@@ -412,13 +421,16 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         );
         true
     });
+    if !saved {
+        return;
+    }
     let current_host = model::for_url(host.store(cx).shown_address(tab));
     if current_host.as_deref() != Some(imported.host.as_str()) {
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Boost Imported").message(format!(
-                "It's for {}. Find it in Library › Boosts.",
+            bay_host::Toast::plain("Boost imported").message(format!(
+                "It’s for {}. Find it in Library › Boosts.",
                 imported.host
             )),
         );
@@ -429,7 +441,7 @@ fn finish_import(host: &Host, window: &str, tab: &str, site: &str, contents: &st
         crate::show(
             cx,
             window,
-            bay_host::Toast::plain("Boost Imported")
+            bay_host::Toast::plain("Boost imported")
                 .message("Its JavaScript is off until you turn it on in Code."),
         );
     }
@@ -455,7 +467,7 @@ impl Editor {
     /// Closes this editor, its picker gone from the page. Its listeners already hold the entity,
     /// so nothing here may read it from `cx`: GPUI panics on that.
     fn close(&self, cx: &mut App) {
-        cx.default_global::<Editors>().0.remove(&self.window);
+        take_editor(&self.window, cx);
         self.host
             .boost_pages(cx)
             .evaluate_picker(&self.tab, &model::picker::picker(None, None));
@@ -475,6 +487,8 @@ impl Editor {
                 cx,
             );
             f.set_multiline(7, cx);
+            f.set_tab_navigation(true, cx);
+            f.set_accessibility_label("CSS", cx);
             f.set_text(b.css.clone(), cx);
             f
         });
@@ -487,6 +501,8 @@ impl Editor {
                 cx,
             );
             f.set_multiline(7, cx);
+            f.set_tab_navigation(true, cx);
+            f.set_accessibility_label("JavaScript", cx);
             f.set_text(script_code, cx);
             f
         });
@@ -501,7 +517,7 @@ impl Editor {
             let text = f.read(cx).text().to_owned();
             let on = crate::library::state(cx)
                 .is_some_and(|s| model::script(&s.boosts.0, &e.id).enabled);
-            crate::library::change_boosts(cx, |d| {
+            crate::library::keep_boost_edit(cx, |d| {
                 model::set_script(&mut d.0, &e.id, &json!({"code":text}))
             });
             if on {
@@ -526,6 +542,7 @@ impl Editor {
             review: None,
             element_undo: Vec::new(),
             wheel_bounds: Rc::new(Cell::new(None)),
+            _window_closed: cx.on_window_closed(|cx, _| crate::library::flush_boosts(cx)),
         }
     }
 
@@ -566,7 +583,7 @@ impl Editor {
             });
         } else {
             let editor = cx.weak_entity();
-            bay_host::host(cx).when_confirmed(bay_runtime::prompts::dialog::ConfirmOptions::new("Run JavaScript in Boosts?", "Scripts can read and change pages on this site, including information you enter. Only run code you trust. Scripts stay on this Mac.", "Allow Scripts").within(&self.window), cx, Box::new(move |cx| {
+            bay_host::host(cx).when_confirmed(bay_runtime::prompts::dialog::ConfirmOptions::new("Run JavaScript in Boosts?", "Scripts can read and change pages on this site, including information you enter. Only run code you trust. Scripts stay on this device.", "Allow Scripts").within(&self.window), cx, Box::new(move |cx| {
                 let _ = editor.update(cx, |e, cx| {
                     if !e.valid(cx) { return }
                     crate::library::change_boosts(cx, |d| {
@@ -597,16 +614,18 @@ impl Render for Editor {
         let Some(b) = boost(&self.id, cx) else {
             return div().into_any_element();
         };
+        let roles = theme.roles(Ground::Panel);
+        let selection = bay_theme::Rgba {
+            a: 0.3,
+            ..roles.accent
+        };
+        let [least, most] = view::CODE_HEIGHT;
         for field in [&self.css, &self.script] {
             field.update(cx, |field, cx| {
-                field.style(bay_widgets::color(&theme.text_tertiary).into(), 11., cx);
-                field.set_metrics(15., 0., cx);
-                field.set_ink(
-                    bay_widgets::color(&theme.text_primary).into(),
-                    bay_widgets::color(&theme.selection).into(),
-                    cx,
-                );
-                field.set_multiline_height(134., 264., cx);
+                field.style(ink(roles.text_faint).into(), TextRole::Badge.size(), cx);
+                field.set_ink(ink(roles.text).into(), ink(selection).into(), cx);
+                field.set_metrics(view::CODE_LINE, 0., cx);
+                field.set_multiline_height(least, most, cx);
             });
         }
         view::panel(self, &b, &theme, window, cx)

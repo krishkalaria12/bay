@@ -47,4 +47,28 @@ expect(updater.channel == "stable", "The channel can change after the pending up
 expect(updater.allowedChannels(for: controller.updater).isEmpty, "Stable excludes nightly appcast items")
 updater.setChannel("nightly")
 expect(updater.allowedChannels(for: controller.updater) == ["nightly"], "Nightly permits nightly appcast items")
-print("PASS: channel selection, pending-install guard, and Sparkle channel filtering")
+
+let bay = "https://baybrowser.in/appcast.xml"
+let other = "https://example.invalid/appcast.xml"
+let local = "http://127.0.0.1:9462/appcast.xml"
+func feed(_ environment: String? = nil, _ preference: String? = nil, isolated: Bool = false, background: Bool = false, plist: String? = bay) -> String? {
+  AppUpdater.feed(environment: environment, preference: preference, isolated: isolated, background: background, plist: plist)
+}
+expect(feed() == bay, "A normal copy reads its own feed")
+expect(feed(other, other) == bay, "A normal copy ignores both overrides")
+expect(feed(local, local) == bay, "A normal copy ignores a local feed")
+expect(feed(plist: "http://baybrowser.in/appcast.xml") == nil, "A normal copy needs https")
+expect(feed(plist: local) == nil, "A normal copy needs https on this Mac too")
+expect(feed(plist: nil) == nil && feed(plist: "") == nil, "No feed, no checks")
+expect(feed(other, background: true)?.hasPrefix("https://github.com/krishkalaria12/bay/releases/latest/") == true, "A background copy reads the release's feed")
+expect(feed(isolated: true) == nil, "A test copy checks nothing by default")
+expect(feed(isolated: true, background: true) == nil, "Nor does one in the background")
+expect(feed(other, isolated: true) == other && feed(nil, other, isolated: true) == other, "A test copy takes either override")
+expect(feed(local, other, isolated: true, background: true) == local, "The environment comes first")
+for address in ["http://localhost:8000/a.xml", "http://LOCALHOST/a.xml", "http://[::1]:8000/a.xml", local] {
+  expect(feed(address, isolated: true) == address, "A test copy may read \(address)")
+}
+for address in ["http://example.invalid/a.xml", "http://localhost@example.invalid/a.xml", "http://127.0.0.1.example.invalid/a.xml", "file:///tmp/a.xml", "localhost/a.xml", ""] {
+  expect(feed(address, isolated: true) == nil, "A test copy refuses \(address)")
+}
+print("PASS: channel selection, pending-install guard, Sparkle channel filtering, and the choice of feed")

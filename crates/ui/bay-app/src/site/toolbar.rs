@@ -5,11 +5,15 @@ use crate::app::Shell;
 use crate::window::BrowserWindow;
 use bay_runtime::toolbar_auto_hide::{Frame, Mode, Toolbar};
 use bay_theme::Theme;
+use bay_theme::design::{TextRole, corner};
 use bay_widgets::color;
+use bay_widgets::ui::{Ring, focus_ring, ink, typed};
 use gpui::{
     AnyElement, App, BorrowAppContext, Context, Entity, Global, SharedString, div, prelude::*, px,
 };
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "harness")]
+use serde_json::json;
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -84,6 +88,7 @@ pub fn moving(cx: &App) -> bool {
         .is_some_and(|s| s.tabs.values().any(|t| t.moving(now)))
 }
 
+#[cfg(feature = "harness")]
 pub fn describe(tab: &str, cx: &App) -> Value {
     cx.try_global::<State>()
         .and_then(|s| s.frames.get(tab))
@@ -147,6 +152,9 @@ pub fn layer(
         bay_runtime::site::controls::host_of(Some(&url))
     };
     let room = full_height - STRIP_HEIGHT;
+    // The pane's own card is behind the bar down to the page. Only over the page does the bar need its own.
+    let foot = full_height - room * frame.bar as f32;
+    let page_top = full_height - room * frame.page as f32;
     let (over, out, click) = (tab.to_owned(), tab.to_owned(), tab.to_owned());
     let mut layer = div()
         .absolute()
@@ -160,15 +168,26 @@ pub fn layer(
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(full_height - room * frame.bar as f32))
-                .bg(color(&theme.card))
+                .h(px(foot))
                 .occlude(),
-        );
+        )
+        .when(foot > page_top, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(page_top))
+                    .left_0()
+                    .right_0()
+                    .h(px(foot - page_top))
+                    .bg(color(&theme.card)),
+            )
+        });
     if frame.mode == Mode::Collapsed {
         let fade =
             bay_runtime::motion::interpolate(frame.fade, &[0., 0.5, 1.], &[0., 0., 1.]) as f32;
+        let r = &super::toolbar_roles(theme, &url);
         layer = layer.child(
-            div()
+            typed(div(), TextRole::Badge)
                 .id("collapsed-toolbar")
                 .absolute()
                 .top_0()
@@ -178,10 +197,13 @@ pub fn layer(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.))
-                .text_color(color(&theme.text_secondary))
+                .text_color(ink(r.text_second))
                 .role(gpui::Role::Button)
                 .aria_label("Show Address Bar")
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(focus_ring(Ring::Within(corner::CONTROL), r))
                 .on_hover(move |on, _, cx| hover(&over, *on, cx))
                 .on_click(move |_, _, cx| reveal(&click, cx))
                 .child(div().opacity(fade).child(SharedString::from(host))),

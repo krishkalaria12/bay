@@ -1,13 +1,23 @@
 //! The crate layers (ARCHITECTURE.md): each crate may depend only on its own layer and the ones below it, GPUI only
-//! from the UI up, and an async runtime or HTTP client only in the tools (any crate's tests may use one).
+//! from the UI up, and an async runtime or HTTP client only in the tools (any crate's tests may use one). In the UI,
+//! a screen uses the shared crates and never another screen, so what two of them draw has one home. The core also reads no
+//! clock (`clocks`).
 
 use std::path::Path;
 use std::process::Command;
 
 use serde_json::Value;
 
+use crate::clocks;
+
 /// Lowest first: a layer may use itself and every layer before it.
 const ORDER: &[&str] = &["core", "platform", "app", "ui", "ffi", "tools"];
+
+/// The UI crates every screen may use.
+const SHARED_UI: &[&str] = &["bay-widgets", "bay-platform", "bay-host", "bay-parts"];
+
+/// The UI crate that puts the screens together.
+const APP: &str = "bay-app";
 
 /// Third-party crates a layer below `from` may not use, by name prefix.
 const KEPT_UP: &[(&str, &str)] = &[
@@ -59,9 +69,14 @@ pub fn check(repo: &Path) -> Result<(), String> {
             // Tests may reach for a runtime or client; only what ships keeps to the layers.
             let shipped = dependency["kind"].as_str() != Some("dev");
             let problem = match layer(used) {
-                Some(to) => {
-                    (!may_use(from, to)).then(|| format!("{name} ({from}) uses {used} ({to})"))
+                Some(to) if !may_use(from, to) => {
+                    Some(format!("{name} ({from}) uses {used} ({to})"))
                 }
+                Some("ui") if from == "ui" && !may_draw_with(name, used) => Some(format!(
+                    "{name} uses {used}, another screen: move what they share to bay-parts or bay-widgets, or ask \
+                     the app for it through a host trait"
+                )),
+                Some(_) => None,
                 None if !shipped => None,
                 None => KEPT_UP
                     .iter()
@@ -76,7 +91,7 @@ pub fn check(repo: &Path) -> Result<(), String> {
 
     if problems.is_empty() {
         println!("layers: {} crates keep to their layers", crates.len());
-        Ok(())
+        clocks::check(repo)
     } else {
         problems.sort();
         problems.dedup();
@@ -107,9 +122,23 @@ fn may_use(from: &str, to: &str) -> bool {
     }
 }
 
+/// Whether one UI crate may depend on another.
+fn may_draw_with(name: &str, used: &str) -> bool {
+    name == APP || SHARED_UI.contains(&used)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_screen_uses_the_shared_crates_and_no_other_screen() {
+        assert!(may_draw_with("bay-library", "bay-parts"));
+        assert!(may_draw_with("bay-app", "bay-library"));
+        assert!(!may_draw_with("bay-capture", "bay-library"));
+        assert!(!may_draw_with("bay-parts", "bay-settings"));
+        assert!(!may_draw_with("bay-library", "bay-app"));
+    }
 
     #[test]
     fn layers_use_only_themselves_and_below() {

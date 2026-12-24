@@ -28,7 +28,7 @@ bay-calendar.workspace = true
 bay-capture.workspace = true
 bay-command-bar.workspace = true
 bay-core.workspace = true
-bay-dev.workspace = true
+bay-dev = { workspace = true, optional = true }
 bay-engine.workspace = true
 bay-extensions.workspace = true
 bay-host.workspace = true
@@ -40,6 +40,7 @@ bay-media.workspace = true
 bay-new-tab.workspace = true
 bay-onboarding.workspace = true
 bay-pages.workspace = true
+bay-parts.workspace = true
 bay-platform.workspace = true
 bay-plugins-ui.workspace = true
 bay-plugins.workspace = true
@@ -78,6 +79,9 @@ gpui_platform_linux.workspace = true
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
 
 [features]
+# The dev harness: scripts drive the app through files in BAY_DATA_DIR. Off in every shipped build;
+# scripts/gpui/build-app.sh turns it on for development and --release bundles.
+harness = ["dep:bay-dev"]
 chromium-host-tests = ["bay-engine/chromium-host-tests", "bay-platform/chromium-host-tests"]
 
 [lints]

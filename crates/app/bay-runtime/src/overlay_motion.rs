@@ -92,6 +92,9 @@ pub struct ToastMotion {
 }
 
 impl ToastMotion {
+    /// How long one takes to go, in seconds.
+    pub const LEAVE: f64 = 0.220;
+
     pub fn new(now: f64) -> Self {
         Self {
             entered: now,
@@ -104,7 +107,7 @@ impl ToastMotion {
             if reduced {
                 return 0.;
             }
-            let t = ((now - at) / 0.220).clamp(0., 1.);
+            let t = ((now - at) / Self::LEAVE).clamp(0., 1.);
             return from * (1. - t * t);
         }
         if reduced {
@@ -122,7 +125,7 @@ impl ToastMotion {
 
     pub fn gone(&self, now: f64, reduced: bool) -> bool {
         self.leaving
-            .is_some_and(|(at, _)| reduced || now - at >= 0.220)
+            .is_some_and(|(at, _)| reduced || now - at >= Self::LEAVE)
     }
 
     pub fn moving(&self, now: f64, reduced: bool) -> bool {

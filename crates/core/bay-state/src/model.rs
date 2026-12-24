@@ -210,6 +210,15 @@ impl Tab {
             && internal_page_of(self.destination()).is_none()
     }
 
+    /// It would only load about:blank. A page a site or tool already made (`adopt_id`) is real, whatever its address.
+    pub fn opens_blank(&self) -> bool {
+        self.adopt_id.is_none()
+            && self
+                .navigation
+                .as_ref()
+                .is_some_and(|n| n.url == "about:blank")
+    }
+
     /// The tab's name in the sidebar and the window's title: its own name, else its site (store/model.ts tabLabel).
     pub fn label(&self) -> String {
         if let Some(title) = self.custom_title.as_ref().filter(|t| !t.is_empty()) {
@@ -250,12 +259,15 @@ impl Tab {
 }
 
 /// The app's own pages (store/internalPages.ts): drawn by the app, never in a web page.
-pub const INTERNAL_PAGES: [(&str, &str); 5] = [
+pub const INTERNAL_PAGES: &[(&str, &str)] = &[
     ("library", "Library"),
     ("easel", "Easel"),
     ("history", "History"),
     ("bookmarks", "Bookmarks"),
     ("downloads", "Downloads"),
+    // Every shared control in every state, while building the app.
+    #[cfg(debug_assertions)]
+    ("design", "Design"),
 ];
 
 /// The app page `url` opens (`bay://history?q=…` is "history"), if it is one.
@@ -394,27 +406,85 @@ pub struct LocalFilePin {
     pub extra: Extra,
 }
 
+/// Up to four tabs side by side or one above another, in slots. A slot has one pane, or a stack of them across it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "SavedSplit", into = "SavedSplit")]
 pub struct SplitView {
     pub id: String,
     pub tab_ids: Vec<String>,
     /// "horizontal" or "vertical".
     pub orientation: String,
-    #[serde(default)]
+    /// Each slot's share.
     pub sizes: Vec<JsNumber>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stack: Option<SplitStack>,
+    pub stacks: Vec<SplitStack>,
+    pub extra: Extra,
+}
+
+impl SplitView {
+    /// The stack whose first pane is the split's `index`th.
+    pub fn stack_at(&self, index: usize) -> Option<&SplitStack> {
+        self.stacks.iter().find(|s| s.index.0 == index as f64)
+    }
+
+    pub(crate) fn stack_at_mut(&mut self, index: usize) -> Option<&mut SplitStack> {
+        self.stacks.iter_mut().find(|s| s.index.0 == index as f64)
+    }
+}
+
+/// The panes that share a slot: where the first is in the split's tabs, and each one's share.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SplitStack {
+    pub index: JsNumber,
+    pub sizes: Vec<JsNumber>,
     #[serde(flatten)]
     pub extra: Extra,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SplitStack {
-    pub index: JsNumber,
-    pub sizes: [JsNumber; 2],
+/// A split as sessions hold it. Versions before four panes know one stacked pair, as `stack`, and can't read a session
+/// with anything else there, so other stacks are in `stacks`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedSplit {
+    id: String,
+    tab_ids: Vec<String>,
+    orientation: String,
+    #[serde(default)]
+    sizes: Vec<JsNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stack: Option<SplitStack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stacks: Vec<SplitStack>,
     #[serde(flatten)]
-    pub extra: Extra,
+    extra: Extra,
+}
+
+impl From<SavedSplit> for SplitView {
+    fn from(saved: SavedSplit) -> Self {
+        Self {
+            id: saved.id,
+            tab_ids: saved.tab_ids,
+            orientation: saved.orientation,
+            sizes: saved.sizes,
+            stacks: saved.stack.into_iter().chain(saved.stacks).collect(),
+            extra: saved.extra,
+        }
+    }
+}
+
+impl From<SplitView> for SavedSplit {
+    fn from(split: SplitView) -> Self {
+        let mut stacks = split.stacks;
+        let pair = matches!(stacks.as_slice(), [only] if only.sizes.len() == 2);
+        Self {
+            id: split.id,
+            tab_ids: split.tab_ids,
+            orientation: split.orientation,
+            sizes: split.sizes,
+            stack: if pair { stacks.pop() } else { None },
+            stacks,
+            extra: split.extra,
+        }
+    }
 }
 
 /// What a closed tab keeps of its tab, to reopen it.
@@ -642,4 +712,13 @@ pub struct Download {
     pub renamed_from: Option<String>,
     #[serde(flatten)]
     pub extra: Extra,
+}
+
+impl Download {
+    /// The engine profile whose record it is; `None` for one the engine keeps no record of (WebKit's).
+    pub fn engine_profile(&self) -> Option<&str> {
+        self.extra
+            .get("engineProfile")
+            .and_then(serde_json::Value::as_str)
+    }
 }

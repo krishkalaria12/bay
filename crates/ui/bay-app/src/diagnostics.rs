@@ -36,6 +36,10 @@ struct Diagnostics {
     gone: u64,
     freezes: u8,
     launch_ms: Option<u64>,
+    /// How the saved session loaded (session_loaded).
+    session_load: Option<&'static str>,
+    /// Turns of the app's own clock since the last summary: an idle Bay has about one a minute.
+    wakeups: u64,
     memory: Value,
     next_probe: u64,
     next_engine: u64,
@@ -62,8 +66,9 @@ fn elapsed() -> u64 {
 pub fn context(b: &bay_state::Browser, system: System) {
     STATE.with_borrow_mut(|s| {
         s.system = system;
-        s.tabs = b.tabs.len();
-        s.windows = b.windows.len();
+        let there = b.regular_counts();
+        s.tabs = there.tabs;
+        s.windows = there.windows;
     });
 }
 fn pressure(system: System) -> &'static str {
@@ -77,7 +82,29 @@ pub fn painted() -> bool {
     STATE.with_borrow(|s| s.launch_ms.is_some())
 }
 pub fn launch() -> Value {
-    STATE.with_borrow(|s|json!({"launch_ms":s.launch_ms.unwrap_or_else(elapsed),"memory_gb":s.system.physical_memory>>30,"tabs":s.tabs,"windows":s.windows}))
+    STATE.with_borrow(|s|json!({"launch_ms":s.launch_ms.unwrap_or_else(elapsed),"memory_gb":s.system.physical_memory>>30,"tabs":s.tabs,"windows":s.windows,"session_load":s.session_load.unwrap_or("ok")}))
+}
+/// How launch found the saved session, for `app_launched`.
+pub fn session_loaded(problem: Option<&bay_runtime::saver::LaunchProblem>) {
+    use bay_runtime::saver::LaunchProblem;
+    let found = match problem {
+        None => "ok",
+        Some(LaunchProblem::SetAside {
+            other_version: true,
+            ..
+        }) => "other_version",
+        Some(LaunchProblem::SetAside { .. }) => "damaged",
+        Some(LaunchProblem::NotSaving(_)) => "unreadable",
+    };
+    STATE.with_borrow_mut(|s| s.session_load = Some(found));
+}
+/// The app's clock turned.
+pub fn woke() {
+    STATE.with_borrow_mut(|s| {
+        if s.epoch.is_some() {
+            s.wakeups += 1;
+        }
+    });
 }
 pub fn hit(field: &'static str) {
     add(field, 1);
@@ -223,8 +250,16 @@ pub fn page_event(
         PageEvent::Fullscreen(true) => hit("fullscreen_entered"),
         PageEvent::FullscreenPip { frame: true } => hit("fullscreen_pip_with_frame"),
         PageEvent::FullscreenPip { frame: false } => hit("fullscreen_pip_without_frame"),
-        PageEvent::FullscreenReturn(true) => hit("fullscreen_restored"),
-        PageEvent::FullscreenReturn(false) => hit("fullscreen_restore_failed"),
+        PageEvent::FullscreenReturn { restored, live } => {
+            if *restored {
+                hit("fullscreen_restored");
+            } else {
+                hit("fullscreen_restore_failed");
+            }
+            if *live {
+                hit("fullscreen_returned_live");
+            }
+        }
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
         PageEvent::SplitLink(_) => hit("split_links_opened"),
         PageEvent::Crashed => {
@@ -286,6 +321,21 @@ pub fn performance() -> Value {
         }
         if let Some(max) = bay_adblock::take_max_prune_candidates() {
             out["blocker_max_prune_candidates"] = json!(max);
+        }
+        for (key, panics) in [
+            ("blocker_panics_caught", bay_adblock::guard::take_caught()),
+            (
+                "plugin_panics_caught",
+                bay_runtime::plugin_resources::take_caught(),
+            ),
+        ] {
+            if s.epoch.is_some() && panics > 0 {
+                out[key] = json!(panics);
+            }
+        }
+        let wakeups = std::mem::take(&mut s.wakeups);
+        if wakeups > 0 {
+            out["wakeups"] = json!(wakeups);
         }
         for (key, value) in std::mem::take(&mut s.engine_speed) {
             out[key] = json!(value);
@@ -519,6 +569,7 @@ fn take_engine(force: bool) {
                 for field in [
                     "engine_rejected",
                     "engine_process_gone",
+                    "engine_pip_skips",
                     "omnibox_ok",
                     "omnibox_failed",
                     "omnibox_blocked",
@@ -598,6 +649,7 @@ pub fn copy_last(cx: &mut gpui::App) {
         crate::site::copy_text(&content, cx);
     }
 }
+#[cfg(feature = "harness")]
 pub fn force_freeze() {
     if std::env::var_os("BAY_DATA_DIR").is_some() {
         let _scope = span("forced");

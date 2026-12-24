@@ -12,6 +12,7 @@ namespace bay {
 struct EngineTotals {
   uint32_t rejected = 0;
   uint32_t process_gone = 0;
+  uint32_t pip_skips = 0;
   uint32_t suggest_ok = 0;
   uint32_t suggest_failed = 0;
   uint32_t suggest_blocked = 0;

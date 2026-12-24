@@ -16,7 +16,7 @@ const SETTINGS: &str = "settings";
 /// A terminal request can arrive without a Settings window. Keep consent in
 /// Bay's focused window, even when it contains a plugin layout.
 pub(super) fn parent(options: ConfirmOptions, cx: &App) -> ConfirmOptions {
-    if bay_settings::window(cx).is_some() {
+    if bay_host::host(cx).settings_open(cx) {
         options.within(SETTINGS)
     } else {
         options
@@ -32,7 +32,7 @@ pub fn choose(cx: &mut App) {
             bay_platform::files::choose_folder_titled(
                 parent,
                 "Add Plugin",
-                "Choose a plugin's folder: the one with its manifest.json. Bay keeps a copy of it.",
+                "Choose a plugin’s folder: the one with its manifest.json. Bay keeps a copy of it.",
                 done,
             )
         },
@@ -49,7 +49,7 @@ pub fn add(folder: &Path, cx: &mut App) {
 }
 
 pub(super) fn error(message: &str, cx: &mut App) {
-    let options = ConfirmOptions::new("Bay couldn’t change the plugin", message, "OK");
+    let options = ConfirmOptions::notice("Bay couldn’t change the plugin", message);
     bay_host::host(cx).when_confirmed(parent(options, cx), cx, Box::new(|_| {}));
 }
 
@@ -108,7 +108,7 @@ pub(super) fn review(prepared: Prepared, cx: &mut App) {
             manifest.name, manifest.version
         ),
         can.join("\n"),
-        "Settings › Plugins turns it off or removes it.".to_owned(),
+        "Settings › Extensions & Apps › Plugins turns it off or removes it.".to_owned(),
     ]
     .into_iter()
     .filter(|s| !s.is_empty())

@@ -2,6 +2,7 @@
 use crate::{app::Shell, host::ShellHost};
 use bay_space_panel::{SpacePanel, SpacePanelHost};
 use gpui::{App, AppContext, Entity};
+#[cfg(feature = "harness")]
 use serde_json::Value;
 
 impl SpacePanelHost for ShellHost {
@@ -53,6 +54,7 @@ pub fn open_icon(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mu
     });
 }
 
+#[cfg(feature = "harness")]
 pub fn describe(shell: &Shell, cx: &App) -> Value {
     let Some(window) = shell.store.resolve_window_id(None) else {
         return Value::Null;
@@ -69,6 +71,7 @@ pub fn describe(shell: &Shell, cx: &App) -> Value {
     bay_space_panel::describe(panel, cx)
 }
 
+#[cfg(feature = "harness")]
 pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) {
     let Some(window) = shell
         .read(cx)

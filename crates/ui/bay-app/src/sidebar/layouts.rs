@@ -120,7 +120,7 @@ pub fn layout(
         expanded,
     );
     if inputs.outside.buttons {
-        layout.add_room_under("divider", crate::tidy::divider::BUTTONS_GAP);
+        crate::tidy::divider::make_room(&mut layout);
     }
     let layout = Rc::new(layout);
     KEPT_LAYOUTS.with_borrow_mut(|kept| {

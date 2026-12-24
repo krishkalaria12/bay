@@ -5,7 +5,9 @@ pub mod files;
 pub mod notifications;
 
 use gpui::{App, Context, Entity};
-use serde_json::{Value, json};
+use serde_json::Value;
+#[cfg(feature = "harness")]
+use serde_json::json;
 
 use crate::app::Shell;
 
@@ -51,6 +53,7 @@ pub fn window_focused(cx: &mut Context<Shell>) {
 }
 
 /// `{"app": "mac", "area": …, "do": …}`: a check of one of these.
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
     match command["area"].as_str().unwrap_or_default() {
         "files" => files::dev(command, shell, cx),

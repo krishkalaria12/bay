@@ -7,7 +7,7 @@ const url = `${site.url}/privacy/`;
 const title = "Privacy";
 const description =
   "What Bay keeps on your computer, what it sends and when: update checks, crash reports only if you turn them on, and pages only when you share them.";
-const updated = "2026-12-12";
+const updated = "2026-12-24";
 
 // The app's own list (crates/ui/bay-app/src/settings/panes/privacy.rs, WHATS_SENT) says the same in
 // Settings › Privacy & Security.
@@ -165,9 +165,9 @@ const schema: JsonLd[] = [
               sharing off stops it at once and deletes anything still waiting to be sent.
             </p>
             <p>
-              Even with sharing off, the desktop and phone apps send a daily count with a fresh random ID, version, channel,
-              operating system family and major version, processor type and first-use, weekly and monthly flags. We keep
-              only totals for this count.
+              The desktop and phone apps also send a daily count with a fresh random ID, version, channel, operating system
+              family and major version, processor type and first-use, weekly and monthly flags. We keep only totals for this
+              count. It has its own switch next to sharing, on until you turn it off. With both off, Bay sends no usage data.
             </p>
             <p>
               We keep individual events for 14 days on our current plan, up to 30 days if we upgrade. Crashes, freezes and

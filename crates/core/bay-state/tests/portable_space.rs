@@ -6,6 +6,11 @@ use bay_state::{
 };
 use serde_json::{Value, json};
 
+/// The tests' clock, in milliseconds since 1970.
+fn now() -> f64 {
+    1_764_000_000_000.0
+}
+
 fn nested() -> Value {
     json!({
         "format":"bay-space","version":1,"name":"Research","color":"plum","icon":"🔭",
@@ -25,7 +30,7 @@ fn nested() -> Value {
 
 #[test]
 fn desktop_mobile_restart_desktop_preserves_nested_content_and_remaps_ids() {
-    let mut desktop = Browser::new(resolve_typed);
+    let mut desktop = Browser::new(resolve_typed, now);
     let doc = nested().to_string();
     let before = desktop.to_session();
     let p = desktop.import_space_preview(&doc).unwrap();
@@ -93,7 +98,7 @@ fn desktop_mobile_restart_desktop_preserves_nested_content_and_remaps_ids() {
 
 #[test]
 fn empty_folders_keep_their_place_before_a_row_after_a_phone_restart() {
-    let mut desktop = Browser::new(resolve_typed);
+    let mut desktop = Browser::new(resolve_typed, now);
     let window = desktop.create_window(Default::default());
     let source = json!({
         "format":"bay-space","version":1,"name":"Reading","color":"blue",
@@ -165,7 +170,7 @@ fn unsupported_layouts_flatten_without_losing_tabs() {
         {"kind":"split","orientation":"horizontal","sizes":[0.5,0.5],"pages":[3,3]},
         {"kind":"split","orientation":"horizontal","sizes":[0.5,0.5],"pages":[2,42]}
     ]);
-    let desktop = Browser::new(resolve_typed);
+    let desktop = Browser::new(resolve_typed, now);
     let p = desktop.import_space_preview(&doc.to_string()).unwrap();
     assert_eq!((p.layouts, p.flattened, p.tabs), (1, 3, 2));
     let dir = tempfile::tempdir().unwrap();
@@ -177,8 +182,52 @@ fn unsupported_layouts_flatten_without_losing_tabs() {
 }
 
 #[test]
+fn a_split_of_four_travels_whole() {
+    let mut doc = nested();
+    doc["pages"] = (0..4)
+        .map(|i| json!({"url": format!("https://{i}.example.org/"), "title": "Page"}))
+        .collect();
+    doc["groups"] = json!([]);
+    let grid = json!([{"index":0,"sizes":[0.25,0.75]},{"index":2,"sizes":[0.5,0.5]}]);
+    let split = |sizes: Value, stacks: &Value| json!([{"kind":"split","orientation":"horizontal","sizes":sizes,"stacks":stacks,"pages":[0,1,2,3],"focus":1}]);
+    doc["layouts"] = split(json!([0.4, 0.6]), &grid);
+    let mut desktop = Browser::new(resolve_typed, now);
+    let p = desktop.import_space_preview(&doc.to_string()).unwrap();
+    assert_eq!((p.layouts, p.flattened), (1, 0));
+    let id = desktop.import_space(&p.document, &p.name).unwrap();
+    assert_eq!(desktop.splits.values().next().unwrap().stacks.len(), 2);
+    let sent = desktop.export_space_preview(&id).unwrap().document;
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["layouts"][0]["stacks"], grid);
+    // Stacks that overlap, run past the panes or don't add up are separate tabs.
+    for (sizes, stacks) in [
+        (
+            json!([0.4, 0.6]),
+            json!([{"index":0,"sizes":[0.5,0.5]},{"index":1,"sizes":[0.5,0.5]}]),
+        ),
+        (
+            json!([0.4, 0.6]),
+            json!([{"index":2,"sizes":[0.2,0.3,0.5]}]),
+        ),
+        (
+            json!([0.4, 0.6]),
+            json!([{"index":0,"sizes":[0.5,0.9]},{"index":2,"sizes":[0.5,0.5]}]),
+        ),
+        (json!([0.2, 0.2, 0.6]), grid.clone()),
+        (
+            json!([1.0]),
+            json!([{"index":0,"sizes":[0.25,0.25,0.25,0.25]}]),
+        ),
+    ] {
+        doc["layouts"] = split(sizes, &stacks);
+        let p = desktop.import_space_preview(&doc.to_string()).unwrap();
+        assert_eq!((p.layouts, p.flattened, p.tabs), (0, 1, 4), "{stacks}");
+    }
+}
+
+#[test]
 fn invalid_input_cannot_partially_apply() {
-    let mut desktop = Browser::new(resolve_typed);
+    let mut desktop = Browser::new(resolve_typed, now);
     let before = desktop.to_session();
     let dir = tempfile::tempdir().unwrap();
     let phone = BrowserStore::open(dir.path().display().to_string(), "blank".into(), 0);
@@ -228,7 +277,7 @@ fn invalid_input_cannot_partially_apply() {
 
 #[test]
 fn export_uses_saved_pin_and_excludes_session_and_page_secrets() {
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, now);
     let id = b.import_space(&nested().to_string(), "Research").unwrap();
     let tabs = b.space_tab_ids(&id);
     let pin = b.tabs.get_mut(&tabs[1]).unwrap();
@@ -285,7 +334,7 @@ fn mobile_export_contains_only_public_regular_pages_and_no_history() {
 
 #[test]
 fn desktop_restores_focused_pane_only_on_space_switch() {
-    let mut b = Browser::new(resolve_typed);
+    let mut b = Browser::new(resolve_typed, now);
     let w = b.create_window(Default::default());
     let original = b.windows[&w].space_id.clone();
     let id = b.import_space(&nested().to_string(), "Research").unwrap();

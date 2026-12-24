@@ -1,13 +1,23 @@
 //! The Spaces overview owns scroll handles, never page views. All images come from already painted tabs.
 use super::{KeyboardControl, menus, space_glyph, tab_pictures, tab_title};
 use crate::{app::update_store, window::BrowserWindow};
+use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
+use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
+use bay_widgets::ui::{Button, IconButton, IconButtonSize, Ring, ink, shadow, text, typed};
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
-    AnyElement, App, AppContext, Context, FocusHandle, Render, Role, ScrollHandle, SharedString,
-    Window, div, prelude::*, px,
+    AnyElement, App, AppContext, Context, FocusHandle, FontWeight, Render, Role, ScrollHandle,
+    SharedString, Window, div, prelude::*, px,
 };
 use std::collections::HashMap;
+
+/// How wide a space's column is, how far what's in it is from its edge, and a tab's picture.
+const COLUMN: f32 = 260.;
+const PAD: f32 = space::SMALL;
+const PICTURE: (f32, f32) = (58., 40.);
+/// The mark of a space's color before its name.
+const MARK: (f32, f32) = (4., 22.);
 
 #[derive(Default)]
 pub(crate) struct Overview {
@@ -29,20 +39,21 @@ struct Card {
     space: String,
     title: SharedString,
     window: String,
+    roles: Roles,
 }
 
 impl Render for Card {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
+        let r = &self.roles;
+        text(TextRole::Body, r.text, self.title.clone())
             .w(px(188.))
-            .p(px(10.))
-            .rounded(px(10.))
-            .shadow_lg()
-            .bg(gpui::rgb(0x25262a))
-            .text_color(gpui::white())
-            .text_size(px(13.))
+            .p(px(space::ITEM))
+            .rounded(px(corner::CONTROL))
+            .border(px(1.))
+            .border_color(ink(r.panel_edge))
+            .bg(ink(r.panel))
+            .shadow(shadow(Depth::Floating, r.dark))
             .truncate()
-            .child(self.title.clone())
     }
 }
 
@@ -105,6 +116,10 @@ impl BrowserWindow {
             .overview
             .lists
             .retain(|id, _| b.spaces.contains_key(id));
+        let frame = &theme.roles(Ground::Window);
+        let roles = &theme.roles(Ground::Panel);
+        let (hovered, selected_fill) = (ink(roles.hovered), ink(roles.selected));
+        let row_corner = corner::nested(corner::CARD, PAD / 2.);
         let mut columns = Vec::new();
         for id in &b.space_order {
             let Some(space) = b.spaces.get(id) else {
@@ -136,11 +151,16 @@ impl BrowserWindow {
                     space: id.clone(),
                     title: title.clone(),
                     window: self.id.clone(),
+                    roles: *roles,
                 };
                 let open = card.clone();
                 let menu = card.clone();
                 let picture = tab_pictures::last_picture(&tab.id);
-                let has_picture = picture.is_some();
+                let symbol = match own_page(&tab.url) {
+                    Some(page) => page.symbol,
+                    None if tab.pinned_page() => "pin",
+                    None => "globe",
+                };
                 let selected = win.active_tab_ids.get(id) == Some(&tab.id);
                 let page = div()
                     .id(SharedString::from(format!("overview-tab:{}", tab.id)))
@@ -148,45 +168,38 @@ impl BrowserWindow {
                     .min_w_0()
                     .flex()
                     .items_center()
-                    .gap(px(9.))
-                    .py(px(7.))
-                    .pl(px(8.))
+                    .gap(px(space::ITEM))
+                    .py(px(space::LABEL))
+                    .pl(px(PAD))
+                    .rounded(px(row_corner))
                     .role(Role::Button)
-                    .keyboard_control(theme.dark)
+                    .keyboard_stop(Ring::Within(row_corner), roles)
                     .aria_label(title.clone())
                     .child(
                         div()
-                            .w(px(58.))
-                            .h(px(40.))
+                            .w(px(PICTURE.0))
+                            .h(px(PICTURE.1))
                             .flex_none()
-                            .rounded(px(6.))
-                            .bg(color(&theme.tab_hover))
+                            .rounded(px(corner::MARK))
+                            .bg(ink(roles.control))
                             .overflow_hidden()
                             .flex()
                             .items_center()
                             .justify_center()
-                            .when_some(picture, |d, pic| {
-                                d.child(
-                                    gpui::img(pic.image)
-                                        .size_full()
-                                        .object_fit(gpui::ObjectFit::Cover),
-                                )
-                            })
-                            .when(!has_picture, |d| {
-                                d.child(
-                                    Icon::new(if tab.pinned_page() { "pin" } else { "globe" })
-                                        .size(15.)
-                                        .color(color(&theme.icon)),
-                                )
+                            .child(match picture {
+                                Some(picture) => gpui::img(picture.image)
+                                    .size_full()
+                                    .object_fit(gpui::ObjectFit::Cover)
+                                    .into_any_element(),
+                                None => Icon::new(symbol)
+                                    .size(TextRole::PanelTitle.size())
+                                    .color(ink(roles.icon))
+                                    .into_any_element(),
                             }),
                     )
                     .child(div().flex_1().min_w_0().line_clamp(2).child(title.clone()))
                     .when(tab.pinned_page(), |d| {
-                        d.child(
-                            Icon::new("pin.fill")
-                                .size(10.)
-                                .color(color(&theme.text_secondary)),
-                        )
+                        d.child(Icon::new("pin.fill").size(10.).color(ink(roles.icon)))
                     })
                     .on_click(cx.listener(move |view, _, window, cx| {
                         view.hide_overview(window, cx);
@@ -195,53 +208,48 @@ impl BrowserWindow {
                                 .get(&open.id)
                                 .is_some_and(|t| t.space_id == open.space)
                             {
-                                b.switch_space(&open.window, &open.space);
-                                b.activate(&open.id, Some(&open.window));
+                                b.show_tab(&open.id, &open.window);
                             }
                         });
                     }))
                     .drag_threshold(5.)
                     .on_drag(card, |card, _, _, cx| cx.new(|_| card.clone()));
                 let shell = self.shell.clone();
-                let button = div()
-                    .id(SharedString::from(format!("overview-move:{}", tab.id)))
-                    .role(Role::Button)
-                    .aria_label(SharedString::from(format!("Move {title} to Space")))
-                    .keyboard_control(theme.dark)
-                    .flex_none()
-                    .p(px(7.))
-                    .rounded(px(6.))
-                    .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                    .tooltip(bay_widgets::tooltip("Move to Space"))
-                    .child(Icon::new("ellipsis").size(13.).color(color(&theme.icon)))
-                    .on_click(move |_, _, cx| {
-                        let b = &shell.read(cx).store;
-                        let items = b
-                            .space_order
-                            .iter()
-                            .filter(|id| **id != menu.space)
-                            .filter_map(|id| b.spaces.get(id))
-                            .map(|s| MenuItem::action(s.id.clone(), s.name.clone()))
-                            .collect();
-                        let moving = menu.clone();
-                        menus::open_popup(
-                            &shell,
-                            &menu.window,
-                            items,
-                            cx,
-                            move |_, window, space, cx| move_card(&moving, &space, window, cx),
-                        );
-                    });
+                let button = IconButton::new(
+                    SharedString::from(format!("overview-move:{}", tab.id)),
+                    "ellipsis",
+                    SharedString::from(format!("Move {title} to Space")),
+                    roles,
+                )
+                .size(IconButtonSize::Small)
+                .on_click(move |_, _, cx| {
+                    let b = &shell.read(cx).store;
+                    let items = b
+                        .space_order
+                        .iter()
+                        .filter(|id| **id != menu.space)
+                        .filter_map(|id| b.spaces.get(id))
+                        .map(|s| MenuItem::action(s.id.clone(), s.name.clone()))
+                        .collect();
+                    let moving = menu.clone();
+                    menus::open_popup(
+                        &shell,
+                        &menu.window,
+                        items,
+                        cx,
+                        move |_, window, space, cx| move_card(&moving, &space, window, cx),
+                    );
+                });
                 rows.push(
                     div()
                         .w_full()
                         .flex_none()
                         .flex()
                         .items_center()
-                        .rounded(px(8.))
-                        .pr(px(4.))
-                        .when(selected, |d| d.bg(color(&theme.tab_pressed)))
-                        .hover(|d| d.bg(color(&theme.tab_hover)))
+                        .rounded(px(row_corner))
+                        .pr(px(space::TIGHT))
+                        .when(selected, |d| d.bg(selected_fill))
+                        .when(!selected, |d| d.hover(move |d| d.bg(hovered)))
                         .child(page)
                         .when(b.space_order.len() > 1, |d| d.child(button)),
                 );
@@ -251,20 +259,20 @@ impl BrowserWindow {
                 div()
                     .id(SharedString::from(format!("overview-column:{id}")))
                     .flex_none()
-                    .w(px(260.))
+                    .w(px(COLUMN))
                     .h_full()
                     .flex()
                     .flex_col()
-                    .rounded(px(14.))
-                    .p(px(8.))
-                    .gap(px(6.))
+                    .rounded(px(corner::CARD))
+                    .p(px(PAD))
+                    .gap(px(space::LABEL))
                     .border(px(1.))
                     .border_color(if current {
                         swatch
                     } else {
-                        color(&theme.panel_border)
+                        ink(roles.panel_edge)
                     })
-                    .bg(color(&theme.panel))
+                    .bg(ink(roles.panel))
                     .drag_over::<Card>(move |style, card, _, _| {
                         if card.space != source && card.window == owner {
                             style.border(px(2.)).border_color(swatch)
@@ -283,24 +291,24 @@ impl BrowserWindow {
                             .flex()
                             .items_center()
                             .role(Role::Button)
-                            .keyboard_control(theme.dark)
+                            .keyboard_stop(Ring::Within(row_corner), roles)
                             .aria_label(SharedString::from(space.name.clone()))
-                            .gap(px(9.))
-                            .p(px(8.))
-                            .rounded(px(8.))
-                            .hover(|d| d.bg(color(&theme.tab_hover)))
-                            .child(div().w(px(4.)).h(px(22.)).rounded(px(2.)).bg(swatch))
+                            .gap(px(space::ITEM))
+                            .p(px(PAD))
+                            .rounded(px(row_corner))
+                            .hover(move |d| d.bg(hovered))
+                            .child(div().w(px(MARK.0)).h(px(MARK.1)).rounded_full().bg(swatch))
                             .child(space_glyph(space.icon.as_deref(), &space.name, 17., theme))
                             .child(
                                 div()
                                     .flex_1()
                                     .truncate()
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
+                                    .font_weight(FontWeight(f32::from(TextRole::Section.weight())))
                                     .child(SharedString::from(space.name.clone())),
                             )
                             .child(
                                 div()
-                                    .text_color(color(&theme.text_secondary))
+                                    .text_color(ink(roles.text_second))
                                     .child(count.to_string()),
                             )
                             .on_click(cx.listener(move |view, _, window, cx| {
@@ -322,8 +330,8 @@ impl BrowserWindow {
                             .when(count == 0, |d| {
                                 d.child(
                                     div()
-                                        .p(px(10.))
-                                        .text_color(color(&theme.text_secondary))
+                                        .p(px(space::ITEM))
+                                        .text_color(ink(roles.text_second))
                                         .child("No open tabs"),
                                 )
                             })
@@ -332,49 +340,36 @@ impl BrowserWindow {
             );
         }
         Some(
-            div()
+            typed(div(), TextRole::Body)
                 .id("spaces-overview")
                 .absolute()
                 .inset_0()
                 .occlude()
                 .track_focus(&focus)
-                .bg(gpui::rgba(0x101319ad))
+                .bg(ink(frame.ground[0]))
                 .flex()
                 .flex_col()
-                .p(px(28.))
-                .gap(px(16.))
-                .text_size(px(13.))
-                .text_color(color(&theme.text_primary))
+                .p(px(space::PAGE))
+                .gap(px(space::BLOCK))
+                .text_color(ink(roles.text))
                 .child(
                     div()
                         .flex()
                         .items_center()
-                        .gap(px(14.))
-                        .text_color(gpui::white())
+                        .gap(px(space::BLOCK))
+                        .child(text(TextRole::Title, frame.text, "All Spaces"))
                         .child(
-                            div()
-                                .text_size(px(20.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .child("All Spaces"),
+                            text(
+                                TextRole::Body,
+                                frame.text_second,
+                                "Drag a tab to another space to move it.",
+                            )
+                            .flex_1()
+                            .truncate(),
                         )
                         .child(
-                            div()
-                                .flex_1()
-                                .truncate()
-                                .child("Drag a tab to another Space to move it."),
-                        )
-                        .child(
-                            div()
-                                .id("overview-close")
-                                .role(Role::Button)
-                                .keyboard_control(theme.dark)
-                                .aria_label("Close overview")
-                                .px(px(14.))
-                                .py(px(7.))
-                                .rounded(px(9.))
-                                .bg(gpui::rgba(0xffffff30))
-                                .hover(|d| d.bg(gpui::rgba(0xffffff50)))
-                                .child("Done")
+                            Button::new("overview-close", "Done", frame)
+                                .name("Close Overview")
                                 .on_click(cx.listener(|view, _, window, cx| {
                                     view.hide_overview(window, cx)
                                 })),
@@ -387,7 +382,7 @@ impl BrowserWindow {
                         .min_h_0()
                         .w_full()
                         .flex()
-                        .gap(px(14.))
+                        .gap(px(space::ROW))
                         .overflow_x_scroll()
                         .track_scroll(&self.sidebar.overview.columns)
                         .children(columns),

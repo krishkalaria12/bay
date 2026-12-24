@@ -1,12 +1,7 @@
-use std::path::PathBuf;
-
 use serde_json::{Value, json};
 
 use super::caller::{CallerKind, clean_display_name, known_agent_display_name, sanitize_caller};
 use super::driving::{Driving, FADE_SECS, POINTER_SECS};
-use super::peer::{
-    ApprovalDecision, Doorbell, DoorbellStatus, PeerClass, PeerIdentity, is_relay_or_interpreter,
-};
 use super::pill::{ControlPillState, PILL_LINGER_SECS};
 use super::protocol::{
     MAX_JSON_DEPTH, MAX_LINE_BYTES, PROTOCOL, check_client_protocol, hello_payload,
@@ -91,113 +86,6 @@ fn caller_sanitization_strips_controls_and_validates_app_paths() {
     .expect("name still accepted");
     assert_eq!(bad_app.app, None);
     assert_eq!(bad_app.kind, CallerKind::Unknown);
-}
-
-#[test]
-fn doorbell_admits_bundled_cli_and_restricts_interpreters_to_allow_once() {
-    let mut doorbell = Doorbell::default();
-    let bundled = PeerIdentity::from_process(
-        100,
-        Some(501),
-        Some(PathBuf::from(
-            "/Applications/Bay.app/Contents/Resources/cli/bay",
-        )),
-        true,
-    );
-    assert_eq!(
-        doorbell.check_or_ring(1, &bundled, 10.0),
-        DoorbellStatus::Admitted
-    );
-
-    assert!(is_relay_or_interpreter("python3.13"));
-    assert!(is_relay_or_interpreter("node"));
-    assert!(is_relay_or_interpreter("socat"));
-    assert!(!is_relay_or_interpreter("Raycast"));
-
-    // Interpreter can only be allowed once — AlwaysAllow does not persist a grant.
-    let python = PeerIdentity::from_process(
-        200,
-        Some(501),
-        Some(PathBuf::from("/usr/bin/python3")),
-        false,
-    );
-    assert_eq!(python.class, PeerClass::RelayOrInterpreter);
-    let ask_id = match doorbell.check_or_ring(2, &python, 10.0) {
-        DoorbellStatus::Ask(q) => {
-            assert!(!q.allow_persistent);
-            q.ask_id
-        }
-        other => panic!("expected Ask, got {other:?}"),
-    };
-    // Second connection from same PID joins the open ask.
-    assert_eq!(
-        doorbell.check_or_ring(3, &python, 11.0),
-        DoorbellStatus::Joined(ask_id)
-    );
-    let resolved = doorbell
-        .answer(ask_id, ApprovalDecision::AlwaysAllow, 12.0)
-        .unwrap();
-    assert!(resolved.allowed);
-    assert_eq!(resolved.connections, vec![2, 3]);
-    assert!(doorbell.approvals(12.0).is_empty());
-
-    // Native app DOES persist AlwaysAllow and can be revoked.
-    let app = PeerIdentity::from_process(
-        300,
-        Some(501),
-        Some(PathBuf::from(
-            "/Applications/Raycast.app/Contents/MacOS/Raycast",
-        )),
-        false,
-    );
-    assert_eq!(app.class, PeerClass::NativeApp);
-    let ask_id = match doorbell.check_or_ring(4, &app, 20.0) {
-        DoorbellStatus::Ask(q) => {
-            assert!(q.allow_persistent);
-            q.ask_id
-        }
-        other => panic!("expected Ask, got {other:?}"),
-    };
-    let resolved = doorbell
-        .answer(ask_id, ApprovalDecision::AlwaysAllow, 21.0)
-        .unwrap();
-    assert!(resolved.allowed);
-    assert_eq!(
-        doorbell.check_or_ring(5, &app, 22.0),
-        DoorbellStatus::Admitted
-    );
-    assert!(doorbell.revoke("/Applications/Raycast.app/Contents/MacOS/Raycast"));
-    assert!(matches!(
-        doorbell.check_or_ring(6, &app, 23.0),
-        DoorbellStatus::Ask(_)
-    ));
-}
-
-#[test]
-fn doorbell_enforces_quiet_cooldown_after_denial() {
-    let mut doorbell = Doorbell::default();
-    let app = PeerIdentity::from_process(
-        400,
-        Some(501),
-        Some(PathBuf::from("/usr/local/bin/tool")),
-        false,
-    );
-    let ask_id = match doorbell.check_or_ring(1, &app, 100.0) {
-        DoorbellStatus::Ask(q) => q.ask_id,
-        other => panic!("expected Ask, got {other:?}"),
-    };
-    let resolved = doorbell
-        .answer(ask_id, ApprovalDecision::Deny, 101.0)
-        .unwrap();
-    assert!(!resolved.allowed);
-    assert!(matches!(
-        doorbell.check_or_ring(2, &app, 110.0),
-        DoorbellStatus::Refused(_)
-    ));
-    assert!(matches!(
-        doorbell.check_or_ring(3, &app, 140.0),
-        DoorbellStatus::Ask(_)
-    ));
 }
 
 #[test]
@@ -412,7 +300,7 @@ fn unix_control_server_round_trips_requests_and_cleans_up_socket() {
 }
 
 fn test_browser() -> bay_state::Browser {
-    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed);
+    let mut b = bay_state::Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
     let _ = b.create_window(bay_state::store::CreateWindow {
         url: Some("https://example.com".to_owned()),
         ..Default::default()
@@ -700,6 +588,51 @@ fn ops_cover_spaces_tabs_groups_folders_splits_peeks_bookmarks_search_and_dark_m
     .unwrap()
     .value;
     assert_eq!(dark["enabled"], json!(true));
+}
+
+#[test]
+fn a_split_of_four_is_made_and_each_of_its_stacks_resized() {
+    let mut b = test_browser();
+    let facts = std::collections::HashMap::new();
+    let mut run = |op: &str, params: Value| {
+        super::ops::dispatch_store_method(&mut b, op, &params, &facts)
+            .map(|outcome| outcome.unwrap().value)
+    };
+    let mut open = |i: usize| {
+        let url = format!("https://{i}.example/");
+        run("tabs.open", json!({ "url": url, "background": true })).unwrap()["id"].clone()
+    };
+    let t: Vec<Value> = (0..5).map(&mut open).collect();
+    assert!(run("splits.create", json!({ "tabIds": t })).is_err());
+    let row = run("splits.create", json!({ "tabIds": t[..4] })).unwrap();
+    assert_eq!(row["split"]["tabIds"].as_array().unwrap().len(), 4);
+    let full = run(
+        "splits.openPane",
+        json!({ "anchorTabId": t[0], "tabId": t[4] }),
+    );
+    assert!(full.is_err());
+    // Two columns of two: 0 over 2, 1 over 3.
+    let split = run("splits.create", json!({ "tabIds": t[..2] })).unwrap()["id"].clone();
+    for (anchor, tab) in [(0, 2), (1, 3)] {
+        let below = json!({ "anchorTabId": t[anchor], "tabId": t[tab], "side": "bottom" });
+        run("splits.openPane", below).unwrap();
+    }
+    let mut resize = |params: Value| {
+        let mut all = json!({ "splitId": split, "stackSizes": [0.25, 0.75] });
+        all.as_object_mut()
+            .unwrap()
+            .extend(params.as_object().unwrap().clone());
+        run("splits.resize", all)
+    };
+    let sizes = |split: &Value, stack: usize| split["split"]["stacks"][stack]["sizes"].clone();
+    let first = resize(json!({})).unwrap();
+    assert_eq!(sizes(&first, 0), json!([0.25, 0.75]));
+    assert_eq!(first["split"]["stack"], first["split"]["stacks"][0]);
+    let second = resize(json!({ "stackIndex": 2, "stackSizes": [0.75, 0.25] })).unwrap();
+    assert_eq!(sizes(&second, 0), json!([0.25, 0.75]));
+    assert_eq!(sizes(&second, 1), json!([0.75, 0.25]));
+    assert!(resize(json!({ "stackIndex": 1 })).is_err());
+    assert!(resize(json!({ "stackSizes": [0.5, -1] })).is_err());
 }
 
 #[test]

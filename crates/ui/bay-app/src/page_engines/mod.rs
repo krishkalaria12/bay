@@ -227,7 +227,7 @@ pub fn end_private_session(shell: &Shell, space_id: &str) {
 
 // MARK: Following the store
 
-/// Each sync: Settings › Engines' changes move open tabs, tabs coming on screen take a move left for them, and WebKit's
+/// Each sync: Settings › Advanced's changes move open tabs, tabs coming on screen take a move left for them, and WebKit's
 /// fraud warnings follow their setting.
 pub fn follow(shell: &mut Shell, cx: &mut Context<Shell>) {
     if !crate::platform::capabilities::CURRENT.webkit_pages {
@@ -458,7 +458,7 @@ async fn may_leave(
     let options = ConfirmOptions {
         title,
         message: Some(message),
-        confirm_title: Some(confirm_title),
+        confirm_title,
         cancel_title: Some("Stay on Page".into()),
         window_id,
         ..Default::default()
@@ -653,7 +653,7 @@ async fn move_shown_tabs(shell: &Entity<Shell>, moves: Vec<(String, String)>, cx
         let options = ConfirmOptions {
             title,
             message: Some(message),
-            confirm_title: Some(action.into()),
+            confirm_title: action.into(),
             cancel_title: Some(cancel.into()),
             window_id,
             ..Default::default()
@@ -685,7 +685,7 @@ async fn move_for_video(shell: &Entity<Shell>, tab_id: &str, site: &str, cx: &mu
     if let Some(window) = window {
         let toast = Toast::new(
             "play.rectangle",
-            "Opened in Safari's engine for protected media",
+            "Opened in Safari’s engine for protected media",
         )
         .message(format!(
             "{} plays here. You may need to sign in once.",
@@ -721,6 +721,7 @@ async fn go_back(shell: &Entity<Shell>, tab_id: &str, cx: &mut AsyncApp) {
 /// The harness's engine commands: `"do"` is "reopen" (Reopen in the other engine), "always" (`"engine"`: Always Open
 /// the site in it), "forget" (the site's rule goes), "drm" (the page reports protected video it can't play), "offer"
 /// (`"answer"`: stay, open or never) or "back".
+#[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &mut Shell, cx: &mut Context<Shell>) {
     let text = |k: &str| command.get(k).and_then(Value::as_str).unwrap_or_default();
     let tab = text("tab");

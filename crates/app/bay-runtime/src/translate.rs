@@ -579,7 +579,7 @@ pub fn outcome_text(outcome: &Outcome, name: impl Fn(&str) -> String) -> Option<
     Some(match outcome {
         Outcome::Translated { target } => format!("Translated to {}", name(target)),
         Outcome::Unsupported { source, target } => format!(
-            "Translation error ({} to {} isn't available)",
+            "Translation error ({} to {} isn\u{2019}t available)",
             name(source),
             name(target)
         ),
@@ -589,7 +589,9 @@ pub fn outcome_text(outcome: &Outcome, name: impl Fn(&str) -> String) -> Option<
                 name(target)
             )
         }
-        Outcome::UnknownLanguage => "Translation error (can't tell the page's language)".to_owned(),
+        Outcome::UnknownLanguage => {
+            "Translation error (can\u{2019}t tell the page\u{2019}s language)".to_owned()
+        }
         Outcome::Failed { reason } => format!("Translation error ({reason})"),
         Outcome::Unavailable | Outcome::Stopped => return None,
     })
@@ -718,7 +720,7 @@ mod tests {
     #[test]
     fn a_tab_uses_its_space_translation_exclusions() {
         use bay_state::store::{CreateWindow, NewTab, resolve_typed};
-        let mut browser = bay_state::Browser::new(resolve_typed);
+        let mut browser = bay_state::Browser::new(resolve_typed, crate::clock::now_ms);
         let window = browser.create_window(CreateWindow::default());
         let tab = browser
             .new_tab(

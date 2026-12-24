@@ -9,16 +9,17 @@ use bay_runtime::extensions::{
     side_panel_settle, unstretch_width,
 };
 use bay_theme::Theme;
+use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::color;
+use bay_widgets::ui::{IconButton, IconButtonSize, ink, text};
 use gpui::{
     AnyElement, App, Context, CursorStyle, MouseButton, Role, SharedString, Window, div,
-    prelude::*, px, rgba,
+    prelude::*, px,
 };
 
+use super::ExtensionsWindow;
 use super::{state, with};
 use bay_host::HostExt;
-use bay_media::MediaWindow;
-use bay_widgets::controls::panel_header_button as header_button;
 use bay_widgets::layout;
 
 const MOTION: Duration = Duration::from_millis(200);
@@ -75,7 +76,7 @@ fn save_width(width: f32, cx: &mut App) {
 }
 
 /// The panel and the room it takes beside the card; None when the window shows none.
-pub fn render<W: MediaWindow>(
+pub fn render<W: ExtensionsWindow>(
     view: &W,
     theme: &Theme,
     window: &mut Window,
@@ -185,7 +186,7 @@ pub fn render<W: MediaWindow>(
 }
 
 fn card(
-    view: &impl MediaWindow,
+    view: &impl ExtensionsWindow,
     theme: &Theme,
     panel: &SidePanel,
     native: Option<gpui::NativeView>,
@@ -203,6 +204,7 @@ fn card(
         view.window_id().to_owned(),
         ext.clone(),
     );
+    let r = &theme.roles(Ground::Color(&theme.card));
     div()
         .id("extension-panel")
         .size_full()
@@ -221,26 +223,20 @@ fn card(
                 .flex()
                 .flex_row()
                 .items_center()
-                .pl(px(12.))
-                .pr(px(5.))
-                .gap(px(8.))
+                .pl(px(space::ROW))
+                .pr(px(space::LABEL))
+                .gap(px(space::SMALL))
                 .children(image.map(|i| gpui::img(i).size(px(16.))))
                 .child(
-                    div()
+                    text(TextRole::Label, r.text, name.to_owned())
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(name.to_owned())),
+                        .truncate(),
                 )
                 .child(
-                    header_button("extension-panel-more", "ellipsis", 13., 400, theme)
-                        .aria_label("More")
-                        .tooltip(bay_widgets::tooltip("More"))
+                    IconButton::new("extension-panel-more", "ellipsis", "More Actions", r)
+                        .size(IconButtonSize::Small)
+                        .disabled(more.is_none())
                         .on_click(move |_, _, cx| {
                             if let Some(ext) = &more {
                                 super::extension_menu(&w1, ext, cx);
@@ -248,24 +244,26 @@ fn card(
                         }),
                 )
                 .child(
-                    header_button("extension-panel-close", "xmark", 12., 500, theme)
-                        .aria_label("Close Side Panel")
-                        .tooltip(bay_widgets::tooltip("Close Side Panel"))
+                    IconButton::new("extension-panel-close", "xmark", "Close Side Panel", r)
+                        .size(IconButtonSize::Small)
                         .on_click(move |_, _, cx| super::close_side_panel(&w2, None, cx)),
                 ),
         )
-        .child(div().flex_none().h(px(0.5)).bg(if theme.dark {
-            rgba(0xffffff1a)
-        } else {
-            rgba(0x00000014)
-        }))
-        .child(div().flex_1().min_h_0().bg(gpui::white()).children(native))
+        .child(div().flex_none().h(px(0.5)).bg(ink(r.separator)))
+        .child(
+            // An extension's page is made for a white ground; until it's there, the panel keeps its own.
+            div()
+                .flex_1()
+                .min_h_0()
+                .when(native.is_some(), |d| d.bg(gpui::white()))
+                .children(native),
+        )
         .into_any_element()
 }
 
 /// The panel's edge: dragged it resizes (past its range it stretches, and goes back when let go), and a double click
 /// goes back to the width it came with.
-fn resize_handle<W: MediaWindow>(width: f32, cx: &mut Context<W>) -> AnyElement {
+fn resize_handle<W: ExtensionsWindow>(width: f32, cx: &mut Context<W>) -> AnyElement {
     div()
         .id("extension-panel-resize")
         .absolute()
@@ -311,7 +309,7 @@ fn resize_handle<W: MediaWindow>(width: f32, cx: &mut Context<W>) -> AnyElement 
 }
 
 /// The edge let go: the width it has, back in its range, is the one kept.
-fn let_go<W: MediaWindow>(view: &mut W, cx: &mut Context<W>) {
+fn let_go<W: ExtensionsWindow>(view: &mut W, cx: &mut Context<W>) {
     let Some(resize) = state(cx)
         .and_then(|s| s.resize.get(view.window_id()))
         .copied()

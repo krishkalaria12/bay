@@ -188,7 +188,7 @@ mod tests {
 
     #[test]
     fn navigation_private_windows_hidden_tabs_and_profile_changes_invalidate_targets() {
-        let mut b = Browser::new(resolve_typed);
+        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.test/".into()),
             ..Default::default()

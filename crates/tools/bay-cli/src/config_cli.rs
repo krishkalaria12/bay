@@ -252,6 +252,19 @@ pub enum ThemeCommand {
     },
 }
 
+/// The window's material as saved, else the default Bay gives it (`Settings::defaults` in bay-state).
+fn window_material(settings: &Value) -> Value {
+    let default = if cfg!(target_os = "macos") {
+        "glass"
+    } else {
+        "solid"
+    };
+    settings
+        .get("windowMaterial")
+        .cloned()
+        .unwrap_or_else(|| json!(default))
+}
+
 pub async fn run_theme(args: ThemeArgs) -> i32 {
     let dd = args.data_dir.as_deref();
     let session_path = session_file_path(dd);
@@ -270,7 +283,7 @@ pub async fn run_theme(args: ThemeArgs) -> i32 {
                 let s = settings.get("settings").unwrap_or(&Value::Null);
                 let summary = json!({
                     "appearance": s.get("appearance").cloned().unwrap_or(json!("auto")),
-                    "windowMaterial": s.get("windowMaterial").cloned().unwrap_or(json!("solid")),
+                    "windowMaterial": window_material(s),
                     "density": s.get("density").cloned().unwrap_or(json!("comfortable")),
                     "adaptiveDarkMode": s.get("adaptiveDarkMode").cloned().unwrap_or(json!(false)),
                     "spaces": spaces.get("spaces").cloned().unwrap_or(json!([])),
@@ -283,7 +296,7 @@ pub async fn run_theme(args: ThemeArgs) -> i32 {
                     let s = doc.get("settings").unwrap_or(&Value::Null);
                     let summary = json!({
                         "appearance": s.get("appearance").cloned().unwrap_or(json!("auto")),
-                        "windowMaterial": s.get("windowMaterial").cloned().unwrap_or(json!("solid")),
+                        "windowMaterial": window_material(s),
                         "density": s.get("density").cloned().unwrap_or(json!("comfortable")),
                         "adaptiveDarkMode": s.get("adaptiveDarkMode").cloned().unwrap_or(json!(false)),
                         "spaces": doc.get("spaces").cloned().unwrap_or(json!({})),

@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::bookmark_move::{LEGACY_FILE, launch_trees, moves, read_legacy};
-use crate::saver::Writer;
+use crate::saver::{Writer, retry_after};
 
 pub const CACHE_FILE: &str = "bookmarks-cache.json";
 
@@ -897,16 +897,11 @@ impl BookmarkSync {
             return Ok(false);
         };
         if self.cache_writer.is_none() {
-            self.cache_writer = Writer::start(dir.clone(), CACHE_FILE, "bay-bookmarks-cache");
+            self.cache_writer = Writer::start(dir.clone(), CACHE_FILE, retry_after);
         }
-        let json = if let Some(writer) = &self.cache_writer {
-            match writer.send(json) {
-                Ok(queued) => return Ok(queued),
-                Err(json) => json,
-            }
-        } else {
-            json
-        };
+        if let Some(writer) = &self.cache_writer {
+            return Ok(writer.send(json));
+        }
         self.save_cache_now(dir, &json)?;
         Ok(false)
     }
@@ -927,8 +922,7 @@ impl BookmarkSync {
         dir: &DataDir,
     ) -> Result<(), bay_state::DocumentError> {
         if let Some(writer) = &self.cache_writer {
-            writer.wait();
-            self.cache_due |= writer.failed();
+            self.cache_due |= writer.settle();
         }
         if let Some(json) = self.take_cache(b) {
             self.save_cache_now(dir, &json)?;

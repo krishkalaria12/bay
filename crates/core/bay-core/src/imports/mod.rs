@@ -94,7 +94,7 @@ pub struct ExportContents {
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error, uniffi::Error)]
 pub enum ImportError {
     /// Not one file held bookmarks or history Bay can read.
-    #[error("This file doesn't hold bookmarks or history Bay can read.")]
+    #[error("This file doesn’t hold bookmarks or history Bay can read.")]
     UnknownExport,
 }
 

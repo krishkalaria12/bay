@@ -73,6 +73,8 @@ jobs:
         run: |
           cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked -p bay-app --all-targets --features harness,chromium-host-tests -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass --no-fail-fast
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 

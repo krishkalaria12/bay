@@ -2,45 +2,37 @@
 //! sidebar of the panes under a search field, and the chosen pane beside it under Back and Forward. One at a time; ⌘,
 //! brings it back.
 
+mod artwork;
 pub mod controls;
-pub mod focus_ring;
 mod host;
 mod motion_probe;
 mod note;
 mod panes;
+mod search;
 
-use bay_runtime::settings_nav::{Nav, item_of};
+use bay_runtime::settings_nav::{Found, Nav, Page, SECTIONS, Setting, moved};
 use bay_runtime::settings_panes::awake_sites;
 use bay_theme::Theme;
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::text_input::{TextChanged, TextInput, TextSubmitted};
+use bay_widgets::ui::{self, IconButton, ink};
 use bay_widgets::{Icon, color};
 use gpui::{
     App, AppContext, Bounds, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement, Styled,
-    TitlebarOptions, Window, WindowBounds, WindowHandle, WindowOptions, div, point,
-    prelude::FluentBuilder, px, size,
+    ParentElement, Render, ScrollHandle, StatefulInteractiveElement, Styled, TitlebarOptions,
+    Window, WindowBounds, WindowHandle, WindowOptions, div, point, prelude::FluentBuilder, px,
+    size,
 };
 
-use crate::controls::centered;
-use crate::controls::text_in;
-use crate::focus_ring::Focus;
-pub use crate::host::{Host, IconChosen, Place, SettingsHost};
+pub use crate::host::{Host, IconChosen, Place, SearchEnd, SettingsHost};
+pub use crate::search::bind_keys;
 
-pub use panes::{kit, restore_app_icon, site_icon_size};
+pub use panes::{kit, named_icon, restore_app_icon};
 
 const SIDEBAR_WIDTH: f32 = 220.;
 /// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).
 const WIDEVINE: &str = "oimompecagnajdejgnnjijobebaeigek";
 
-gpui::actions!(settings_window, [SubmitSearch]);
-
-pub fn bind_keys(cx: &mut App) {
-    cx.bind_keys([gpui::KeyBinding::new(
-        "enter",
-        SubmitSearch,
-        Some("SettingsSearch"),
-    )]);
-}
 const TOOLBAR_HEIGHT: f32 = 52.;
 
 pub struct SettingsWindow {
@@ -49,12 +41,14 @@ pub struct SettingsWindow {
     _observing: gpui::Subscription,
     pub host: Host,
     focus: gpui::FocusHandle,
+    /// The page under the toolbar, focused when the control that opened it is gone: Tab then reaches its first one.
+    page_focus: gpui::FocusHandle,
     modal_focus: gpui::FocusHandle,
     modal_active: bool,
     background_focus: Option<gpui::FocusHandle>,
     pub nav: Nav,
     rendered_pane: String,
-    search: Entity<TextInput>,
+    search: search::Search,
     scroll: ScrollHandle,
     awake_field: Entity<TextInput>,
     awake_error: Option<String>,
@@ -64,10 +58,9 @@ pub struct SettingsWindow {
     space_name: Option<(String, Entity<TextInput>)>,
     /// Clear Browsing Data for a space, while it shows.
     clear: Option<gpui::AnyView>,
-    /// A setting chosen in the search waits to be scrolled to; and which mark is current (a later one replaces it).
+    /// A setting chosen in the search waits to be scrolled to.
     scroll_to_mark: bool,
     scroll_animation: Option<bay_runtime::motion::Tween>,
-    marks: u64,
     /// A space's icon picker, open under its Icon row.
     pub icon_grid: Option<(String, gpui::AnyView)>,
     pub space_reorder: bay_runtime::settings_panes::reorder::Reorder,
@@ -112,7 +105,8 @@ pub fn window(cx: &App) -> Option<WindowHandle<SettingsWindow>> {
     cx.try_global::<Registry>().and_then(|r| r.window)
 }
 
-/// Opens Settings at `pane` (and a space's, for Spaces, Passwords and Autofill), or brings it forward.
+/// Opens Settings at a section or page (and a space's, for Spaces, Passwords and Addresses and cards), or brings it
+/// forward. A former pane's name leads to where its settings are now.
 pub fn open(host: &Host, pane: Option<&str>, space_id: Option<&str>, cx: &mut App) {
     open_then(host, pane, space_id, cx, |_, _, _| {});
 }
@@ -131,11 +125,7 @@ pub fn open_then(
         && handle
             .update(cx, |view, window, cx| {
                 if let Some(pane) = pane {
-                    view.nav.go(pane, space_id);
-                    view.scroll_to_mark = false;
-                    view.scroll_animation = None;
-                    view.pane_state.recording = None;
-                    controls::set_mark(None);
+                    view.arrive(pane, space_id, cx);
                 }
                 window.activate_window();
                 cx.notify();
@@ -187,7 +177,7 @@ pub fn open_then(
             cx.new(|cx| {
                 let mut view = SettingsWindow::new(host_for_view, window, cx);
                 if let Some(pane) = pane.as_deref() {
-                    view.nav.go(pane, space_id.as_deref());
+                    view.arrive(pane, space_id.as_deref(), cx);
                 }
                 view
             })
@@ -226,7 +216,7 @@ pub fn describe(cx: &App) -> serde_json::Value {
             "engineSheet": view.engine_sheet.is_some(),
             "engineRule": view.pane_state.engine_rule.is_some(),
             "recording": view.pane_state.recording.is_some(),
-            "searchLength": view.search.read(cx).text().len(),
+            "search": view.search_state(cx),
             "shortcutSearchLength": view.pane_state.shortcut_query.as_ref().map_or(0, |field| field.read(cx).text().len()),
             "spaceNameDraft": view.space_name.as_ref().map(|(_, field)| field.read(cx).text().to_string()),
             "geometry": controls::geometry(),
@@ -271,18 +261,19 @@ pub fn dev(request: &serde_json::Value, host: &Host, cx: &mut App) {
         });
         return;
     }
-    let entry = request
-        .get("setting")
-        .and_then(serde_json::Value::as_str)
-        .and_then(|id| {
-            bay_runtime::settings_nav::settings()
-                .iter()
-                .find(|entry| entry.id == id)
+    if let Some(query) = request["search"].as_str() {
+        let query = query.to_owned();
+        open_then(host, None, None, cx, move |view, _, cx| {
+            view.dev_search(query, cx)
         });
-    let Some(entry) = entry else { return };
-    open_then(host, Some(&entry.pane), None, cx, |view, _, cx| {
-        view.go_setting(entry, cx)
-    });
+        return;
+    }
+    let setting = request["setting"].as_str().and_then(Setting::from_id);
+    if let Some(setting) = setting {
+        open_then(host, None, None, cx, move |view, _, cx| {
+            view.go_found(Found::Setting(setting), cx)
+        });
+    }
 }
 
 impl SettingsWindow {
@@ -293,7 +284,6 @@ impl SettingsWindow {
             if name == "settings.blockerChanged" {
                 let _ = to.unbounded_send(true);
             } else if name == "settings.colorsChanged" {
-                focus_ring::invalidate();
                 let _ = to.unbounded_send(false);
             }
         });
@@ -319,6 +309,7 @@ impl SettingsWindow {
     fn new(host: Host, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let layout_timing = host.observe_settings_frames(window, cx);
         cx.on_release(|view, cx| {
+            view.give_up_search(cx);
             view.host.clone().closing(view, cx);
         })
         .detach();
@@ -345,35 +336,29 @@ impl SettingsWindow {
         });
         let focus = cx.focus_handle();
         window.focus(&focus, cx);
-        let search = cx.new(|cx| {
-            let mut field = TextInput::new("Search", cx);
-            field.set_accessibility_label("Search Settings", cx);
-            field
-        });
+        let search = search::Search::new(cx);
         let awake_field = cx.new(|cx| {
             let mut field = TextInput::new("example.com", cx);
             field.set_accessibility_label("Always keep these sites awake", cx);
             field
         });
         controls::remember_field(&awake_field);
-        for field in [&search, &awake_field] {
-            cx.subscribe_in(
-                field,
-                window,
-                |this: &mut Self, field, _: &TextChanged, _, cx| {
-                    if *field == this.awake_field {
-                        this.awake_error = None;
-                    }
-                    cx.notify();
-                },
-            )
-            .detach();
-        }
+        cx.subscribe(&awake_field, |this: &mut Self, _, _: &TextChanged, cx| {
+            this.awake_error = None;
+            cx.notify();
+        })
+        .detach();
         cx.subscribe_in(
             &awake_field,
             window,
             |this: &mut Self, _, _: &TextSubmitted, _, cx| this.add_awake_site(cx),
         )
+        .detach();
+        cx.on_focus_lost(window, |this, window, cx| {
+            if !this.modal_active {
+                window.focus(&this.page_focus, cx);
+            }
+        })
         .detach();
         use bay_host::HostExt;
         let observing = host.observe_in(window, cx, |_, _, cx| cx.notify());
@@ -394,6 +379,7 @@ impl SettingsWindow {
             _closed: closed,
             _observing: observing,
             host,
+            page_focus: cx.focus_handle().tab_stop(false),
             modal_focus: cx.focus_handle().tab_stop(false),
             modal_active: false,
             background_focus: Some(focus.clone()),
@@ -409,7 +395,6 @@ impl SettingsWindow {
             clear: None,
             scroll_to_mark: false,
             scroll_animation: None,
-            marks: 0,
             icon_grid: None,
             space_reorder: Default::default(),
             chromium_version: None,
@@ -570,39 +555,7 @@ impl SettingsWindow {
         });
     }
 
-    /// A setting the search found: its pane, scrolled to it, and marked for a moment (useSearchHighlight).
-    fn go_setting(
-        &mut self,
-        entry: &bay_runtime::settings_nav::SettingEntry,
-        cx: &mut Context<Self>,
-    ) {
-        self.go(&entry.pane, cx);
-        let top = self.host.store(cx).settings.str("tabLayout") == Some("top");
-        let title = entry
-            .top_tabs_title
-            .clone()
-            .filter(|_| top)
-            .unwrap_or_else(|| entry.title.clone());
-        controls::set_mark(Some(title));
-        self.scroll_to_mark = true;
-        self.marks += 1;
-        let mark = self.marks;
-        cx.spawn(async move |this, cx| {
-            cx.background_executor()
-                .timer(std::time::Duration::from_millis(1600))
-                .await;
-            let _ = this.update(cx, |this, cx| {
-                if this.marks == mark {
-                    controls::set_mark(None);
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-        cx.notify();
-    }
-
-    /// Scrolls the marked row into view once it has been drawn (60 points under the top, as the React app's).
+    /// Scrolls the marked row into view once it has been drawn: 60 points under the top.
     fn follow_mark(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if !self.scroll_to_mark {
             return;
@@ -613,11 +566,21 @@ impl SettingsWindow {
                 let view = self.scroll.bounds();
                 let offset = self.scroll.offset();
                 let top = f32::from(row.top() - view.top() - offset.y);
-                self.scroll_animation = Some(bay_runtime::settings_panes::scroll::to(
-                    f32::from(offset.y) as f64,
-                    -(top - 60.).max(0.) as f64,
-                    bay_widgets::clock::now(),
-                ));
+                // One in the pane's first half view is best seen from the pane's top, under its heading.
+                let target = if top <= f32::from(view.size.height) / 2. {
+                    0.
+                } else {
+                    60. - top
+                };
+                if cx.reduce_motion() {
+                    self.scroll.set_offset(point(px(0.), px(target)));
+                } else {
+                    self.scroll_animation = Some(bay_runtime::settings_panes::scroll::to(
+                        f64::from(f32::from(offset.y)),
+                        f64::from(target),
+                        bay_widgets::clock::now(),
+                    ));
+                }
                 cx.notify();
             }
             None => cx.on_next_frame(window, |_, _, cx| cx.notify()),
@@ -635,18 +598,6 @@ impl SettingsWindow {
             self.scroll_animation = None;
         } else {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
-        }
-    }
-
-    /// ↩ in the search: the first pane it names, else the first setting it found.
-    fn submit_search(&mut self, cx: &mut Context<Self>) {
-        let query = self.search.read(cx).text().to_owned();
-        if let Some(pane) = search(&query).into_iter().flatten().next() {
-            return self.go(pane.id, cx);
-        }
-        if let Some(entry) = find_settings(&query).first() {
-            let entry = (*entry).clone();
-            self.go_setting(&entry, cx);
         }
     }
 
@@ -738,88 +689,65 @@ impl SettingsWindow {
         cx.notify();
     }
 
-    fn engine_sheet_view(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
-        use panes::kit;
+    fn engine_sheet_view(&self, roles: &Roles, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
+        use panes::kit::{self, Kind};
         let sheet = self.engine_sheet.as_ref()?;
         let title = match (&sheet.editing, sheet.preset) {
-            (Some(_), _) => "Edit Search Engine",
-            (None, true) => "Customize Search Shortcut",
-            (None, false) => "Add Search Engine",
-        };
-        let label = |text: &str| {
-            text_in(11.5, &theme.text_secondary).child(SharedString::from(text.to_owned()))
-        };
-        let field = |text: &str, input: &Entity<TextInput>| {
-            div()
-                .mt(px(12.))
-                .flex()
-                .flex_col()
-                .child(label(text).mb(px(5.)))
-                .child(controls::field_box(theme, input, None))
-                .into_any_element()
+            (Some(_), _) => "Edit search engine",
+            (None, true) => "Customize search shortcut",
+            (None, false) => "Add search engine",
         };
         let editing = sheet.editing.is_some();
         let mut body = vec![
-            div().text_size(px(15.)).font_weight(gpui::FontWeight::SEMIBOLD).child(title).into_any_element(),
-            field("Name", &sheet.name),
-            field("Shortcut", &sheet.keyword),
-            label("Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode.")
-                .mt(px(5.))
-                .into_any_element(),
-            field("URL with %s in place of the query", &sheet.url),
+            kit::sheet_title(title),
+            kit::labelled_field(roles, "Name", &sheet.name),
+            kit::labelled(
+                roles,
+                "Shortcut",
+                controls::field_box(roles, &sheet.keyword, None),
+                Some(
+                    "Enter the shortcut without !. For example, yt works as !yt in DuckDuckGo-style mode.",
+                ),
+            ),
+            kit::labelled_field(roles, "URL with %s in place of the query", &sheet.url),
         ];
-        if let Some(error) = sheet.error.clone() {
-            body.push(
-                text_in(12., "#FF453A")
-                    .mt(px(10.))
-                    .child(SharedString::from(error))
-                    .into_any_element(),
-            );
-        }
-        body.push(
-            div()
-                .mt(px(18.))
-                .flex()
-                .gap(px(8.))
-                .when(editing, |d| {
-                    d.child(
-                        kit::button(
-                            "engine-delete",
-                            "Delete",
-                            kit::Kind::Destructive,
-                            true,
-                            theme,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.delete_engine(cx))),
-                    )
-                })
-                .child(div().flex_1())
-                .child(
-                    controls::push_button("engine-cancel", "Cancel", false, theme)
-                        .on_click(cx.listener(|this, _, _, cx| this.close_engine_sheet(cx))),
-                )
-                .child(
-                    controls::push_button(
-                        "engine-save",
-                        if editing { "Save" } else { "Add" },
-                        true,
-                        theme,
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.save_engine(cx))),
-                )
-                .into_any_element(),
-        );
-        let panel = kit::sheet_panel("engine-sheet", "search-engine", 440., theme, body);
+        body.extend(sheet.error.as_ref().map(|error| {
+            kit::note(error, roles.problem)
+                .mt(px(space::ITEM))
+                .into_any_element()
+        }));
+        let delete = editing.then(|| {
+            let delete = cx.listener(|this, _, _, cx| this.delete_engine(cx));
+            kit::sheet_action(
+                "engine-delete",
+                "Delete",
+                Kind::Destructive,
+                true,
+                roles,
+                delete,
+            )
+        });
+        let cancel = cx.listener(|this, _, _, cx| this.close_engine_sheet(cx));
+        let save = cx.listener(|this, _, _, cx| this.save_engine(cx));
+        let done = if editing { "Save" } else { "Add" };
+        body.push(kit::buttons(
+            delete.into_iter().collect(),
+            vec![
+                kit::sheet_action("engine-cancel", "Cancel", Kind::Normal, true, roles, cancel),
+                kit::sheet_action("engine-save", done, Kind::Main, true, roles, save),
+            ],
+        ));
+        let panel = kit::sheet_panel("engine-sheet", "search-engine", 440., roles, body);
         Some(kit::sheet_over(
             "engine-sheet",
-            theme,
+            roles,
             panel,
             |this, _| this.engine_sheet = None,
             cx,
         ))
     }
 
-    fn theme(&self, window: &Window, cx: &App) -> Theme {
+    pub(crate) fn theme(&self, window: &Window, cx: &App) -> Theme {
         let look = bay_theme::LookInputs {
             contrast: bay_platform::a11y::increase_contrast(),
             app_dark: matches!(
@@ -836,16 +764,27 @@ impl SettingsWindow {
         ))
     }
 
-    fn go(&mut self, pane: &str, cx: &mut Context<Self>) {
-        // Passwords and Autofill keep the space they were opened for.
+    /// Where a link from outside Settings leads.
+    fn arrive(&mut self, pane: &str, space: Option<&str>, cx: &mut Context<Self>) {
+        match moved(pane).map(Found::Setting) {
+            Some(found) if self.offers(found, cx) => self.go_found(found, cx),
+            _ => {
+                self.nav.go(pane, space);
+                self.pane_state.recording = None;
+                self.forget_mark();
+            }
+        }
+    }
+
+    /// To a section, or a page one of its rows opens.
+    pub fn go(&mut self, pane: &str, cx: &mut Context<Self>) {
+        // Passwords and Addresses and cards keep the space they were opened for.
         let space = matches!(pane, "passwords" | "autofill")
             .then(|| self.nav.space_id.clone())
             .flatten();
         self.nav.go(pane, space.as_deref());
         self.pane_state.recording = None;
-        self.scroll_to_mark = false;
-        self.scroll_animation = None;
-        controls::set_mark(None);
+        self.forget_mark();
         cx.notify();
     }
 
@@ -853,7 +792,7 @@ impl SettingsWindow {
     fn add_awake_site(&mut self, cx: &mut Context<Self>) {
         let input = self.awake_field.read(cx).text().to_owned();
         let Some(site) = awake_sites::site_of(&input) else {
-            self.awake_error = Some("Enter a website such as example.com.".to_owned());
+            self.awake_error = Some("Enter a site, like example.com.".to_owned());
             return cx.notify();
         };
         self.host.edit(cx, |b| awake_sites::add(b, &site));
@@ -863,234 +802,166 @@ impl SettingsWindow {
     }
 
     fn sidebar(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let ink = if theme.dark { "255,255,255" } else { "0,0,0" };
-        let selected_fill = color(&format!(
-            "rgba({ink},{})",
-            if theme.dark { 0.12 } else { 0.08 }
-        ));
-        let hover_fill = color(&format!(
-            "rgba({ink},{})",
-            if theme.dark { 0.05 } else { 0.035 }
-        ));
-        let query = self.search.read(cx).text().to_owned();
-        let sections = search(&query);
-        let found = find_settings(&query);
-        let empty = sections.iter().all(Vec::is_empty);
-        let current = self.nav.pane.clone();
+        let roles = theme.roles(Ground::Page);
+        let (field, results) = self.search_view(&roles, cx);
+        let list = div()
+            .id("settings-sidebar")
+            .flex_1()
+            .overflow_y_scroll()
+            .px(px(space::ITEM))
+            .pt(px(space::ITEM))
+            .pb(px(space::BLOCK));
         div()
             .w(px(SIDEBAR_WIDTH))
             .flex_none()
             .h_full()
             .flex()
             .flex_col()
-            .bg(color(if theme.dark { "#2A2A2A" } else { "#E8E8E8" }))
+            .bg(ink(roles.group))
             .border_r(px(1.))
-            .border_color(color(if theme.dark {
-                "rgba(0,0,0,0.5)"
-            } else {
-                "rgba(0,0,0,0.08)"
-            }))
-            .child(
-                div().mt(px(TOOLBAR_HEIGHT)).px(px(10.)).child(
-                    div()
-                        .h(px(28.))
-                        .px(px(8.))
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .rounded(px(8.))
-                        .bg(color(if theme.dark {
-                            "rgba(255,255,255,0.08)"
-                        } else {
-                            "rgba(0,0,0,0.06)"
-                        }))
-                        .child(
-                            centered().size(px(14.)).flex_none().child(
-                                Icon::new("magnifyingglass")
-                                    .size(12.)
-                                    .color(color(&theme.text_secondary)),
-                            ),
-                        )
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .text_size(px(13.))
-                                .key_context("SettingsSearch")
-                                .on_action(cx.listener(|this, _: &SubmitSearch, _, cx| {
-                                    this.submit_search(cx)
-                                }))
-                                .child(self.search.clone()),
-                        ),
-                ),
-            )
+            .border_color(ink(roles.separator))
             .child(
                 div()
-                    .id("settings-sidebar")
-                    .flex_1()
-                    .overflow_y_scroll()
-                    .px(px(10.))
-                    .pt(px(10.))
-                    .pb(px(16.))
-                    .children(sections.into_iter().enumerate().map(|(i, items)| {
-                        div()
-                            .when(i > 0, |d| d.mt(px(18.)))
-                            .flex()
-                            .flex_col()
-                            .gap(px(2.))
-                            .children(items.into_iter().map(|item| {
-                                let selected = item.id == current;
-                                div()
-                                    .id(item.id)
-                                    .h(px(30.))
-                                    .px(px(6.))
-                                    .flex()
-                                    .items_center()
-                                    .gap(px(9.))
-                                    .rounded(px(8.))
-                                    .when(selected, |d| d.bg(selected_fill))
-                                    .when(!selected, |d| d.hover(move |d| d.bg(hover_fill)))
-                                    .role(gpui::Role::Button)
-                                    .focus_ring(theme.dark)
-                                    .aria_label(item.title)
-                                    .on_click(
-                                        cx.listener(move |this, _, _, cx| this.go(item.id, cx)),
-                                    )
-                                    .child(pane_tile(&item))
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .truncate()
-                                            .text_size(px(13.))
-                                            .when(selected, |d| {
-                                                d.font_weight(gpui::FontWeight::SEMIBOLD)
-                                            })
-                                            .text_color(color(&theme.text_primary))
-                                            .child(item.title),
-                                    )
-                            }))
-                    }))
-                    .when(!found.is_empty(), |d| {
-                        d.child(
-                            div()
-                                .when(!empty, |d| d.mt(px(18.)))
-                                .flex()
-                                .flex_col()
-                                .gap(px(2.))
-                                .child(
-                                    div()
-                                        .px(px(6.))
-                                        .pb(px(4.))
-                                        .text_size(px(11.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(color(&theme.text_tertiary))
-                                        .child("Settings"),
-                                )
-                                .children(found.iter().map(|entry| {
-                                    let pane = item_of(&entry.pane);
-                                    let entry = (*entry).clone();
-                                    let title = entry.title.clone();
-                                    div()
-                                        .id(SharedString::from(format!("found-{}", entry.id)))
-                                        .px(px(6.))
-                                        .py(px(5.))
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(9.))
-                                        .rounded(px(8.))
-                                        .hover(move |d| d.bg(hover_fill))
-                                        .role(gpui::Role::Button)
-                                        .focus_ring(theme.dark)
-                                        .on_click(cx.listener(move |this, _, _, cx| {
-                                            this.go_setting(&entry, cx)
-                                        }))
-                                        .child(pane_tile(&pane).flex_none().opacity(0.85))
-                                        .child(
-                                            div()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .flex()
-                                                .flex_col()
-                                                .child(
-                                                    text_in(12.5, &theme.text_primary)
-                                                        .child(SharedString::from(title)),
-                                                )
-                                                .child(
-                                                    text_in(11., &theme.text_tertiary)
-                                                        .child(pane.title),
-                                                ),
-                                        )
-                                })),
-                        )
-                    })
-                    .when(empty && found.is_empty(), |d| {
-                        d.child(
-                            text_in(12., &theme.text_tertiary)
-                                .p(px(8.))
-                                .child("No Results"),
-                        )
-                    }),
+                    .mt(px(TOOLBAR_HEIGHT))
+                    .px(px(space::ITEM))
+                    .child(field),
+            )
+            .child(match results {
+                Some(results) => list.child(results),
+                None => list.child(self.section_list(&roles, cx)),
+            })
+    }
+
+    /// The sections, the shown page's selected.
+    fn section_list(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::AnyElement {
+        let shown = self.nav.page().section().id;
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(space::HAIR))
+            .children(SECTIONS.map(|section| {
+                let id = section.id;
+                ui::MenuRow::new(id, section.title, roles)
+                    .role(gpui::Role::Button)
+                    .lead(section_tile(section))
+                    .selected(id == shown)
+                    .on_click(cx.listener(move |this, _, _, cx| this.go(id, cx)))
+            }))
+            .into_any_element()
+    }
+
+    /// Where the window is, under the toolbar's height: the page's title, after the way back up to what it opened from.
+    fn trail(&self, roles: &Roles, cx: &mut Context<Self>) -> gpui::Div {
+        let page = self.nav.page();
+        let store = self.host.store(cx);
+        let space = self
+            .nav
+            .space_id
+            .as_ref()
+            .filter(|_| page.id == "spaces")
+            .and_then(|space| store.spaces.get(space))
+            .map(|space| space.name.clone());
+        let mut above = Vec::new();
+        if !page.is_section() {
+            above.push(page.section());
+        }
+        let detail = space.or_else(|| self.data.extension_name(page.id));
+        if detail.is_some() {
+            above.push(page);
+        }
+        let title = detail.unwrap_or_else(|| page.title.to_owned());
+        // A name's button has this much each side of it, so the first starts where a section's title does and every
+        // mark sits midway between two names.
+        let room = px(ui::ButtonSize::Small.padding());
+        let deep = !above.is_empty();
+        div()
+            .min_w_0()
+            .flex()
+            .items_center()
+            .when(deep, |d| d.ml(-room))
+            .children(above.into_iter().flat_map(|up| {
+                let to = ui::Button::new(
+                    gpui::SharedString::from(format!("settings-up-{}", up.id)),
+                    up.title,
+                    roles,
+                )
+                .kind(ui::ButtonKind::Plain)
+                .size(ui::ButtonSize::Small)
+                .on_click(cx.listener(move |this, _, _, cx| {
+                    this.data.extension = None;
+                    this.go(up.id, cx);
+                }));
+                let mark = Icon::new("chevron.right")
+                    .size(TextRole::Badge.size())
+                    .weight(600)
+                    .color(ink(roles.text_faint));
+                [
+                    div().flex_none().child(to).into_any_element(),
+                    div().flex_none().child(mark).into_any_element(),
+                ]
+            }))
+            .child(
+                ui::text(TextRole::PanelTitle, roles.text, title)
+                    .when(deep, |d| d.ml(room))
+                    .min_w_0()
+                    .truncate(),
             )
     }
 
-    fn back_forward(&self, theme: &Theme, cx: &mut Context<Self>) -> impl IntoElement {
-        let line = color(if theme.dark {
-            "rgba(255,255,255,0.12)"
+    fn can_turn_back(&self) -> bool {
+        self.data.extension_name(&self.nav.pane).is_some() || self.nav.can_go_back()
+    }
+
+    /// Back to the page before, or from an extension's details to the list they opened from.
+    fn turn_back(&mut self, cx: &mut Context<Self>) {
+        if self.data.extension_name(&self.nav.pane).is_some() {
+            self.data.extension = None;
         } else {
-            "rgba(0,0,0,0.1)"
-        });
-        let arrow = |id: &'static str, icon: &'static str, enabled: bool| {
-            div()
-                .id(id)
-                .w(px(34.))
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .role(gpui::Role::Button)
-                .when(enabled, |d| {
-                    d.focus_ring(theme.dark).active(|d| d.opacity(0.6))
-                })
-                .child(
-                    Icon::new(icon)
-                        .size(13.)
-                        .weight(600)
-                        .color(color(if enabled {
-                            &theme.text_primary
-                        } else {
-                            &theme.icon_disabled
-                        })),
-                )
+            self.nav.go_back();
+        }
+        self.forget_mark();
+        cx.notify();
+    }
+
+    fn turn_forward(&mut self, cx: &mut Context<Self>) {
+        self.nav.go_forward();
+        self.forget_mark();
+        cx.notify();
+    }
+
+    /// The browser's own keys for Back and Forward turn Settings' pages. True when it's one of them.
+    fn turn_key(&mut self, keystroke: &gpui::Keystroke, cx: &mut Context<Self>) -> bool {
+        let modifiers = keystroke.modifiers;
+        let (held, back, forward) = if cfg!(target_os = "macos") {
+            (gpui::Modifiers::command(), "[", "]")
+        } else {
+            (gpui::Modifiers::alt(), "left", "right")
         };
+        if modifiers != held {
+            return false;
+        }
+        match keystroke.key.as_str() {
+            key if key == back => self.turn_back(cx),
+            key if key == forward => self.turn_forward(cx),
+            _ => return false,
+        }
+        true
+    }
+
+    fn back_forward(&self, roles: &Roles, cx: &mut Context<Self>) -> impl IntoElement {
         div()
-            .h(px(30.))
             .flex()
-            .items_center()
-            .rounded(px(15.))
-            .border(px(1.))
-            .border_color(line)
+            .flex_none()
+            .gap(px(space::HAIR))
             .child(
-                arrow("settings-back", "chevron.left", self.nav.can_go_back())
-                    .aria_label("Back")
-                    .tooltip(bay_widgets::tooltip("Back"))
-                    .on_click(cx.listener(|this, _, _, cx| {
-                        this.nav.go_back();
-                        cx.notify();
-                    })),
+                IconButton::new("settings-back", "chevron.left", "Back", roles)
+                    .disabled(!self.can_turn_back())
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_back(cx))),
             )
-            .child(div().w(px(1.)).h(px(16.)).bg(line))
             .child(
-                arrow(
-                    "settings-forward",
-                    "chevron.right",
-                    self.nav.can_go_forward(),
-                )
-                .aria_label("Forward")
-                .tooltip(bay_widgets::tooltip("Forward"))
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.nav.go_forward();
-                    cx.notify();
-                })),
+                IconButton::new("settings-forward", "chevron.right", "Forward", roles)
+                    .disabled(!self.nav.can_go_forward())
+                    .on_click(cx.listener(|this, _, _, cx| this.turn_forward(cx))),
             )
     }
 }
@@ -1133,39 +1004,12 @@ impl Render for SettingsWindow {
             self.clear = None;
         }
         self.host.pane_shown(&self.nav.pane);
-        controls::prepare(
-            format!(
-                "{:?}:{}:{:?}",
-                cx.entity().entity_id(),
-                self.nav.pane,
-                self.nav.space_id
-            ),
-            cx.reduce_motion(),
-        );
+        self.follow_search(cx);
+        controls::forget_geometry();
         let theme = self.theme(window, cx);
-        // The sidebar's search and Keep awake's field at 13 points, their placeholders in the theme's greys.
-        let (placeholder, tertiary) = (
-            gpui::Hsla::from(color(&theme.placeholder)),
-            gpui::Hsla::from(color(&theme.text_tertiary)),
-        );
-        self.search.update(cx, |f, cx| {
-            f.style(placeholder, 13., cx);
-            f.set_selection_color(color(&theme.selection).into(), cx);
-            f.set_cursor_color(color(&theme.text_primary).into(), cx);
-            f.set_tab_navigation(true, cx);
-        });
-        self.awake_field
-            .update(cx, |f, cx| f.style(tertiary, 13., cx));
-        let title = {
-            let b = self.host.store(cx);
-            match (&self.nav.space_id, self.nav.pane.as_str()) {
-                (Some(space), "spaces") => b
-                    .spaces
-                    .get(space)
-                    .map_or_else(|| "Spaces".to_owned(), |s| s.name.clone()),
-                (_, pane) => item_of(pane).title.to_owned(),
-            }
-        };
+        bay_widgets::theme_tooltips(&theme, window, cx);
+        let roles = theme.roles(Ground::Page);
+        ui::style_field(self.search.field(), &roles, cx);
         let query = self
             .pane_state
             .shortcut_query
@@ -1179,6 +1023,7 @@ impl Render for SettingsWindow {
         );
         self.scroll = position.handle().clone();
         self.follow_space_name(window, cx);
+        self.fade_mark(window, cx);
         self.follow_mark(window, cx);
         self.animate_scroll(window, cx);
         motion_probe::record(
@@ -1188,12 +1033,14 @@ impl Render for SettingsWindow {
             cx.reduce_motion(),
         );
         self.ask_engine(cx);
-        let data_sheet = panes::data::sheet(self, &theme, cx);
-        let body = timing.content(|| panes::pane(self, &theme, cx));
-        controls::style_fields(&theme, cx);
+        let panel = theme.roles(Ground::Panel);
+        let data_sheet = panes::data::sheet(self, &panel, cx);
+        let needed = self.needed_view(&roles, cx);
+        let body = timing.content(|| panes::pane(self, &roles, cx));
+        controls::style_fields(&roles, cx);
         let drag_listeners = panes::space_drag_events(self, window, cx);
-        let sheet = self.engine_sheet_view(&theme, cx);
-        let pane_sheet = panes::pane_sheet(self, &theme, cx);
+        let sheet = self.engine_sheet_view(&panel, cx);
+        let pane_sheet = panes::pane_sheet(self, &panel, window, cx);
         let dialog = self.host.clone().dialog(cx);
         let mut modal_layers: Vec<gpui::AnyElement> = sheet
             .into_iter()
@@ -1250,10 +1097,9 @@ impl Render for SettingsWindow {
             .relative()
             .size_full()
             .flex()
-            .bg(color(if theme.dark { "#1E1E1E" } else { "#F2F2F2" }))
-            .text_color(color(&theme.text_primary))
-            // The font's own line height (about 1.2 of its size).
-            .line_height(gpui::relative(1.23))
+            .bg(color(theme.page_color()))
+            .text_color(ink(roles.text))
+            .line_height(px(TextRole::Body.line()))
             .capture_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {
                 let modifiers = e.keystroke.modifiers;
                 if e.keystroke.key == "tab"
@@ -1269,6 +1115,8 @@ impl Render for SettingsWindow {
                     } else {
                         window.focus_next(cx);
                     }
+                    cx.stop_propagation();
+                } else if !this.modal_active && this.turn_key(&e.keystroke, cx) {
                     cx.stop_propagation();
                 }
             }))
@@ -1304,18 +1152,14 @@ impl Render for SettingsWindow {
                                 gpui::MouseButton::Right,
                                 bay_platform::caption::on_titlebar_right_click,
                             )
-                            .child(self.back_forward(&theme, cx))
-                            .child(
-                                div()
-                                    .truncate()
-                                    .text_size(px(15.))
-                                    .font_weight(gpui::FontWeight::BOLD)
-                                    .child(SharedString::from(title)),
-                            ),
+                            .child(self.back_forward(&roles, cx))
+                            .child(self.trail(&roles, cx)),
                     )
+                    .children(needed.map(|needed| in_column(vec![needed]).pb(px(space::SMALL))))
                     .child(
                         position
                             .measured("settings-pane", controls::row_tops)
+                            .track_focus(&self.page_focus)
                             .flex_1()
                             .min_h_0()
                             .overflow_y_scroll()
@@ -1327,15 +1171,7 @@ impl Render for SettingsWindow {
                             .flex_col()
                             .items_center()
                             .pb(px(40.))
-                            .child(
-                                div()
-                                    .w_full()
-                                    .max_w(px(640.))
-                                    .px(px(24.))
-                                    .flex()
-                                    .flex_col()
-                                    .children(body),
-                            ),
+                            .child(in_column(body)),
                     ),
             )
             .children(caption_buttons)
@@ -1344,49 +1180,32 @@ impl Render for SettingsWindow {
     }
 }
 
-/// A pane's symbol in white on its colour, as the sidebar lists it.
-fn pane_tile(item: &bay_runtime::settings_nav::PaneItem) -> gpui::Div {
+/// The column a pane's content keeps to, in the middle of a wide window.
+fn in_column(content: Vec<gpui::AnyElement>) -> gpui::Div {
     div()
-        .size(px(22.))
-        .rounded(px(6.))
-        .bg(color(item.color))
+        .flex_none()
+        .w_full()
+        .max_w(px(640.))
+        .px(px(space::PAGE))
+        .flex()
+        .flex_col()
+        .children(content)
+}
+
+/// A section's symbol in white on its colour, as the sidebar lists it and a search leads its pages.
+fn section_tile(page: Page) -> gpui::Div {
+    let look = page.look();
+    div()
+        .size(px(20.))
+        .rounded(px(corner::SMALL))
+        .bg(color(look.color))
         .flex()
         .items_center()
         .justify_center()
         .child(
-            Icon::new(item.icon)
-                .size(12.)
+            Icon::new(look.icon)
+                .size(11.)
                 .weight(600)
                 .color(gpui::white().into()),
         )
-}
-
-fn search(query: &str) -> Vec<Vec<bay_runtime::settings_nav::PaneItem>> {
-    bay_runtime::settings_nav::search(query)
-        .into_iter()
-        .map(|items| {
-            items
-                .into_iter()
-                .filter(|item| bay_platform::capabilities::settings_pane(item.id))
-                .collect()
-        })
-        .collect()
-}
-
-fn find_settings(query: &str) -> Vec<&'static bay_runtime::settings_nav::SettingEntry> {
-    bay_runtime::settings_nav::find_settings(query)
-        .into_iter()
-        .filter(|item| {
-            bay_platform::capabilities::settings_pane(&item.pane)
-                && (bay_platform::capabilities::CURRENT.mac_integration
-                    || !matches!(
-                        item.id.as_str(),
-                        "appearance.dockWindowCount"
-                            | "passwords.icloudPasswords"
-                            | "passwords.passwordManagerApps"
-                    ))
-                && (bay_platform::capabilities::CURRENT.window_controls_bar
-                    || item.id != "appearance.hideWindowControls")
-        })
-        .collect()
 }

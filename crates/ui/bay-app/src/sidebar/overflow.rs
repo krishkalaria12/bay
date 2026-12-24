@@ -4,9 +4,8 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
-use bay_runtime::sidebar_overflow::{
-    Entry, deleted_groups, plural, recently_cleaned, recently_closed,
-};
+use bay_runtime::settings_panes::plural;
+use bay_runtime::sidebar_overflow::{Entry, deleted_groups, recently_cleaned, recently_closed};
 use bay_state::Browser;
 use bay_state::model::Tab;
 use bay_widgets::MenuItem;
@@ -249,7 +248,7 @@ fn present(
     }) else {
         return;
     };
-    if menu.open_tabs > 0 {
+    if menu.open_tabs > 0 && crate::feature_metrics::counted(&shell.read(cx).store, window_id) {
         crate::diagnostics::add("open_tabs_menu_tabs", menu.open_tabs as u64);
         crate::diagnostics::add("open_tabs_menu_favicons", menu.open_favicons as u64);
     }
@@ -343,7 +342,9 @@ fn run(
     if choice == "tidy" {
         return crate::tidy::tidy_tabs(window_id, cx);
     }
-    if choice.starts_with("tab:") {
+    if choice.starts_with("tab:")
+        && crate::feature_metrics::counted(&shell.read(cx).store, window_id)
+    {
         crate::diagnostics::hit("open_tabs_menu_selected");
     }
     update_store(shell, cx, |b| {

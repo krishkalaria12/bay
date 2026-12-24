@@ -1,7 +1,7 @@
 //! The folder the app keeps its documents in, and reading and writing one.
 
-use std::fs::{self, File};
-use std::io::{self, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 /// The host's scratch/test data override. macOS keeps documents directly in this folder.
@@ -21,6 +21,8 @@ pub enum DocumentError {
         #[source]
         source: serde_json::Error,
     },
+    #[error("{name} is from another version of Bay")]
+    OtherVersion { name: String },
     #[error("{0} is not a plain document name")]
     BadName(String),
 }
@@ -30,6 +32,24 @@ impl DocumentError {
         Self::Unreadable {
             name: name.to_owned(),
             source,
+        }
+    }
+
+    fn io(name: &str, source: io::Error) -> Self {
+        Self::Io {
+            name: name.to_owned(),
+            source,
+        }
+    }
+
+    /// Whether the document was read and makes no sense to this build. Reading it again won't help, unlike a disk that
+    /// refused.
+    pub fn is_unusable(&self) -> bool {
+        match self {
+            Self::Unreadable { .. } | Self::OtherVersion { .. } => true,
+            // Not UTF-8.
+            Self::Io { source, .. } => source.kind() == io::ErrorKind::InvalidData,
+            Self::BadName(_) => false,
         }
     }
 }
@@ -86,32 +106,33 @@ impl DataDir {
         match fs::read_to_string(&path) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
-            Err(source) => Err(DocumentError::Io {
-                name: name.to_owned(),
-                source,
-            }),
+            Err(source) => Err(DocumentError::io(name, source)),
         }
     }
 
-    /// Writes the document whole: into a file beside it, then moved over it, so a reader never sees half of one.
+    /// Writes the document whole: a reader never sees half of one.
     pub fn write(&self, name: &str, contents: &str) -> Result<(), DocumentError> {
         let path = self.path(name)?;
-        let io_error = |source| DocumentError::Io {
-            name: name.to_owned(),
-            source,
-        };
-        fs::create_dir_all(&self.root).map_err(io_error)?;
-        let staging = self
-            .root
-            .join(format!(".{name}.{}.tmp", std::process::id()));
-        let written = File::create(&staging).and_then(|mut file| {
-            file.write_all(contents.as_bytes())?;
-            file.sync_all()
-        });
-        if let Err(source) = written.and_then(|()| fs::rename(&staging, &path)) {
-            let _ = fs::remove_file(&staging);
-            return Err(io_error(source));
+        bay_core::disk::replace_file(&path, contents.as_bytes())
+            .map_err(|source| DocumentError::io(name, source))
+    }
+
+    /// Moves a document this build can't use out of the way, untouched, as `session.unreadable-2026-12-23.json`.
+    /// Returns the path it's kept at.
+    pub fn set_aside(&self, name: &str, now: f64) -> Result<PathBuf, DocumentError> {
+        let path = self.path(name)?;
+        let stem = name.strip_suffix(".json").unwrap_or(name);
+        let time = bay_core::crashes::chrono_free_iso(now as i64);
+        let day = time.split('T').next().unwrap_or_default();
+        let mut kept = self.root.join(format!("{stem}.unreadable-{day}.json"));
+        let mut copy = 2;
+        while kept.exists() {
+            kept = self
+                .root
+                .join(format!("{stem}.unreadable-{day}-{copy}.json"));
+            copy += 1;
         }
-        Ok(())
+        fs::rename(&path, &kept).map_err(|source| DocumentError::io(name, source))?;
+        Ok(kept)
     }
 }

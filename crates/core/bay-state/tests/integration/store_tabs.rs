@@ -323,3 +323,79 @@ fn tab_trail_is_window_local_skips_closes_and_branches() {
     b.close_window(&private);
     assert!(!b.window_ui.contains_key(&private));
 }
+
+/// A window on a.com with `count` tabs opened behind it by one action.
+fn batch(b: &mut Browser, count: usize) -> (String, Vec<String>) {
+    let w = b.create_window(url_window("a"));
+    let opened = b.opening_together(|b| {
+        (0..count)
+            .map(|i| {
+                b.new_tab(
+                    &w,
+                    NewTab {
+                        background: true,
+                        ..url_tab(&format!("t{i}"))
+                    },
+                )
+                .unwrap()
+            })
+            .collect()
+    });
+    (w, opened)
+}
+
+fn waiting(b: &Browser, opened: &[String]) -> Vec<bool> {
+    opened.iter().map(|id| b.tabs[id].is_unloaded()).collect()
+}
+
+#[test]
+fn a_batch_loads_five_and_the_rest_wait_through_a_restart() {
+    let mut b = reset(false);
+    let (w, opened) = batch(&mut b, 8);
+    let expected = [false, false, false, false, false, true, true, true];
+    assert_eq!(waiting(&b, &opened), expected);
+    assert_eq!(b.tabs_held_back, 3);
+    assert_eq!(b.tabs[&opened[7]].label(), "t7.com");
+
+    let session = b.to_session();
+    b.hydrate(session, true);
+    assert_eq!(waiting(&b, &opened), expected);
+    b.activate(&opened[7], Some(&w));
+    assert!(b.tabs[&opened[7]].is_loaded() && !b.tabs[&opened[7]].is_unloaded());
+}
+
+#[test]
+fn tabs_waiting_to_load_keep_their_window_open() {
+    let mut b = reset(false);
+    let (w, opened) = batch(&mut b, 7);
+    let a = b.active_tab_id(&w, None).unwrap();
+    for id in opened[..5].iter().chain([&a]) {
+        assert!(!b.closes_window(id));
+        b.close_tab(id);
+    }
+    assert_eq!(b.active_tab_id(&w, None).as_ref(), Some(&opened[5]));
+    assert!(b.tabs[&opened[5]].is_loaded());
+    assert!(b.tabs[&opened[6]].is_unloaded());
+}
+
+#[test]
+fn restoring_many_tabs_at_once_is_a_batch() {
+    let mut b = reset(false);
+    let (w, opened) = batch(&mut b, 4);
+    let more: Vec<String> = (0..5)
+        .map(|i| b.new_tab(&w, url_tab(&format!("m{i}"))).unwrap())
+        .collect();
+    let all: Vec<String> = opened.into_iter().chain(more).collect();
+    let group = b.create_group(&all, Some("G"), None, None).unwrap();
+    b.new_tab(&w, url_tab("last")).unwrap();
+    b.close_group(&group);
+    let loaded = |b: &Browser| b.tabs.values().filter(|t| t.is_loaded()).count();
+    let before = loaded(&b);
+    b.reopen_closed(Some(&w));
+    assert_eq!(b.groups.len(), 1);
+    assert_eq!(loaded(&b) - before, 6, "the shown one and five behind it");
+
+    assert_eq!(b.clean_up_tabs(&w, Some(0.0), None), 2);
+    b.restore_cleaned(None, Some(&w));
+    assert_eq!(b.tabs_held_back, 3, "two tabs are no batch to hold back");
+}

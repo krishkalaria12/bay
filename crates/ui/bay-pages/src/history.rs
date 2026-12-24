@@ -1,32 +1,42 @@
-//! bay://history (components/pages/HistoryPage.tsx): the space's pages, newest first under a header for each day,
-//! searched as typed. A click opens a page as its modifiers ask; the checkboxes pick pages to remove together.
+//! bay://history: the space's pages, newest first under a heading for each day, searched as typed. A click opens a page
+//! as its modifiers ask; the checkboxes pick pages to remove together.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
-use bay_runtime::history_page::{HistoryItem, host_label, list_items, time_label};
+use bay_host::HostExt;
+use bay_parts::page::{Host, date_style, open_from_page, page_favicon, page_theme};
+use bay_runtime::history_page::{
+    DateStyle, HistoryItem, host_label, list_items, site_beside, time_label,
+};
 use bay_runtime::open::{OpenMode, open_mode_for};
+use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_state::store::HistoryEntry;
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
+use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_widgets::list_keys::{Ask, ListKeys};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{ListItem, MenuItem, color, virtual_list};
+use bay_widgets::ui::{
+    Button, ButtonKind, Checkbox, Field, IconButton, IconButtonSize, ListRow, Notice, by_width,
+    column, column_margin, group_slice, page_header, picked_count, style_field, text,
+};
+use bay_widgets::{ListItem, MenuItem, virtual_list};
 use gpui::{
-    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, MouseButton,
-    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
-    prelude::FluentBuilder, px,
+    AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
+    div, prelude::FluentBuilder, px,
 };
 
-use super::{empty_state, open_from_page, page_header, page_theme, search_box};
-use crate::Host;
-use bay_host::HostExt;
-use bay_runtime::prompts::dialog::ConfirmOptions;
-use bay_widgets::controls::{button, checkbox};
-
-const PAGE_WIDTH: f32 = 880.;
-const ROW: f32 = 38.;
-const HEADER: f32 = 44.;
-const RADIUS: f32 = 10.;
+/// A row with the group's edge round it, and a day's heading.
+const ROW: f32 = ListRow::HEIGHT + 2. * space::TIGHT;
+const HEADING: f32 = 44.;
+/// The row under the pointer, whose icon gives its place to its checkbox.
+const HOVERED: &str = "history-row";
+/// The room for "12:45 PM".
+const TIME: f32 = 60.;
+/// The narrowest page whose rows name their site, and whose rows say when.
+const WITH_SITE: f32 = 420.;
+const WITH_TIME: f32 = 300.;
 
 pub struct HistoryPage {
     host: Host,
@@ -37,6 +47,7 @@ pub struct HistoryPage {
     initial: String,
     selected: HashSet<String>,
     last_clicked: Option<String>,
+    keys: ListKeys,
     /// Clear Browsing Data, while it shows.
     clear: Option<Entity<super::clear_data::ClearData>>,
 }
@@ -79,6 +90,7 @@ impl HistoryPage {
             initial,
             selected: HashSet::new(),
             last_clicked: None,
+            keys: ListKeys::new(cx),
             clear: None,
         }
     }
@@ -163,8 +175,16 @@ impl HistoryPage {
 
     fn delete_selected(&mut self, cx: &mut Context<Self>) {
         let ask = ConfirmOptions::new(
-            "Remove selected items?",
-            "Are you sure you want to delete these pages from your history?",
+            if self.selected.len() == 1 {
+                "Remove this page?"
+            } else {
+                "Remove these pages?"
+            },
+            if self.selected.len() == 1 {
+                "It’s removed from this space’s history."
+            } else {
+                "They’re removed from this space’s history."
+            },
             "Remove",
         )
         .destructive()
@@ -182,7 +202,46 @@ impl HistoryPage {
         );
     }
 
-    /// The row's menu (HistoryRow menu).
+    fn open(&self, url: &str, mode: OpenMode, cx: &mut App) {
+        open_from_page(&self.host, &self.window_id, url, mode, cx);
+    }
+
+    fn key(
+        &mut self,
+        event: &KeyDownEvent,
+        urls: &[String],
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(ask) = self.keys.key(event, urls, window, cx) else {
+            return;
+        };
+        cx.stop_propagation();
+        cx.notify();
+        let Some(url) = self.keys.at(urls).and_then(|at| urls.get(at)).cloned() else {
+            return;
+        };
+        match ask {
+            Ask::Moved { extend: true } => {
+                self.selected.insert(url.clone());
+                self.last_clicked = Some(url);
+            }
+            Ask::Moved { extend: false } => {}
+            Ask::Open(m) => {
+                self.open(
+                    &url,
+                    open_mode_for(m.secondary(cx), m.shift, m.alt, false),
+                    cx,
+                );
+            }
+            Ask::Pick => self.toggle(&url, false, urls, cx),
+            Ask::All => self.selected.extend(urls.iter().cloned()),
+            Ask::Remove if self.selected.is_empty() => self.remove(vec![url], cx),
+            Ask::Remove => self.delete_selected(cx),
+        }
+    }
+
+    /// The row's menu.
     fn row_menu(&mut self, url: &str, cx: &mut Context<Self>) {
         let items = [
             MenuItem::action("tab", "Open in New Tab"),
@@ -236,16 +295,18 @@ impl HistoryPage {
 impl Render for HistoryPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
-        super::style_search(&self.search, &theme, cx);
+        let r = theme.roles(Ground::Page);
+        style_field(&self.search, &r, cx);
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
+        let style = date_style();
         let (items, entries, profile, cleared) = {
             let b = self.host.store(cx);
-            let history = b.history.get(&space).map(Vec::as_slice).unwrap_or_default();
+            let history = b.history_of(&space);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0., |d| d.as_millis() as f64);
-            let items = list_items(history, &query, now);
+            let items = list_items(history, &query, now, style);
             let mut by_url = HashMap::with_capacity(history.len());
             for entry in history {
                 by_url.entry(entry.url.as_str()).or_insert(entry);
@@ -266,337 +327,305 @@ impl Render for HistoryPage {
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
-                button("history-clear-data", "Clear Browsing Data…", false, &theme)
+                Button::new("history-clear-data", "Clear Browsing Data…", &r)
                     .on_click(cx.listener(|this, _, _, cx| this.open_clear(cx)))
                     .into_any_element(),
             ]
         } else {
             vec![
-                super::selected_count(&theme, self.selected.len()),
-                button("history-cancel", "Cancel", false, &theme)
+                picked_count(&r, self.selected.len()).into_any_element(),
+                Button::new("history-cancel", "Cancel", &r)
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.selected.clear();
                         cx.notify();
                     }))
                     .into_any_element(),
-                button("history-delete", "Delete", true, &theme)
+                Button::new("history-remove", "Remove", &r)
+                    .kind(ButtonKind::Destructive)
                     .on_click(cx.listener(|this, _, _, cx| this.delete_selected(cx)))
                     .into_any_element(),
             ]
         };
-        let header = page_header(
-            &theme,
-            "History",
-            search_box(&theme, self.search.clone().into_any_element()),
-            actions,
-        );
-        let dialog = self.clear.clone();
-        let mut page = div()
-            .relative()
-            .size_full()
-            .flex()
-            .flex_col()
-            .line_height(gpui::relative(1.2))
-            .child(header);
+        let search = Field::search(&self.search, &r).into_any_element();
         let panel = ("history", &self.window_id, &self.tab_id, &space);
         let positions = cx.default_global::<bay_widgets::PanelPositions>();
         let scroll = positions.get(panel, &query);
-        if items.is_empty() {
+        let page_width = Rc::new(Cell::new(f32::INFINITY));
+        let body = if items.is_empty() {
             scroll.clear();
             if cleared {
                 positions.clear(panel);
             }
-            let title = if query.trim().is_empty() {
-                "Your browsing history appears here"
+            if query.trim().is_empty() {
+                Notice::empty("clock", "No history yet", &r).detail("Pages you visit appear here.")
             } else {
-                "No search results found"
-            };
-            return page
-                .child(empty_state(&theme, "clock", title, None))
-                .children(dialog);
-        }
+                Notice::no_matches(&r)
+            }
+            .into_any_element()
+        } else {
+            let width = page_width.clone();
+            self.list(
+                items, entries, &scroll, r, profile, style, width, window, cx,
+            )
+        };
+        div()
+            .relative()
+            .size_full()
+            .child(by_width(move |width, _, _| {
+                page_width.set(width);
+                div()
+                    .size_full()
+                    .flex()
+                    .flex_col()
+                    .child(page_header(
+                        &r,
+                        width,
+                        column_margin(width),
+                        "History",
+                        Some(search),
+                        actions,
+                    ))
+                    .child(div().flex_1().min_h_0().child(body))
+                    .into_any_element()
+            }))
+            .children(self.clear.clone())
+    }
+}
 
+impl HistoryPage {
+    #[allow(clippy::too_many_arguments)]
+    fn list(
+        &mut self,
+        items: Vec<HistoryItem>,
+        entries: HashMap<String, HistoryEntry>,
+        scroll: &bay_widgets::PanelScroll,
+        roles: Roles,
+        profile: String,
+        style: DateStyle,
+        width: Rc<Cell<f32>>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let list: Vec<ListItem> = items
             .iter()
             .map(|i| {
-                ListItem::new(
-                    i.key(),
-                    if matches!(i, HistoryItem::Day { .. }) {
-                        HEADER
-                    } else {
-                        ROW
-                    },
-                )
+                let height = match i {
+                    HistoryItem::Day { .. } => HEADING,
+                    HistoryItem::Page { .. } => ROW,
+                };
+                ListItem::new(i.key(), height)
             })
-            .chain([ListItem::new("end", 40.)])
+            .chain([ListItem::new("end", space::PAGE)])
             .collect();
-        let urls: Rc<Vec<String>> = Rc::new(
-            items
-                .iter()
-                .filter_map(|i| match i {
-                    HistoryItem::Page { url, .. } => Some(url.clone()),
-                    HistoryItem::Day { .. } => None,
-                })
-                .collect(),
-        );
+        let mut top = 0.;
+        let mut bands = Vec::new();
+        let mut urls = Vec::new();
+        for (item, place) in items.iter().zip(&list) {
+            if let HistoryItem::Page { url, .. } = item {
+                urls.push(url.clone());
+                bands.push((top, place.height));
+            }
+            top += place.height;
+        }
+        let handle = scroll.list(&list).clone();
+        let current = self.keys.current(&urls, window, cx);
+        let current = current.and_then(|at| urls.get(at).cloned());
+        self.keys.reveal(&handle, |at| bands[at]);
+        let urls = Rc::new(urls);
         let row = Rc::new(RowContext {
             this: cx.entity(),
-            host: self.host.clone(),
-            window_id: self.window_id.clone(),
+            width,
             profile,
-            theme,
+            style,
+            roles,
             selected: self.selected.clone(),
-            urls,
+            current,
+            urls: urls.clone(),
         });
-        page = page.child(div().flex_1().min_h_0().child(virtual_list(
-            "history-list",
-            &list,
-            scroll.list(&list),
-            {
+        div()
+            .id("history")
+            .size_full()
+            .role(gpui::Role::List)
+            .aria_label("History")
+            .track_focus(self.keys.focus())
+            .on_key_down(cx.listener(move |this, event, window, cx| {
+                this.key(event, &urls, window, cx);
+            }))
+            .child(virtual_list(
+                "history-list",
+                &list,
+                &handle,
                 move |range, _, cx| {
                     range
                         .map(|i| match items.get(i) {
-                            Some(HistoryItem::Day { label, .. }) => day_header(&row.theme, label),
+                            Some(HistoryItem::Day { label, .. }) => heading(&row.roles, label),
                             Some(HistoryItem::Page { url, first, last }) => {
                                 match entries.get(url) {
-                                    Some(entry) => history_row(&row, entry, *first, *last, cx),
+                                    Some(entry) => column(group_slice(
+                                        &row.roles,
+                                        *first,
+                                        *last,
+                                        div().group(HOVERED).child(history_row(&row, entry, cx)),
+                                    ))
+                                    .into_any_element(),
                                     None => div().into_any_element(),
                                 }
                             }
                             None => div().into_any_element(),
                         })
                         .collect()
-                }
-            },
-        )));
-        page.children(dialog)
+                },
+            ))
+            .into_any_element()
     }
 }
 
 /// What every row draws with and acts on.
 struct RowContext {
     this: Entity<HistoryPage>,
-    host: Host,
-    window_id: String,
+    /// The page's, once it's laid out.
+    width: Rc<Cell<f32>>,
     profile: String,
-    theme: Rc<Theme>,
+    style: DateStyle,
+    roles: Roles,
     selected: HashSet<String>,
+    /// The page the keyboard is on.
+    current: Option<String>,
     urls: Rc<Vec<String>>,
 }
 
-fn centered() -> gpui::Div {
-    div().size_full().flex().justify_center()
+fn heading(roles: &Roles, day: &str) -> AnyElement {
+    column(
+        div()
+            .size_full()
+            .flex()
+            .items_end()
+            // A row's words start past its group's edge.
+            .px(px(space::ROW + 1.))
+            .pb(px(space::SMALL))
+            .child(text(TextRole::Section, roles.text, day.to_owned()).truncate()),
+    )
+    .into_any_element()
 }
 
-fn day_header(theme: &Theme, label: &str) -> AnyElement {
-    centered()
+/// A page's icon, or its checkbox in the same place while there's something to pick.
+fn icon_or_check(icon: impl IntoElement, check: Checkbox, picking: bool) -> impl IntoElement {
+    div()
+        .flex_none()
+        .relative()
+        .size(px(space::BLOCK))
         .child(
             div()
-                .w(px(PAGE_WIDTH))
-                .max_w_full()
-                .h_full()
-                .flex()
-                .items_end()
-                .pb(px(8.))
-                .px(px(30.))
-                .text_size(px(12.5))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(label.to_owned())),
+                .when(picking, |d| d.invisible())
+                .group_hover(HOVERED, |d| d.invisible())
+                .child(icon),
         )
-        .into_any_element()
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .when(!picking, |d| {
+                    d.invisible().group_hover(HOVERED, |d| d.visible())
+                })
+                .child(check),
+        )
 }
 
-fn history_row(
-    row: &Rc<RowContext>,
-    entry: &HistoryEntry,
-    first: bool,
-    last: bool,
-    cx: &mut App,
-) -> AnyElement {
-    let theme = &row.theme;
-    let form = form_colors(theme.dark);
-    let url = entry.url.clone();
-    let selected = row.selected.contains(&url);
+fn history_row(row: &Rc<RowContext>, entry: &HistoryEntry, cx: &mut App) -> ListRow {
+    let r = &row.roles;
+    let url: Rc<str> = entry.url.as_str().into();
     let selecting = !row.selected.is_empty();
-    let icon = super::page_favicon(
-        row.host.as_ref(),
+    let selected = row.selected.contains(&entry.url);
+    let host = row.this.read(cx).host.clone();
+    let icon = page_favicon(
+        host.as_ref(),
         &row.profile,
         &url,
         entry.favicon.as_deref(),
-        theme,
+        r,
         cx,
     );
     let title = if entry.title.is_empty() {
-        entry.url.clone()
+        &entry.url
     } else {
-        entry.title.clone()
+        &entry.title
     };
-    let group: SharedString = "history-row".into();
-    let bg = if selected {
-        color(form.selected)
-    } else {
-        color(form.group)
-    };
-    let hover = color(&theme.row_hover);
-
+    let (time, site) = (
+        time_label(entry.last_visit.0, row.style),
+        site_beside(title, &url),
+    );
+    let current = row.current.as_deref() == Some(&url);
     let toggle = {
         let (row, url) = (row.clone(), url.clone());
         move |shift: bool, cx: &mut App| {
-            let urls = row.urls.clone();
             row.this
-                .update(cx, |page, cx| page.toggle(&url, shift, &urls, cx));
+                .update(cx, |page, cx| page.toggle(&url, shift, &row.urls, cx));
         }
     };
     let menu = {
         let (this, url) = (row.this.clone(), url.clone());
         move |cx: &mut App| this.update(cx, |page, cx| page.row_menu(&url, cx))
     };
-
-    let body = div()
-        .id(SharedString::from(format!("history-row-{url}")))
-        .size_full()
-        .flex()
-        .items_center()
-        .px(px(12.))
-        .gap(px(12.))
-        .bg(bg)
-        .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-        .when(first, |d| d.rounded_t(px(RADIUS)))
-        .when(last, |d| d.rounded_b(px(RADIUS)))
-        .on_mouse_down(MouseButton::Right, {
+    let id = |part: &str| SharedString::from(format!("history-{part}-{url}"));
+    let check = Checkbox::new(id("check"), format!("Select {title}"), selected, r)
+        .mark_only()
+        .on_click({
+            let toggle = toggle.clone();
+            move |event, _, cx| {
+                cx.stop_propagation();
+                toggle(event.modifiers().shift, cx);
+            }
+        });
+    let more = IconButton::new(id("more"), "ellipsis", "More Actions", r)
+        .size(IconButtonSize::Small)
+        .on_click({
             let menu = menu.clone();
             move |_, _, cx| {
                 cx.stop_propagation();
                 menu(cx);
             }
-        })
-        .child(
-            div()
-                .w(px(14.))
-                .flex_none()
-                .when(!selecting, |d| {
-                    d.invisible().group_hover(group.clone(), |s| s.visible())
-                })
-                .child(
-                    checkbox(
-                        SharedString::from(format!("history-check-{url}")),
-                        selected,
-                        theme,
-                    )
-                    .aria_label(SharedString::from(format!("Select {}", entry.title)))
-                    .on_click({
-                        let toggle = toggle.clone();
-                        move |_, _, cx| {
-                            cx.stop_propagation();
-                            toggle(false, cx);
-                        }
-                    }),
-                ),
-        )
-        .child(
-            div()
-                .w(px(64.))
-                .flex_none()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(time_label(entry.last_visit.0))),
-        )
-        .child(
-            div()
-                .id(SharedString::from(format!("history-open-{url}")))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .on_click({
-                    let (row, url, toggle) = (row.clone(), url.clone(), toggle.clone());
-                    move |event, _, cx| {
-                        let m = event.modifiers();
-                        if selecting {
-                            toggle(m.shift, cx);
-                            return;
-                        }
-                        open_from_page(
-                            &row.host,
-                            &row.window_id,
-                            &url,
-                            open_mode_for(m.platform, m.shift, m.alt, false),
-                            cx,
-                        );
-                    }
-                })
-                .on_mouse_up(MouseButton::Middle, {
-                    let (row, url) = (row.clone(), url.clone());
-                    move |_, _, cx| {
-                        open_from_page(&row.host, &row.window_id, &url, OpenMode::Background, cx)
-                    }
-                })
-                .child(
-                    div()
-                        .flex_none()
-                        .size(px(16.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(icon),
-                )
-                .child(
-                    div()
-                        .min_w_0()
-                        .flex_shrink_1()
-                        .truncate()
-                        .text_size(px(13.))
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(title)),
-                )
-                .child(
-                    div()
-                        .flex_none()
-                        .max_w(px(220.))
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_tertiary))
-                        .child(SharedString::from(host_label(&url))),
-                ),
-        )
-        .child(
-            bay_widgets::controls::icon_button(
-                SharedString::from(format!("history-more-{url}")),
-                "ellipsis",
-                13.,
-                26.,
-                6.,
-                "More actions",
-                theme,
+        });
+    let name = [Some(title.as_str()), site.as_deref(), Some(&time)];
+    let name = name.into_iter().flatten().collect::<Vec<_>>().join(", ");
+    ListRow::new(id("row"), title.clone(), r)
+        .name(name)
+        .role(gpui::Role::ListItem)
+        .selected(selected)
+        .current(current)
+        .when(row.width.get() >= WITH_TIME, |d| {
+            d.lead(
+                text(TextRole::Support, r.text_second, time)
+                    .flex_none()
+                    .w(px(TIME)),
             )
-            .invisible()
-            .group_hover(group.clone(), |s| s.visible())
-            .on_click(move |_, _, cx| menu(cx)),
-        );
-
-    centered()
-        .child(
-            div()
-                .group(group)
-                .relative()
-                .w(px(PAGE_WIDTH))
-                .max_w_full()
-                .h_full()
-                .px(px(16.))
-                .child(body)
-                .when(!last, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .left(px(28.))
-                            .right(px(28.))
-                            .bottom_0()
-                            .h(px(1.))
-                            .bg(color(form.separator)),
-                    )
-                }),
+        })
+        .lead(icon_or_check(icon, check, selecting || current))
+        .when_some(
+            site.filter(|_| row.width.get() >= WITH_SITE),
+            ListRow::beside,
         )
-        .into_any_element()
+        .control(more)
+        .on_click({
+            let (row, url) = (row.clone(), url.clone());
+            move |event, _, cx| {
+                let m = event.modifiers();
+                if selecting {
+                    return toggle(m.shift, cx);
+                }
+                row.this.update(cx, |page, cx| {
+                    page.keys.put(&url, &row.urls);
+                    let mode = open_mode_for(m.secondary(cx), m.shift, m.alt, false);
+                    page.open(&url, mode, cx);
+                });
+            }
+        })
+        .on_menu(move |_, cx| menu(cx))
+        .dress({
+            let this = row.this.clone();
+            move |d| {
+                d.on_mouse_up(MouseButton::Middle, move |_, _, cx| {
+                    this.update(cx, |page, cx| page.open(&url, OpenMode::Background, cx));
+                })
+            }
+        })
 }

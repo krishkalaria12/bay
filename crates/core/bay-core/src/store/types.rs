@@ -288,7 +288,41 @@ pub enum WallpaperId {
     Dusk,
     Forest,
     Plain,
+    /// The colour picked on the wheel (`WallpaperColor`).
+    Color,
     Photo,
+}
+
+/// A point on the wallpaper's colour wheel: the hue's angle in degrees and how far out it is, 0 (white) to 1.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, uniffi::Record)]
+pub struct WallpaperColor {
+    pub hue: f64,
+    pub saturation: f64,
+}
+
+impl Default for WallpaperColor {
+    fn default() -> Self {
+        Self {
+            hue: 265.0,
+            saturation: 0.6,
+        }
+    }
+}
+
+/// The wallpaper's grain in percent; the default draws each wallpaper's own.
+pub const WALLPAPER_GRAIN: i64 = 50;
+
+fn is_default<T: Default + PartialEq>(value: &T) -> bool {
+    *value == T::default()
+}
+
+fn default_grain() -> i64 {
+    WALLPAPER_GRAIN
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference.
+fn is_default_grain(grain: &i64) -> bool {
+    *grain == WALLPAPER_GRAIN
 }
 
 /// A kind of blocking a site can turn off on its own.
@@ -413,6 +447,12 @@ pub struct BrowserPreferences {
     pub wallpaper: WallpaperId,
     /// The user's photo, copied into the app's documents (a file:// URI).
     pub wallpaper_photo: Option<String>,
+    /// The last colour picked on the wheel, kept while another wallpaper shows.
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub wallpaper_color: WallpaperColor,
+    /// How strong the wallpaper's grain is in percent (0–100).
+    #[serde(default = "default_grain", skip_serializing_if = "is_default_grain")]
+    pub wallpaper_grain: i64,
     pub theme: ThemeChoice,
     /// Page zoom in percent (80–200).
     pub text_size: i64,
@@ -453,6 +493,8 @@ impl Default for BrowserPreferences {
             site_settings: HashMap::new(),
             wallpaper: WallpaperId::Bay,
             wallpaper_photo: None,
+            wallpaper_color: WallpaperColor::default(),
+            wallpaper_grain: WALLPAPER_GRAIN,
             theme: ThemeChoice::System,
             text_size: 100,
             search_suggestions: true,

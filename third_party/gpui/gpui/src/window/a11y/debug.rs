@@ -8,7 +8,7 @@
 use accesskit::{Action, NodeId, TreeUpdate};
 use gpui_util::collections::FxHashMap;
 
-use crate::{Pixels, SharedString, Size};
+use crate::{Bounds, Pixels, SharedString, Size};
 
 #[derive(Default)]
 pub(crate) struct FrameDebugInfo {
@@ -17,6 +17,49 @@ pub(crate) struct FrameDebugInfo {
     pub tab_stop_count: usize,
     pub keyboard_tab_stops: FxHashMap<NodeId, bool>,
     pub unexposed_controls: Vec<serde_json::Value>,
+    pub drawn: Drawn,
+}
+
+/// What a frame really showed, to check its layout against. In points.
+#[derive(Default)]
+pub(crate) struct Drawn {
+    /// The part of each node that was drawn, for those that weren't fully transparent or clipped away.
+    pub nodes: FxHashMap<NodeId, Bounds<Pixels>>,
+    pub texts: Vec<DrawnText>,
+}
+
+/// A text as it was laid out and drawn.
+pub(crate) struct DrawnText {
+    pub text: SharedString,
+    /// The room the layout gave it.
+    pub bounds: Bounds<Pixels>,
+    /// What its lines take up.
+    pub size: Size<Pixels>,
+    pub line_height: Pixels,
+    /// What it was clipped to.
+    pub clip: Bounds<Pixels>,
+}
+
+impl DrawnText {
+    fn to_json(&self) -> serde_json::Value {
+        serde_json::json!({
+            "text": self.text.as_ref(),
+            "bounds": bounds_to_json(self.bounds),
+            "width": self.size.width.0,
+            "height": self.size.height.0,
+            "line_height": self.line_height.0,
+            "clip": bounds_to_json(self.clip),
+        })
+    }
+}
+
+fn bounds_to_json(bounds: Bounds<Pixels>) -> serde_json::Value {
+    serde_json::json!({
+        "x": bounds.origin.x.0,
+        "y": bounds.origin.y.0,
+        "width": bounds.size.width.0,
+        "height": bounds.size.height.0,
+    })
 }
 
 struct CapturedFrame {
@@ -27,6 +70,7 @@ struct CapturedFrame {
     tab_stop_count: usize,
     keyboard_tab_stops: FxHashMap<NodeId, bool>,
     unexposed_controls: Vec<serde_json::Value>,
+    drawn: Drawn,
     viewport_size: Size<Pixels>,
     scale_factor: f32,
 }
@@ -94,6 +138,7 @@ impl A11yDebug {
             tab_stop_count: frame.tab_stop_count,
             keyboard_tab_stops: frame.keyboard_tab_stops,
             unexposed_controls: frame.unexposed_controls,
+            drawn: frame.drawn,
             viewport_size: frame.viewport_size,
             scale_factor: frame.scale_factor,
         });
@@ -147,6 +192,13 @@ impl A11yDebug {
                             .unwrap_or(false)
                     ),
                 );
+                if let Some(drawn) = self
+                    .last_frame
+                    .as_ref()
+                    .and_then(|frame| frame.drawn.nodes.get(id))
+                {
+                    map.insert("drawn".into(), bounds_to_json(*drawn));
+                }
             }
             nodes.insert(key, value);
         }
@@ -179,6 +231,9 @@ impl A11yDebug {
             "frame": frame,
             "nodes": nodes,
             "unexposed_controls": self.last_frame.as_ref().map(|frame| &frame.unexposed_controls),
+            "texts": self.last_frame.as_ref().map(|frame| {
+                frame.drawn.texts.iter().map(DrawnText::to_json).collect::<Vec<_>>()
+            }),
         });
         Some(serde_json::to_string_pretty(&value).unwrap_or_else(|_| "{}".to_string()))
     }

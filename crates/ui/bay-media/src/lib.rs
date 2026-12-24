@@ -8,8 +8,7 @@
 
 mod badges;
 mod cast;
-mod kit;
-pub use kit::prompt_button;
+mod frames;
 mod marquee;
 mod players;
 mod popover;
@@ -28,7 +27,7 @@ use gpui::{App, Entity, Image, ImageFormat};
 use serde_json::{Value, json};
 
 mod host;
-pub use host::{Host, MediaContext, MediaHost, MediaWindow, Page};
+pub use host::{Host, MediaContext, MediaHost, MediaWindow};
 
 pub use badges::badged;
 pub use cast::{cast_button, cast_picker, has_cast, toolbar_marks};
@@ -447,6 +446,17 @@ fn cast_event(host: &mut MediaContext, name: &str, payload: Value) {
         }
         _ => {}
     }
+}
+
+/// Whether the window's Media Tabs list, or one of its shown tabs' share or cast picker, is open.
+pub fn popover_open(state: &MediaState, window_id: &str, shown: &[String]) -> bool {
+    state
+        .session_list
+        .as_ref()
+        .is_some_and(|list| list.window_id == window_id)
+        || shown.iter().any(|tab| {
+            state.shares.request_of(tab).is_some() || state.casts.dialogs.contains_key(tab)
+        })
 }
 
 // MARK: Following the store

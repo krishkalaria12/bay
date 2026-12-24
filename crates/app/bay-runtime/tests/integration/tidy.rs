@@ -36,8 +36,8 @@ fn a_camera_name_takes_its_page_name_from_history() {
     // No page known: a camera name alone says nothing.
     assert_eq!(tidy_suggestion(&b, &d), None);
     let space = b.space_order[0].clone();
-    b.history.insert(
-        space,
+    b.set_history_view(
+        &b.engine_profile(&space),
         vec![HistoryEntry {
             url: "https://acme.example/report".into(),
             title: "Q3 2026 Report | Acme".into(),

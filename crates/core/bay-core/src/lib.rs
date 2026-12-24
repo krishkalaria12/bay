@@ -10,6 +10,7 @@ pub use bay_adblock::ffi::*;
 
 pub mod browser;
 pub mod crashes;
+pub mod disk;
 pub mod i18n;
 pub mod imports;
 pub mod input;

@@ -324,6 +324,7 @@ impl Browser {
             extra: Default::default(),
         };
         let id = space.id.clone();
+        self.opened.spaces += 1;
         let engine = engine_id_of(&space).to_owned();
         self.spaces.insert(id.clone(), space);
         self.space_order.push(id.clone());
@@ -407,7 +408,7 @@ impl Browser {
             }
         }
         if !shared && !self.orphaned_profile_data.contains(&engine) {
-            self.orphaned_profile_data.push(engine);
+            self.orphaned_profile_data.push(engine.clone());
         }
         // Its windows show the fallback space: the tab each showed there, else its most recent one, else a new one.
         let windows: Vec<String> = self
@@ -417,9 +418,12 @@ impl Browser {
             .map(|w| w.id.clone())
             .collect();
         for w in windows {
+            if let Some(window) = self.windows.get_mut(&w) {
+                window.space_id.clone_from(&fallback);
+            }
             let tab = match self.tab_to_show(&w, &fallback) {
                 Some(tab) => Some(tab),
-                None => self.with_new_tab(
+                None => self.with_blank_tab(
                     &w,
                     &NewTab {
                         space_id: Some(fallback.clone()),
@@ -428,9 +432,6 @@ impl Browser {
                     },
                 ),
             };
-            if let Some(window) = self.windows.get_mut(&w) {
-                window.space_id.clone_from(&fallback);
-            }
             if let Some(tab) = tab {
                 self.activate_in(&tab, Some(&w));
             }
@@ -455,7 +456,9 @@ impl Browser {
         }
         self.spaces.shift_remove(id);
         self.space_order = space_order;
-        self.history.remove(id);
+        if !shared {
+            self.history.remove(&engine);
+        }
         self.groups.retain(|_, g| g.space_id != id);
         self.closed_tabs.retain(|c| c.tab.space_id != id);
         self.cleaned_tabs.retain(|c| c.tab.space_id != id);
@@ -501,6 +504,7 @@ impl Browser {
     /// The engine deleted a profile's data: it's no longer queued.
     pub fn profile_data_deleted(&mut self, engine_id: &str) {
         self.orphaned_profile_data.retain(|e| e != engine_id);
+        self.forget_downloads(engine_id);
     }
 
     /// The spaces' engine profiles, by space id.

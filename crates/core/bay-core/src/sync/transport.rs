@@ -5,6 +5,7 @@ use std::collections::HashSet;
 use std::sync::Arc;
 
 use serde::Deserialize;
+use zeroize::Zeroizing;
 
 use super::http::{Relay, RelayError};
 use bay_sync::SyncKeys;
@@ -60,12 +61,12 @@ pub struct ChainState {
 pub struct RelayTransport {
     keys: Arc<SyncKeys>,
     relay: Relay,
-    authorization: String,
+    authorization: Zeroizing<String>,
 }
 
 impl RelayTransport {
     pub fn new(keys: Arc<SyncKeys>, relay: Relay) -> Self {
-        let authorization = format!("Bearer {}", keys.relay_secret);
+        let authorization = Zeroizing::new(["Bearer ", &keys.relay_secret].concat());
         Self {
             keys,
             relay,
@@ -274,7 +275,7 @@ mod tests {
             // Same chain tag, different secret: a forged secret is refused.
             let keys = Arc::new(SyncKeys::new([1; 32]));
             let forger = RelayTransport {
-                authorization: "Bearer forged".into(),
+                authorization: Zeroizing::new("Bearer forged".into()),
                 ..RelayTransport::new(keys, relay.relay())
             };
             assert!(matches!(

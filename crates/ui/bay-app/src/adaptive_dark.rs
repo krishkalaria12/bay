@@ -107,7 +107,7 @@ pub fn toggle_site(shell: &mut Shell, tab_id: &str, cx: &mut App) {
         crate::toast::show(
             cx,
             &window,
-            crate::toast::Toast::new("circle.lefthalf.filled", "Adaptive Dark Mode Is Full")
+            crate::toast::Toast::new("circle.lefthalf.filled", "Adaptive Dark Mode is full")
                 .message("Adaptive Dark Mode has reached its site limit."),
         );
     }
@@ -118,7 +118,7 @@ mod tests {
     use super::*;
 
     fn browser(everywhere: bool, sites: Value) -> Browser {
-        let mut b = Browser::new(bay_state::store::resolve_typed);
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         b.update_settings([
             (choices::SETTING_KEY.to_owned(), json!(everywhere)),
             (choices::SITES_KEY.to_owned(), sites),

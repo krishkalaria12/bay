@@ -8,6 +8,8 @@
     "dev:app": "bash scripts/gpui/run.sh",
     "gpui": "bash scripts/gpui/run.sh",
     "gpui:a11y": "node scripts/gpui/a11y-check.mjs",
+    "gpui:layout": "node scripts/gpui/layout-check.mjs",
+    "gpui:controls": "node scripts/gpui/control-pictures.mjs",
     "bench:browsers": "node scripts/benchmarks/browsers.mjs",
     "bench:foreground": "node scripts/benchmarks/foreground/desktop.mjs",
     "test:browser-bench": "node --test scripts/benchmarks/benchmark.test.mjs scripts/benchmarks/foreground/report.test.mjs",

@@ -5,8 +5,9 @@
 // - At rest only the video; the origin shows only with the controls.
 // - On hover a 35 % black scrim, back to tab (top left) and close (top right)
 //   as 28 pt rounded squares with 1 pt line glyphs, the origin centred in
-//   13 pt, a bare play/pause glyph and a 5 pt progress bar that seeks; no skip,
-//   time, mute, captions or minimize controls (the keyboard shortcuts stay).
+//   13 pt, a bare play/pause glyph and a 5 pt progress bar that seeks; no time,
+//   mute, captions or minimize controls (the keyboard shortcuts stay). Unlike
+//   Dia's, 10 second skip buttons sit beside play/pause while the video can seek.
 //   Controls fade in 200 ms, ease-in-out. The app adds speed, subtitles and
 //   Live over them (packages/nncore/ios/NNCorePictureInPicture.mm), told when
 //   they show and hide.
@@ -58,6 +59,10 @@ class BayVideoOverlayWindow : public VideoOverlayWindowViews {
   void SetUpViews() override;
 
   void OnCloseButtonPressed();
+  // Skips 10 seconds, and counts it for telemetry.
+  void OnSkipButtonPressed(bool forward);
+  // Whether the video has an end to seek within: not live, and its length known.
+  bool CanSkip() const;
   // Remembers where the user left the window.
   void MaybeSaveBounds();
   // Hides the window once its fade out has run.

@@ -10,8 +10,8 @@ use bay_state::Browser;
 use bay_state::model::SpaceTheme;
 use bay_state::number::JsNumber;
 use bay_state::store::{
-    CreateWindow, EngineInput, FileDescriptor, GroupPatch, GroupPlacement, NewTab, OpenPane,
-    PaneRefused, Settings, SpacePatch, SplitSide, TabPatch, TabPlacement,
+    CreateWindow, EngineInput, FileDescriptor, GroupPatch, GroupPlacement, MAX_SPLIT_PANES, NewTab,
+    OpenPane, PaneRefused, Settings, SpacePatch, SplitSide, TabPatch, TabPlacement,
 };
 use serde_json::{Value, json};
 
@@ -577,7 +577,7 @@ pub fn dispatch_store_method(
         }
         "downloads.clear" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-            b.clear_downloads(Some(&wid));
+            b.clear_downloads(&wid, |_| true);
             Some(OpOutcome::ok(json!({ "cleared": true })))
         }
         // Closed
@@ -767,6 +767,7 @@ fn op_windows_switch_space(b: &mut Browser, params: &Value) -> Result<OpOutcome,
     } else {
         b.switch_space(&wid, &sid);
     }
+    let wid = b.window_showing(&wid, &sid);
     let window = b
         .windows
         .get(&wid)
@@ -840,6 +841,7 @@ fn op_spaces_switch(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
     } else {
         b.switch_space(&wid, &sid);
     }
+    let wid = b.window_showing(&wid, &sid);
     let window = b
         .windows
         .get(&wid)
@@ -1131,9 +1133,9 @@ fn op_splits_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
         ));
     }
     let id = b.create_split(&tab_ids, orientation).ok_or_else(|| {
-        ControlError::bad_request(
-            "splits.create requires 2 or 3 non-private tabs in the same space.",
-        )
+        ControlError::bad_request(format!(
+            "splits.create requires 2 to {MAX_SPLIT_PANES} non-private tabs in the same space."
+        ))
     })?;
     let split = b
         .splits
@@ -1180,9 +1182,9 @@ fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, Con
             },
         )
         .map_err(|err| match err {
-            PaneRefused::Max => {
-                ControlError::refused("Split view already has the maximum 3 panes.")
-            }
+            PaneRefused::Max => ControlError::refused(format!(
+                "Split view already has the maximum {MAX_SPLIT_PANES} panes."
+            )),
             PaneRefused::Invalid => {
                 ControlError::bad_request("Couldn't open split pane for that anchor/tab.")
             }
@@ -1199,50 +1201,36 @@ fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, Con
     })))
 }
 
+/// A parameter that is a list of shares.
+fn shares(params: &Value, name: &str) -> Result<Option<Vec<f64>>, ControlError> {
+    let Some(value) = params.get(name) else {
+        return Ok(None);
+    };
+    let sizes = value
+        .as_array()
+        .ok_or_else(|| ControlError::bad_request(format!("{name} must be an array of numbers.")))?;
+    sizes
+        .iter()
+        .map(|size| size.as_f64().filter(|n| n.is_finite() && *n > 0.0))
+        .collect::<Option<Vec<f64>>>()
+        .map(Some)
+        .ok_or_else(|| ControlError::bad_request(format!("{name} must contain positive numbers.")))
+}
+
 fn op_splits_resize(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let sid = req_public_split(b, params, "splitId")?;
-    let sizes = match params.get("sizes") {
+    let sizes = shares(params, "sizes")?;
+    let stack_sizes = shares(params, "stackSizes")?;
+    let stack_sizes = match stack_sizes {
         None => None,
-        Some(Value::Array(arr)) => {
-            let mut out = Vec::with_capacity(arr.len());
-            for v in arr {
-                let n = v
-                    .as_f64()
-                    .filter(|n| n.is_finite() && *n > 0.0)
-                    .ok_or_else(|| {
-                        ControlError::bad_request("sizes must contain positive numbers.")
-                    })?;
-                out.push(n);
+        Some(sizes) => {
+            let split = &b.splits[&sid];
+            let stack = match params.get("stackIndex") {
+                None => split.stacks.first(),
+                Some(index) => index.as_u64().and_then(|i| split.stack_at(i as usize)),
             }
-            Some(out)
-        }
-        Some(_) => {
-            return Err(ControlError::bad_request(
-                "sizes must be an array of numbers.",
-            ));
-        }
-    };
-    let stack_sizes = match params.get("stackSizes") {
-        None => None,
-        Some(Value::Array(arr)) if arr.len() == 2 => {
-            let a = arr[0]
-                .as_f64()
-                .filter(|n| n.is_finite() && *n > 0.0)
-                .ok_or_else(|| {
-                    ControlError::bad_request("stackSizes must be two positive numbers.")
-                })?;
-            let c = arr[1]
-                .as_f64()
-                .filter(|n| n.is_finite() && *n > 0.0)
-                .ok_or_else(|| {
-                    ControlError::bad_request("stackSizes must be two positive numbers.")
-                })?;
-            Some([a, c])
-        }
-        Some(_) => {
-            return Err(ControlError::bad_request(
-                "stackSizes must be [number, number].",
-            ));
+            .ok_or_else(|| ControlError::bad_request("The split has no such stack."))?;
+            Some((stack.index.0 as usize, sizes))
         }
     };
     b.update_split(&sid, sizes, stack_sizes);

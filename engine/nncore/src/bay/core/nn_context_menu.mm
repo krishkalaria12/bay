@@ -195,6 +195,13 @@ class NNViewDelegate : public ChromeWebContentsViewDelegateViewsMac {
     return menu;
   }
 
+  // Tab went past the page's last control, or Shift-Tab past its first. The app draws the
+  // window's controls, so Chrome's views have nothing to go to next: with false, the page's
+  // view asks its window for the next one, and the app answers there.
+  bool TakeFocus(bool reverse) override {
+    return !TabOf(contents_) && ChromeWebContentsViewDelegateViewsMac::TakeFocus(reverse);
+  }
+
   // Chrome's own sequence (ChromeWebContentsViewDelegateViews::BuildMenuAsync): the
   // clipboard's types decide Paste, plain text Paste and Match Style; then BuildMenu.
   void BuildMenuAsync(

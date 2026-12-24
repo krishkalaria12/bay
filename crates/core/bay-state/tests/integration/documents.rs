@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 
+use crate::support;
 use bay_state::model::SpaceTheme;
 use bay_state::{DataDir, DocumentError, Downloads, JsNumber, Session};
 use serde_json::{Value, json};
@@ -21,14 +22,16 @@ fn written(dir: &DataDir, name: &str) -> Value {
 }
 
 fn rich() -> Session {
-    Session::load(&fixtures("rich")).unwrap().unwrap()
+    Session::load(&fixtures("rich"), support::NOW)
+        .unwrap()
+        .unwrap()
 }
 
 #[test]
 fn the_apps_sessions_come_back_as_they_were_written() {
     for name in ["seed", "rich"] {
         let dir = fixtures(name);
-        let session = Session::load(&dir).unwrap().unwrap();
+        let session = Session::load(&dir, support::NOW).unwrap().unwrap();
         let again: Value = serde_json::from_str(&session.to_json().unwrap()).unwrap();
         assert_eq!(again, written(&dir, "session.json"), "{name}/session.json");
     }
@@ -113,9 +116,12 @@ fn host_documents_and_scratch_overrides_keep_the_existing_formats_and_locations(
                 DataDir::from_host(Some(host.clone()), isolated.then(|| override_root.clone()))
                     .unwrap();
             assert_eq!(dir.root(), selected);
-            let mut session = Session::load(&dir).unwrap().unwrap();
+            let mut session = Session::load(&dir, support::NOW).unwrap().unwrap();
             let mut downloads = Downloads::load(&dir).unwrap().unwrap();
-            assert_eq!(session, Session::load(&source).unwrap().unwrap());
+            assert_eq!(
+                session,
+                Session::load(&source, support::NOW).unwrap().unwrap()
+            );
             assert_eq!(downloads, Downloads::load(&source).unwrap().unwrap());
 
             // Replace the existing documents twice, checking the same atomic-write path as subsequent saves.
@@ -134,7 +140,10 @@ fn host_documents_and_scratch_overrides_keep_the_existing_formats_and_locations(
                 expected_downloads["hostPathRevision"] = json!(revision);
                 assert_eq!(written(&dir, "session.json"), expected_session);
                 assert_eq!(written(&dir, "downloads.json"), expected_downloads);
-                assert_eq!(Session::load(&dir).unwrap(), Some(session.clone()));
+                assert_eq!(
+                    Session::load(&dir, support::NOW).unwrap(),
+                    Some(session.clone())
+                );
                 assert_eq!(Downloads::load(&dir).unwrap(), Some(downloads.clone()));
             }
             for name in documents {
@@ -162,7 +171,7 @@ fn a_session_from_before_spaces_reads_as_spaces() {
         r#"{"version":2,"profiles":{"default":{"id":"default","name":"Personal","color":"plum","icon":null,"createdAt":0}},"profileOrder":["default"]}"#,
     )
     .unwrap();
-    let session = Session::load(&dir).unwrap().unwrap();
+    let session = Session::load(&dir, support::NOW).unwrap().unwrap();
     assert_eq!(session.space_order, ["default"]);
     assert_eq!(session.spaces["default"].name, "Personal");
     assert!(session.extra.get("profiles").is_none());
@@ -174,7 +183,7 @@ fn a_broken_document_is_an_error_not_an_empty_session() {
     let dir = DataDir::new(scratch.path());
     dir.write("session.json", "{ half a document").unwrap();
     assert!(matches!(
-        Session::load(&dir),
+        Session::load(&dir, support::NOW),
         Err(DocumentError::Unreadable { .. })
     ));
 }

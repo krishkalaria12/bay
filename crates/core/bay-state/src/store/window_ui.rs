@@ -1,11 +1,27 @@
 //! What each window shows besides its tabs (store/windowUi.ts): the command bar, the Downloads panel, Find in a tab,
 //! focus, and the downloads list.
 
+use super::downloads::{START_TIME, start_time};
 use super::model::is_incognito_space;
 use super::{Browser, NewTab, Panel, WindowUi};
 use crate::model::Download;
 
 pub const MAX_DOWNLOADS: usize = 100;
+
+/// Downloads taken off the list, each with where it was, to put back.
+#[derive(Clone, Debug, Default)]
+pub struct ClearedDownloads {
+    taken: Vec<(usize, Download)>,
+    /// Those past the list's end, which weren't shown.
+    unlisted: Vec<Download>,
+    kept: usize,
+}
+
+impl ClearedDownloads {
+    pub fn count(&self) -> usize {
+        self.taken.len()
+    }
+}
 
 /// Find in a tab's page.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -175,10 +191,15 @@ impl Browser {
         }
     }
 
-    /// The engine's report of a download: a new one goes first (the list keeps a hundred).
-    pub fn upsert_download(&mut self, d: Download) {
-        if let Some(at) = self.downloads.iter().position(|x| x.id == d.id) {
+    /// The engine's report of a download: a new one goes in by when it started (the list keeps the newest hundred).
+    pub fn upsert_download(&mut self, mut d: Download) {
+        if let Some(at) = self.known_download(&d) {
             let old = &self.downloads[at];
+            if start_time(&d).is_none()
+                && let Some(started) = old.extra.get(START_TIME)
+            {
+                d.extra.insert(START_TIME.to_owned(), started.clone());
+            }
             // The engine still names the path it saved after Tidy Downloads renamed the file; the renamed one stands.
             let next = if old.renamed_from.is_some()
                 && old.renamed_from.as_deref() == Some(d.path.as_str())
@@ -204,8 +225,10 @@ impl Browser {
         {
             return;
         }
-        self.downloads.insert(0, d);
-        self.downloads.truncate(MAX_DOWNLOADS);
+        if self.download_removed(&d.id) {
+            return;
+        }
+        self.list_download(d);
     }
 
     /// Tidy Downloads renamed or moved the file.
@@ -218,22 +241,70 @@ impl Browser {
         }
     }
 
+    /// Takes a download off the list for good.
     pub fn remove_download(&mut self, id: &str) {
-        self.downloads.retain(|d| d.id != id);
+        if let Some(at) = self.downloads.iter().position(|d| d.id == id) {
+            let d = self.downloads.remove(at);
+            self.note_removed(&d);
+        }
     }
 
-    /// Clears finished downloads: those the window shows, or every one.
-    pub fn clear_downloads(&mut self, window_id: Option<&str>) {
-        let window = window_id.and_then(|w| self.windows.get(w)).cloned();
+    /// Takes the finished downloads the window shows that `chosen` picks off the list.
+    pub fn clear_downloads(
+        &mut self,
+        window_id: &str,
+        chosen: impl Fn(&Download) -> bool,
+    ) -> ClearedDownloads {
+        let window = self.windows.get(window_id).cloned();
+        let goes = |d: &Download| {
+            d.state != "downloading" && download_visible_in(d, window.as_ref()) && chosen(d)
+        };
+        let mut taken = Vec::new();
+        let mut at = 0;
         self.downloads.retain(|d| {
-            d.state == "downloading"
-                || (window_id.is_some() && !download_visible_in(d, window.as_ref()))
+            let goes = goes(d);
+            if goes {
+                taken.push((at, d.clone()));
+            }
+            at += 1;
+            !goes
         });
+        // Those past the list's end would come up in place of these.
+        let unlisted: Vec<Download> = self
+            .unlisted_downloads
+            .extract_if(.., |d| goes(d))
+            .collect();
+        for d in taken.iter().map(|(_, d)| d).chain(&unlisted) {
+            self.note_removed(d);
+        }
+        ClearedDownloads {
+            taken,
+            unlisted,
+            kept: self.downloads.len(),
+        }
     }
 
-    pub fn forget_downloads(&mut self, profile: &str) {
-        self.downloads
-            .retain(|d| d.profile.as_deref() != Some(profile));
+    /// Puts cleared downloads back where they were, under any that came since. Only while the window they were
+    /// cleared in is open, so a private window's don't outlive it.
+    pub fn restore_downloads(&mut self, window_id: &str, cleared: ClearedDownloads) {
+        if !self.windows.contains_key(window_id) {
+            return;
+        }
+        let since = self.downloads.len().saturating_sub(cleared.kept);
+        for (at, d) in cleared.taken {
+            self.unnote_removed(&d.id);
+            if self.downloads.iter().all(|x| x.id != d.id) {
+                let at = (since + at).min(self.downloads.len());
+                self.downloads.insert(at, d);
+            }
+        }
+        for d in cleared.unlisted {
+            self.unnote_removed(&d.id);
+            if self.unlisted_downloads.iter().all(|x| x.id != d.id) {
+                self.unlisted_downloads.push(d);
+            }
+        }
+        self.cut_downloads();
     }
 
     pub fn downloads_in(&self, window_id: &str) -> Vec<&Download> {

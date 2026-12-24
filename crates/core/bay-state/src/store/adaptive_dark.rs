@@ -181,7 +181,7 @@ mod tests {
     }
 
     fn browser_with(everywhere: bool, sites: &[(&str, bool)]) -> Browser {
-        let mut b = Browser::new(crate::store::resolve_typed);
+        let mut b = Browser::new(crate::store::resolve_typed, || 1_764_000_000_000.0);
         b.settings = settings_with(everywhere, sites);
         b
     }
@@ -287,7 +287,7 @@ mod tests {
         saved.insert(SITES_KEY.into(), Value::Object(raw.clone()));
         saved.insert(SETTING_KEY.into(), json!("on"));
         let loaded = Settings::restore(saved);
-        let mut b = Browser::new(crate::store::resolve_typed);
+        let mut b = Browser::new(crate::store::resolve_typed, || 1_764_000_000_000.0);
         b.update_settings([(SITES_KEY.to_owned(), Value::Object(raw))]);
         let sites = sites(&loaded);
         assert_eq!(sites, sites_of(&b));

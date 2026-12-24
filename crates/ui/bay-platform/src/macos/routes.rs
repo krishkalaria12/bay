@@ -48,4 +48,9 @@ impl HostedRoutes for GpuiRoutes {
         // SAFETY: as send_event.
         unsafe { macos_hosted_window::perform_key_equivalent(window, event, call_super) }
     }
+
+    fn tab_out(&self, window: NonNull<c_void>, backwards: bool) -> bool {
+        // SAFETY: as send_event.
+        unsafe { macos_hosted_window::tab_out(window, backwards) }
+    }
 }

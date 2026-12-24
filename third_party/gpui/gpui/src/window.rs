@@ -266,6 +266,10 @@ impl WindowInvalidator {
         self.inner.borrow().draw_phase == DrawPhase::None
     }
 
+    pub fn is_painting(&self) -> bool {
+        matches!(self.inner.borrow().draw_phase, DrawPhase::Paint)
+    }
+
     #[track_caller]
     pub fn debug_assert_paint(&self) {
         debug_assert!(
@@ -1704,6 +1708,8 @@ pub struct Window {
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
     pub(crate) element_opacity: f32,
+    /// Whether what's drawn now goes into a group's picture.
+    pub(crate) grouped: bool,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
     /// The [`TextInputConfiguration`] most recently forwarded to the platform
@@ -2887,6 +2893,19 @@ impl Window {
                     .log_err();
             })
         });
+        platform_window.on_native_view_tabbed_out({
+            let mut cx = cx.to_async();
+            Box::new(move |id, backwards| {
+                handle
+                    .update(&mut cx, |_, window, cx| {
+                        window.tab_out_of_native_view(id, backwards, cx)
+                    })
+                    .with_context(|| {
+                        format!("tabbing out of a native view in window {:?}", handle.window_id())
+                    })
+                    .log_err();
+            })
+        });
         platform_window.on_move_tab_to_new_window({
             let mut cx = cx.to_async();
             Box::new(move || {
@@ -2991,6 +3010,7 @@ impl Window {
             element_offset_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
+            grouped: false,
             requested_autoscroll: None,
             last_text_input_configuration: None,
             focused_text_input: None,
@@ -4991,6 +5011,7 @@ impl Window {
                         scale_factor: self.scale_factor,
                         tab_stop_count: self.next_frame.tab_stops.tab_stop_count(),
                         unexposed_controls: std::mem::take(&mut self.a11y.unexposed_controls),
+                        drawn: std::mem::take(&mut self.a11y.drawn),
                         keyboard_tab_stops: self
                             .a11y
                             .focus_ids
@@ -5718,6 +5739,42 @@ impl Window {
         result
     }
 
+    /// Fades what `f` draws by `style`'s opacities.
+    pub(crate) fn with_style_opacity<R>(
+        &mut self,
+        style: &Style,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.with_element_opacity(style.opacity, |window| {
+            window.with_group_opacity(style.group_opacity, f)
+        })
+    }
+
+    /// Fades what `f` draws as one picture. Everything in it is drawn whole, whatever the opacity around it.
+    fn with_group_opacity<R>(&mut self, opacity: Option<f32>, f: impl FnOnce(&mut Self) -> R) -> R {
+        let Some(opacity) = opacity else {
+            return f(self);
+        };
+        let faded = self.element_opacity() * opacity;
+        if faded.is_nan() || faded <= 0. || faded >= 1. {
+            return self.with_element_opacity(Some(opacity), f);
+        }
+
+        let painting = self.invalidator.is_painting();
+        let previous_opacity = mem::replace(&mut self.element_opacity, 1.);
+        let previously_grouped = mem::replace(&mut self.grouped, true);
+        if painting {
+            self.next_frame.scene.push_group(faded);
+        }
+        let result = f(self);
+        if painting {
+            self.next_frame.scene.pop_group();
+        }
+        self.grouped = previously_grouped;
+        self.element_opacity = previous_opacity;
+        result
+    }
+
     /// Perform prepaint on child elements in a "retryable" manner, so that any side effects
     /// of prepaints can be discarded before prepainting again. This is used to support autoscroll
     /// where we need to prepaint children to detect the autoscroll bounds, then adjust the
@@ -5790,6 +5847,12 @@ impl Window {
             .last()
             .copied()
             .unwrap_or_default()
+    }
+
+    /// The part of `bounds` that is drawn here, or `None` where it is fully transparent or clipped away.
+    pub(crate) fn drawn_part(&self, bounds: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+        let part = bounds.intersect(&self.content_mask().bounds);
+        (self.element_opacity() > 0. && !part.is_empty()).then_some(part)
     }
 
     /// Obtain the current element opacity. This method should only be called during the
@@ -6050,17 +6113,43 @@ impl Window {
         corner_radii: Corners<Pixels>,
         shadows: &[BoxShadow],
     ) {
+        self.insert_drop_shadows(bounds, corner_radii, shadows, false);
+    }
+
+    /// Paints the drop shadows from `shadows` around `bounds` and leaves what's inside clear, for a
+    /// panel that shows what's behind it. Their spread is ignored.
+    /// Direct3D's published renderer draws them whole, so there they show through a panel as it fades.
+    pub fn paint_outside_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+    ) {
+        self.insert_drop_shadows(bounds, corner_radii, shadows, true);
+    }
+
+    fn insert_drop_shadows(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        shadows: &[BoxShadow],
+        outside: bool,
+    ) {
         self.invalidator.debug_assert_paint();
 
         let scale_factor = self.scale_factor();
         let content_mask = self.snapped_content_mask();
         let opacity = self.element_opacity();
+        let element = self.cover_bounds(bounds);
         for shadow in shadows {
             if shadow.inset {
                 continue;
             }
-            let shape_bounds =
-                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius));
+            let shape_bounds = if outside {
+                element + shadow.offset.scale(scale_factor)
+            } else {
+                self.cover_bounds((bounds + shadow.offset).dilate(shadow.spread_radius))
+            };
             if shape_bounds.is_empty() {
                 continue;
             }
@@ -6076,7 +6165,11 @@ impl Window {
                 shape_bounds,
                 shape_corner_radii: corner_radii.scale(scale_factor),
                 inset: false.into(),
-                pad: 0,
+                knockout: if outside {
+                    Shadow::outside(shape_bounds.origin - element.origin)
+                } else {
+                    0
+                },
             });
         }
     }
@@ -6121,7 +6214,7 @@ impl Window {
                 shape_bounds: self.cover_bounds(hole),
                 shape_corner_radii: hole_corner_radii.scale(scale_factor),
                 inset: true.into(),
-                pad: 0,
+                knockout: 0,
             });
         }
     }
@@ -6456,7 +6549,10 @@ impl Window {
             return false;
         }
 
-        if self.platform_window.background_appearance() != WindowBackgroundAppearance::Opaque {
+        // Subpixel text blends each color by itself, which a group's picture can't keep.
+        if self.grouped
+            || self.platform_window.background_appearance() != WindowBackgroundAppearance::Opaque
+        {
             return false;
         }
 

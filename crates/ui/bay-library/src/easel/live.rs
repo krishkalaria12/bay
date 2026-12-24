@@ -7,7 +7,10 @@ use std::rc::Rc;
 use bay_platform::easel_live::LiveClip;
 use bay_runtime::easel::editor::EaselEditor;
 use bay_runtime::easel::geometry::is_live;
-use gpui::{AnyElement, App, NativeView, Window, div, prelude::*, px};
+use bay_theme::design::{corner, space};
+use bay_theme::surface::SurfaceLook;
+use bay_widgets::ui::{Button, ButtonSize, Surface, picture_button};
+use gpui::{AnyElement, App, NativeView, SharedString, Window, div, prelude::*, px};
 use serde_json::json;
 
 use crate::Host;
@@ -25,11 +28,13 @@ pub struct Clips {
 }
 
 impl Clips {
+    /// The pages where the canvas shows them; `look` is that of the tools over it.
     pub fn render(
         &mut self,
         editor: &EaselEditor,
         host: &Host,
         window_id: &str,
+        look: &SurfaceLook,
         window: &mut Window,
         cx: &mut App,
     ) -> Vec<AnyElement> {
@@ -87,58 +92,57 @@ impl Clips {
             let active = self.active.borrow().as_ref() == Some(&item.id);
             let (activate, active_id) = (self.active.clone(), item.id.clone());
             let (easel_id, item_id) = (editor.document.id.clone(), item.id.clone());
+            let pause = Button::new(
+                SharedString::from(format!("live-pause-{}", item.id)),
+                "Pause",
+                &look.roles,
+            )
+            .size(ButtonSize::Small)
+            .name("Pause Live Clip")
+            .on_click(move |_, _, cx| {
+                crate::library::keep_easel_edit(cx, |d| {
+                    d.set_item_live(&easel_id, &item_id, false, super::now_ms())
+                });
+            });
             views.push(
                 div()
+                    .id(SharedString::from(format!("live-{}", item.id)))
                     .absolute()
                     .left(px(x as f32))
                     .top(px(y as f32))
                     .w(px(width as f32))
                     .h(px(height as f32))
-                    .rounded(px(3.))
+                    .rounded(px(corner::MARK))
                     .overflow_hidden()
                     .child(clip.native.clone())
                     .when(!active, |d| {
-                        d.child(
-                            div()
-                                .id(gpui::SharedString::from(format!(
-                                    "live-activate-{}",
-                                    item.id
-                                )))
-                                .absolute()
-                                .inset_0()
-                                .role(gpui::Role::Button)
-                                .aria_label("Interact with live clip")
-                                .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                    cx.stop_propagation()
-                                })
-                                .on_click(move |_, _, cx| {
-                                    *activate.borrow_mut() = Some(active_id.clone());
-                                    cx.refresh_windows();
-                                }),
-                        )
+                        let cover = div()
+                            .id(SharedString::from(format!("live-activate-{}", item.id)))
+                            .absolute()
+                            .inset_0()
+                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
+                                cx.stop_propagation()
+                            });
+                        d.child(picture_button(
+                            cover,
+                            "Interact with Live Clip",
+                            corner::MARK,
+                            &look.roles,
+                            move |_, _, cx| {
+                                *activate.borrow_mut() = Some(active_id.clone());
+                                cx.refresh_windows();
+                            },
+                        ))
                     })
                     .child(
                         div()
-                            .id(gpui::SharedString::from(format!("live-pause-{}", item.id)))
                             .absolute()
-                            .right(px(4.))
-                            .top(px(4.))
-                            .p(px(4.))
-                            .rounded(px(5.))
-                            .bg(gpui::rgba(0xeeeeeeeb))
-                            .text_color(gpui::rgb(0x242424))
-                            .text_size(px(11.))
-                            .role(gpui::Role::Button)
-                            .aria_label("Pause live clip")
-                            .child("Pause")
-                            .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| {
-                                cx.stop_propagation()
-                            })
-                            .on_click(move |_, _, cx| {
-                                crate::library::change(cx, |d| {
-                                    d.set_item_live(&easel_id, &item_id, false, super::now_ms())
-                                });
-                            }),
+                            .right(px(space::TIGHT))
+                            .top(px(space::TIGHT))
+                            .child(
+                                Surface::new("live-pause-surface", look)
+                                    .child(div().p(px(space::TIGHT)).child(pause)),
+                            ),
                     )
                     .into_any_element(),
             );

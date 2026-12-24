@@ -8,8 +8,8 @@ use std::fs;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::lock;
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
 
 /// A plugin's limits: what its folder may hold.
@@ -52,7 +52,7 @@ pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
     }
     let bytes = read_limited(&path, MAX_MANIFEST_BYTES)
         .map_or_else(|| refuse("manifest.json is too big to read"), Ok)?;
-    let text = String::from_utf8(bytes).map_err(|_| Refusal("manifest.json isn't UTF-8".into()))?;
+    let text = String::from_utf8(bytes).map_err(|_| Refusal("manifest.json isn’t UTF-8".into()))?;
     manifest::check(&text)
 }
 
@@ -73,13 +73,13 @@ pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
         let checked = manifest_in(&entry.path()).and_then(|m| {
             if m.id != name {
                 return refuse(format!(
-                    "The folder is named \"{name}\", but its plugin's id is \"{}\"",
+                    "The folder is named “{name}”, but its plugin’s id is “{}”",
                     m.id
                 ));
             }
             match fs::symlink_metadata(entry.path().join(&m.main)) {
                 Ok(meta) if meta.is_file() => Ok(m),
-                _ => refuse(format!("The plugin's script {} is missing", m.main)),
+                _ => refuse(format!("The plugin’s script {} is missing", m.main)),
             }
         });
         match checked {
@@ -99,10 +99,10 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
 
     while let Some((dir, prefix, depth)) = stack.pop() {
         let entries =
-            fs::read_dir(&dir).map_err(|e| Refusal(format!("Couldn't read the folder: {e}")))?;
+            fs::read_dir(&dir).map_err(|e| Refusal(format!("Couldn’t read the folder: {e}")))?;
         for entry in entries {
             let entry =
-                entry.map_err(|e| Refusal(format!("Couldn't enumerate the plugin: {e}")))?;
+                entry.map_err(|e| Refusal(format!("Couldn’t list the plugin’s files: {e}")))?;
             let name = entry.file_name().to_string_lossy().into_owned();
             // Hidden files (.git, .DS_Store) stay behind.
             if name.starts_with('.') {
@@ -114,19 +114,19 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
                 format!("{prefix}/{name}")
             };
             let meta = fs::symlink_metadata(entry.path())
-                .map_err(|e| Refusal(format!("Couldn't read {relative}: {e}")))?;
+                .map_err(|e| Refusal(format!("Couldn’t read {relative}: {e}")))?;
 
             if meta.file_type().is_symlink() {
                 return refuse(format!(
-                    "{relative} is a link; a plugin's files must be in its folder"
+                    "{relative} is a link; a plugin’s files must be in its folder"
                 ));
             }
             if !valid_path(&relative) {
-                return refuse(format!("{relative} has a name a plugin's files can't have"));
+                return refuse(format!("{relative} has a name a plugin’s files can’t have"));
             }
             if meta.is_dir() {
                 if depth + 1 >= MAX_DEPTH {
-                    return refuse("The plugin's folders are nested too deeply");
+                    return refuse("The plugin’s folders are nested too deeply");
                 }
                 stack.push((entry.path(), relative, depth + 1));
             } else if meta.is_file() {
@@ -172,10 +172,9 @@ pub fn package_stamp(source: &Path) -> Result<u64, Refusal> {
     Ok(stamp.finish())
 }
 
-fn stamp() -> u128 {
-    SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos())
+/// What tells one staged or removed copy of a plugin from another: digits, as its approval record requires.
+fn copy_number() -> u64 {
+    getrandom::u64().expect("the system has randomness")
 }
 
 /// Static package validation and a SHA-256 provenance digest of the sorted, length-prefixed file contents.
@@ -231,15 +230,15 @@ pub(crate) fn inspect_package(
     let manifest = manifest_in(source)?;
     let files = files_in(source)?;
     if !files.contains(&manifest.main) {
-        return refuse(format!("The plugin's script {} is missing", manifest.main));
+        return refuse(format!("The plugin’s script {} is missing", manifest.main));
     }
     let mut digest = Sha256::new();
     for file in files {
         let bytes = read_limited(&source.join(&file), MAX_FILE_BYTES)
-            .ok_or_else(|| Refusal(format!("Couldn't read {file}")))?;
+            .ok_or_else(|| Refusal(format!("Couldn’t read {file}")))?;
         if file == "manifest.json" {
             let text = std::str::from_utf8(&bytes)
-                .map_err(|_| Refusal("manifest.json isn't UTF-8".into()))?;
+                .map_err(|_| Refusal("manifest.json isn’t UTF-8".into()))?;
             if manifest::check(text)? != manifest {
                 return refuse("manifest.json changed during validation; check the package again");
             }
@@ -288,25 +287,20 @@ pub fn approve_files(root: &Path, expected: &Package) -> Result<(), Refusal> {
         root.canonicalize().map_err(|e| Refusal(e.to_string()))?,
         expected.manifest.id.clone(),
     );
-    file_approvals()
-        .lock()
-        .map_err(|_| Refusal("The plugin file approval lock failed".into()))?
-        .insert(
-            key,
-            Some(Arc::new(ApprovedFiles {
-                manifest: package.manifest,
-                hashes,
-            })),
-        );
+    lock(file_approvals()).insert(
+        key,
+        Some(Arc::new(ApprovedFiles {
+            manifest: package.manifest,
+            hashes,
+        })),
+    );
     Ok(())
 }
 
 /// Release file hashes while continuing to deny late requests from a stopped native host.
 pub fn stop_files(root: &Path, id: &str) {
-    if let Ok(root) = root.canonicalize()
-        && let Ok(mut approvals) = file_approvals().lock()
-    {
-        approvals.insert((root, id.to_owned()), None);
+    if let Ok(root) = root.canonicalize() {
+        lock(file_approvals()).insert((root, id.to_owned()), None);
     }
 }
 
@@ -343,16 +337,16 @@ impl Staged {
         let had_old = target.exists();
         if had_old {
             fs::rename(&target, backup)
-                .map_err(|e| Refusal(format!("Couldn't replace the plugin: {e}")))?;
+                .map_err(|e| Refusal(format!("Couldn’t replace the plugin: {e}")))?;
         }
         if let Err(error) = fs::rename(&self.folder, &target) {
             if had_old {
                 let _ = fs::rename(backup, &target);
             }
-            return refuse(format!("Couldn't add the plugin: {error}"));
+            return refuse(format!("Couldn’t add the plugin: {error}"));
         }
         sync_directory(root)
-            .map_err(|e| Refusal(format!("Couldn't persist the plugin replacement: {e}")))?;
+            .map_err(|e| Refusal(format!("Couldn’t save the plugin replacement: {e}")))?;
         Ok(())
     }
 }
@@ -380,9 +374,9 @@ pub fn sync_directory(path: &Path) -> std::io::Result<()> {
 pub fn stage(root: &Path, source: &Path) -> Result<Staged, Refusal> {
     let package = check_package(source)?;
     fs::create_dir_all(root)
-        .map_err(|e| Refusal(format!("Couldn't make the plugins folder: {e}")))?;
-    let staging = root.join(format!(".adding-{}-{}", package.manifest.id, stamp()));
-    fs::create_dir(&staging).map_err(|e| Refusal(format!("Couldn't stage the plugin: {e}")))?;
+        .map_err(|e| Refusal(format!("Couldn’t make the plugins folder: {e}")))?;
+    let staging = root.join(format!(".adding-{}-{}", package.manifest.id, copy_number()));
+    fs::create_dir(&staging).map_err(|e| Refusal(format!("Couldn’t stage the plugin: {e}")))?;
     let staged = Staged {
         folder: staging,
         package,
@@ -406,7 +400,8 @@ pub fn stage(root: &Path, source: &Path) -> Result<Staged, Refusal> {
             output.sync_all()?;
             Ok(copied)
         };
-        if copy().map_err(|e| Refusal(format!("Couldn't copy the plugin: {e}")))? > MAX_FILE_BYTES {
+        if copy().map_err(|e| Refusal(format!("Couldn’t copy the plugin: {e}")))? > MAX_FILE_BYTES
+        {
             return refuse("A plugin file grew beyond its size limit during staging");
         }
     }
@@ -447,7 +442,7 @@ pub fn install(root: &Path, source: &Path) -> Result<Manifest, Refusal> {
     }
     let staged = stage(root, source)?;
     let manifest = staged.package().manifest.clone();
-    let old = root.join(format!(".removing-{}-{}", manifest.id, stamp()));
+    let old = root.join(format!(".removing-{}-{}", manifest.id, copy_number()));
     staged.activate(root, &old)?;
     let _ = fs::remove_dir_all(old);
     Ok(manifest)
@@ -462,7 +457,7 @@ pub fn remove(root: &Path, id: &str) -> bool {
     if !target.exists() {
         return true;
     }
-    let gone = root.join(format!(".removing-{id}-{}", stamp()));
+    let gone = root.join(format!(".removing-{id}-{}", copy_number()));
     fs::rename(&target, &gone).is_ok() && {
         let _ = fs::remove_dir_all(&gone);
         true
@@ -526,9 +521,7 @@ fn plugin_folder(root: &Path, id: &str) -> Option<PathBuf> {
 /// else a plain file in the plugin's own folder. None for anything else.
 pub fn read(root: &Path, id: &str, path: &str) -> Option<(Vec<u8>, &'static str)> {
     let folder = plugin_folder(root, id)?;
-    let approval = file_approvals()
-        .lock()
-        .ok()?
+    let approval = lock(file_approvals())
         .get(&(root.canonicalize().ok()?, id.to_owned()))
         .cloned();
     let approved = match approval {
@@ -596,6 +589,22 @@ mod tests {
         write(dir, "main.js", "bay.commands.on('hi', () => {});");
         write(dir, "lib/util.js", "export {};");
         write(dir, ".git/config", "secret");
+    }
+
+    #[test]
+    fn approvals_and_stops_hold_after_a_panic_under_their_lock() {
+        let root = tempfile::tempdir().unwrap();
+        plugin(&root.path().join("hello"), "hello");
+        let package = check_package(&root.path().join("hello")).unwrap();
+        let held = std::thread::spawn(|| {
+            let _held = lock(file_approvals());
+            panic!("while holding the lock");
+        });
+        assert!(held.join().is_err());
+        approve_files(root.path(), &package).unwrap();
+        assert!(read(root.path(), "hello", "main.js").is_some());
+        stop_files(root.path(), "hello");
+        assert!(read(root.path(), "hello", "main.js").is_none());
     }
 
     #[test]

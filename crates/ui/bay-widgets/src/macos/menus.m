@@ -209,6 +209,24 @@ void *bay_menu_popup_capture(void *nativeView) {
   return bay_menu_popup_capture_window((__bridge void *)((__bridge NSView *)nativeView).window);
 }
 
+void bay_menu_popup_place(void *parent, double x, double y) {
+  BayPopupRequest *request = (__bridge BayPopupRequest *)parent;
+  NSWindow *window = request.parent;
+  if (!window) return;
+  NSPoint inWindow = NSMakePoint(x, NSHeight(window.contentView.frame) - y);
+  request.location = [window convertPointToScreen:inWindow];
+}
+
+bool bay_menu_popup_point(void *parent, double *x, double *y) {
+  BayPopupRequest *request = (__bridge BayPopupRequest *)parent;
+  NSWindow *window = request.parent;
+  if (!window) return false;
+  NSPoint inWindow = [window convertPointFromScreen:request.location];
+  *x = inWindow.x;
+  *y = NSHeight(window.contentView.frame) - inWindow.y;
+  return true;
+}
+
 void bay_menu_popup_release(void *parent) {
   BayPopupRequest *request = (__bridge_transfer BayPopupRequest *)parent;
   (void)request;

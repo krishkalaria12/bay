@@ -2,7 +2,8 @@
 
 use bay_live::store::FolderPatch;
 use bay_theme::Theme;
-use bay_widgets::color;
+use bay_theme::design::space;
+use bay_widgets::ui::{Surface, SurfaceRole, solid_look};
 use gpui::{AnyElement, App, AppContext, Context, Entity, MouseButton, div, prelude::*, px};
 
 use crate::app::Shell;
@@ -76,6 +77,9 @@ pub fn render(
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let grid = view.live_icon.clone()?;
+    let look = solid_look(SurfaceRole::Popover, theme);
+    let surface =
+        Surface::new("live-icon-surface", &look).child(div().p(px(space::ROW)).child(grid));
     Some(
         div()
             .absolute()
@@ -94,18 +98,12 @@ pub fn render(
                 div()
                     .id("live-icon-picker")
                     .absolute()
-                    .left(px(20.))
+                    .left(px(space::GROUP))
                     .bottom(px(50.))
                     .w(px(388.))
-                    .p(px(12.))
-                    .rounded(px(12.))
-                    .bg(color(&theme.panel))
-                    .border(px(0.5))
-                    .border_color(color(&theme.panel_border))
-                    .shadow_lg()
                     .occlude()
                     .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .child(grid),
+                    .child(surface),
             )
             .into_any_element(),
     )

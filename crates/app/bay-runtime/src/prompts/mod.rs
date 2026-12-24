@@ -57,8 +57,7 @@ fn raw_host(url: &str) -> String {
 }
 
 /// "Open “Codex”?": a site (or an OAuth redirect) sent the tab to another app's link (the page's "externalApp" event).
-/// `app` is None when no app on this Mac opens it; `remember` is the "always allow" line, None when the choice can't
-/// be kept. The wording comes from the engine.
+/// `app` is None when no app here opens it, which `message` says; `remember` is None when the choice can't be kept.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalAppRequest {
@@ -70,9 +69,36 @@ pub struct ExternalAppRequest {
     pub app_path: Option<String>,
     /// The app's icon, as a data: URL.
     pub icon: Option<String>,
-    pub title: String,
     pub message: Option<String>,
     pub remember: Option<String>,
+}
+
+impl ExternalAppRequest {
+    pub fn title(&self) -> String {
+        match &self.app {
+            Some(app) => format!("Open {app}?"),
+            None => "No app opens this link".to_owned(),
+        }
+    }
+
+    /// Who asks; without an app, what's missing.
+    pub fn message(&self) -> String {
+        if self.app.is_none() {
+            return self.message.clone().unwrap_or_default();
+        }
+        let who = self.site().unwrap_or_else(|| "This page".to_owned());
+        format!("{who} wants to open this app.")
+    }
+
+    /// The box that keeps the answer, when it can be kept.
+    pub fn always(&self) -> Option<String> {
+        self.remember.as_ref()?;
+        Some(format!("Always open links like this from {}", self.site()?))
+    }
+
+    fn site(&self) -> Option<String> {
+        self.origin.as_deref().map(host_of)
+    }
 }
 
 /// An external app prompt being shown, with its "always allow" box.
@@ -139,6 +165,13 @@ impl PopupsState {
             .map(|p| host_of(&p.origin))
             .unwrap_or_default()
     }
+
+    pub fn message(&self) -> String {
+        match self.popups.len() {
+            1 => "Bay blocked a pop-up. You can still open it here.".to_owned(),
+            count => format!("Bay blocked {count} pop-ups. You can still open them here."),
+        }
+    }
 }
 
 /// What a page going to another address leaves to answer (TabPageCard's onNavigation).
@@ -147,6 +180,17 @@ pub struct Navigated {
     pub permissions: Vec<PermissionAnswer>,
     /// An open-app prompt stays within a site, as Chrome's tab-modal dialogs do: one for another site is answered no.
     pub external_app: Option<ExternalAppAnswer>,
+}
+
+/// The kinds of prompt a page's pane shows, one at a time.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PromptKind {
+    Popups,
+    Chooser,
+    Permission,
+    ExternalApp,
+    Password,
+    Autofill,
 }
 
 /// Every tab's prompts.
@@ -310,14 +354,24 @@ impl PagePrompts {
         }
     }
 
-    /// Whether the tab has a prompt over its page.
-    pub fn has_any(&self, tab_id: &str) -> bool {
-        self.permissions.showing(tab_id).is_some()
-            || self.choosers.get(tab_id).is_some()
-            || self.passwords.contains_key(tab_id)
-            || self.autofill.contains_key(tab_id)
-            || self.external.contains_key(tab_id)
-            || self.popups.get(tab_id).is_some_and(|p| p.open)
+    /// The prompt over the tab's page. The rest wait for it, what the page itself is waiting on before what's only
+    /// offered.
+    pub fn showing(&self, tab_id: &str) -> Option<PromptKind> {
+        if self.popups.get(tab_id).is_some_and(|p| p.open) {
+            Some(PromptKind::Popups)
+        } else if self.choosers.get(tab_id).is_some() {
+            Some(PromptKind::Chooser)
+        } else if self.permissions.showing(tab_id).is_some() {
+            Some(PromptKind::Permission)
+        } else if self.external.contains_key(tab_id) {
+            Some(PromptKind::ExternalApp)
+        } else if self.passwords.contains_key(tab_id) {
+            Some(PromptKind::Password)
+        } else if self.autofill.contains_key(tab_id) {
+            Some(PromptKind::Autofill)
+        } else {
+            None
+        }
     }
 
     /// The tabs with anything held here.
@@ -348,11 +402,34 @@ mod tests {
             id: "x1".into(),
             url: "codex://open".into(),
             scheme: "codex".into(),
+            origin: Some("https://www.a.test".into()),
             app: Some("Codex".into()),
-            title: "Open “Codex”?".into(),
-            remember: remember.then(|| "Always allow a.test to open links of this type".into()),
+            message: Some("https://www.a.test wants to open this application.".into()),
+            remember: remember.then(|| "Always allow".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn another_app_is_asked_for_by_name_and_site() {
+        let mut request = external(true);
+        assert_eq!(request.title(), "Open Codex?");
+        assert_eq!(request.message(), "a.test wants to open this app.");
+        assert_eq!(
+            request.always().as_deref(),
+            Some("Always open links like this from a.test")
+        );
+        assert!(external(false).always().is_none());
+        request.origin = None;
+        assert_eq!(request.message(), "This page wants to open this app.");
+        assert!(request.always().is_none());
+        request.app = None;
+        request.message = Some("Your Mac doesn’t have an app for “x:” links.".into());
+        assert_eq!(request.title(), "No app opens this link");
+        assert_eq!(
+            request.message(),
+            "Your Mac doesn’t have an app for “x:” links."
+        );
     }
 
     fn popup(id: &str) -> BlockedPopup {
@@ -395,6 +472,30 @@ mod tests {
     }
 
     #[test]
+    fn a_tab_shows_one_prompt_and_the_others_wait() {
+        let mut p = PagePrompts::default();
+        assert_eq!(p.showing("t"), None);
+        p.external_app("t", external(false));
+        assert_eq!(p.showing("t"), Some(PromptKind::ExternalApp));
+        p.permissions.request(
+            Some("t"),
+            PermissionRequest {
+                id: "p1".into(),
+                ..Default::default()
+            },
+        );
+        assert_eq!(p.showing("t"), Some(PromptKind::Permission));
+        p.popup_blocked("t", popup("one"));
+        assert_eq!(p.showing("t"), Some(PromptKind::Permission), "not open yet");
+        p.show_popups("t", true);
+        assert_eq!(p.showing("t"), Some(PromptKind::Popups));
+        p.show_popups("t", false);
+        p.permissions.dismiss_all("t");
+        assert_eq!(p.showing("t"), Some(PromptKind::ExternalApp));
+        assert_eq!(p.showing("other"), None);
+    }
+
+    #[test]
     fn a_new_page_clears_its_prompts_and_an_open_app_prompt_stays_within_its_site() {
         let mut p = PagePrompts::default();
         assert_eq!(p.navigated("t", "https://a.test/one"), Navigated::default());
@@ -419,7 +520,7 @@ mod tests {
         assert!(p.external.contains_key("t") && !p.popups.contains_key("t"));
         let n = p.navigated("t", "https://b.test/");
         assert_eq!(n.external_app.map(|a| a.open), Some(false));
-        assert!(!p.has_any("t"));
+        assert_eq!(p.showing("t"), None);
     }
 
     #[test]
@@ -438,7 +539,7 @@ mod tests {
         assert_eq!(rows[0].title(), "ads.example/3");
         assert_eq!(p.take_popup("t", "3").map(|x| x.id), Some("3".into()));
         assert_eq!(p.take_popups("t").len(), 6);
-        assert!(!p.has_any("t"));
+        assert_eq!(p.showing("t"), None);
         let blank = BlockedPopup::default();
         assert_eq!(blank.title(), "about:blank");
     }

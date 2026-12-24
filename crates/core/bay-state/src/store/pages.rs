@@ -153,6 +153,7 @@ impl Browser {
             let navigation = self.navigation_to(&tab.url, false);
             self.tabs[id].navigation = Some(navigation);
         }
+        self.tabs[id].unloaded = None;
     }
 
     /// Every pane a window shows loads, not only its shown tab (TabPageCard's panes effect): a split's other tabs,

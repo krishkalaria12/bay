@@ -39,7 +39,7 @@ struct DrawnBody: View {
   }
 }
 
-/// Three columns of start-page previews, then the user's photo.
+/// The user's own colour and grain, then three columns of start-page previews, the last the user's photo.
 private struct WallpaperPicker: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
@@ -49,10 +49,12 @@ private struct WallpaperPicker: View {
   @State private var processing = false
   @State private var failed = false
 
+  /// The wheel is the colour's own.
   private static let ids: [WallpaperId] = [.bay, .dusk, .forest, .plain, .photo]
 
   var body: some View {
     let current = app.preferences.wallpaper
+    WallpaperTuning()
     LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.md), count: 3), spacing: Space.lg) {
       ForEach(Self.ids, id: \.self) { id in
         let selected = id == current

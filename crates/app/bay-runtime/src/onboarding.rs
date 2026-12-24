@@ -62,9 +62,9 @@ impl Step {
         STEPS.get(self.index().checked_add_signed(delta)?).copied()
     }
 
-    /// "STEP 2 OF 7" (StepProgress).
+    /// "Step 2 of 7" (StepProgress).
     pub fn progress_label(self) -> String {
-        format!("STEP {} OF {}", self.index() + 1, STEPS.len())
+        format!("Step {} of {}", self.index() + 1, STEPS.len())
     }
 }
 
@@ -250,7 +250,7 @@ pub fn at_launch(saved: Option<&str>, returning: bool, development: bool, asked:
 
 pub const PERSONALIZE_TITLE: &str = "Make it yours";
 pub const PERSONALIZE_SUBTITLE: &str = "Pick the theme color and layout that feel right for you.";
-pub const PERSONALIZE_LAYOUTS: &str = "Choose how you would like to view your tabs:";
+pub const PERSONALIZE_LAYOUTS: &str = "Choose how you’d like to view your tabs";
 
 /// Bay's own look (the first space's), which leads the theme colours.
 pub const BAY_THEME: [&str; 3] = ["#3A6073", "#733A43", "#736A3A"];
@@ -331,7 +331,7 @@ pub fn pick_color(b: &mut Browser, space_id: &str, color: Option<&str>) {
     );
 }
 
-/// Sidebar or Classic: the window's layout switched when it differs.
+/// Sidebar or top tabs: the window's layout switched when it differs.
 pub fn pick_layout(b: &mut Browser, window_id: &str, layout: &str) {
     if tab_layout_of(b, window_id) != layout {
         b.toggle_tab_layout(window_id);
@@ -499,9 +499,10 @@ pub fn preselected_sites(history: &[(String, f64)]) -> Vec<String> {
 pub fn history_of(b: &Browser, window_id: &str) -> Vec<(String, f64)> {
     let space = b.windows.get(window_id).map(|w| w.space_id.as_str());
     space
-        .and_then(|s| b.history.get(s))
-        .map(|list| list.iter().map(|h| (h.url.clone(), h.visits.0)).collect())
-        .unwrap_or_default()
+        .map_or(&[][..], |s| b.history_of(s))
+        .iter()
+        .map(|h| (h.url.clone(), h.visits.0))
+        .collect()
 }
 
 /// Pins the sites chosen that the window hasn't pinned, behind the tab it shows (pinSites).
@@ -517,19 +518,21 @@ pub fn pin_sites(b: &mut Browser, window_id: &str, ids: &[String]) {
         .map(|t| t.url.clone())
         .collect();
     let shown = b.active_tab_id(window_id, None);
-    for (id, _, url) in PINNABLE_SITES {
-        if ids.iter().any(|i| i == id) && !pinned.iter().any(|p| p == url) {
-            b.new_tab(
-                window_id,
-                NewTab {
-                    url: Some(url.to_owned()),
-                    pinned: Some(true),
-                    background: true,
-                    ..Default::default()
-                },
-            );
+    b.opening_together(|b| {
+        for (id, _, url) in PINNABLE_SITES {
+            if ids.iter().any(|i| i == id) && !pinned.iter().any(|p| p == url) {
+                b.new_tab(
+                    window_id,
+                    NewTab {
+                        url: Some(url.to_owned()),
+                        pinned: Some(true),
+                        background: true,
+                        ..Default::default()
+                    },
+                );
+            }
         }
-    }
+    });
     if let Some(shown) = shown {
         b.activate(&shown, Some(window_id));
     }
@@ -551,13 +554,12 @@ pub fn pinned_titles(count: usize) -> (String, Vec<String>) {
 
 // MARK: Privacy (privacyStep.tsx, telemetry/copy.ts)
 
-pub const SHARING_TOGGLE: &str = "Share anonymous crash reports and usage stats";
+pub const SHARING_TOGGLE: &str = "Share crash reports and usage stats";
 pub const SHARING_TITLE: &str = "Help us fix what breaks";
 pub const SHARING_ROW: &str =
     "Crashes, errors, feature counts and speed. Never your sites, typing or tabs.";
-pub const SHARING_SUBTITLE: &str =
-    "Sharing is optional. Even with it off, Bay sends a daily count without your install ID.";
-pub const SHARING_FOOTNOTE: &str = "Sharing uses a random ID you can reset in Settings › Privacy. Bay keeps events for 14 days, errors and freezes for 90 days, and daily totals indefinitely. A local copy lasts up to 7 days.";
+pub const SHARING_SUBTITLE: &str = "Sharing is optional. Bay also counts this copy once a day, without an ID. You can turn that off in Settings › Privacy & Passwords.";
+pub const SHARING_FOOTNOTE: &str = "Sharing uses a random ID you can reset in Settings › Privacy & Passwords. Bay keeps events for 14 days, errors and freezes for 90 days, and daily totals indefinitely. A local copy lasts up to 7 days.";
 
 // MARK: Default browser (steps.tsx DefaultBrowserStep)
 
@@ -593,11 +595,18 @@ pub fn system_picked(
 // MARK: Outro
 
 /// The shortcuts the welcome teaches.
-pub const SHORTCUTS: [(&str, &str); 3] = [
-    ("⌘T", "Open a new tab"),
-    ("⌘L", "Go anywhere from the command bar"),
-    ("⌘S", "Hide the sidebar for more room"),
-];
+pub const SHORTCUTS: [(&str, &str); 3] = if cfg!(target_os = "macos") {
+    [("⌘T", OPEN_TAB), ("⌘L", GO_ANYWHERE), ("⌘S", HIDE_SIDEBAR)]
+} else {
+    [
+        ("Ctrl+T", OPEN_TAB),
+        ("Ctrl+L", GO_ANYWHERE),
+        ("Ctrl+B", HIDE_SIDEBAR),
+    ]
+};
+const OPEN_TAB: &str = "Open a new tab";
+const GO_ANYWHERE: &str = "Go anywhere from the command bar";
+const HIDE_SIDEBAR: &str = "Hide the sidebar for more room";
 
 #[cfg(test)]
 mod tests {
@@ -624,7 +633,7 @@ mod tests {
         let mut o = Onboarding::new("w", Step::Import, Vec::new(), 1);
         assert!(o.advance(Some(vec!["Your things from Chrome".into()])));
         assert_eq!(o.step, Step::Personalize);
-        assert_eq!(o.step.progress_label(), "STEP 2 OF 7");
+        assert_eq!(o.step.progress_label(), "Step 2 of 7");
         assert!(o.advance(Some(vec!["Bay theme".into()])));
         o.back();
         assert!(o.advance(None));

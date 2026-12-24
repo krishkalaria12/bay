@@ -1,4 +1,4 @@
-//! The Boost editor's panel (components/boosts/BoostEditor.tsx): its header with the Boost's menu, the Look (colour
+//! The Boost editor's panel (components/boosts/BoostEditor.tsx): its header with the Boost's menu, the Look (color
 //! wheel and its buttons, the advanced sliders, fonts, size and case, Zap and Focus) and Code (CSS and JavaScript).
 
 use std::rc::Rc;
@@ -8,34 +8,38 @@ use bay_runtime::boosts::editor::{
 };
 use bay_runtime::boosts::{self as model, Boost, BoostColor};
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color};
+use bay_theme::design::{Depth, Roles, TextRole, corner, space};
+use bay_widgets::text_input::TextInput;
+use bay_widgets::ui::{
+    Button, ButtonKind, IconButton, IconButtonSize, MenuRow, Ring, Row, Select, Surface,
+    SurfaceRole, Switch, Tile, focus_ring, group, ink, separator, shadow, solid_look,
+    surface_presence, text,
+};
+use bay_widgets::{Icon, MenuItem, NoPreview};
 use gpui::{
-    AnyElement, Context, DragMoveEvent, Focusable, FontWeight, IntoElement, MouseButton,
-    SharedString, Window, div, prelude::*, px, relative,
+    AccessibleAction, AnyElement, App, Context, Div, DragMoveEvent, Entity, Focusable, IntoElement,
+    MouseButton, Role, SharedString, Window, div, prelude::*, px, relative,
 };
 use serde_json::json;
 
 use super::{Editor, boost, close, export};
 
 const WIDTH: f32 = 268.;
-const PAD: f32 = 12.;
+const PAD: f32 = space::ROW;
 const FIELD: f32 = WIDTH - 2. * PAD;
-/// Arc's blue for what's on.
-const ON: &str = "#3478F6";
 /// The web host's menus end at 1000 items, and two go to the site's font and a separator.
 const MAX_FONT_ITEMS: usize = 998;
+/// The room code has before its field scrolls, and the least it takes.
+pub(super) const CODE_HEIGHT: [f32; 2] = [134., 264.];
+/// The height of a line of code.
+pub(super) const CODE_LINE: f32 = 15.;
 
-/// A slider's drag, by the colour value it moves.
+/// A slider's drag, by the color value it moves.
 #[derive(Clone)]
 struct SliderDrag(&'static str);
-struct DragPreview;
-impl gpui::Render for DragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
 
-/// The panel, as tall as its place over the page's top right allows.
+/// The panel, as tall as its place over the page's top right allows. It's solid whatever Glass is set to: colors are
+/// judged on it.
 pub(super) fn panel(
     e: &mut Editor,
     b: &Boost,
@@ -43,30 +47,34 @@ pub(super) fn panel(
     window: &mut Window,
     cx: &mut Context<Editor>,
 ) -> AnyElement {
+    let solid = solid_look(SurfaceRole::Popover, theme);
+    let r = &solid.roles;
+    let shown = surface_presence("boost-editor-shown", solid.role, true, window, cx).unwrap_or(1.);
     let body = if e.code {
-        code(e, b, theme, window, cx)
+        code(e, b, r, window, cx)
     } else {
-        look(e, b, theme, cx)
+        look(e, b, r, cx)
     };
+    let surface = Surface::new("boost-surface", &solid)
+        .shown(shown)
+        .child(header(b, r, cx))
+        .child(
+            div()
+                .id("boost-scroll")
+                .min_h_0()
+                .overflow_y_scroll()
+                .px(px(PAD))
+                .pb(px(PAD))
+                .child(body),
+        );
     div()
         .id("boost-editor")
-        .line_height(relative(1.2))
+        .role(Role::Dialog)
+        .aria_label("Boost editor")
         .w(px(WIDTH))
         .max_h_full()
         .flex()
         .flex_col()
-        .rounded(px(16.))
-        .bg(color(&theme.panel))
-        .border(px(0.5))
-        .border_color(color(&theme.panel_border))
-        .shadow(vec![gpui::BoxShadow {
-            color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-            offset: gpui::point(px(0.), px(8.)),
-            blur_radius: px(22.),
-            spread_radius: px(0.),
-            inset: false,
-        }])
-        .occlude()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_key_down(cx.listener(|e, event: &gpui::KeyDownEvent, _, cx| {
             if event.keystroke.key == "escape" {
@@ -74,93 +82,34 @@ pub(super) fn panel(
                 cx.stop_propagation();
             }
         }))
-        .child(header(b, theme, cx))
-        .child(
-            div()
-                .id("boost-scroll")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .px(px(PAD))
-                .pb(px(PAD))
-                .child(body),
-        )
+        .child(surface)
         .into_any_element()
 }
 
 // MARK: Header
 
-fn header(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
-    let hover = color(&theme.toolbar_hover);
+fn header(b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> Div {
     let id = b.id.clone();
     div()
+        .flex_none()
         .flex()
         .items_center()
-        .px(px(8.))
-        .pt(px(8.))
-        .pb(px(6.))
-        .gap(px(2.))
+        .p(px(space::SMALL))
+        .gap(px(space::TIGHT))
         .child(
-            bay_widgets::controls::icon_button(
-                "boost-close",
-                "xmark",
-                12.,
-                26.,
-                7.,
-                "Close (Esc)",
-                theme,
-            )
-            .on_click(cx.listener(|e, _, _, cx| e.close(cx))),
+            IconButton::new("boost-close", "xmark", "Close", r)
+                .on_click(cx.listener(|e, _, _, cx| e.close(cx))),
         )
         .child(
-            div()
-                .id("boost-menu")
-                .flex_1()
-                .h(px(26.))
-                .rounded(px(7.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(4.))
-                .hover(move |d| d.bg(hover))
-                .role(gpui::Role::Button)
-                .aria_label(SharedString::from(format!("{}, Boost menu", b.name)))
-                .on_click(cx.listener(|e, _, _, cx| e.menu(cx)))
-                .child(symbol(
-                    "paintbrush.pointed.fill",
-                    11.,
-                    14.,
-                    color(&theme.text_secondary),
-                ))
-                .child(
-                    div()
-                        .max_w(px(150.))
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(b.name.clone())),
-                )
-                .child(symbol(
-                    "chevron.down",
-                    9.,
-                    12.,
-                    color(&theme.text_secondary),
-                )),
+            div().flex_1().min_w_0().child(
+                Select::new("boost-menu", "Boost menu", b.name.clone(), r)
+                    .on_click(cx.listener(|e, _, _, cx| e.menu(cx))),
+            ),
         )
         .child(
-            bay_widgets::controls::icon_button(
-                "boost-shuffle",
-                "dice",
-                13.,
-                26.,
-                7.,
-                "Shuffle",
-                theme,
-            )
-            .on_click(cx.listener(move |e, _, _, cx| e.shuffle(&id, cx))),
+            IconButton::new("boost-shuffle", "dice", "Shuffle", r)
+                .on_click(cx.listener(move |e, _, _, cx| e.shuffle(&id, cx))),
         )
-        .into_any_element()
 }
 
 impl Editor {
@@ -224,7 +173,7 @@ impl Editor {
                     "reset" => {
                         let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
                             &format!("Reset all edits to “{}”?", b.name),
-                            "Its colours, font, size, case, zaps and CSS go back to the site's own.",
+                            "Its colors, font, size, case, zaps and CSS go back to the site’s own.",
                             "Reset",
                         )
                         .destructive()
@@ -236,7 +185,9 @@ impl Editor {
                                     return;
                                 };
                                 if let Ok(value) = serde_json::to_value(&fresh) {
-                                    e.reset_elements(false,cx);
+                                    if !e.reset_elements(false, cx) {
+                                        return;
+                                    }
                                     e.patch(value, cx);
                                 }
                                 e.css.update(cx, |f, cx| f.set_text(String::new(), cx));
@@ -249,7 +200,7 @@ impl Editor {
                         let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
                             &format!("Delete “{}”?", b.name),
                             &format!(
-                                "{} goes back to how it looks without it, on your other computers too.",
+                                "{} goes back to how it looks without it, on your other devices too.",
                                 b.host
                             ),
                             "Delete",
@@ -258,8 +209,9 @@ impl Editor {
                         .within(&window);
                         let id = b.id.clone();
                         bay_host::host(cx).when_confirmed(options, cx, Box::new(move |cx| {
-                            close(&window, cx);
-                            crate::library::change_boosts(cx, |d| d.delete(&id));
+                            if crate::library::try_change_boosts(cx, |d| d.delete(&id)) {
+                                close(&window, cx);
+                            }
                         }));
                     }
                     other => {
@@ -300,18 +252,106 @@ impl Editor {
 
 // MARK: Look
 
-fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
-    let tint = b.color.clone();
-    let dots = match &tint {
+fn look(e: &Editor, b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> AnyElement {
+    let has = b.color.is_some();
+    let current = b.color.clone().unwrap_or_default();
+    let edits = super::elements::read(b, cx);
+    let script = crate::library::state(cx).map(|s| model::script(&s.boosts.0, &e.id).code);
+    let written: Vec<&str> = [
+        ("CSS", b.css.as_str()),
+        ("JavaScript", script.as_deref().unwrap_or_default()),
+    ]
+    .into_iter()
+    .filter_map(|(name, code)| (!code.trim().is_empty()).then_some(name))
+    .collect();
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(space::ITEM))
+        .child(
+            div()
+                .relative()
+                .child(wheel(e, b, r, cx).when(!has, |d| d.opacity(0.55)))
+                .child(
+                    div()
+                        .absolute()
+                        .bottom(px(space::SMALL))
+                        .left_0()
+                        .right_0()
+                        .flex()
+                        .justify_center()
+                        .child(wheel_buttons(e, b, r, cx)),
+                ),
+        )
+        .when(e.advanced, |d| {
+            d.child(
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(space::LABEL))
+                    .child(slider("contrast", "Contrast", current.contrast, r, cx))
+                    .child(slider(
+                        "brightness",
+                        "Brightness",
+                        current.brightness,
+                        r,
+                        cx,
+                    ))
+                    .child(slider(
+                        "saturation",
+                        "Original saturation",
+                        current.saturation,
+                        r,
+                        cx,
+                    )),
+            )
+        })
+        .child(fonts(b, r, cx))
+        .child(size_and_case(b, r, cx))
+        .map(|d| {
+            if e.can_edit_elements(cx) {
+                element_edits(d, e, &edits, r, cx)
+            } else {
+                d.child(hint("Open a regular window to save element edits.", r))
+            }
+        })
+        .child(focus_button(e, b, r, cx))
+        .child(separator(r))
+        .child(group(
+            r,
+            [Row::new("Code", r)
+                .icon(
+                    Icon::new("chevron.left.forwardslash.chevron.right")
+                        .size(TextRole::Body.size())
+                        .color(ink(r.icon)),
+                )
+                .when(!written.is_empty(), |row| {
+                    row.control(text(TextRole::Support, r.text_second, written.join(" · ")))
+                })
+                .opens()
+                .on_click(
+                    "boost-code",
+                    cx.listener(|e, _, _, cx| {
+                        e.code = true;
+                        cx.notify();
+                    }),
+                )
+                .into_any_element()],
+        ))
+        .into_any_element()
+}
+
+fn wheel(e: &Editor, b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> gpui::Stateful<Div> {
+    let dots = match &b.color {
         Some(t) => vec![t.accent.clone(), model::tint_ends(t).1],
         None => vec![BoostColor::default().accent],
     };
     let height = FIELD * 236. / 268.;
     let view = cx.weak_entity();
     let bounds = e.wheel_bounds.clone();
-    let wheel = bay_widgets::ColorField::new(FIELD, height, dots)
+    bay_widgets::ColorField::new(FIELD, height, dots)
         .geometry(99. * FIELD / 268., 34., 20.)
-        .dark(theme.dark)
+        .dark(r.dark)
         .on_layout(move |b| bounds.set(Some(b)))
         .on_change(move |accent, _, cx| {
             let _ = view.update(cx, |e, cx| {
@@ -321,332 +361,228 @@ fn look(e: &Editor, b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyEl
                 })
             });
         })
-        .element();
-    let has = tint.is_some();
-    let space = tint.as_ref().is_some_and(|t| t.theme);
-    let buttons =
-        div()
-            .absolute()
-            .bottom(px(8.))
-            .left_0()
-            .right_0()
-            .flex()
-            .justify_center()
-            .gap(px(4.))
-            .child(
-                field_button(
-                    "boost-invert",
-                    if b.invert {
-                        "lightbulb.fill"
-                    } else {
-                        "lightbulb"
-                    },
-                    "Invert",
-                    b.invert,
-                    false,
-                    theme,
-                )
-                .on_click(cx.listener({
-                    let invert = b.invert;
-                    move |e, _, _, cx| e.patch(json!({ "invert": !invert }), cx)
-                })),
-            )
-            .child(
-                field_button(
-                    "boost-advanced",
-                    "slider.horizontal.3",
-                    "Advanced Colour Controls",
-                    e.advanced,
-                    false,
-                    theme,
-                )
+        .element()
+}
+
+/// The buttons over the wheel, on something solid: its dots don't show through, and a click here isn't one on it.
+fn wheel_buttons(e: &Editor, b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> Div {
+    let has = b.color.is_some();
+    let space = b.color.as_ref().is_some_and(|t| t.theme);
+    let invert = b.invert;
+    let button = |id: &'static str, icon: &'static str, name: &'static str| {
+        IconButton::new(id, icon, name, r).size(IconButtonSize::Small)
+    };
+    let (bulb, invert_name) = if invert {
+        ("lightbulb.fill", "Stop Inverting")
+    } else {
+        ("lightbulb", "Invert")
+    };
+    let advanced_name = if e.advanced {
+        "Hide Color Controls"
+    } else {
+        "Show Color Controls"
+    };
+    let space_name = if space {
+        "Stop Using Space Colors"
+    } else {
+        "Use Space Colors"
+    };
+    div()
+        .occlude()
+        .p(px(space::HAIR))
+        .flex()
+        .gap(px(space::HAIR))
+        .rounded(px(corner::CONTROL))
+        .bg(ink(r.panel))
+        .border(px(1.))
+        .border_color(ink(r.group_edge))
+        .child(
+            button("boost-invert", bulb, invert_name)
+                .open(invert)
+                .on_click(
+                    cx.listener(move |e, _, _, cx| e.patch(json!({ "invert": !invert }), cx)),
+                ),
+        )
+        .child(
+            button("boost-advanced", "slider.horizontal.3", advanced_name)
+                .open(e.advanced)
                 .on_click(cx.listener(|e, _, _, cx| {
                     e.advanced = !e.advanced;
                     cx.notify();
                 })),
+        )
+        .child(
+            button(
+                "boost-second-color",
+                "circle.lefthalf.filled",
+                "Second Color",
             )
-            .child(
-                field_button(
-                    "boost-second-color",
-                    "circle.lefthalf.filled",
-                    "Second Colour",
-                    false,
-                    !has,
-                    theme,
-                )
-                .when(has, |d| {
-                    d.on_click(cx.listener(|e, _, _, cx| {
-                        e.set_color(cx, |t| t.spread = next_spread(t.spread))
-                    }))
-                }),
-            )
-            .child(
-                field_button(
-                    "boost-space-colors",
-                    "sparkles",
-                    "Space Colours",
-                    space,
-                    false,
-                    theme,
-                )
+            .disabled(!has)
+            .on_click(
+                cx.listener(|e, _, _, cx| e.set_color(cx, |t| t.spread = next_spread(t.spread))),
+            ),
+        )
+        .child(
+            button("boost-space-colors", "sparkles", space_name)
+                .open(space)
                 .on_click(cx.listener(move |e, _, _, cx| e.set_color(cx, |t| t.theme = !space))),
-            )
-            .child(
-                field_button(
-                    "boost-original-colors",
-                    "circle.slash",
-                    "Original Colours",
-                    false,
-                    !has,
-                    theme,
-                )
-                .when(has, |d| {
-                    d.on_click(cx.listener(|e, _, _, cx| e.patch(json!({ "color": null }), cx)))
-                }),
-            );
-    let current = tint.clone().unwrap_or_default();
-    let zapping = e.picking.as_deref() == Some("zap");
-    let focusing = e.picking.as_deref() == Some("focus");
-    let size = b.size;
-    let case = b.text_case.clone();
-    let edits = super::elements::read(b, cx);
-    let zap_count = edits.rules().count();
-    let layout = e.picking.as_deref() == Some("layout");
-    let editable = e.can_edit_elements(cx);
-    let focus_count = b.focus.len();
+        )
+        .child(
+            button("boost-original-colors", "circle.slash", "Original Colors")
+                .disabled(!has)
+                .on_click(cx.listener(|e, _, _, cx| e.patch(json!({ "color": null }), cx))),
+        )
+}
+
+/// The text's size and case: a click takes the next one.
+fn size_and_case(b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> Div {
+    let (size, case) = (b.size, b.text_case.clone());
+    let half = |button: Button| div().flex_1().min_w_0().flex().flex_col().child(button);
+    let percent = format!("Size: {}%", (size * 100.).round());
     div()
         .flex()
-        .flex_col()
-        .gap(px(10.))
+        .gap(px(space::SMALL))
+        .child(half(Button::new("boost-size", percent, r).on_click(
+            cx.listener(move |e, _, _, cx| e.patch(json!({ "size": next_size(size) }), cx)),
+        )))
+        .child(half(
+            Button::new("boost-case", format!("Case: {}", case_title(&case)), r).on_click(
+                cx.listener(move |e, _, _, cx| {
+                    e.patch(json!({ "textCase": next_case(&case) }), cx)
+                }),
+            ),
+        ))
+}
+
+/// A button that starts picking elements on the page. While it does, ending it is the main thing to do.
+fn pick(id: &'static str, title: &'static str, picking: bool, r: &Roles) -> Button {
+    Button::new(id, title, r).kind(if picking {
+        ButtonKind::Main
+    } else {
+        ButtonKind::Normal
+    })
+}
+
+/// Zap, Move and Resize, and the edits made with them to preview, restore and undo.
+fn element_edits(
+    column: Div,
+    e: &Editor,
+    edits: &model::elements::Edits,
+    r: &Roles,
+    cx: &mut Context<Editor>,
+) -> Div {
+    let zapping = e.picking.as_deref() == Some("zap");
+    let layout = e.picking.as_deref() == Some("layout");
+    let any = edits.rules().next().is_some();
+    column
         .child(
-            div()
-                .relative()
-                .when(!has, |d| d.opacity(0.55))
-                .child(wheel)
-                .child(buttons),
-        )
-        .when(e.advanced, |d| {
-            d.child(
-                div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .child(slider("contrast", "Contrast", current.contrast, theme, cx))
-                    .child(slider(
-                        "brightness",
-                        "Brightness",
-                        current.brightness,
-                        theme,
-                        cx,
-                    ))
-                    .child(slider(
-                        "saturation",
-                        "Original Saturation",
-                        current.saturation,
-                        theme,
-                        cx,
-                    )),
+            pick(
+                "boost-zap",
+                if zapping { "Done Zapping" } else { "Zap" },
+                zapping,
+                r,
             )
-        })
-        .child(fonts(b, theme, cx))
+            .icon("bolt.fill")
+            .on_click(cx.listener(|e, _, _, cx| e.picking("zap", cx))),
+        )
         .child(
-            div()
-                .flex()
-                .gap(px(8.))
-                .child(
-                    big_button(
-                        "boost-size",
-                        None,
-                        "Size",
-                        Some(format!("{}%", (size * 100.).round())),
-                        (size - 1.).abs() > f64::EPSILON,
-                        ON,
-                        theme,
-                    )
-                    .flex_1()
-                    .on_click(cx.listener(move |e, _, _, cx| {
-                        e.patch(json!({ "size": next_size(size) }), cx)
-                    })),
-                )
-                .child(
-                    big_button(
-                        "boost-case",
-                        None,
-                        "Case",
-                        Some(case_title(&case).to_owned()),
-                        case != "none",
-                        ON,
-                        theme,
-                    )
-                    .flex_1()
-                    .on_click(cx.listener(move |e, _, _, cx| {
-                        e.patch(json!({ "textCase": next_case(&case) }), cx)
-                    })),
-                ),
-        )
-        .when(!editable, |d| {
-            d.child(hint("Open a regular window to save element edits.", theme))
-        })
-        .when(editable, |d| {
-            d.child(
-                big_button(
-                    "boost-zap",
-                    Some("bolt.fill"),
-                    if zapping { "Done Zapping" } else { "Zap" },
-                    None,
-                    zapping,
-                    "#FF5F57",
-                    theme,
-                )
-                .on_click(cx.listener(|e, _, _, cx| e.picking("zap", cx))),
-            )
-            .child(
-                big_button(
-                    "boost-layout",
-                    None,
-                    if layout {
-                        "Done Editing Layout"
-                    } else {
-                        "Move and Resize"
-                    },
-                    None,
-                    layout,
-                    ON,
-                    theme,
-                )
-                .on_click(cx.listener(|e, _, _, cx| e.picking("layout", cx))),
-            )
-            .when(zapping, |d| {
-                d.child(hint("Click an element to hide it. Esc stops.", theme))
-            })
-            .when(layout, |d| {
-                d.child(hint(
-                    "Click an element, drag the handles, then save for this orientation.",
-                    theme,
-                ))
-            })
-            .when(zap_count > 0, |d| {
-                d.child(hint("Select an edit to preview the original.", theme))
-                    .children(
-                        edits
-                            .rules()
-                            .enumerate()
-                            .map(|(index, rule)| edit_row(e, index, rule, theme, cx)),
-                    )
-            })
-            .when_some(e.review.as_ref(), |d, (_, shown)| {
-                d.child(hint(
-                    match shown {
-                        Some(true) => "Previewing the original on this page.",
-                        Some(false) => "Paused. No unique match or the layout no longer fits.",
-                        None => "Checking this page…",
-                    },
-                    theme,
-                ))
-                .when(shown.is_some(), |d| {
-                    d.child(
-                        big_button(
-                            "boost-restore",
-                            None,
-                            if *shown == Some(true) {
-                                "Restore Original"
-                            } else {
-                                "Remove Paused Edit"
-                            },
-                            None,
-                            false,
-                            ON,
-                            theme,
-                        )
-                        .on_click(cx.listener(|e, _, _, cx| e.restore_element(cx))),
-                    )
-                })
-                .child(
-                    big_button(
-                        "boost-cancel-preview",
-                        None,
-                        "Cancel Preview",
-                        None,
-                        false,
-                        ON,
-                        theme,
-                    )
-                    .on_click(cx.listener(|e, _, _, cx| e.review_element(None, cx))),
-                )
-            })
-            .when(!e.element_undo.is_empty(), |d| {
-                d.child(
-                    big_button(
-                        "boost-undo-edit",
-                        None,
-                        "Undo Element Edit",
-                        None,
-                        false,
-                        ON,
-                        theme,
-                    )
-                    .on_click(cx.listener(|e, _, _, cx| e.undo_element(cx))),
-                )
-            })
-            .when(zap_count > 0, |d| {
-                d.child(
-                    big_button(
-                        "boost-reset-site",
-                        None,
-                        "Reset Site Elements",
-                        None,
-                        false,
-                        ON,
-                        theme,
-                    )
-                    .on_click(cx.listener(|e, _, _, cx| e.reset_elements(true, cx))),
-                )
-            })
-        })
-        .child(if focus_count > 0 {
-            big_button(
-                "boost-focus",
-                Some("scope"),
-                "Unfocus",
-                Some(focus_count.to_string()),
-                true,
-                ON,
-                theme,
-            )
-            .on_click(cx.listener(|e, _, _, cx| e.patch(json!({ "focus": [] }), cx)))
-        } else {
-            big_button(
-                "boost-focus",
-                Some("scope"),
-                if focusing {
-                    "Click What to Keep"
+            pick(
+                "boost-layout",
+                if layout {
+                    "Done Editing Layout"
                 } else {
-                    "Focus"
+                    "Move and Resize"
                 },
-                None,
-                focusing,
-                ON,
-                theme,
+                layout,
+                r,
             )
-            .on_click(cx.listener(|e, _, _, cx| e.picking("focus", cx)))
-        })
-        .child(div().h(px(0.5)).bg(color(&theme.divider)))
-        .child(
-            big_button(
-                "boost-code",
-                Some("chevron.left.forwardslash.chevron.right"),
-                "Code",
-                (!b.css.trim().is_empty()).then(|| "CSS".to_owned()),
-                false,
-                ON,
-                theme,
-            )
-            .on_click(cx.listener(|e, _, _, cx| {
-                e.code = true;
-                cx.notify();
-            })),
+            .icon("arrow.up.left.and.arrow.down.right")
+            .on_click(cx.listener(|e, _, _, cx| e.picking("layout", cx))),
         )
-        .into_any_element()
+        .when(zapping, |d| {
+            d.child(hint("Click an element to hide it. Esc stops.", r))
+        })
+        .when(layout, |d| {
+            d.child(hint(
+                "Click an element, drag the handles, then save for this orientation.",
+                r,
+            ))
+        })
+        .when(any, |d| {
+            let rows = edits
+                .rules()
+                .enumerate()
+                .map(|(index, rule)| edit_row(e, index, rule, r, cx));
+            d.child(hint("Select an edit to preview the original.", r))
+                .child(div().children(rows))
+        })
+        .when_some(e.review.as_ref(), |d, (_, shown)| {
+            d.child(hint(
+                match shown {
+                    Some(true) => "Previewing the original on this page.",
+                    Some(false) => {
+                        "Paused. The page has no single match, or the layout no longer fits."
+                    }
+                    None => "Checking this page…",
+                },
+                r,
+            ))
+            .when(shown.is_some(), |d| {
+                let title = if *shown == Some(true) {
+                    "Restore Original"
+                } else {
+                    "Remove Paused Edit"
+                };
+                d.child(Button::new("boost-restore", title, r).on_click(cx.listener(
+                    |e, _, _, cx| {
+                        e.restore_element(cx);
+                    },
+                )))
+            })
+            .child(
+                Button::new("boost-cancel-preview", "Cancel Preview", r)
+                    .on_click(cx.listener(|e, _, _, cx| e.review_element(None, cx))),
+            )
+        })
+        .when(!e.element_undo.is_empty(), |d| {
+            d.child(
+                Button::new("boost-undo-edit", "Undo Element Edit", r)
+                    .on_click(cx.listener(|e, _, _, cx| e.undo_element(cx))),
+            )
+        })
+        .when(any, |d| {
+            // Undo brings them back, so it isn't a destructive one.
+            d.child(
+                Button::new("boost-reset-site", "Reset Site Elements", r).on_click(cx.listener(
+                    |e, _, _, cx| {
+                        e.reset_elements(true, cx);
+                    },
+                )),
+            )
+        })
+}
+
+fn focus_button(e: &Editor, b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> Button {
+    let count = b.focus.len();
+    if count > 0 {
+        let title = if count == 1 {
+            "Unfocus".to_owned()
+        } else {
+            format!("Unfocus {count} Elements")
+        };
+        return Button::new("boost-focus", title, r)
+            .icon("scope")
+            .on_click(cx.listener(|e, _, _, cx| e.patch(json!({ "focus": [] }), cx)));
+    }
+    let focusing = e.picking.as_deref() == Some("focus");
+    let title = if focusing {
+        "Click What to Keep"
+    } else {
+        "Focus"
+    };
+    pick("boost-focus", title, focusing, r)
+        .icon("scope")
+        .on_click(cx.listener(|e, _, _, cx| e.picking("focus", cx)))
 }
 
 /// Platform-appropriate Boost font tiles: the site's own, then four faces installed by default.
@@ -667,114 +603,101 @@ fn boost_tile_fonts() -> &'static [&'static str] {
 }
 
 /// The fonts' row (Fonts): the site's own and four faces as tiles, the rest in a menu.
-fn fonts(b: &Boost, theme: &Theme, cx: &mut Context<Editor>) -> AnyElement {
+fn fonts(b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> Div {
     let shown = boost_tile_fonts();
     let custom = (!b.font.is_empty() && !shown.contains(&b.font.as_str())).then(|| b.font.clone());
-    let tiles = shown.iter().map(|f| {
-        let on = b.font == *f;
-        let ink = if on {
-            gpui::Rgba::from(gpui::white())
+    let symbol = |name: &'static str| {
+        Icon::new(name)
+            .size(TextRole::PanelTitle.size())
+            .color(ink(r.text))
+            .into_any_element()
+    };
+    let tiles = shown.iter().map(|&f| {
+        let (name, face) = if f.is_empty() {
+            ("Site’s Font", symbol("textformat"))
         } else {
-            color(&theme.text_primary)
+            let letters = text(TextRole::PanelTitle, r.text, "Aa").font_family(f);
+            (f, letters.into_any_element())
         };
-        let content = if f.is_empty() {
-            symbol("textformat", 13., 18., ink).into_any_element()
-        } else {
-            div()
-                .font_family(SharedString::from(*f))
-                .text_size(px(15.))
-                .text_color(ink)
-                .child("Aa")
-                .into_any_element()
-        };
-        tile(
-            SharedString::from(format!("boost-font-{f}")),
-            if f.is_empty() { "Site's Font" } else { f },
-            on,
-            theme,
-        )
-        .on_click(cx.listener(move |e, _, _, cx| e.patch(json!({ "font": f }), cx)))
-        .child(content)
-        .into_any_element()
+        let id = SharedString::from(format!("boost-font-{f}"));
+        let tile = Tile::showing(id, face, name, r)
+            .on(b.font == f)
+            .on_click(cx.listener(move |e, _, _, cx| e.patch(json!({ "font": f }), cx)));
+        font_tile(tile, b.font == f, r)
     });
     let current = b.font.clone();
-    let more_tip = custom.clone().unwrap_or_else(|| "More Fonts".to_owned());
-    let ink = if custom.is_some() {
-        gpui::Rgba::from(gpui::white())
-    } else {
-        color(&theme.text_primary)
-    };
+    let other = custom.is_some();
+    let more = Tile::showing(
+        "boost-font-more",
+        symbol("ellipsis"),
+        custom.unwrap_or_else(|| "More Fonts".to_owned()),
+        r,
+    )
+    .on(other)
+    .on_click(cx.listener(move |e, _, window, cx| {
+        let mut families = cx.text_system().all_font_names();
+        families.sort();
+        families.dedup();
+        families.truncate(MAX_FONT_ITEMS);
+        let mut items = vec![
+            MenuItem::action("font:", "Site’s Font").checked(current.is_empty()),
+            MenuItem::separator(),
+        ];
+        items.extend(
+            families
+                .iter()
+                .map(|f| MenuItem::action(format!("font:{f}"), f.clone()).checked(current == *f)),
+        );
+        let this = cx.weak_entity();
+        let boost_id = e.id.clone();
+        bay_platform::menus::show(window, items, cx, move |answer, cx| {
+            let Ok(Some(choice)) = answer else { return };
+            if let Some(font) = choice.strip_prefix("font:") {
+                let _ = this.update(cx, |e, cx| {
+                    if e.id == boost_id && e.valid(cx) {
+                        e.patch(json!({ "font": font }), cx);
+                    }
+                });
+            }
+        });
+    }));
     div()
         .flex()
-        .gap(px(5.))
+        .gap(px(space::TIGHT))
         .children(tiles)
-        .child(
-            tile("boost-font-more".into(), &more_tip, custom.is_some(), theme)
-                .on_click(cx.listener(move |e, _, window, cx| {
-                    let mut families = cx.text_system().all_font_names();
-                    families.sort();
-                    families.dedup();
-                    families.truncate(MAX_FONT_ITEMS);
-                    let mut items = vec![
-                        MenuItem::action("font:", "Site's Font").checked(current.is_empty()),
-                        MenuItem::separator(),
-                    ];
-                    items.extend(families.iter().map(|f| {
-                        MenuItem::action(format!("font:{f}"), f.clone()).checked(current == *f)
-                    }));
-                    let this = cx.weak_entity();
-                    let boost_id = e.id.clone();
-                    bay_platform::menus::show(window, items, cx, move |answer, cx| {
-                        let Ok(Some(choice)) = answer else { return };
-                        if let Some(font) = choice.strip_prefix("font:") {
-                            let _ = this.update(cx, |e, cx| {
-                                if e.id == boost_id && e.valid(cx) {
-                                    e.patch(json!({ "font": font }), cx);
-                                }
-                            });
-                        }
-                    });
-                }))
-                .child(symbol("ellipsis", 13., 18., ink)),
-        )
-        .into_any_element()
+        .child(font_tile(more, other, r))
 }
 
-fn edit_row(
-    e: &Editor,
-    index: usize,
-    rule: &str,
-    theme: &Theme,
-    cx: &mut Context<Editor>,
-) -> AnyElement {
-    let selected = e.review.as_ref().is_some_and(|(r, _)| r == rule);
+/// A font's tile in its row, with an edge round the chosen one.
+fn font_tile(tile: Tile, chosen: bool, r: &Roles) -> Div {
+    div()
+        .relative()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .child(tile)
+        .when(chosen, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(corner::CONTROL))
+                    .border(px(2.))
+                    .border_color(ink(r.accent)),
+            )
+        })
+}
+
+fn edit_row(e: &Editor, index: usize, rule: &str, r: &Roles, cx: &mut Context<Editor>) -> MenuRow {
+    let selected = e.review.as_ref().is_some_and(|(shown, _)| shown == rule);
     let label = model::elements::element_rule_label(rule);
     let rule = rule.to_owned();
-    let hover = color(&theme.row_hover);
-    div()
-        .id(("boost-edit", index))
-        .flex()
-        .items_center()
-        .h(px(28.))
-        .px(px(8.))
-        .rounded(px(7.))
-        .hover(move |d| d.bg(hover))
-        .when(selected, |d| d.bg(hover))
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(format!("Preview {label}")))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_primary))
-                .child(label),
-        )
+    MenuRow::new(("boost-edit", index), label, r)
+        .role(Role::Button)
+        .selected(selected)
         .on_click(
             cx.listener(move |e, _, _, cx| e.review_element((!selected).then(|| rule.clone()), cx)),
         )
-        .into_any_element()
 }
 
 // MARK: Code
@@ -782,7 +705,7 @@ fn edit_row(
 fn code(
     e: &mut Editor,
     b: &Boost,
-    theme: &Theme,
+    r: &Roles,
     window: &mut Window,
     cx: &mut Context<Editor>,
 ) -> AnyElement {
@@ -796,142 +719,92 @@ fn code(
         e.css.update(cx, |f, cx| f.set_text(css, cx));
     }
     let private = script.private_windows;
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(8.))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .child(
-                    bay_widgets::controls::icon_button("boost-back", "chevron.left", 12., 26., 7., "Back", theme)
-                        .on_click(cx.listener(|e, _, _, cx| {
-                            e.code = false;
-                            cx.notify();
-                        })),
-                )
-                .child(title("CSS", theme))
-                .child(
-                    pick_button(picking, theme)
-                        .on_click(cx.listener(|e, _, _, cx| e.picking("pick", cx))),
-                )
-                .child(
-                    bay_widgets::controls::icon_button(
-                        "boost-inspect",
-                        "hammer",
-                        13.,
-                        26.,
-                        7.,
-                        "Inspect Element",
-                        theme,
-                    )
-                    .on_click(cx.listener(|e, _, _, cx| {
-                        e.host.inspect(&e.window, cx);
-                    })),
-                ),
-        )
-        .child(code_field(e.css.clone().into_any_element(), theme))
-        .child(hint(
-            "Your space's colours: var(--bay-palette-background), --bay-palette-foreground, --bay-palette-accent and --bay-palette-color0…",
-            theme,
-        ))
-        .child(div().my(px(4.)).h(px(0.5)).bg(color(&theme.divider)))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .child(title("JavaScript", theme))
-                .child(
-                    bay_widgets::popover::toggle("boost-script", script.enabled, theme)
-                        .on_click(cx.listener(|e, _, _, cx| e.script_toggle(cx))),
-                ),
-        )
-        .child(hint(
-            "Only on this Mac, and never synced. It runs once each page's content has loaded, in its own world beside the page's scripts.",
-            theme,
-        ))
-        .child(code_field(e.script.clone().into_any_element(), theme))
-        .when(script.enabled, |d| {
-            d.child(
-                div()
-                    .flex()
-                    .items_center()
-                    .gap(px(8.))
-                    .child(
-                        div()
-                            .flex_1()
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_primary))
-                            .child("Run in private windows"),
-                    )
-                    .child(
-                        bay_widgets::popover::toggle("boost-script-private", private, theme)
-                            .on_click(cx.listener(move |e, _, _, cx| {
-                                if !e.valid(cx) {
-                                    return;
-                                }
-                                let id = e.id.clone();
-                                crate::library::change_boosts(cx, |d| {
-                                    model::set_script(
-                                        &mut d.0,
-                                        &id,
-                                        &json!({ "privateWindows": !private }),
-                                    )
-                                });
-                            })),
-                    ),
-            )
-        })
-        .when(e.dirty_script, |d| {
-            d.child(
-                big_button(
-                    "boost-reload",
-                    Some("arrow.clockwise"),
-                    "Reload to Run",
-                    None,
-                    false,
-                    ON,
-                    theme,
-                )
-                .on_click(cx.listener(|e, _, _, cx| {
-                    e.dirty_script = false;
-                    e.host.tab_command(&e.tab, "reload", cx);
-                    cx.notify();
-                })),
-            )
-        })
-        .into_any_element()
-}
-
-/// Pick a Selector: the accent's ink while picking.
-fn pick_button(picking: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    let (hover, pressed) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
-    let tip = if picking {
+    let title = |words: &'static str| text(TextRole::Section, r.text, words).flex_1();
+    let pick_name = if picking {
         "Stop Picking"
     } else {
         "Pick a Selector"
     };
     div()
-        .id("boost-pick")
-        .tooltip(bay_widgets::tooltip(tip))
-        .flex_none()
-        .size(px(26.))
         .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .hover(move |d| d.bg(hover))
-        .active(move |d| d.bg(pressed))
-        .role(gpui::Role::Button)
-        .aria_label(tip)
-        .child(Icon::new("scope").size(13.).color(color(if picking {
-            &theme.accent
-        } else {
-            &theme.icon
-        })))
+        .flex_col()
+        .gap(px(space::SMALL))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::TIGHT))
+                .child(
+                    IconButton::new("boost-back", "chevron.left", "Back", r).on_click(
+                        cx.listener(|e, _, _, cx| {
+                            e.code = false;
+                            cx.notify();
+                        }),
+                    ),
+                )
+                .child(title("CSS"))
+                .child(
+                    IconButton::new("boost-pick", "scope", pick_name, r)
+                        .open(picking)
+                        .on_click(cx.listener(|e, _, _, cx| e.picking("pick", cx))),
+                )
+                .child(
+                    IconButton::new("boost-inspect", "hammer", "Inspect Element", r).on_click(
+                        cx.listener(|e, _, _, cx| {
+                            e.host.inspect(&e.window, cx);
+                        }),
+                    ),
+                ),
+        )
+        .child(code_field(&e.css, r, window, cx))
+        .child(hint(
+            "Your space’s colors: var(--bay-palette-background), --bay-palette-foreground, --bay-palette-accent and --bay-palette-color0…",
+            r,
+        ))
+        .child(separator(r))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SMALL))
+                .child(title("JavaScript"))
+                .child(
+                    Switch::new("boost-script", "JavaScript", script.enabled, r)
+                        .on_click(cx.listener(|e, _, _, cx| e.script_toggle(cx))),
+                ),
+        )
+        .child(hint(
+            "It stays on this device and never syncs. It runs once each page’s content has loaded, apart from the page’s own scripts.",
+            r,
+        ))
+        .child(code_field(&e.script, r, window, cx))
+        .when(script.enabled, |d| {
+            let switch = Switch::new("boost-script-private", "Run in Incognito windows", private, r)
+                .on_click(cx.listener(move |e, _, _, cx| {
+                    if !e.valid(cx) {
+                        return;
+                    }
+                    let id = e.id.clone();
+                    crate::library::change_boosts(cx, |d| {
+                        model::set_script(&mut d.0, &id, &json!({ "privateWindows": !private }))
+                    });
+                }));
+            let row = Row::new("Run in Incognito windows", r).control(switch);
+            d.child(group(r, [row.into_any_element()]))
+        })
+        .when(e.dirty_script, |d| {
+            d.child(
+                Button::new("boost-reload", "Reload to Run", r)
+                    .kind(ButtonKind::Main)
+                    .icon("arrow.clockwise")
+                    .on_click(cx.listener(|e, _, _, cx| {
+                        e.dirty_script = false;
+                        e.host.tab_command(&e.tab, "reload", cx);
+                        cx.notify();
+                    })),
+            )
+        })
+        .into_any_element()
 }
 
 impl Editor {
@@ -947,170 +820,56 @@ impl Editor {
 
 // MARK: Controls
 
-fn symbol(name: &str, size: f32, frame: f32, ink: gpui::Rgba) -> gpui::Div {
-    div()
-        .flex_none()
-        .size(px(frame))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(Icon::new(name).size(size).color(ink))
-}
-
-fn title(text: &'static str, theme: &Theme) -> gpui::Div {
-    div()
-        .flex_1()
-        .text_size(px(13.))
-        .font_weight(FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_primary))
-        .child(text)
-}
-
 /// A note under a control (Hint).
-fn hint(text: &'static str, theme: &Theme) -> AnyElement {
-    div()
-        .text_size(px(11.))
-        .line_height(px(14.5))
-        .text_color(color(&theme.text_secondary))
-        .child(text)
-        .into_any_element()
+fn hint(words: &'static str, r: &Roles) -> Div {
+    text(TextRole::Support, r.text_second, words)
 }
 
-/// The CSS or JavaScript field (CodeField).
-fn code_field(field: AnyElement, theme: &Theme) -> AnyElement {
+/// The CSS or JavaScript field (CodeField), as a one-line field looks.
+fn code_field(field: &Entity<TextInput>, r: &Roles, window: &Window, cx: &App) -> Div {
+    let focused = window.is_window_active() && field.focus_handle(cx).is_focused(window);
+    let (width, edge) = if focused {
+        (2., r.accent)
+    } else {
+        (1., r.field_edge)
+    };
+    let [least, most] = CODE_HEIGHT.map(|height| height + 2. * space::SMALL);
     div()
-        .min_h(px(150.))
-        .max_h(px(280.))
-        .p(px(8.))
-        .rounded(px(8.))
-        .bg(color(if theme.dark {
-            "rgba(255,255,255,0.06)"
-        } else {
-            "rgba(0,0,0,0.04)"
-        }))
+        .relative()
+        .min_h(px(least))
+        .max_h(px(most))
+        .p(px(space::SMALL))
+        .rounded(px(corner::CONTROL))
+        .bg(ink(r.field))
         .font_family(bay_widgets::tokens::mono_font())
-        .text_size(px(11.))
-        .line_height(px(15.))
-        .text_color(color(&theme.text_primary))
-        .child(field)
-        .into_any_element()
-}
-
-/// A round button over the wheel (FieldButton): filled with the text's colour while on.
-fn field_button(
-    id: &'static str,
-    icon: &str,
-    tip: &'static str,
-    on: bool,
-    disabled: bool,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let dark = theme.dark;
-    let rest = color(if dark { "#2A2A2CE6" } else { "#FFFFFFE6" });
-    let hover = color(if dark { "#3A3A3C" } else { "#FFFFFF" });
-    let ink = if on {
-        color(if dark { "#000000" } else { "#FFFFFF" })
-    } else {
-        color(&theme.text_primary)
-    };
-    div()
-        .id(id)
-        .tooltip(bay_widgets::tooltip(tip))
-        .size(px(28.))
-        .rounded(px(14.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .when(disabled, |d| d.opacity(0.4))
-        .bg(if on { color(&theme.text_primary) } else { rest })
-        .when(!on && !disabled, |d| d.hover(move |d| d.bg(hover)))
-        .role(gpui::Role::Button)
-        .aria_label(tip)
-        .child(symbol(icon, 12., 16., ink))
-}
-
-/// A font's tile (Tile): Arc's blue while chosen.
-fn tile(id: SharedString, tip: &str, on: bool, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    let hover = color(&theme.toolbar_pressed);
-    div()
-        .id(id)
-        .tooltip(bay_widgets::tooltip(tip.to_owned()))
-        .flex_1()
-        .h(px(36.))
-        .rounded(px(9.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .bg(color(if on { ON } else { &theme.toolbar_hover }))
-        .when(!on, |d| d.hover(move |d| d.bg(hover)))
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(tip.to_owned()))
-}
-
-/// A wide button (BigButton): its icon, title and value, filled with `accent` while on.
-fn big_button(
-    id: &'static str,
-    icon: Option<&str>,
-    title: &str,
-    value: Option<String>,
-    on: bool,
-    accent: &str,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let tint = if on {
-        gpui::Rgba::from(gpui::white())
-    } else {
-        color(&theme.text_primary)
-    };
-    let hover = color(&theme.toolbar_pressed);
-    div()
-        .id(id)
-        .h(px(38.))
-        .rounded(px(10.))
-        .px(px(12.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .bg(color(if on { accent } else { &theme.toolbar_hover }))
-        .when(!on, |d| {
-            d.hover(move |d| d.bg(hover)).active(move |d| d.bg(hover))
-        })
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(title.to_owned()))
-        .children(icon.map(|i| symbol(i, 12., 16., tint)))
+        .text_size(px(TextRole::Badge.size()))
+        .line_height(px(CODE_LINE))
+        .text_color(ink(r.text))
+        .child(field.clone())
         .child(
             div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.))
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(tint)
-                .child(SharedString::from(title.to_owned())),
+                .absolute()
+                .inset_0()
+                .rounded(px(corner::CONTROL))
+                .border(px(width))
+                .border_color(ink(edge)),
         )
-        .children(value.map(|v| {
-            div()
-                .text_size(px(12.))
-                .font_weight(FontWeight::SEMIBOLD)
-                .text_color(if on {
-                    color("#FFFFFFCC")
-                } else {
-                    color(&theme.text_secondary)
-                })
-                .child(SharedString::from(v))
-        }))
 }
 
-/// A colour value's slider (Slider): its title and percent over a track the pointer sets.
+/// How far an arrow key moves a slider.
+const SLIDER_STEP: f64 = 0.05;
+const KNOB: f32 = 14.;
+
+/// A color value's slider (Slider): its title and percent over a track the pointer and the arrow keys set.
 fn slider(
     key: &'static str,
     label: &'static str,
     value: f64,
-    theme: &Theme,
+    r: &Roles,
     cx: &mut Context<Editor>,
-) -> AnyElement {
-    let set = Rc::new(cx.listener(move |e, x: &f32, _, cx| {
-        let v = f64::from(*x).clamp(0., 1.);
+) -> Div {
+    let set = Rc::new(cx.listener(move |e, value: &f64, _, cx| {
+        let v = (*value).clamp(0., 1.);
         e.set_color(cx, |t| match key {
             "contrast" => t.contrast = v,
             "brightness" => t.brightness = v,
@@ -1118,78 +877,101 @@ fn slider(
         });
     }));
     let at = value.clamp(0., 1.) as f32;
-    let down = set.clone();
+    let percent = (value * 100.).round();
+    let (down, more, less, keys) = (set.clone(), set.clone(), set.clone(), set.clone());
     let track = Rc::new(std::cell::Cell::new(gpui::Bounds::<gpui::Pixels>::default()));
     let placed = track.clone();
     div()
         .flex()
         .flex_col()
-        .gap(px(3.))
+        .gap(px(space::HAIR))
         .child(
             div()
                 .flex()
-                .text_size(px(11.5))
-                .child(
-                    div()
-                        .flex_1()
-                        .text_color(color(&theme.text_secondary))
-                        .child(label),
-                )
-                .child(
-                    div()
-                        .text_color(color(&theme.text_tertiary))
-                        .child(SharedString::from(format!("{}", (value * 100.).round()))),
-                ),
+                .child(text(TextRole::Support, r.text_second, label).flex_1())
+                .child(text(TextRole::Support, r.text_faint, percent.to_string())),
         )
         .child(
             div()
                 .id(SharedString::from(format!("boost-slider-{key}")))
                 .relative()
-                .h(px(16.))
+                .h(px(space::BLOCK))
                 .flex()
                 .items_center()
-                .role(gpui::Role::Slider)
+                .role(Role::Slider)
                 .aria_label(label)
+                .aria_value(format!("{percent} percent"))
+                .aria_numeric_value(value)
+                .aria_min_numeric_value(0.)
+                .aria_max_numeric_value(1.)
+                .aria_numeric_value_step(SLIDER_STEP)
+                .focusable()
+                .tab_stop(true)
+                .on_focus_visible_paint(focus_ring(Ring::Around(corner::MARK), r))
+                .on_a11y_action(AccessibleAction::Increment, move |_, window, cx| {
+                    more(&(value + SLIDER_STEP), window, cx);
+                })
+                .on_a11y_action(AccessibleAction::Decrement, move |_, window, cx| {
+                    less(&(value - SLIDER_STEP), window, cx);
+                })
+                .on_key_down(move |event, window, cx| {
+                    if event.keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let next = match event.keystroke.key.as_str() {
+                        "left" | "down" => value - SLIDER_STEP,
+                        "right" | "up" => value + SLIDER_STEP,
+                        "home" => 0.,
+                        "end" => 1.,
+                        _ => return,
+                    };
+                    keys(&next, window, cx);
+                    cx.stop_propagation();
+                })
                 .child(
                     gpui::canvas(move |bounds, _, _| placed.set(bounds), |_, _, _, _| {})
                         .absolute()
                         .size_full(),
                 )
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
-                    let bounds = track.get();
-                    let x = f32::from(event.position.x - bounds.origin.x)
-                        / f32::from(bounds.size.width).max(1.);
+                    let x = along(event.position.x, track.get());
                     down(&x, window, cx);
                 })
-                .on_drag(SliderDrag(key), |_, _, _, cx| cx.new(|_| DragPreview))
+                .on_drag(SliderDrag(key), |_, _, _, cx| cx.new(|_| NoPreview))
                 .on_drag_move::<SliderDrag>(move |event: &DragMoveEvent<SliderDrag>, window, cx| {
-                    if event.drag(cx).0 != key {
-                        return;
+                    if event.drag(cx).0 == key {
+                        set(&along(event.event.position.x, event.bounds), window, cx);
                     }
-                    let x = f32::from(event.event.position.x - event.bounds.origin.x)
-                        / f32::from(event.bounds.size.width).max(1.);
-                    set(&x, window, cx);
                 })
                 .child(
                     div()
                         .w_full()
-                        .h(px(4.))
-                        .rounded(px(2.))
-                        .bg(color(&theme.toolbar_pressed))
-                        .child(div().w(relative(at)).h_full().rounded(px(2.)).bg(color(ON))),
+                        .h(px(space::TIGHT))
+                        .rounded_full()
+                        .bg(ink(r.track))
+                        .child(
+                            div()
+                                .w(relative(at))
+                                .h_full()
+                                .rounded_full()
+                                .bg(ink(r.accent)),
+                        ),
                 )
                 .child(
                     div()
                         .absolute()
-                        .top(px(1.))
+                        .top(px((space::BLOCK - KNOB) / 2.))
                         .left(relative(at))
-                        .ml(px(-7.))
-                        .size(px(14.))
-                        .rounded(px(7.))
-                        .bg(gpui::white())
-                        .border(px(0.5))
-                        .border_color(color("#00000040")),
+                        .ml(px(-KNOB / 2.))
+                        .size(px(KNOB))
+                        .rounded_full()
+                        .bg(ink(r.on_accent))
+                        .shadow(shadow(Depth::Knob, r.dark)),
                 ),
         )
-        .into_any_element()
+}
+
+/// How far `x` is along a track, from 0 at its start to 1 at its end.
+fn along(x: gpui::Pixels, track: gpui::Bounds<gpui::Pixels>) -> f64 {
+    f64::from(f32::from(x - track.origin.x) / f32::from(track.size.width).max(1.))
 }
