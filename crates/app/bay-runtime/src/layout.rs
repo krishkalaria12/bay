@@ -22,11 +22,13 @@ pub struct Rect {
     pub height: f64,
 }
 
-/// A divider between two panes: between the split's slots `index` and `index + 1` (`Root`), or the stacked pair's.
+/// A divider between two parts of a split.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum DividerKind {
+    /// Between a slot and the next.
     Root(usize),
-    Stack,
+    /// In the stack that starts at the split's pane `index`, between its pane `at` and the next.
+    Stack { index: usize, at: usize },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,106 +61,76 @@ fn cut(total: f64, sizes: &[f64], gap: f64) -> Vec<(f64, f64)> {
         .collect()
 }
 
+/// `area` cut into columns, or into rows.
+fn cut_area(area: Rect, sizes: &[f64], columns: bool) -> Vec<Rect> {
+    let total = if columns { area.width } else { area.height };
+    cut(total, sizes, PANE_GAP)
+        .into_iter()
+        .map(|(start, size)| {
+            if columns {
+                Rect {
+                    x: area.x + start,
+                    width: size,
+                    ..area
+                }
+            } else {
+                Rect {
+                    y: area.y + start,
+                    height: size,
+                    ..area
+                }
+            }
+        })
+        .collect()
+}
+
+/// The gap after a column, or after a row.
+fn gap_after(part: Rect, column: bool) -> Rect {
+    if column {
+        Rect {
+            x: part.x + part.width,
+            width: PANE_GAP,
+            ..part
+        }
+    } else {
+        Rect {
+            y: part.y + part.height,
+            height: PANE_GAP,
+            ..part
+        }
+    }
+}
+
 pub fn split_geometry(split: &SplitView, width: f64, height: f64) -> SplitGeometry {
     let horizontal = split.orientation == "horizontal";
-    let slots = slots_of(split);
-    let sizes: Vec<f64> = if split.sizes.len() == slots.len() {
-        split.sizes.iter().map(|s| s.0).collect()
-    } else {
-        vec![1. / slots.len().max(1) as f64; slots.len()]
+    let card = Rect {
+        width,
+        height,
+        ..Rect::default()
     };
+    let slots = slots_of(split);
+    let sizes: Vec<f64> = slots.iter().map(|slot| slot.share).collect();
     let mut geometry = SplitGeometry::default();
-    let main = cut(if horizontal { width } else { height }, &sizes, PANE_GAP);
-    for (i, slot) in slots.iter().enumerate() {
-        let (start, size) = main[i];
-        let slot_rect = if horizontal {
-            Rect {
-                x: start,
-                y: 0.,
-                width: size,
-                height,
+    let places = cut_area(card, &sizes, horizontal);
+    for (i, (slot, &place)) in slots.iter().zip(&places).enumerate() {
+        let index = geometry.panes.len();
+        let shares: Vec<f64> = slot.panes.iter().map(|pane| pane.1).collect();
+        let rects = cut_area(place, &shares, !horizontal);
+        for (at, ((id, _), &rect)) in slot.panes.iter().zip(&rects).enumerate() {
+            geometry.panes.push((id.clone(), rect));
+            if at + 1 < rects.len() {
+                geometry.dividers.push(Divider {
+                    kind: DividerKind::Stack { index, at },
+                    vertical: !horizontal,
+                    rect: gap_after(rect, !horizontal),
+                });
             }
-        } else {
-            Rect {
-                x: 0.,
-                y: start,
-                width,
-                height: size,
-            }
-        };
-        if slot.len() == 1 {
-            geometry.panes.push((slot[0].clone(), slot_rect));
-        } else {
-            let stack = split
-                .stack
-                .as_ref()
-                .map_or([0.5, 0.5], |s| [s.sizes[0].0, s.sizes[1].0]);
-            let inner = cut(
-                if horizontal {
-                    slot_rect.height
-                } else {
-                    slot_rect.width
-                },
-                &stack,
-                PANE_GAP,
-            );
-            for (j, id) in slot.iter().enumerate() {
-                let (s, z) = inner[j];
-                let rect = if horizontal {
-                    Rect {
-                        y: s,
-                        height: z,
-                        ..slot_rect
-                    }
-                } else {
-                    Rect {
-                        x: s,
-                        width: z,
-                        ..slot_rect
-                    }
-                };
-                geometry.panes.push((id.clone(), rect));
-            }
-            let first = inner[0].1;
-            geometry.dividers.push(Divider {
-                kind: DividerKind::Stack,
-                vertical: !horizontal,
-                rect: if horizontal {
-                    Rect {
-                        x: slot_rect.x,
-                        y: first,
-                        width: slot_rect.width,
-                        height: PANE_GAP,
-                    }
-                } else {
-                    Rect {
-                        x: first,
-                        y: slot_rect.y,
-                        width: PANE_GAP,
-                        height: slot_rect.height,
-                    }
-                },
-            });
         }
         if i + 1 < slots.len() {
             geometry.dividers.push(Divider {
                 kind: DividerKind::Root(i),
                 vertical: horizontal,
-                rect: if horizontal {
-                    Rect {
-                        x: start + size,
-                        y: 0.,
-                        width: PANE_GAP,
-                        height,
-                    }
-                } else {
-                    Rect {
-                        x: 0.,
-                        y: start + size,
-                        width,
-                        height: PANE_GAP,
-                    }
-                },
+                rect: gap_after(place, horizontal),
             });
         }
     }
@@ -197,12 +169,10 @@ pub enum DividerMove {
 pub fn divider_sizes(split: &SplitView, kind: DividerKind) -> (Vec<f64>, usize) {
     match kind {
         DividerKind::Root(at) => (split.sizes.iter().map(|size| size.0).collect(), at),
-        DividerKind::Stack => {
-            let sizes = split.stack.as_ref().map(|stack| &stack.sizes);
-            (
-                sizes.map_or(vec![0.5; 2], |sizes| sizes.iter().map(|s| s.0).collect()),
-                0,
-            )
+        DividerKind::Stack { index, at } => {
+            let sizes = split.stack_at(index).map(|stack| &stack.sizes);
+            let sizes = sizes.into_iter().flatten().map(|size| size.0).collect();
+            (sizes, at)
         }
     }
 }
@@ -234,12 +204,11 @@ pub fn move_divider(
 
 /// Gives a split's panes the shares `divider_sizes` reads.
 pub fn set_divider(b: &mut Browser, split_id: &str, kind: DividerKind, sizes: Vec<f64>) {
-    match (kind, sizes.as_slice()) {
-        (DividerKind::Root(_), _) => b.update_split(split_id, Some(sizes), None),
-        (DividerKind::Stack, &[first, second]) => {
-            b.update_split(split_id, None, Some([first, second]));
+    match kind {
+        DividerKind::Root(_) => b.update_split(split_id, Some(sizes), None),
+        DividerKind::Stack { index, .. } => {
+            b.update_split(split_id, None, Some((index, sizes)));
         }
-        _ => {}
     }
 }
 
@@ -333,13 +302,77 @@ mod tests {
         assert!(move_divider(
             &mut b,
             &id,
-            DividerKind::Stack,
+            DividerKind::Stack { index: 1, at: 0 },
             DividerMove::Smallest,
             TOTAL
         ));
         assert_eq!(b.splits[&id].sizes, root);
-        let (sizes, at) = divider_sizes(&b.splits[&id], DividerKind::Stack);
+        let (sizes, at) = divider_sizes(&b.splits[&id], DividerKind::Stack { index: 1, at: 0 });
         assert_eq!(divider_share(&sizes, at, TOTAL), Some([22., 22., 78.]));
+    }
+
+    /// Four panes cover the card with a gap between each two, and each divider sits in one.
+    #[test]
+    fn four_panes_fill_the_card_and_every_divider_moves() {
+        use SplitSide::{Bottom, Right};
+        let count = |b: &Browser, id: &str| {
+            let g = split_geometry(&b.splits[id], TOTAL, 807.);
+            (g.panes.len(), g.dividers.len())
+        };
+        // Each new pane opens beside the one before: four columns, a stack of three, and two of two.
+        for sides in [[Right; 3], [Right, Bottom, Bottom], [Bottom, Right, Bottom]] {
+            let (b, id) = split(&sides);
+            assert_eq!(count(&b, &id), (4, 3), "{sides:?}");
+        }
+        let (mut b, id) = split(&[Right, Bottom]);
+        let w = b.windows.keys().next().unwrap().clone();
+        let first = b.splits[&id].tab_ids[0].clone();
+        let pane = OpenPane {
+            anchor_tab_id: Some(first),
+            side: Bottom,
+            ..Default::default()
+        };
+        b.open_split_pane(&w, pane).unwrap();
+        let g = split_geometry(&b.splits[&id], TOTAL, 807.);
+        let at = |x, y| Rect {
+            x,
+            y,
+            width: 500.,
+            height: 400.,
+        };
+        let places: Vec<Rect> = g.panes.iter().map(|pane| pane.1).collect();
+        assert_eq!(
+            places,
+            [at(0., 0.), at(0., 407.), at(507., 0.), at(507., 407.)]
+        );
+        let kinds: Vec<_> = g.dividers.iter().map(|d| (d.kind, d.vertical)).collect();
+        assert_eq!(
+            kinds,
+            [
+                (DividerKind::Stack { index: 0, at: 0 }, false),
+                (DividerKind::Root(0), true),
+                (DividerKind::Stack { index: 2, at: 0 }, false),
+            ]
+        );
+        for divider in g.dividers {
+            let before = split_geometry(&b.splits[&id], TOTAL, 807.);
+            let total = if divider.vertical { TOTAL } else { 807. };
+            assert!(move_divider(
+                &mut b,
+                &id,
+                divider.kind,
+                DividerMove::By(40.),
+                total
+            ));
+            let after = split_geometry(&b.splits[&id], TOTAL, 807.);
+            let moved = before
+                .panes
+                .iter()
+                .zip(&after.panes)
+                .filter(|(a, b)| a != b);
+            // The one between the columns moves them all, and one in a column only its two.
+            assert_eq!(moved.count(), if divider.vertical { 4 } else { 2 });
+        }
     }
 
     #[test]

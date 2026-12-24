@@ -612,7 +612,7 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         ),
         item("pinRows", &format!("Pin {count} Tabs"), "pin"),
         item("split", "Open in Split View", "rectangle.split.2x1")
-            .enabled((2..=4).contains(&count)),
+            .enabled((2..=bay_state::store::MAX_SPLIT_PANES).contains(&count)),
         item("window", "Move to New Window", "macwindow.on.rectangle"),
         item("copy", "Copy URLs", "link"),
         MenuItem::separator(),

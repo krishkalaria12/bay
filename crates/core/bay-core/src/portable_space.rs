@@ -79,6 +79,9 @@ pub struct Group {
     pub pages: Vec<usize>,
 }
 
+/// The most panes in a split.
+pub const MAX_SPLIT_PANES: usize = 4;
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum Layout {
@@ -86,7 +89,10 @@ pub enum Layout {
         pages: Vec<usize>,
         orientation: String,
         sizes: Vec<f64>,
-        stack: Option<Stack>,
+        /// One stacked pair, which is all that versions before four panes read. Other stacks are in `stacks`.
+        stack: Option<Stack<[f64; 2]>>,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        stacks: Vec<Stack>,
         #[serde(default)]
         focus: usize,
     },
@@ -95,9 +101,10 @@ pub enum Layout {
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
-pub struct Stack {
+pub struct Stack<S = Vec<f64>> {
+    /// Where its first pane is in the split's pages.
     pub index: usize,
-    pub sizes: [f64; 2],
+    pub sizes: S,
 }
 
 #[derive(Debug, uniffi::Record)]
@@ -190,6 +197,21 @@ fn proportions(sizes: &[f64], count: usize) -> bool {
         && (sizes.iter().sum::<f64>() - 1.).abs() < 0.001
 }
 
+/// Whether the stacks are whole, apart and in order, and leave the split `slots` slots.
+fn stacked(stacks: &[(usize, &[f64])], count: usize, slots: usize) -> bool {
+    let mut free = 0;
+    let mut spare = 0;
+    for (index, sizes) in stacks {
+        let end = index.saturating_add(sizes.len());
+        if *index < free || end > count || sizes.len() < 2 || !proportions(sizes, sizes.len()) {
+            return false;
+        }
+        free = end;
+        spare += sizes.len() - 1;
+    }
+    slots + spare == count
+}
+
 impl Layout {
     fn supported(&self, pages: &[Page], used: &mut HashSet<usize>, mobile: bool) -> bool {
         let Self::Split {
@@ -197,19 +219,22 @@ impl Layout {
             orientation,
             sizes,
             stack,
+            stacks,
             focus,
         } = self
         else {
             return false;
         };
         let count = ids.len();
-        if !(2..=3).contains(&count)
+        let pair = stack.iter().map(|s| (s.index, s.sizes.as_slice()));
+        let more = stacks.iter().map(|s| (s.index, s.sizes.as_slice()));
+        let stacks: Vec<(usize, &[f64])> = pair.chain(more).collect();
+        if !(2..=MAX_SPLIT_PANES).contains(&count)
             || *focus >= count
             || !matches!(orientation.as_str(), "horizontal" | "vertical")
-            || !proportions(sizes, count - usize::from(stack.is_some()))
-            || stack
-                .as_ref()
-                .is_some_and(|s| count != 3 || s.index > 1 || !proportions(&s.sizes, 2))
+            || !proportions(sizes, sizes.len())
+            || sizes.len() < 2
+            || !stacked(&stacks, count, sizes.len())
             || mobile && (count != 2 || orientation != "horizontal")
             || ids.iter().any(|i| {
                 used.contains(i) || pages.get(*i).is_none_or(|p| mobile && p.pin.is_some())

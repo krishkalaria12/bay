@@ -182,6 +182,50 @@ fn unsupported_layouts_flatten_without_losing_tabs() {
 }
 
 #[test]
+fn a_split_of_four_travels_whole() {
+    let mut doc = nested();
+    doc["pages"] = (0..4)
+        .map(|i| json!({"url": format!("https://{i}.example.org/"), "title": "Page"}))
+        .collect();
+    doc["groups"] = json!([]);
+    let grid = json!([{"index":0,"sizes":[0.25,0.75]},{"index":2,"sizes":[0.5,0.5]}]);
+    let split = |sizes: Value, stacks: &Value| json!([{"kind":"split","orientation":"horizontal","sizes":sizes,"stacks":stacks,"pages":[0,1,2,3],"focus":1}]);
+    doc["layouts"] = split(json!([0.4, 0.6]), &grid);
+    let mut desktop = Browser::new(resolve_typed, now);
+    let p = desktop.import_space_preview(&doc.to_string()).unwrap();
+    assert_eq!((p.layouts, p.flattened), (1, 0));
+    let id = desktop.import_space(&p.document, &p.name).unwrap();
+    assert_eq!(desktop.splits.values().next().unwrap().stacks.len(), 2);
+    let sent = desktop.export_space_preview(&id).unwrap().document;
+    let sent: Value = serde_json::from_str(&sent).unwrap();
+    assert_eq!(sent["layouts"][0]["stacks"], grid);
+    // Stacks that overlap, run past the panes or don't add up are separate tabs.
+    for (sizes, stacks) in [
+        (
+            json!([0.4, 0.6]),
+            json!([{"index":0,"sizes":[0.5,0.5]},{"index":1,"sizes":[0.5,0.5]}]),
+        ),
+        (
+            json!([0.4, 0.6]),
+            json!([{"index":2,"sizes":[0.2,0.3,0.5]}]),
+        ),
+        (
+            json!([0.4, 0.6]),
+            json!([{"index":0,"sizes":[0.5,0.9]},{"index":2,"sizes":[0.5,0.5]}]),
+        ),
+        (json!([0.2, 0.2, 0.6]), grid.clone()),
+        (
+            json!([1.0]),
+            json!([{"index":0,"sizes":[0.25,0.25,0.25,0.25]}]),
+        ),
+    ] {
+        doc["layouts"] = split(sizes, &stacks);
+        let p = desktop.import_space_preview(&doc.to_string()).unwrap();
+        assert_eq!((p.layouts, p.flattened, p.tabs), (0, 1, 4), "{stacks}");
+    }
+}
+
+#[test]
 fn invalid_input_cannot_partially_apply() {
     let mut desktop = Browser::new(resolve_typed, now);
     let before = desktop.to_session();

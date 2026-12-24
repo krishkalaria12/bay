@@ -233,7 +233,7 @@ fn used_at(now: f64, last_active: f64) -> f64 {
     now - SPAN_MS * age / (age + YEAR_MS)
 }
 
-/// The splits among the tabs just opened, each of its first three panes; the others stay beside it.
+/// The splits among the tabs just opened, each of as many panes as one can have; others stay beside it.
 fn join_splits(b: &mut Browser, tabs: &[TabDraft], ids: &[Option<String>]) {
     let panes: Vec<(&(String, String), &String)> = tabs
         .iter()

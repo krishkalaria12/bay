@@ -49,6 +49,7 @@ use crate::model::{
 };
 use crate::session::Session;
 
+pub use bay_core::portable_space::MAX_SPLIT_PANES;
 pub use bookmarks::{
     BookmarkDraft, BookmarkNode, BookmarkUndo, Bookmarks, RemovedBookmarks, Roots,
     bookmark_uuid_for, is_bookmark_uuid, root_ids_for,
@@ -88,7 +89,7 @@ pub use spaces::{
     Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
     theme_of_color, unused_space_color, unused_space_look,
 };
-pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
+pub use splits::{OpenPane, PaneRefused, Slot, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
 pub use tabs::{BATCH_LOADS, NewTab};
 pub use window_ui::{ClearedDownloads, FindState, MAX_DOWNLOADS, download_visible_in};
@@ -98,7 +99,6 @@ pub const DEFAULT_SPACE_ID: &str = "default";
 pub const MAX_CLOSED_TABS: usize = 50;
 pub const MAX_CLOSED_WINDOWS: usize = 10;
 pub const MAX_CLOSED_GROUPS: usize = 20;
-pub const MAX_SPLIT_PANES: usize = 3;
 /// How long a deleted group can be brought back.
 pub const DELETED_GROUP_MS: f64 = 7.0 * 86_400_000.0;
 

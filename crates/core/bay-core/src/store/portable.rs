@@ -179,6 +179,7 @@ pub(super) fn preview_export(data: &BrowserData, space_id: &str) -> Option<Space
                 orientation: "horizontal".into(),
                 sizes: vec![pair.ratio, 1. - pair.ratio],
                 stack: None,
+                stacks: vec![],
                 focus: usize::from(pair.focused_right),
             });
         }

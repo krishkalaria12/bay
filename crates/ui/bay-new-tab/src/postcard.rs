@@ -29,7 +29,7 @@ const ITEMS: [(&str, &str); 6] = [
     ),
     (
         "Split view",
-        "Drag a tab onto the page to see two or three side by side, stacked or in columns.",
+        "Drag a tab onto the page to see up to four side by side, stacked or in columns.",
     ),
     (
         "Tab groups and pinned tabs",

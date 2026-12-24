@@ -213,10 +213,11 @@ fn arcs_split_views_come_as_splits() {
             pane("https://2.example/", "two", "horizontal"),
             pane("https://3.example/", "two", "horizontal"),
             pane("https://4.example/", "two", "horizontal"),
+            pane("https://5.example/", "two", "horizontal"),
             pane("https://alone.example/", "three", "horizontal"),
         ],
     });
-    assert_eq!(import_arc_space(&mut b, &s, &space), 8);
+    assert_eq!(import_arc_space(&mut b, &s, &space), 9);
     let splits: Vec<(Vec<&str>, &str)> = b
         .splits
         .values()
@@ -233,7 +234,8 @@ fn arcs_split_views_come_as_splits() {
                 vec![
                     "https://1.example/",
                     "https://2.example/",
-                    "https://3.example/"
+                    "https://3.example/",
+                    "https://4.example/"
                 ],
                 "horizontal"
             ),

@@ -37,7 +37,7 @@ fn side(x: f64, y: f64) -> SplitSide {
     }
 }
 
-/// Also used by the keyboard menu, including on windows too small for a third pane.
+/// Also used by the keyboard menu, including on windows too small for another pane.
 pub fn merge(
     b: &Browser,
     window: &str,
@@ -135,7 +135,7 @@ mod tests {
             ..Default::default()
         });
         let mut ids = vec![b.active_tab_id(&w, None).unwrap()];
-        for i in 1..=3 {
+        for i in 1..=4 {
             ids.push(
                 b.new_tab(
                     &w,
@@ -209,7 +209,29 @@ mod tests {
                     third.geometry,
                     split_geometry(&b.splits[&id], size.0, size.1)
                 );
-                assert!(landing(&b, &w, &t[3], size, point).is_none());
+                // A fourth goes across the other of the first two, and there's no room for a fifth.
+                let r = third.geometry.panes.iter().find(|(id, _)| *id == t[1]);
+                let r = r.unwrap().1;
+                let point = match edge {
+                    Left | Right => (r.x + 0.5 * r.width, r.y + 1.),
+                    Top | Bottom => (r.x + 1., r.y + 0.5 * r.height),
+                };
+                let fourth = landing(&b, &w, &t[3], size, point).unwrap();
+                assert_eq!(fourth.placement, Placement::Merge(stacked));
+                b.open_split_pane(
+                    &w,
+                    OpenPane {
+                        tab_id: Some(t[3].clone()),
+                        anchor_tab_id: Some(t[1].clone()),
+                        side: stacked,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+                let split = &b.splits[&id];
+                assert_eq!(fourth.geometry, split_geometry(split, size.0, size.1));
+                assert_eq!(split.stacks.len(), 2);
+                assert!(landing(&b, &w, &t[4], size, point).is_none());
             }
         }
     }
