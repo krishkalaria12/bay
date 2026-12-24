@@ -314,6 +314,27 @@ fn a_links_url_only_takes_a_web_address() {
 }
 
 #[test]
+fn an_open_canvas_accepts_a_dropped_link_after_a_local_edit() {
+    let mut easel = editor(vec![]);
+    easel.add_text("Keep me", Some(p(0., 0.)));
+    let mut data = crate::library::doc::LibraryData::default();
+    data.easels.insert("easel".into(), easel.emitted.clone());
+    let url = "https://example.org/research";
+    assert!(data.add_link_to_easel("easel", url, "Notes", "drop".into(), 1100.));
+    easel.load(data.easels["easel"].clone());
+    assert_eq!(easel.items().len(), 2);
+    let link = &easel.items()[1];
+    easel.pointer_down(
+        p(link.x.0 + 10., link.y.0 + 10.),
+        press(Modifiers {
+            command: true,
+            ..NONE
+        }),
+    );
+    assert_eq!(easel.take_events(), [EditorEvent::OpenLink(url.into())]);
+}
+
+#[test]
 fn command_click_opens_a_link_and_only_a_web_one() {
     let link = item(json!({
         "id": "a", "kind": "link", "x": 0, "y": 0, "width": 100, "height": 100, "url": "https://a.example/",

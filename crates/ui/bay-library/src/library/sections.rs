@@ -356,7 +356,13 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 let open = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
                     super::open_media_file(&path, &w, cx);
                 };
-                picture_button(picture, format!("Open {}", m.name), corner::CARD, r, open)
+                let picture =
+                    picture_button(picture, format!("Open {}", m.name), corner::CARD, r, open);
+                bay_parts::image_drag::draggable_image(
+                    picture,
+                    bay_parts::image_drag::ImageDrag::Media(m.id.clone()),
+                    Path::new(&m.path).to_owned(),
+                )
             } else {
                 picture
             };

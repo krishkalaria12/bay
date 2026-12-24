@@ -165,6 +165,16 @@ pub fn new_item(id: String, kind: &str, at: Point, width: f64, height: f64) -> E
     }
 }
 
+/// The canvas and background drops use the same link card.
+pub(crate) fn link_item(id: String, at: Point, url: &str, title: &str) -> Option<EaselItem> {
+    let address = safe_url(url)?;
+    let mut item = new_item(id, "link", at, 320., 80.);
+    item.text = Some(if title.is_empty() { url } else { title }.to_owned());
+    item.url = Some(address);
+    item.font_size = Some(16.0.into());
+    Some(item)
+}
+
 fn field(item: &EaselItem, key: EditKey) -> Option<&str> {
     match key {
         EditKey::Text => item.text.as_deref(),
@@ -551,15 +561,13 @@ impl EaselEditor {
     /// A link card; only a web address makes one.
     pub fn add_link(&mut self, url: &str, title: &str, at: Option<Point>) {
         self.commit_text();
-        let Some(address) = safe_url(url) else {
+        let at = at.unwrap_or_else(|| self.center());
+        let Some(mut item) = link_item(self.new_id(), at, url, title) else {
             return;
         };
         let previous = self.document.clone();
-        let at = at.unwrap_or_else(|| self.center());
-        let mut item = self.make_item("link", at, 320., 80.);
-        item.text = Some(if title.is_empty() { url } else { title }.to_owned());
-        item.url = Some(address);
-        item.font_size = Some(16.0.into());
+        item.color = Some(self.ink.clone());
+        set_line_width(&mut item, self.stroke_width);
         let id = item.id.clone();
         self.document.items.push(item);
         self.selection = IndexSet::from([id]);

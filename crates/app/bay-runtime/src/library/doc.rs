@@ -2,7 +2,8 @@
 //! does (what isn't valid is left out; a document this build can't read is an error, never overwritten) and written
 //! back whole after a change.
 
-use bay_state::model::Extra;
+use crate::easel::editor::{link_item, new_item};
+use crate::easel::geometry::Point;
 use bay_state::{DataDir, JsNumber};
 use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
@@ -63,7 +64,7 @@ pub struct EaselItem {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub source: Option<CaptureSource>,
     #[serde(flatten)]
-    pub extra: Extra,
+    pub extra: bay_state::model::Extra,
 }
 
 /// An Easel (EaselDocument).
@@ -334,42 +335,63 @@ impl LibraryData {
         item_id: String,
         now: f64,
     ) -> bool {
-        let Some(media) = self.media.get(media_id).cloned() else {
+        let Some(media) = self.media.get(media_id) else {
             return false;
         };
         let Some(doc) = self.easels.get_mut(easel_id) else {
             return false;
         };
-        doc.items.push(media_item(&media, &doc.items, item_id));
-        doc.updated_at = now.into();
+        doc.append(media_item(media, &doc.items, item_id), now)
+    }
+
+    pub fn add_link_to_easel(
+        &mut self,
+        easel_id: &str,
+        url: &str,
+        title: &str,
+        item_id: String,
+        now: f64,
+    ) -> bool {
+        let Some(doc) = self.easels.get_mut(easel_id) else {
+            return false;
+        };
+        let Some(item) = link_item(item_id, next_position(&doc.items), url, title) else {
+            return false;
+        };
+        doc.append(item, now)
+    }
+}
+
+impl Easel {
+    fn append(&mut self, item: EaselItem, now: f64) -> bool {
+        if !valid_item(&item) || self.items.iter().any(|i| i.id == item.id) {
+            return false;
+        }
+        self.items.push(item);
+        self.updated_at = now.into();
+        // An open canvas ignores echoes of its own edits. This change came from outside it.
+        self.native_edit_id = None;
         true
     }
+}
+
+fn next_position(items: &[EaselItem]) -> Point {
+    let x = items
+        .iter()
+        .map(|i| i.x.0 + i.width.0)
+        .reduce(f64::max)
+        .map_or(64., |right| right + 32.);
+    Point::new(x, 64.)
 }
 
 /// An Easel item for the image (mediaItem): at most 560 wide, right of the others.
 pub fn media_item(media: &LibraryMedia, items: &[EaselItem], id: String) -> EaselItem {
     let width = media.width.0.min(560.);
     let height = width * media.height.0 / media.width.0;
-    let x = items
-        .iter()
-        .map(|i| i.x.0 + i.width.0)
-        .reduce(f64::max)
-        .map_or(64., |right| right + 32.);
-    EaselItem {
-        id,
-        kind: "image".into(),
-        x: x.into(),
-        y: 64.0.into(),
-        width: width.into(),
-        height: height.into(),
-        color: None,
-        font_size: None,
-        text: None,
-        url: None,
-        path: Some(media.path.clone()),
-        source: media.source.clone(),
-        extra: Extra::new(),
-    }
+    let mut item = new_item(id, "image", next_position(items), width, height);
+    item.path = Some(media.path.clone());
+    item.source = media.source.clone();
+    item
 }
 
 /// An Easel's address (easelUrl).
@@ -525,6 +547,44 @@ mod tests {
         assert!(data.delete_easel(&id));
         assert!(data.remove_media("m"));
         assert_eq!(data.removed_media_paths, ["/p.png"]);
+    }
+
+    #[test]
+    fn background_drops_round_trip_beside_existing_content() {
+        let mut data = LibraryData::parse(Some(&doc())).unwrap();
+        let original = data.easels["e1"].items[0].clone();
+        data.easels["e1"].native_edit_id = Some("last-edit".into());
+        assert!(data.add_media_to_easel("e1", "m1", "photo".into(), 11.));
+        assert_eq!(data.easels["e1"].native_edit_id, None);
+        let url = "https://example.org/notes?q=1#top";
+        assert!(data.add_link_to_easel("e1", url, "Notes", "tab".into(), 12.));
+
+        let saved = LibraryData::parse(Some(&data.to_json())).unwrap();
+        let easel = &saved.easels["e1"];
+        let [first, image, link] = easel.items.as_slice() else {
+            panic!("expected the original item and one item per drop");
+        };
+        assert_eq!(first, &original);
+        assert_eq!(image.kind, "image");
+        assert_eq!(image.path.as_deref(), Some("/tmp/cat.png"));
+        assert_eq!(image.source, saved.media["m1"].source);
+        assert_eq!(saved.media.len(), 1);
+        assert_eq!(link.kind, "link");
+        assert_eq!(link.url.as_deref(), Some(url));
+        assert_eq!(link.text.as_deref(), Some("Notes"));
+        assert!(link.x.0 > image.x.0 + image.width.0);
+        assert_eq!(easel.updated_at.0, 12.);
+    }
+
+    #[test]
+    fn invalid_or_repeated_drops_leave_the_document_intact() {
+        let mut data = LibraryData::parse(Some(&doc())).unwrap();
+        let before = data.clone();
+        assert!(!data.add_media_to_easel("e1", "gone", "image".into(), 9.));
+        assert!(!data.add_media_to_easel("e1", "m1", "i1".into(), 9.));
+        assert!(!data.add_link_to_easel("gone", "https://example.org", "", "link".into(), 9.));
+        assert!(!data.add_link_to_easel("e1", "bay://settings", "", "link".into(), 9.));
+        assert_eq!(data, before);
     }
 
     #[test]
