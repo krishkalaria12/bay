@@ -271,6 +271,12 @@ fn pane(
         return div().into_any_element();
     };
     let ends = card.ends(rect);
+    // Under the strip, the bars are in the color of the tab that rises from them.
+    let bars = if card.tab_layout_top && card.sidebar_open && !in_split && !fullscreen {
+        crate::tab_strip::card_theme(b, theme, tab_id)
+    } else {
+        theme.clone()
+    };
     let developer = !fullscreen && crate::site::developer::enabled(shell, tab_id);
     let marks = ends
         .toolbar
@@ -279,7 +285,7 @@ fn pane(
             crate::media::toolbar_marks(
                 &host,
                 tab_id,
-                &crate::site::toolbar_roles(theme, &tab.url),
+                &crate::site::toolbar_roles(&bars, &tab.url),
                 cx,
             )
         })
@@ -349,7 +355,7 @@ fn pane(
         .then(|| crate::media::share_bar(view, theme, tab_id, cx))
         .flatten();
     // The bookmarks bar under the toolbar keeps it still: the pair doesn't hide while scrolling.
-    let bookmarks_bar = bookmarks_shown.then(|| crate::bookmarks_bar::bar(view, theme, tab_id, cx));
+    let bookmarks_bar = bookmarks_shown.then(|| crate::bookmarks_bar::bar(view, &bars, tab_id, cx));
     let auto_layout = auto_hide && share_bar.is_none() && bookmarks_bar.is_none();
     let toolbar_frame = crate::site::toolbar::frame(tab_id, &tab.url, auto_layout, needs_bar, cx);
     let page_height = rect.height
@@ -527,7 +533,7 @@ fn pane(
     }
     let (activate, activate_id) = (view.shell.clone(), tab_id.to_owned());
     let bar = if toolbar {
-        Some(toolbar_bar(view, theme, &plan, &tab, developer, marks, cx))
+        Some(toolbar_bar(view, &bars, &plan, &tab, developer, marks, cx))
     } else if compact {
         Some(split_controls::header(view, theme, &plan, &tab, focused))
     } else {
@@ -552,7 +558,7 @@ fn pane(
             let fill = if internal.is_some() && !elsewhere {
                 theme.page_color()
             } else {
-                &theme.card
+                &bars.card
             };
             p.rounded(px(layout::CARD_RADIUS)).bg(color(fill))
         })
@@ -573,7 +579,7 @@ fn pane(
         .children(share_bar)
         .child(body)
         .children(hiding_bar.map(|bar| {
-            crate::site::toolbar::layer(view, theme, tab_id, toolbar_frame, TOOLBAR_HEIGHT, bar, cx)
+            crate::site::toolbar::layer(view, &bars, tab_id, toolbar_frame, TOOLBAR_HEIGHT, bar, cx)
         }))
         .into_any_element()
 }
@@ -667,6 +673,9 @@ fn address_field(
         .pl(px(start))
         .pr(px(end))
         .group("toolbar-url")
+        .aria_value(SharedString::from(bay_core::input::suggest::display_url(
+            &tab.url,
+        )))
         .rounded(px(corner::CONTROL))
         .bg(ink(r.control))
         .text_color(ink(r.text))
@@ -1009,7 +1018,7 @@ fn page_to_come(r: &Roles, page: &str) -> AnyElement {
         .find(|(id, _)| *id == page)
         .map_or(page, |(_, title)| title);
     Notice::empty("books.vertical", title.to_owned(), r)
-        .detail("This page comes with the next part of the GPUI app.")
+        .detail("This page isn’t in this version of Bay.")
         .into_any_element()
 }
 

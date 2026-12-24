@@ -6,7 +6,10 @@ use std::collections::HashMap;
 use bay_runtime::motion::{SWIPE_EASE, Tween};
 use bay_runtime::tab_strip::{Layout, NEW_TAB, Target, reveal};
 use bay_theme::design::motion;
-use gpui::{App, ScrollHandle, Window, point, px};
+use gpui::{
+    AnyElement, App, AvailableSpace, FadeEdge, FadeMask, IntoElement, ParentElement, ScrollHandle,
+    Styled, Window, canvas, div, point, px,
+};
 
 use super::{Paint, drag};
 
@@ -114,4 +117,40 @@ pub(super) fn follow(
         }
         strip.handle.clone()
     })
+}
+
+/// The row, fading out toward the ends more of it is past, so no tab is cut through its icon.
+pub(super) fn faded(row: impl IntoElement, before: bool, after: bool) -> impl IntoElement {
+    const FADE: f32 = 20.;
+    let row = row.into_any_element();
+    canvas(
+        move |bounds, window, cx| {
+            // The row takes the room there is, and scrolls the rest.
+            let mut row = div()
+                .w(bounds.size.width)
+                .h(bounds.size.height)
+                .flex()
+                .child(row)
+                .into_any_element();
+            let room = bounds.size.map(AvailableSpace::Definite);
+            row.layout_as_root(room, window, cx);
+            row.prepaint_at(bounds.origin, window, cx);
+            row
+        },
+        move |bounds, mut row: AnyElement, window, cx| {
+            let mask = |edge, shown| FadeMask {
+                bounds,
+                edge,
+                length: px(if shown { FADE } else { 0. }),
+            };
+            let (leading, trailing) = (
+                mask(FadeEdge::Leading, before),
+                mask(FadeEdge::Trailing, after),
+            );
+            window.with_fade_mask(leading, |window| {
+                window.with_fade_mask(trailing, |window| row.paint(window, cx));
+            });
+        },
+    )
+    .size_full()
 }

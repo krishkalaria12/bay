@@ -7,15 +7,15 @@ pub(crate) mod drag;
 mod keyboard;
 mod scroll;
 
+use bay_runtime::site::address::own_page;
 use bay_runtime::tab_strip::{
     self as strip, Block, DOCK_GAP, GAP, GROUP_AFTER, GROUP_BEFORE, GROUP_LEAD, Group, Layout,
     Member, NEW_TAB, NEW_TAB_GAP, PINNED, PINNED_GAP, TabFit,
 };
-use bay_runtime::unread::{Unread, unread_from_title, unread_label};
 use bay_state::store::StripEntry;
-use bay_theme::design::{Ground, Roles, TextRole, corner, over, space};
+use bay_theme::design::{Ground, Roles, TextRole, corner, over};
 use bay_theme::{Theme, parse_color};
-use bay_widgets::ui::{IconButton, IconButtonSize, ink, picture_button, shine, typed};
+use bay_widgets::ui::{IconButton, IconButtonSize, Spinner, ink, picture_button, shine, typed};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Context, Div, MouseButton, Role, SharedString, Stateful, Window, div,
@@ -23,7 +23,9 @@ use gpui::{
 };
 
 use crate::app::update_store;
-use crate::sidebar::rows::unread_badge;
+use crate::sidebar::rows::{
+    roomy_title, sound_button, sound_mark, spoken_name, unread_badge, unread_of,
+};
 use crate::sidebar::tab_title;
 use crate::window::{BrowserWindow, layout};
 use bay_widgets::tokens::group_color;
@@ -84,32 +86,49 @@ struct Paint<'a> {
     card_roles: Roles,
     /// What the keyboard is on.
     cursor: Option<String>,
+    /// The tabs ⌘ or ⇧ picked.
+    picked: Vec<String>,
+}
+
+/// `theme` with its card in the color the tab `active` gives it, which its toolbar and its tab in the strip share: a
+/// Bay page's own, or a site's where Settings lets it into the tab bar. A split's panes keep the window's.
+pub(crate) fn card_theme(b: &bay_state::Browser, theme: &Theme, active: &str) -> Theme {
+    let alone = b
+        .tabs
+        .get(active)
+        .filter(|tab| !tab.url.is_empty() && b.split_of(active).is_none());
+    let Some(tab) = alone else {
+        return theme.clone();
+    };
+    if own_page(&tab.url).is_some() {
+        let mut card = theme.clone();
+        theme.page_color().clone_into(&mut card.card);
+        return card;
+    }
+    let extends = b
+        .settings
+        .value("extendWebsiteColor")
+        .and_then(|v| v.as_bool())
+        != Some(false);
+    let live = b.live.get(active).filter(|_| extends);
+    crate::site::palette::toolbar_theme(theme, live.and_then(|live| live.theme_color.as_deref()))
 }
 
 impl<'a> Paint<'a> {
     fn new(view: &BrowserWindow, theme: &'a Theme, active: &str, cx: &App) -> Self {
         let b = &view.shell.read(cx).store;
-        let extends = b
-            .settings
-            .value("extendWebsiteColor")
-            .and_then(|v| v.as_bool())
-            != Some(false);
-        let tinted = extends
-            && !FLOATING.get()
-            && b.tabs.get(active).is_some_and(|tab| !tab.url.is_empty())
-            && b.split_of(active).is_none();
-        let website = b
-            .live
-            .get(active)
-            .filter(|_| tinted)
-            .and_then(|live| live.theme_color.as_deref());
-        let card = crate::site::palette::toolbar_theme(theme, website);
+        let card = if FLOATING.get() {
+            theme.clone()
+        } else {
+            card_theme(b, theme, active)
+        };
         Self {
             theme,
             roles: theme.roles(Ground::Window),
             card_roles: card.roles(Ground::Color(&card.card)),
             card,
             cursor: None,
+            picked: b.selection.get(&view.id).cloned().unwrap_or_default(),
         }
     }
 
@@ -130,6 +149,21 @@ impl<'a> Paint<'a> {
         } else {
             [r.hovered, r.selected]
         }
+    }
+
+    fn is_picked(&self, id: &str) -> bool {
+        self.picked.iter().any(|picked| picked == id)
+    }
+
+    /// The fill of a tab picked with others, as a sidebar row's.
+    fn picked_fill(&self, radius: f32) -> Div {
+        div()
+            .absolute()
+            .rounded(px(radius))
+            .bg(ink(self.roles.selected))
+            .border(px(1.))
+            .border_color(ink(self.roles.control_edge))
+            .pointer_events_none()
     }
 
     fn cursor_on(&self, kind: &str, id: &str) -> bool {
@@ -336,6 +370,9 @@ fn page(
     let items = row_items(view, paint, row, active, page_width, scrolled, cx);
     // What's scrolled off stops short of the traffic lights, which only the first tab's foot reaches towards.
     let cut = scrolled.clamp(0., flare);
+    let fits = row.fits(f64::from(page_width));
+    let view_width = page_width - scroll::NEW_TAB_ROOM + flare;
+    let hidden = row.total as f32 + flare * 2. - view_width - scrolled;
     let list = div()
         .id("strip-page-items")
         .flex_initial()
@@ -357,7 +394,7 @@ fn page(
         })
         .children(items);
     // Beside the last tab, over the room its foot has, or at the page's end.
-    let gap = if row.fits(f64::from(page_width)) {
+    let gap = if fits {
         NEW_TAB_GAP as f32 - flare
     } else {
         scroll::NEW_TAB_ROOM - NEW_TAB as f32
@@ -371,7 +408,14 @@ fn page(
         .h_full()
         .flex()
         .overflow_hidden()
-        .child(list);
+        .map(|d| {
+            if fits {
+                d.child(list)
+            } else {
+                d.flex_1()
+                    .child(scroll::faded(list, scrolled > cut, hidden > 1.))
+            }
+        });
     div().size_full().flex().pr(px(flare)).child(list).child(
         div()
             .flex_none()
@@ -495,7 +539,7 @@ fn favicon(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     if let Some(key) = view.sidebar.hints.tabs.get(tab_id) {
-        return crate::sidebar::hints::badge(key, theme);
+        return crate::sidebar::hints::badge(key, size, theme);
     }
     crate::sidebar::rows::tab_favicon(&view.shell, theme, tab_id, size, true, cx)
 }
@@ -509,7 +553,7 @@ fn tab_icon(
 ) -> AnyElement {
     let icon = favicon(view, theme, tab_id, ICON, cx);
     let icon = crate::media::badged(icon, &view.shell.read(cx).media.state, tab_id, ICON, None);
-    crate::sidebar::rows::pin_icon(icon, &view.shell, &view.id, tab_id, group, theme, cx)
+    crate::sidebar::rows::pin_icon(icon, ICON, &view.shell, &view.id, tab_id, group, theme, cx)
 }
 
 /// The outline on what the keyboard is on.
@@ -588,14 +632,16 @@ fn tab_chip(
     tuck: Option<String>,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
-    let (title, muted, playing, loading) = {
-        let b = &view.shell.read(cx).store;
+    let (title, spoken, muted, playing, loading) = {
+        let shell = view.shell.read(cx);
+        let b = &shell.store;
         let Some(tab) = b.tabs.get(tab_id) else {
             return div().into_any_element();
         };
         let live = b.live.get(tab_id);
         (
             tab_title(tab),
+            spoken_name(shell, tab, None),
             tab.muted,
             live.is_some_and(|l| l.playing_audio),
             live.is_some_and(|l| l.is_loading),
@@ -605,7 +651,7 @@ fn tab_chip(
     let full = fit == TabFit::Full;
     let (theme, r) = paint.on(selected);
     let sound = fit != TabFit::Icon && (playing || muted);
-    let spinner = || Icon::new("circle.dotted").size(LOADING).color(ink(r.icon));
+    let spinner = || Spinner::new(r.icon).size(LOADING);
     let icon = if loading && !full {
         spinner().into_any_element()
     } else {
@@ -660,10 +706,20 @@ fn tab_chip(
         selected,
         paint,
     )
+    .when(!selected && paint.is_picked(tab_id), |c| {
+        c.child(
+            paint
+                .picked_fill(corner::CONTROL)
+                .left_0()
+                .right_0()
+                .top(px(ITEM_TOP))
+                .h(px(ITEM_HEIGHT)),
+        )
+    })
     .children(driven)
     .role(Role::Tab)
     .aria_selected(selected)
-    .aria_label(SharedString::from(title.clone()))
+    .aria_label(SharedString::from(spoken))
     .when(fit == TabFit::Icon, |c| c.justify_center().px_0())
     .when(keyboard, |c| c.aria_active_descendant())
     .map(|row| strip_hover(row, tab_id, cx))
@@ -688,47 +744,20 @@ fn tab_chip(
     }))
     .when(sound, |c| {
         let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
-        let label = if muted { "Unmute Site" } else { "Mute Site" };
         c.child(
-            div()
-                .id(SharedString::from(format!("strip-mute:{tab_id}")))
-                .ml(px(space::LABEL))
-                .w(px(18.))
-                .h(px(16.))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .role(Role::Button)
-                .aria_label(label)
-                .tooltip(bay_widgets::tooltip(label))
-                .child(
-                    Icon::new(if muted {
-                        "speaker.slash"
-                    } else {
-                        "speaker.wave.2"
-                    })
-                    .size(12.)
-                    .color(ink(r.icon)),
-                )
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    update_store(&shell, cx, |b| b.set_site_muted(&tab, !muted));
-                }),
+            sound_button(format!("strip-mute:{tab_id}"), muted, r).on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                update_store(&shell, cx, |b| b.set_site_muted(&tab, !muted));
+            }),
         )
     })
     .when(full || fit == TabFit::Title && !sound, |c| {
-        // The label draws 2 pt in (FadeLabel), so the text starts 7 after the favicon.
+        // The slot at a full tab's end is empty until it's hovered, unless it's loading.
+        let ends = if full && !loading { CLOSE } else { 0. };
         c.child(
-            div()
-                .flex_1()
-                .min_w_0()
+            roomy_title(&title, "strip-chip", if full { 24. } else { 12. }, ends)
                 .h(px(16.))
-                .ml(px(7.))
-                .child(crate::site::fade_text_over(
-                    title,
-                    if full { 24. } else { 12. },
-                )),
+                .ml(px(7.)),
         )
     })
     .children(slot.map(|close| {
@@ -806,23 +835,18 @@ fn pinned_cell(
     let radius = corner::nested(corner::CONTROL, INSET);
     let (theme, r) = (paint.theme, &paint.roles);
     let icon = tab_icon(view, theme, tab_id, "strip-pinned", cx);
-    let (title, unread) = {
-        let b = &view.shell.read(cx).store;
-        let tab = b.tabs.get(tab_id);
-        let badges = b
-            .settings
-            .value("unreadBadges")
-            .is_none_or(|v| v.as_bool() != Some(false));
+    let (name, unread, sound) = {
+        let shell = view.shell.read(cx);
+        let b = &shell.store;
+        let Some(tab) = b.tabs.get(tab_id) else {
+            return div().into_any_element();
+        };
+        let unread = unread_of(b, tab);
         (
-            tab.map(tab_title).unwrap_or_default(),
-            tab.filter(|_| badges)
-                .and_then(|t| unread_from_title(&t.url, &t.title)),
+            spoken_name(shell, tab, unread.as_ref()),
+            unread,
+            sound_mark(b, tab, r),
         )
-    };
-    let name = match &unread {
-        Some(Unread::Count(count)) => format!("{title}, {} unread", unread_label(*count)),
-        Some(Unread::Dot) => format!("{title}, unread"),
-        None => title,
     };
     let keyboard = paint.cursor_on("t:", tab_id);
     let [hover, pressed] = paint.hover().map(ink);
@@ -857,7 +881,11 @@ fn pinned_cell(
                 })
                 .group_active("strip-pinned", move |d| d.bg(pressed)),
         )
+        .when(!selected && paint.is_picked(tab_id), |d| {
+            d.child(paint.picked_fill(radius).inset(px(INSET)))
+        })
         .child(icon)
+        .children(sound)
         .children(unread.map(|unread| unread_badge(unread, false, r)))
         .when(keyboard, |d| d.child(cursor(radius, r).inset(px(INSET))))
         .map(|row| strip_hover(row, tab_id, cx))
@@ -869,6 +897,10 @@ fn pinned_cell(
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
             cx.stop_propagation();
             crate::sidebar::menus::tab_menu(&menu.0, &menu.1, &menu.2, cx);
+        })
+        .on_mouse_down(MouseButton::Middle, {
+            let (shell, tab) = (view.shell.clone(), tab_id.to_owned());
+            move |_, _, cx| update_store(&shell, cx, |b| b.close_tab(&tab))
         })
         .map(|d| drag::tab(view, &[tab_id.to_owned()], true, d.into_any_element(), cx))
 }
