@@ -321,7 +321,7 @@ class BrowserServices::FolderPicker final
   ~FolderPicker() override { dialog_->ListenerDestroyed(); }
   void Show(gfx::NativeWindow parent) {
     dialog_->SelectFile(ui::SelectFileDialog::SELECT_FOLDER,
-                        u"Choose an extension folder", base::FilePath(),
+                        u"Choose an Extension Folder", base::FilePath(),
                         nullptr, 0, base::FilePath::StringType(), parent,
                         nullptr);
   }
