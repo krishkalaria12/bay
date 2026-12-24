@@ -12,10 +12,11 @@ pub mod tidy_name;
 
 use std::collections::HashMap;
 
+use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, corner, space};
-use bay_widgets::MenuItem;
-use bay_widgets::ui::letter_tile;
+use bay_widgets::ui::{ink, letter_tile};
+use bay_widgets::{Icon, MenuItem};
 use gpui::{
     AnyElement, AnyView, App, AppContext, FocusHandle, InteractiveElement, IntoElement,
     ParentElement, Styled, Window, px,
@@ -135,7 +136,7 @@ pub fn page_behind(
     Some(theme.roles(ground).ground[0])
 }
 
-/// A page's icon from the engine, else its site's first letter.
+/// A page's icon: the symbol of one of Bay's own, else the engine's, else its site's first letter.
 pub fn page_favicon(
     host: &dyn bay_host::AppHost,
     profile: &str,
@@ -144,6 +145,12 @@ pub fn page_favicon(
     roles: &Roles,
     cx: &mut App,
 ) -> AnyElement {
+    if let Some(page) = own_page(url) {
+        return Icon::new(page.symbol)
+            .size(space::BLOCK - space::HAIR)
+            .color(ink(roles.icon))
+            .into_any_element();
+    }
     let framed = |image| {
         gpui::img(image)
             .flex_none()

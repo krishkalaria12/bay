@@ -4,11 +4,11 @@ use bay_runtime::onboarding::{STEPS, Step};
 use bay_state::model::Space;
 use bay_theme::Rgba;
 use bay_theme::design::{self, MARK_CONTRAST, Roles, TextRole, corner, space};
+use bay_widgets::motion;
 use bay_widgets::ui::{PictureInks, ink, text};
-use bay_widgets::{color, motion};
 use gpui::{
-    AnimationExt, AnyElement, App, Div, ElementId, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, px,
+    AnimationExt, AnyElement, App, ElementId, IntoElement, ParentElement, SharedString, Styled,
+    Window, div, px,
 };
 
 /// What setup's motions are kept under (bay_widgets::motion).
@@ -119,13 +119,6 @@ pub fn step_title(roles: &Roles, title: &str, subtitle: &str) -> AnyElement {
         .child(text(TextRole::Welcome, roles.text, title))
         .child(text(TextRole::Body, roles.text_second, subtitle))
         .into_any_element()
-}
-
-/// The window buttons in a miniature window (PreviewTrafficLights).
-pub fn traffic_lights(size: f32, gap: f32) -> Div {
-    div().flex().gap(px(gap)).children(
-        ["#FF5F57", "#FEBC2E", "#28C840"].map(|c| div().size(px(size)).rounded_full().bg(color(c))),
-    )
 }
 
 /// Fades in and rises 8 pt over 420 ms (easing out, cubic) after `delay` ms (Reveal).

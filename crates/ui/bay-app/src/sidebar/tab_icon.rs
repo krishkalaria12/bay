@@ -1,20 +1,17 @@
-//! A tab's icon before Chrome has its page's (components/ui/primitives.tsx): Bay's mark on a new tab (NewTabIcon), the
-//! host's initial on a tile, or a globe (FaviconFallback).
+//! A tab's icon where Chrome has none for its page (components/ui/primitives.tsx): Bay's mark on a new tab
+//! (NewTabIcon), the symbol of one of Bay's own pages, the host's initial on a tile, or a globe (FaviconFallback).
 
+use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
 use bay_widgets::{Icon, color};
-use gpui::{AnyElement, SharedString, div, prelude::*, px, rgba};
+use gpui::{AnyElement, SharedString, div, prelude::*, px};
 
 /// assets/new-tab-bay.svg drawn at `size`: the app icon's sun over its horizon and a fainter line below, in white or
 /// black at 40 %.
 pub fn new_tab_mark(size: f32, dark: bool) -> AnyElement {
     // The SVG's 720-unit view box (from 152, 231) at `size`.
     let k = size / 720.;
-    let ink = if dark {
-        rgba(0xffffffff)
-    } else {
-        rgba(0x000000ff)
-    };
+    let ink = if dark { gpui::white() } else { gpui::black() };
     let stroke = 84. * k;
     let line = |x1: f32, x2: f32, y: f32| {
         div()
@@ -48,10 +45,15 @@ pub fn new_tab_mark(size: f32, dark: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// The host's initial on a rounded tile, or a globe for an address without one (FaviconFallback).
+/// How strong the tile behind a letter is, of the letter's own color.
+const TILE_FILL: f32 = 0.2;
+
+/// The symbol of the app's own page, else the host's initial on a rounded tile, or a globe for an address without one
+/// (FaviconFallback).
 pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
+    let own = own_page(url).map(|page| page.symbol);
     let initial = bay_runtime::tab_icon::host_initial(url);
-    if initial.is_empty() {
+    if own.is_some() || initial.is_empty() {
         return div()
             .size(px(size))
             .flex_none()
@@ -59,13 +61,18 @@ pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
             .items_center()
             .justify_center()
             .child(
-                Icon::new("globe")
-                    .size(size - 3.)
-                    .color(color(&theme.text_secondary)),
+                Icon::new(own.unwrap_or("globe"))
+                    .size(size - 2.)
+                    .color(color(&theme.icon)),
             )
             .into_any_element();
     }
     let tile = (size * 14. / 16.).round();
+    let letter = color(&theme.icon);
+    let fill = gpui::Rgba {
+        a: letter.a * TILE_FILL,
+        ..letter
+    };
     div()
         .size(px(size))
         .flex_none()
@@ -76,18 +83,14 @@ pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
             div()
                 .size(px(tile))
                 .rounded(px(tile * 0.32))
-                .bg(color(if theme.dark {
-                    "rgba(247,245,255,0.2)"
-                } else {
-                    "rgba(0,0,0,0.13)"
-                }))
+                .bg(fill)
                 .flex()
                 .items_center()
                 .justify_center()
                 .text_size(px((tile * 0.64).round()))
                 .line_height(px(tile))
                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_secondary))
+                .text_color(letter)
                 .child(SharedString::from(initial)),
         )
         .into_any_element()

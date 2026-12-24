@@ -4,7 +4,7 @@
 use bay_runtime::media::CAST_PICKER_WIDTH;
 use bay_runtime::media::cast::CastSink;
 use bay_theme::Theme;
-use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::MenuItem;
 use bay_widgets::ui::{
     Button, ButtonSize, IconButton, IconButtonSize, MenuRow, Select, Side, Spinner, SurfaceLook,
@@ -197,14 +197,13 @@ fn sink_row(host: &Host, tab_id: &str, sink: &CastSink, r: &Roles) -> AnyElement
 // MARK: The toolbar
 
 /// The end of the address field: what the page captures, and the casts of the window's profile.
-pub fn toolbar_marks(host: &Host, tab_id: &str, theme: &Theme, cx: &App) -> Option<AnyElement> {
+pub fn toolbar_marks(host: &Host, tab_id: &str, r: &Roles, cx: &App) -> Option<AnyElement> {
     let a = host.media(cx).state.access.get(tab_id).copied()?;
-    let r = theme.roles(Ground::Page);
     let tip = format!("This page is using your {}", a.names());
     let (host, tab) = (host.clone(), tab_id.to_owned());
     let red = Roles {
         icon: r.problem,
-        ..r
+        ..*r
     };
     let capture = IconButton::new("toolbar-capture", a.symbol(), tip, &red)
         .size(IconButtonSize::Small)
@@ -235,7 +234,7 @@ pub fn has_cast(host: &Host, window: &str, cx: &App) -> bool {
 }
 
 /// Active casts sit before plugin and extension buttons, as ToolbarExtensions does.
-pub fn cast_button(host: &Host, window_id: &str, theme: &Theme, cx: &App) -> Option<AnyElement> {
+pub fn cast_button(host: &Host, window_id: &str, r: &Roles, cx: &App) -> Option<AnyElement> {
     let routes = host
         .media(cx)
         .state
@@ -245,7 +244,6 @@ pub fn cast_button(host: &Host, window_id: &str, theme: &Theme, cx: &App) -> Opt
     if routes.is_empty() {
         return None;
     }
-    let r = theme.roles(Ground::Page);
     let tip = routes
         .iter()
         .map(|route| route.label())
@@ -257,12 +255,11 @@ pub fn cast_button(host: &Host, window_id: &str, theme: &Theme, cx: &App) -> Opt
         .is_some_and(|tab| host.media(cx).state.casts.dialogs.contains_key(&tab));
     let on = Roles {
         icon: r.accent,
-        ..r
+        ..*r
     };
     let (toggle, window) = (host.clone(), window_id.to_owned());
     let (menu, menu_window) = (host.clone(), window_id.to_owned());
     let cast = IconButton::new("toolbar-cast", "tv.and.mediabox.fill", tip, &on)
-        .size(IconButtonSize::Small)
         .open(open)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
@@ -272,10 +269,6 @@ pub fn cast_button(host: &Host, window_id: &str, theme: &Theme, cx: &App) -> Opt
         });
     Some(
         div()
-            .size(px(28.))
-            .flex()
-            .items_center()
-            .justify_center()
             .on_mouse_down(MouseButton::Right, move |_, origin, cx| {
                 cx.stop_propagation();
                 let profile = bay_runtime::media::cast::cast_profile(menu.store(cx), &menu_window);

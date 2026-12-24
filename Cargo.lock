@@ -1478,7 +1478,6 @@ name = "bay-theme"
 version = "0.1.0"
 dependencies = [
  "bay-state",
- "serde",
  "serde_json",
 ]
 

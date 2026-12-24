@@ -8,9 +8,9 @@ use crate::controls::{
 use crate::{Host, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::Icon;
 use bay_widgets::tokens::hint;
 use bay_widgets::ui::ink;
-use bay_widgets::{Icon, color};
 use gpui::{AnyElement, Context, div, prelude::*, px};
 use serde_json::Value;
 
@@ -34,11 +34,7 @@ fn default_browser_banner(roles: &Roles, cx: &mut Context<SettingsWindow>) -> An
                     "safari"
                 })
                 .size(20.)
-                .color(if is_default {
-                    color("#34C759")
-                } else {
-                    ink(roles.icon)
-                }),
+                .color(ink(if is_default { roles.accent } else { roles.icon })),
             ),
         )
         .child(

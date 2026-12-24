@@ -6,17 +6,17 @@ use std::collections::HashMap;
 
 use bay_runtime::tidy_tabs::{DividerWave, Wave};
 use bay_state::Browser;
-use bay_theme::Theme;
-use bay_widgets::color;
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{Ring, ink, text};
 use gpui::{
-    AnyElement, App, Entity, FontWeight, PathBuilder, Rgba, Role, SharedString, Window, canvas,
-    div, point, prelude::*, px,
+    AnyElement, App, Entity, PathBuilder, Rgba, Role, SharedString, Window, canvas, div, point,
+    prelude::*, px,
 };
 
 use super::STATE;
 use crate::app::{Shell, update_store};
+use crate::sidebar::{KeyboardControl, LEAD, TRAIL};
 use crate::window::BrowserWindow;
-use bay_widgets::tokens::sidebar_tokens;
 
 /// The room under the line while Tidy or Clear shows: their text reaches below it (CLEAR_GAP).
 pub const BUTTONS_GAP: f64 = 6.;
@@ -24,6 +24,8 @@ pub const BUTTONS_GAP: f64 = 6.;
 const PAD: f32 = 6.;
 const CLEAR_WIDTH: f32 = 44.;
 const TIDY_WIDTH: f32 = 42.;
+/// How tall Tidy and Clear are to press.
+const BUTTON: f32 = 20.;
 
 thread_local! {
     /// Each space's wave.
@@ -114,10 +116,10 @@ pub fn divider(
     shell: &Entity<Shell>,
     window_id: &str,
     space_id: Option<&str>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &App,
 ) -> AnyElement {
-    let tokens = sidebar_tokens(theme.dark);
+    let line = ink(roles.separator);
     let b = &shell.read(cx).store;
     let Some(space) = shown_space(b, window_id, space_id) else {
         return div().into_any_element();
@@ -126,21 +128,25 @@ pub fn divider(
     let tidy_shown = offered || running;
     let clearable = b.has_clearable_tabs(window_id, Some(&space));
     let wave = wave(&space, running, cx.reduce_motion());
-    let inset = if clearable { CLEAR_WIDTH } else { 0. } + if tidy_shown { TIDY_WIDTH } else { 0. };
-    let label = |id: &'static str, text: &'static str, lit: bool| {
-        let hover = color(&theme.text_primary);
-        div()
+    let buttons =
+        if clearable { CLEAR_WIDTH } else { 0. } + if tidy_shown { TIDY_WIDTH } else { 0. };
+    let inset = if buttons > 0. { TRAIL + buttons } else { LEAD };
+    // The words end where the glyphs at the rows' ends do.
+    let label = |id: &'static str, words: &'static str, lit: bool| {
+        let (rest, hover) = if lit {
+            (roles.text, roles.text)
+        } else {
+            (roles.text_second, roles.text)
+        };
+        text(TextRole::Support, rest, words)
             .id(id)
-            .text_size(px(12.))
-            .font_weight(FontWeight::MEDIUM)
-            .text_color(if lit {
-                hover
-            } else {
-                color(&theme.text_secondary)
-            })
-            .hover(move |d| d.text_color(hover))
+            .h(px(BUTTON))
+            .px(px(space::LABEL))
+            .flex()
+            .items_center()
+            .rounded(px(corner::SMALL))
+            .hover(move |d| d.text_color(ink(hover)))
             .role(Role::Button)
-            .child(text)
     };
     let tidy = tidy_shown.then(|| {
         let w = window_id.to_owned();
@@ -151,14 +157,17 @@ pub fn divider(
                 "Tidy Tabs"
             }))
             .tooltip(bay_widgets::tooltip("Sort these tabs into groups"))
+            .aria_disabled(running)
             .when(!running, |d| {
-                d.on_click(move |_, _, cx| super::tidy_tabs(&w, cx))
+                d.keyboard_stop(Ring::Within(corner::SMALL), roles)
+                    .on_click(move |_, _, cx| super::tidy_tabs(&w, cx))
             })
     });
     let clear = clearable.then(|| {
         let (shell, w) = (shell.clone(), window_id.to_owned());
         label("clear-tabs", "Clear", false)
             .aria_label("Clear")
+            .keyboard_stop(Ring::Within(corner::SMALL), roles)
             .tooltip(bay_widgets::tooltip("Put away every tab but this one"))
             .on_click(move |_, window, cx| clear_tabs(&shell, &w, window, cx))
     });
@@ -169,35 +178,34 @@ pub fn divider(
             d.child(
                 div()
                     .absolute()
-                    .left(px(9.))
-                    .right(px(9. + inset))
+                    .left(px(LEAD))
+                    .right(px(inset))
                     .top(px(PAD))
                     .h(px(1.))
-                    .bg(tokens.separator),
+                    .bg(line),
             )
         })
         .children(wave.map(|wave| {
             div()
                 .absolute()
-                .left(px(9.))
-                .right(px(9. + inset))
+                .left(px(LEAD))
+                .right(px(inset))
                 .top(px(PAD - 5.))
                 .h(px(11.))
                 .overflow_hidden()
-                .child(wave_line(wave, tokens.separator))
+                .child(wave_line(wave, line))
         }))
         .child(
             div()
                 .absolute()
-                .right(px(2.))
-                .top(px(PAD - 8.))
-                .h(px(17.))
+                .right(px(TRAIL))
+                .top(px(PAD - BUTTON / 2.))
+                .h(px(BUTTON))
                 .flex()
                 .items_center()
-                .when(tidy.is_some() && clear.is_some(), |d| d.gap(px(8.)))
                 .children(tidy)
                 .when(tidy_shown && clearable, |d| {
-                    d.child(div().w(px(0.5)).h(px(12.)).bg(tokens.separator))
+                    d.child(div().w(px(1.)).h(px(TextRole::Support.size())).bg(line))
                 })
                 .children(clear),
         )

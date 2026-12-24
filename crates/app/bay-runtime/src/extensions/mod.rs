@@ -13,10 +13,9 @@ use std::collections::HashMap;
 use bay_state::Browser;
 use serde_json::Value;
 
+use crate::layout::toolbar::BUTTON;
 pub use crate::settings_panes::extensions::Extension;
 
-/// The toolbar's button (EXTENSION_BUTTON).
-pub const EXTENSION_BUTTON: f32 = 28.;
 /// A side panel's width range and header (SidePanel.tsx).
 pub const SIDE_PANEL_MIN_WIDTH: f32 = 320.;
 pub const SIDE_PANEL_MAX_WIDTH: f32 = 600.;
@@ -131,15 +130,6 @@ pub fn sort_by_name(list: &mut [Extension]) {
 pub fn toolbar_extensions<'a>(shown: &[&'a Extension]) -> (Vec<&'a Extension>, bool) {
     let pinned = shown.iter().copied().filter(|x| x.pinned).collect();
     (pinned, shown.iter().any(|x| !x.pinned))
-}
-
-/// The room the toolbar's buttons take beside the address (useToolbarExtensionsWidth).
-pub fn toolbar_width(buttons: usize) -> f32 {
-    if buttons == 0 {
-        0.
-    } else {
-        buttons as f32 * EXTENSION_BUTTON + 6.
-    }
 }
 
 // MARK: Side panel (SidePanel.tsx, useResizeDrag.ts)
@@ -351,8 +341,8 @@ impl Anchor {
     pub const OFF_TOOLBAR: Anchor = Anchor {
         x: 100_000.,
         y: 13.,
-        width: EXTENSION_BUTTON,
-        height: EXTENSION_BUTTON,
+        width: BUTTON,
+        height: BUTTON,
     };
 }
 

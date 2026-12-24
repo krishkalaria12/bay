@@ -14,7 +14,7 @@ use bay_runtime::site::controls::{
 use bay_runtime::site::{Popover as Shown, TabSite};
 use bay_state::store::NewTab;
 use bay_theme::Theme;
-use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, IconButton, MenuRow, Popover, Select, Side, SurfaceLook,
     Switch, Tile, ink, panel_heading, separator, text, well,
@@ -29,6 +29,8 @@ use crate::window::BrowserWindow;
 
 const WIDTH: f32 = 306.;
 const MAX_HEIGHT: f32 = 580.;
+/// An extension's badge, over its small picture.
+const BADGE: f32 = 8.;
 const WEB_STORE: &str = "https://chromewebstore.google.com/category/extensions";
 
 /// The footer's line and row, which stay while the rest scrolls.
@@ -333,9 +335,9 @@ fn extension_tile(
             .bottom(px(3.))
             .right(px(3.))
             .px(px(3.))
-            .rounded(px(3.))
+            .rounded(px(corner::MARK))
             .bg(crate::extensions::toolbar::hex(&badge.fill))
-            .text_size(px(8.))
+            .text_size(px(BADGE))
             .line_height(px(11.))
             .font_weight(gpui::FontWeight::SEMIBOLD)
             .text_color(crate::extensions::toolbar::hex(&badge.text_color))

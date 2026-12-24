@@ -25,6 +25,13 @@ pub const PINNED_GROUPS_GAP: f64 = 7.;
 pub const TOP_GAP_FIELD: f64 = 6.;
 pub const TOP_GAP_NO_FIELD: f64 = 54. - 46.;
 
+/// Where a row's icon starts, from the row's edge, and its title, from the icon's box.
+pub const LEAD: f32 = 9.;
+pub const TITLE_GAP: f32 = 7.;
+/// How far a control at a row's end stays from the row's edge. They're all one size with what's drawn in them centered,
+/// so they line up.
+pub const TRAIL: f32 = 6.;
+
 /// Controls that compact density shrinks together (lib/sidebarDensity.ts).
 #[derive(Clone, Copy, Debug)]
 pub struct Metrics {

@@ -6,6 +6,7 @@ pub mod address;
 pub mod avatar;
 pub mod controls;
 pub mod developer;
+pub mod hover_card;
 pub mod link_preview;
 pub mod selection;
 pub mod zoom;

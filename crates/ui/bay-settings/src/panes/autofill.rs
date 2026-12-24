@@ -4,14 +4,15 @@
 use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
 use crate::SettingsWindow;
+use crate::artwork::card_badge;
 use crate::controls::{centered, field_box, group, row, row_with, text_in};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::autofill::{self as model, Address, Card};
 use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::Icon;
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::ui::{Switch, ink};
-use bay_widgets::{Icon, color};
 use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::rc::Rc;
@@ -156,53 +157,6 @@ fn switch(
     .into_any_element()
 }
 
-/// A card network's badge (NetworkBadge).
-fn badge(network: &str) -> AnyElement {
-    let (label, fill) = model::badge(network);
-    let inner = if network == "mastercard" {
-        div()
-            .flex()
-            .child(
-                div()
-                    .size(px(10.))
-                    .rounded(px(5.))
-                    .bg(color("#EB001B"))
-                    .mr(px(-3.5)),
-            )
-            .child(
-                div()
-                    .size(px(10.))
-                    .rounded(px(5.))
-                    .bg(color("#F79E1B"))
-                    .opacity(0.9),
-            )
-            .into_any_element()
-    } else if label.is_empty() {
-        Icon::new("creditcard.fill")
-            .size(10.)
-            .color(gpui::white().into())
-            .into_any_element()
-    } else {
-        div()
-            .text_size(px(if label.len() > 3 { 7.5 } else { 8. }))
-            .font_weight(gpui::FontWeight::EXTRA_BOLD)
-            .when(network == "visa", |d| d.italic())
-            .text_color(gpui::white())
-            .child(label)
-            .into_any_element()
-    };
-    div()
-        .w(px(28.))
-        .h(px(19.))
-        .rounded(px(3.5))
-        .bg(color(fill))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(inner)
-        .into_any_element()
-}
-
 pub(super) fn pane(
     view: &mut SettingsWindow,
     roles: &Roles,
@@ -322,7 +276,7 @@ pub(super) fn pane(
                     let p = profile.clone();
                     let id = SharedString::from(format!("card-{}", c.id));
                     row_with(roles, c.title(), |row| {
-                        row.icon(badge(&c.network))
+                        row.icon(card_badge(&c.network))
                             .detail(c.summary(today))
                             .opens()
                             .on_click(
@@ -791,7 +745,7 @@ fn card_sheet(
             .flex()
             .items_center()
             .gap(px(space::ITEM))
-            .when_some(sheet.saved.as_ref(), |d, c| d.child(badge(&c.network)))
+            .when_some(sheet.saved.as_ref(), |d, c| d.child(card_badge(&c.network)))
             .child(kit::sheet_title(title))
             .into_any_element(),
         div()

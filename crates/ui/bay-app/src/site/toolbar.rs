@@ -5,7 +5,9 @@ use crate::app::Shell;
 use crate::window::BrowserWindow;
 use bay_runtime::toolbar_auto_hide::{Frame, Mode, Toolbar};
 use bay_theme::Theme;
+use bay_theme::design::{TextRole, corner};
 use bay_widgets::color;
+use bay_widgets::ui::{Ring, focus_ring, ink, typed};
 use gpui::{
     AnyElement, App, BorrowAppContext, Context, Entity, Global, SharedString, div, prelude::*, px,
 };
@@ -167,8 +169,9 @@ pub fn layer(
     if frame.mode == Mode::Collapsed {
         let fade =
             bay_runtime::motion::interpolate(frame.fade, &[0., 0.5, 1.], &[0., 0., 1.]) as f32;
+        let r = &super::toolbar_roles(theme, &url);
         layer = layer.child(
-            div()
+            typed(div(), TextRole::Badge)
                 .id("collapsed-toolbar")
                 .absolute()
                 .top_0()
@@ -178,10 +181,13 @@ pub fn layer(
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(11.))
-                .text_color(color(&theme.text_secondary))
+                .text_color(ink(r.text_second))
                 .role(gpui::Role::Button)
                 .aria_label("Show Address Bar")
+                .focusable()
+                .tab_stop(true)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(focus_ring(Ring::Within(corner::CONTROL), r))
                 .on_hover(move |on, _, cx| hover(&over, *on, cx))
                 .on_click(move |_, _, cx| reveal(&click, cx))
                 .child(div().opacity(fade).child(SharedString::from(host))),

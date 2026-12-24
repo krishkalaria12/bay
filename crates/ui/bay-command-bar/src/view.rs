@@ -1,12 +1,14 @@
 //! The parts of the command bar's rows, and a site's icon.
 
 use bay_runtime::command_bar::presentation::highlights;
+use bay_runtime::site::address::own_page;
 use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::Icon;
 use bay_widgets::ui::{icon_tile, ink, letter_tile, text};
 use gpui::{AnyElement, FontWeight, ImageSource, SharedString, div, img, prelude::*, px};
 
-/// A site's icon: its picture, else its host's first letter in a tile, else a globe.
+/// A site's icon: its picture, else the symbol of one of Bay's own pages, else its host's first letter in a tile, else a
+/// globe.
 pub fn site_icon(
     image: Option<impl Into<ImageSource>>,
     url: &str,
@@ -20,6 +22,12 @@ pub fn site_icon(
             .rounded(px(corner::MARK))
             .into_any_element(),
         None => {
+            if let Some(page) = own_page(url) {
+                return Icon::new(page.symbol)
+                    .size(size - space::HAIR)
+                    .color(ink(roles.icon))
+                    .into_any_element();
+            }
             let letter = bay_runtime::tab_icon::host_initial(url);
             letter_tile(roles, &letter, size).into_any_element()
         }

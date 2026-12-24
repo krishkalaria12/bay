@@ -1,5 +1,6 @@
 //! The Library, its Boost and Easel editors, and shared collections.
 
+mod artwork;
 pub mod boosts;
 pub mod easel;
 pub mod library;

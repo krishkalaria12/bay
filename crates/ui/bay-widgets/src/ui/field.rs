@@ -20,9 +20,13 @@ pub fn style_field(field: &Entity<TextInput>, roles: &Roles, cx: &mut App) {
             field.set_metrics(TextRole::Body.line(), 0., cx);
             field.set_tab_navigation(true, cx);
         }
-        let selection = bay_theme::Rgba { a: 0.3, ..r.accent };
-        field.set_ink(ink(r.text).into(), ink(selection).into(), cx);
+        field.set_ink(ink(r.text).into(), selection(r.accent), cx);
     });
+}
+
+/// What's behind selected text.
+pub(crate) fn selection(accent: bay_theme::Rgba) -> gpui::Hsla {
+    ink(bay_theme::Rgba { a: 0.3, ..accent }).into()
 }
 
 /// A control under its label, with a word of help below it.

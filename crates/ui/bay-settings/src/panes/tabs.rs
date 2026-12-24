@@ -1,6 +1,7 @@
 //! Settings › Tabs & Windows, and two of the pages it opens: Previews and Clean up.
 
 use super::{choice_cards, kit};
+use crate::artwork::{address_picture, side_picture};
 use crate::controls::{
     Title, count_on, field_box, first_group, group, next_group, page_row, pop_up_row, row,
     section_header, set_setting, setting_on, setting_toggle, switch_row, text_in,
@@ -9,10 +10,9 @@ use crate::{Host, SettingsWindow};
 use bay_runtime::live_doc;
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::color;
 use bay_widgets::tokens::hint;
-use bay_widgets::ui::{ButtonSize, PictureInks, ink, layout_picker};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px, relative};
+use bay_widgets::ui::{ButtonSize, ink, layout_picker};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
 
 const NEVER: &str = "never";
@@ -350,111 +350,4 @@ fn awake_sites(
         );
     }
     out
-}
-
-/// The sidebar on one side: the window buttons top left either way, faint over the page.
-fn side_picture(roles: &Roles, right: bool, accent: gpui::Rgba) -> gpui::Div {
-    let PictureInks { bar, page, window } = PictureInks::new(roles);
-    div()
-        .relative()
-        .p(px(6.))
-        .flex()
-        .when(right, |d| d.flex_row_reverse())
-        .gap(px(5.))
-        .bg(window)
-        .child(
-            traffic_lights()
-                .absolute()
-                .left(px(if right { 9. } else { 6. }))
-                .top(px(if right { 8. } else { 5. }))
-                .when(right, |d| d.opacity(0.45)),
-        )
-        .child(
-            div()
-                .w(relative(0.28))
-                .pt(px(8.))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .children((0..3).map(|i| {
-                    div()
-                        .h(px(5.))
-                        .rounded(px(2.5))
-                        .bg(if i == 0 { accent } else { bar })
-                })),
-        )
-        .child(div().flex_1().rounded(px(4.)).bg(page))
-}
-
-/// The address bar in the sidebar or above the page.
-fn address_picture(roles: &Roles, sidebar: bool, accent: gpui::Rgba) -> gpui::Div {
-    let PictureInks { bar, page, window } = PictureInks::new(roles);
-    let field = color(if roles.dark {
-        "rgba(255,255,255,0.14)"
-    } else {
-        "rgba(0,0,0,0.08)"
-    });
-    div()
-        .p(px(6.))
-        .flex()
-        .gap(px(5.))
-        .bg(window)
-        .child(
-            div()
-                .w(relative(0.28))
-                .pt(px(if sidebar { 3. } else { 8. }))
-                .flex()
-                .flex_col()
-                .gap(px(3.))
-                .when(sidebar, |d| {
-                    d.child(
-                        div()
-                            .h(px(8.))
-                            .mb(px(2.))
-                            .rounded(px(3.))
-                            .bg(field)
-                            .border(px(1.))
-                            .border_color(accent),
-                    )
-                })
-                .children((0..3).map(|_| div().h(px(5.)).rounded(px(2.5)).bg(bar))),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .flex_col()
-                .rounded(px(4.))
-                .overflow_hidden()
-                .bg(page)
-                .when(!sidebar, |d| {
-                    d.child(
-                        div()
-                            .h(px(13.))
-                            .px(px(5.))
-                            .flex()
-                            .items_center()
-                            .gap(px(5.))
-                            .border_b(px(1.))
-                            .border_color(field)
-                            .child(div().w(px(14.)).h(px(4.)).rounded(px(2.)).bg(bar))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .h(px(7.))
-                                    .rounded(px(2.5))
-                                    .bg(field)
-                                    .border(px(1.))
-                                    .border_color(accent),
-                            ),
-                    )
-                }),
-        )
-}
-
-/// The window buttons in a miniature window.
-fn traffic_lights() -> gpui::Div {
-    div().flex().gap(px(2.5)).children(
-        ["#FF5F57", "#FEBC2E", "#28C840"].map(|c| div().size(px(5.)).rounded(px(2.5)).bg(color(c))),
-    )
 }

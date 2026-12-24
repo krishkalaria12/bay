@@ -3,10 +3,13 @@
 
 use std::{collections::HashSet, rc::Rc};
 
+use bay_runtime::sidebar_motion::PEEK_INSET;
+use bay_theme::design::{Depth, Ground, TextRole, corner};
 use bay_theme::{LookInputs, Theme, theme_for_rc, theme_key};
 use bay_widgets::WindowBackdrop;
 use bay_widgets::color;
 use bay_widgets::text_input::{TextChanged, TextInput};
+use bay_widgets::ui::{GlassState, SurfaceLook, SurfaceRole, frame_on_glass, glass_state, ink};
 use gpui::{
     App, Context, Entity, FocusHandle, Focusable, MouseButton, Pixels, Point, Window,
     WindowAppearance, WindowBackgroundAppearance, actions, div, prelude::*, px,
@@ -29,6 +32,19 @@ pub(crate) use switcher::{start_switcher_capture, switcher_input};
 actions!(bay_window, [CommitRename, CancelRename]);
 
 pub use bay_widgets::layout;
+
+/// The strip along the window's edge that brings the hidden sidebar or top tabs out.
+const PEEK_EDGE: f32 = 8.;
+const STRIP_PEEK_EDGE: f32 = 6.;
+/// Where the traffic lights end, which the top tabs' edge leaves alone.
+const STRIP_PEEK_LEFT: f32 = 78.;
+/// The top tabs over the page: the window's edge to them, their box, and the tabs in it.
+const STRIP_PEEK_TOP: f32 = 4.;
+const STRIP_PEEK_HEIGHT: f32 = 46.;
+const STRIP_PEEK_PAD: f32 = (STRIP_PEEK_HEIGHT - layout::TOP_STRIP_HEIGHT) / 2.;
+const STRIP_PEEK_FOOT: f32 = STRIP_PEEK_TOP + STRIP_PEEK_HEIGHT;
+/// How far up they slide away.
+const STRIP_PEEK_TRAVEL: f32 = STRIP_PEEK_FOOT + 4.;
 
 pub fn bind_keys(cx: &mut App) {
     crate::command_bar::bind_keys(cx);
@@ -54,10 +70,10 @@ pub struct BrowserWindow {
     focus: FocusHandle,
     /// The tab whose page last had the keyboard.
     focused_tab: Option<String>,
-    /// Whether the window's background is see-through now (a glass theme's material needs it).
+    /// Whether the window's background is see-through now, as the glass in it needs.
     see_through: bool,
     /// Whether this window's tools can be glass, as of its last look.
-    glass: bay_widgets::ui::GlassState,
+    tools: GlassState,
     /// New Space, or a space's name and look, at the sidebar's foot.
     pub space_panel: Option<Entity<crate::space_panel::SpacePanel>>,
     pub live_icon: Option<Entity<crate::icon_grid::IconGrid>>,
@@ -86,6 +102,8 @@ pub struct BrowserWindow {
     /// The sidebar's scroll, drag, keyboard and rename state.
     pub sidebar: sidebar::SidebarState,
     pub sidebar_focus: FocusHandle,
+    /// The top tabs' one keyboard stop (`tab_strip`), which Focus Sidebar goes to while tabs are across the top.
+    pub strip_focus: FocusHandle,
     pub rename_field: Entity<TextInput>,
     /// Find on the shown tab: its field, and the request it was last focused for.
     pub find_field: Entity<TextInput>,
@@ -115,8 +133,8 @@ pub struct BrowserWindow {
 
 impl BrowserWindow {
     /// What the tools that float over this window's pages are made of: glass where it's on and can be.
-    pub fn tools_look(&self, theme: &Theme) -> bay_widgets::ui::SurfaceLook {
-        theme.surface(bay_widgets::ui::SurfaceRole::Popover, self.glass)
+    pub fn tools_look(&self, theme: &Theme) -> SurfaceLook {
+        theme.surface(SurfaceRole::Popover, self.tools)
     }
 
     /// Escape during a drag: the strip's or the sidebar's lands back where it started, and an outgoing payload is
@@ -176,14 +194,16 @@ impl BrowserWindow {
             }
         })
         .detach();
-        // A plugin can replace the entire layout from a button action. If
-        // that button disappears, Tab still needs a live ancestor to start from.
+        // What had the keyboard is gone: a control that hid the sidebar it was in, or a plugin's button that replaced
+        // the layout. The nearest thing round it takes over, or the page, so Tab has somewhere to start from.
         cx.on_focus_lost(window, |this, window, cx| {
-            if crate::plugins::ui::owns_window(&this.id)
-                && let Some(target) = window.focus_lost_restore_target(cx)
-            {
-                window.focus(&target, cx);
-            }
+            let target = window.focus_lost_restore_target(cx).filter(|target| {
+                *target != this.focus
+                    || crate::plugins::ui::owns_window(&this.id)
+                    || crate::prompts::is_asking(&this.id, cx)
+            });
+            let target = target.unwrap_or_else(|| this.focus_handle_for_page(cx));
+            window.focus(&target, cx);
         })
         .detach();
         cx.observe_window_activation(window, |this, window, cx| {
@@ -253,7 +273,7 @@ impl BrowserWindow {
             focus: cx.focus_handle(),
             focused_tab: None,
             see_through: false,
-            glass: bay_widgets::ui::GlassState::Off,
+            tools: GlassState::Off,
             space_panel: None,
             live_icon: None,
             bookmark_dialog: None,
@@ -272,6 +292,7 @@ impl BrowserWindow {
             peek_hide: None,
             sidebar: sidebar::SidebarState::default(),
             sidebar_focus: cx.focus_handle().tab_stop(true),
+            strip_focus: cx.focus_handle().tab_stop(true),
             rename_field: cx.new(|cx| TextInput::new("Name", cx)),
             find_field,
             replace_field,
@@ -320,7 +341,7 @@ impl BrowserWindow {
             (rename, focus)
         });
         if focus {
-            self.focus_sidebar(window, cx);
+            self.focus_tabs(window, cx);
         }
         let switch = self.shell.update(cx, |shell, _| {
             shell
@@ -542,7 +563,7 @@ impl BrowserWindow {
                 self.pointer_in_peek = false;
                 self.hide_peek(cx);
             }
-            Some("focus") => self.focus_sidebar(window, cx),
+            Some("focus") => self.focus_tabs(window, cx),
             Some("reduceMotion") => {
                 cx.set_reduce_motion(command["enabled"].as_bool().unwrap_or(false));
                 cx.notify();
@@ -591,6 +612,30 @@ impl BrowserWindow {
             }
             _ => cx.notify(),
         }
+    }
+
+    /// Focus Sidebar: the keyboard goes to the tabs, down the side or across the top, which show if they're hidden.
+    fn focus_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let b = &self.shell.read(cx).store;
+        let top = b.windows.get(&self.id).is_some_and(|w| {
+            w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top")
+        });
+        if !top {
+            return self.focus_sidebar(window, cx);
+        }
+        crate::diagnostics::hit("tab_strip_focus");
+        self.shell.update(cx, |shell, cx| {
+            let b = &mut shell.store;
+            if b.windows.get(&self.id).is_some_and(|w| !w.sidebar_open) {
+                b.toggle_sidebar(&self.id);
+            }
+            b.close_panel(&self.id);
+            shell.changed(cx);
+        });
+        // The command bar it may have closed doesn't hand the keyboard back to the page.
+        self.bar_was_open = false;
+        window.focus(&self.strip_focus, cx);
+        cx.notify();
     }
 
     /// The shown page's keyboard focus, else the window's.
@@ -784,20 +829,23 @@ impl Render for BrowserWindow {
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
         crate::telemetry::glass_supported(window.liquid_glass_available());
-        self.glass = bay_widgets::ui::glass_state(&theme, window);
-        if theme.glass != self.see_through {
-            self.see_through = theme.glass;
-            window.set_background_appearance(if theme.glass {
+        let see_through = bay_widgets::ui::see_through(&theme, window);
+        if see_through != self.see_through {
+            self.see_through = see_through;
+            window.set_background_appearance(if see_through {
                 WindowBackgroundAppearance::Transparent
             } else {
                 WindowBackgroundAppearance::Opaque
             });
         }
-        let placeholder = color(&theme.placeholder);
+        self.tools = glass_state(&theme, window);
+        let roles = theme.roles(Ground::Window);
+        let placeholder = ink(roles.text_faint);
         if self.last_placeholder != Some(placeholder) {
             self.last_placeholder = Some(placeholder);
-            self.rename_field
-                .update(cx, |field, cx| field.style(placeholder.into(), 13., cx));
+            self.rename_field.update(cx, |field, cx| {
+                field.style(placeholder.into(), TextRole::Body.size(), cx)
+            });
         }
         let plugin_profile = {
             let shell = self.shell.read(cx);
@@ -829,7 +877,7 @@ impl Render for BrowserWindow {
                 .flex()
                 .flex_col()
                 .bg(color(&theme.card))
-                .text_color(color(&theme.text_primary))
+                .text_color(ink(roles.text))
                 .key_context(crate::plugins::recovery::window_context(&self.id))
                 .track_focus(&self.focus)
                 .on_key_down(crate::platform::a11y::tab_navigation)
@@ -1101,8 +1149,8 @@ impl Render for BrowserWindow {
             window.request_animation_frame();
         }
         let switcher = self.render_switcher(&theme, window, cx);
-        // The hovered row's card, beside the sidebar or its peek. A panel that opens ends it.
-        if !extension_overlays.is_empty() || self.panel_is_open(cx) {
+        // The hovered row's card, beside the sidebar or its peek. A panel or the tab switcher ends it.
+        if !extension_overlays.is_empty() || self.panel_is_open(cx) || self.switcher.is_some() {
             self.dismiss_hover(cx);
         }
         let hover_card = if window.is_window_active()
@@ -1110,14 +1158,16 @@ impl Render for BrowserWindow {
                 || (can_peek && self.peek_out)
                 || (strip.is_some() && !crate::tab_strip::drag::is_active(&self.id)))
         {
-            let edge = if sidebar_open { 0. } else { 6. };
+            let edge = if sidebar_open { 0. } else { PEEK_INSET };
             let left = if right {
                 viewport_width - edge - sidebar_width
             } else {
                 edge
             };
-            self.render_hover_card(&theme, left, sidebar_width, right, viewport_width, cx)
+            self.render_hover_card(&theme, left, sidebar_width, right, cx)
         } else {
+            // With what it was beside gone, it doesn't come back when that does.
+            self.dismiss_hover(cx);
             None
         };
         let meeting_alert = crate::calendar::alert::render(
@@ -1186,7 +1236,7 @@ impl Render for BrowserWindow {
             .flex()
             .when(right, |root| root.flex_row_reverse())
             .when(!right, |root| root.flex_row())
-            .text_color(color(&theme.text_primary))
+            .text_color(ink(roles.text))
             .key_context(crate::plugins::recovery::window_context(&self.id))
             // Tabs dragged out of the window and let go there: another window takes them, or a new one opens.
             .on_drag_move::<sidebar::SidebarDrag>(cx.listener(
@@ -1230,7 +1280,7 @@ impl Render for BrowserWindow {
             .on_action(cx.listener(Self::undo_edit))
             .on_action(cx.listener(Self::commit_rename))
             .on_action(cx.listener(Self::cancel_rename))
-            .child(WindowBackdrop::new(&theme))
+            .child(WindowBackdrop::new(&theme, frame_on_glass(&theme, window)))
             .track_focus(&self.focus)
             .child(
                 div()
@@ -1313,12 +1363,15 @@ impl Render for BrowserWindow {
                     .id("peek-strip")
                     .absolute()
                     .when(tab_layout_top, |d| {
-                        d.top_0().left(px(78.)).right_0().h(px(6.))
+                        d.top_0()
+                            .left(px(STRIP_PEEK_LEFT))
+                            .right_0()
+                            .h(px(STRIP_PEEK_EDGE))
                     })
                     .when(!tab_layout_top, |d| {
                         d.top(px(layout::SIDEBAR_HEADER))
                             .bottom_0()
-                            .w(px(8.))
+                            .w(px(PEEK_EDGE))
                             .when(right, |d| d.right_0())
                             .when(!right, |d| d.left_0())
                     })
@@ -1332,7 +1385,24 @@ impl Render for BrowserWindow {
                 root.child(strip)
             })
             .when_some(peek, |root, peek| {
-                let tint = color(&theme.window_tint[0]);
+                // Over the page: solid, in the frame's own colors, with the edge and shadow of what floats.
+                let radius = px(corner::CARD);
+                let edge = if roles.contrast {
+                    px(1.)
+                } else {
+                    px(1. / window.scale_factor())
+                };
+                let floating = |panel: gpui::Stateful<gpui::Div>| {
+                    panel
+                        .absolute()
+                        .rounded(radius)
+                        .bg(color(&theme.window_tint[0]))
+                        .border(edge)
+                        .border_color(ink(roles.panel_edge))
+                        .shadow(bay_widgets::ui::shadow(Depth::Floating, theme.dark))
+                        .occlude()
+                };
+                let backdrop = WindowBackdrop::over_page(&theme, corner::CARD);
                 if tab_layout_top {
                     return root
                         .child(
@@ -1341,7 +1411,7 @@ impl Render for BrowserWindow {
                                 .absolute()
                                 .left_0()
                                 .right_0()
-                                .top(px(50.))
+                                .top(px(STRIP_PEEK_FOOT))
                                 .bottom_0()
                                 .on_mouse_move(cx.listener(|this, _, _, cx| {
                                     this.pointer_in_peek = false;
@@ -1349,26 +1419,12 @@ impl Render for BrowserWindow {
                                 })),
                         )
                         .child(
-                            div()
-                                .id("tab-strip-peek")
-                                .absolute()
-                                .left(px(6.))
-                                .right(px(6.))
-                                .top(px(4. - (1. - peek_progress) * 54.))
-                                .h(px(46.))
-                                .rounded(px(12.))
-                                .bg(tint)
-                                .border(px(0.5))
-                                .border_color(color(&theme.panel_border))
-                                .shadow(vec![gpui::BoxShadow {
-                                    color: gpui::black().opacity(theme.panel_shadow_opacity as f32),
-                                    offset: gpui::point(px(0.), px(6.)),
-                                    blur_radius: px(20.),
-                                    spread_radius: px(0.),
-                                    inset: false,
-                                }])
+                            floating(div().id("tab-strip-peek"))
+                                .left(px(PEEK_INSET))
+                                .right(px(PEEK_INSET))
+                                .top(px(STRIP_PEEK_TOP - (1. - peek_progress) * STRIP_PEEK_TRAVEL))
+                                .h(px(STRIP_PEEK_HEIGHT))
                                 .opacity(peek_progress)
-                                .occlude()
                                 .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                                     this.pointer_in_peek = *hovered;
                                     if *hovered {
@@ -1377,13 +1433,14 @@ impl Render for BrowserWindow {
                                         this.hide_peek(cx);
                                     }
                                 }))
+                                .child(backdrop.top())
                                 .child(
                                     div()
                                         .absolute()
                                         .left_0()
                                         .right_0()
-                                        .top(px(2.))
-                                        .h(px(42.))
+                                        .top(px(STRIP_PEEK_PAD))
+                                        .h(px(layout::TOP_STRIP_HEIGHT))
                                         .child(peek),
                                 ),
                         );
@@ -1395,8 +1452,8 @@ impl Render for BrowserWindow {
                         .absolute()
                         .top_0()
                         .bottom_0()
-                        .when(right, |d| d.left_0().right(px(6. + sidebar_width)))
-                        .when(!right, |d| d.right_0().left(px(6. + sidebar_width)))
+                        .when(right, |d| d.left_0().right(px(PEEK_INSET + sidebar_width)))
+                        .when(!right, |d| d.right_0().left(px(PEEK_INSET + sidebar_width)))
                         .on_mouse_move(cx.listener(|this, _, _, cx| {
                             this.pointer_in_peek = false;
                             this.hide_peek(cx);
@@ -1411,9 +1468,7 @@ impl Render for BrowserWindow {
                         ),
                 )
                 .child(
-                    div()
-                        .id("sidebar-peek")
-                        .absolute()
+                    floating(div().id("sidebar-peek"))
                         .top(px(if caption_bar {
                             caption.height
                         } else {
@@ -1423,13 +1478,7 @@ impl Render for BrowserWindow {
                         .w(px(sidebar_width))
                         .when(right, |d| d.right(px(peek_frame.inset)))
                         .when(!right, |d| d.left(px(peek_frame.inset)))
-                        .rounded(px(12.))
                         .overflow_hidden()
-                        .bg(tint)
-                        .border(px(0.5))
-                        .border_color(color(&theme.panel_border))
-                        .shadow_lg()
-                        .occlude()
                         .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                             this.pointer_in_peek = *hovered;
                             if *hovered {
@@ -1439,6 +1488,7 @@ impl Render for BrowserWindow {
                             }
                         }))
                         .opacity(peek_frame.opacity)
+                        .child(backdrop)
                         .child(peek),
                 )
             })

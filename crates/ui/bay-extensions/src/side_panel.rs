@@ -9,16 +9,17 @@ use bay_runtime::extensions::{
     side_panel_settle, unstretch_width,
 };
 use bay_theme::Theme;
+use bay_theme::design::{Ground, TextRole, space};
 use bay_widgets::color;
+use bay_widgets::ui::{IconButton, IconButtonSize, ink, text};
 use gpui::{
     AnyElement, App, Context, CursorStyle, MouseButton, Role, SharedString, Window, div,
-    prelude::*, px, rgba,
+    prelude::*, px,
 };
 
 use super::{state, with};
 use bay_host::HostExt;
 use bay_media::MediaWindow;
-use bay_widgets::controls::panel_header_button as header_button;
 use bay_widgets::layout;
 
 const MOTION: Duration = Duration::from_millis(200);
@@ -203,6 +204,7 @@ fn card(
         view.window_id().to_owned(),
         ext.clone(),
     );
+    let r = &theme.roles(Ground::Color(&theme.card));
     div()
         .id("extension-panel")
         .size_full()
@@ -221,26 +223,19 @@ fn card(
                 .flex()
                 .flex_row()
                 .items_center()
-                .pl(px(12.))
-                .pr(px(5.))
-                .gap(px(8.))
+                .pl(px(space::ROW))
+                .pr(px(space::LABEL))
+                .gap(px(space::SMALL))
                 .children(image.map(|i| gpui::img(i).size(px(16.))))
                 .child(
-                    div()
+                    text(TextRole::Label, r.text, name.to_owned())
                         .flex_1()
                         .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(name.to_owned())),
+                        .truncate(),
                 )
                 .child(
-                    header_button("extension-panel-more", "ellipsis", 13., 400, theme)
-                        .aria_label("More Actions")
-                        .tooltip(bay_widgets::tooltip("More Actions"))
+                    IconButton::new("extension-panel-more", "ellipsis", "More Actions", r)
+                        .size(IconButtonSize::Small)
                         .on_click(move |_, _, cx| {
                             if let Some(ext) = &more {
                                 super::extension_menu(&w1, ext, cx);
@@ -248,17 +243,12 @@ fn card(
                         }),
                 )
                 .child(
-                    header_button("extension-panel-close", "xmark", 12., 500, theme)
-                        .aria_label("Close Side Panel")
-                        .tooltip(bay_widgets::tooltip("Close Side Panel"))
+                    IconButton::new("extension-panel-close", "xmark", "Close Side Panel", r)
+                        .size(IconButtonSize::Small)
                         .on_click(move |_, _, cx| super::close_side_panel(&w2, None, cx)),
                 ),
         )
-        .child(div().flex_none().h(px(0.5)).bg(if theme.dark {
-            rgba(0xffffff1a)
-        } else {
-            rgba(0x00000014)
-        }))
+        .child(div().flex_none().h(px(0.5)).bg(ink(r.separator)))
         .child(div().flex_1().min_h_0().bg(gpui::white()).children(native))
         .into_any_element()
 }

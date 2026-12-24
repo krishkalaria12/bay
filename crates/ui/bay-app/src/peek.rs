@@ -7,11 +7,18 @@ use bay_runtime::layout::Rect;
 use bay_runtime::peek_motion::{PeekMotion, frame};
 use bay_state::store::Peek;
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Depth, Ground, corner, space};
+use bay_widgets::color;
+use bay_widgets::ui::{IconButton, ink, shadow};
 use gpui::{AnyElement, App, Context, Focusable, Global, Role, Window, div, prelude::*, px};
 
 use crate::app::{Shell, update_store};
 use crate::window::{BrowserWindow, layout};
+
+/// How much of the window's color is over the page a peek opened from.
+const VEIL: f32 = 0.86;
+/// The peek's edge.
+const EDGE: f32 = 0.5;
 
 struct Entry {
     visible_in: Option<String>,
@@ -218,44 +225,21 @@ pub fn layer(
     };
     let width = rect.width as f32;
     let inset = (width * 0.09).max(48.).round();
-    let button =
-        |id: &'static str, symbol: &'static str, label: &'static str, tip: &'static str| {
-            div()
-                .id(id)
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded_full()
-                .bg(color(&theme.panel))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.6),
-                    offset: gpui::point(px(0.), px(1.)),
-                    blur_radius: px(4.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
-                .role(Role::Button)
-                .aria_label(label)
-                .tooltip(bay_widgets::tooltip(tip))
-                .hover(|b| b.bg(color(if theme.dark { "#3A3A3D" } else { "#F2F2F4" })))
-                .active(|b| b.scale(0.92))
-                .child(
-                    div()
-                        .size(px(14.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(
-                            Icon::new(symbol)
-                                .size(11.)
-                                .weight(600)
-                                .color(color(&theme.text_primary)),
-                        ),
-                )
-        };
+    let r = theme.roles(Ground::Panel);
+    let veil = bay_theme::Rgba {
+        a: VEIL,
+        ..theme.roles(Ground::Window).ground[0]
+    };
+    // The buttons stand over the page on plates of their own.
+    let button = |button: IconButton| {
+        div()
+            .rounded(px(corner::CONTROL))
+            .bg(ink(r.panel))
+            .border(px(EDGE))
+            .border_color(ink(r.panel_edge))
+            .shadow(shadow(Depth::Raised, r.dark))
+            .child(button)
+    };
     let dismiss = |view: &BrowserWindow| {
         let (window, tab) = (view.id.clone(), peek.tab_id.clone());
         move |_: &gpui::ClickEvent, _: &mut Window, cx: &mut App| self::dismiss(&window, &tab, cx)
@@ -305,11 +289,7 @@ pub fn layer(
                 // Else the opener's page under it takes the release, and no click on the dim or the buttons completes.
                 .occlude()
                 .rounded(px(layout::CARD_RADIUS))
-                .bg(color(if theme.dark {
-                    "rgba(22,22,24,0.84)"
-                } else {
-                    "rgba(238,238,241,0.86)"
-                }))
+                .bg(ink(veil))
                 .opacity(dim_opacity as f32)
                 .role(Role::Button)
                 .aria_label("Close Peek")
@@ -323,18 +303,12 @@ pub fn layer(
                 .right(px(inset - dx as f32))
                 .top(px(8. + dy as f32))
                 .bottom(px(8. - dy as f32))
-                .rounded(px(layout::CARD_RADIUS + 2.))
-                .bg(color(if theme.dark { "#1E1E20" } else { "#FFFFFF" }))
-                .border(px(0.5))
-                .border_color(color(&theme.panel_border))
+                .rounded(px(corner::CARD))
+                .bg(color(theme.page_color()))
+                .border(px(EDGE))
+                .border_color(ink(r.panel_edge))
                 .occlude()
-                .shadow(vec![gpui::BoxShadow {
-                    color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                    offset: gpui::point(px(0.), px(12.)),
-                    blur_radius: px(28.),
-                    spread_radius: px(0.),
-                    inset: false,
-                }])
+                .shadow(shadow(Depth::Modal, r.dark))
                 .opacity(opacity as f32)
                 .scale(scale as f32)
                 .children(page.map(|page| {
@@ -343,8 +317,8 @@ pub fn layer(
                         .opacity(page_opacity)
                         .child(crate::card::rounded_page(
                             page,
-                            layout::CARD_RADIUS + 1.5,
-                            layout::CARD_RADIUS + 1.5,
+                            corner::nested(corner::CARD, EDGE),
+                            corner::nested(corner::CARD, EDGE),
                         ))
                 })),
         )
@@ -356,43 +330,44 @@ pub fn layer(
                 .right(px(6.))
                 .flex()
                 .flex_col()
-                .gap(px(10.))
+                .items_start()
+                .gap(px(space::ITEM))
                 .opacity(button_opacity as f32)
-                .child(
-                    button(
+                .child(button(
+                    IconButton::new(
                         "peek-close",
                         "xmark",
-                        "Close",
                         bay_widgets::tokens::hint("Close Peek (⌘W)", "Close Peek (Ctrl+W)"),
+                        &r,
                     )
                     .on_click(dismiss(view)),
-                )
-                .child(
-                    button(
+                ))
+                .child(button(
+                    IconButton::new(
                         "peek-keep",
                         "arrow.up.left.and.arrow.down.right",
-                        "Open as Tab",
                         bay_widgets::tokens::hint("Open as Tab (⌘O)", "Open as Tab (Ctrl+O)"),
+                        &r,
                     )
                     .on_click(move |_, _, cx| {
                         update_store(&keep, cx, |b| {
                             b.keep_peek(&w1);
                         })
                     }),
-                )
-                .child(
-                    button(
+                ))
+                .child(button(
+                    IconButton::new(
                         "peek-split",
                         "rectangle.split.2x1",
-                        "Split View",
                         "Open in Split View",
+                        &r,
                     )
                     .on_click(move |_, _, cx| {
                         update_store(&split, cx, |b| {
                             b.split_peek(&w2);
                         })
                     }),
-                ),
+                )),
         )
         .into_any_element()
 }

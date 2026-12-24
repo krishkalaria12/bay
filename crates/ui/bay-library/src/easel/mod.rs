@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::artwork::{BACKGROUNDS, COLORS};
 use bay_runtime::easel::editor::{EaselEditor, EditKey, EditorEvent, Modifiers, Press, Tool};
 use bay_runtime::easel::geometry::{Point, is_live, item_rect};
 use bay_runtime::easel::library::EaselPatch;
@@ -60,28 +61,8 @@ const TOOLS: [(Tool, &str, &str); 7] = [
     (Tool::Arrow, "arrow.up.right", "Arrow (A)"),
 ];
 
-/// The ink colors, and what they're called.
-const COLORS: [(&str, &str); 8] = [
-    ("#242424", "Black"),
-    ("#E5484D", "Red"),
-    ("#E98C2B", "Orange"),
-    ("#EBCB43", "Yellow"),
-    ("#42A372", "Green"),
-    ("#3684D6", "Blue"),
-    ("#9163CB", "Purple"),
-    ("#FFFFFF", "White"),
-];
-
 /// The line widths, in the canvas's points.
 const WIDTHS: [f64; 3] = [3., 6., 10.];
-
-/// The Canvas Color menu's choices.
-const BACKGROUNDS: [(&str, &str); 4] = [
-    ("#FFFFFF", "White"),
-    ("#F2F0EB", "Paper"),
-    ("#EAF1F7", "Blue"),
-    ("#252628", "Charcoal"),
-];
 
 const CONTEXT: &str = "EaselCanvas";
 

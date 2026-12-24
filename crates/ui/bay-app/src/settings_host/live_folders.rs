@@ -7,9 +7,9 @@ use crate::settings::SettingsWindow;
 use bay_runtime::settings_panes::live_folders as live_text;
 use bay_settings::controls::{group, icon_row, section_header};
 use bay_settings::kit::{self, rich_row};
-use bay_theme::design::{Roles, space};
+use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::text_input::TextInput;
-use bay_widgets::ui::ink;
+use bay_widgets::ui::{ink, typed};
 use gpui::{AnyElement, Context, Entity, SharedString, Window, div, prelude::*, px};
 use std::sync::Arc;
 
@@ -224,12 +224,10 @@ pub(super) fn connect_sheet(
                 "Enter this code on GitHub (it’s on your clipboard), then approve Bay. This sheet closes when you’re signed in.",
             ));
             body.push(
-                div()
+                typed(div(), TextRole::Welcome)
                     .mt(px(space::BLOCK))
                     .flex()
                     .justify_center()
-                    .text_size(px(26.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
                     .font_family(bay_widgets::tokens::mono_font())
                     .text_color(ink(roles.text))
                     .child(SharedString::from(code))

@@ -5,7 +5,7 @@ use crate::Host;
 use crate::SettingsWindow;
 use base64::Engine as _;
 use bay_platform::{net, services};
-use bay_theme::design::Roles;
+use bay_theme::design::{Roles, corner};
 use gpui::{AnyElement, Context, Image, ImageFormat, prelude::*, px};
 use serde_json::{Value, json};
 use std::cell::RefCell;
@@ -24,7 +24,7 @@ pub(super) fn render(
     if let Some(image) = ICONS.with_borrow(|icons| icons.get(url).cloned().flatten()) {
         return gpui::img(image)
             .size(px(16.))
-            .rounded(px(3.))
+            .rounded(px(corner::MARK))
             .into_any_element();
     }
     // A background check uses only the icons already in its scratch profile.

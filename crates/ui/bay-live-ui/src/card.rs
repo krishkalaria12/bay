@@ -3,11 +3,16 @@
 
 use std::cell::RefCell;
 use std::collections::HashSet;
+use std::time::Duration;
 
 use bay_live::preview;
 use bay_live::{CheckState, LiveItem, Mergeable, PullRequestCheck};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{
+    Button, ButtonKind, ButtonSize, ListRow, ink, letter_tile, separator, text, typed,
+};
 use gpui::AnimationExt as _;
 use gpui::{AnyElement, Context, MouseButton, SharedString, div, img, prelude::*, px};
 
@@ -17,6 +22,11 @@ use crate::LiveWindow;
 /// How wide the card is for a pull request, and for a document.
 const PR_WIDTH: f32 = 300.;
 const DOC_WIDTH: f32 = 280.;
+/// The author's picture.
+const AVATAR: f32 = 20.;
+/// How high the checks' bar is, and how long its running part takes to pulse.
+const CHECKS_BAR: f32 = 6.;
+const PULSE: Duration = Duration::from_millis(1400);
 
 thread_local! {
     /// The cards showing all their failing checks.
@@ -32,72 +42,72 @@ pub fn card<W: LiveWindow>(
 ) -> Option<(AnyElement, f32)> {
     let (folder, item_id) = key.split_once('|')?;
     let item = super::read(|s| s.find_item(folder, item_id).cloned())?;
+    let roles = theme.roles(Ground::Panel);
     Some(match &item.pr {
-        Some(_) => (pull_request(view, theme, folder, &item, cx), PR_WIDTH),
-        None => (document(view, theme, &item, cx), DOC_WIDTH),
+        Some(_) => (pull_request(view, &roles, folder, &item, cx), PR_WIDTH),
+        None => (document(view, theme, &roles, &item, cx), DOC_WIDTH),
     })
 }
 
 fn avatar<W: LiveWindow>(
     name: &str,
     uri: Option<&str>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<W>,
 ) -> AnyElement {
     let image = uri
         .filter(|uri| !uri.is_empty())
         .and_then(|uri| super::avatars::image(uri, cx));
-    if let Some(image) = image {
-        return img(image)
-            .size(px(20.))
+    match image {
+        Some(image) => img(image)
+            .size(px(AVATAR))
             .flex_none()
-            .rounded(px(10.))
-            .into_any_element();
+            .rounded_full()
+            .into_any_element(),
+        None => {
+            let initials = preview::initials(name);
+            let first = initials.chars().next().map(String::from);
+            letter_tile(roles, first.as_deref().unwrap_or_default(), AVATAR)
+                .rounded_full()
+                .into_any_element()
+        }
     }
-    div()
-        .size(px(20.))
-        .flex_none()
-        .rounded(px(10.))
-        .bg(color(if theme.dark { "#4A4A4F" } else { "#D5D5DA" }))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_size(px(8.4))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_primary))
-        .child(SharedString::from(preview::initials(name)))
-        .into_any_element()
 }
 
-fn status_line(symbol: &'static str, tint: gpui::Rgba, text: String, theme: &Theme) -> gpui::Div {
+fn status_line(
+    symbol: &'static str,
+    tint: gpui::Rgba,
+    words: impl Into<SharedString>,
+    roles: &Roles,
+) -> gpui::Div {
     div()
         .flex()
         .items_center()
-        .gap(px(6.))
+        .gap(px(space::LABEL))
         .child(Icon::new(symbol).size(11.).color(tint))
         .child(
-            div()
+            text(TextRole::Support, roles.text, words)
                 .flex_1()
                 .min_w_0()
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_ellipsis()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_primary))
-                .child(SharedString::from(text)),
+                .truncate(),
         )
 }
 
-fn tint(name: &str, colors: &LiveColors, theme: &Theme) -> gpui::Rgba {
+fn tint(name: &str, colors: &LiveColors, roles: &Roles) -> gpui::Rgba {
     if name == "secondary" {
-        color(&theme.text_secondary)
+        ink(roles.text_second)
     } else {
         colors.named(name)
     }
 }
 
 /// The checks' bar (CIProgressBar): passed, running and failing, each as wide as its count.
-fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors, reduced: bool) -> AnyElement {
+fn checks_bar(
+    checks: &[PullRequestCheck],
+    colors: &LiveColors,
+    roles: &Roles,
+    reduced: bool,
+) -> AnyElement {
     let count = |f: &dyn Fn(CheckState) -> bool| checks.iter().filter(|c| f(c.state)).count();
     let success = count(&|s| matches!(s, CheckState::Success | CheckState::Neutral));
     let pending = count(&|s| matches!(s, CheckState::Pending | CheckState::Queued));
@@ -119,7 +129,7 @@ fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors, reduced: bool) -
         }
         d.with_animation(
             "live-checks-pulse",
-            gpui::Animation::new(std::time::Duration::from_millis(1400)).repeat(),
+            gpui::Animation::new(PULSE).repeat(),
             |d, t| {
                 let leg = if t < 0.5 { t * 2. } else { 2. - t * 2. };
                 let eased = if leg < 0.5 {
@@ -133,44 +143,31 @@ fn checks_bar(checks: &[PullRequestCheck], colors: &LiveColors, reduced: bool) -
         .into_any_element()
     });
     div()
-        .h(px(6.))
+        .h(px(CHECKS_BAR))
         .w_full()
-        .rounded(px(3.))
+        .rounded_full()
         .overflow_hidden()
         .flex()
-        .gap(px(2.))
-        .bg(colors.ci_track)
+        .gap(px(space::HAIR))
+        .bg(ink(roles.track))
         .children(part(success, colors.success))
         .children(running)
         .children(part(failure, colors.failure))
         .into_any_element()
 }
 
-fn link_button(id: String, title: &'static str, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id))
-        .h(px(24.))
-        .px(px(9.))
-        .rounded(px(7.))
-        .flex()
-        .items_center()
-        .bg(color(&theme.url_pill))
-        .hover(|d| d.bg(color(&theme.toolbar_hover)))
-        .active(|d| d.bg(color(&theme.toolbar_pressed)))
-        .text_size(px(12.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(color(&theme.text_primary))
-        .child(title)
+fn title(item: &LiveItem, roles: &Roles) -> gpui::Div {
+    text(TextRole::Section, roles.text, item.title.clone())
 }
 
 fn pull_request<W: LiveWindow>(
     view: &W,
-    theme: &Theme,
+    roles: &Roles,
     folder: &str,
     item: &LiveItem,
     cx: &mut Context<W>,
 ) -> AnyElement {
-    let colors = live_colors(theme.dark);
+    let colors = live_colors(roles.dark);
     let Some(pr) = item.pr.as_ref() else {
         return div().into_any_element();
     };
@@ -197,99 +194,89 @@ fn pull_request<W: LiveWindow>(
         .iter()
         .take(shown)
         .enumerate()
-        .map(|(i, c)| {
-            let row = div()
-                .id(("live-check", i))
-                .group("live-check")
-                .h(px(24.))
-                .px(px(5.))
-                .rounded(px(6.))
-                .flex()
-                .items_center()
-                .gap(px(6.))
-                .hover(|d| d.bg(color(&theme.row_hover)))
-                .child(
+        .map(|(i, c)| match c.url.clone() {
+            Some(url) => ListRow::new(("live-check", i), c.name.clone(), roles)
+                .role(gpui::Role::Link)
+                .lead(
                     Icon::new("xmark")
                         .size(9.)
                         .weight(700)
                         .color(colors.failure),
                 )
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .h(px(16.))
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_primary))
-                        .child(bay_widgets::fade_text(c.name.clone())),
+                .control(
+                    Icon::new("arrow.up.forward")
+                        .size(9.)
+                        .color(ink(roles.icon)),
                 )
-                .child(
-                    div()
-                        .invisible()
-                        .group_hover("live-check", |d| d.visible())
-                        .child(
-                            Icon::new("arrow.up.forward")
-                                .size(9.)
-                                .color(color(&theme.text_secondary)),
-                        ),
-                );
-            match c.url.clone() {
-                Some(url) => row.on_click(open(url)).into_any_element(),
-                None => row.into_any_element(),
-            }
+                .on_click(open(url))
+                .into_any_element(),
+            None => status_line("xmark", colors.failure, c.name.clone(), roles)
+                .h(px(ListRow::HEIGHT))
+                .px(px(space::SMALL))
+                .into_any_element(),
         })
         .collect();
     let more = (!show_all && failing.len() > 3).then(|| {
         let key = card_key.clone();
-        div()
-            .id("live-checks-all")
-            .text_size(px(12.))
-            .text_color(color(&theme.accent))
-            .hover(|d| d.underline())
-            .child(SharedString::from(format!(
-                "Show All {} Failures",
-                failing.len()
-            )))
+        div().flex().child(
+            Button::new(
+                "live-checks-all",
+                format!("Show All {} Failures", failing.len()),
+                roles,
+            )
+            .kind(ButtonKind::Plain)
+            .size(ButtonSize::Small)
             .on_click(cx.listener(move |_, _: &gpui::ClickEvent, _, cx| {
                 SHOW_ALL.with_borrow_mut(|s| s.insert(key.clone()));
                 cx.notify();
-            }))
+            })),
+        )
     });
-    let checks = preview::checks_line(pr).map(|(symbol, tone, text)| {
+    let checks = preview::checks_line(pr).map(|(symbol, tone, words)| {
         div()
             .flex()
             .flex_col()
-            .gap(px(6.))
+            .gap(px(space::LABEL))
             .child(checks_bar(
                 &pr.checks,
                 &colors,
+                roles,
                 bay_widgets::motion::reduced(cx),
             ))
-            .child(status_line(symbol, tint(tone, &colors, theme), text, theme))
-            .children(failing_rows)
+            .child(status_line(
+                symbol,
+                tint(tone, &colors, roles),
+                words,
+                roles,
+            ))
+            .when(!failing_rows.is_empty(), |d| {
+                d.child(div().flex().flex_col().children(failing_rows))
+            })
             .children(more)
     });
     let conflict = (pr.mergeable == Mergeable::Conflicting).then(|| {
         div()
             .flex()
             .items_center()
-            .gap(px(8.))
+            .gap(px(space::SMALL))
             .child(
                 status_line(
                     "exclamationmark.triangle.fill",
                     colors.conflict,
-                    "This branch has conflicts".into(),
-                    theme,
+                    "This branch has conflicts",
+                    roles,
                 )
-                .flex_1(),
+                .flex_1()
+                .min_w_0(),
             )
             .child(
-                link_button("live-resolve".into(), "Resolve Conflicts", theme)
+                Button::new("live-resolve", "Resolve Conflicts", roles)
+                    .size(ButtonSize::Small)
                     .on_click(open(format!("{}/conflicts", item.url))),
             )
     });
     let review = preview::review_line(pr, item.section)
-        .map(|(symbol, tone, text)| status_line(symbol, tint(tone, &colors, theme), text, theme));
+        .map(|(symbol, tone, words)| status_line(symbol, tint(tone, &colors, roles), words, roles));
     let open_item = {
         let (host, window, folder, item) = (
             view.live_host(),
@@ -303,10 +290,9 @@ fn pull_request<W: LiveWindow>(
         })
     };
     let diff = (pr.additions > 0 || pr.deletions > 0).then(|| {
-        div()
+        typed(div(), TextRole::Support)
             .flex()
-            .text_size(px(11.5))
-            .text_color(color(&theme.text_secondary))
+            .text_color(ink(roles.text_second))
             .child(
                 div()
                     .text_color(colors.success)
@@ -314,7 +300,7 @@ fn pull_request<W: LiveWindow>(
             )
             .child(
                 div()
-                    .ml(px(4.))
+                    .ml(px(space::TIGHT))
                     .text_color(colors.failure)
                     .child(SharedString::from(format!("−{}", pr.deletions))),
             )
@@ -323,89 +309,64 @@ fn pull_request<W: LiveWindow>(
     div()
         .flex()
         .flex_col()
-        .gap(px(9.))
-        .line_height(gpui::relative(1.2))
+        .gap(px(space::SMALL))
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(7.))
-                .child(avatar(&pr.author, pr.author_avatar.as_deref(), theme, cx))
+                .gap(px(space::SMALL))
+                .child(avatar(&pr.author, pr.author_avatar.as_deref(), roles, cx))
                 .child(
-                    div()
+                    typed(div(), TextRole::Support)
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .overflow_hidden()
                         .whitespace_nowrap()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
+                        .text_color(ink(roles.text_second))
                         .child(
                             div()
                                 .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(color(&theme.text_primary))
+                                .text_color(ink(roles.text))
                                 .child(SharedString::from(pr.author.clone())),
                         )
                         .child(
-                            div().min_w_0().overflow_hidden().text_ellipsis().child(
-                                SharedString::from(format!(" · {} #{}", pr.repo, pr.number)),
-                            ),
+                            div().min_w_0().truncate().child(SharedString::from(format!(
+                                " · {} #{}",
+                                pr.repo, pr.number
+                            ))),
                         ),
                 )
                 .when(pr.draft, |d| {
                     d.child(
-                        div()
-                            .h(px(17.))
-                            .px(px(7.))
-                            .rounded(px(8.5))
-                            .border(px(0.5))
-                            .border_color(colors.draft)
-                            .flex()
-                            .items_center()
-                            .text_size(px(10.5))
-                            .font_weight(gpui::FontWeight::MEDIUM)
-                            .text_color(colors.draft)
-                            .child("Draft"),
+                        text(TextRole::Badge, roles.text_second, "Draft")
+                            .flex_none()
+                            .px(px(space::LABEL))
+                            .rounded(px(corner::MARK))
+                            .bg(ink(roles.selected)),
                     )
                 }),
         )
-        .child(
-            div()
-                .text_size(px(13.5))
-                .line_height(px(18.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_primary))
-                .line_clamp(3)
-                .child(SharedString::from(item.title.clone())),
-        )
+        .child(title(item, roles).line_clamp(3))
         .children(checks)
         .children(conflict)
         .children(review)
-        .child(div().h(px(0.5)).bg(color(&theme.divider)))
+        .child(separator(roles).mx_0().my_0())
         .child(
             div()
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(space::ITEM))
                 .child(
-                    div()
-                        .id("live-comments")
-                        .flex()
-                        .items_center()
-                        .gap(px(4.))
-                        .child(
-                            Icon::new("bubble.left")
-                                .size(10.5)
-                                .color(color(&theme.text_secondary)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(11.5))
-                                .text_color(color(&theme.text_secondary))
-                                .child(SharedString::from(preview::comments_text(pr))),
-                        )
-                        .on_click(open_item),
+                    // Its symbol lines up with the card's text.
+                    div().ml(px(-ButtonSize::Small.padding())).child(
+                        Button::new("live-comments", preview::comments_text(pr), roles)
+                            .kind(ButtonKind::Plain)
+                            .size(ButtonSize::Small)
+                            .icon("bubble.left")
+                            .on_click(open_item),
+                    ),
                 )
                 .child(div().flex_1())
                 .children(diff),
@@ -416,6 +377,7 @@ fn pull_request<W: LiveWindow>(
 fn document<W: LiveWindow>(
     view: &W,
     theme: &Theme,
+    roles: &Roles,
     item: &LiveItem,
     cx: &mut Context<W>,
 ) -> AnyElement {
@@ -424,35 +386,21 @@ fn document<W: LiveWindow>(
         &item.url,
         item.icon.as_deref(),
         theme,
-        16.,
+        space::BLOCK,
         cx,
     );
-    let line = |text: String| {
-        div()
-            .overflow_hidden()
-            .whitespace_nowrap()
-            .text_ellipsis()
-            .text_size(px(12.))
-            .text_color(color(&theme.text_secondary))
-            .child(SharedString::from(text))
-    };
+    let line = |words: String| text(TextRole::Support, roles.text_second, words).truncate();
     div()
         .flex()
         .flex_col()
-        .gap(px(6.))
-        .line_height(gpui::relative(1.2))
+        .gap(px(space::LABEL))
         .child(
-            div().flex().items_center().gap(px(8.)).child(icon).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(13.5))
-                    .line_height(px(18.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
-                    .line_clamp(2)
-                    .child(SharedString::from(item.title.clone())),
-            ),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::SMALL))
+                .child(icon)
+                .child(title(item, roles).flex_1().min_w_0().line_clamp(2)),
         )
         .child(line(preview::doc_place(item)))
         .children(preview::doc_edited(item, super::now()).map(line))

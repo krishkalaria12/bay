@@ -1,16 +1,21 @@
 //! The bookmarks bar under a pane's toolbar (bookmarks/BookmarksBar.tsx): the space's bar bookmarks, the ones that
 //! don't fit behind a », Other Bookmarks at the end, and the menus they open. When it shows is
-//! bay_runtime::bookmarks_bar's.
+//! bay_runtime::bookmarks_bar's. The whole bar is one stop for Tab; the arrows move along it.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
 
 use bay_runtime::bookmarks_bar::{FolderEntry, folder_entries, roots, set_mode};
 use bay_runtime::open::{FOLDER_CONFIRM_OVER, FolderMode, OpenMode, folder_urls, open_folder};
 use bay_runtime::open::{open_mode_for, open_url};
 use bay_state::store::BookmarkNode;
 use bay_theme::Theme;
-use bay_widgets::{Icon, MenuItem, color};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{ButtonSize, Ring, focus_ring, ink, text, typed};
+use bay_widgets::{Icon, MenuItem};
 use gpui::{
-    AnyElement, App, Context, Entity, MouseButton, Role, SharedString, Stateful, div, prelude::*,
-    px,
+    AnyElement, App, Context, Entity, FocusHandle, KeyDownEvent, MouseButton, Role, SharedString,
+    Stateful, Window, div, prelude::*, px,
 };
 
 use crate::app::{Shell, update_store};
@@ -18,9 +23,84 @@ use crate::prompts::{ConfirmOptions, PromptOptions};
 use crate::window::BrowserWindow;
 
 pub const HEIGHT: f32 = 30.;
-const ITEM_HEIGHT: f32 = 24.;
+const ITEM_HEIGHT: f32 = ButtonSize::Small.height();
 const ITEM_MAX_WIDTH: f32 = 190.;
-const OVERFLOW_WIDTH: f32 = 28.;
+const ICON: f32 = 14.;
+const DIVIDER: f32 = 14.;
+
+/// The buttons that aren't a bookmark's, by their ids.
+const MORE: &str = "bookmarks-more";
+const OTHER: &str = "bookmarks-other";
+const IMPORT: &str = "bookmarks-import";
+
+thread_local! {
+    /// Each bar's keyboard, by its tab.
+    static KEYBOARDS: RefCell<HashMap<String, Keyboard>> = RefCell::default();
+}
+
+/// A bar's keyboard: its buttons' focus, and the button Tab stops at.
+#[derive(Default)]
+struct Keyboard {
+    buttons: HashMap<String, FocusHandle>,
+    stop: Option<String>,
+}
+
+/// The bar's buttons that show, in order, with their focus. Tab stops at one: where the arrows were last, else the
+/// first.
+struct Stops(Vec<(String, FocusHandle)>);
+
+impl Stops {
+    fn new(shell: &Entity<Shell>, tab_id: &str, shown: Vec<String>, cx: &App) -> Self {
+        let tabs = &shell.read(cx).store.tabs;
+        KEYBOARDS.with_borrow_mut(|bars| {
+            bars.retain(|id, _| tabs.contains_key(id));
+            let bar = bars.entry(tab_id.to_owned()).or_default();
+            bar.buttons.retain(|id, _| shown.contains(id));
+            let stop = shown
+                .iter()
+                .position(|id| bar.stop.as_ref() == Some(id))
+                .unwrap_or(0);
+            let stops = shown.into_iter().enumerate().map(|(at, id)| {
+                let focus = bar
+                    .buttons
+                    .entry(id.clone())
+                    .or_insert_with(|| cx.focus_handle())
+                    .clone();
+                (id, focus.tab_stop(at == stop))
+            });
+            Self(stops.collect())
+        })
+    }
+
+    fn of(&self, id: &str) -> Option<&FocusHandle> {
+        self.0.iter().find(|(i, _)| i == id).map(|(_, focus)| focus)
+    }
+
+    /// Moves along the bar with the arrows, Home and End.
+    fn key(&self, tab_id: &str, event: &KeyDownEvent, window: &mut Window, cx: &mut App) {
+        let last = self.0.len().saturating_sub(1);
+        let at = self.0.iter().position(|(_, f)| f.is_focused(window));
+        let m = event.keystroke.modifiers;
+        let Some(at) = at.filter(|_| !(m.platform || m.control || m.alt || m.shift)) else {
+            return;
+        };
+        let to = match event.keystroke.key.as_str() {
+            "left" => at.saturating_sub(1),
+            "right" => (at + 1).min(last),
+            "home" => 0,
+            "end" => last,
+            _ => return,
+        };
+        cx.stop_propagation();
+        let (id, focus) = &self.0[to];
+        KEYBOARDS.with_borrow_mut(|bars| {
+            if let Some(bar) = bars.get_mut(tab_id) {
+                bar.stop = Some(id.clone());
+            }
+        });
+        window.focus(focus, cx);
+    }
+}
 
 /// The bar over `tab_id`'s page. Items that don't fit stay laid out but unseen, so their widths stay known.
 pub fn bar(
@@ -31,7 +111,7 @@ pub fn bar(
 ) -> AnyElement {
     let shell = view.shell.clone();
     let window_id = view.id.clone();
-    let (space_id, children, other, hide_import) = {
+    let (space_id, children, other, hide_import, url) = {
         let b = &shell.read(cx).store;
         let r = roots(b, &window_id);
         let children = r
@@ -53,12 +133,24 @@ pub fn bar(
             .value("hideBookmarksBarImport")
             .and_then(serde_json::Value::as_bool)
             == Some(true);
-        (r.space_id, children, other, hide_import)
+        let url = b.tabs.get(tab_id).map(|t| t.url.clone());
+        (r.space_id, children, other, hide_import, url)
     };
+    let r = &crate::site::toolbar_roles(theme, url.as_deref().unwrap_or_default());
     let first_hidden = view.bookmarks_fit.get(tab_id).copied();
     let hidden: Vec<String> = first_hidden
         .map(|i| children.iter().skip(i).map(|n| n.id().to_owned()).collect())
         .unwrap_or_default();
+    let importing = children.is_empty() && !hide_import;
+    let shown = children
+        .iter()
+        .take(children.len() - hidden.len())
+        .map(|node| node.id().to_owned())
+        .chain(importing.then(|| IMPORT.to_owned()))
+        .chain((!hidden.is_empty()).then(|| MORE.to_owned()))
+        .chain(other.is_some().then(|| OTHER.to_owned()))
+        .collect();
+    let stops = Stops::new(&shell, tab_id, shown, cx);
 
     let mut items = div()
         .relative()
@@ -71,22 +163,31 @@ pub fn bar(
         // The row's own bounds, first, for what fits.
         .child(div().absolute().inset_0());
     if children.is_empty() {
-        items = items.child(if hide_import {
-            div()
-                .ml(px(4.))
-                .text_size(px(12.))
-                .text_color(color(&theme.text_tertiary))
-                .child("For quick access, place your bookmarks here on the bookmarks bar.")
-                .into_any_element()
+        items = items.child(if importing {
+            import_button(&shell, &window_id, stops.of(IMPORT), r)
         } else {
-            import_button(&shell, &window_id, theme)
+            text(
+                TextRole::Support,
+                r.text_faint,
+                "For quick access, place your bookmarks here on the bookmarks bar.",
+            )
+            .ml(px(space::TIGHT))
+            .into_any_element()
         });
     } else {
         let row = children.iter().enumerate().map(|(i, node)| {
             let shown = first_hidden.is_none_or(|first| i < first);
-            item(&shell, &window_id, &space_id, node, theme, cx)
-                .when(!shown, |d| d.invisible())
-                .into_any_element()
+            item(
+                &shell,
+                &window_id,
+                &space_id,
+                node,
+                stops.of(node.id()),
+                (theme, r),
+                cx,
+            )
+            .when(!shown, |d| d.invisible())
+            .into_any_element()
         });
         items = items.children(row.collect::<Vec<_>>());
         let (weak, tab) = (cx.entity().downgrade(), tab_id.to_owned());
@@ -118,7 +219,7 @@ pub fn bar(
         .id("bookmarks-bar")
         .flex_none()
         .h(px(HEIGHT))
-        .px(px(8.))
+        .px(px(space::SMALL))
         .flex()
         .items_center()
         .role(Role::Toolbar)
@@ -128,17 +229,12 @@ pub fn bar(
         })
         .child(items)
         .when(!hidden.is_empty(), |d| {
+            let focus = stops.of(MORE);
             let (shell, w) = (shell.clone(), window_id.clone());
             d.child(
-                button("bookmarks-more", theme)
-                    .w(px(OVERFLOW_WIDTH))
+                button(MORE, "More Bookmarks", focus, r)
                     .tooltip(bay_widgets::tooltip("More Bookmarks"))
-                    .aria_label("More Bookmarks")
-                    .child(
-                        Icon::new("chevron.right.2")
-                            .size(12.)
-                            .color(color(&theme.icon)),
-                    )
+                    .child(symbol("chevron.right.2", r))
                     .on_click(move |_, _, cx| folder_menu(&shell, &w, &hidden, None, cx)),
             )
         })
@@ -147,15 +243,13 @@ pub fn bar(
             d.child(
                 div()
                     .w(px(1.))
-                    .h(px(14.))
-                    .mx(px(6.))
-                    .bg(color(&theme.divider)),
+                    .h(px(DIVIDER))
+                    .mx(px(space::LABEL))
+                    .bg(ink(r.separator)),
             )
             .child(
-                button("bookmarks-other", theme)
-                    .px(px(7.))
-                    .gap(px(6.))
-                    .child(folder_icon(theme))
+                button(OTHER, "Other Bookmarks", stops.of(OTHER), r)
+                    .child(symbol("folder", r))
                     .child("Other Bookmarks")
                     .on_click(move |_, _, cx| {
                         let ids = children_of(&shell, &other, cx);
@@ -163,33 +257,53 @@ pub fn bar(
                     }),
             )
         })
+        .on_key_down({
+            let tab = tab_id.to_owned();
+            move |event, window, cx| stops.key(&tab, event, window, cx)
+        })
         .into_any_element()
 }
 
-fn button(id: impl Into<gpui::ElementId>, theme: &Theme) -> Stateful<gpui::Div> {
-    let (hover, pressed) = (color(&theme.toolbar_hover), color(&theme.toolbar_pressed));
-    div()
-        .id(id)
+/// A button on the bar. `focus` is its place in the bar's keyboard, while it shows.
+fn button(
+    id: impl Into<gpui::ElementId>,
+    name: impl Into<SharedString>,
+    focus: Option<&FocusHandle>,
+    r: &Roles,
+) -> Stateful<gpui::Div> {
+    let (hover, pressed) = (ink(r.control), ink(r.control_pressed));
+    typed(div().id(id), TextRole::Support)
         .flex_none()
         .h(px(ITEM_HEIGHT))
+        .px(px(space::LABEL))
         .flex()
         .items_center()
         .justify_center()
-        .rounded(px(6.))
-        .text_size(px(12.))
-        .text_color(color(&theme.text_tab))
+        .gap(px(space::LABEL))
+        .rounded(px(corner::SMALL))
+        .text_color(ink(r.text))
         .role(Role::Button)
+        .aria_label(name.into())
         .hover(move |d| d.bg(hover))
         .active(move |d| d.bg(pressed))
+        .when_some(focus, |d, focus| {
+            d.track_focus(focus)
+                .keyboard_click_on_key_down()
+                .on_focus_visible_paint(focus_ring(Ring::Within(corner::SMALL), r))
+        })
 }
 
-fn folder_icon(theme: &Theme) -> AnyElement {
+fn symbol(name: &'static str, r: &Roles) -> AnyElement {
     div()
-        .size(px(16.))
+        .size(px(ICON))
         .flex()
         .items_center()
         .justify_center()
-        .child(Icon::new("folder").size(12.).color(color(&theme.icon)))
+        .child(
+            Icon::new(name)
+                .size(TextRole::Support.size())
+                .color(ink(r.icon)),
+        )
         .into_any_element()
 }
 
@@ -199,7 +313,8 @@ fn item(
     window_id: &str,
     space_id: &str,
     node: &BookmarkNode,
-    theme: &Theme,
+    focus: Option<&FocusHandle>,
+    (theme, r): (&Theme, &Roles),
     cx: &mut App,
 ) -> Stateful<gpui::Div> {
     let id = node.id().to_owned();
@@ -219,24 +334,22 @@ fn item(
                 cx,
             )
             .map_or_else(
-                || crate::sidebar::tab_icon::fallback(url, 14., theme),
+                || crate::sidebar::tab_icon::fallback(url, ICON, theme),
                 |image| {
                     gpui::img(image)
-                        .size(px(14.))
-                        .rounded(px(3.))
+                        .size(px(ICON))
+                        .rounded(px(corner::MARK))
                         .into_any_element()
                 },
             );
             let shown = if title.is_empty() { url } else { title };
             (icon, shown.clone(), format!("{title}\n{url}"))
         }
-        BookmarkNode::Folder { title, .. } => (folder_icon(theme), title.clone(), title.clone()),
+        BookmarkNode::Folder { title, .. } => (symbol("folder", r), title.clone(), title.clone()),
     };
-    let base = button(SharedString::from(format!("bookmark:{id}")), theme)
+    let key = SharedString::from(format!("bookmark:{id}"));
+    let base = button(key, title.clone(), focus, r)
         .max_w(px(ITEM_MAX_WIDTH))
-        .px(px(7.))
-        .gap(px(6.))
-        .aria_label(SharedString::from(title.clone()))
         .tooltip(bay_widgets::tooltip(tooltip))
         .child(icon)
         .child(div().min_w_0().truncate().child(title));
@@ -281,18 +394,17 @@ fn item(
 }
 
 /// With nothing on the bar: Import bookmarks, which its menu can hide (ImportButton).
-fn import_button(shell: &Entity<Shell>, window_id: &str, theme: &Theme) -> AnyElement {
+fn import_button(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    focus: Option<&FocusHandle>,
+    r: &Roles,
+) -> AnyElement {
     let (open_shell, w) = (shell.clone(), window_id.to_owned());
     let (menu_shell, menu_window) = (shell.clone(), window_id.to_owned());
-    button("bookmarks-import", theme)
-        .px(px(7.))
-        .gap(px(6.))
+    button(IMPORT, "Import Bookmarks", focus, r)
         .tooltip(bay_widgets::tooltip("Add bookmarks from another browser"))
-        .child(
-            Icon::new("rectangle.portrait.and.arrow.right")
-                .size(12.)
-                .color(color(&theme.icon)),
-        )
+        .child(symbol("rectangle.portrait.and.arrow.right", r))
         .child("Import Bookmarks")
         .on_click(move |_, _, cx| run_command(&open_shell, &w, "importBrowserData", cx))
         .on_mouse_down(MouseButton::Right, move |_, _, cx| {

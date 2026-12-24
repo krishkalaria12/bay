@@ -4,6 +4,7 @@
 //! bay_live's; this runs it on the app's executor, the engine's network and the secret store.
 
 pub mod accounts;
+mod artwork;
 mod avatars;
 pub mod block;
 pub mod card;

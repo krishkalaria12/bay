@@ -3,6 +3,8 @@
 use crate::motion::ease_out_cubic;
 
 pub const SLIDE_SECONDS: f64 = 0.18;
+/// The window's edge to the sidebar while it's over the page.
+pub const PEEK_INSET: f32 = 6.;
 pub const RESIZE_SECONDS: f64 = 0.26;
 const MIN_WIDTH: f64 = 160.;
 const MAX_WIDTH: f64 = 400.;
@@ -27,7 +29,7 @@ impl SidebarFrame {
 
     pub fn peek(progress: f32, width: f32) -> Self {
         Self {
-            inset: 6. - (1. - progress) * (width + 12.),
+            inset: PEEK_INSET - (1. - progress) * (width + 2. * PEEK_INSET),
             opacity: progress,
         }
     }

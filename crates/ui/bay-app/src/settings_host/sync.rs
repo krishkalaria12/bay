@@ -13,10 +13,10 @@ use bay_settings::kit::{self, Kind};
 use bay_sync_engine::ui::{phone_problem, status_line, word_count};
 use bay_sync_engine::{FolderInfo, PhraseOutcome, SyncStatus, SyncUi};
 use bay_theme::design::{Roles, space};
+use bay_widgets::Icon;
 use bay_widgets::MenuItem;
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{Button, Notice, Switch, ink};
-use bay_widgets::{Icon, color};
 use gpui::{AnyElement, Context, Entity, Image, SharedString, Window, div, prelude::*, px};
 pub use sheets::{check_sheet, open_sheet};
 use std::sync::Arc;
@@ -472,7 +472,7 @@ fn off(
             roles,
             centered().w(px(SYNC_ICON)).h(px(20.)).child(Icon::new("exclamationmark.icloud")
                 .size(14.)
-                .color(color("#FF9500"))).into_any_element(),
+                .color(ink(roles.problem))).into_any_element(),
             "iCloud Drive is off on this Mac",
             Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
             Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Normal, true, roles, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),

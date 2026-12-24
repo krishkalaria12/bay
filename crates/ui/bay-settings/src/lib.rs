@@ -2,6 +2,7 @@
 //! sidebar of the panes under a search field, and the chosen pane beside it under Back and Forward. One at a time; ⌘,
 //! brings it back.
 
+mod artwork;
 pub mod controls;
 mod host;
 mod motion_probe;

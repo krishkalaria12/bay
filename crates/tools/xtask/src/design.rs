@@ -21,10 +21,15 @@ const LIST_HEAD: &str = "\
 /// The shared controls, which turn the design values into elements.
 const SHARED: &[&str] = &["crates/ui/bay-widgets/src/ui/"];
 
-/// Drawings, whose numbers are the picture.
+/// Drawings, whose numbers are the picture, and colors that aren't the design's to choose.
 const ARTWORK: &[&str] = &[
     "crates/ui/bay-app/src/cli/marks.rs",
+    "crates/ui/bay-library/src/artwork.rs",
+    "crates/ui/bay-live-ui/src/artwork.rs",
     "crates/ui/bay-new-tab/src/postcard.rs",
+    "crates/ui/bay-onboarding/src/artwork.rs",
+    "crates/ui/bay-plugins-ui/src/artwork.rs",
+    "crates/ui/bay-settings/src/artwork.rs",
     "crates/ui/bay-widgets/src/backdrop.rs",
     "crates/ui/bay-widgets/src/icon.rs",
     "crates/ui/bay-widgets/src/icon/",

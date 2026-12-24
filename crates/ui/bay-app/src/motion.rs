@@ -468,7 +468,9 @@ impl crate::window::BrowserWindow {
             (w - 25., 21.)
         } else if sidebar > 0. {
             (
-                sidebar_left + f64::from(crate::window::layout::SIDEBAR_INSET) + FOOTER_BUTTON / 2.,
+                sidebar_left
+                    + f64::from(crate::window::layout::SIDEBAR_INSET + crate::sidebar::LEAD - 6.)
+                    + FOOTER_BUTTON / 2.,
                 h - FOOTER_BOTTOM - FOOTER_BUTTON / 2.,
             )
         } else {

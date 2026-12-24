@@ -11,8 +11,9 @@ use bay_runtime::library::lists::{
     ArchiveEntry, archive_entries, easel_preview, easels_shown, grid_size, media_detail,
     media_shown, space_entries, tab_title,
 };
+use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
-use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{
     Button, ButtonSize, IconButton, IconButtonSize, ListRow, Notice, Row, Segmented, Switch,
     column_margin, group, group_slice, ink, picture_button, text,
@@ -26,6 +27,7 @@ use gpui::{
 
 use super::{LibraryState, state};
 use crate::Host;
+use crate::artwork::INK;
 
 /// A row with its group's edge round it.
 const SLICE: f32 = ListRow::TALL + 2. * space::TIGHT;
@@ -392,6 +394,7 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), e.id.clone());
                 Rc::new(move |cx| super::easel_menu(&host, &w, &id, cx))
             };
+            let on_paper = || b.theme.roles(Ground::Color(&e.background));
             let preview = easel_preview(e, g.card_width, g.card_height);
             let items: Vec<AnyElement> = preview
                 .iter()
@@ -408,14 +411,13 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                                 None => div().into_any_element(),
                             }
                         }
-                        ("image", _) => div()
-                            .text_size(px(9.))
-                            .text_color(gpui::rgb(0x777777))
-                            .child("Image unavailable")
-                            .into_any_element(),
+                        ("image", _) => {
+                            text(TextRole::Badge, on_paper().text_second, "Image unavailable")
+                                .into_any_element()
+                        }
                         _ => div()
                             .text_size(px(p.font_size as f32))
-                            .text_color(color(item.color.as_deref().unwrap_or("#222222")))
+                            .text_color(color(item.color.as_deref().unwrap_or(INK)))
                             .child(SharedString::from(
                                 item.text
                                     .clone()
@@ -440,10 +442,11 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 .bg(color(&e.background))
                 .children(items)
                 .when(e.items.is_empty(), |d| {
-                    d.child(
-                        text(TextRole::Support, r.text_second, "Empty Easel")
-                            .text_color(gpui::rgb(0x777777)),
-                    )
+                    d.child(text(
+                        TextRole::Support,
+                        on_paper().text_second,
+                        "Empty Easel",
+                    ))
                 });
             let title = if e.title.is_empty() {
                 "Untitled Easel"
@@ -544,7 +547,10 @@ fn spaces(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 .control(open)
                 .into_any_element();
             let tabs = tabs.iter().map(|tab| {
-                let row = tab_row(&b.host, &b.window_id, tab, r, cx).beside(host_label(&tab.url));
+                // Bay's own pages go by their names alone.
+                let site = own_page(&tab.url).is_none().then(|| host_label(&tab.url));
+                let row = tab_row(&b.host, &b.window_id, tab, r, cx)
+                    .when_some(site, |row, site| row.beside(site));
                 div().p(px(space::TIGHT)).child(row).into_any_element()
             });
             let rows: Vec<AnyElement> = std::iter::once(head).chain(tabs).collect();

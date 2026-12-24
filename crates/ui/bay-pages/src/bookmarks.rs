@@ -1031,6 +1031,6 @@ fn drop_line(accent: gpui::Rgba) -> gpui::Div {
         .left(px(space::SMALL))
         .right(px(space::SMALL))
         .h(px(2.))
-        .rounded(px(1.))
+        .rounded_full()
         .bg(accent)
 }

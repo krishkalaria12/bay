@@ -3,48 +3,67 @@
 //! what sits on the page (Find, the link under the pointer, a crashed or blocked page, the load glow); and a link's peek
 //! over the pane it came from (linkOverlay/PeekLayer.tsx).
 
+mod divider;
 mod portal;
 pub(crate) mod split_controls;
 pub(crate) mod split_drop;
 
 use std::time::Duration;
 
-use bay_runtime::layout::{Divider, DividerKind, Rect, resize, split_geometry};
+use bay_runtime::layout::toolbar::{self as fit, BUTTON, End};
+use bay_runtime::layout::{Divider, Rect, split_geometry};
 use bay_state::Browser;
+use bay_state::model::Tab;
 use bay_theme::Theme;
-use bay_theme::design::Ground;
-use bay_widgets::ui::{Button, ButtonKind, Modal, Question, SurfaceRole, solid_look};
+use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
+use bay_widgets::ui::{
+    Button, ButtonKind, IconButton, IconButtonSize, Modal, Notice, Question, SurfaceRole, ink,
+    key_hint, picture_button, shadow, solid_look, text, typed,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
-    Animation, AnimationExt, AnyElement, Context, CursorStyle, Div, Hsla, MouseButton, Role,
-    SharedString, Stateful, div, prelude::*, px, rgb, rgba,
+    Animation, AnimationExt, AnyElement, Context, Div, MouseButton, Role, SharedString, div,
+    prelude::*, px,
 };
 
 use crate::app::update_store;
-use crate::sidebar::KeyboardControl;
+use crate::toolbar_actions;
 use crate::window::{BrowserWindow, layout};
 
-/// The toolbar's height and buttons (lib/constants.ts layout, window/constants.ts).
+/// The toolbar's height (lib/constants.ts layout), and the middle of its buttons.
 pub use bay_widgets::layout::TOOLBAR_HEIGHT;
-const TOOLBAR_BUTTON: f32 = 30.;
-const TOOLBAR_BUTTON_MID: f32 = 21.2;
-const ICON_CENTERS: [f32; 4] = [21., 56., 92., 127.];
-const BREADCRUMB_X: f32 = 153.;
+const TOOLBAR_MIDDLE: f32 = 21.2;
+/// The line under a toolbar with a page, and its loading line.
+const TOOLBAR_LINE: f32 = 0.5;
+const LOADING_LINE: f32 = 1.5;
+/// How wide the developer tools are, and the camera or microphone mark in the address.
+const DEVELOPER_TOOLS: f32 = 110.;
+const CAPTURE_MARK: f32 = space::LABEL + IconButtonSize::Small.side();
+/// The address's site buttons in a pane of its own, and Site Controls alone.
+const SITE_CONTROLS: f32 = 27.;
+const SITE_ACTIONS: f32 = SITE_CONTROLS + 2. * IconButtonSize::Small.side();
 /// The traffic lights' room in a toolbar.
-pub const TRAFFIC_LIGHTS_OFFSET: f32 = 70.;
+const TRAFFIC_LIGHTS_OFFSET: f32 = 70.;
 
-/// Where a pane's toolbar puts its controls (window/geometry.ts ToolbarGeometry).
+/// The outline round a split's active pane, in the gap round it, and with Increase Contrast.
+const ACTIVE_EDGE: f32 = 1.5;
+const ACTIVE_EDGE_CONTRAST: f32 = 2.;
+
+/// Where a pane's toolbar has its address, for what hangs from it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ToolbarGeometry {
-    pub toolbar: bool,
-    pub sidebar_button: Option<f32>,
-    pub sidebar_button_end: bool,
-    pub caption_room: f32,
-    pub back: f32,
-    pub forward: f32,
-    pub reload: f32,
     /// Where the address starts; without a toolbar, where what starts at the pane's top-left must start.
     pub url_left: f32,
+}
+
+/// What a pane's place in the window leaves its toolbar.
+#[derive(Clone, Copy)]
+struct Ends {
+    /// The toolbar holds the address.
+    toolbar: bool,
+    window_start: f32,
+    window_end: f32,
+    sidebar: Option<End>,
 }
 
 /// What the card's layout depends on, read once per frame.
@@ -59,65 +78,37 @@ pub struct CardLayout {
 }
 
 impl CardLayout {
-    /// The pane at `rect`'s toolbar geometry (geometryFor and toolbarGeometry).
-    fn geometry(&self, rect: Rect) -> ToolbarGeometry {
+    /// What the pane at `rect` leaves its toolbar.
+    fn ends(&self, rect: Rect) -> Ends {
         let leading = rect.x == 0. && rect.y == 0.;
         let trailing = rect.y == 0. && (rect.x + rect.width) as f32 >= self.width - 1.;
         let strip = self.tab_layout_top && self.sidebar_open;
         let clear_lights =
-            leading && !self.tab_layout_top && !strip && (!self.sidebar_open || self.sidebar_right);
+            leading && !self.tab_layout_top && (!self.sidebar_open || self.sidebar_right);
         let caption_end = trailing && !strip && (!self.sidebar_open || !self.sidebar_right);
         let room = crate::platform::caption::room();
-        let offset = if clear_lights {
-            if cfg!(target_os = "macos") {
-                TRAFFIC_LIGHTS_OFFSET
+        let toolbar = !self.small && !self.address_in_sidebar;
+        Ends {
+            toolbar,
+            window_start: match clear_lights {
+                true if cfg!(target_os = "macos") => TRAFFIC_LIGHTS_OFFSET,
+                true => (room.left - layout::CARD_INSET).max(0.),
+                false => 0.,
+            },
+            window_end: if caption_end {
+                (room.right - layout::CARD_INSET).max(0.)
             } else {
-                (room.left - layout::CARD_INSET).max(0.)
-            }
-        } else {
-            0.
-        };
-        let caption_room = if caption_end {
-            (room.right - layout::CARD_INSET).max(0.)
-        } else {
-            0.
-        };
-        if self.small || self.address_in_sidebar {
-            return ToolbarGeometry {
-                toolbar: false,
-                sidebar_button: None,
-                sidebar_button_end: false,
-                caption_room,
-                back: 21.,
-                forward: 21.,
-                reload: 21.,
-                url_left: if clear_lights { offset.max(8.) } else { 8. },
-            };
-        }
-        let [c0, c1, c2, c3] = ICON_CENTERS;
-        let button = leading && !self.tab_layout_top && !self.sidebar_right;
-        let shift = if button { 0. } else { c1 - c0 };
-        ToolbarGeometry {
-            toolbar: true,
-            sidebar_button: button.then_some(offset + c0),
-            sidebar_button_end: trailing && self.sidebar_right,
-            caption_room,
-            back: offset + c1 - shift,
-            forward: offset + c2 - shift,
-            reload: offset + c3 - shift,
-            url_left: offset + BREADCRUMB_X - 8. - shift,
+                0.
+            },
+            sidebar: if !toolbar {
+                None
+            } else if self.sidebar_right {
+                trailing.then_some(End::Trailing)
+            } else {
+                (leading && !self.tab_layout_top).then_some(End::Leading)
+            },
         }
     }
-}
-
-/// A divider being dragged: where the drag started, and the shares then.
-#[derive(Clone, Debug)]
-pub struct DividerDrag {
-    split_id: String,
-    kind: DividerKind,
-    vertical: bool,
-    sizes: Vec<f64>,
-    total: f64,
 }
 
 pub use bay_widgets::NoPreview;
@@ -189,32 +180,7 @@ pub fn render(
         .relative()
         .size_full()
         .on_drag_move::<crate::sidebar::SidebarDrag>(cx.listener(split_drop::moved))
-        .on_drag_move::<DividerDrag>(cx.listener(
-            |this, event: &gpui::DragMoveEvent<DividerDrag>, _, cx| {
-                let drag = event.drag(cx).clone();
-                let Some(origin) = this.divider_origin else {
-                    return;
-                };
-                let pos = event.event.position;
-                let delta = if drag.vertical {
-                    f32::from(pos.x - origin.x)
-                } else {
-                    f32::from(pos.y - origin.y)
-                } as f64;
-                let shell = this.shell.clone();
-                update_store(&shell, cx, |b| match drag.kind {
-                    DividerKind::Root(i) => b.update_split(
-                        &drag.split_id,
-                        Some(resize(&drag.sizes, i, delta, drag.total)),
-                        None,
-                    ),
-                    DividerKind::Stack => {
-                        let next = resize(&drag.sizes, 0, delta, drag.total);
-                        b.update_split(&drag.split_id, None, Some([next[0], next[1]]));
-                    }
-                });
-            },
-        ));
+        .on_drag_move::<divider::DividerDrag>(cx.listener(divider::dragged));
     // Warm pages first, out of sight under the panes: transparent, so Chromium keeps painting them for a switch or a
     // swipe, and covered, so they take no clicks.
     for page in view.shell.read(cx).warm_pages(&view.id) {
@@ -236,9 +202,13 @@ pub fn render(
         ));
     }
     if let (Some(split_id), false) = (split_id, dividers.is_empty() || fullscreen.is_some()) {
-        let split = view.shell.read(cx).store.splits.get(&split_id).cloned();
-        for (i, d) in dividers.iter().enumerate() {
-            root = root.child(divider(split.as_ref(), &split_id, i, *d, card, cx));
+        let r = &theme.roles(Ground::Window);
+        let shown = panes.iter().find(|(id, _)| Some(id) == active.as_ref());
+        root = root.children(shown.map(|(_, rect)| active_outline(*rect, r)));
+        if let Some(split) = view.shell.read(cx).store.splits.get(&split_id).cloned() {
+            for (i, d) in dividers.iter().enumerate() {
+                root = root.child(divider::render(view, &split, i, *d, card, r, cx));
+            }
         }
     }
     if let Some(peek) = peek
@@ -258,55 +228,22 @@ pub fn render(
     root.into_any_element()
 }
 
-fn divider(
-    split: Option<&bay_state::model::SplitView>,
-    split_id: &str,
-    i: usize,
-    d: Divider,
-    card: &CardLayout,
-    cx: &mut Context<BrowserWindow>,
-) -> AnyElement {
-    let sizes: Vec<f64> = match (d.kind, split) {
-        (DividerKind::Root(_), Some(s)) => s.sizes.iter().map(|v| v.0).collect(),
-        (DividerKind::Stack, Some(s)) => s
-            .stack
-            .as_ref()
-            .map_or(vec![0.5, 0.5], |st| vec![st.sizes[0].0, st.sizes[1].0]),
-        _ => Vec::new(),
-    };
-    // A divider moves along the card's width (a vertical one) or its height, a stacked pair's too.
-    let total = if d.vertical { card.width } else { card.height } as f64;
-    let drag = DividerDrag {
-        split_id: split_id.to_owned(),
-        kind: d.kind,
-        vertical: d.vertical,
-        sizes,
-        total,
+/// Says which of a split's panes is the active one. It's in the gap round the pane, so it covers nothing of the page.
+fn active_outline(rect: Rect, r: &Roles) -> Div {
+    let edge = if r.contrast {
+        ACTIVE_EDGE_CONTRAST
+    } else {
+        ACTIVE_EDGE
     };
     div()
-        .id(("divider", i))
         .absolute()
-        // It overlaps the panes' pages, which mustn't take its press or show their cursor.
-        .occlude()
-        .left(px(d.rect.x as f32 - 2.))
-        .top(px(d.rect.y as f32 - 2.))
-        .w(px(d.rect.width as f32 + 4.))
-        .h(px(d.rect.height as f32 + 4.))
-        .cursor(if d.vertical {
-            CursorStyle::ResizeLeftRight
-        } else {
-            CursorStyle::ResizeUpDown
-        })
-        .role(Role::Splitter)
-        .aria_label("Resize panes")
-        .on_mouse_down(
-            MouseButton::Left,
-            cx.listener(|this, event: &gpui::MouseDownEvent, _, _| {
-                this.divider_origin = Some(event.position);
-            }),
-        )
-        .on_drag(drag, |_, _, _, cx| cx.new(|_| NoPreview))
-        .into_any_element()
+        .left(px(rect.x as f32 - edge))
+        .top(px(rect.y as f32 - edge))
+        .w(px(rect.width as f32 + edge * 2.))
+        .h(px(rect.height as f32 + edge * 2.))
+        .rounded(px(layout::CARD_RADIUS + edge))
+        .border(px(edge))
+        .border_color(ink(r.accent))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -327,17 +264,63 @@ fn pane(
     let Some(tab) = b.tabs.get(tab_id).cloned() else {
         return div().into_any_element();
     };
-    let geometry = card.geometry(rect);
-    let compact = in_split
-        && (!geometry.toolbar
-            || (rect.width as f32) < geometry.url_left + geometry.caption_room + 90.);
-    let toolbar = geometry.toolbar && !fullscreen && !compact;
+    let ends = card.ends(rect);
     let developer = !fullscreen && crate::site::developer::enabled(shell, tab_id);
+    let marks = ends
+        .toolbar
+        .then(|| {
+            let host = bay_media::MediaWindow::media_host(view);
+            crate::media::toolbar_marks(
+                &host,
+                tab_id,
+                &crate::site::toolbar_roles(theme, &tab.url),
+                cx,
+            )
+        })
+        .flatten();
+    let has_page = !tab.url.is_empty();
+    let plan = fit::plan(&fit::Toolbar {
+        width: rect.width as f32,
+        window_start: ends.window_start,
+        window_end: ends.window_end,
+        sidebar: ends.sidebar,
+        split: in_split && focused,
+        titled: !ends.toolbar,
+        extras: if ends.toolbar {
+            crate::extensions::toolbar::count(view, cx)
+        } else {
+            0
+        },
+        tools: if developer { DEVELOPER_TOOLS } else { 0. },
+        address_fixed: if has_page {
+            crate::site::toolbar_padding(view, tab_id, cx).0
+        } else {
+            space::SMALL
+        } + marks.as_ref().map_or(0., |_| CAPTURE_MARK),
+        site_actions: match (has_page, in_split) {
+            (true, false) => SITE_ACTIONS,
+            // Split View isn't offered in one.
+            (true, true) => SITE_ACTIONS - IconButtonSize::Small.side(),
+            (false, _) => 0.,
+        },
+        site_controls: if has_page { SITE_CONTROLS } else { 0. },
+    });
+    let toolbar = ends.toolbar && !fullscreen && !plan.titled;
+    let compact = plan.titled && (in_split || ends.toolbar) && !fullscreen;
+    let geometry = ToolbarGeometry {
+        url_left: if toolbar {
+            plan.address
+        } else {
+            ends.window_start.max(space::SMALL)
+        },
+    };
+    let shell = view.shell.read(cx);
+    let b = &shell.store;
     let nav_swipe = shell.nav_swipes.get(tab_id).cloned();
     let page = shell.live(tab_id).map(|live| live.native.clone());
     let internal = bay_state::model::internal_page_of(tab.destination());
     let elsewhere = tab.window_id != view.id && b.windows.contains_key(&tab.window_id);
-    let blank = tab.url.is_empty();
+    let blank = !has_page;
     let loading = b.live.get(tab_id).is_some_and(|l| l.is_loading);
     let can_go_back = b.live.get(tab_id).is_some_and(|l| l.can_go_back);
     let auto_hide = toolbar
@@ -389,11 +372,19 @@ fn pane(
     } else {
         body_base.relative().flex_1()
     };
+    let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
+    let top = if toolbar || compact || developer || share_bar.is_some() || bookmarks_bar.is_some() {
+        0.
+    } else {
+        radius
+    };
+    let page_roles = &theme.roles(Ground::Page);
+    let cover = |content: AnyElement| page_cover(theme, (top, radius), content);
     if elsewhere {
-        body = body.child(open_elsewhere(view, theme, tab_id));
+        body = body.child(cover(open_elsewhere(view, page_roles, tab_id)));
     } else if blank {
         body = body.child(if in_split {
-            split_empty(view, theme, tab_id)
+            cover(split_empty(view, page_roles, tab_id))
         } else {
             blank_surface(view, theme)
         });
@@ -408,18 +399,14 @@ fn pane(
             ));
         }
     } else if let Some(page_name) = internal {
-        body = body.child(internal_page(view, theme, tab_id, page_name));
+        body = body.child(match view.pages.element(tab_id, page_name) {
+            Some(page) => page,
+            None => cover(page_to_come(page_roles, page_name)),
+        });
     } else if let Some(page) = page {
         // The native page and GPUI's opening can resize a frame apart as the sidebar slides.
         // Match the exposed window to the sidebar without changing the site's own canvas.
         page.set_background(color(&theme.window_tint[0]), cx);
-        let radius = if fullscreen { 0. } else { layout::CARD_RADIUS };
-        let top =
-            if toolbar || compact || developer || share_bar.is_some() || bookmarks_bar.is_some() {
-                0.
-            } else {
-                radius
-            };
         body = body
             .child(rounded_page(page, top, radius))
             .children(crate::cli::page_marks(
@@ -433,7 +420,7 @@ fn pane(
     // The app's own pages have no web page to load, find in, swipe or point at.
     if !elsewhere && !blank && internal.is_none() {
         if (!toolbar || fullscreen) && !card.small && loading {
-            body = body.child(load_glow(theme));
+            body = body.child(load_glow(page_roles));
         }
         body = body.children(crate::window::find::bar(
             view,
@@ -467,47 +454,38 @@ fn pane(
             let picture = (!bay_state::store::is_incognito_space(&tab.space_id))
                 .then(|| crate::sidebar::tab_pictures::last_picture(tab_id))
                 .flatten();
-            body = body.child(
-                overlay_page(theme)
-                    .children(picture.map(|p| {
-                        gpui::img(p.image)
-                            .absolute()
-                            .inset_0()
-                            .size_full()
-                            .opacity(0.42)
-                    }))
-                    .child(
-                        div()
-                            .relative()
-                            .rounded(px(12.))
-                            .p(px(14.))
-                            .bg(color(&theme.panel))
-                            .text_color(color(&theme.text_primary))
-                            .child("Restoring page…"),
-                    ),
-            );
+            body = body.child(cover(restoring(theme, page_roles, picture)));
         } else if facts.crashed {
-            body = body.child(sad_tab(view, theme, tab_id));
+            body = body.child(cover(sad_tab(view, page_roles, tab_id)));
         } else if facts.unresponsive {
             body = body.child(unresponsive(view, theme, tab_id));
         }
         if let Some(blocked) = &facts.blocked_page {
-            body = body.child(blocked_page(view, theme, tab_id, blocked, can_go_back));
+            body = body.child(cover(blocked_page(
+                view,
+                page_roles,
+                tab_id,
+                blocked,
+                can_go_back,
+            )));
         } else if facts.network_sign_in == bay_runtime::pages::NetworkSignIn::Required
             && !facts.crashed
             && !facts.unresponsive
             && !loading
         {
-            body = body.child(portal::sign_in(view, theme, tab_id));
+            body = body.child(cover(
+                portal::sign_in(view, page_roles, tab_id).into_any_element(),
+            ));
         }
         // Site Controls, the zoom bubble, the selection's bar and a held link's card (site/).
         let side = crate::site::PopoverSide {
             right: toolbar.then_some(
-                8. + if geometry.sidebar_button_end {
-                    TOOLBAR_BUTTON + 2.
-                } else {
-                    0.
-                },
+                space::SMALL
+                    + if ends.sidebar == Some(End::Trailing) {
+                        BUTTON + space::HAIR
+                    } else {
+                        0.
+                    },
             ),
             left: geometry.url_left,
             in_sidebar: card.address_in_sidebar && card.sidebar_open,
@@ -542,6 +520,18 @@ fn pane(
             .children(crate::media::cast_picker(view, theme, tab_id, area, cx));
     }
     let (activate, activate_id) = (view.shell.clone(), tab_id.to_owned());
+    let bar = if toolbar {
+        Some(toolbar_bar(view, theme, &plan, &tab, developer, marks, cx))
+    } else if compact {
+        Some(split_controls::header(view, theme, &plan, &tab, focused))
+    } else {
+        None
+    };
+    let (bar, hiding_bar) = if auto_layout {
+        (None, bar)
+    } else {
+        (bar, None)
+    };
     div()
         .id(SharedString::from(format!("pane:{tab_id}")))
         .absolute()
@@ -569,33 +559,16 @@ fn pane(
                 update_store(&activate, cx, |b| b.activate(&activate_id, None));
             })
         })
-        .when(compact, |p| {
-            p.child(split_controls::header(
-                view, theme, &tab, &geometry, focused,
-            ))
-        })
-        .when(toolbar && !auto_layout, |p| {
-            p.child(toolbar_bar(
-                view, theme, &geometry, &tab, in_split, focused, cx,
-            ))
-        })
+        .children(bar)
         .when(developer && !toolbar, |p| {
             p.child(crate::site::developer::bar(view, theme, tab_id, cx))
         })
         .children(bookmarks_bar)
         .children(share_bar)
         .child(body)
-        .when(auto_layout, |p| {
-            p.child(crate::site::toolbar::layer(
-                view,
-                theme,
-                tab_id,
-                toolbar_frame,
-                TOOLBAR_HEIGHT,
-                toolbar_bar(view, theme, &geometry, &tab, in_split, focused, cx),
-                cx,
-            ))
-        })
+        .children(hiding_bar.map(|bar| {
+            crate::site::toolbar::layer(view, theme, tab_id, toolbar_frame, TOOLBAR_HEIGHT, bar, cx)
+        }))
         .into_any_element()
 }
 
@@ -604,174 +577,133 @@ pub(crate) use bay_widgets::rounded_page;
 
 // MARK: Toolbar (toolbar/Toolbar.tsx)
 
-fn toolbar_button(
-    id: impl Into<gpui::ElementId>,
-    symbol: &str,
-    theme: &Theme,
-    enabled: bool,
-    center: f32,
-) -> Stateful<Div> {
+/// Puts a toolbar's button at `left`.
+fn placed(plan: &fit::Plan, left: f32, button: impl IntoElement) -> Div {
     div()
-        .id(id.into())
         .absolute()
-        .top(px(TOOLBAR_BUTTON_MID - TOOLBAR_BUTTON / 2.))
-        .left(px(center - TOOLBAR_BUTTON / 2.))
-        .size(px(TOOLBAR_BUTTON))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(7.))
-        .role(Role::Button)
-        .aria_label(match symbol {
-            "chevron.left" => "Go Back",
-            "chevron.right" => "Go Forward",
-            "xmark" => "Stop",
-            "arrow.clockwise" => "Reload",
-            _ => "Auto-Hide Tabs",
-        })
-        .aria_disabled(!enabled)
-        .when(enabled, |b| {
-            b.keyboard_control(theme.dark)
-                .hover(|b| b.bg(color(&theme.toolbar_hover)))
-                .active(|b| b.bg(color(&theme.toolbar_pressed)))
-        })
-        .child(Icon::new(symbol).size(14.).color(color(if enabled {
-            &theme.icon
-        } else {
-            &theme.icon_disabled
-        })))
+        .top(px(TOOLBAR_MIDDLE - plan.button / 2.))
+        .left(px(left))
+        .child(button)
 }
 
-/// The toolbar's sidebar button: it hides and shows the sidebar.
-fn sidebar_toggle(
-    view: &BrowserWindow,
-    theme: &Theme,
-    id: &'static str,
-    symbol: &str,
-    center: f32,
-) -> Stateful<Div> {
-    let (shell, w) = (view.shell.clone(), view.id.clone());
-    toolbar_button(id, symbol, theme, true, center)
-        .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
-            "Auto-Hide Tabs (⌘S)",
-            "Auto-Hide Tabs (Ctrl+B)",
-        )))
-        .on_click(move |_, _, cx| {
-            cx.stop_propagation();
-            update_store(&shell, cx, |b| b.toggle_sidebar(&w));
-        })
-}
-
-/// Back or Forward: a click goes; held or right-clicked, it lists the history; a middle click opens it in a new tab.
-fn history_button(
-    view: &BrowserWindow,
-    theme: &Theme,
-    tab_id: &str,
-    back: bool,
-    enabled: bool,
-    center: f32,
-) -> Stateful<Div> {
-    let (id, symbol, tooltip) = if back {
-        let hint = bay_widgets::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)");
-        ("toolbar-back", "chevron.left", hint)
+fn button_size(plan: &fit::Plan) -> IconButtonSize {
+    if plan.button < BUTTON {
+        IconButtonSize::Small
     } else {
-        let hint = bay_widgets::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)");
-        ("toolbar-forward", "chevron.right", hint)
-    };
-    let menu = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
-    let (middle, click) = (menu.clone(), menu.clone());
-    toolbar_button(id, symbol, theme, enabled, center)
-        .map(|d| {
-            crate::toolbar_actions::hold_button(d, &view.shell, &view.id, tab_id, back, enabled)
-        })
-        .tooltip(bay_widgets::tooltip(tooltip))
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            cx.stop_propagation();
-            let (shell, window, tab) = &menu;
-            if enabled {
-                shell.read(cx).history_menu(window, tab, back);
-            }
-        })
-        .on_mouse_down(MouseButton::Middle, move |event, _, cx| {
-            cx.stop_propagation();
-            let (shell, window, tab) = &middle;
-            shell.update(cx, |shell, cx| {
-                shell.toolbar_history(tab, back, window, event.modifiers, true, cx)
-            });
-        })
-        .on_click(move |event, _, cx| {
-            cx.stop_propagation();
-            let (shell, window, tab) = &click;
-            if crate::toolbar_actions::held(window, tab, back, cx) {
-                return;
-            }
-            shell.update(cx, |shell, cx| {
-                shell.toolbar_history(tab, back, window, event.modifiers(), false, cx)
-            });
-        })
+        IconButtonSize::Regular
+    }
 }
 
-fn toolbar_bar(
+/// The button that hides and shows the sidebar, at the sidebar's side.
+fn sidebar_toggle(view: &BrowserWindow, r: &Roles, plan: &fit::Plan) -> Option<Div> {
+    let left = plan.sidebar?;
+    // At the end it's right of the address.
+    let (id, symbol) = if left > plan.address {
+        ("toolbar-sidebar-end", "sidebar.right")
+    } else {
+        ("toolbar-sidebar", "sidebar.left")
+    };
+    let name = bay_widgets::tokens::hint("Auto-Hide Tabs (⌘S)", "Auto-Hide Tabs (Ctrl+B)");
+    let (shell, w) = (view.shell.clone(), view.id.clone());
+    let button = IconButton::new(id, symbol, name, r).on_click(move |_, _, cx| {
+        cx.stop_propagation();
+        update_store(&shell, cx, |b| b.toggle_sidebar(&w));
+    });
+    Some(placed(plan, left, button))
+}
+
+/// The active pane's button, in a split.
+fn split_button(view: &BrowserWindow, r: &Roles, plan: &fit::Plan, tab_id: &str) -> Option<Div> {
+    let button = split_controls::button(view, r, tab_id, button_size(plan));
+    Some(placed(plan, plan.split?, button))
+}
+
+/// The address and what's in its field.
+fn address_field(
     view: &BrowserWindow,
     theme: &Theme,
-    g: &ToolbarGeometry,
-    tab: &bay_state::model::Tab,
-    in_split: bool,
-    focused: bool,
+    r: &Roles,
+    tab: &Tab,
+    developer: bool,
+    marks: Option<AnyElement>,
     cx: &mut Context<BrowserWindow>,
-) -> AnyElement {
-    let developer = crate::site::developer::enabled(view.shell.read(cx), &tab.id);
+) -> gpui::Stateful<Div> {
+    let has_page = !tab.url.is_empty();
     let site_buttons = crate::site::toolbar_accessories(view, theme, &tab.id, cx);
-    let (url_start, url_end) = crate::site::toolbar_padding(view, &tab.id, cx);
-    let address = if tab.url.is_empty() {
-        "Search or enter address".into_any_element()
+    let (start, end) = if has_page {
+        crate::site::toolbar_padding(view, &tab.id, cx)
+    } else {
+        (space::SMALL, 0.)
+    };
+    let address = if !has_page {
+        text(TextRole::Body, r.text_second, "Search or enter address")
+            .truncate()
+            .into_any_element()
     } else if developer {
-        div()
+        typed(div(), TextRole::Support)
             .flex_1()
             .min_w_0()
             .h_full()
             .font_family(bay_widgets::tokens::mono_font())
-            .text_size(px(12.))
             .child(crate::site::developer::label(tab.url.clone()))
             .into_any_element()
     } else {
         crate::site::label(view, theme, tab, cx)
     };
-    let shell = view.shell.read(cx);
-    let live = shell.store.live.get(&tab.id).cloned().unwrap_or_default();
-    let history = shell.history_state(&tab.id);
-    let has_page = !tab.url.is_empty();
-    let progress = live.progress.clamp(0.08, 1.) as f32;
-    let (reload_shell, reload_window, reload_tab) =
-        (view.shell.clone(), view.id.clone(), tab.id.clone());
-    let (url_shell, url_window, url_tab) = (view.shell.clone(), view.id.clone(), tab.id.clone());
-    let url_for_bar = tab.url.clone();
+    let (shell, window, id) = (view.shell.clone(), view.id.clone(), tab.id.clone());
+    let url = tab.url.clone();
+    let frame = typed(div().id("toolbar-url"), TextRole::Body)
+        .child(crate::onboarding::tour::anchor(&view.id, "commandBar"))
+        .size_full()
+        .relative()
+        .flex()
+        .items_center()
+        .pl(px(start))
+        .pr(px(end))
+        .group("toolbar-url")
+        .rounded(px(corner::CONTROL))
+        .bg(ink(r.control))
+        .text_color(ink(r.text))
+        .whitespace_nowrap()
+        .child(address)
+        .children(site_buttons)
+        .children(marks);
+    picture_button(frame, "Address", corner::CONTROL, r, move |_, _, cx| {
+        cx.stop_propagation();
+        update_store(&shell, cx, |b| {
+            b.activate(&id, Some(&window));
+            b.open_panel(&window, &url);
+        });
+    })
+}
 
-    let end = g.caption_room
-        + if g.sidebar_button_end {
-            TOOLBAR_BUTTON + 2.
-        } else {
-            0.
-        };
-    let marks = crate::media::toolbar_marks(
-        &bay_media::MediaWindow::media_host(view),
-        &tab.id,
-        theme,
-        cx,
-    );
-    let right = if in_split && focused { 44. } else { 12. }
-        + end
-        + crate::extensions::toolbar::width(view, cx)
-        + if developer { 112. } else { 0. };
-    let extensions = crate::extensions::toolbar::render(
-        view,
-        theme,
-        &tab.id,
-        TOOLBAR_BUTTON_MID - 14.,
-        if in_split && focused { 40. } else { 8. } + end,
-        cx,
-    );
-    let mut bar = div()
+/// A pane's toolbar, its buttons where `plan` has room for them.
+fn toolbar_bar(
+    view: &BrowserWindow,
+    theme: &Theme,
+    plan: &fit::Plan,
+    tab: &Tab,
+    developer: bool,
+    marks: Option<AnyElement>,
+    cx: &mut Context<BrowserWindow>,
+) -> AnyElement {
+    let r = &crate::site::toolbar_roles(theme, &tab.url);
+    let shell = view.shell.read(cx);
+    let live = shell.store.live.get(&tab.id);
+    let loading = live.is_some_and(|live| live.is_loading);
+    let progress = live.map_or(0., |live| live.progress).clamp(0.08, 1.) as f32;
+    let (can_back, can_forward) = shell.history_state(&tab.id);
+    let extras = crate::extensions::toolbar::render(view, r, &tab.id, plan.extras, cx);
+    let place = toolbar_actions::Place {
+        bar: "toolbar",
+        shell: &view.shell,
+        window: &view.id,
+        tab: Some(&tab.id),
+    };
+    let history = |back, enabled| toolbar_actions::history_button(place, r, back, enabled);
+    let reload = toolbar_actions::reload_button(place, r, !tab.url.is_empty(), loading);
+    let line = |height: f32| div().absolute().left_0().bottom_0().h(px(height));
+    div()
         .id("toolbar")
         .relative()
         .h(px(TOOLBAR_HEIGHT))
@@ -788,210 +720,115 @@ fn toolbar_bar(
             MouseButton::Right,
             crate::platform::caption::on_titlebar_right_click,
         )
+        .children(sidebar_toggle(view, r, plan))
+        .children(
+            plan.back
+                .map(|left| placed(plan, left, history(true, can_back))),
+        )
+        .children(
+            plan.forward
+                .map(|left| placed(plan, left, history(false, can_forward))),
+        )
+        .children(plan.reload.map(|left| placed(plan, left, reload)))
         .child(
-            div()
-                .size_full()
-                .relative()
-                .opacity(if focused || !in_split { 1. } else { 0.5 })
-                .when_some(g.sidebar_button, |d, center| {
-                    d.child(sidebar_toggle(
-                        view,
-                        theme,
-                        "toolbar-sidebar",
-                        "sidebar.left",
-                        center,
-                    ))
-                })
-                .child(history_button(
-                    view, theme, &tab.id, true, history.0, g.back,
-                ))
-                .child(history_button(
-                    view, theme, &tab.id, false, history.1, g.forward,
-                ))
-                .child(
-                    toolbar_button(
-                        "toolbar-reload",
-                        if live.is_loading {
-                            "xmark"
-                        } else {
-                            "arrow.clockwise"
-                        },
-                        theme,
-                        has_page,
-                        g.reload,
-                    )
-                    .aria_label(if live.is_loading { "Stop" } else { "Reload" })
-                    .tooltip(bay_widgets::tooltip(if live.is_loading {
-                        "Stop Loading This Page"
-                    } else {
-                        bay_widgets::tokens::hint("Reload (⌘R)", "Reload (Ctrl+R)")
-                    }))
-                    .on_click(move |event, _, cx| {
-                        cx.stop_propagation();
-                        reload_shell.update(cx, |shell, cx| {
-                            shell.toolbar_reload(&reload_tab, &reload_window, event.modifiers(), cx)
-                        });
-                    }),
-                )
-                .child(
-                    div()
-                        .id("toolbar-url")
-                        .child(crate::onboarding::tour::anchor(&view.id, "commandBar"))
-                        .absolute()
-                        .left(px(g.url_left))
-                        .right(px(right))
-                        .top(px(TOOLBAR_BUTTON_MID - 15.))
-                        .h(px(30.))
-                        .flex()
-                        .items_center()
-                        .pl(px(if has_page { url_start } else { 8. }))
-                        .pr(px(if has_page { url_end } else { 0. }))
-                        .group("toolbar-url")
-                        .rounded(px(8.))
-                        .when(has_page || theme.glass, |d| d.bg(color(&theme.url_pill)))
-                        .when(!has_page, |d| d.hover(|d| d.bg(color(&theme.url_pill))))
-                        .text_size(px(13.))
-                        .text_color(color(if has_page {
-                            &theme.text_primary
-                        } else {
-                            &theme.text_secondary
-                        }))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .role(Role::Button)
-                        .aria_label("Address")
-                        .child(address)
-                        .children(site_buttons)
-                        .children(marks)
-                        .on_click(move |_, _, cx| {
-                            cx.stop_propagation();
-                            update_store(&url_shell, cx, |b| {
-                                b.activate(&url_tab, Some(&url_window));
-                                b.open_panel(&url_window, &url_for_bar);
-                            });
-                        }),
-                )
-                .children(extensions)
-                .when(developer, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(TOOLBAR_BUTTON_MID - 13.))
-                            .right(px(right - 112.))
-                            .child(crate::site::developer::buttons(view, theme, &tab.id, cx)),
-                    )
-                })
-                .when(in_split && focused, |d| {
-                    d.child(
-                        div()
-                            .absolute()
-                            .top(px(TOOLBAR_BUTTON_MID - TOOLBAR_BUTTON / 2.))
-                            .right(px(8. + end))
-                            .child(split_controls::button(view, theme, &tab.id)),
-                    )
-                })
-                .when(g.sidebar_button_end, |d| {
-                    d.child(
-                        sidebar_toggle(view, theme, "toolbar-sidebar-end", "sidebar.right", 0.)
-                            .left_auto()
-                            .right(px(8. + g.caption_room)),
-                    )
-                }),
-        );
-    if has_page {
-        bar = bar.child(
-            div()
-                .absolute()
-                .left_0()
-                .right_0()
-                .bottom_0()
-                .h(px(0.5))
-                .bg(color(&theme.divider)),
-        );
-    }
-    if live.is_loading {
-        bar = bar.child(
-            div()
-                .absolute()
-                .left_0()
-                .bottom_0()
-                .h(px(1.5))
-                .w(gpui::relative(progress))
-                .bg(color(&theme.accent))
-                .opacity(0.85),
-        );
-    }
-    bar.into_any_element()
+            placed(
+                plan,
+                plan.address,
+                address_field(view, theme, r, tab, developer, marks, cx),
+            )
+            .w(px(plan.address_width))
+            .h(px(plan.button)),
+        )
+        .children(plan.tools.map(|left| {
+            let tools = crate::site::developer::buttons(view, theme, &tab.id, cx);
+            placed(plan, left, tools)
+                .h(px(plan.button))
+                .flex()
+                .items_center()
+        }))
+        .children(extras.map(|extras| placed(plan, plan.extras_at, extras)))
+        .children(split_button(view, r, plan, &tab.id))
+        .when(!tab.url.is_empty(), |bar| {
+            bar.child(line(TOOLBAR_LINE).right_0().bg(ink(r.separator)))
+        })
+        .when(loading, |bar| {
+            bar.child(
+                line(LOADING_LINE)
+                    .w(gpui::relative(progress))
+                    .bg(ink(r.accent)),
+            )
+        })
+        .into_any_element()
 }
 
 // MARK: What sits on a page
 
-/// A full cover over the page, which keeps the mouse from it.
-fn overlay_page(theme: &Theme) -> Div {
+/// What stands in a page's place, over all of it, and keeps the mouse from it. `corners`: the card's, at its top and
+/// its foot.
+fn page_cover(theme: &Theme, corners: (f32, f32), content: AnyElement) -> AnyElement {
     div()
         .absolute()
         .inset_0()
         .occlude()
+        .rounded_t(px(corners.0))
+        .rounded_b(px(corners.1))
+        .bg(color(theme.page_color()))
+        .child(content)
+        .into_any_element()
+}
+
+/// A page that's coming back, over the last picture of it.
+fn restoring(
+    theme: &Theme,
+    r: &Roles,
+    picture: Option<crate::sidebar::tab_pictures::Picture>,
+) -> AnyElement {
+    const WORDS: &str = "Restoring page…";
+    let Some(picture) = picture else {
+        return Notice::loading(WORDS, r).into_any_element();
+    };
+    let panel = theme.roles(Ground::Panel);
+    div()
+        .size_full()
         .flex()
-        .flex_col()
         .items_center()
         .justify_center()
-        .p(px(24.))
-        .bg(if theme.dark {
-            rgb(0x1c1a1b)
-        } else {
-            rgb(0xf6f5f6)
-        })
+        .child(
+            gpui::img(picture.image)
+                .absolute()
+                .inset_0()
+                .size_full()
+                .opacity(0.42),
+        )
+        .child(
+            text(TextRole::Body, panel.text, WORDS)
+                .id("restoring-page")
+                .role(Role::Status)
+                .aria_label(WORDS)
+                .relative()
+                .px(px(space::BLOCK))
+                .py(px(space::ROW))
+                .rounded(px(corner::CARD))
+                .bg(ink(panel.panel))
+                .shadow(shadow(Depth::Raised, panel.dark)),
+        )
+        .into_any_element()
 }
 
-fn headline(theme: &Theme, symbol: &str, title: &str, text: &str) -> Vec<AnyElement> {
-    vec![
-        Icon::new(symbol)
-            .size(30.)
-            .weight(300)
-            .color(color(&theme.text_secondary))
-            .into_any_element(),
-        div().h(px(14.)).into_any_element(),
-        div()
-            .text_size(px(17.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(color(&theme.text_primary))
-            .child(SharedString::from(title.to_owned()))
-            .into_any_element(),
-        div().h(px(6.)).into_any_element(),
-        div()
-            .max_w(px(360.))
-            .text_size(px(13.))
-            .text_center()
-            .text_color(color(&theme.text_secondary))
-            .child(SharedString::from(text.to_owned()))
-            .into_any_element(),
-        div().h(px(18.)).into_any_element(),
-    ]
-}
-
-fn sad_tab(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
-    let r = &theme.roles(Ground::Page);
+fn sad_tab(view: &BrowserWindow, r: &Roles, tab_id: &str) -> AnyElement {
     let shell = view.shell.clone();
     let tab = tab_id.to_owned();
-    overlay_page(theme)
-        .children(headline(
-            theme,
-            "exclamationmark.triangle",
-            "This tab needs to reload",
-            "Something went wrong with this tab. Reloading often fixes it.",
-        ))
-        .child(
-            Button::new("sad-reload", "Reload", r)
-                .kind(ButtonKind::Main)
-                .on_click(move |_, _, cx| {
-                    shell.update(cx, |shell, cx| {
-                        shell.reload_stopped_page(&tab);
-                        cx.notify();
-                    })
-                }),
-        )
+    let reload = Button::new("sad-reload", "Reload", r)
+        .kind(ButtonKind::Main)
+        .on_click(move |_, _, cx| {
+            shell.update(cx, |shell, cx| {
+                shell.reload_stopped_page(&tab);
+                cx.notify();
+            })
+        });
+    Notice::error("This tab needs to reload", r)
+        .detail("Something went wrong with this tab. Reloading often fixes it.")
+        .action(reload)
         .into_any_element()
 }
 
@@ -1024,198 +861,154 @@ fn unresponsive(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement
 
 fn blocked_page(
     view: &BrowserWindow,
-    theme: &Theme,
+    r: &Roles,
     tab_id: &str,
     url: &str,
     can_go_back: bool,
 ) -> AnyElement {
-    let r = &theme.roles(Ground::Page);
     let host = bay_core::input::url::parse_url(url).map_or_else(|| url.to_owned(), |p| p.host);
     let (back, visit) = (view.shell.clone(), view.shell.clone());
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
-    overlay_page(theme)
-        .children(headline(
-            theme,
-            "hand.raised",
-            "Bay blocked this page",
-            &format!("{host} is on one of Bay’s filter lists, which cover malware, ads and trackers. It may not be safe to visit."),
+    let leave = Button::new(
+        "blocked-back",
+        if can_go_back { "Go Back" } else { "Close Tab" },
+        r,
+    )
+    .kind(ButtonKind::Main)
+    .on_click(move |_, _, cx| {
+        back.update(cx, |shell, cx| {
+            if can_go_back {
+                shell.tab_command(&t1, "back");
+            } else {
+                shell.store.close_tab(&t1);
+                shell.changed(cx);
+            }
+        })
+    });
+    let visit = Button::new("blocked-visit", "Visit Anyway", r).on_click(move |_, _, cx| {
+        visit.update(cx, |shell, cx| {
+            shell.allow_blocked_page(&t2);
+            cx.notify();
+        })
+    });
+    Notice::empty("hand.raised", "Bay blocked this page", r)
+        .detail(format!(
+            "{host} is on one of Bay’s filter lists, which cover malware, ads and trackers. It may not be safe to visit."
         ))
-        .child(
+        .action(
             div()
                 .flex()
-                .gap(px(8.))
-                .child(Button::new("blocked-back", if can_go_back { "Go Back" } else { "Close Tab" }, r).kind(ButtonKind::Main).on_click(move |_, _, cx| {
-                    back.update(cx, |shell, cx| {
-                        if can_go_back {
-                            shell.tab_command(&t1, "back");
-                        } else {
-                            shell.store.close_tab(&t1);
-                            shell.changed(cx);
-                        }
-                    })
-                }))
-                .child(Button::new("blocked-visit", "Visit Anyway", r).on_click(move |_, _, cx| {
-                    visit.update(cx, |shell, cx| {
-                        shell.allow_blocked_page(&t2);
-                        cx.notify();
-                    })
-                })),
+                .flex_wrap()
+                .justify_center()
+                .gap(px(space::SMALL))
+                .child(leave)
+                .child(visit),
         )
         .into_any_element()
 }
 
-fn open_elsewhere(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
-    let r = &theme.roles(Ground::Page);
+fn open_elsewhere(view: &BrowserWindow, r: &Roles, tab_id: &str) -> AnyElement {
     let shell = view.shell.clone();
     let (tab, window_id) = (tab_id.to_owned(), view.id.clone());
-    overlay_page(theme)
-        .children(headline(
-            theme,
-            "macwindow.on.rectangle",
-            "Open in another window",
-            "This tab is showing in another window. Show it here to move it, as it is.",
-        ))
-        .child(
-            Button::new("show-here", "Show Here", r)
-                .kind(ButtonKind::Main)
-                .on_click(move |_, _, cx| {
-                    update_store(&shell, cx, |b| b.activate(&tab, Some(&window_id)));
-                }),
-        )
+    let show = Button::new("show-here", "Show Here", r)
+        .kind(ButtonKind::Main)
+        .on_click(move |_, _, cx| {
+            update_store(&shell, cx, |b| b.activate(&tab, Some(&window_id)));
+        });
+    Notice::empty("macwindow.on.rectangle", "Open in another window", r)
+        .detail("This tab is showing in another window. Show it here to move it, as it is.")
+        .action(show)
         .into_any_element()
 }
 
-/// A blank tab (window/BlankTabSurface.tsx): Open search.
+/// A blank tab (window/BlankTabSurface.tsx): Open Search, on the window, or on a plate where that shows too much
+/// through.
 fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
+    const PLUS: f32 = 34.;
+    let r = theme.roles(if theme.backdrop_plate {
+        Ground::Panel
+    } else {
+        Ground::Color(&theme.card)
+    });
     let shell = view.shell.clone();
     let window_id = view.id.clone();
+    let picture = div()
+        .id("open-search")
+        .p(px(space::ROW))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(space::GROUP))
+        .rounded(px(corner::PALETTE))
+        .when(theme.backdrop_plate, |d| d.bg(ink(r.panel)))
+        .group("open-search")
+        .child(Icon::new("plus").size(PLUS).weight(300).color(ink(r.icon)))
+        .child(
+            typed(div().id("open-search-words"), TextRole::Body)
+                .flex()
+                .items_center()
+                .gap(px(space::SMALL))
+                .px(px(space::BLOCK))
+                .py(px(space::ITEM))
+                .rounded(px(corner::CONTROL))
+                .group_hover("open-search", |b| b.bg(ink(r.control)))
+                .group_active("open-search", |b| b.bg(ink(r.control_pressed)))
+                .text_color(ink(r.text))
+                .child(
+                    Icon::new("magnifyingglass")
+                        .size(TextRole::Body.size())
+                        .color(ink(r.icon)),
+                )
+                .child("Open Search")
+                .child(key_hint(&r, bay_widgets::tokens::hint("⌘L", "Ctrl+L"))),
+        );
     div()
         .absolute()
         .inset_0()
-        .line_height(gpui::relative(1.23))
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .id("open-search")
-                .group("open-search")
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(20.))
-                .when(theme.backdrop_plate, |d| {
-                    d.p(px(12.))
-                        .rounded(px(22.))
-                        .bg(color(&theme.ntp_bar_solid))
-                })
-                .role(Role::Button)
-                .aria_label("Open Search")
-                .keyboard_control(theme.dark)
-                .child(
-                    div()
-                        .size(px(48.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .opacity(0.8)
-                        .group_hover("open-search", |d| d.opacity(1.))
-                        .child(
-                            Icon::new("plus")
-                                .size(34.)
-                                .weight(300)
-                                .color(color(&theme.text_primary)),
-                        ),
-                )
-                .child(
-                    div()
-                        .id("open-search-button")
-                        .flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .px(px(16.))
-                        .py(px(10.))
-                        .rounded(px(12.))
-                        .group_hover("open-search", |b| b.bg(color(&theme.toolbar_hover)))
-                        .group_active("open-search", |b| b.bg(color(&theme.toolbar_pressed)))
-                        .child(
-                            div()
-                                .size(px(18.))
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .child(
-                                    Icon::new("magnifyingglass")
-                                        .size(14.)
-                                        .color(color(&theme.text_primary)),
-                                ),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(14.))
-                                .text_color(color(&theme.text_primary))
-                                .child("Open Search"),
-                        )
-                        .child(
-                            div()
-                                .ml(px(10.))
-                                .text_size(px(12.))
-                                .text_color(color(&theme.text_primary))
-                                .child(bay_widgets::tokens::hint("⌘L", "Ctrl+L")),
-                        ),
-                )
-                .on_click(move |_, _, cx| {
-                    update_store(&shell, cx, |b| b.open_panel(&window_id, ""))
-                }),
-        )
+        .child(picture_button(
+            picture,
+            "Open Search",
+            corner::PALETTE,
+            &r,
+            move |_, _, cx| update_store(&shell, cx, |b| b.open_panel(&window_id, "")),
+        ))
         .into_any_element()
 }
 
 /// A split's pane with no page yet (split/SplitEmptyState.tsx): what to show in it.
-fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement {
-    let r = &theme.roles(Ground::Page);
+fn split_empty(view: &BrowserWindow, r: &Roles, tab_id: &str) -> AnyElement {
     let shell = view.shell.clone();
     let (window_id, tab) = (view.id.clone(), tab_id.to_owned());
-    overlay_page(theme)
-        .bg(color(&theme.card))
-        .children(headline(
-            theme,
-            "rectangle.split.2x1",
-            "Choose what goes here",
-            "Search, enter an address, or drag a tab from the sidebar onto this pane.",
-        ))
-        .child(
-            Button::new("split-search", "Open Search", r)
-                .kind(ButtonKind::Main)
-                .on_click(move |_, _, cx| {
-                    update_store(&shell, cx, |b| {
-                        b.activate(&tab, Some(&window_id));
-                        b.open_panel(&window_id, "");
-                    });
-                }),
-        )
+    let search = Button::new("split-search", "Open Search", r)
+        .kind(ButtonKind::Main)
+        .on_click(move |_, _, cx| {
+            update_store(&shell, cx, |b| {
+                b.activate(&tab, Some(&window_id));
+                b.open_panel(&window_id, "");
+            });
+        });
+    Notice::empty("rectangle.split.2x1", "Choose what goes here", r)
+        .detail("Search, enter an address, or drag a tab from the sidebar onto this pane.")
+        .action(search)
         .into_any_element()
 }
 
-/// One of the app's own pages (Library, History…); those not drawn yet say so.
-fn internal_page(view: &BrowserWindow, theme: &Theme, tab_id: &str, page: &str) -> AnyElement {
-    if let Some(page) = view.pages.element(tab_id, page) {
-        return page;
-    }
+/// One of the app's own pages that isn't drawn yet.
+fn page_to_come(r: &Roles, page: &str) -> AnyElement {
     let title = bay_state::model::INTERNAL_PAGES
         .iter()
         .find(|(id, _)| *id == page)
         .map_or(page, |(_, title)| title);
-    overlay_page(theme)
-        .bg(color(&theme.card))
-        .children(headline(
-            theme,
-            "books.vertical",
-            title,
-            "This page comes with the next part of the GPUI app.",
-        ))
+    Notice::empty("books.vertical", title.to_owned(), r)
+        .detail("This page comes with the next part of the GPUI app.")
         .into_any_element()
 }
+
+/// The least a link's address gets in a narrow pane.
+const STATUS_WIDTH: f32 = 160.;
 
 /// The link under the pointer (PaneOverlays.tsx StatusBubble).
 fn status_bubble(theme: &Theme, status: &str, max_width: f32) -> AnyElement {
@@ -1224,68 +1017,54 @@ fn status_bubble(theme: &Theme, status: &str, max_width: f32) -> AnyElement {
     } else {
         bay_core::input::app_urls::to_app_url(status)
     };
-    div()
+    let r = theme.roles(Ground::Panel);
+    text(TextRole::Support, r.text_second, shown)
         .absolute()
-        .left(px(6.))
-        .bottom(px(6.))
-        .max_w(px(max_width.max(160.)))
-        .h(px(22.))
-        .px(px(8.))
-        .flex()
-        .items_center()
-        .rounded(px(7.))
-        .border(px(0.5))
-        .border_color(if theme.dark {
-            rgba(0xffffff1f)
-        } else {
-            rgba(0x0000001f)
-        })
-        .bg(if theme.dark {
-            rgba(0x282627f5)
-        } else {
-            rgba(0xfaf9faf7)
-        })
-        .shadow_sm()
-        .text_size(px(12.))
-        .text_color(if theme.dark {
-            rgba(0xffffffd9)
-        } else {
-            rgba(0x000000c7)
-        })
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .child(SharedString::from(shown))
+        .left(px(space::LABEL))
+        .bottom(px(space::LABEL))
+        .max_w(px(max_width.max(STATUS_WIDTH)))
+        .px(px(space::SMALL))
+        .py(px(space::HAIR))
+        .rounded(px(corner::SMALL))
+        .border_1()
+        .border_color(ink(r.panel_edge))
+        .bg(ink(r.panel))
+        .shadow(shadow(Depth::Raised, r.dark))
+        .truncate()
         .into_any_element()
 }
 
-/// Arc's loading pill at the page's top centre, for a page without a toolbar (window/PageLoadGlow.tsx).
-fn load_glow(theme: &Theme) -> AnyElement {
-    let fill: Hsla = if theme.dark {
-        rgb(0xffffff).into()
-    } else {
-        rgb(0x8e8e93).into()
-    };
+/// The loading pill: how thick it is, how short and by how much it grows, and how long that takes.
+const GLOW: f32 = 3.;
+const GLOW_WIDTH: f32 = 30.;
+const GLOW_GROWS: f32 = 34.;
+const GLOW_TURN: Duration = Duration::from_millis(560);
+
+/// Arc's loading pill at the page's top center, for a page without a toolbar (window/PageLoadGlow.tsx).
+fn load_glow(r: &Roles) -> AnyElement {
     div()
         .absolute()
-        .top(px(3.))
+        .top(px(GLOW))
         .left_0()
         .right_0()
         .flex()
         .justify_center()
         .child(
-            div().h(px(3.)).rounded(px(1.5)).bg(fill).with_animation(
-                "load-glow",
-                Animation::new(Duration::from_millis(560))
-                    .repeat()
-                    .with_easing(gpui::pulsating_between(0., 1.)),
-                |pill, t| pill.w(px(30. + 34. * t)),
-            ),
+            div()
+                .h(px(GLOW))
+                .rounded(px(GLOW / 2.))
+                .bg(ink(r.text_faint))
+                .with_animation(
+                    "load-glow",
+                    Animation::new(GLOW_TURN)
+                        .repeat()
+                        .with_easing(gpui::pulsating_between(0., 1.)),
+                    |pill, t| pill.w(px(GLOW_WIDTH + GLOW_GROWS * t)),
+                ),
         )
         .into_any_element()
 }
 
-/// The keys the card's fields take.
 /// The favicons of a held swipe's history list (SwipeOverlay.tsx DestinationList's useHistoryFavicons).
 fn swipe_favicons(
     view: &BrowserWindow,
@@ -1308,6 +1087,9 @@ fn swipe_favicons(
     })
 }
 
+/// How much a capsule about to go lightens its arrow.
+const SWIPE_WASH: f32 = 0.4;
+
 /// The capsule a swipe across the page pulls in from its edge (SwipeOverlay.tsx SwipeCapsule): it springs bigger with
 /// its arrow once letting go would go, springs open into the history list when held, and fades and shrinks away.
 fn swipe_capsule(
@@ -1321,7 +1103,7 @@ fn swipe_capsule(
     let (w, h) = ((f.width * f.scale) as f32, (f.height * f.scale) as f32);
     let x = (f.x + f.width * (1. - f.scale) / 2.) as f32;
     let top = (f.top + f.height * (1. - f.scale) / 2.) as f32;
-    let ink = if theme.dark { 0xFFFFFFD9 } else { 0x000000D9 };
+    let r = theme.roles(Ground::Panel);
     let mut capsule = div()
         .absolute()
         .top(gpui::relative(0.5))
@@ -1331,10 +1113,10 @@ fn swipe_capsule(
         .opacity(f.opacity as f32)
         .rounded(px(f.radius as f32 * f.scale as f32))
         .overflow_hidden()
-        .bg(color(&theme.panel))
-        .border(px(1.))
-        .border_color(rgba(if theme.dark { 0xFFFFFF26 } else { 0x00000020 }))
-        .shadow_lg()
+        .bg(ink(r.panel))
+        .border_1()
+        .border_color(ink(r.panel_edge))
+        .shadow(shadow(Depth::Floating, r.dark))
         .child(
             div()
                 .absolute()
@@ -1350,12 +1132,12 @@ fn swipe_capsule(
                         "chevron.right"
                     })
                     .size((28. * f.icon_scale * f.scale) as f32)
-                    .color(rgba(ink)),
+                    .color(ink(r.text)),
                 ),
         );
-    if !theme.dark && f.confirm > 0. {
-        let wash = (0.4 * f.confirm * 255.) as u32;
-        capsule = capsule.child(div().absolute().inset_0().bg(rgba(0xFFFFFF00 | wash)));
+    if !r.dark && f.confirm > 0. {
+        let wash = ink(r.panel).opacity(SWIPE_WASH * f.confirm as f32);
+        capsule = capsule.child(div().absolute().inset_0().bg(wash));
     }
     if let Some((items, picked, _)) = &swipe.list {
         let rows = items.iter().enumerate().map(|(i, item)| {
@@ -1363,17 +1145,17 @@ fn swipe_capsule(
             let icon = if item.offset == bay_runtime::history::Offset::NewTab {
                 Icon::new("plus.square")
                     .size(14.)
-                    .color(color(&theme.icon))
+                    .color(ink(r.icon))
                     .into_any_element()
             } else if let Some(image) = favicon {
                 gpui::img(image)
                     .size(px(16.))
-                    .rounded(px(4.))
+                    .rounded(px(corner::MARK))
                     .into_any_element()
             } else {
                 Icon::new("globe")
                     .size(14.)
-                    .color(color(&theme.icon))
+                    .color(ink(r.icon))
                     .into_any_element()
             };
             div()
@@ -1381,7 +1163,7 @@ fn swipe_capsule(
                 .px(px(18.))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(space::ITEM))
                 .child(
                     div()
                         .flex_none()
@@ -1392,19 +1174,14 @@ fn swipe_capsule(
                         .child(icon),
                 )
                 .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .text_size(px(13.))
-                        .text_color(color(if i == *picked {
-                            &theme.text_primary
-                        } else {
-                            &theme.text_secondary
-                        }))
-                        .child(SharedString::from(item.title.clone())),
+                    text(
+                        TextRole::Body,
+                        if i == *picked { r.text } else { r.text_second },
+                        item.title.clone(),
+                    )
+                    .flex_1()
+                    .min_w_0()
+                    .truncate(),
                 )
         });
         capsule = capsule.child(
@@ -1422,8 +1199,8 @@ fn swipe_capsule(
                         .right(px(8.))
                         .top(px((SWIPE_LIST_PAD + f.pill) as f32))
                         .h(px(SWIPE_LIST_ROW as f32))
-                        .rounded(px(10.))
-                        .bg(rgba(if theme.dark { 0xFFFFFF1A } else { 0x0000001A })),
+                        .rounded(px(corner::CONTROL))
+                        .bg(ink(r.selected)),
                 )
                 .children(rows),
         );

@@ -95,13 +95,13 @@ pub fn library_button(
                     .left(px(5.))
                     .right(px(5.))
                     .h(px(2.))
-                    .rounded(px(1.))
+                    .rounded_full()
                     .bg(ink(r.track))
                     .child(
                         div()
                             .h_full()
                             .w(relative(progress.fraction.max(0.08) as f32))
-                            .rounded(px(1.))
+                            .rounded_full()
                             .bg(ink(if progress.all_paused {
                                 r.text_faint
                             } else {

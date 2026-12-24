@@ -25,8 +25,10 @@ use crate::prompts::{ConfirmOptions, when_confirmed};
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-pub(crate) use address::{copy_page_url, url_menu};
-pub use address::{label, sidebar_field_accessories, toolbar_accessories, toolbar_padding};
+pub(crate) use address::{copy_page_url, toolbar_roles, url_menu};
+pub use address::{
+    label, sidebar_field_accessories, sidebar_label, toolbar_accessories, toolbar_padding,
+};
 pub use bay_widgets::copy_text;
 pub use bay_widgets::{fade_text, fade_text_over};
 pub use controls::sidebar_controls;

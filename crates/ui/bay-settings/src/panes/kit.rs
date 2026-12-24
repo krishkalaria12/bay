@@ -437,10 +437,7 @@ pub fn space_badge(
         .flex()
         .items_center()
         .justify_center()
-        .bg(color(swatch))
-        .when(size >= 22., |d| {
-            d.border(px(0.5)).border_color(color("rgba(0,0,0,0.12)"))
-        });
+        .bg(color(swatch));
     let badge = match icon.and_then(|i| i.strip_prefix("symbol:")) {
         Some(symbol) => badge.child(
             Icon::new(symbol)

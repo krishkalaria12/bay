@@ -14,12 +14,9 @@ use gpui::{
 };
 use serde_json::{Value, json};
 
-use super::{OnboardingView, tracked};
+use super::{OnboardingView, artwork, tracked};
 
-/// The intro's palette and pace.
-const PALETTE: [&str; 6] = [
-    "#0358F7", "#5092C7", "#E1E1FE", "#FFD400", "#FA3D1D", "#FD02F5",
-];
+/// The sweep's pace.
 const SPEED: f32 = 0.8;
 
 /// Whether this desktop has the intro's music.
@@ -41,7 +38,7 @@ impl Intro {
     pub fn new(session: u64, muted: bool) -> Self {
         Self {
             id: format!("onboarding-intro-{session}"),
-            sweep: Rc::new(PowerUp::new(&PALETTE, SPEED)),
+            sweep: Rc::new(PowerUp::new(&artwork::SWEEP, SPEED)),
             image: PowerUpImage::default(),
             started: false,
             at: bay_widgets::clock::now(),
@@ -109,11 +106,7 @@ pub(super) fn render(
             );
         }
     }
-    let (background, strength) = if roles.dark {
-        ("#000000", 0.9)
-    } else {
-        ("#FEFFFF", 0.6)
-    };
+    let (background, strength) = artwork::sweep_ground(roles.dark);
     let sweep = power_up::power_up(
         intro.sweep.clone(),
         intro.image.clone(),
@@ -164,7 +157,7 @@ pub(super) fn render(
                                         .relative()
                                         .top(px((1. - p) * 14.))
                                         .opacity(p)
-                                        .text_size(px(64.))
+                                        .text_size(px(artwork::WORDMARK))
                                         .font_weight(gpui::FontWeight::EXTRA_LIGHT)
                                         .text_color(title)
                                         .child(tracked::label(&letter.to_string(), -1.5))

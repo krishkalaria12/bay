@@ -14,14 +14,13 @@ use bay_widgets::ui::{
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, Context, IntoElement, ParentElement, SharedString, Styled, Window, div, img,
-    linear_color_stop, linear_gradient, prelude::FluentBuilder, px, relative,
+    prelude::FluentBuilder, px, relative,
 };
 use serde_json::Value;
 
 use super::OnboardingView;
-use super::ui::{
-    ProgressInks, StepParts, progress, space_color, step_layout, step_title, traffic_lights,
-};
+use super::artwork::{POSTMARK, STAMP, line, traffic_lights, window_picture};
+use super::ui::{ProgressInks, StepParts, progress, step_layout, step_title};
 use bay_host::HostExt;
 use bay_runtime::import_flow::toggle;
 
@@ -409,88 +408,6 @@ fn personalize(
     }
 }
 
-/// The window in miniature: its space's colors top to bottom, its tabs where the layout puts them (WindowPreview).
-fn window_picture(
-    roles: &Roles,
-    space: Option<&bay_state::model::Space>,
-    layout: &str,
-) -> AnyElement {
-    let theme = bay_theme::theme_for_rc(&bay_theme::space_theme_key(space, roles.dark, false));
-    let bar = PictureInks::new(roles).bar;
-    let line = |w: f32| div().h(px(6.)).w(relative(w)).rounded(px(3.)).bg(bar);
-    let card = color(&theme.card);
-    let sidebar = layout == "sidebar";
-    let chrome = if sidebar {
-        div()
-            .w(px(70.))
-            .pt(px(4.))
-            .flex()
-            .flex_col()
-            .gap(px(6.))
-            .child(traffic_lights(7., 4.).mb(px(6.)))
-            .child(div().h(px(16.)).w(relative(0.9)).rounded(px(5.)).bg(card))
-            .children([0.8, 0.6, 0.7].map(line))
-    } else {
-        div()
-            .h(px(18.))
-            .flex()
-            .items_center()
-            .gap(px(6.))
-            .child(traffic_lights(7., 4.).mr(px(6.)))
-            .child(div().h(px(14.)).w(px(56.)).rounded(px(5.)).bg(card))
-            .children((0..2).map(|_| div().h(px(6.)).w(px(44.)).rounded(px(3.)).bg(bar)))
-    };
-    div()
-        .w(px(280.))
-        .h(px(184.))
-        .rounded(px(corner::CARD))
-        .p(px(7.))
-        .gap(px(6.))
-        .border(px(1.))
-        .border_color(ink(roles.group_edge))
-        .overflow_hidden()
-        .relative()
-        .bg(color(&theme.window_tint[0]))
-        .flex()
-        .when(!sidebar, |d| d.flex_col())
-        // The gradient ends 12 pt above the foot, and the top color shows below it.
-        .when(theme.window_tint[0] != theme.window_tint[1], |d| {
-            d.child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .right_0()
-                    .h(px(170.))
-                    .bg(linear_gradient(
-                        180.,
-                        linear_color_stop(color(&theme.window_tint[0]), 0.),
-                        linear_color_stop(color(&theme.window_tint[1]), 1.),
-                    )),
-            )
-        })
-        .child(chrome)
-        .child(
-            div()
-                .flex_1()
-                .rounded(px(7.))
-                .bg(card)
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    div()
-                        .w(relative(0.62))
-                        .h(px(22.))
-                        .rounded(px(7.))
-                        .bg(ink(roles.ground[0]))
-                        .border(px(1.))
-                        .border_color(color(&format!("{}99", space_color(space)))),
-                ),
-        )
-        .into_any_element()
-}
-
 /// A dashed line, dashes and gaps three widths long as AppKit draws them. GPUI fills a rotated quad's border as a solid
 /// path, so the postcard's and receipt's dashes are separate fills.
 fn dashes(vertical: bool, width: f32, color: gpui::Rgba) -> gpui::Div {
@@ -720,7 +637,7 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
         let cell = div()
             .w(px(64.))
             .h(px(40.))
-            .rounded(px(9.))
+            .rounded(px(corner::CONTROL))
             .flex()
             .items_center()
             .justify_center();
@@ -754,8 +671,8 @@ fn pinned(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
                 .flex()
                 .items_center()
                 .gap(px(8.))
-                .child(div().size(px(12.)).rounded(px(3.)).bg(bar))
-                .child(div().h(px(6.)).w(relative(w)).rounded(px(3.)).bg(bar))
+                .child(div().size(px(12.)).rounded(px(corner::MARK)).bg(bar))
+                .child(line(relative(w), bar))
         }));
     let title = logic::pinned_titles(picked.len()).0;
     StepParts {
@@ -847,7 +764,7 @@ fn receipt(roles: &Roles, on: bool) -> AnyElement {
             .child(dashes(false, 1., ink(roles.group_edge)))
     };
     let stamp = if on {
-        color("#2F9E5B")
+        color(STAMP)
     } else {
         ink(roles.text_faint)
     };
@@ -923,7 +840,7 @@ fn receipt(roles: &Roles, on: bool) -> AnyElement {
                     .px(px(8.))
                     .py(px(3.))
                     .border(px(1.5))
-                    .rounded(px(3.))
+                    .rounded(px(corner::MARK))
                     .border_color(stamp)
                     .font_weight(gpui::FontWeight::BOLD)
                     .text_color(stamp)
@@ -1194,7 +1111,7 @@ fn postcard(roles: &Roles, lines: &[String]) -> AnyElement {
                 .flex()
                 .items_center()
                 .justify_center()
-                .text_size(px(6.))
+                .text_size(px(POSTMARK))
                 .font_weight(gpui::FontWeight::BOLD)
                 .text_color(ink(roles.text_faint))
                 .child("WELCOME"),

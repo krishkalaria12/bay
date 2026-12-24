@@ -3,7 +3,6 @@
 
 pub mod a11y;
 pub mod clock;
-pub mod controls;
 pub mod frames;
 
 pub mod motion;
@@ -68,20 +67,7 @@ pub fn copy_text(text: &str, cx: &mut gpui::App) {
 /// A theme colour ("#RRGGBBAA", "rgba(…)") as GPUI's; transparent for text that isn't a colour.
 #[inline]
 pub fn color(text: &str) -> gpui::Rgba {
-    bay_theme::parse_color(text).map_or(
-        gpui::Rgba {
-            r: 0.0,
-            g: 0.0,
-            b: 0.0,
-            a: 0.0,
-        },
-        |c| gpui::Rgba {
-            r: c.r,
-            g: c.g,
-            b: c.b,
-            a: c.a,
-        },
-    )
+    bay_theme::parse_color(text).map_or_else(gpui::Rgba::default, ui::ink)
 }
 
 mod rounded_page;

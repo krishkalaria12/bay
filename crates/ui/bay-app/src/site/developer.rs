@@ -2,9 +2,13 @@
 
 use bay_runtime::site::developer::{self as model, Message, Run};
 use bay_theme::Theme;
-use bay_widgets::ui::{Question, SurfaceRole, icon_tile, solid_look};
-use bay_widgets::{Icon, color};
-use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::color;
+use bay_widgets::ui::{
+    IconButton, IconButtonSize, Question, SurfaceRole, icon_tile, ink, picture_button, solid_look,
+    typed,
+};
+use gpui::{AnyElement, App, Context, Entity, div, prelude::*, px};
 use serde_json::Value;
 
 use super::{copy_text, state};
@@ -159,6 +163,12 @@ pub fn answer(shell: &Entity<Shell>, tab: &str, on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The colors that read on the bar over the tab's page.
+fn bar_roles(view: &BrowserWindow, theme: &Theme, tab: &str, cx: &App) -> Roles {
+    let tab = view.shell.read(cx).store.tabs.get(tab);
+    super::toolbar_roles(theme, tab.map_or("", |t| &t.url))
+}
+
 /// Inspector, DevTools and screenshot buttons beside a developer address.
 pub fn buttons(
     view: &BrowserWindow,
@@ -167,6 +177,7 @@ pub fn buttons(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let inspecting = state(cx).developer.inspecting(tab);
+    let r = &bar_roles(view, theme, tab, cx);
     let buttons = [
         (
             "inspect",
@@ -188,22 +199,9 @@ pub fn buttons(
     .into_iter()
     .map(|(action, icon, title)| {
         let (shell, tab) = (view.shell.clone(), tab.to_owned());
-        div()
-            .id(SharedString::from(format!("developer-{action}")))
-            .size(px(26.))
-            .flex_none()
-            .rounded(px(7.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(action == "inspect" && inspecting, |d| {
-                d.bg(color(&theme.toolbar_pressed))
-            })
-            .hover(|d| d.bg(color(&theme.toolbar_hover)))
-            .role(gpui::Role::Button)
-            .aria_label(title)
-            .tooltip(bay_widgets::tooltip(title))
-            .child(Icon::new(icon).size(13.).color(color(&theme.icon)))
+        IconButton::new(format!("developer-{action}"), icon, title, r)
+            .size(IconButtonSize::Small)
+            .on(action == "inspect" && inspecting)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 match action {
@@ -226,7 +224,7 @@ pub fn buttons(
     div()
         .flex()
         .items_center()
-        .gap(px(2.))
+        .gap(px(space::HAIR))
         .children(buttons)
         .into_any_element()
 }
@@ -246,6 +244,8 @@ pub fn bar(
         .get(tab)
         .map(|t| t.url.clone())
         .unwrap_or_default();
+    let r = &super::toolbar_roles(theme, &url);
+    let hovered = ink(r.hovered);
     let (shell, window, address) = (view.shell.clone(), view.id.clone(), url.clone());
     let controls = (view.shell.clone(), tab.to_owned());
     div()
@@ -253,44 +253,37 @@ pub fn bar(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(2.))
-        .px(px(6.))
+        .gap(px(space::HAIR))
+        .px(px(space::LABEL))
         .bg(color(&theme.card))
-        .child(
-            div()
-                .id("developer-address")
+        .child(picture_button(
+            typed(div().id("developer-address"), TextRole::Support)
                 .flex_1()
                 .min_w_0()
-                .h(px(28.))
-                .px(px(8.))
-                .rounded(px(7.))
-                .text_size(px(12.))
+                .h(px(IconButtonSize::Regular.side()))
+                .px(px(space::SMALL))
+                .rounded(px(corner::CONTROL))
                 .font_family(bay_widgets::tokens::mono_font())
-                .text_color(color(&theme.text_primary))
-                .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                .child(super::fade_text(url))
-                .on_click(move |_, _, cx| {
-                    update_store(&shell, cx, |b| b.open_panel(&window, &address));
-                }),
-        )
+                .text_color(ink(r.text))
+                .hover(move |d| d.bg(hovered))
+                .child(super::fade_text(url)),
+            "Address",
+            corner::CONTROL,
+            r,
+            move |_, _, cx| {
+                update_store(&shell, cx, |b| b.open_panel(&window, &address));
+            },
+        ))
         .child(buttons(view, theme, tab, cx))
         .child(
-            div()
-                .id("developer-controls")
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                .role(gpui::Role::Button)
-                .aria_label("Site Controls")
-                .child(
-                    Icon::new("slider.horizontal.3")
-                        .size(13.)
-                        .color(color(&theme.icon)),
-                )
-                .on_click(move |_, _, cx| super::open_controls(&controls.0, &controls.1, cx)),
+            IconButton::new(
+                "developer-controls",
+                "slider.horizontal.3",
+                "Site Controls",
+                r,
+            )
+            .size(IconButtonSize::Small)
+            .on_click(move |_, _, cx| super::open_controls(&controls.0, &controls.1, cx)),
         )
         .into_any_element()
 }
