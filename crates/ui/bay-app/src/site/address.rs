@@ -239,7 +239,7 @@ fn warning(shell: &Entity<Shell>, r: &Roles, tab_id: &str, level: Level) -> AnyE
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .child(field_button(
             "address-insecure",
-            "lock.open.trianglebadge.exclamationmark.fill",
+            "exclamationmark.triangle.fill",
             "Connection is not secure",
             &roles,
             move |cx| toggle(&shell, &tab, Popover::SiteControls, cx),
@@ -513,9 +513,9 @@ pub fn copy_page_url(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let clean = bay_core::input::clean::clean_url(&tab.url);
     copy_text(&clean, cx);
     let title = if clean == tab.url {
-        "Copied current URL"
+        "Copied link"
     } else {
-        "Copied a clean link without trackers"
+        "Copied link without trackers"
     };
     super::when_answered(rx, cx, move |answer, cx| {
         let selected = answer.flatten().as_deref() == Some("true");

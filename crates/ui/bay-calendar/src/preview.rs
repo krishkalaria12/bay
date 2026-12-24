@@ -61,7 +61,7 @@ pub(super) fn overlapping_avatars(people: &[&Participant], size: f32, r: &Roles)
         .children(people.iter().take(3).enumerate().map(|(i, p)| {
             let name = if p.name.is_empty() { &p.email } else { &p.name };
             div()
-                .when(i > 0, |d| d.ml(px(-size * 0.35)))
+                .when(i > 0, |d| d.ml(px(-size * 0.2)))
                 .rounded_full()
                 .border(px(1.5))
                 .border_color(ink(r.panel))

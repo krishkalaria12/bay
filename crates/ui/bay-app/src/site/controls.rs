@@ -167,6 +167,7 @@ fn panel(
         .pb_0()
         .flex()
         .flex_col()
+        .min_h_0()
         .max_h(px((max_height - FOOTER).max(0.)))
         .overflow_y_scroll();
     if site.repair_open {
@@ -202,12 +203,6 @@ fn panel(
                 .px(px(space::SMALL))
                 .py(px(space::TIGHT)),
         );
-    }
-    if site.certificate_open {
-        scroll = scroll.child(connection_row(r, tab_id, site));
-        if let Some(security) = site.security.as_ref().filter(|s| s.certificate.is_some()) {
-            scroll = scroll.child(certificate(r, security));
-        }
     }
     if site.details_open {
         scroll = scroll.child(details(
@@ -250,12 +245,28 @@ fn panel(
                 ),
             )
     };
+    let line = || separator(r).mx(px(GAP + space::SMALL));
+    // Right over the footer's row that opens it, however far the rest is scrolled.
+    let connection = site.certificate_open.then(|| {
+        let security = site.security.as_ref().filter(|s| s.certificate.is_some());
+        div()
+            .id("site-connection-details")
+            .flex_none()
+            .max_h(px(max_height / 2.))
+            .overflow_y_scroll()
+            .px(px(GAP))
+            .child(connection_row(r, tab_id, site))
+            .children(security.map(|security| certificate(r, security)))
+    });
     Some(
         div()
+            .max_h(px(max_height))
             .flex()
             .flex_col()
             .child(scroll)
-            .child(separator(r).mx(px(GAP + space::SMALL)))
+            .children(connection.is_some().then(line))
+            .children(connection)
+            .child(line())
             .child(footer.px(px(GAP)).pb(px(GAP)))
             .into_any_element(),
     )
@@ -417,7 +428,12 @@ fn extensions(
             run_more(&s1, &t1, "manage", cx);
         });
     vec![
-        heading(r, "Extensions", Some(manage.into_any_element())),
+        // Its words end where the tiles do, not its padding.
+        heading(
+            r,
+            "Extensions",
+            Some(div().mr(px(-space::SMALL)).child(manage).into_any_element()),
+        ),
         div()
             .flex_none()
             .flex()
@@ -454,7 +470,7 @@ fn this_site(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let webkit = shell.read(cx).store.tab_engine(tab_id) == bay_state::store::WEBKIT;
-    let detail = blocker_detail(site.blocker, if webkit { 0 } else { blocked });
+    let detail = blocker_detail(site.blocker, (!webkit).then_some(blocked));
     let blocker_switch = site.blocker.filter(|b| b.enabled).map(|b| {
         let (shell, tab) = (shell.clone(), tab_id.to_owned());
         Switch::new("site-blocker", "Block ads and trackers", !b.allowed, r).on_click(
@@ -480,7 +496,7 @@ fn this_site(
         .child(heading(r, "This site", None))
         .child(
             MenuRow::new("site-repair", "Repair This Site", r)
-                .icon("arrow.clockwise")
+                .icon("wrench.and.screwdriver")
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     let site = state(cx).tabs.tab(&repair_tab);

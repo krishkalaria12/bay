@@ -371,7 +371,7 @@ pub fn bar(
             .into_any_element()
     };
     let icon: AnyElement = if insecure {
-        symbol("lock.open.trianglebadge.exclamationmark.fill")
+        symbol("exclamationmark.triangle.fill")
     } else if url.is_empty() {
         symbol("magnifyingglass")
     } else {

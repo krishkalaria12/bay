@@ -13,11 +13,11 @@ use bay_theme::design::{TextRole, space};
 use bay_widgets::Icon;
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{
-    IconButton, IconButtonSize, Surface, SurfaceRole, ink, solid_look, style_field, text,
+    IconButton, IconButtonSize, Popover, Side, SurfaceRole, ink, solid_look, style_field, text,
 };
 use gpui::{
     AnyElement, App, AppContext, AsyncApp, Context, Entity, Focusable, InteractiveElement,
-    IntoElement, ParentElement, Role, StatefulInteractiveElement, Styled, Window, actions, div, px,
+    IntoElement, ParentElement, StatefulInteractiveElement, Styled, Window, actions, div, px,
 };
 use serde_json::json;
 
@@ -221,45 +221,47 @@ pub fn card(
     let done = IconButton::new("ask-close", "xmark", "Done (Esc)", r)
         .size(IconButtonSize::Small)
         .on_click(move |_, window, cx| close(&button_shell, &button_tab, window, cx));
+    let margin = bay_runtime::find_bar::MARGIN;
+    let card = Popover::new(
+        "ask-page",
+        "Ask About This Page",
+        &look,
+        Side::Right(margin),
+        margin,
+    )
+    .width(380.)
+    .child(
+        div()
+            .p(px(space::ROW))
+            .flex()
+            .flex_col()
+            .gap(px(space::SMALL))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SMALL))
+                    .child(
+                        Icon::new("sparkles")
+                            .size(TextRole::Body.size())
+                            .color(ink(r.icon)),
+                    )
+                    .child(div().flex_1().min_w_0().child(field))
+                    .child(done),
+            )
+            .child(foot),
+    );
     Some(
         div()
-            .id("ask-page")
             .absolute()
-            .top(px(space::HAIR))
-            .right(px(space::SMALL))
-            .w(px(380.))
+            .inset_0()
             .key_context("AskPage")
-            .occlude()
-            .role(Role::Dialog)
-            .aria_label("Ask About This Page")
             .on_action(move |_: &AskSubmit, _, cx| {
                 let question = submit_field.read(cx).text().to_owned();
                 ask(submit_shell.clone(), &submit_tab, &question, cx);
             })
             .on_action(move |_: &AskClose, window, cx| close(&close_shell, &close_tab, window, cx))
-            .child(
-                Surface::new("ask-surface", &look).child(
-                    div()
-                        .p(px(space::ROW))
-                        .flex()
-                        .flex_col()
-                        .gap(px(space::SMALL))
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .gap(px(space::SMALL))
-                                .child(
-                                    Icon::new("sparkles")
-                                        .size(TextRole::Body.size())
-                                        .color(ink(r.icon)),
-                                )
-                                .child(div().flex_1().min_w_0().child(field))
-                                .child(done),
-                        )
-                        .child(foot),
-                ),
-            )
+            .child(card)
             .into_any_element(),
     )
 }

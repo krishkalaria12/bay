@@ -3,10 +3,11 @@
 
 use std::time::Duration;
 
-use bay_core::input::url::host_of;
+use bay_core::input::url::{host_of, url_for_display};
 use bay_runtime::site::TabSite;
 use bay_runtime::site::link_preview::{
-    CARD_WIDTH, LOADING, PREVIEW_TIMEOUT_MS, UNREACHABLE, card_origin, request, summary_from_answer,
+    CARD_WIDTH, LOADING, PREVIEW_TIMEOUT_MS, Summary, UNREACHABLE, card_origin, request,
+    summary_from_answer,
 };
 use bay_theme::Theme;
 use bay_theme::design::TextRole;
@@ -19,7 +20,7 @@ use crate::app::{Shell, update_store};
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-fn answered(tab_id: &str, generation: u64, summary: String, cx: &mut App) {
+fn answered(tab_id: &str, generation: u64, summary: Summary, cx: &mut App) {
     if state(cx).tabs.preview_answered(tab_id, generation, summary) {
         cx.refresh_windows();
     }
@@ -29,7 +30,7 @@ fn answered(tab_id: &str, generation: u64, summary: String, cx: &mut App) {
 pub fn fetch(tab_id: &str, url: &str, generation: u64, cx: &mut App) {
     let spec = match request(url) {
         Ok(spec) => spec,
-        Err(now) => return answered(tab_id, generation, now.to_owned(), cx),
+        Err(now) => return answered(tab_id, generation, Summary::note(now), cx),
     };
     let (tx, rx) = futures::channel::oneshot::channel::<Option<String>>();
     crate::platform::net::request(&spec.to_string(), move |answer| {
@@ -52,7 +53,7 @@ pub fn fetch(tab_id: &str, url: &str, generation: u64, cx: &mut App) {
                 .preview
                 .is_some_and(|p| p.generation == generation && p.summary.is_none());
             if waiting {
-                answered(&id, generation, UNREACHABLE.to_owned(), cx);
+                answered(&id, generation, Summary::note(UNREACHABLE), cx);
             }
         });
     })
@@ -107,7 +108,7 @@ pub fn card(
     let summary = preview
         .summary
         .clone()
-        .unwrap_or_else(|| LOADING.to_owned());
+        .unwrap_or_else(|| Summary::note(LOADING));
     let look = solid_look(SurfaceRole::Popover, theme);
     let r = &look.roles;
     let press = |action: &'static str| {
@@ -118,9 +119,14 @@ pub fn card(
         }
     };
     let url = &preview.link.url;
-    let question = Question::new(host_of(url), &look)
-        .message(summary)
-        .detail(text(TextRole::Support, r.text_second, url.clone()).line_clamp(2))
+    let title = if summary.title.is_empty() {
+        host_of(url)
+    } else {
+        summary.title
+    };
+    let question = Question::new(title, &look)
+        .message(summary.text)
+        .detail(text(TextRole::Support, r.text_second, url_for_display(url)).line_clamp(2))
         .answer(Button::new("preview-copy", "Copy Link", r).on_click(press("copy")))
         .answer(Button::new("preview-peek", "Peek", r).on_click(press("peek")))
         .answer(
