@@ -38,7 +38,7 @@ layer below `ui`, and keeps async runtimes and HTTP clients out of shipped code 
 | `app` | The desktop app's headless orchestration: plans the store asks for (windows, pages, engine calls), sync, and the dev harness's in-app side (bay-dev, linked only with bay-app's `harness` feature, which no released build has). Deterministic and tested against the store alone. | bay-runtime, bay-script-engine, bay-sync-engine, bay-dev |
 | `ui` | GPUI. The app, its widgets, and its host adapters. | bay-app, bay-calendar, bay-capture, bay-command-bar, bay-extensions, bay-host, bay-import-ui, bay-library, bay-live-ui, bay-media, bay-new-tab, bay-onboarding, bay-pages, bay-platform, bay-plugins-ui, bay-settings, bay-space-panel, bay-translate, bay-widgets |
 | `ffi` | The static libraries the native hosts link. | bay-desktop (C ABI of the core crates), bay-desktop-app (that plus the GPUI app) |
-| `tools` | Command-line programs. | bay-cli, uniffi-bindgen, xtask |
+| `tools` | Command-line programs. | bay-cli, bay-plugin-network, uniffi-bindgen, xtask |
 
 The sync relay (`apps/sync-relay`) may depend only on `core`. It shares its wire format with every device through
 `bay-sync-protocol`.
@@ -132,8 +132,9 @@ bay-app, bay-library and bay-platform also exercise engine-free modules directly
 - **bay-plugins** validates manifests, grants and protocol messages. **bay-runtime** stages approved
   installs, supervises plugin processes and checks browser actions against the store. Each generation owns
   its disk grants, network streams, local programs, workers and timers through `plugin_resources`.
-  The bundled CLI runs the network transport in a helper process so HTTP and async runtime dependencies
-  stay in the tools layer. It receives approved requests over private pipes.
+  **bay-plugin-network** runs the network transport in a helper process so HTTP and async runtime dependencies
+  stay in the tools layer. It receives approved requests over private pipes. The Mac app bundles it as its own
+  program. Windows and Linux start their bundled `bay`, which links the same crate.
 - **bay-script-engine** runs v2 JavaScript in a child process and shares TypeScript transformation
   with the CLI. Browser access goes through requests to the parent.
 - **bay-plugins-ui** owns the desktop plugin service, installation prompts, Settings pane, recovery,

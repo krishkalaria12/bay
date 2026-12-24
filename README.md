@@ -313,7 +313,7 @@ crates/               One Cargo workspace (root Cargo.toml); layers in ARCHITECT
   platform/           OS and engine adapters: Chromium/NNCore, secrets
   ui/                 The GPUI desktop app, its widgets, and its host adapters (bay-platform)
   ffi/                The C libraries the native hosts link
-  tools/              The bay CLI, the dev harness, UniFFI's generator, xtask
+  tools/              The bay CLI, the plugins' network helper, the dev harness, UniFFI's generator, xtask
 third_party/          adblock-rust and GPUI crates with Bay's changes
 apps/
   cli/                Packaging for the Rust bay command
