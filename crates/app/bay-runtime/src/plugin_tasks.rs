@@ -3,6 +3,7 @@
 //! transport, globals, grants, log sink or user activation.
 use crate::plugin_policy::named;
 use crate::plugin_process::{HostEvent, PluginHost};
+use crate::plugin_resources::caught;
 use async_channel::{Receiver, Sender};
 use bay_plugins::capabilities::CapabilityKind;
 use bay_plugins::manifest::Manifest;
@@ -179,7 +180,16 @@ impl Tasks {
                     let shared = self.shared.clone();
                     std::thread::Builder::new()
                         .name("plugin-timers".into())
-                        .spawn(move || shared.schedule())
+                        .spawn(move || {
+                            // Let the next timer start a new scheduler after a panic.
+                            let ended = caught(|| {
+                                shared.schedule();
+                                Ok(())
+                            });
+                            if ended.is_err() {
+                                shared.lock().scheduling = false;
+                            }
+                        })
                         .map_err(|_| "Cannot start plugin timer")?;
                     state.scheduling = true;
                 }
@@ -229,7 +239,7 @@ impl Tasks {
                     state.workers.insert(id, None);
                     id
                 };
-                let answer = self.run(id, source, input);
+                let answer = caught(|| self.run(id, source, input));
                 let mut state = self.shared.lock();
                 let worker = state.workers.remove(&id);
                 let stopped = state.stopped;
@@ -317,6 +327,29 @@ mod tests {
         assert_eq!(tasks.diagnostics(), ["Worker #7 · launching"]);
         tasks.shared.lock().workers.remove(&7);
         assert!(tasks.diagnostics().is_empty());
+    }
+
+    #[test]
+    fn a_panicking_scheduler_is_replaced_by_the_next_timer() {
+        use crate::plugin_resources::tests::send_will_panic;
+
+        let tasks = Tasks::new(PathBuf::new());
+        let grants = granted();
+        let set = || tasks.call(&grants, "timers.set", json!({"name":"clock","ms":10}));
+        let events = tasks.events();
+        send_will_panic(&events);
+        let first = set().unwrap();
+        let until = Instant::now() + Duration::from_secs(3);
+        while tasks.shared.lock().scheduling {
+            assert!(Instant::now() < until, "The scheduler never ended");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        assert_eq!(tasks.events().try_recv().unwrap()["data"]["id"], first);
+        let second = set().unwrap();
+        assert_eq!(
+            tasks.events().recv_blocking().unwrap()["data"]["id"],
+            second
+        );
     }
 
     #[test]

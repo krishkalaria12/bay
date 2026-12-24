@@ -147,14 +147,14 @@ impl Disk {
         if name.is_empty() || name.len() > 100 || matches!(name, "private" | "profile") {
             return Err(INVALID.into());
         }
-        let _lock = TRANSACTION.lock().map_err(|_| IO_ERROR)?;
+        let _lock = lock(&TRANSACTION);
         self.active()?;
         let dir = child(&self.data(false)?, &digest(name))?;
         self.insert_grant(name, dir)
     }
 
     fn insert_grant(&self, name: &str, dir: Dir) -> Result<()> {
-        let mut grants = self.grants.lock().map_err(|_| IO_ERROR)?;
+        let mut grants = lock(&self.grants);
         self.active()?;
         if grants.len() >= 16 && !grants.contains_key(name) {
             return Err(QUOTA.into());
@@ -192,9 +192,7 @@ impl Disk {
             }
             child(&self.data(root == "profile")?, "files")?
         } else {
-            self.grants
-                .lock()
-                .map_err(|_| IO_ERROR)?
+            lock(&self.grants)
                 .get(root)
                 .ok_or(DENIED)?
                 .try_clone()
