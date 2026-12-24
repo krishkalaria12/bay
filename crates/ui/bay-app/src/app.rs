@@ -258,6 +258,7 @@ pub(crate) fn launch() {
     }
     let app = host::application().run_embedded(|cx| {
         bay_widgets::text_input::bind_keys(cx);
+        cx.set_hover_fade(Duration::from_secs_f64(bay_theme::design::motion::HOVER));
         crate::platform::a11y::start(cx);
         crate::platform::caption::set_button_observer(|_| {
             crate::diagnostics::hit("window_caption_clicks");
@@ -859,13 +860,13 @@ impl Shell {
             return;
         }
         let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
-        let mut options = crate::prompts::ConfirmOptions::new(
+        let options = crate::prompts::ConfirmOptions::new(
             &format!("Close {count} tabs?"),
             &message,
-            "Close All Tabs",
+            &format!("Close {count} Tabs"),
         )
+        .always("Always Close Tabs")
         .within(window_id);
-        options.suppression = Some("Don’t ask me again".to_owned());
         crate::prompts::confirm(options, cx, move |confirmed, suppressed, cx| {
             crate::prompts::change_store(cx, move |b| {
                 if suppressed {
@@ -935,7 +936,7 @@ impl Shell {
                         "Are you sure you want to quit Bay?",
                         "Your windows and tabs will be restored the next time you open it.",
                         "Quit",
-                        Some("Don't ask again"),
+                        Some("Don’t ask again"),
                         move |ok, suppressed| done((ok, suppressed)),
                     )
                 },
@@ -1380,7 +1381,7 @@ impl Shell {
             crate::extensions::follow(
                 &self.store,
                 |tab| {
-                    self.live(tab).map(|live| bay_media::Page {
+                    self.live(tab).map(|live| bay_platform::LivePage {
                         view: live.page(),
                         document: live.document_stamp(),
                     })
@@ -1475,18 +1476,27 @@ impl Shell {
     }
 
     fn sync_visibility(&mut self, cx: &mut Context<Self>) {
-        let before_hidden = self.lifecycle.frozen.len();
+        let before_frozen = self.lifecycle.frozen.len();
+        let before_hidden = self.lifecycle.hidden_count();
         self.lifecycle
             .track_shown(&self.store, self.live.keys(), self.store.now());
+        let mut visibility_changed = self.lifecycle.frozen.len() != before_frozen
+            || self.lifecycle.hidden_count() != before_hidden;
         for (id, live) in &mut self.live {
-            if self.lifecycle.is_shown(id) && live.last_visible.get() != Some(true) {
+            let shown = self.lifecycle.is_shown(id);
+            if live.last_visible.get() != Some(shown) {
+                visibility_changed = true;
+            }
+            if shown && live.last_visible.get() != Some(true) {
                 self.sleep_queue.cancel(id);
                 live.sleep_reason = None;
             }
         }
         self.advance_sleep();
         self.show_pages(cx);
-        if self.live.len() > 1 || self.lifecycle.frozen.len() != before_hidden {
+        if visibility_changed
+            && (self.live.len() > 1 || self.lifecycle.frozen.len() != before_frozen)
+        {
             kick_tick();
         }
     }
@@ -1740,6 +1750,7 @@ impl Shell {
                 |_| {},
             ),
             Effect::EndPrivateSession { space_id } => {
+                self.engine.forget_profile_icons(&space_id);
                 crate::page_engines::end_private_session(self, &space_id)
             }
             other => log_unhandled(&other),
@@ -2142,7 +2153,9 @@ impl Shell {
                 }
                 match &event {
                     PageEvent::Discarded { .. } => {
-                        self.sleep_queue.cancel(&tab_id);
+                        if self.sleep_queue.discarded(&tab_id) {
+                            self.tab_command(&tab_id, "reload");
+                        }
                         if !was_discarded {
                             self.tab_metric(&tab_id, "tab_sleep");
                         }
@@ -2151,6 +2164,12 @@ impl Shell {
                         self.tab_metric(&tab_id, "tab_wake");
                     }
                     _ => {}
+                }
+                if let PageEvent::TabOut { backwards } = event
+                    && let Some(live) = self.live.get(&tab_id)
+                {
+                    let native = live.native.clone();
+                    return cx.defer(move |cx| native.tab_out(backwards, cx));
                 }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
@@ -2370,7 +2389,12 @@ impl Shell {
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
-            Inbound::App(AppEvent::Quit) => self.quit(cx),
+            Inbound::App(AppEvent::Quit) => {
+                cx.defer(|cx| {
+                    crate::cli::emit_control_event("app.quitting", serde_json::json!({}), cx)
+                });
+                self.quit(cx);
+            }
             Inbound::App(AppEvent::QuitCancelled) => {
                 if self.quitting {
                     self.quitting = false;
@@ -2403,7 +2427,18 @@ impl Shell {
                     let shell = cx.entity();
                     cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
                 }
-                cx.defer(move |cx| crate::extensions::set_active(active, cx));
+                cx.defer(move |cx| {
+                    crate::extensions::set_active(active, cx);
+                    crate::cli::emit_control_event(
+                        if active {
+                            "app.activated"
+                        } else {
+                            "app.deactivated"
+                        },
+                        serde_json::json!({}),
+                        cx,
+                    );
+                });
             }
             Inbound::App(AppEvent::Pressure(level)) => {
                 use bay_runtime::lifecycle::Pressure;
@@ -2483,6 +2518,9 @@ impl Shell {
 
     /// The window showing the tab draws again: what changed is drawn only by the tab's pane.
     fn redraw_pane(&self, tab_id: &str, cx: &mut Context<Self>) {
+        if !self.lifecycle.is_shown(tab_id) {
+            return;
+        }
         let window = self
             .pages
             .window_of(tab_id)
@@ -2601,7 +2639,7 @@ impl Shell {
         crate::plugins::shutdown();
         crate::sync::prepare_quit();
         crate::telemetry::prepare_quit();
-        self.engine.write_bookmark_cache(&self.store);
+        self.engine.flush_bookmark_cache(&self.store);
         if let Some(saver) = &mut self.saver
             && let Err(error) = saver.flush(&self.store)
         {
@@ -2775,6 +2813,10 @@ impl Shell {
             changed |= harness.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
                     "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "glass" => Some(Ok(crate::overlay_probe::glass(command, cx))),
+                    #[cfg(debug_assertions)]
+                    "gallery" => Some(Ok(crate::gallery_pictures::dev(command, cx))),
                     "changes" => {
                         let shell = cx.entity();
                         Some(Ok(crate::change_probe::dev(&shell, command, cx)))
@@ -3139,7 +3181,8 @@ impl Shell {
                     }
                     // The bay command's side (cli::dev): `{"app": "cli"}` reads, `"do": …` acts once this poll is done.
                     "settings" => {
-                        if command.get("setting").is_some() || command.get("sheet").is_some() {
+                        let asked = ["setting", "sheet", "search", "reduceMotion", "recordMotion"];
+                        if asked.iter().any(|key| command.get(key).is_some()) {
                             let (entity, request) = (cx.entity(), command.clone());
                             cx.defer(move |cx| {
                                 let host = crate::settings_host::host(&entity, cx);
@@ -3574,9 +3617,7 @@ fn prewarm_ui_resources() {
             ("safari", 20.0, 400),
         ];
         for section in bay_runtime::settings_nav::SECTIONS {
-            for item in section {
-                symbols.push((item.icon, 12.0, 600));
-            }
+            symbols.push((section.look().icon, 11.0, 600));
         }
         bay_widgets::prewarm_symbols(&symbols);
     });

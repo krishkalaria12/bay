@@ -265,7 +265,7 @@ void Settle(Session session, Reply reply, Check landed, int checks_left) {
               return reply.Ok();
             }
             if (checks_left <= 1) {
-              return reply.Error("The password store didn't take the change");
+              return reply.Error("The password store didn’t take the change");
             }
             base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
                 FROM_HERE,
@@ -420,7 +420,7 @@ NN_ENGINE_CALL(nn_passwords_add) {
                     base::UTF8ToUTF16(password), /*note=*/u"",
                     /*use_account_store=*/false)) {
               return reply.Error(
-                  "Could not save the password (invalid, or already saved)");
+                  "Couldn’t save the password (invalid, or already saved)");
             }
             bay::Settle(
                 std::move(session), std::move(reply),
@@ -465,7 +465,7 @@ NN_ENGINE_CALL(nn_passwords_update) {
                         change.password = base::UTF16ToUTF8(*new_password);
                       }
                       if (!session.delegate->ChangeCredential(change)) {
-                        return reply.Error("Could not change the password");
+                        return reply.Error("Couldn’t change the password");
                       }
                       bay::Settle(
                           std::move(session), std::move(reply),

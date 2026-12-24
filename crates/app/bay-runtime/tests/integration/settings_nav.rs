@@ -1,6 +1,6 @@
-//! The settings window's panes and Back and Forward (components/settings/SettingsWindow.tsx, windows.ts).
+//! The settings window's sections and pages, its search, and Back and Forward.
 
-use bay_runtime::settings_nav::{Nav, item_of, search};
+use bay_runtime::settings_nav::{Found, Nav, Need, PAGES, Page, SECTIONS, Setting, find, moved};
 
 #[test]
 fn back_and_forward_walk_the_panes_seen() {
@@ -28,53 +28,161 @@ fn back_and_forward_walk_the_panes_seen() {
     assert_eq!(nav.pane, "general", "an unknown pane is General");
 }
 
-#[test]
-fn a_search_finds_panes_by_title_and_words() {
-    assert_eq!(search("").iter().map(Vec::len).sum::<usize>(), 17);
-    let found: Vec<&str> = search("cookies").remove(0).iter().map(|i| i.id).collect();
-    assert_eq!(found, ["privacy"]);
-    assert_eq!(search("TAB").remove(0)[0].id, "tabs");
-    assert_eq!(item_of("privacy").title, "Privacy");
+fn found(query: &str) -> Vec<Found> {
+    find(query, |_| true)
+}
+
+fn first(query: &str) -> Found {
+    found(query)[0]
 }
 
 #[test]
-fn a_search_finds_single_settings_titles_first() {
-    use bay_runtime::settings_nav::{find_settings, settings};
-    assert!(settings().len() > 80);
-    assert!(
-        settings().iter().any(|e| e.pane == "engines"),
-        "WebKit's engine settings are searchable"
-    );
-    assert!(find_settings("w").is_empty(), "one letter finds nothing");
-    let found: Vec<&str> = find_settings("warn quit")
-        .iter()
-        .map(|e| e.id.as_str())
-        .collect();
-    assert_eq!(found, ["general.warnBeforeQuitting"]);
-    let dark = find_settings("dark");
-    assert_eq!(dark[0].pane, "appearance", "found by its words");
-    assert!(find_settings("calculator")[0].title == "Calculator");
+fn every_former_pane_leads_somewhere_that_took_it_in() {
+    let now = [
+        ("general", "general"),
+        ("search", "search"),
+        ("appearance", "appearance"),
+        ("tabs", "tabs"),
+        ("sync", "spaces"),
+        ("shortcuts", "shortcuts"),
+        ("spaces", "spaces"),
+        ("liveFolders", "liveFolders"),
+        ("links", "links"),
+        ("engines", "advanced"),
+        ("passwords", "passwords"),
+        ("autofill", "autofill"),
+        ("privacy", "privacy"),
+        ("extensions", "extensions"),
+        ("plugins", "plugins"),
+        ("calendar", "calendar"),
+        ("advanced", "advanced"),
+    ];
+    for (former, page) in now {
+        assert_eq!(Page::of(former).id, page);
+        if let Some(setting) = moved(former) {
+            assert_eq!(setting.page().id, page, "{former}");
+        }
+    }
+    assert_eq!(moved("sync"), Some(Setting::SyncFolder));
+    assert_eq!(moved("engines"), Some(Setting::EngineMode));
+}
+
+#[test]
+fn every_page_opens_from_a_section_under_its_own_name() {
+    let mut ids = std::collections::HashSet::new();
+    let mut titles = std::collections::HashSet::new();
+    for page in Page::all() {
+        assert!(ids.insert(page.id), "{} is there twice", page.id);
+        assert!(titles.insert(page.title), "{} is there twice", page.title);
+    }
+    assert!(SECTIONS.iter().all(|section| section.is_section()));
+    for page in PAGES {
+        assert!(!page.is_section());
+        assert!(page.section().is_section(), "{}", page.id);
+        assert_eq!(page.under(), Some(page.section().title));
+    }
+}
+
+#[test]
+fn every_setting_is_on_a_page_and_has_its_own_id() {
+    let mut ids = std::collections::HashSet::new();
+    for &setting in Setting::ALL {
+        let id = setting.id();
+        assert!(ids.insert(id), "{id} is there twice");
+        assert_eq!(Setting::from_id(id), Some(setting));
+        assert!(id.starts_with(&format!("{}.", setting.page().id)), "{id}");
+        assert!(!setting.title().ends_with(':'), "{id}");
+        assert_ne!(setting.title(), setting.page().title, "{id}");
+    }
+    assert_eq!(Setting::from_id("general.nowhere"), None);
+}
+
+#[test]
+fn a_search_leads_to_what_it_names_before_what_is_about_it() {
+    assert!(found("").is_empty());
+    assert_eq!(first("downloads"), Found::Setting(Setting::TidyDownloads));
     assert_eq!(
-        find_settings("icloud passwords")[0].id,
-        "passwords.icloudPasswords"
+        first("warn quit"),
+        Found::Setting(Setting::WarnBeforeQuitting)
     );
-    assert_eq!(find_settings("icloud passkey")[0].id, "engines.passkeys");
-    let diagnostics = find_settings("crash reports");
-    assert_eq!(diagnostics[0].id, "privacy.diagnostics");
-    assert_eq!(diagnostics[0].title, "Crash reports and usage");
-    assert!(find_settings("xyzzy plugh").is_empty());
+    assert_eq!(first("dark"), Found::Setting(Setting::AdaptiveDarkMode));
+    assert_eq!(first("icloud passkey"), Found::Setting(Setting::Passkeys));
+    assert_eq!(first("crash reports"), Found::Setting(Setting::Diagnostics));
+    assert_eq!(
+        first("bring sign-ins"),
+        Found::Setting(Setting::EngineSignIns)
+    );
+    // A page's own name leads to it, before the settings that share a word with it or are only about it.
+    for page in Page::all() {
+        assert_eq!(first(page.title), Found::Page(page));
+    }
+    // Part of a name leads to a setting first.
+    assert!(matches!(first("tab"), Found::Setting(_)));
+    assert!(found("cookies").contains(&Found::Page(Page::of("privacy"))));
+    assert!(found("xyzzy plugh").is_empty());
 }
 
 #[test]
-fn engine_settings_have_a_sidebar_destination_and_searchable_controls() {
-    use bay_runtime::settings_nav::find_settings;
-    assert_eq!(item_of("engines").title, "Engines");
-    let mut nav = Nav::default();
-    nav.go("engines", None);
-    assert_eq!(nav.pane, "engines");
-    assert!(
-        find_settings("bring sign-ins")
-            .iter()
-            .any(|e| e.id == "engines.engineSignIns")
-    );
+fn a_search_for_a_former_pane_finds_what_took_it_in() {
+    for (former, page) in [
+        ("tabs", "tabs"),
+        ("links", "links"),
+        ("sync", "spaces"),
+        ("shortcuts", "shortcuts"),
+        ("engines", "advanced"),
+        ("autofill", "autofill"),
+        ("live folders", "liveFolders"),
+        ("site permissions", "sitePermissions"),
+        ("previews", "previews"),
+    ] {
+        let page = Found::Page(Page::of(page));
+        assert!(found(former).contains(&page), "{former}");
+    }
+}
+
+#[test]
+fn a_short_search_stays_short() {
+    assert!(found("e").iter().all(|f| matches!(f, Found::Page(_))));
+    for query in ["a", "to", "se", "open"] {
+        assert!(found(query).len() <= 9, "{query}");
+    }
+}
+
+#[test]
+fn what_is_not_offered_gives_its_place_to_the_next() {
+    let clean_up = Found::Page(Page::of("cleanUp"));
+    assert_eq!(first("clean up"), clean_up);
+    let without = find("clean up", |found| found != clean_up);
+    assert!(!without.is_empty() && !without.contains(&clean_up));
+}
+
+#[test]
+fn what_is_found_says_what_it_needs_until_it_has_it() {
+    let settings = |layout: &str| {
+        let mut settings = bay_state::store::Settings::default();
+        settings.set("tabLayout", layout);
+        settings
+    };
+    let hide = Found::Setting(Setting::HideSingleSpaceHeader);
+    assert_eq!(hide.unmet(&settings("sidebar"), false), None);
+    let need = hide.unmet(&settings("top"), false).expect("tabs on top");
+    assert_eq!(need, Need::SidebarTabs);
+    assert_eq!(need.decided_by(), Setting::TabLayout);
+    let side = Found::Setting(Setting::SidebarPosition);
+    assert_eq!(side.unmet(&settings("top"), false), None);
+
+    let tuck = Found::Setting(Setting::HideToolbarWhileScrolling);
+    assert_eq!(tuck.unmet(&settings("sidebar"), false), Some(Need::TopTabs));
+    assert_eq!(tuck.unmet(&settings("top"), false), None);
+
+    let devices = Found::Page(Page::of("syncDevices"));
+    assert_eq!(devices.unmet(&settings("sidebar"), false), Some(Need::Sync));
+    assert_eq!(devices.unmet(&settings("sidebar"), true), None);
+}
+
+#[test]
+fn what_decides_a_need_needs_nothing_itself() {
+    for need in Setting::ALL.iter().filter_map(|setting| setting.need()) {
+        assert_eq!(need.decided_by().need(), None, "{need:?}");
+    }
 }

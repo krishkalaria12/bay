@@ -422,7 +422,7 @@ pub fn menu_items(folder_id: &str, cx: &App) -> Vec<MenuItem> {
         MenuItem::submenu(
             status_title(status, &binding.name),
             vec![
-                MenuItem::action("shared:show", "Show in Finder")
+                MenuItem::action("shared:show", bay_runtime::downloads::show_file_title())
                     .symbol("folder")
                     .enabled(!missing),
                 MenuItem::action("shared:invite", "Invite People…")
@@ -484,7 +484,7 @@ pub(crate) fn invite(host: &Host, folder_id: &str, cx: &mut App) {
         return;
     };
     if let Some(window) = host.store(cx).resolve_window_id(None) {
-        super::sheet::share_folder(&path, &window);
+        bay_parts::share::share_folder(&path, &window);
     }
 }
 

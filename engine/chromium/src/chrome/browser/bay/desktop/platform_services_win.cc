@@ -132,12 +132,12 @@ std::string LoginSetting(std::optional<bool> enabled) {
         L"\"" + executable.value() + L"\" --bay-launch-at-login";
     if (key.WriteValue(kLoginName, command.c_str()) != ERROR_SUCCESS)
       return Failure("registry_error",
-                     "Windows could not save startup settings");
+                     "Windows couldn’t save startup settings");
   } else {
     auto result = key.DeleteValue(kLoginName);
     if (result != ERROR_SUCCESS && result != ERROR_FILE_NOT_FOUND)
       return Failure("registry_error",
-                     "Windows could not remove startup settings");
+                     "Windows couldn’t remove startup settings");
   }
   return Success();
 }

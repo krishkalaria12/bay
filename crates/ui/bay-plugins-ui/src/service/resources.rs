@@ -117,7 +117,7 @@ pub(super) async fn dispatch(
                     }
                 })
                 .await
-                .map_err(|_| "Secret request cancelled")?;
+                .map_err(|_| "Secret request canceled")?;
             if result.is_ok() && method == "secrets.delete" && current(id, generation) {
                 change_saved(|saved| {
                     saved.mark_secret(id, &key, false);

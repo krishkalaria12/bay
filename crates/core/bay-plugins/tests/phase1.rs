@@ -159,7 +159,7 @@ fn static_package_checks_references_and_cannot_serve_next_version_code() {
         files::check_package(folder.path())
             .unwrap_err()
             .0
-            .contains("doesn't add")
+            .contains("doesn’t add")
     );
 }
 

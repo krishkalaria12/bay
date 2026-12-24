@@ -19,30 +19,97 @@ pub struct ParsedUrl {
     pub hash: String,
 }
 
-static URL_PARTS: Pattern = Pattern::new(|| {
-    pattern(
-        r"(?is)^([a-z][a-z0-9+.-]*)://(?:[^@/?#]*@)?(\[[^\]]*\]|[^:/?#]*)(?::([0-9]+))?([^?#]*)(\?[^#]*)?(#.*)?$",
-    )
-});
+fn split_scheme(s: &str) -> Option<(&str, &str)> {
+    let idx = s.find("://")?;
+    let scheme = &s[..idx];
+    let bytes = scheme.as_bytes();
+    if bytes.is_empty()
+        || !bytes[0].is_ascii_alphabetic()
+        || !bytes[1..]
+            .iter()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'+' | b'.' | b'-'))
+    {
+        return None;
+    }
+    Some((scheme, &s[idx + 3..]))
+}
+
+fn parse_url_slices(url: &str) -> Option<(&str, &str, &str, &str, &str, &str)> {
+    let trimmed = js::trim(url);
+    let (scheme, rest) = split_scheme(trimmed)?;
+    let auth_end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let mut authority = &rest[..auth_end];
+    if let Some(at) = authority.rfind('@') {
+        authority = &authority[at + 1..];
+    }
+    let (host, port) = if authority.starts_with('[') {
+        let close = authority.find(']')?;
+        let host = &authority[..=close];
+        let after = &authority[close + 1..];
+        if after.is_empty() {
+            (host, "")
+        } else {
+            let p = after.strip_prefix(':')?;
+            if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+                return None;
+            }
+            (host, p)
+        }
+    } else if let Some((h, p)) = authority.split_once(':') {
+        if p.is_empty() || !p.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        (h, p)
+    } else {
+        (authority, "")
+    };
+    let tail = &rest[auth_end..];
+    let (before_hash, hash) = match tail.find('#') {
+        Some(i) => (&tail[..i], &tail[i..]),
+        None => (tail, ""),
+    };
+    let (path, query) = match before_hash.find('?') {
+        Some(i) => (&before_hash[..i], &before_hash[i..]),
+        None => (before_hash, ""),
+    };
+    Some((scheme, host, port, path, query, hash))
+}
 
 pub fn parse_url(url: &str) -> Option<ParsedUrl> {
-    let m = URL_PARTS.captures(js::trim(url))?;
-    let part = |i: usize| m.get(i).map_or("", |m| m.as_str()).to_owned();
+    let (scheme, host, port, path, query, hash) = parse_url_slices(url)?;
     Some(ParsedUrl {
-        scheme: part(1).to_lowercase(),
-        host: part(2).to_lowercase(),
-        port: part(3),
-        path: part(4),
-        query: part(5),
-        hash: part(6),
+        scheme: scheme.to_ascii_lowercase(),
+        host: if host.is_ascii() {
+            host.to_ascii_lowercase()
+        } else {
+            host.to_lowercase()
+        },
+        port: port.to_owned(),
+        path: path.to_owned(),
+        query: query.to_owned(),
+        hash: hash.to_owned(),
     })
 }
 
 /// The host without "www.", or "" when the text isn't an address.
 #[uniffi::export]
 pub fn host_of(url: &str) -> String {
-    let host = parse_url(url).map(|parsed| parsed.host).unwrap_or_default();
-    host.strip_prefix("www.").map(str::to_owned).unwrap_or(host)
+    let Some((_, host, _, _, _, _)) = parse_url_slices(url) else {
+        return String::new();
+    };
+    let host = if host
+        .get(..4)
+        .is_some_and(|prefix| prefix.eq_ignore_ascii_case("www."))
+    {
+        &host[4..]
+    } else {
+        host
+    };
+    if host.is_ascii() {
+        host.to_ascii_lowercase()
+    } else {
+        host.to_lowercase()
+    }
 }
 
 const KNOWN_SCHEMES: &[&str] = &[
@@ -375,27 +442,37 @@ pub fn classify_paste(text: &str) -> Option<PasteAction> {
     })
 }
 
-static SCHEME_PREFIX: Pattern = Pattern::new(|| pattern(r"(?i)^[a-z][a-z0-9+.-]*://"));
-static APP_ROOT_SLASH: Pattern = Pattern::new(|| pattern(r"(?s)^([^/]*//[^/?#]*)/([?#].*)?$"));
-
 /// An address as the field shows it: no scheme, no "www.", the host in Unicode where that's safe.
 pub fn url_for_display(url: &str) -> String {
     if app_url_origin(url).is_some() {
         let app = to_app_url(url);
-        return match APP_ROOT_SLASH.captures(&app) {
-            Some(m) => format!("{}{}", &m[1], m.get(2).map_or("", |m| m.as_str())),
-            None => app,
-        };
+        if let Some(after_scheme) = app.find("//").map(|i| i + 2) {
+            let auth_end = after_scheme
+                + app[after_scheme..]
+                    .find(['/', '?', '#'])
+                    .unwrap_or(app.len() - after_scheme);
+            if app.as_bytes().get(auth_end) == Some(&b'/') {
+                let tail = &app[auth_end + 1..];
+                if tail.is_empty() || tail.starts_with(['?', '#']) {
+                    return format!("{}{tail}", &app[..auth_end]);
+                }
+            }
+        }
+        return app;
     }
-    let rest = SCHEME_PREFIX.replace(url, "").into_owned();
+    let rest = split_scheme(url).map_or(url, |(_, after)| after);
     let host_end = rest.find(['/', '?', '#', ':']).unwrap_or(rest.len());
-    let shown = format!("{}{}", display_host(&rest[..host_end]), &rest[host_end..]);
-    if shown
+    let host_shown = display_host(&rest[..host_end]);
+    let host_slice = if host_shown
         .get(..4)
         .is_some_and(|start| start.eq_ignore_ascii_case("www."))
     {
-        shown[4..].to_owned()
+        &host_shown[4..]
     } else {
-        shown
-    }
+        &host_shown
+    };
+    let mut out = String::with_capacity(host_slice.len() + (rest.len() - host_end));
+    out.push_str(host_slice);
+    out.push_str(&rest[host_end..]);
+    out
 }

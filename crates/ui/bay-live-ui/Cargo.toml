@@ -16,7 +16,6 @@ base64 = "0.22"
 bay-core.workspace = true
 bay-host.workspace = true
 bay-live.workspace = true
-bay-new-tab.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-secrets.workspace = true

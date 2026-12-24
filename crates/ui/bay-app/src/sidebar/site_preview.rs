@@ -10,9 +10,11 @@ use bay_runtime::site_previews::{
     SitePreview,
 };
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Ground, TextRole, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{Button, ButtonSize, IconButton, IconButtonSize, ListRow, ink, text};
 use gpui::{
-    AnyElement, Context, InteractiveElement, IntoElement, MouseButton, ParentElement, SharedString,
+    AnyElement, Context, InteractiveElement, IntoElement, ParentElement, SharedString,
     StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
 };
 
@@ -22,6 +24,9 @@ use crate::window::BrowserWindow;
 const FRESH: Duration = Duration::from_secs(60);
 const ANSWER: Duration = Duration::from_secs(8);
 const ROWS: usize = 5;
+/// The cards' widths.
+const GMAIL_WIDTH: f32 = 300.;
+const GITHUB_WIDTH: f32 = 320.;
 
 thread_local! {
     static PREVIEWS: RefCell<PreviewCache> = RefCell::default();
@@ -147,10 +152,11 @@ pub fn card(
         .tabs
         .get(tab_id)
         .map_or(0, |t| sites::gmail_account(&t.url));
+    let r = &theme.roles(Ground::Panel);
     let open = |url: String| {
         let (shell, window, tab) = (view.shell.clone(), view.id.clone(), tab_id.to_owned());
         cx.listener(
-            move |this: &mut BrowserWindow, _: &gpui::MouseDownEvent, _, cx| {
+            move |this: &mut BrowserWindow, _: &gpui::ClickEvent, _, cx| {
                 cx.stop_propagation();
                 this.dismiss_hover(cx);
                 let (tab, url, window) = (tab.clone(), url.clone(), window.clone());
@@ -167,60 +173,31 @@ pub fn card(
         (PreviewSite::Gmail, Some(PreviewData::Gmail(d))) => (
             "Inbox",
             (d.unread > 0).then(|| format!("{} unread", d.unread)),
-            300.,
+            GMAIL_WIDTH,
         ),
-        (PreviewSite::Gmail, _) => ("Inbox", None, 300.),
+        (PreviewSite::Gmail, _) => ("Inbox", None, GMAIL_WIDTH),
         (PreviewSite::Github, Some(PreviewData::Github(d))) => (
             "Pull requests",
             Some(format!("{} open", d.authored.len())),
-            320.,
+            GITHUB_WIDTH,
         ),
-        (PreviewSite::Github, _) => ("Pull requests", None, 320.),
+        (PreviewSite::Github, _) => ("Pull requests", None, GITHUB_WIDTH),
     };
     let compose = (site == PreviewSite::Gmail).then(|| {
-        div()
-            .id("preview-compose")
-            .size(px(24.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .hover(|d| d.bg(color(&theme.row_hover)))
-            .tooltip(bay_widgets::tooltip("Compose"))
-            .on_mouse_down(
-                MouseButton::Left,
-                open(format!(
-                    "https://mail.google.com/mail/u/{account}/#inbox?compose=new"
-                )),
-            )
-            .child(
-                Icon::new("square.and.pencil")
-                    .size(12.)
-                    .color(color(&theme.icon)),
-            )
+        IconButton::new("preview-compose", "square.and.pencil", "Compose", r)
+            .size(IconButtonSize::Small)
+            .on_click(open(format!(
+                "https://mail.google.com/mail/u/{account}/#inbox?compose=new"
+            )))
     });
     let header = div()
-        .mt(px(-2.))
-        .mb(px(6.))
-        .min_h(px(24.))
+        .mb(px(space::LABEL))
+        .min_h(px(IconButtonSize::Small.side()))
         .flex()
         .items_center()
-        .child(
-            div()
-                .text_size(px(13.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_primary))
-                .child(title),
-        )
-        .when_some(detail, |d, detail| {
-            d.child(
-                div()
-                    .ml(px(6.))
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(detail)),
-            )
-        })
+        .gap(px(space::LABEL))
+        .child(text(TextRole::Section, r.text, title))
+        .children(detail.map(|detail| text(TextRole::Support, r.text_second, detail)))
         .child(div().flex_1())
         .children(compose);
     let name = site.name();
@@ -228,98 +205,54 @@ pub fn card(
         PreviewSite::Gmail => "your unread mail",
         PreviewSite::Github => "your pull requests",
     };
-    let note = |text: String, action: bool| {
+    let note = |words: String, action: bool| {
         div()
-            .py(px(4.))
             .flex()
-            .flex_wrap()
-            .text_size(px(12.5))
-            .line_height(px(17.))
-            .text_color(color(&theme.text_secondary))
-            .child(SharedString::from(text))
+            .flex_col()
+            .items_start()
+            .gap(px(space::SMALL))
+            .child(text(TextRole::Support, r.text_second, words))
             .when(action, |d| {
                 d.child(
-                    div()
-                        .id("preview-open")
-                        .ml(px(4.))
-                        .text_color(color(&theme.accent))
-                        .hover(|d| d.underline())
-                        .on_mouse_down(MouseButton::Left, open(String::new()))
-                        .child(SharedString::from(format!("Open {name}"))),
+                    Button::new("preview-open", format!("Open {name}"), r)
+                        .size(ButtonSize::Small)
+                        .on_click(open(String::new())),
                 )
             })
             .into_any_element()
     };
-    let item =
-        |key: SharedString, title: String, detail: String, trailing: AnyElement, url: String| {
-            div()
-                .id(key)
-                .py(px(5.))
-                .px(px(4.))
-                .flex()
-                .items_center()
-                .gap(px(8.))
-                .rounded(px(8.))
-                .hover(|d| d.bg(color(&theme.row_hover)))
-                .on_mouse_down(MouseButton::Left, open(url))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(1.))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(12.5))
-                                .font_weight(gpui::FontWeight::MEDIUM)
-                                .text_color(color(&theme.text_primary))
-                                .child(SharedString::from(title)),
-                        )
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(11.5))
-                                .text_color(color(&theme.text_secondary))
-                                .child(SharedString::from(detail)),
-                        ),
-                )
-                .child(trailing)
-                .into_any_element()
-        };
-    let small_text = |text: String| {
-        div()
-            .flex_none()
-            .text_size(px(11.))
-            .text_color(color(&theme.text_tertiary))
-            .child(SharedString::from(text))
-            .into_any_element()
+    let item = |key: SharedString, title: String, detail: String, trailing, url: String| {
+        let row = ListRow::new(key, title, r)
+            .under(detail)
+            .on_click(open(url));
+        match trailing {
+            Some(trailing) => row.control(trailing).keep_controls(true),
+            None => row,
+        }
+        .into_any_element()
     };
+    // The rows' fill stands out of the text by their own padding.
+    let list = || div().mx(px(-space::SMALL)).flex().flex_col();
     let pull_row = |p: &Pull, i: usize| {
-        let trailing = match p.review {
-            Some(review) => {
-                let (label, icon, tint) = match review {
-                    Review::Approved => ("Approved", "checkmark.circle.fill", "#2DA44E"),
-                    Review::Changes => (
-                        "Changes requested",
-                        "exclamationmark.circle.fill",
-                        "#CF222E",
-                    ),
-                    Review::Required => (
-                        "Review required",
-                        "circle.dashed",
-                        theme.text_tertiary.as_str(),
-                    ),
-                };
-                div()
-                    .id(SharedString::from(format!("review-{i}-{}", p.number)))
-                    .tooltip(bay_widgets::tooltip(label))
-                    .child(Icon::new(icon).size(12.).color(color(tint)))
-                    .into_any_element()
-            }
-            None => div().into_any_element(),
-        };
+        let trailing = p.review.map(|review| {
+            let live = crate::live::block::live_colors(r.dark);
+            let (label, icon, tint) = match review {
+                Review::Approved => ("Approved", "checkmark.circle.fill", live.success),
+                Review::Changes => (
+                    "Changes requested",
+                    "exclamationmark.circle.fill",
+                    live.failure,
+                ),
+                Review::Required => ("Review required", "circle.dashed", ink(r.text_faint)),
+            };
+            div()
+                .id(SharedString::from(format!("review-{i}-{}", p.number)))
+                .role(gpui::Role::Image)
+                .aria_label(label)
+                .tooltip(bay_widgets::tooltip(label))
+                .child(Icon::new(icon).size(TextRole::Support.size()).color(tint))
+                .into_any_element()
+        });
         item(
             SharedString::from(format!("pull-{i}-{}", p.url)),
             p.title.clone(),
@@ -336,16 +269,13 @@ pub fn card(
         ),
         Some(SitePreview::Unloaded) => note(format!("Open {name} once to see {what} here."), true),
         Some(SitePreview::Unreadable) => note(
-            format!("{name} didn't answer. Open it to see {what}."),
+            format!("{name} didn’t answer. Open it to see {what}."),
             true,
         ),
         Some(SitePreview::Ready(PreviewData::Gmail(d))) if d.mails.is_empty() => {
             note("No unread mail".into(), false)
         }
-        Some(SitePreview::Ready(PreviewData::Gmail(d))) => div()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
+        Some(SitePreview::Ready(PreviewData::Gmail(d))) => list()
             .children(d.mails.iter().take(ROWS).enumerate().map(|(i, m)| {
                 item(
                     SharedString::from(format!("mail-{i}")),
@@ -359,10 +289,9 @@ pub fn card(
                     } else {
                         m.subject.clone()
                     },
-                    small_text(if m.at > 0. {
-                        sites::ago(m.at, now)
-                    } else {
-                        String::new()
+                    (m.at > 0.).then(|| {
+                        text(TextRole::Support, r.text_faint, sites::ago(m.at, now))
+                            .into_any_element()
                     }),
                     m.url.clone(),
                 )
@@ -373,10 +302,7 @@ pub fn card(
         {
             note("No open pull requests".into(), false)
         }
-        Some(SitePreview::Ready(PreviewData::Github(d))) => div()
-            .flex()
-            .flex_col()
-            .gap(px(1.))
+        Some(SitePreview::Ready(PreviewData::Github(d))) => list()
             .children(
                 d.authored
                     .iter()
@@ -386,14 +312,10 @@ pub fn card(
             )
             .when(!d.requested.is_empty(), |c| {
                 c.child(
-                    div()
-                        .mt(px(8.))
-                        .mb(px(2.))
-                        .ml(px(4.))
-                        .text_size(px(11.5))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_secondary))
-                        .child("Review requested"),
+                    text(TextRole::Section, r.text_second, "Review requested")
+                        .mt(px(space::SMALL))
+                        .mb(px(space::TIGHT))
+                        .ml(px(space::SMALL)),
                 )
             })
             .children(

@@ -1,322 +1,424 @@
-//! Settings › Search (components/settings/panes/Search.tsx).
+//! Settings › Search & Shortcuts, and the pages it opens: the search engine and the site shortcuts.
 
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, Context, IntoElement, ParentElement, SharedString, StatefulInteractiveElement,
-    Styled, div, px,
+use super::data;
+use super::engine_icons::render as site_icon;
+use super::kit::{self, Kind};
+use crate::SettingsWindow;
+use crate::controls::{
+    centered, empty_row, group, icon_row, page_row, pop_up_row, row_with, section_header,
+    set_setting, setting_pop_up, setting_toggle,
 };
+use bay_core::input::engines::{SearchEngine, engine_host, validate_engine};
+use bay_runtime::settings_nav::Setting;
+use bay_theme::design::{Roles, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{IconButton, ink};
+use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::Value;
 
-use super::engine_icons::render as site_icon;
-use crate::SettingsWindow;
-use crate::controls::centered;
-use crate::controls::push_button as button;
-use crate::controls::text_in;
-use crate::controls::{group, pop_up_row, row, section_header, set_setting, setting_toggle};
-
-/// Settings › Search (SearchPane): shortcut style, the default engine, custom engines and common shortcuts,
-/// suggestions and the calculator.
+/// The section: where typed words go, and the pages for engines, site shortcuts and keys.
 pub(super) fn search(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let host = view.host.clone();
-    let (engines, selected, ddg, extension_engines) = {
-        let s = &host.store(cx).settings;
-        (
-            s.search_engines(),
-            s.search_engine().id,
-            s.str("searchShortcutMode") == Some("duckduckgo"),
-            s.value("extensionSearchEngines")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default(),
-        )
-    };
-    let controlling = extension_engines
-        .iter()
-        .find(|e| e.get("isDefault").and_then(Value::as_bool) == Some(true));
-    let extensions_default = controlling.is_some();
-    let form = form_colors(theme.dark);
-    let engine_row = |e: &bay_core::input::engines::SearchEngine,
-                      editable: bool,
-                      cx: &mut Context<SettingsWindow>| {
-        let description = if let Some(id) = e.id.strip_prefix("extension:") {
-            let name = extension_engines
-                .iter()
-                .find(|e| e.get("extensionId").and_then(Value::as_str) == Some(id))
-                .and_then(|e| e.get("extensionName"))
-                .and_then(Value::as_str)
-                .filter(|name| !name.is_empty())
-                .unwrap_or("an extension");
-            format!(
-                "{}Added by {name}",
-                if e.keyword.is_empty() {
-                    String::new()
-                } else {
-                    format!("{} · ", e.keyword)
-                }
-            )
-        } else if e.custom {
-            let error =
-                bay_core::input::engines::validate_engine(&e.name, &e.keyword, &e.url, &[], None);
-            format!(
-                "{}{} · {}",
-                if ddg { "!" } else { "" },
-                e.keyword.trim_start_matches('!'),
-                error.as_deref().unwrap_or(&e.url)
-            )
-        } else {
-            e.keyword.clone()
-        };
-        let mut controls = div().flex().items_center().gap(px(12.));
-        if editable {
-            let (id, name, keyword, url) = (
-                e.id.clone(),
-                e.name.clone(),
-                e.keyword.clone(),
-                e.url.clone(),
-            );
-            controls = controls.child(
-                super::kit::icon_button(
-                    format!("engine-edit-{}", e.id),
-                    "pencil",
-                    "Edit",
-                    false,
-                    theme,
-                )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    this.open_engine_sheet(
-                        Some(id.clone()),
-                        false,
-                        (&name, &keyword, &url),
-                        window,
-                        cx,
-                    )
-                })),
-            );
-        }
-        controls = if e.id == selected {
-            controls.child(
-                div()
-                    .min_w(px(92.))
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .gap(px(5.))
-                    .child(
-                        centered().size(px(14.)).flex_none().child(
-                            Icon::new("checkmark")
-                                .size(11.)
-                                .weight(600)
-                                .color(color(form.accent)),
-                        ),
-                    )
-                    .child(text_in(12., &theme.text_secondary).child("Default")),
-            )
-        } else {
-            let (host, id) = (host.clone(), e.id.clone());
-            controls.child(
-                crate::controls::button(
-                    SharedString::from(format!("engine-default-{}", e.id)),
-                    "Make Default",
-                    crate::controls::ButtonKind::Default,
+    let engine = host.store(cx).settings.search_engine().name;
+    vec![
+        section_header(roles, "Search", None),
+        group(
+            roles,
+            vec![
+                page_row(
+                    roles,
+                    "searchEngine",
+                    Some("Used by the command bar and the New Tab page."),
+                    Some(engine),
+                    cx,
+                ),
+                setting_pop_up(
+                    &host,
+                    roles,
+                    "commandBarPreference",
+                    Setting::CommandBarPreference,
+                    Some("What the command bar tries first."),
+                    &[
+                        ("website", "Use website first"),
+                        ("search", "Prefer search engine"),
+                    ],
+                    cx,
+                ),
+                setting_toggle(
+                    &host,
+                    roles,
+                    "searchSuggestions",
+                    Setting::SearchSuggestions,
+                    Some("Sends what you type to your search engine to suggest searches."),
+                    cx,
+                ),
+                setting_toggle(
+                    &host,
+                    roles,
+                    "calculatorEnabled",
+                    Setting::CalculatorEnabled,
+                    Some("Answers math, units and currencies. Rates come from the internet."),
+                    cx,
+                ),
+                page_row(
+                    roles,
+                    "siteShortcuts",
+                    Some("Search one site from the command bar, like yt for YouTube."),
                     None,
-                    !extensions_default,
-                    theme,
-                )
-                .min_w(px(92.))
-                .on_click(move |_, _, cx| {
-                    if !extensions_default {
-                        host.edit(cx, |b| b.set_search_engine(&id));
-                    }
-                }),
-            )
-        };
-        crate::controls::icon_row(
-            theme,
-            site_icon(
-                &host,
-                &format!("https://{}", bay_core::input::engines::engine_host(&e.url)),
-                theme,
+                    cx,
+                ),
+            ],
+        ),
+        section_header(roles, "Keyboard", None),
+        group(
+            roles,
+            vec![page_row(
+                roles,
+                "shortcuts",
+                Some("See and change the keys for every action."),
+                None,
                 cx,
-            ),
-            &e.name,
-            Some(&description),
-            Some(controls.into_any_element()),
-        )
-    };
-    let mut built_in: Vec<AnyElement> = engines
-        .iter()
-        .filter(|e| !e.custom && !e.id.starts_with("extension:"))
-        .map(|e| engine_row(e, false, cx))
-        .collect();
-    if let Some(controlling) = controlling {
-        let field = |key| {
-            controlling
-                .get(key)
-                .and_then(Value::as_str)
-                .unwrap_or_default()
-                .to_owned()
+            )],
+        ),
+    ]
+}
+
+/// Whether shortcuts are typed as DuckDuckGo's bangs.
+fn bangs(view: &SettingsWindow, cx: &gpui::App) -> bool {
+    view.host.store(cx).settings.str("searchShortcutMode") == Some("duckduckgo")
+}
+
+/// The search engines extensions add.
+fn extension_engines(view: &SettingsWindow, cx: &gpui::App) -> Vec<Value> {
+    view.host
+        .store(cx)
+        .settings
+        .value("extensionSearchEngines")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn text_of<'a>(engine: &'a Value, key: &str) -> &'a str {
+    engine.get(key).and_then(Value::as_str).unwrap_or_default()
+}
+
+/// A custom engine's shortcut and address, or what's wrong with them.
+fn custom_detail(engine: &SearchEngine, bangs: bool) -> String {
+    let error = validate_engine(&engine.name, &engine.keyword, &engine.url, &[], None);
+    format!(
+        "{}{} · {}",
+        if bangs { "!" } else { "" },
+        engine.keyword.trim_start_matches('!'),
+        error.as_deref().unwrap_or(&engine.url)
+    )
+}
+
+/// What's under an engine's name: its shortcut, and where it comes from when it isn't Bay's own.
+fn detail(engine: &SearchEngine, bangs: bool, extensions: &[Value]) -> String {
+    let Some(id) = engine.id.strip_prefix("extension:") else {
+        return if engine.custom {
+            custom_detail(engine, bangs)
+        } else {
+            engine.keyword.clone()
         };
-        let (profile, id, name) = (
-            field("profile"),
-            field("extensionId"),
-            field("extensionName"),
-        );
-        let manage = crate::controls::button(
-            "search-manage-extension",
-            "Manage",
-            crate::controls::ButtonKind::Default,
-            None,
-            true,
-            theme,
-        )
-        .on_click(cx.listener(|view, _, _, cx| {
-            view.nav.go("extensions", None);
-            cx.notify();
-        }));
-        let disable = crate::controls::button(
-            "search-disable-extension",
-            "Disable",
-            crate::controls::ButtonKind::Default,
-            None,
-            true,
-            theme,
-        )
-        .on_click({
-            let host = view.host.clone();
-            move |_, _, cx| host.set_extension_enabled(&profile, &id, false, cx)
-        });
-        built_in.insert(0, crate::controls::icon_row(
-            theme,
-            centered().size(px(18.)).flex_none()
-                .child(Icon::new("puzzlepiece.extension").size(13.).color(color(form.accent))).into_any_element(),
-            &format!("{} is controlling this setting", if name.is_empty() { "An extension" } else { &name }),
-            Some("To change your default search engine, disable the extension or manage its settings."),
-            Some(div().flex().gap(px(12.)).child(manage).child(disable).into_any_element()),
-        ));
+    };
+    let name = extensions
+        .iter()
+        .find(|engine| text_of(engine, "extensionId") == id)
+        .map(|engine| text_of(engine, "extensionName"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or("an extension");
+    if engine.keyword.is_empty() {
+        format!("Added by {name}")
+    } else {
+        format!("{} · Added by {name}", engine.keyword)
     }
-    let custom: Vec<_> = engines.iter().filter(|e| e.custom).cloned().collect();
-    let custom_keywords: Vec<String> = custom.iter().map(|e| e.keyword.to_lowercase()).collect();
+}
+
+fn engine_icon(
+    view: &SettingsWindow,
+    engine: &SearchEngine,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let site = format!("https://{}", engine_host(&engine.url));
+    site_icon(&view.host, &site, &engine.name, roles, cx)
+}
+
+/// Opens the sheet on a custom engine.
+fn edit(
+    engine: &SearchEngine,
+) -> impl Fn(&mut SettingsWindow, &mut gpui::Window, &mut Context<SettingsWindow>) + 'static {
+    let engine = engine.clone();
+    move |view, window, cx| {
+        view.open_engine_sheet(
+            Some(engine.id.clone()),
+            false,
+            (&engine.name, &engine.keyword, &engine.url),
+            window,
+            cx,
+        );
+    }
+}
+
+/// The pencil that opens the sheet on `name`, one to a row.
+fn edit_button(id: String, name: &str, roles: &Roles) -> IconButton {
+    kit::icon_button(
+        id,
+        "square.and.pencil",
+        &format!("Edit {name}"),
+        false,
+        roles,
+    )
+}
+
+/// Opens an empty sheet, to add an engine that's a shortcut too.
+fn add_button(id: &'static str, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
+    kit::button(id, "Add…", Kind::Normal, true, roles)
+        .icon("plus")
+        .on_click(cx.listener(|this, _, window, cx| {
+            this.open_engine_sheet(None, false, ("", "", ""), window, cx)
+        }))
+        .into_any_element()
+}
+
+/// Search engine: every engine, the default one ticked; a click picks another.
+pub(super) fn engines(
+    view: &SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let bangs = bangs(view, cx);
+    let extensions = extension_engines(view, cx);
+    let controlling = extensions
+        .iter()
+        .find(|engine| engine.get("isDefault").and_then(Value::as_bool) == Some(true));
+    let (engines, chosen) = {
+        let settings = &view.host.store(cx).settings;
+        (settings.search_engines(), settings.search_engine().id)
+    };
+    let rows = engines
+        .iter()
+        .map(|engine| {
+            let icon = engine_icon(view, engine, roles, cx);
+            // The one a former version kept has no fields to edit.
+            let pencil = (engine.custom && engine.id != "custom").then(|| {
+                let edit = edit(engine);
+                edit_button(format!("engine-edit-{}", engine.id), &engine.name, roles).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        // The row under it would pick the engine.
+                        cx.stop_propagation();
+                        edit(this, window, cx);
+                    }),
+                )
+            });
+            let (host, id) = (view.host.clone(), engine.id.clone());
+            row_with(roles, &engine.name, |row| {
+                row.icon(icon)
+                    .detail(SharedString::from(detail(engine, bangs, &extensions)))
+                    .when_some(pencil, |row, pencil| row.control(pencil))
+                    .choice(engine.id == chosen)
+                    .disabled(controlling.is_some())
+                    .on_click(
+                        SharedString::from(format!("engine-{}", engine.id)),
+                        move |_, _, cx| host.edit(cx, |b| b.set_search_engine(&id)),
+                    )
+            })
+        })
+        .collect();
+    let mut out = vec![kit::header_with_action(
+        roles,
+        "Available engines",
+        Some("The command bar and the New Tab page use the one you pick."),
+        vec![add_button("engine-add", roles, cx)],
+    )];
+    if let Some(engine) = controlling {
+        out.push(group(roles, vec![controlled_row(view, engine, roles, cx)]));
+    }
+    out.push(
+        div()
+            .id("search-engines")
+            .role(gpui::Role::RadioGroup)
+            .aria_label("Search engine")
+            .flex_none()
+            .when(controlling.is_some(), |d| d.mt(px(space::ROW)))
+            .child(group(roles, rows))
+            .into_any_element(),
+    );
+    out
+}
+
+/// The extension that picks the default engine, and the ways out of that.
+fn controlled_row(
+    view: &SettingsWindow,
+    engine: &Value,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let name = Some(text_of(engine, "extensionName"))
+        .filter(|name| !name.is_empty())
+        .unwrap_or("An extension");
+    let manage = kit::button(
+        "search-manage-extension",
+        "Manage",
+        Kind::Normal,
+        true,
+        roles,
+    )
+    .on_click(cx.listener(|view, _, _, cx| view.go("extensions", cx)));
+    let disable = kit::button(
+        "search-disable-extension",
+        "Disable",
+        Kind::Normal,
+        true,
+        roles,
+    )
+    .on_click({
+        let host = view.host.clone();
+        let profile = text_of(engine, "profile").to_owned();
+        let id = text_of(engine, "extensionId").to_owned();
+        move |_, _, cx| host.set_extension_enabled(&profile, &id, false, cx)
+    });
+    icon_row(
+        roles,
+        centered()
+            .size(px(18.))
+            .flex_none()
+            .child(
+                Icon::new("puzzlepiece.extension")
+                    .size(13.)
+                    .color(ink(roles.accent)),
+            )
+            .into_any_element(),
+        format!("{name} is controlling this setting"),
+        Some("Disable it to pick your own search engine."),
+        Some(
+            div()
+                .flex()
+                .gap(px(space::SMALL))
+                .child(manage)
+                .child(disable)
+                .into_any_element(),
+        ),
+    )
+}
+
+/// Site shortcuts: how they're typed, the person's own, the ones sites offer, and common ones to start from.
+pub(super) fn site_shortcuts(
+    view: &SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let host = view.host.clone();
+    let ddg = bangs(view, cx);
+    let custom: Vec<SearchEngine> = host
+        .store(cx)
+        .settings
+        .search_engines()
+        .into_iter()
+        .filter(|engine| engine.custom)
+        .collect();
     let custom_rows: Vec<AnyElement> = if custom.is_empty() {
-        vec![row(
-            theme,
-            "No custom search engines",
-            Some("Add one with a URL where %s stands for the search terms."),
-            None,
+        vec![empty_row(
+            roles,
+            "No shortcuts of your own yet",
+            Some("Add a site’s search address, with %s where the words go."),
         )]
     } else {
         custom
             .iter()
-            .map(|e| engine_row(e, e.id != "custom", cx))
+            .map(|engine| {
+                let button = (engine.id != "custom").then(|| {
+                    let edit = edit(engine);
+                    edit_button(format!("shortcut-edit-{}", engine.id), &engine.name, roles)
+                        .on_click(cx.listener(move |this, _, window, cx| edit(this, window, cx)))
+                        .into_any_element()
+                });
+                let icon = engine_icon(view, engine, roles, cx);
+                let detail = custom_detail(engine, ddg);
+                icon_row(roles, icon, &engine.name, Some(&detail), button)
+            })
             .collect()
     };
+    let custom_keywords: Vec<String> = custom.iter().map(|e| e.keyword.to_lowercase()).collect();
     let common: Vec<AnyElement> = bay_core::input::site_search::popular_shortcuts()
         .into_iter()
         .filter(|(_, _, keyword, _)| !custom_keywords.iter().any(|k| k == keyword))
         .map(|(site, name, keyword, url)| {
             let description = if ddg {
-                format!("!{keyword} query")
+                format!("!{keyword}")
             } else {
-                format!("{keyword} → Tab → query")
+                keyword.to_owned()
             };
-            let icon = site_icon(&host, &format!("https://{site}"), theme, cx);
-            crate::controls::icon_row(
-                theme,
+            let icon = site_icon(&host, &format!("https://{site}"), name, roles, cx);
+            icon_row(
+                roles,
                 icon,
                 name,
                 Some(&description),
                 Some(
-                    button(
-                        SharedString::from(format!("common-{site}")),
-                        "Edit…",
-                        false,
-                        theme,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_engine_sheet(None, true, (name, keyword, url), window, cx)
-                    }))
-                    .into_any_element(),
+                    edit_button(format!("common-{site}"), name, roles)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_engine_sheet(None, true, (name, keyword, url), window, cx)
+                        }))
+                        .into_any_element(),
                 ),
             )
         })
         .collect();
-    let extension_rows: Vec<AnyElement> = engines
-        .iter()
-        .filter(|e| e.id.starts_with("extension:"))
-        .map(|e| engine_row(e, false, cx))
-        .collect();
     let mut out = vec![
-        section_header(theme, "Search shortcuts", None),
+        section_header(roles, "Typing a shortcut", None),
         group(
-            theme,
-            vec![{
-                let host = host.clone();
-                pop_up_row(
-                    theme,
-                    "Shortcut mode",
-                    Some(if ddg {
-                        "Type !shortcut followed by your query, like !yt funny cats. Your default search engine stays the same."
-                    } else {
-                        "Type a shortcut, press Tab, then enter your query, like yt → Tab → funny cats."
-                    }),
-                    &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
-                    if ddg { "duckduckgo" } else { "arc" },
-                    160.,
+            roles,
+            vec![pop_up_row(
+                roles,
+                Setting::SearchShortcutMode,
+                Some(if ddg {
+                    "Type !yt funny cats to search YouTube."
+                } else {
+                    "Type yt, press Tab, then type funny cats to search YouTube."
+                }),
+                &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
+                if ddg { "duckduckgo" } else { "arc" },
+                {
+                    let host = host.clone();
                     move |v, cx| {
                         set_setting(&host, "searchShortcutMode", Value::String(v.to_owned()), cx)
-                    },
-                )
-            }],
+                    }
+                },
+            )],
         ),
-        section_header(
-            theme,
-            "Default search engine",
-            Some("Used by the command bar and the New Tab page."),
-        ),
-        group(theme, built_in),
-        super::kit::header_with_action(
-            theme,
-            "Other search engines",
+        kit::header_with_action(
+            roles,
+            Setting::OtherSearchEngines,
             Some(if ddg {
-                "Custom shortcuts work as bangs: a shortcut named yt becomes !yt. Custom shortcuts override matching built-in bangs."
+                "Yours come before a built-in one with the same letters."
             } else {
-                "Configure shortcuts here for either mode. Type a shortcut and press Tab to search a site directly."
+                "You can also pick any of these as your search engine."
             }),
-            vec![
-                crate::controls::button(
-                    "engine-add",
-                    "Add…",
-                    crate::controls::ButtonKind::Default,
-                    Some("plus"),
-                    true,
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, window, cx| {
-                    this.open_engine_sheet(None, false, ("", "", ""), window, cx)
-                }))
-                .into_any_element(),
-            ],
+            vec![add_button("shortcut-add", roles, cx)],
         ),
-        group(theme, custom_rows),
+        group(roles, custom_rows),
     ];
-    let space = super::kit::shown_space(view, "search", cx);
-    let profile = super::data::profile_of(view, &space, cx);
-    let picker = super::kit::space_picker(view, "search", theme, cx);
-    out.push(super::kit::header(theme, "Site search shortcuts",
-        Some("Sites that offer OpenSearch appear here for this profile. Type a site’s address and press Tab to search it."), picker));
+    let space = kit::shown_space(view, "siteShortcuts", cx);
+    let profile = data::profile_of(view, &space, cx);
+    let picker = kit::space_picker(view, "siteShortcuts", roles, cx);
+    out.push(kit::header(roles, "Added by sites",
+        Some("Sites you’ve visited that offer their own search. Type a site’s address, then press Tab."), picker));
     let mut site_rows = Vec::new();
     for site in view.host.site_shortcuts(cx).list(&profile) {
         let (key, name, id) = (site.host.clone(), site.name.clone(), profile.clone());
-        let rename = button(
-            SharedString::from(format!("site-rename-{key}")),
-            "Rename…",
+        let rename = kit::icon_button(
+            format!("site-rename-{key}"),
+            "square.and.pencil",
+            &format!("Rename {name}"),
             false,
-            theme,
+            roles,
         )
         .on_click(cx.listener(move |this, _, _, cx| {
             let (key, id, weak) = (key.clone(), id.clone(), cx.weak_entity());
@@ -339,33 +441,41 @@ pub(super) fn search(
             );
         }));
         let (key, id) = (site.host.clone(), profile.clone());
-        let remove = button(
-            SharedString::from(format!("site-remove-{key}")),
-            "Remove…",
-            false,
-            theme,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let (key, id) = (key.clone(), id.clone());
-            let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
-                "Remove shortcut?",
-                &format!("Bay will stop suggesting {key} for this profile."),
-                "Remove",
-            )
-            .destructive();
-            this.host.confirm_in(options, cx, move |view, cx| {
-                view.host.site_shortcuts(cx).remove(&id, &key);
-                cx.notify();
-            });
-        }));
-        site_rows.push(row(
-            theme,
+        let remove = kit::remove_button(
+            format!("site-remove-{key}"),
+            &format!("Remove {}", site.name),
+            roles,
+            cx.listener(move |this, _, _, cx| {
+                let (key, id) = (key.clone(), id.clone());
+                let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
+                    "Remove shortcut?",
+                    &format!("Bay stops offering to search {key}."),
+                    "Remove",
+                )
+                .destructive();
+                this.host.confirm_in(options, cx, move |view, cx| {
+                    view.host.site_shortcuts(cx).remove(&id, &key);
+                    cx.notify();
+                });
+            }),
+        );
+        let icon = super::named_icon(
+            &view.host,
+            &format!("https://{}", site.host),
+            &site.name,
+            16.,
+            roles,
+            cx,
+        );
+        site_rows.push(icon_row(
+            roles,
+            icon,
             &site.name,
             Some(&site.host),
             Some(
                 div()
                     .flex()
-                    .gap(px(8.))
+                    .gap(px(space::SMALL))
                     .child(rename)
                     .child(remove)
                     .into_any_element(),
@@ -373,50 +483,20 @@ pub(super) fn search(
         ));
     }
     if site_rows.is_empty() {
-        site_rows.push(row(theme, "No site shortcuts yet", None, None));
+        site_rows.push(empty_row(
+            roles,
+            "No site shortcuts yet",
+            Some("A site that offers its own search is added when you visit it."),
+        ));
     }
-    out.push(group(theme, site_rows));
+    out.push(group(roles, site_rows));
     if !common.is_empty() {
         out.push(section_header(
-            theme,
+            roles,
             "Common shortcuts",
-            Some("Edit one to save a custom shortcut with your own search URL."),
+            Some("Ready to use. Edit one to make it your own."),
         ));
-        out.push(group(theme, common));
+        out.push(group(roles, common));
     }
-    if !extension_rows.is_empty() {
-        out.push(section_header(
-            theme,
-            "Extensions",
-            Some("Some extensions can add search engines to Bay."),
-        ));
-        out.push(group(theme, extension_rows));
-    }
-    out.extend([
-        section_header(theme, "Suggestions", None),
-        group(
-            theme,
-            vec![setting_toggle(
-                &host,
-                theme,
-                "searchSuggestions",
-                "Show search suggestions",
-                Some("Sends what you type to your search engine to suggest searches."),
-                cx,
-            )],
-        ),
-        section_header(theme, "Command bar", None),
-        group(
-            theme,
-            vec![setting_toggle(
-                &host,
-                theme,
-                "calculatorEnabled",
-                "Calculator",
-                Some("Show answers for math, unit conversions and currency conversions. Currency rates require an internet connection."),
-                cx,
-            )],
-        ),
-    ]);
     out
 }

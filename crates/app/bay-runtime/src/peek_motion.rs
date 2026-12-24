@@ -9,6 +9,9 @@ pub struct PeekMotion {
 }
 
 impl PeekMotion {
+    /// How long one takes to go, in seconds.
+    pub const LEAVE: f64 = 0.300;
+
     pub fn new(now: f64) -> Self {
         Self {
             entered: now,
@@ -21,7 +24,7 @@ impl PeekMotion {
             return if reduced {
                 0.
             } else {
-                from * (1. - cubic_bezier(0.4, 0., 0.2, 1., (now - at) / 0.300))
+                from * (1. - cubic_bezier(0.4, 0., 0.2, 1., (now - at) / Self::LEAVE))
             };
         }
         if reduced || now - self.entered >= 0.420 {
@@ -47,14 +50,14 @@ impl PeekMotion {
 
     pub fn gone(&self, now: f64, reduced: bool) -> bool {
         self.leaving
-            .is_some_and(|(at, _)| reduced || now - at >= 0.300)
+            .is_some_and(|(at, _)| reduced || now - at >= Self::LEAVE)
     }
 
     pub fn moving(&self, now: f64, reduced: bool) -> bool {
         !reduced
             && self
                 .leaving
-                .map_or(now - self.entered < 0.420, |(at, _)| now - at < 0.300)
+                .map_or(now - self.entered < 0.420, |(at, _)| now - at < Self::LEAVE)
     }
 }
 

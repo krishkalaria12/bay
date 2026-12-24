@@ -8,6 +8,7 @@ use bay_runtime::{
     plugin_views::{Mount, Slots},
 };
 use bay_theme::Theme;
+use bay_theme::design::{Ground, TextRole, space};
 use gpui::{AnyElement, Window, div, prelude::*, px};
 use std::rc::Rc;
 
@@ -299,7 +300,7 @@ pub(super) fn dispatch(
                     if args.get("confirm").is_some() {
                         text(&args, "confirm", 48)?
                     } else {
-                        "OK".into()
+                        "Continue".into()
                     },
                 )
             } else {
@@ -598,14 +599,9 @@ pub fn root(
         native::render(&v, emit(v.clone()), None, theme, cx)
     };
     UI.with_borrow_mut(|ui| ui.roots.insert(id.into(), v.plugin.clone()));
-    let restore = bay_settings::kit::push_button(
-        "restore-stock",
-        "Restore Bay",
-        false,
-        false,
-        theme,
-        |_, cx| recovery::set_safe_mode(true, cx),
-    );
+    let roles = theme.roles(Ground::Window);
+    let restore = bay_widgets::ui::Button::new("restore-stock", "Restore Bay", &roles)
+        .on_click(|_, _, cx| recovery::set_safe_mode(true, cx));
     Some((
         div()
             .size_full()
@@ -616,12 +612,15 @@ pub fn root(
                     .flex()
                     .items_center()
                     .justify_end()
-                    .gap(px(12.))
-                    .px(px(12.))
+                    .gap(px(space::ROW))
+                    .px(px(space::ROW))
                     .h(px(40.))
                     .flex_shrink_0()
-                    .text_size(px(12.))
-                    .child(format!("{}   ·   Ctrl + Alt + Shift + Esc", v.plugin))
+                    .child(bay_widgets::ui::text(
+                        TextRole::Support,
+                        roles.text_second,
+                        format!("{}   ·   Ctrl + Alt + Shift + Esc", v.plugin),
+                    ))
                     .child(restore),
             )
             .child(div().flex_1().min_h_0().overflow_hidden().child(child))

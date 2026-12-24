@@ -277,12 +277,12 @@ pub fn error_text(kind: LiveErrorKind, source: &str) -> String {
     match kind {
         LiveErrorKind::NotConfigured => format!("Connect {name} in Settings"),
         LiveErrorKind::SignedOut => format!("Sign back in to {name}"),
-        LiveErrorKind::Sso => format!("{name} needs Single Sign-On for this organization"),
+        LiveErrorKind::Sso => format!("{name} needs single sign-on for this organization"),
         LiveErrorKind::RateLimited => {
             format!("{name} rate limit exceeded. Try again in a few minutes.")
         }
-        LiveErrorKind::Network => format!("Couldn't connect to {name}"),
-        LiveErrorKind::Other => format!("We're having trouble connecting to {name}"),
+        LiveErrorKind::Network => format!("Couldn’t connect to {name}"),
+        LiveErrorKind::Other => format!("We’re having trouble connecting to {name}"),
     }
 }
 

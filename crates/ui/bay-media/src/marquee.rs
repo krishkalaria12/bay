@@ -6,6 +6,8 @@ use std::time::{Duration, Instant};
 
 use bay_runtime::media::MARQUEE_FADE;
 use bay_runtime::media::player::{marquee_fades, marquee_next_frame, marquee_progress};
+use bay_theme::design::TextRole;
+use bay_widgets::ui::ink;
 use gpui::{
     App, Background, Bounds, ContentMask, FontWeight, IntoElement, Pixels, Rgba, ShapedLine,
     SharedString, Styled, TextAlign, TextRun, Window, canvas, fill, linear_color_stop,
@@ -31,31 +33,29 @@ fn elapsed_ms(key: &str) -> f64 {
     })
 }
 
-/// A line of the group: its text, size, weight, colour, and its box's top and height.
+/// A line of the group: its text, what the text is for, its color, and its box's top.
 pub struct Line {
     pub text: String,
-    pub size: f32,
-    pub weight: FontWeight,
-    pub color: Rgba,
+    pub role: TextRole,
+    pub color: bay_theme::Rgba,
     pub top: f32,
-    pub height: f32,
 }
 
 fn shape(line: &Line, window: &Window) -> ShapedLine {
     let mut font = window.text_style().font();
-    font.weight = line.weight;
+    font.weight = FontWeight(f32::from(line.role.weight()));
     let text = line.text.replace(['\n', '\r'], " ");
     let run = TextRun {
         len: text.len(),
         font,
-        color: line.color.into(),
+        color: ink(line.color).into(),
         background_color: None,
         underline: None,
         strikethrough: None,
     };
     window
         .text_system()
-        .shape_line(SharedString::from(text), px(line.size), &[run], None)
+        .shape_line(SharedString::from(text), px(line.role.size()), &[run], None)
 }
 
 fn edge(background: Rgba, opacity: f64, leading: bool) -> Background {
@@ -109,15 +109,22 @@ pub fn marquee(lines: Vec<Line>, background: Rgba) -> impl IntoElement {
             for (shaped, line) in &lines {
                 let overflow = over(shaped);
                 let origin = bounds.origin + point(px(0.), px(line.top));
-                let area = Bounds::new(origin, size(bounds.size.width, px(line.height)));
+                let area = Bounds::new(origin, size(bounds.size.width, px(line.role.line())));
                 let start = origin - point(px((overflow * progress) as f32), px(0.));
                 window.with_content_mask(Some(ContentMask { bounds: area }), |window| {
-                    let _ = shaped.paint(start, px(line.height), TextAlign::Left, None, window, cx);
+                    let _ = shaped.paint(
+                        start,
+                        px(line.role.line()),
+                        TextAlign::Left,
+                        None,
+                        window,
+                        cx,
+                    );
                 });
                 if overflow == 0. {
                     continue;
                 }
-                let fade = size(px(MARQUEE_FADE as f32), px(line.height));
+                let fade = size(px(MARQUEE_FADE as f32), px(line.role.line()));
                 let end = origin + point(bounds.size.width - fade.width, px(0.));
                 window.paint_quad(fill(
                     Bounds::new(origin, fade),

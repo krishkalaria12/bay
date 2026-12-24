@@ -22,6 +22,16 @@ pub fn host(cx: &App) -> Rc<dyn AppHost> {
 pub type Confirmation = Box<dyn FnOnce(bool, bool, &mut App)>;
 pub type PromptReply<T> = Box<dyn FnOnce(T, &mut App)>;
 
+/// Where a download's actions were used from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DownloadPlace {
+    /// The quick panel.
+    Panel,
+    /// The Library's page.
+    Library,
+    Sidebar,
+}
+
 /// Completed browser operations. Feature implementations never pass a URL,
 /// profile name, extension ID, translated text or a native error message.
 pub enum FeatureOutcome {
@@ -37,6 +47,13 @@ pub enum FeatureOutcome {
     ExtensionsLoaded(usize),
     PreferencesImported,
     PreferencesExported,
+    DownloadsCleared,
+    DownloadsRestored,
+    DownloadAction(DownloadPlace),
+    /// The tour of the window, and whether it was seen to its end.
+    TourEnded {
+        seen: bool,
+    },
     PasskeyAccessRequested(bool),
     Translated(bool),
     Imported {
@@ -124,6 +141,10 @@ pub trait AppHost {
     fn move_tab_to_space(&self, tab: &str, space: &str, window: &str, cx: &mut App);
     fn ask_done(&self) -> bool;
     fn set_sharing(&self, on: bool, source: &'static str, cx: &mut App);
+    /// Import from Another Browser, showing `browser` first when it's given.
+    fn import(&self, browser: Option<&str>, cx: &mut App);
+    /// Whether the Settings window is open.
+    fn settings_open(&self, cx: &App) -> bool;
     fn open_feedback(&self, cx: &mut App);
     fn whats_sent(&self, cx: &mut App);
     fn dismiss_ask(&self, cx: &mut App);

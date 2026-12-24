@@ -55,6 +55,17 @@ impl SyncHandle {
             .clone()
     }
 
+    /// Reads the current sync UI snapshot without cloning it.
+    pub fn with_ui<R>(&self, f: impl FnOnce(&SyncUi) -> R) -> R {
+        let ui = self.ui.lock().unwrap_or_else(PoisonError::into_inner);
+        f(&ui)
+    }
+
+    /// Whether sync is enabled right now, without cloning `SyncUi`.
+    pub fn is_enabled(&self) -> bool {
+        self.with_ui(|ui| ui.enabled)
+    }
+
     fn send(&self, request: Request) {
         let _ = self.requests.send(request);
     }
@@ -174,7 +185,7 @@ pub fn start(host: Arc<dyn Host>, setup: Setup) -> SyncHandle {
     {
         let mut state = ui.lock().unwrap_or_else(PoisonError::into_inner);
         state.status = SyncStatus::Unavailable;
-        state.error = Some(format!("Could not start sync: {error}"));
+        state.error = Some(format!("Couldn’t start sync: {error}"));
     }
     SyncHandle {
         requests,
@@ -244,18 +255,26 @@ impl Worker {
         let waiters = std::mem::take(&mut self.waiters);
         self.engine.force_passwords = !waiters.is_empty();
         self.running.store(true, Ordering::SeqCst);
-        // A cycle that takes a while says so.
-        let slow = Arc::new(AtomicBool::new(true));
+        // A cycle that takes a while says so; exit immediately via condvar when fast.
+        let slow = Arc::new((Mutex::new(true), std::sync::Condvar::new()));
         let still = slow.clone();
         let ui = self.engine_ui();
         thread::spawn(move || {
-            thread::sleep(Duration::from_secs(1));
-            if still.load(Ordering::SeqCst) {
+            let (lock, cv) = &*still;
+            let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
+            let (guard, _) = cv
+                .wait_timeout_while(guard, Duration::from_secs(1), |running| *running)
+                .unwrap_or_else(PoisonError::into_inner);
+            if *guard {
                 ui();
             }
         });
         let _ = self.engine.cycle(false);
-        slow.store(false, Ordering::SeqCst);
+        {
+            let (lock, cv) = &*slow;
+            *lock.lock().unwrap_or_else(PoisonError::into_inner) = false;
+            cv.notify_one();
+        }
         self.running.store(false, Ordering::SeqCst);
         for waiter in waiters {
             let _ = waiter.send(());

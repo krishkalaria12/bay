@@ -2,6 +2,7 @@
 
 use std::{cell::Cell, rc::Rc};
 
+use bay_theme::design::{Depth, accent, corner};
 use bay_theme::look::{BOTTOM_LIGHTNESS, TOP_LIGHTNESS, wheel_color, wheel_position};
 use gpui::{
     AccessibleAction, App, Bounds, Div, DragMoveEvent, MouseButton, Pixels, Role, Stateful, Window,
@@ -9,6 +10,11 @@ use gpui::{
 };
 
 use crate::color;
+use crate::ui::{ink, shadow};
+
+/// How strong the field's fill and its dots are, in dark and in light.
+const FILL: [f32; 2] = [0.03, 0.05];
+const DOTS: [f32; 2] = [0.08, 0.12];
 
 type Change = Rc<dyn Fn(&String, &mut Window, &mut App)>;
 
@@ -98,17 +104,10 @@ impl ColorField {
                         gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
                     )
                 });
-                let (fill, dot) = if dark {
-                    (
-                        gpui::hsla(0., 0., 1., 8. / 255.),
-                        gpui::hsla(0., 0., 1., 21. / 255.),
-                    )
-                } else {
-                    (
-                        gpui::hsla(0., 0., 0., 13. / 255.),
-                        gpui::hsla(0., 0., 0., 31. / 255.),
-                    )
-                };
+                let shade = if dark { gpui::white() } else { gpui::black() };
+                let [fill, dot] = [FILL, DOTS].map(|[in_dark, in_light]| {
+                    shade.opacity(if dark { in_dark } else { in_light })
+                });
                 window.paint_quad(gpui::fill(bounds, fill));
                 let (sx, sy) = (width / 268., height / 236.);
                 for row in 0..(236. / 6.) as usize {
@@ -133,7 +132,7 @@ impl ColorField {
         let mut element = div()
             .id("color-field")
             .relative()
-            .rounded(px(10.))
+            .rounded(px(corner::CARD))
             .overflow_hidden()
             .w(px(width))
             .h(px(height))
@@ -156,7 +155,7 @@ impl ColorField {
                     .bg(color(c))
                     .border(px(2.5))
                     .border_color(gpui::white())
-                    .shadow_md(),
+                    .shadow(shadow(Depth::Raised, dark.unwrap_or(false))),
             );
         }
         if let Some(change) = change {
@@ -205,16 +204,10 @@ impl ColorField {
                         .pointer_events_none()
                         .focusable()
                         .tab_stop(true)
-                        .rounded(px(8.))
+                        .rounded(px(corner::CARD))
                         .border(px(2.))
                         .border_color(gpui::transparent_black())
-                        .focus_visible(move |s| {
-                            s.border_color(gpui::rgba(if dark.unwrap_or(false) {
-                                0x8ab4ffff
-                            } else {
-                                0x005fccff
-                            }))
-                        })
+                        .focus_visible(move |s| s.border_color(ink(accent(dark.unwrap_or(false)))))
                         .role(Role::Slider)
                         .aria_label(label)
                         .aria_value(format!(

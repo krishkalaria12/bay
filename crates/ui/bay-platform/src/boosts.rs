@@ -22,3 +22,8 @@ mod chromium {
         crate::page_host::send_page(page, "setBoostStyle", json!([css]));
     }
 }
+
+/// Whether the page at `url` can have a Boost.
+pub fn available(url: &str) -> bool {
+    bay_runtime::boosts::for_url(url).is_some() && crate::data_dir().is_some()
+}

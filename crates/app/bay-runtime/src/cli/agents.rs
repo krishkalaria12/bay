@@ -1,6 +1,6 @@
 //! Coding agents asking for access of their own (components/cli/agentApprovals.ts, `bay mcp serve --agent …`, the
 //! engine's nn_cli_agents.h): the app asks the person once, in the window they're using, and an allowed agent reaches
-//! only that window's space until Settings › Advanced gives it more. Its tools never reach private windows.
+//! only that window's space until Settings › Extensions & Apps gives it more. Its tools never reach private windows.
 
 use std::collections::HashSet;
 
@@ -98,7 +98,7 @@ pub fn reach(b: &Browser, agent: &Agent) -> String {
     let spaces = spaces(b);
     let ids: Vec<String> = spaces.iter().map(|(id, _)| id.clone()).collect();
     match agent_spaces(b, agent, &ids) {
-        None => "Every space, never private windows".to_owned(),
+        None => "Every space, never Incognito windows".to_owned(),
         Some(reached) if reached.is_empty() => "No spaces".to_owned(),
         Some(reached) => spaces
             .into_iter()
@@ -167,11 +167,11 @@ fn question(name: &str, space: &str) -> ConfirmOptions {
     let mut options = ConfirmOptions::new(
         &format!("Allow {name} to use Bay?"),
         &format!(
-            "{name} asked through the bay command. It could open, read and use the web pages in {space}, but never private windows. Settings › Advanced can give it more spaces, or take this back."
+            "{name} asked through the bay command. It could open, read and use the web pages in {space}, but never Incognito windows. Settings › Extensions & Apps can give it more spaces, or take this back."
         ),
         &format!("Allow in {space}"),
     );
-    options.cancel_title = Some("Don't Allow".to_owned());
+    options.cancel_title = Some("Don’t Allow".to_owned());
     options
 }
 

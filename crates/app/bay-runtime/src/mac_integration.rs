@@ -231,7 +231,7 @@ pub fn run(b: &mut Browser, command: Command) -> Result<Action, &'static str> {
         C::SetActiveTabIndex { window_id, index } => {
             window(b, &window_id)?;
             if index == 0 || index > b.view_tab_ids(&window_id, None).len() {
-                return Err("There's no tab at that index.");
+                return Err("There’s no tab at that index.");
             }
             b.activate_index(&window_id, (index - 1) as isize);
             Done(json!({}))
@@ -243,7 +243,7 @@ pub fn run(b: &mut Browser, command: Command) -> Result<Action, &'static str> {
             let wid = b
                 .resolve_window_id(None)
                 .filter(|id| !b.windows[id].incognito)
-                .ok_or("There's no window to show the space in.")?;
+                .ok_or("There’s no window to show the space in.")?;
             b.switch_space(&wid, &profile_id);
             Done(json!({}))
         }

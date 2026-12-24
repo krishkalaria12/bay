@@ -38,7 +38,7 @@ pub fn describe(cx: &App) -> Value {
         let external = p
             .external
             .get(&tab)
-            .map(|e| json!({ "id": e.request.id, "title": e.request.title, "always": e.always }));
+            .map(|e| json!({ "id": e.request.id, "title": e.request.title(), "always": e.always }));
         let popups = p
             .popups
             .get(&tab)

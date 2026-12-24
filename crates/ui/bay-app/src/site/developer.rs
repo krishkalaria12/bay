@@ -2,15 +2,19 @@
 
 use bay_runtime::site::developer::{self as model, Message, Run};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, App, Context, Entity, FocusHandle, FontWeight, KeyDownEvent, Render, SharedString,
-    Window, div, prelude::*, px,
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::color;
+use bay_widgets::ui::{
+    IconButton, IconButtonSize, Question, SurfaceRole, icon_tile, ink, picture_button, solid_look,
+    typed,
 };
+use gpui::{AnyElement, App, Context, Entity, div, prelude::*, px};
 use serde_json::Value;
 
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
+use crate::card::ToolbarGeometry;
+use crate::prompts::view as prompt;
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
@@ -38,11 +42,7 @@ fn inspector(shell: &Shell, tab: &str, on: bool) {
 
 pub fn follow(shell: &Entity<Shell>, cx: &mut App) {
     let runs = cx.update_default_global(|state: &mut super::SiteState, cx| {
-        let runs = state.developer.follow(&shell.read(cx).store);
-        state
-            .developer_offers
-            .retain(|tab, _| state.developer.offer(tab).is_some());
-        runs
+        state.developer.follow(&shell.read(cx).store)
     });
     let shell = shell.read(cx);
     for run in runs {
@@ -78,9 +78,9 @@ pub fn toggle(shell: &Entity<Shell>, tab: &str, cx: &mut App) {
         Toast::new(
             "chevron.left.forwardslash.chevron.right",
             if on {
-                "Developer Mode On"
+                "Developer Mode is on"
             } else {
-                "Developer Mode Off"
+                "Developer Mode is off"
             },
         )
         .message(site),
@@ -118,9 +118,9 @@ pub fn message(shell: &Shell, tab: &str, data: &Value, cx: &mut App) {
                     Toast::new(
                         if path { "curlybraces" } else { "doc.on.doc" },
                         if path {
-                            "Copied Path"
+                            "Copied path"
                         } else {
-                            "Copied for Agent"
+                            "Copied for agent"
                         },
                     )
                     .message(if path {
@@ -163,6 +163,12 @@ pub fn answer(shell: &Entity<Shell>, tab: &str, on: bool, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The colors that read on the bar over the tab's page.
+fn bar_roles(view: &BrowserWindow, theme: &Theme, tab: &str, cx: &App) -> Roles {
+    let tab = view.shell.read(cx).store.tabs.get(tab);
+    super::toolbar_roles(theme, tab.map_or("", |t| &t.url))
+}
+
 /// Inspector, DevTools and screenshot buttons beside a developer address.
 pub fn buttons(
     view: &BrowserWindow,
@@ -171,12 +177,13 @@ pub fn buttons(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let inspecting = state(cx).developer.inspecting(tab);
+    let r = &bar_roles(view, theme, tab, cx);
     let buttons = [
         (
             "inspect",
             "ruler",
             if inspecting {
-                "Stop Inspecting (esc)"
+                "Stop Inspecting (Esc)"
             } else {
                 "Inspect Elements"
             },
@@ -192,22 +199,9 @@ pub fn buttons(
     .into_iter()
     .map(|(action, icon, title)| {
         let (shell, tab) = (view.shell.clone(), tab.to_owned());
-        div()
-            .id(SharedString::from(format!("developer-{action}")))
-            .size(px(26.))
-            .flex_none()
-            .rounded(px(7.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .when(action == "inspect" && inspecting, |d| {
-                d.bg(color(&theme.toolbar_pressed))
-            })
-            .hover(|d| d.bg(color(&theme.toolbar_hover)))
-            .role(gpui::Role::Button)
-            .aria_label(title)
-            .tooltip(bay_widgets::tooltip(title))
-            .child(Icon::new(icon).size(13.).color(color(&theme.icon)))
+        IconButton::new(format!("developer-{action}"), icon, title, r)
+            .size(IconButtonSize::Small)
+            .on(action == "inspect" && inspecting)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 match action {
@@ -230,7 +224,7 @@ pub fn buttons(
     div()
         .flex()
         .items_center()
-        .gap(px(2.))
+        .gap(px(space::HAIR))
         .children(buttons)
         .into_any_element()
 }
@@ -250,6 +244,8 @@ pub fn bar(
         .get(tab)
         .map(|t| t.url.clone())
         .unwrap_or_default();
+    let r = &super::toolbar_roles(theme, &url);
+    let hovered = ink(r.hovered);
     let (shell, window, address) = (view.shell.clone(), view.id.clone(), url.clone());
     let controls = (view.shell.clone(), tab.to_owned());
     div()
@@ -257,129 +253,81 @@ pub fn bar(
         .flex_none()
         .flex()
         .items_center()
-        .gap(px(2.))
-        .px(px(6.))
+        .gap(px(space::HAIR))
+        .px(px(space::LABEL))
         .bg(color(&theme.card))
-        .child(
-            div()
-                .id("developer-address")
+        .child(picture_button(
+            typed(div().id("developer-address"), TextRole::Support)
                 .flex_1()
                 .min_w_0()
-                .h(px(28.))
-                .px(px(8.))
-                .rounded(px(7.))
-                .text_size(px(12.))
+                .h(px(IconButtonSize::Regular.side()))
+                .px(px(space::SMALL))
+                .rounded(px(corner::CONTROL))
                 .font_family(bay_widgets::tokens::mono_font())
-                .text_color(color(&theme.text_primary))
-                .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                .child(super::fade_text(url))
-                .on_click(move |_, _, cx| {
-                    update_store(&shell, cx, |b| b.open_panel(&window, &address));
-                }),
-        )
+                .text_color(ink(r.text))
+                .hover(move |d| d.bg(hovered))
+                .child(super::fade_text(url)),
+            "Address",
+            corner::CONTROL,
+            r,
+            move |_, _, cx| {
+                update_store(&shell, cx, |b| b.open_panel(&window, &address));
+            },
+        ))
         .child(buttons(view, theme, tab, cx))
         .child(
-            div()
-                .id("developer-controls")
-                .size(px(26.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(7.))
-                .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                .role(gpui::Role::Button)
-                .aria_label("Site Controls")
-                .child(
-                    Icon::new("slider.horizontal.3")
-                        .size(13.)
-                        .color(color(&theme.icon)),
-                )
-                .on_click(move |_, _, cx| super::open_controls(&controls.0, &controls.1, cx)),
+            IconButton::new(
+                "developer-controls",
+                "slider.horizontal.3",
+                "Site Controls",
+                r,
+            )
+            .size(IconButtonSize::Small)
+            .on_click(move |_, _, cx| super::open_controls(&controls.0, &controls.1, cx)),
         )
         .into_any_element()
 }
 
-/// The local-server offer keeps its own focus, so Return and Escape answer it without reaching the page.
-pub struct Offer {
-    shell: Entity<Shell>,
-    tab: String,
-    site: String,
-    theme: Theme,
-    width: f32,
-    focus: FocusHandle,
-    focused: Option<String>,
-}
-
-impl Offer {
-    fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        let on = match event.keystroke.key.as_str() {
-            "enter" => true,
-            "escape" => false,
-            _ => return,
-        };
-        cx.stop_propagation();
-        answer(&self.shell, &self.tab, on, cx);
-    }
-}
-
-impl Render for Offer {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.focused.as_ref() != Some(&self.site) {
-            self.focused = Some(self.site.clone());
-            window.focus(&self.focus, cx);
-        }
-        let (s1, s2, t1, t2) = (
-            self.shell.clone(),
-            self.shell.clone(),
-            self.tab.clone(),
-            self.tab.clone(),
-        );
-        let card = super::popover::surface(&self.theme, self.width)
-            .id("developer-offer").role(gpui::Role::Dialog).track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
-            .p(px(14.)).gap(px(12.))
-            .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD)
-                .child(format!("Turn on Developer Mode for {}?", self.site)))
-            .child(div().text_size(px(13.)).text_color(color(&self.theme.text_secondary))
-                .child("The full address, an element inspector and developer tools, right over the page."))
-            .child(div().flex().justify_end().gap(px(8.))
-                .child(super::popover::prompt_button("developer-not-now", &self.theme, "Not Now  esc")
-                    .on_click(move |_, _, cx| answer(&s1, &t1, false, cx)))
-                .child(super::popover::prompt_button("developer-turn-on", &self.theme, "Turn On  ↩")
-                    .on_click(move |_, _, cx| answer(&s2, &t2, true, cx))));
-        div().absolute().top(px(10.)).left(px(12.)).child(card)
-    }
-}
-
+/// The offer to turn Developer Mode on for a page this computer serves.
 pub fn offer(
     view: &BrowserWindow,
     theme: &Theme,
     tab: &str,
-    width: f64,
+    geometry: &ToolbarGeometry,
+    width: f32,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let site = state(cx).developer.offer(tab)?.to_owned();
-    let known = state(cx).developer_offers.get(tab).cloned();
-    let offer = known.unwrap_or_else(|| {
-        let shell = view.shell.clone();
-        let offer = cx.new(|cx| Offer {
-            shell,
-            tab: tab.to_owned(),
-            site: site.clone(),
-            theme: theme.clone(),
-            width: 340.,
-            focus: cx.focus_handle(),
-            focused: None,
-        });
-        state(cx)
-            .developer_offers
-            .insert(tab.to_owned(), offer.clone());
-        offer
-    });
-    offer.update(cx, |offer, _| {
-        offer.site = site;
-        offer.theme = theme.clone();
-        offer.width = 340f32.min((width - 24.).max(120.) as f32);
-    });
-    Some(offer.into_any_element())
+    let look = &solid_look(SurfaceRole::Popover, theme);
+    let choose = |on: bool| {
+        let (shell, tab) = (view.shell.clone(), tab.to_owned());
+        move |cx: &mut App| answer(&shell, &tab, on, cx)
+    };
+    let body = Question::new(format!("Turn on Developer Mode for {site}?"), look)
+        .icon(icon_tile(
+            &look.roles,
+            "chevron.left.forwardslash.chevron.right",
+        ))
+        .message("The full address, an element inspector and developer tools, right over the page.")
+        .answer(prompt::answer(
+            "developer-not-now",
+            "Not Now",
+            look,
+            choose(false),
+        ))
+        .answer(prompt::main_answer(
+            "developer-turn-on",
+            "Turn On",
+            look,
+            choose(true),
+        ))
+        .on_close(prompt::clicked(choose(false)));
+    Some(prompt::under_address(
+        look,
+        format!("developer-offer:{tab}"),
+        geometry.url_left,
+        width,
+        choose(false),
+        body,
+    ))
 }

@@ -1,13 +1,10 @@
 //! Media's popovers: the share picker and the cast picker over a tab's page, and the window's Media Tabs list. Each is
 //! a view of its own, so it takes the keyboard when it opens (Esc closes it, ↩ shares).
 
-use std::time::Duration;
-
 use bay_theme::Theme;
-use gpui::{
-    Animation, AnimationExt, AnyElement, Context, FocusHandle, KeyDownEvent, MouseButton, Render,
-    Window, div, prelude::*, px,
-};
+use bay_theme::design::Ground;
+use bay_widgets::ui::{Popover, Side, SurfaceLook, SurfaceRole, surface_look};
+use gpui::{AnyElement, Context, KeyDownEvent, Render, SharedString, Window, div, prelude::*};
 
 use crate::{Host, MediaWindow};
 
@@ -21,7 +18,9 @@ pub enum Kind {
 
 /// A popover's contents, its place, and the opening it belongs to (a new request or dialog opens it again).
 pub struct Panel {
-    pub left: f32,
+    pub name: SharedString,
+    pub look: SurfaceLook,
+    pub side: Side,
     pub top: f32,
     pub width: f32,
     pub opening: String,
@@ -35,9 +34,6 @@ pub struct MediaPopover {
     /// The pane's size, or the window's for the Media Tabs list.
     pub area: (f32, f32),
     pub sidebar_right: bool,
-    focus: FocusHandle,
-    /// The opening last given the keyboard, so each takes it once.
-    focused: Option<String>,
 }
 
 /// The popover over its area, when it has something to show.
@@ -52,14 +48,12 @@ pub fn show<W: MediaWindow>(
     let known = view.media_host().media(cx).popovers.get(&kind).cloned();
     let entity = known.unwrap_or_else(|| {
         let host = view.media_host();
-        let entity = cx.new(|cx| MediaPopover {
+        let entity = cx.new(|_| MediaPopover {
             host,
             kind: kind.clone(),
             theme: theme.clone(),
             area,
             sidebar_right,
-            focus: cx.focus_handle(),
-            focused: None,
         });
         let kept = entity.clone();
         view.media_host()
@@ -84,80 +78,49 @@ impl MediaPopover {
         });
     }
 
+    /// Return shares what's chosen.
     fn key(&mut self, event: &KeyDownEvent, cx: &mut Context<Self>) {
-        match event.keystroke.key.as_str() {
-            "escape" => self.dismiss(cx),
-            "enter" => {
-                let Kind::Share { tab_id } = self.kind.clone() else {
-                    return;
-                };
-                self.host.change(cx, |host| {
-                    super::share_selected(host, &tab_id);
-                });
-            }
-            _ => return,
+        let Kind::Share { tab_id } = self.kind.clone() else {
+            return;
+        };
+        if event.keystroke.key == "enter" && !event.keystroke.modifiers.modified() {
+            self.host.change(cx, |host| {
+                super::share_selected(host, &tab_id);
+            });
+            cx.stop_propagation();
         }
-        cx.stop_propagation();
     }
 }
 
 impl Render for MediaPopover {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let tools = surface_look(SurfaceRole::Popover, &self.theme, window);
         let panel = match self.kind.clone() {
+            // What a page asks for is solid, as its other questions are.
             Kind::Share { tab_id } => super::share::panel(self, &tab_id, cx),
-            Kind::Cast { tab_id } => super::cast::panel(self, &tab_id, cx),
-            Kind::Sessions { window_id } => super::players::sessions_panel(self, &window_id, cx),
+            Kind::Cast { tab_id } => super::cast::panel(self, &tab_id, tools, cx),
+            Kind::Sessions { window_id } => {
+                super::players::sessions_panel(self, &window_id, tools, cx)
+            }
         };
         let Some(panel) = panel else {
             return div();
         };
-        if self.focused.as_deref() != Some(panel.opening.as_str()) {
-            self.focused = Some(panel.opening.clone());
-            window.focus(&self.focus, cx);
-        }
-        let right_origin = matches!(self.kind, Kind::Cast { .. });
+        let id = SharedString::from(format!("media-popover:{}", panel.opening));
+        let over_window = matches!(self.kind, Kind::Sessions { .. });
+        let behind = over_window.then(|| self.theme.roles(Ground::Window).ground[1]);
+        let view = cx.entity();
         div()
             .absolute()
             .inset_0()
+            .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
             .child(
-                // The rest of the area: a click there closes the popover and goes no further.
-                div()
-                    .id("media-popover-away")
-                    .absolute()
-                    .inset_0()
-                    .occlude()
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.dismiss(cx);
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .absolute()
-                    .left(px(panel.left))
-                    .child(
-                        super::kit::popover("media-popover", panel.width, &self.theme)
-                            .track_focus(&self.focus)
-                            .on_key_down(cx.listener(|this, event, _, cx| this.key(event, cx)))
-                            .child(panel.body),
-                    )
-                    .with_animation(
-                        gpui::SharedString::from(format!("media-popover:{}", panel.opening)),
-                        Animation::new(Duration::from_millis(170))
-                            .with_easing(|t| 1. - (1. - t).powi(3)),
-                        move |d, t| {
-                            d.opacity(t)
-                                .scale(0.94 + 0.06 * t)
-                                .transform_origin(gpui::point(
-                                    if right_origin { 1. } else { 0. },
-                                    0.,
-                                ))
-                                .top(px(panel.top - 4. * (1. - t)))
-                        },
-                    ),
+                Popover::new(id, panel.name, &panel.look, panel.side, panel.top)
+                    .width(panel.width)
+                    .rises(over_window)
+                    .behind(behind)
+                    .on_dismiss(move |_, cx| view.update(cx, |this, cx| this.dismiss(cx)))
+                    .child(panel.body),
             )
     }
 }

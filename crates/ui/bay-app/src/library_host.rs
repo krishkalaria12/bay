@@ -17,7 +17,7 @@ impl LibraryHost for ShellHost {
     fn boost_pages<'a>(&self, cx: &'a App) -> &'a dyn BoostPages {
         self.0.read(cx)
     }
-    fn pages(&self) -> bay_pages::Host {
+    fn pages(&self) -> bay_parts::page::Host {
         crate::pages_host::host(&self.0)
     }
 

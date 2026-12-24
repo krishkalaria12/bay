@@ -578,6 +578,11 @@ vertex ShadowFragmentInput shadow_vertex(
       blur.scale};
 }
 
+// Unpacks one side of Shadow::outside's offset.
+float shadow_offset(uint packed) {
+  return float(int(packed & 0xffffu) - 32768) / 64.;
+}
+
 fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
                                 constant Shadow *shadows
                                 [[buffer(ShadowInputIndex_Shadows)]]) {
@@ -604,6 +609,12 @@ fragment float4 shadow_fragment(ShadowFragmentInput input [[stage_in]],
     float element_distance =
         quad_sdf(input.position.xy, shadow.bounds, shadow.corner_radii);
     alpha *= saturate(0.5 - element_distance);
+  } else if (shadow.knockout != 0u) {
+    // A drop shadow kept outside its element, which is the shape moved back by the offset.
+    Bounds_ScaledPixels element = shadow.shape_bounds;
+    element.origin.x -= shadow_offset(shadow.knockout);
+    element.origin.y -= shadow_offset(shadow.knockout >> 16);
+    alpha *= saturate(0.5 + quad_sdf(input.position.xy, element, shadow.shape_corner_radii));
   }
 
   return input.color * float4(1., 1., 1., alpha);
@@ -764,6 +775,14 @@ fragment float4 polychrome_sprite_fragment(
       quad_sdf(input.position.xy, sprite.bounds, sprite.corner_radii);
   color.a *= input.opacity * saturate(0.5 - distance);
   return color;
+}
+
+// A group's picture is already multiplied by its own alpha, so it fades as a whole.
+fragment float4 group_fragment(
+    PolychromeSpriteFragmentInput input [[stage_in]],
+    texture2d<float> picture [[texture(SpriteInputIndex_AtlasTexture)]]) {
+  constexpr sampler picture_sampler(filter::nearest);
+  return picture.sample(picture_sampler, input.tile_position) * input.opacity;
 }
 
 struct PathTileFragmentInput {

@@ -29,6 +29,41 @@ pub struct FolderRow {
     pub has_children: bool,
 }
 
+/// What a key in the tree of folders does, by the row's place.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum FolderStep {
+    Choose(usize),
+    Toggle(usize),
+}
+
+/// Where a key goes from the row at `at`; `rows` is each one's depth and whether it's open, if it has folders in it.
+pub fn folder_step(
+    key: &str,
+    at: Option<usize>,
+    rows: &[(usize, Option<bool>)],
+) -> Option<FolderStep> {
+    let last = rows.len().checked_sub(1)?;
+    let Some(at) = at else {
+        return matches!(key, "down" | "up" | "home" | "end").then_some(FolderStep::Choose(0));
+    };
+    let (depth, open) = rows[at];
+    let to = match key {
+        "down" => (at + 1).min(last),
+        "up" => at.saturating_sub(1),
+        "home" => 0,
+        "end" => last,
+        "right" => match open {
+            Some(false) => return Some(FolderStep::Toggle(at)),
+            Some(true) => (at + 1).min(last),
+            None => return None,
+        },
+        "left" if open == Some(true) => return Some(FolderStep::Toggle(at)),
+        "left" => rows[..at].iter().rposition(|(above, _)| *above < depth)?,
+        _ => return None,
+    };
+    Some(FolderStep::Choose(to))
+}
+
 /// The tree's rows: the bar and the other folder, and the folders inside those expanded.
 pub fn folder_rows(b: &Bookmarks, roots: &Roots, expanded: &HashSet<String>) -> Vec<FolderRow> {
     fn walk(

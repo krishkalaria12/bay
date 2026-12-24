@@ -14,8 +14,7 @@ doctest = false
 [dependencies]
 bay-core.workspace = true
 bay-host.workspace = true
-bay-library.workspace = true
-bay-pages.workspace = true
+bay-parts.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
 bay-state.workspace = true

@@ -1,8 +1,6 @@
 //! The window's tint (lib/windowTint.ts): a space's colour laid over the window's grey, and page colours fitted to
 //! the appearance.
 
-use serde::Serialize;
-
 /// AppKit makes the visual-effect fill opaque when inactive or Reduce Transparency is on.
 const TINT_LIGHTNESS: f64 = 0.25;
 const INACTIVE_FILL_DARK: [f64; 3] = [40.7, 33.1, 31.8];
@@ -11,19 +9,19 @@ const INACTIVE_FILL_LIGHT: [f64; 3] = [235.0, 231.0, 230.0];
 const SOLID_FILL_DARK: [f64; 3] = [30.0, 30.0, 33.0];
 const SOLID_FILL_LIGHT: [f64; 3] = [235.0, 235.0, 237.0];
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug, PartialEq)]
 pub struct BackdropTint {
     pub tint_color: String,
+    /// The gradient's foot: a custom look's last colour, else the tint a little lighter.
+    pub tint_end: String,
     pub tint_alpha: f64,
-    pub tint_lightness: f64,
 }
 
-pub fn backdrop_tint(color: &str, neutral: bool) -> BackdropTint {
+pub(crate) fn backdrop_tint(color: &str, neutral: bool) -> BackdropTint {
     BackdropTint {
         tint_color: color.to_owned(),
+        tint_end: hex(lighten(rgb(color), TINT_LIGHTNESS)),
         tint_alpha: if neutral { 0.12 } else { 0.36 },
-        tint_lightness: TINT_LIGHTNESS,
     }
 }
 
@@ -53,40 +51,40 @@ pub(crate) fn hex(c: [f64; 3]) -> String {
     format!("#{}{}{}", part(c[0]), part(c[1]), part(c[2]))
 }
 
-fn base_fill(dark: bool, solid: bool) -> [f64; 3] {
-    if solid {
-        return if dark {
-            SOLID_FILL_DARK
-        } else {
-            SOLID_FILL_LIGHT
-        };
-    }
-    if dark {
-        INACTIVE_FILL_DARK.map(|f| 0.6 * f)
-    } else {
-        INACTIVE_FILL_LIGHT.map(|f| 0.8 * 255.0 + 0.2 * f)
-    }
+/// How much of its space's colour is in a window.
+pub(crate) fn tint_share(tint: &BackdropTint, dark: bool) -> f64 {
+    tint.tint_alpha * if dark { 0.5 } else { 0.75 }
 }
 
-/// The window's colours with nothing showing through: glass's when the window is inactive, or a solid window's.
-pub fn opaque_tint(tint: &BackdropTint, dark: bool, solid: bool) -> [String; 2] {
-    let a = tint.tint_alpha * if dark { 0.5 } else { 0.75 };
-    let under = base_fill(dark, solid);
-    let top = rgb(&tint.tint_color);
-    let bottom = lighten(top, tint.tint_lightness);
-    let over = |c: [f64; 3]| hex([0, 1, 2].map(|i| a * c[i] + (1.0 - a) * under[i]));
-    [over(top), over(bottom)]
+/// The window's colours with nothing showing through: a solid window's, or glass's under a `layer` that thick.
+pub(crate) fn opaque_tint(tint: &BackdropTint, dark: bool, layer: Option<f32>) -> [String; 2] {
+    let a = tint_share(tint, dark);
+    let under = match (layer.map(f64::from), dark) {
+        (None, true) => SOLID_FILL_DARK,
+        (None, false) => SOLID_FILL_LIGHT,
+        (Some(layer), true) => INACTIVE_FILL_DARK.map(|f| (1.0 - layer) * f),
+        (Some(layer), false) => INACTIVE_FILL_LIGHT.map(|f| layer * 255.0 + (1.0 - layer) * f),
+    };
+    let over = |color: &str| {
+        let c = rgb(color);
+        hex([0, 1, 2].map(|i| a * c[i] + (1.0 - a) * under[i]))
+    };
+    [over(&tint.tint_color), over(&tint.tint_end)]
 }
 
 /// A preset swatch's hue at Dia's saturation and lightness (grey for neutral).
-pub fn tint_for_hue(swatch: &str, grey: bool) -> String {
+pub(crate) fn tint_for_hue(swatch: &str, grey: bool) -> String {
     let [h, ..] = hsl(rgb(swatch));
     hex(from_hsl(h, if grey { 0.0 } else { 0.36 }, 0.527))
 }
 
 pub(crate) fn luminance(color: &str) -> f64 {
-    let [r, g, b] = rgb(color).map(|v| {
-        let s = v / 255.0;
+    luminance_of(rgb(color).map(|v| v / 255.0))
+}
+
+/// The relative luminance of channels from 0 to 1.
+pub(crate) fn luminance_of(channels: [f64; 3]) -> f64 {
+    let [r, g, b] = channels.map(|s| {
         if s <= 0.03928 {
             s / 12.92
         } else {
@@ -104,7 +102,7 @@ pub fn is_light_color(color: &str) -> bool {
 
 /// A page's colour as a window in the appearance shows it: as it is when it already suits, else the same hue at the
 /// appearance's lightness, so the window follows the page without overriding Light or Dark.
-pub fn page_tint(color: &str, dark: bool) -> String {
+pub(crate) fn page_tint(color: &str, dark: bool) -> String {
     if is_light_color(color) != dark {
         return color.to_owned();
     }
@@ -168,10 +166,6 @@ pub fn from_hsl(h: f64, s: f64, l: f64) -> [f64; 3] {
 }
 
 /// The colour with its HSL lightness moved by `delta` (clamped to 0–1).
-pub fn lighten_hex(color: &str, delta: f64) -> String {
-    hex(lighten(rgb(color), delta))
-}
-
 fn lighten(c: [f64; 3], delta: f64) -> [f64; 3] {
     let [h, s, l] = hsl(c);
     from_hsl(h, s, (l + delta).clamp(0.0, 1.0))

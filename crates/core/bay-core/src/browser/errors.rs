@@ -64,14 +64,14 @@ static KNOWN: LazyLock<[Known; 5]> = LazyLock::new(|| {
             "INTERNET_DISCONNECTED|NETWORK_CHANGED|appears to be offline|network connection was lost",
             Id::Offline,
             Offline,
-            "You're offline",
+            "You’re offline",
             "Check your connection and try again.",
         ),
         known(
             "NAME_NOT_RESOLVED|hostname could not be found",
             Id::NotFound,
             Error,
-            "Can't find this site",
+            "Can’t find this site",
             "Check the address for typos.",
         ),
         known(
@@ -92,8 +92,8 @@ static KNOWN: LazyLock<[Known; 5]> = LazyLock::new(|| {
             "CERT|SSL|certificate|secure connection",
             Id::Certificate,
             Error,
-            "This connection isn't private",
-            "Bay stopped loading because the site's certificate isn't valid.",
+            "This connection isn’t private",
+            "Bay stopped loading because the site’s certificate isn’t valid.",
         ),
     ]
 });
@@ -113,7 +113,7 @@ pub fn describe_page_error(message: &str) -> PageErrorText {
         },
         None => PageErrorText {
             kind: PageErrorKind::Error,
-            title: "Can't open this page".into(),
+            title: "Can’t open this page".into(),
             detail: message.into(),
         },
     }

@@ -4,10 +4,10 @@
 // visit itself (HistoryTabHelper); the app reads, deletes and adds through
 // these calls and keeps only an in-memory view.
 //
-//   nn_history_query({maxUrls, maxVisits})
+//   nn_history_query({maxUrls, maxVisits, sinceMs})
 //     -> {entries: [{u, t, n, v: [ms…]}]}: one per URL, newest first, with its
 //        user-visible visit times (oldest first, the newest maxVisits) and
-//        Chrome's visit count.
+//        Chrome's visit count. sinceMs leaves out visits before that time.
 //   nn_history_add({pages: [{u, t, v: [ms…]}], toleranceMs})
 //     -> {added}: adds each visit the URL doesn't already have, matching each
 //        visit Chrome has to at most one within toleranceMs (migration from
@@ -31,12 +31,15 @@
 #include <cmath>
 #include <map>
 #include <memory>
+#include <optional>
 #include <set>
 #include <string>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
 #include "base/callback_list.h"
+#include "base/containers/flat_map.h"
 #include "base/functional/bind.h"
 #include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
@@ -229,6 +232,76 @@ struct Page {
   std::vector<base::Time> visits;
 };
 
+// One page of the history, with its visits newest first.
+struct Entry {
+  history::URLRow row;
+  std::vector<base::Time> visits;
+};
+
+// Reads the pages seen since a time, newest first, on the history thread.
+// HistoryService::QueryHistory gives the same visits but reads the page and
+// the annotations of every one, which takes several times as long.
+class RecentPagesTask : public history::HistoryDBTask {
+ public:
+  RecentPagesTask(std::optional<base::Time> since,
+                  size_t max_urls,
+                  size_t max_visits,
+                  base::OnceCallback<void(std::vector<Entry>)> done)
+      : max_urls_(max_urls), max_visits_(max_visits), done_(std::move(done)) {
+    options_.duplicate_policy = history::QueryOptions::KEEP_ALL_DUPLICATES;
+    options_.max_count = 0;
+    if (since) {
+      options_.begin_time = *since;
+    }
+  }
+
+  bool RunOnDBThread(history::HistoryBackend*,
+                     history::HistoryDatabase* db) override {
+    history::VisitVector visits;
+    db->GetVisibleVisitsInRange(options_, &visits);
+    // Visits come newest first: a page's first one orders it.
+    std::vector<history::URLID> ids;
+    std::vector<std::vector<base::Time>> times;
+    std::unordered_map<history::URLID, size_t> index;
+    for (const history::VisitRow& visit : visits) {
+      auto it = index.find(visit.url_id);
+      if (it == index.end()) {
+        if (ids.size() >= max_urls_) {
+          continue;
+        }
+        it = index.emplace(visit.url_id, ids.size()).first;
+        ids.push_back(visit.url_id);
+        times.emplace_back();
+      }
+      std::vector<base::Time>& page_times = times[it->second];
+      if (page_times.size() < max_visits_) {
+        page_times.push_back(visit.visit_time);
+      }
+    }
+    base::flat_map<history::URLID, history::URLRow> rows;
+    db->GetURLRows(ids, &rows);
+    entries_.reserve(ids.size());
+    for (size_t i = 0; i < ids.size(); ++i) {
+      auto row = rows.find(ids[i]);
+      if (row != rows.end() && row->second.url().is_valid()) {
+        entries_.push_back({std::move(row->second), std::move(times[i])});
+      }
+    }
+    return true;
+  }
+
+  void DoneRunOnMainThread() override {
+    std::move(done_).Run(std::move(entries_));
+  }
+
+ private:
+  history::QueryOptions options_;
+  size_t max_urls_;
+  size_t max_visits_;
+  std::vector<Entry> entries_;
+  base::OnceCallback<void(std::vector<Entry>)> done_;
+};
+
 // Reads the visits each page already has, on the history thread, and keeps
 // only the ones it lacks.
 class MissingVisitsTask : public history::HistoryDBTask {
@@ -315,47 +388,28 @@ NN_ENGINE_CALL(nn_history_query) {
       call.Double("maxUrls", bay::kDefaultMaxUrls));
   const size_t max_visits = static_cast<size_t>(
       call.Double("maxVisits", bay::kDefaultMaxVisits));
-  history::QueryOptions options;
-  options.duplicate_policy = history::QueryOptions::KEEP_ALL_DUPLICATES;
-  options.max_count = 0;
-  service->QueryHistory(
-      std::u16string(), options,
-      base::BindOnce(
-          [](Reply reply, size_t max_urls, size_t max_visits,
-             history::QueryResults results) {
-            // Results come newest visit first: a URL's first result orders it.
-            struct Entry {
-              const history::URLResult* row;
-              std::vector<double> visits;
-            };
-            std::vector<Entry> entries;
-            std::map<GURL, size_t> index;
-            for (const auto& result : results) {
-              auto [it, added] = index.try_emplace(result.url(), entries.size());
-              if (added) {
-                if (entries.size() >= max_urls) {
-                  index.erase(it);
-                  continue;
+  std::optional<base::Time> since;
+  if (const std::optional<double> ms = call.args().FindDouble("sinceMs")) {
+    since = base::Time::FromMillisecondsSinceUnixEpoch(*ms);
+  }
+  service->ScheduleDBTask(
+      FROM_HERE,
+      std::make_unique<bay::RecentPagesTask>(
+          since, max_urls, max_visits,
+          base::BindOnce(
+              [](Reply reply, std::vector<bay::Entry> entries) {
+                base::ListValue list;
+                for (const bay::Entry& entry : entries) {
+                  base::ListValue visits;
+                  for (auto t = entry.visits.rbegin();
+                       t != entry.visits.rend(); ++t) {
+                    visits.Append(bay::Ms(*t));
+                  }
+                  list.Append(bay::Row(entry.row).Set("v", std::move(visits)));
                 }
-                entries.push_back({&result, {}});
-              }
-              auto& visits = entries[it->second].visits;
-              if (visits.size() < max_visits) {
-                visits.push_back(bay::Ms(result.visit_time()));
-              }
-            }
-            base::ListValue list;
-            for (auto& entry : entries) {
-              base::ListValue visits;
-              for (auto t = entry.visits.rbegin(); t != entry.visits.rend();
-                   ++t) {
-                visits.Append(*t);
-              }
-              list.Append(bay::Row(*entry.row).Set("v", std::move(visits)));
-            }
-            reply.Send(base::DictValue().Set("entries", std::move(list)));
-          },
-          call.TakeReply(), max_urls, max_visits),
+                reply.Send(base::DictValue().Set("entries", std::move(list)));
+              },
+              call.TakeReply())),
       &bay::Tracker());
 }
 
