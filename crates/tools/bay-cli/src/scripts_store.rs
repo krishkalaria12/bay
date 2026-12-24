@@ -1546,11 +1546,8 @@ pub async fn repair_if_present(data_root: &Path) -> Result<Option<String>, Store
 mod tests {
     use super::*;
 
-    fn tempdir(name: &str) -> PathBuf {
-        let path = std::env::temp_dir().join(format!("bay-store-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-        path
+    fn tempdir(_name: &str) -> tempfile::TempDir {
+        tempfile::tempdir().unwrap()
     }
 
     fn record(id: &str, name: &str) -> ScriptRecord {
@@ -1569,7 +1566,7 @@ mod tests {
     #[test]
     fn a_store_round_trips_a_record() {
         let root = tempdir("record");
-        let mut store = Store::new(&root);
+        let mut store = Store::new(root.path());
 
         assert!(store.open(true).unwrap());
         store.lock().unwrap();
@@ -1588,8 +1585,8 @@ mod tests {
     #[test]
     fn a_swap_exchanges_folders() {
         let root = tempdir("swap");
-        let first = root.join("first");
-        let second = root.join("second");
+        let first = root.path().join("first");
+        let second = root.path().join("second");
         std::fs::create_dir_all(&first).unwrap();
         std::fs::create_dir_all(&second).unwrap();
         std::fs::write(first.join("which"), "first").unwrap();

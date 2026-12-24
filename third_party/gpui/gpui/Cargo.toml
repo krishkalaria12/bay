@@ -142,8 +142,6 @@ version = "1"
 
 [dependencies.rand]
 version = "0.9"
-features = ["std", "std_rng", "os_rng", "small_rng", "thread_rng"]
-default-features = false
 
 [dependencies.raw-window-handle]
 version = "0.6"

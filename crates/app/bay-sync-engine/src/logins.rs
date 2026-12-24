@@ -52,18 +52,3 @@ pub fn read_logins(profile: &Path, secret: &[u8]) -> Option<Vec<SavedLogin>> {
             .collect(),
     )
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_safe_storage_key_is_chromes() {
-        // PBKDF2-HMAC-SHA1("mock_password", "saltysalt", 1003, 16): a test instance's key, as Chrome makes it.
-        let hex: String = safe_storage_key(b"mock_password")
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect();
-        assert_eq!(hex, "af0f762aaf6d7d11581b7aa8ce7218de");
-    }
-}

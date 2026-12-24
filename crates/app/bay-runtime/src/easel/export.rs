@@ -291,7 +291,13 @@ pub fn share_snapshot(doc: &Easel, title: &str, png: Option<&Png>) -> Result<Str
         "links": links,
     })
     .to_string();
-    if snapshot.len() > 16 * 1024 * 1024 {
+    enforce_share_limit(snapshot, SHARE_MAX_BYTES)
+}
+
+const SHARE_MAX_BYTES: usize = 16 * 1024 * 1024;
+
+fn enforce_share_limit(snapshot: String, limit: usize) -> Result<String, String> {
+    if snapshot.len() > limit {
         return Err("This Easel is too large to share. Export it as HTML instead.".into());
     }
     Ok(snapshot)
@@ -394,9 +400,11 @@ mod tests {
 
     #[test]
     fn encoded_sharing_payloads_enforce_the_servers_byte_limit() {
-        let title = "é".repeat(9 * 1024 * 1024);
+        // Multi-byte UTF-8: 600 chars × 2 bytes = 1200 bytes > 1024-byte cap.
+        let snapshot = share_snapshot(&document(vec![]), &"é".repeat(600), None).unwrap();
+        assert!(snapshot.len() > 1024);
         assert!(
-            share_snapshot(&document(vec![]), &title, None)
+            enforce_share_limit(snapshot, 1024)
                 .unwrap_err()
                 .contains("too large")
         );

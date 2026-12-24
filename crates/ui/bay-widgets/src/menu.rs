@@ -27,6 +27,11 @@ mod host {
         BACKEND.set(Some(Rc::new(backend)));
     }
 
+    #[cfg(test)]
+    pub fn clear() {
+        BACKEND.set(None);
+    }
+
     pub fn installed() -> bool {
         BACKEND.with_borrow(|backend| backend.is_some())
     }
@@ -515,6 +520,7 @@ mod host_tests {
 
     #[test]
     fn missing_backend_is_not_a_menu_dismissal() {
+        host::clear();
         assert!(!host::installed());
         assert!(std::panic::catch_unwind(host::backend).is_err());
     }
@@ -523,6 +529,7 @@ mod host_tests {
     fn native_backend_can_reenter_without_borrowing_its_registration() {
         host::install(TestBackend);
         assert_eq!(host::backend().describe(&[]), serde_json::json!([]));
+        host::clear();
     }
 }
 

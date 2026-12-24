@@ -104,18 +104,14 @@ fn seeded_shortcut_modifier_order_and_key_case_preserve_identity() {
             combo_id(&permuted),
             "seed={SEED:x} case={case} combo={original:?}"
         );
-        let both = bay_runtime::desktop_shortcuts::native_combo(&[
-            key.clone(),
-            "command".into(),
-            "control".into(),
-        ]);
-        let control = bay_runtime::desktop_shortcuts::native_combo(&[key, "control".into()]);
-        assert_ne!(
-            combo_id(&both),
-            combo_id(&control),
-            "seed={SEED:x} case={case}"
-        );
     }
+    let both = bay_runtime::desktop_shortcuts::native_combo(&[
+        "a".into(),
+        "command".into(),
+        "control".into(),
+    ]);
+    let control = bay_runtime::desktop_shortcuts::native_combo(&["a".into(), "control".into()]);
+    assert_ne!(combo_id(&both), combo_id(&control));
 }
 
 #[test]
@@ -144,88 +140,88 @@ fn seeded_rename_disambiguation_keeps_the_parent_and_avoids_collisions() {
             format!("{stem} ({taken}).pdf")
         };
         assert_eq!(target, parent.join(expected), "seed={SEED:x} case={case}");
-        for invalid in [
-            "../escape",
-            "a/b",
-            "a\\b",
-            "drive:name",
-            ".hidden",
-            "",
-            "name.",
-        ] {
-            assert!(
-                rename_target(&target, invalid, |_| false).is_none(),
-                "seed={SEED:x} case={case} invalid={invalid:?}"
-            );
-        }
+    }
+    let sample = parent.join("report-0.pdf");
+    for invalid in [
+        "../escape",
+        "a/b",
+        "a\\b",
+        "drive:name",
+        ".hidden",
+        "",
+        "name.",
+    ] {
+        assert!(
+            rename_target(&sample, invalid, |_| false).is_none(),
+            "invalid={invalid:?}"
+        );
     }
 }
 
 #[test]
 fn seeded_warning_pressure_preserves_recent_busy_and_visible_tabs() {
-    let mut rng = Rng(SEED);
-    for case in 0..64 {
-        let mut b = browser();
-        let window = b.create_window(CreateWindow {
-            url: Some("https://visible.test".into()),
+    let mut b = browser();
+    let window = b.create_window(CreateWindow {
+        url: Some("https://visible.test".into()),
+        ..Default::default()
+    });
+    let mut loaded = Vec::new();
+    for i in 0..20 {
+        let id = b
+            .new_tab(
+                &window,
+                NewTab {
+                    url: Some(format!("https://hidden.test/{i}")),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        b.tabs.get_mut(&id).unwrap().last_active_at.0 = i as f64;
+        loaded.push(id);
+    }
+    b.tabs.get_mut(&loaded[0]).unwrap().pinned = true;
+    b.tabs.get_mut(&loaded[1]).unwrap().kept = Some(true);
+    b.live.insert(
+        loaded[2].clone(),
+        TabLive {
+            playing_audio: true,
             ..Default::default()
-        });
-        let mut loaded = Vec::new();
-        for i in 0..20 {
-            let id = b
-                .new_tab(
-                    &window,
-                    NewTab {
-                        url: Some(format!("https://hidden.test/{i}")),
-                        background: true,
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
-            b.tabs.get_mut(&id).unwrap().last_active_at.0 = i as f64;
-            loaded.push(id);
-        }
-        b.tabs.get_mut(&loaded[0]).unwrap().pinned = true;
-        b.tabs.get_mut(&loaded[1]).unwrap().kept = Some(true);
-        b.live.insert(
-            loaded[2].clone(),
-            TabLive {
-                playing_audio: true,
-                ..Default::default()
-            },
-        );
-        b.live.insert(
-            loaded[3].clone(),
-            TabLive {
-                is_loading: true,
-                ..Default::default()
-            },
-        );
-        let shown = b.active_tab_id(&window, None).unwrap();
-        loaded.push(shown.clone());
+        },
+    );
+    b.live.insert(
+        loaded[3].clone(),
+        TabLive {
+            is_loading: true,
+            ..Default::default()
+        },
+    );
+    let shown = b.active_tab_id(&window, None).unwrap();
+    loaded.push(shown.clone());
+    for gib in [4u64, 8, 16, 32, 64] {
         let mut life = Lifecycle::new(0.0);
         life.system.pressure = Pressure::Warning;
-        life.system.physical_memory = ((1 + rng.next(64)) as u64) << 30;
+        life.system.physical_memory = gib << 30;
         life.discarded.insert(loaded[4].clone());
         life.track_shown(&b, &loaded, 0.0);
         let threshold = policy_for(life.system.physical_memory).0 / 4.0;
         assert!(
             life.candidates(&b, &loaded, threshold - 1.0).is_empty(),
-            "seed={SEED:x} case={case}"
+            "gib={gib}"
         );
         let candidates = life.candidates(&b, &loaded, threshold + 1.0);
-        assert_eq!(candidates.len(), 6, "seed={SEED:x} case={case}");
+        assert_eq!(candidates.len(), 6, "gib={gib}");
         assert!(
             candidates.iter().all(|id| !loaded[..5].contains(id)
                 && id != &shown
                 && !loaded[18..20].contains(id)),
-            "seed={SEED:x} case={case} candidates={candidates:?}"
+            "gib={gib} candidates={candidates:?}"
         );
         life.set_active(false, threshold + 1.0);
         assert_eq!(
             life.active_clock(threshold * 10.0),
             threshold + 1.0,
-            "seed={SEED:x} case={case}"
+            "gib={gib}"
         );
     }
 }

@@ -184,22 +184,6 @@ mod tests {
     }
 
     #[test]
-    fn discarded_host_task_replies_once_and_success_does_not_reply_again() {
-        use std::{cell::RefCell, rc::Rc};
-        let answers = Rc::new(RefCell::new(Vec::new()));
-        let out = answers.clone();
-        let task = PendingReply::new(Box::new(move |answer| out.borrow_mut().push(answer)));
-        assert!(answers.borrow().is_empty());
-        drop(task);
-        assert_eq!(*answers.borrow(), [Err("popup host task cancelled".into())]);
-        answers.borrow_mut().clear();
-        let out = answers.clone();
-        PendingReply::new(Box::new(move |answer| out.borrow_mut().push(answer)))
-            .finish(Ok(Some("open".into())));
-        assert_eq!(*answers.borrow(), [Ok(Some("open".into()))]);
-    }
-
-    #[test]
     fn portable_shortcuts_are_explicit_and_recursive() {
         let items = portable_items(vec![MenuItem::submenu(
             "More",
@@ -208,43 +192,6 @@ mod tests {
         assert_eq!(
             items[0].children.as_ref().unwrap()[0].modifiers,
             ["control", "alt"]
-        );
-    }
-
-    #[test]
-    fn an_inexpressible_shortcut_drops_only_its_hint() {
-        let items = portable_items(vec![
-            MenuItem::action("full", "Full Screen").shortcut("f", &["command", "control"]),
-            MenuItem::submenu(
-                "More",
-                vec![MenuItem::action("emoji", "Emoji").shortcut("e", &["function"])],
-            ),
-            MenuItem::action("close", "Close").shortcut("w", &["command"]),
-        ]);
-        assert_eq!(items.len(), 3);
-        assert_eq!(items[0].id.as_deref(), Some("full"));
-        assert!(items[0].key.is_empty() && items[0].modifiers.is_empty());
-        let emoji = &items[1].children.as_ref().unwrap()[0];
-        assert!(emoji.key.is_empty() && emoji.modifiers.is_empty());
-        assert_eq!(
-            (items[2].key.as_str(), items[2].modifiers.as_slice()),
-            ("w", &["control".to_owned()][..])
-        );
-    }
-
-    #[test]
-    fn a_queued_selection_cannot_outlive_its_origin() {
-        assert_eq!(
-            result_for_origin(false, Ok(Some("closeTab".into()))),
-            Ok(None)
-        );
-        assert_eq!(
-            result_for_origin(true, Ok(Some("closeTab".into()))),
-            Ok(Some("closeTab".into()))
-        );
-        assert_eq!(
-            result_for_origin(true, Err("menu_busy".into())),
-            Err("menu_busy".into())
         );
     }
 

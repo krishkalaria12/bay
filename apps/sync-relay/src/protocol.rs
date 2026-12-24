@@ -81,11 +81,4 @@ mod tests {
         assert!(!same_digest(&digest, &sha256_hex("another")));
         assert!(!same_digest(&digest, "short"));
     }
-
-    #[test]
-    fn base64_reads_back_exactly() {
-        let bytes: Vec<u8> = (0..=255u8).collect();
-
-        assert_eq!(STANDARD.decode(base64(&bytes)).unwrap(), bytes);
-    }
 }

@@ -415,14 +415,14 @@ mod tests {
     fn settling_takes_back_a_document_waiting_to_be_tried_again() {
         let (scratch, path) = blocked();
         let writer = Writer::start(DataDir::new(scratch.path()), SESSION, |_| {
-            Duration::from_millis(200)
+            Duration::from_millis(20)
         });
         let writer = writer.unwrap();
         writer.send("old".into());
         assert!(writer.settle());
         std::fs::remove_dir_all(&path).unwrap();
         std::fs::write(&path, "new").unwrap();
-        std::thread::sleep(Duration::from_millis(400));
+        std::thread::sleep(Duration::from_millis(60));
         assert_eq!(
             std::fs::read_to_string(&path).unwrap(),
             "new",

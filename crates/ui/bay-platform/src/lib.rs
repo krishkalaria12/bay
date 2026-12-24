@@ -14,6 +14,11 @@ gpui::actions!(plugin_keys, [PluginHostKey]);
 
 pub mod adoption;
 pub mod hooks;
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
 pub mod hosted;
 
 // The window chrome every desktop draws: its accessibility settings, and the Windows/Linux caption buttons.
@@ -71,7 +76,7 @@ pub fn answer<T: 'static>(
     ask: impl FnOnce(Box<dyn FnOnce(T)>),
     then: impl FnOnce(T, &mut gpui::App) + 'static,
 ) {
-    let (sender, answer) = futures::channel::oneshot::channel();
+    let (sender, answer) = futures_channel::oneshot::channel();
     ask(Box::new(move |value| {
         let _ = sender.send(value);
     }));

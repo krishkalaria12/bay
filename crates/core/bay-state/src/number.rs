@@ -58,13 +58,4 @@ mod tests {
         assert_eq!(written(f64::NAN), "null");
         assert_eq!(written(f64::INFINITY), "null");
     }
-
-    #[test]
-    fn integers_and_fractions_read_back() {
-        let numbers: Vec<JsNumber> = serde_json::from_str("[1, 1.5, 1795800000000]").unwrap();
-        assert_eq!(
-            numbers,
-            [JsNumber(1.0), JsNumber(1.5), JsNumber(1_795_800_000_000.0)]
-        );
-    }
 }

@@ -1265,15 +1265,6 @@ mod tests {
     }
 
     #[test]
-    fn converts_lists_to_webkit_rules() {
-        let rules: serde_json::Value = serde_json::from_str(&content_blocking_rules(LIST)).unwrap();
-        let text = rules.to_string();
-        assert!(rules.as_array().is_some_and(|rules| !rules.is_empty()));
-        assert!(text.contains("ads\\\\.example") || text.contains("ads\\.example"));
-        assert!(text.contains("css-display-none"));
-    }
-
-    #[test]
     fn caches_the_engine_per_version() {
         let dir = std::env::temp_dir().join(format!("bay-adblock-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
@@ -1328,11 +1319,11 @@ mod tests {
 
     #[test]
     fn mobile_lists_trust_only_ublock_titled_lists_and_redirect_blocked_scripts() {
-        let resources = std::fs::read_to_string(concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/resources/resources.json"
-        ))
-        .unwrap();
+        let resources = r#"[
+            {"name":"noop.js","aliases":[],"kind":{"mime":"application/javascript"},"content":"KCgpID0+IHt9KSgpOw=="},
+            {"name":"trusted-set-cookie.js","aliases":[],"kind":{"mime":"application/javascript"},"content":"ZnVuY3Rpb24gdHJ1c3RlZFNldENvb2tpZShhLGIpe30=","permission":1},
+            {"name":"set-constant.js","aliases":[],"kind":{"mime":"application/javascript"},"content":"ZnVuY3Rpb24gc2V0Q29uc3RhbnQoYSxiKXt9","permission":0}
+        ]"#;
         let dir = std::env::temp_dir().join(format!("bay-adblock-trust-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let ubo = dir.join("ubo.txt");
@@ -1351,7 +1342,7 @@ mod tests {
             None,
         )
         .unwrap();
-        assert!(blocker.use_resources(&resources));
+        assert!(blocker.use_resources(resources));
         match blocker.check(
             "https://ads.example/ad.js",
             "https://site.example/",

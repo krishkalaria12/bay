@@ -20,7 +20,7 @@ percent-encoding = "2"
 base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
-futures-util = "0.3"
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "async-await-macro"] }
 idna = "1"
 oxc_allocator = "0.161"
 oxc_ast = "0.161"
@@ -30,7 +30,7 @@ oxc_span = "0.161"
 oxc_sourcemap = "10.0.1"
 regex.workspace = true
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls-native-roots", "json"] }
-rquickjs = { version = "0.15", features = ["futures", "macro"] }
+rquickjs.workspace = true
 rusqlite = { version = "0.43", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true

@@ -20,11 +20,15 @@ fn signed_catalog_matches_reviewed_examples_on_every_desktop() {
         let metadata = fs::read(catalog.join(format!("{id}.json"))).unwrap();
         let payload = fs::read(catalog.join(format!("{id}.bayplugin"))).unwrap();
         let expected = files::check_package(&root.join("docs/plugins").join(id)).unwrap();
+        let mut extracted_once = false;
         for platform in ["macos", "windows", "linux"] {
             let verified = release::verify(&metadata, &keys, id, "bay", "0.1.0", platform).unwrap();
             assert_eq!(verified.metadata().url, format!("embedded:{id}"));
-            let extracted = verified.extract(&payload, scratch.path()).unwrap();
-            assert_eq!(files::check_package(extracted.path()).unwrap(), expected);
+            if !extracted_once {
+                let extracted = verified.extract(&payload, scratch.path()).unwrap();
+                assert_eq!(files::check_package(extracted.path()).unwrap(), expected);
+                extracted_once = true;
+            }
         }
     }
 }

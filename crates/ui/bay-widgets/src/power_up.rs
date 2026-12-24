@@ -388,4 +388,51 @@ mod tests {
         assert!((total - 1.).abs() < 1e-4, "{total}");
         assert!(field[20 * columns + 20][3] > field[20 * columns + 24][3]);
     }
+
+    const PALETTE: [&str; 6] = [
+        "#0358F7", "#5092C7", "#E1E1FE", "#FFD400", "#FA3D1D", "#FD02F5",
+    ];
+    const BLACK: [f32; 3] = [0., 0., 0.];
+
+    fn frame(time: f32) -> Picture {
+        PowerUp::new(&PALETTE, 0.8).picture(time, 900., 600., BLACK, 0.9)
+    }
+
+    fn pixel(p: &Picture, x: usize, y: usize) -> [u8; 4] {
+        let at = (y * p.width + x) * 4;
+        p.bgra[at..at + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn picture_sweeps_over_background_and_holds_last_frame() {
+        let start = frame(0.);
+        assert!(
+            start
+                .bgra
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|px| *px == [0, 0, 0, 255])
+        );
+
+        let mid = frame(1.4);
+        assert!(mid.width as f32 * mid.cell >= 900. && mid.height as f32 * mid.cell >= 600.);
+        assert_eq!(mid.bgra.len(), mid.width * mid.height * 4);
+        assert!(mid.bgra.as_chunks::<4>().0.iter().all(|px| px[3] == 255));
+        let middle = pixel(&mid, mid.width / 2, mid.height * 2 / 3);
+        assert!(middle[..3].iter().any(|&c| c > 3), "{middle:?}");
+        assert_eq!(pixel(&mid, 0, 0), [0, 0, 0, 255]);
+        assert_eq!(pixel(&mid, mid.width - 1, 0), [0, 0, 0, 255]);
+
+        assert_eq!(frame(DURATION), frame(DURATION + 2.));
+        assert_ne!(frame(1.), frame(2.));
+
+        let light =
+            PowerUp::new(&PALETTE, 0.8).picture(1.4, 900., 600., [254. / 255., 1., 1.], 0.6);
+        assert_eq!(pixel(&light, 0, 0), [255, 255, 254, 255]);
+        assert_ne!(
+            pixel(&light, light.width / 2, light.height * 2 / 3),
+            [255, 255, 254, 255]
+        );
+    }
 }

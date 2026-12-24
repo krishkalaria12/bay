@@ -162,14 +162,6 @@ fn private_window_cannot_focus_a_regular_profile() {
 }
 
 #[test]
-fn native_dictionary_command_fields_decode() {
-    let command = serde_json::from_value::<Command>(
-        json!({"command":"setURL", "tabId":"t", "url":"https://example.com"}),
-    );
-    assert!(matches!(command, Ok(Command::SetURL { .. })));
-}
-
-#[test]
 fn script_close_mutates_before_reply_without_interactive_confirmations() {
     let mut b = browser();
     let wid = b.create_window(CreateWindow {

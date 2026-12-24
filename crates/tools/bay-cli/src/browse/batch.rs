@@ -356,7 +356,7 @@ async fn run_single_batch_step(
             if let (Some(target), Some(params)) = (default_target, params.as_object_mut()) {
                 params.entry("targetId").or_insert_with(|| json!(target));
             }
-            execute_command(cdp, state, data_dir, cmd, &params).await
+            Box::pin(execute_command(cdp, state, data_dir, cmd, &params)).await
         }
     }
 }

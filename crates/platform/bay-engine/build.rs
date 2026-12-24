@@ -5,8 +5,10 @@
 //! Without a framework (CI, a fresh checkout) it builds a stand-in engine that says what is missing, so the workspace
 //! still checks, lints and tests.
 
+use std::collections::hash_map::DefaultHasher;
 use std::env;
 use std::fs;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -95,21 +97,29 @@ fn main() {
     sources.push(manifest.join("src/macos/site.mm"));
     sources.push(manifest.join("src/macos/prompts.mm"));
     sources.push(manifest.join("src/macos/mac.mm"));
-    for file in sources.iter().chain(&files(&glue, "h")) {
+    for file in sources
+        .iter()
+        .chain(&files(&glue, "h"))
+        .chain(&files(&manifest.join("include"), "h"))
+    {
         println!("cargo:rerun-if-changed={}", file.display());
     }
 
-    swift(&manifest, &repo.join("packages"), &glue);
+    swift(&manifest, &repo, &repo.join("packages"), &glue);
 
     let exceptions = repo.join("packages/desktop/macos/NNTryCatch.m");
-    println!("cargo:rerun-if-changed={}", exceptions.display());
-    println!(
-        "cargo:rerun-if-changed={}",
-        exceptions.with_extension("h").display()
-    );
+    let isolation = repo.join("packages/desktop/macos/NNIsolation.m");
+    for file in [
+        exceptions.as_path(),
+        &exceptions.with_extension("h"),
+        isolation.as_path(),
+        &isolation.with_extension("h"),
+    ] {
+        println!("cargo:rerun-if-changed={}", file.display());
+    }
     cc::Build::new()
-        .file(exceptions)
-        .file(repo.join("packages/desktop/macos/NNIsolation.m"))
+        .file(&exceptions)
+        .file(&isolation)
         .flag("-fobjc-arc")
         .flag("-mmacosx-version-min=14.0")
         .warnings(false)
@@ -185,7 +195,7 @@ fn sparkle_path(packages: &Path) -> PathBuf {
 
 /// Compiles the Swift library (swift/ and SHARED_SWIFT) and links it. The glue can call its `@objc` classes through
 /// "BayMac-Swift.h".
-fn swift(manifest: &Path, packages: &Path, glue: &Path) {
+fn swift(manifest: &Path, repo: &Path, packages: &Path, glue: &Path) {
     let out = PathBuf::from(env::var("OUT_DIR").expect("cargo sets OUT_DIR"));
     let bridging = manifest.join("swift/BayMac-Bridging.h");
     let page = manifest.join("include/bay_page.h");
@@ -203,36 +213,16 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
         Ok("x86_64") => "x86_64",
         _ => "arm64",
     };
-    let mut compile = Command::new("xcrun");
-    // swiftc leaves module files (BayMac-1.swiftmodule and the rest) in its working directory: keep them out of the
-    // source tree.
-    compile
-        .current_dir(&out)
-        .args(["swiftc", "-emit-library", "-static", "-parse-as-library"])
-        .args(["-whole-module-optimization", "-swift-version", "5"])
-        .args(["-module-name", "BayMac", "-suppress-warnings"])
-        .args(["-target", &format!("{arch}-apple-macos14.0")])
-        .arg("-import-objc-header")
-        .arg(&bridging)
-        .arg("-I")
-        .arg(glue)
-        .arg("-emit-objc-header-path")
-        .arg(out.join("BayMac-Swift.h"))
-        .arg("-o")
-        .arg(out.join("libbay_mac_swift.a"));
-    match env::var("PROFILE").as_deref() {
-        Ok("debug") => compile.args(["-Onone", "-D", "DEBUG"]),
-        _ => compile.arg("-O"),
-    };
+    let profile = env::var("PROFILE").unwrap_or_default();
     let sparkle = sparkle_path(packages);
     watch(
         &sparkle,
         "SPARKLE_FRAMEWORK",
         &packages.join("../target/sparkle"),
     );
-    if sparkle.join("Sparkle").is_file() {
+    let has_sparkle = sparkle.join("Sparkle").is_file();
+    if has_sparkle {
         if let Some(parent) = sparkle.parent() {
-            compile.arg("-F").arg(parent);
             println!("cargo:rustc-link-search=framework={}", parent.display());
             println!("cargo:rustc-link-lib=framework=Sparkle");
             println!("cargo:rustc-link-arg=-Wl,-rpath,{}", parent.display());
@@ -243,8 +233,74 @@ fn swift(manifest: &Path, packages: &Path, glue: &Path) {
             sparkle.display()
         );
     }
-    let status = compile.args(&sources).status().expect("xcrun swiftc runs");
-    assert!(status.success(), "the Swift library didn't compile");
+
+    // Query the SDK path once so both the Swift runtime link search and the cache key reflect the active Xcode.
+    let sdk_out = Command::new("xcrun")
+        .args(["--show-sdk-path"])
+        .output()
+        .expect("xcrun runs");
+    let sdk_path = String::from_utf8_lossy(&sdk_out.stdout).trim().to_owned();
+
+    // Content-hash cache so Cargo creating a fresh OUT_DIR (e.g. feature/profile switch) doesn't re-run
+    // `swiftc -whole-module-optimization` over all Swift sources when none of their inputs changed.
+    let mut hasher = DefaultHasher::new();
+    arch.hash(&mut hasher);
+    profile.hash(&mut hasher);
+    has_sparkle.hash(&mut hasher);
+    sdk_path.hash(&mut hasher);
+    for file in sources
+        .iter()
+        .chain([&bridging, &page])
+        .chain(&files(glue, "h"))
+    {
+        file.file_name().and_then(|n| n.to_str()).hash(&mut hasher);
+        if let Ok(bytes) = fs::read(file) {
+            bytes.hash(&mut hasher);
+        }
+    }
+    let cache_dir = repo
+        .join("target/nncore/swift-cache")
+        .join(format!("{:016x}", hasher.finish()));
+    let cached_lib = cache_dir.join("libbay_mac_swift.a");
+    let cached_hdr = cache_dir.join("BayMac-Swift.h");
+    let out_lib = out.join("libbay_mac_swift.a");
+    let out_hdr = out.join("BayMac-Swift.h");
+
+    if cached_lib.is_file() && cached_hdr.is_file() {
+        fs::copy(&cached_lib, &out_lib).expect("copy cached libbay_mac_swift.a");
+        fs::copy(&cached_hdr, &out_hdr).expect("copy cached BayMac-Swift.h");
+    } else {
+        let mut compile = Command::new("xcrun");
+        // swiftc leaves module files (BayMac-1.swiftmodule and the rest) in its working directory: keep them out of the
+        // source tree.
+        compile
+            .current_dir(&out)
+            .args(["swiftc", "-emit-library", "-static", "-parse-as-library"])
+            .args(["-whole-module-optimization", "-swift-version", "5"])
+            .args(["-module-name", "BayMac", "-suppress-warnings"])
+            .args(["-target", &format!("{arch}-apple-macos14.0")])
+            .arg("-import-objc-header")
+            .arg(&bridging)
+            .arg("-I")
+            .arg(glue)
+            .arg("-emit-objc-header-path")
+            .arg(&out_hdr)
+            .arg("-o")
+            .arg(&out_lib);
+        match profile.as_str() {
+            "debug" => compile.args(["-Onone", "-D", "DEBUG"]),
+            _ => compile.arg("-O"),
+        };
+        if has_sparkle && let Some(parent) = sparkle.parent() {
+            compile.arg("-F").arg(parent);
+        }
+        let status = compile.args(&sources).status().expect("xcrun swiftc runs");
+        assert!(status.success(), "the Swift library didn't compile");
+        if fs::create_dir_all(&cache_dir).is_ok() {
+            let _ = fs::copy(&out_lib, &cached_lib);
+            let _ = fs::copy(&out_hdr, &cached_hdr);
+        }
+    }
 
     println!("cargo:rustc-link-search=native={}", out.display());
     println!("cargo:rustc-link-lib=static=bay_mac_swift");

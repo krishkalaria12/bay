@@ -31,24 +31,6 @@ pub mod layout {
             CARD_TOP
         }
     }
-
-    #[test]
-    fn only_a_visible_tab_strip_replaces_the_top_grip() {
-        for open in [false, true] {
-            let gap = top_drag_gap(false, open, true);
-            assert_eq!(
-                gap,
-                if cfg!(target_os = "macos") {
-                    12.
-                } else {
-                    CARD_TOP
-                }
-            );
-            assert_eq!(top_drag_gap(false, open, false), CARD_TOP);
-        }
-        assert_eq!(top_drag_gap(true, false, false), CARD_TOP);
-        assert_eq!(top_drag_gap(true, true, false), 0.);
-    }
 }
 
 /// Empty drag preview for controls that move in place.

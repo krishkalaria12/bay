@@ -6,15 +6,14 @@
 //! BAY_RELAY_URL=http://127.0.0.1:8787 cargo test --test relay -- --ignored
 //! ```
 
-use std::io::{BufRead, BufReader, Write};
+use std::collections::HashMap;
+use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{IpAddr, TcpStream};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use reqwest::Method;
-use reqwest::blocking::{Client, Response};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 
@@ -67,17 +66,122 @@ fn id(number: usize) -> String {
         .collect()
 }
 
+struct Client;
+
+impl Client {
+    fn new() -> Self {
+        Self
+    }
+}
+
 struct Answer {
     status: u16,
-    headers: reqwest::header::HeaderMap,
+    headers: HashMap<String, String>,
     body: Option<Value>,
 }
 
-fn answer(response: Response) -> Answer {
-    let status = response.status().as_u16();
-    let headers = response.headers().clone();
-    let text = response.text().unwrap();
+fn parse_local_base() -> (String, u16) {
+    let raw = base();
+    let rest = raw
+        .strip_prefix("http://")
+        .expect("BAY_RELAY_URL must be http://");
+    let authority = rest.split('/').next().unwrap();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((h, p)) => (h.to_owned(), p.parse::<u16>().unwrap()),
+        None => (authority.to_owned(), 80),
+    };
+    (host, port)
+}
 
+fn read_chunked(reader: &mut BufReader<TcpStream>) -> Vec<u8> {
+    let mut out = Vec::new();
+    loop {
+        let mut size_line = String::new();
+        reader.read_line(&mut size_line).unwrap();
+        let size_hex = size_line.trim().split(';').next().unwrap();
+        let size = usize::from_str_radix(size_hex, 16).unwrap();
+        if size == 0 {
+            break;
+        }
+        let start = out.len();
+        out.resize(start + size, 0);
+        reader.read_exact(&mut out[start..]).unwrap();
+        let mut crlf = [0u8; 2];
+        reader.read_exact(&mut crlf).unwrap();
+    }
+    out
+}
+
+fn call(
+    _client: &Client,
+    path: &str,
+    method: &str,
+    secret: Option<&str>,
+    body: Option<Vec<u8>>,
+) -> Answer {
+    let (host, port) = parse_local_base();
+    let mut stream = TcpStream::connect((host.as_str(), port)).unwrap();
+    stream
+        .set_read_timeout(Some(Duration::from_secs(20)))
+        .unwrap();
+    let payload = body.unwrap_or_default();
+    write!(
+        stream,
+        "{method} {path} HTTP/1.1\r\nHost: {host}:{port}\r\nConnection: close\r\nContent-Length: {}\r\n",
+        payload.len()
+    )
+    .unwrap();
+    if let Some(secret) = secret {
+        write!(stream, "Authorization: Bearer {secret}\r\n").unwrap();
+    }
+    stream.write_all(b"\r\n").unwrap();
+    if !payload.is_empty() {
+        stream.write_all(&payload).unwrap();
+    }
+    stream.flush().unwrap();
+
+    let mut reader = BufReader::new(stream);
+    let mut status_line = String::new();
+    reader.read_line(&mut status_line).unwrap();
+    let status: u16 = status_line
+        .split_whitespace()
+        .nth(1)
+        .unwrap()
+        .parse()
+        .unwrap();
+
+    let mut headers = HashMap::new();
+    loop {
+        let mut line = String::new();
+        reader.read_line(&mut line).unwrap();
+        let trimmed = line.trim_end_matches(['\r', '\n']);
+        if trimmed.is_empty() {
+            break;
+        }
+        if let Some((name, value)) = trimmed.split_once(':') {
+            headers.insert(name.trim().to_ascii_lowercase(), value.trim().to_owned());
+        }
+    }
+
+    let bytes = if headers
+        .get("transfer-encoding")
+        .is_some_and(|v| v.to_ascii_lowercase().contains("chunked"))
+    {
+        read_chunked(&mut reader)
+    } else if let Some(len) = headers
+        .get("content-length")
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        let mut buf = vec![0u8; len];
+        reader.read_exact(&mut buf).unwrap();
+        buf
+    } else {
+        let mut buf = Vec::new();
+        reader.read_to_end(&mut buf).unwrap();
+        buf
+    };
+
+    let text = String::from_utf8(bytes).unwrap();
     Answer {
         status,
         headers,
@@ -85,35 +189,15 @@ fn answer(response: Response) -> Answer {
     }
 }
 
-fn call(
-    client: &Client,
-    path: &str,
-    method: Method,
-    secret: Option<&str>,
-    body: Option<Vec<u8>>,
-) -> Answer {
-    let mut request = client.request(method, format!("{}{path}", base()));
-
-    if let Some(secret) = secret {
-        request = request.header("authorization", format!("Bearer {secret}"));
-    }
-
-    if let Some(body) = body {
-        request = request.body(body);
-    }
-
-    answer(request.send().unwrap())
-}
-
 fn get(client: &Client, path: &str, secret: Option<&str>) -> Answer {
-    call(client, path, Method::GET, secret, None)
+    call(client, path, "GET", secret, None)
 }
 
 fn put(client: &Client, chain: &str, id: &str, body: Vec<u8>, secret: &str) -> Answer {
     call(
         client,
         &format!("/v1/chains/{chain}/scopes/{SCOPE}/files/{id}"),
-        Method::PUT,
+        "PUT",
         Some(secret),
         Some(body),
     )
@@ -123,7 +207,7 @@ fn post_json(client: &Client, path: &str, secret: Option<&str>, body: Value) -> 
     call(
         client,
         path,
-        Method::POST,
+        "POST",
         secret,
         Some(body.to_string().into_bytes()),
     )
@@ -135,12 +219,9 @@ struct DelayedBody(TcpStream);
 
 impl DelayedBody {
     fn start(method: &str, path: &str, secret: Option<&str>, prefix: &[u8]) -> Self {
-        let url = reqwest::Url::parse(&base()).unwrap();
-        let host = url.host_str().unwrap();
-        assert_eq!(url.scheme(), "http");
+        let (host, port) = parse_local_base();
         assert!(host == "localhost" || host.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback()));
-        let port = url.port_or_known_default().unwrap();
-        let mut stream = TcpStream::connect((host, port)).unwrap();
+        let mut stream = TcpStream::connect((host.as_str(), port)).unwrap();
         stream
             .set_read_timeout(Some(Duration::from_secs(20)))
             .unwrap();
@@ -209,7 +290,7 @@ fn a_delayed_upload_cannot_write_after_a_chain_is_deleted_and_reclaimed() {
         call(
             &client,
             &format!("/v1/chains/{chain}"),
-            Method::DELETE,
+            "DELETE",
             Some(SECRET),
             None
         )
@@ -253,7 +334,7 @@ fn a_delayed_pairing_put_keeps_the_first_completed_envelope() {
         call(
             &client,
             &path,
-            Method::PUT,
+            "PUT",
             None,
             Some(br#"{"envelope":"first"}"#.to_vec())
         )
@@ -290,7 +371,7 @@ fn the_relay_as_a_device_sees_it() {
     let asked = call(
         &client,
         &format!("/v1/chains/{chain}"),
-        Method::OPTIONS,
+        "OPTIONS",
         None,
         None,
     );
@@ -304,8 +385,6 @@ fn the_relay_as_a_device_sees_it() {
         asked
             .headers
             .get("access-control-allow-headers")
-            .unwrap()
-            .to_str()
             .unwrap()
             .contains("authorization")
     );
@@ -419,7 +498,7 @@ fn the_relay_as_a_device_sees_it() {
         call(
             &client,
             &format!("/v1/chains/{chain}"),
-            Method::DELETE,
+            "DELETE",
             Some(SECRET),
             None
         )
@@ -470,7 +549,7 @@ fn the_relay_as_a_device_sees_it() {
         call(
             &client,
             &format!("/v1/pair/{boxed}"),
-            Method::PUT,
+            "PUT",
             None,
             Some(json!({ "envelope": "sealed" }).to_string().into_bytes())
         )
@@ -481,7 +560,7 @@ fn the_relay_as_a_device_sees_it() {
         call(
             &client,
             &format!("/v1/pair/{boxed}"),
-            Method::PUT,
+            "PUT",
             None,
             Some(json!({ "envelope": "again" }).to_string().into_bytes())
         )

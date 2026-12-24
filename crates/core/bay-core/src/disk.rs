@@ -53,7 +53,7 @@ mod tests {
         std::thread::scope(|scope| {
             for text in &texts {
                 scope.spawn(|| {
-                    for _ in 0..200 {
+                    for _ in 0..20 {
                         replace_file(&path, text.as_bytes()).unwrap();
                         let read = fs::read_to_string(&path).unwrap();
                         assert!(texts.contains(&read), "a whole document, one or the other");

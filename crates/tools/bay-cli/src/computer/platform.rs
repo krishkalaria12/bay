@@ -71,17 +71,22 @@ pub fn check_permissions() -> Value {
     #[cfg(target_os = "macos")]
     {
         // Query Accessibility status non-intrusively via osascript System Events probe.
-        let ax_ok = Command::new("osascript")
-            .args([
-                "-l",
-                "JavaScript",
-                "-e",
-                "try { Application('System Events').processes.name(); 'ok'; } catch (e) { 'denied'; }",
-            ])
-            .output()
-            .ok()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "ok")
-            .unwrap_or(false);
+        // Skip spawning osascript in unit tests to avoid live TCC probes and subprocess overhead.
+        let ax_ok = if cfg!(test) {
+            false
+        } else {
+            Command::new("osascript")
+                .args([
+                    "-l",
+                    "JavaScript",
+                    "-e",
+                    "try { Application('System Events').processes.name(); 'ok'; } catch (e) { 'denied'; }",
+                ])
+                .output()
+                .ok()
+                .map(|o| String::from_utf8_lossy(&o.stdout).trim() == "ok")
+                .unwrap_or(false)
+        };
         let helper_installed = Path::new(MACOS_HELPER_BUNDLE).exists();
         json!({
             "os": "macos",

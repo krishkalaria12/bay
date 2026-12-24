@@ -21,8 +21,12 @@ bay-state.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true
 futures = "0.3"
+# Pin `default` on futures-channel/core/util (pure aliases for `std`+`async-await` already enabled by `futures`) so
+# single-crate `-p bay-app` builds match `--workspace` feature unification and never recompile `gpui` + all UI crates.
+futures-channel = "0.3"
+futures-core = "0.3"
+futures-util = "0.3"
 gpui.workspace = true
-gpui_renderer_wgpu.workspace = true
 raw-window-handle = "0.6"
 serde_json.workspace = true
 sysinfo = { version = "0.31", default-features = false, features = ["system"] }
@@ -35,6 +39,7 @@ mach2 = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_platform.workspace = true
+gpui_renderer_wgpu.workspace = true
 windows = { version = "0.62", features = [
   "Win32_Networking_NetworkListManager",
   "Win32_System_Com_StructuredStorage",
@@ -49,6 +54,7 @@ bay-secrets.workspace = true
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 gpui_platform_linux.workspace = true
 gpui_platform = { workspace = true, features = ["x11", "wayland"] }
+gpui_renderer_wgpu.workspace = true
 
 [features]
 chromium-host-tests = ["bay-engine/chromium-host-tests"]

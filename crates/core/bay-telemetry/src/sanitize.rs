@@ -188,4 +188,16 @@ mod tests {
             assert_eq!(clean_properties("log", &clean), Some(clean));
         }
     }
+
+    #[test]
+    fn shared_property_contract() {
+        let cases: Vec<Value> =
+            serde_json::from_str(include_str!("../tests/hostile.json")).unwrap();
+        for case in cases {
+            let event = case["event"].as_str().unwrap();
+            let filtered =
+                clean_properties(event, &case["input"]).unwrap_or_else(|| serde_json::json!({}));
+            assert_eq!(filtered, case["expected"], "{event}");
+        }
+    }
 }
