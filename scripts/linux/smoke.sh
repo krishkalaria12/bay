@@ -3,13 +3,15 @@
 # or crashing leaves a Bay that opens its window again.
 # CI runs it under xvfb-run with Node, xdotool, curl and jq.
 #
-#   scripts/linux/smoke.sh PATH [STARTUP_SECONDS]
+#   scripts/linux/smoke.sh PATH [STARTUP_SECONDS] [PICTURES_DIR]
 #
+# With PICTURES_DIR, it also leaves pictures of the right-click menus there (picom, ImageMagick and xwininfo).
 # The sandbox's AppArmor setup, GPU and video decoding still need a real desktop.
 set -uo pipefail
 
 app=$(readlink -f "$1")
 startup=${2:-30}
+pictures=${3:-}
 here=$(dirname "$(readlink -f "$0")")
 data=$(mktemp -d -t bay-smoke-XXXXXX)
 log="$data/chrome_debug.log"
@@ -78,6 +80,24 @@ if [[ -z "$failure" ]]; then
       failure="Bay failed the startup and click checks"
     fi
   fi
+fi
+
+# Menus have rounded corners only under a compositor. The pictures are for a person, so missing them fails nothing.
+if [[ -z "$failure" && -n "$pictures" ]]; then
+  mkdir -p "$pictures"
+  picom --backend xrender --config /dev/null >/dev/null 2>&1 &
+  compositor=$!
+  sleep 2
+  node "$here/smoke-menus.mjs" "$data" "${windows[0]}" "$pictures" || echo "::warning::No pictures of the menus"
+  xdotool key Escape
+  kill "$compositor" 2>/dev/null
+  wait "$compositor" 2>/dev/null
+fi
+
+# The ad blocker writes its compiled rules once it has started.
+if [[ -z "$failure" ]]; then
+  for ((i = 0; i < 120; i++)); do [[ -s "$data/Content Blocker/engine.dat" ]] && break; sleep 0.25; done
+  [[ -s "$data/Content Blocker/engine.dat" ]] || failure="Bay's ad blocker didn't start"
 fi
 
 # A tab's observers outliving what they observe crash the browser when the tab closes (Chromium 158's popup blocker).
