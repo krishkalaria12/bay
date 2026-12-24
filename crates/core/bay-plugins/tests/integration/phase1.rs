@@ -60,7 +60,7 @@ fn versions_are_explicit_and_unsupported_versions_are_actionable() {
 #[test]
 fn generated_denial_fixtures_never_authorize_legacy_calls() {
     let fixtures: Vec<Value> = serde_json::from_str(include_str!(
-        "../../../../packages/plugin-sdk/denial-fixtures.json"
+        "../../../../../packages/plugin-sdk/denial-fixtures.json"
     ))
     .unwrap();
     for fixture in fixtures {

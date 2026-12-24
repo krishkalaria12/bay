@@ -50,16 +50,20 @@ abstract class CargoNdk @Inject constructor(private val exec: ExecOperations) : 
 
     @TaskAction
     fun build() {
+        val repoDir = lockfile.get().asFile.parentFile
         exec.exec {
-            workingDir = lockfile.get().asFile.parentFile
+            workingDir = repoDir
             environment("PATH", searchPath.get())
             environment("ANDROID_NDK_HOME", ndk.get())
             commandLine(
                 "cargo", "ndk", "-t", "arm64-v8a", "--platform", minSdk.get().toString(),
-                "-o", jniLibs.get().asFile.absolutePath,
-                "build", "--release", "--locked", "--package", "bay-core", "--lib",
+                "rustc", "--release", "--locked", "--package", "bay-core", "--lib", "--crate-type", "cdylib",
             )
         }
+        val built = repoDir.resolve("target/aarch64-linux-android/release/libbay_core.so")
+        val dest = jniLibs.get().file("arm64-v8a/libbay_core.so").asFile
+        dest.parentFile.mkdirs()
+        built.copyTo(dest, overwrite = true)
     }
 }
 

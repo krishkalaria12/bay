@@ -88,10 +88,13 @@ memmap2 = "0.9"
 pbkdf2 = { version = "0.13", default-features = false, features = ["hmac"] }
 pollster = "1"
 regex = "1"
+rquickjs = { version = "0.15", features = ["futures", "macro"] }
 ryu-js = "1"
-serde = { version = "1", features = ["derive"] }
-# The mobile core and the desktop store ask for `preserve_order` themselves; the C libraries keep serde_json's default.
-serde_json = "1"
+# Align `serde` (`rc`) and `serde_json` (`preserve_order`, `raw_value`) with `gpui` / `bay-core` / `bay-state` across
+# the workspace so single-crate runs (`cargo test -p bay-runtime`, `-p bay-cli`, etc.) share the exact same compiled
+# artifacts as `--workspace` and `-p bay-app` instead of recompiling every crate on feature-unification drift.
+serde = { version = "1", features = ["derive", "rc"] }
+serde_json = { version = "1", features = ["preserve_order", "raw_value"] }
 sha2 = "0.11"
 subtle = "2"
 same-file = "1"
@@ -118,19 +121,22 @@ gpui_platform_windows = { path = "third_party/gpui/gpui_platform_windows" }
 gpui_renderer_d3d11 = { path = "third_party/gpui/gpui_renderer_d3d11" }
 gpui_renderer_wgpu = { path = "third_party/gpui/gpui_renderer_wgpu" }
 
-# GPUI is unusably slow unoptimized: debug builds optimize the dependencies and lightly optimize Bay's own crates.
+# GPUI is slow unoptimized, so debug/test builds optimize third-party dependencies (`gpui`, `adblock`, `resvg`, crypto)
+# while keeping Bay's own crates at `opt-level = 0` for fast incremental edits and test compilation.
 # Line tables keep full panic backtraces while cutting DWARF size, link time, and CI cache weight dramatically;
-# third-party dependencies need no debuginfo at all.
+# third-party dependencies need no debuginfo at all. `[profile.test]` inherits `[profile.dev]` directly so `dev` and
+# `test` share compiled dependencies.
 [profile.dev]
-opt-level = 1
+opt-level = 0
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 opt-level = 2
 debug = 0
 
-[profile.test]
-debug = "line-tables-only"
+# `bay-cli`'s `browse::daemon::execute_command` async state machine exceeds 2 MB thread stacks unoptimized.
+[profile.dev.package.bay-cli]
+opt-level = 1
 
 # For the libraries the hosts link (bay-desktop, the mobile core, the Android engine's blocker) and the relay: small.
 [profile.release]

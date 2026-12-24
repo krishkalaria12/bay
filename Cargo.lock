@@ -827,7 +827,6 @@ dependencies = [
  "gpui",
  "gpui_platform",
  "gpui_platform_linux",
- "gpui_renderer_wgpu",
  "image",
  "raw-window-handle",
  "serde_json",
@@ -1242,6 +1241,9 @@ dependencies = [
  "bay-widgets",
  "core-foundation-sys",
  "futures",
+ "futures-channel",
+ "futures-core",
+ "futures-util",
  "gpui",
  "gpui_platform",
  "gpui_platform_linux",
@@ -1324,6 +1326,7 @@ dependencies = [
  "bay-telemetry",
  "chrono",
  "ed25519-dalek",
+ "errno",
  "getrandom 0.4.3",
  "indexmap 2.14.2",
  "libc",
@@ -1367,7 +1370,7 @@ dependencies = [
  "libloading",
  "security-framework-sys",
  "serde_json",
- "sha2 0.10.9",
+ "sha2 0.11.1",
  "tempfile",
  "windows-sys 0.61.2",
  "zbus 5.19.0",
@@ -1486,7 +1489,6 @@ dependencies = [
  "bay-sync-protocol",
  "chrono",
  "futures-util",
- "reqwest",
  "serde",
  "serde_json",
  "sha2 0.11.1",
@@ -6876,9 +6878,7 @@ checksum = "eddd3ca559203180a307f12d114c268abf583f59b03cb906fd0b3ff8646c1147"
 dependencies = [
  "base64 0.22.1",
  "bytes",
- "futures-channel",
  "futures-core",
- "futures-util",
  "http",
  "http-body",
  "http-body-util",
@@ -8506,9 +8506,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "76407f5f396a2c949a069eff4a9fca9ce462410eb872bffef4c2b7b89804a77a"
 dependencies = [
  "anyhow",
- "camino",
  "cargo_metadata",
- "clap",
  "uniffi_bindgen",
  "uniffi_core",
  "uniffi_macros",
@@ -8519,7 +8517,8 @@ dependencies = [
 name = "uniffi-bindgen"
 version = "0.1.0"
 dependencies = [
- "uniffi",
+ "camino",
+ "uniffi_bindgen",
 ]
 
 [[package]]

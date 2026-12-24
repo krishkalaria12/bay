@@ -13,10 +13,6 @@ name = "bay_engine"
 test = false
 doctest = false
 
-[[test]]
-name = "host"
-path = "src/host.rs"
-
 [dependencies]
 bay-engine-api.workspace = true
 serde_json.workspace = true

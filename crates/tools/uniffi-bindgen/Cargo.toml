@@ -7,7 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
-uniffi = { workspace = true, features = ["cli"] }
+camino = "1"
+uniffi_bindgen = "0.32.2"
 
 [lints]
 workspace = true

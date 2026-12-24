@@ -1054,11 +1054,7 @@ mod fixture_tests {
         let answer = firefox_cookies(
             &support("Firefox/Profiles/abcd1234.default-release/cookies.sqlite"),
             &mut Secrets(None),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_secs_f64()
-                * 1000.0,
+            1_760_000_000_000.0,
             Cancel(&NOT_CANCELLED),
         )
         .unwrap();

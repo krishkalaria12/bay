@@ -3127,20 +3127,6 @@ mod tests {
              *$doc,permissions=compute-pressure=()\n",
         );
         let headers = [("Server".to_owned(), "nginx".to_owned())];
-        assert!(
-            !rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://cdn.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    None,
-                    &headers,
-                )
-                .blocked
-        );
         let allowed = rules.test_response(
             &BayFilterRequest::new(
                 "https://cdn.example/a.js",

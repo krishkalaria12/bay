@@ -8,12 +8,20 @@
 //! handling, then supply that exact root with no further override. On macOS, `BAY_DATA_DIR` names
 //! the document folder directly. Rust must not derive a new Windows/Linux profile path.
 
+use futures_core as _;
+use futures_util as _;
+
 // GPUI offers bindings for this action to the host before a focused native page.
 // The app decides which chords are active in each window.
 gpui::actions!(plugin_keys, [PluginHostKey]);
 
 pub mod adoption;
 pub mod hooks;
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
 pub mod hosted;
 
 // The window chrome every desktop draws: its accessibility settings, and the Windows/Linux caption buttons.
@@ -71,7 +79,7 @@ pub fn answer<T: 'static>(
     ask: impl FnOnce(Box<dyn FnOnce(T)>),
     then: impl FnOnce(T, &mut gpui::App) + 'static,
 ) {
-    let (sender, answer) = futures::channel::oneshot::channel();
+    let (sender, answer) = futures_channel::oneshot::channel();
     ask(Box::new(move |value| {
         let _ = sender.send(value);
     }));

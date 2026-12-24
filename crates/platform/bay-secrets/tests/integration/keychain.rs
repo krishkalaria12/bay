@@ -1,8 +1,6 @@
 //! The platform's store itself (login Keychain, Credential Manager, Secret Service): run on demand
 //! (`cargo test -p bay-secrets -- --ignored`), since it adds a throwaway item to the person's store and removes it.
 
-#![cfg(any(target_os = "macos", windows, target_os = "linux"))]
-
 use bay_secrets::Secrets;
 
 #[test]

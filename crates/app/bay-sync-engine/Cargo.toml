@@ -15,7 +15,7 @@ bay-secrets.workspace = true
 bay-state.workspace = true
 async-trait = "0.1"
 futures = "0.3"
-pbkdf2 = "0.13"
+pbkdf2.workspace = true
 indexmap = { version = "2", features = ["serde"] }
 regex.workspace = true
 serde.workspace = true
@@ -40,9 +40,6 @@ objc2-foundation = { version = "0.3", features = [
   "NSURL",
   "NSValue",
 ] }
-
-[dev-dependencies]
-bay-core = { workspace = true, features = ["stand-in"] }
 
 [lints]
 workspace = true

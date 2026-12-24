@@ -22,7 +22,10 @@ const INPUT: usize = 1024 * 1024;
 const OUTPUT: usize = 256 * 1024;
 const CALLS: usize = 64;
 const START: Duration = Duration::from_secs(2);
+#[cfg(not(test))]
 const TURN: Duration = Duration::from_secs(1);
+#[cfg(test)]
+const TURN: Duration = Duration::from_millis(150);
 
 /// Only the parent creates this metadata. A child cannot request a user gesture.
 #[derive(Debug, Clone, PartialEq, Eq)]

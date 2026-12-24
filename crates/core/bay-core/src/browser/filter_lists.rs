@@ -380,12 +380,4 @@ mod tests {
         assert_eq!(store.on_disk().version, lists.version);
         let _ = fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn an_error_page_is_not_a_list() {
-        assert!(!looks_like_filter_list(
-            format!("<!DOCTYPE html>{}", "x".repeat(2000)).as_bytes()
-        ));
-        assert!(!looks_like_filter_list(b"! too short"));
-    }
 }

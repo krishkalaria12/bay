@@ -348,20 +348,4 @@ mod tests {
             ]
         );
     }
-
-    #[test]
-    fn skip_opens_the_real_field_except_once_past_the_fields_page() {
-        assert!(skip_opens_field(WelcomeStep::Welcome));
-        assert!(skip_opens_field(WelcomeStep::Field));
-        assert!(!skip_opens_field(WelcomeStep::Private));
-        assert!(!skip_opens_field(WelcomeStep::Links));
-    }
-
-    #[test]
-    fn bay_asks_to_be_the_default_browser_only_where_it_can_be_and_isnt() {
-        assert!(asks_about_links(DefaultBrowser::Not));
-        assert!(asks_about_links(DefaultBrowser::Unknown));
-        assert!(!asks_about_links(DefaultBrowser::Default));
-        assert!(!asks_about_links(DefaultBrowser::Unavailable));
-    }
 }

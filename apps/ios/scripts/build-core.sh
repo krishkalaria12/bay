@@ -32,12 +32,12 @@ for platform in $platforms; do
     *) echo "error: build-ios.sh: no Rust target for $platform" >&2; exit 1 ;;
   esac
   rustup target list --installed 2>/dev/null | grep -qx "$target" || rustup target add "$target" >&2
-  cargo build --quiet --locked --profile "$profile" --package bay-core --lib --features adblock --target "$target"
+  cargo rustc --quiet --locked --profile "$profile" --package bay-core --lib --features adblock --target "$target" --crate-type staticlib
   place "target/$target/$dir/libbay_core.a" "$out/lib/$platform/libbay_core.a"
 done
 
 # The bindings come from the host library's metadata, which is the same on every target.
-cargo build --quiet --locked --package bay-core --lib
+cargo rustc --quiet --locked --package bay-core --lib --crate-type cdylib
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
 cargo run --quiet --locked --package uniffi-bindgen -- generate --library target/debug/libbay_core.dylib \

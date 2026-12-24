@@ -646,7 +646,7 @@ async fn run_command(
             let to = req_str(params, "to")?;
             drag_and_drop(cdp, state, &tid, from, to).await
         }
-        "batch" => execute_batch(cdp, state, params, data_dir_opt).await,
+        "batch" => Box::pin(execute_batch(cdp, state, params, data_dir_opt)).await,
         "read" => {
             let tid = cdp
                 .resolve_target(state, str_opt(params, "targetId"))

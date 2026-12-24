@@ -33,12 +33,19 @@ done
 # rustup's toolchain (rust-toolchain.toml) ahead of any system Rust on PATH.
 export PATH="$HOME/.cargo/bin:$PATH"
 
-framework=${NNCORE_FRAMEWORK:-$repo/target/nncore/NNCoreFramework/Chromium Framework.framework}
+default_framework="$repo/target/nncore/NNCoreFramework/Chromium Framework.framework"
+framework=${NNCORE_FRAMEWORK:-$default_framework}
 if [[ -z "${NNCORE_FRAMEWORK:-}" ]]; then
   NNCORE_STAGE_DIR="$repo/target/nncore/NNCoreFramework" "$repo/packages/chromium/scripts/stage-framework.sh"
 fi
 [[ -x "$framework/Chromium Framework" ]] || { echo "build-app: no NNCore framework at $framework" >&2; exit 1; }
-export NNCORE_FRAMEWORK="$framework"
+# Keep NNCORE_FRAMEWORK unset when using the default staged path so bay-engine/build.rs keeps the same
+# `rerun-if-env-changed=NNCORE_FRAMEWORK` fingerprint across `pnpm start`, `cargo test`, `clippy`, and `pre-push`.
+if [[ "$framework" == "$default_framework" ]]; then
+  unset NNCORE_FRAMEWORK
+else
+  export NNCORE_FRAMEWORK="$framework"
+fi
 
 if [ "$distribution" = 1 ]; then
   : "${BAY_VERSION:?distribution builds require BAY_VERSION}"
@@ -65,8 +72,13 @@ else
   cargo_args+=(--config 'profile.app.strip="none"' --config 'profile.app.debug=1' -- -C split-debuginfo=packed)
 fi
 # The trusted plugin broker goes in the bundle. Never look for a command on PATH.
-(cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network --profile "$profile" --locked)
-(cd "$workspace" && cargo "${cargo_args[@]}")
+if [ "$distribution" = 0 ]; then
+  (cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network -p bay-app --bin bay-gpui \
+    --features bay-app/harness --profile "$profile" --locked)
+else
+  (cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network --profile "$profile" --locked)
+  (cd "$workspace" && cargo "${cargo_args[@]}")
+fi
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")
 binary="$workspace/target/$target_dir/bay-gpui"
 
@@ -156,8 +168,24 @@ mkdir -p "$contents/Resources/FilterLists" "$contents/Resources/ContentBlocker"
 rsync -a --include '*.txt' --exclude '*' "$repo/packages/chromium/vendor/filter-lists/" "$contents/Resources/FilterLists/"
 rsync -a "$repo/packages/chromium/vendor/blocker-resources/" "$contents/Resources/ContentBlocker/"
 # An engine of those lists, already compiled: a new profile blocks with it while its own compiles.
-(cd "$workspace" && cargo run -p bay-lists --example stand-in-engine --profile "$profile" --locked -- \
-  "$contents/Resources/FilterLists" "$glue/filter_lists.json")
+# Cache by input hash so dev rebuilds skip recompiling filter lists when neither the lists nor the blocker changed.
+stand_in_cache="$workspace/target/gpui-stand-in"
+stand_in_key=$(
+  {
+    shasum -a 256 "$glue/filter_lists.json"
+    shasum -a 256 "$contents/Resources/FilterLists"/*.txt
+    find "$workspace/crates/core/bay-lists/src" "$workspace/crates/core/bay-adblock/src" -type f -name '*.rs' | sort | xargs shasum -a 256
+  } | shasum -a 256 | awk '{print $1}'
+)
+if [[ -f "$stand_in_cache/$stand_in_key/engine.dat" && -f "$stand_in_cache/$stand_in_key/engine.json" ]]; then
+  cp "$stand_in_cache/$stand_in_key/engine.dat" "$stand_in_cache/$stand_in_key/engine.json" "$contents/Resources/FilterLists/"
+else
+  (cd "$workspace" && cargo run -p bay-lists --example stand-in-engine --profile "$profile" --locked -- \
+    "$contents/Resources/FilterLists" "$glue/filter_lists.json")
+  rm -rf "$stand_in_cache"
+  mkdir -p "$stand_in_cache/$stand_in_key"
+  cp "$contents/Resources/FilterLists/engine.dat" "$contents/Resources/FilterLists/engine.json" "$stand_in_cache/$stand_in_key/"
+fi
 
 # The bay command's installer (packages/desktop/scripts/bundle-cli-installer.sh): a release build pins its CLI checksum;
 # a development build has none, so its Install says there's no verified release.

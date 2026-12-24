@@ -10,7 +10,7 @@ description = "The desktop app's secrets: connected accounts and the sync key, i
 data-encoding = "2"
 base64 = "0.22"
 serde_json.workspace = true
-sha2 = "0.10"
+sha2.workspace = true
 tempfile.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

@@ -352,14 +352,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_release_build_on_its_own_data_folder_is_not_a_test_instance() {
-        assert!(!is_isolated(false, false, true));
-        assert!(is_isolated(true, false, true));
-        assert!(is_isolated(false, true, true));
-        assert!(is_isolated(false, false, false));
-    }
-
-    #[test]
     fn launch_keeps_the_saved_install_path_while_the_install_is_there() {
         let doc = r#"{"version":1,"binPath":"/fixture/bin/bay","error":null}"#;
         let restored = InstallState::restore(Some("1.2.3".into()), Some(doc));

@@ -4,6 +4,9 @@
 //! window moved or closed) into store commands. Everything is synchronous and deterministic, so the tests run it
 //! against the store alone (decision D12).
 
+#[cfg(unix)]
+use errno as _;
+
 pub mod ask_page;
 pub mod bar_actions;
 pub mod bookmark_dialog;
@@ -20,10 +23,12 @@ pub mod clock;
 pub mod command_bar;
 pub mod control;
 pub mod desktop_shortcuts;
+pub mod dispatch;
 pub mod downloads;
 pub mod easel;
 pub mod engine_requests;
 pub mod extensions;
+pub mod file_presence;
 pub mod find_bar;
 pub mod history;
 pub mod history_page;

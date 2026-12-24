@@ -1,5 +1,7 @@
 //! The design values: every space's look keeps its text readable and its controls visible.
 
+use std::sync::LazyLock;
+
 use bay_theme::design::{
     Depth, Ground, MARK_CONTRAST, Roles, TEXT_CONTRAST, TEXT_CONTRAST_INCREASED, TextRole,
     contrast, contrast_on, corner, letter_shades, over,
@@ -19,25 +21,23 @@ const COLORS: [&str; 10] = [
     "custom|#3A6073,#733A43,#736A3A|0.50|0.30",
 ];
 
-fn looks() -> Vec<String> {
-    let mut out = Vec::new();
+static ALL_ROLES: LazyLock<Vec<(String, &'static str, Roles, f64)>> = LazyLock::new(|| {
+    let mut keys = Vec::new();
     for color in COLORS {
         for mode in ["light", "dark"] {
             for glass in ["", ":glass"] {
                 for contrast in ["", "!contrast"] {
-                    out.push(format!("{color}:{mode}{glass}{contrast}"));
+                    keys.push(format!("{color}:{mode}{glass}{contrast}"));
                 }
             }
         }
     }
-    out.push("incognito:dark".into());
-    out.push("blue:dark@#202124".into());
-    out.push("blue:light@#FAFAFA".into());
-    out
-}
+    keys.push("incognito:dark".into());
+    keys.push("blue:dark@#202124".into());
+    keys.push("blue:light@#FAFAFA".into());
 
-fn each(check: impl Fn(&str, &str, &Roles, f64)) {
-    for key in looks() {
+    let mut out = Vec::with_capacity(keys.len() * 3);
+    for key in keys {
         let theme = theme_for(&key);
         let least = if theme.contrast {
             TEXT_CONTRAST_INCREASED
@@ -49,8 +49,15 @@ fn each(check: impl Fn(&str, &str, &Roles, f64)) {
             ("page", Ground::Page),
             ("panel", Ground::Panel),
         ] {
-            check(&key, name, &theme.roles(ground), least);
+            out.push((key.clone(), name, theme.roles(ground), least));
         }
+    }
+    out
+});
+
+fn each(check: impl Fn(&str, &str, &Roles, f64)) {
+    for (key, name, roles, least) in ALL_ROLES.iter() {
+        check(key, name, roles, *least);
     }
 }
 

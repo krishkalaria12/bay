@@ -8,7 +8,9 @@ license.workspace = true
 
 [lib]
 name = "bay_core"
-crate-type = ["lib", "staticlib", "cdylib"]
+# A Rust library only by default so desktop builds and tests don't archive a 120 MB staticlib and link a cdylib nobody
+# uses. iOS and Android ask for staticlib/cdylib explicitly via `cargo rustc --lib --crate-type ...`.
+crate-type = ["lib"]
 
 [dependencies]
 bay-url.workspace = true
@@ -42,8 +44,6 @@ bay-sync-protocol.workspace = true
 [features]
 # The content blocker's C functions, linked into this library for iOS (plan D16). Android's engine carries its own.
 adblock = ["dep:bay-adblock"]
-# The relay in memory (sync::stand_in), for the desktop sync engine's tests too.
-stand-in = []
 
 [dev-dependencies]
 pollster.workspace = true

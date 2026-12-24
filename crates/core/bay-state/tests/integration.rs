@@ -5,6 +5,7 @@ mod integration {
     mod documents;
     mod history_view;
     mod link_rules;
+    mod portable_space;
     mod sidebar;
     mod store_downloads;
     mod store_engines;

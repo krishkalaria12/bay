@@ -184,7 +184,7 @@ mod tests {
         let envelope = serde_json::json!({"envelope":"\0".repeat(MAX_ENVELOPE)}).to_string();
         assert!(envelope.len() <= MAX_ENVELOPE_BODY);
         assert!(serde_json::from_str::<Envelope>(&envelope).unwrap().valid());
-        let escaped = format!("\"{}\"", r"a".repeat(TAG_LEN));
+        let escaped = format!("\"{}\"", r"\u0061".repeat(TAG_LEN));
         let ids = format!("{{\"ids\":[{}]}}", vec![escaped; MAX_IDS].join(","));
         assert!(ids.len() <= MAX_IDS_BODY);
         assert!(serde_json::from_str::<Ids>(&ids).unwrap().valid());

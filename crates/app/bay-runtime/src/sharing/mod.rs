@@ -3,3 +3,4 @@
 
 pub mod collections;
 pub mod folders;
+pub mod folders_io;
