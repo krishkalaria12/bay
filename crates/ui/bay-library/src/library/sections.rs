@@ -1,7 +1,6 @@
 //! A Library section's contents, shared by its page and its sidebar, but for Downloads, which is its own list. Compact,
 //! for the sidebar: rows with no group round them, tighter margins and smaller cards.
 
-use std::path::Path;
 use std::rc::Rc;
 
 use bay_host::HostExt;
@@ -325,7 +324,7 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
     let cards = shown
         .iter()
         .map(|m| {
-            let available = Path::new(&m.path).exists();
+            let available = super::images::file_there(&m.path, cx);
             let menu: Action = {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), m.id.clone());
                 Rc::new(move |cx| super::media_menu(&host, &w, &id, cx))
@@ -361,7 +360,7 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 bay_parts::image_drag::draggable_image(
                     picture,
                     bay_parts::image_drag::ImageDrag::Media(m.id.clone()),
-                    Path::new(&m.path).to_owned(),
+                    std::path::PathBuf::from(&m.path),
                 )
             } else {
                 picture
@@ -408,7 +407,7 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                     let item = &e.items[p.index];
                     let [x, y, w, h] = p.frame.map(|v| v as f32);
                     let inner = match (item.kind.as_str(), &item.path) {
-                        ("image", Some(path)) if Path::new(path).exists() => {
+                        ("image", Some(path)) if super::images::file_there(path, cx) => {
                             match super::images::get(path, cx) {
                                 Some(image) => img(image)
                                     .size_full()

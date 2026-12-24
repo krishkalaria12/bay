@@ -16,7 +16,7 @@ use gpui::{
     ParentElement, SharedString, Stateful, Styled, div, img, prelude::FluentBuilder, px,
 };
 
-use super::actions::{Place, file_exists, run_in_list, show_menu};
+use super::actions::{Place, run_in_list, show_menu, shown_there};
 use crate::page::Host;
 use crate::tidy_name;
 
@@ -109,7 +109,7 @@ pub fn download_row(
     cx: &App,
 ) -> ListRow {
     let running = d.state == "downloading";
-    let exists = file_exists(d);
+    let exists = shown_there(d, cx);
     let gone = is_finished(d) && !exists;
     let name = if d.filename.is_empty() {
         "Preparing…".to_owned()

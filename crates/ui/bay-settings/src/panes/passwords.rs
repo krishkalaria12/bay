@@ -4,37 +4,110 @@
 use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::SettingsWindow;
 use crate::controls::{
     empty_row, field_box, group, icon_row, loading_row, pop_up_row, row, row_with, search_field,
     section_header, status_row, text_in,
 };
+use crate::{Host, SettingsWindow};
+use bay_host::FeatureOutcome;
 use bay_runtime::history_page::host_label;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
-use bay_runtime::settings_panes::passwords::{self as model, Login};
+use bay_runtime::settings_panes::passwords::{self as model, Import, Login, Next, Purpose, Secret};
 use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::text_input::TextInput;
+use bay_widgets::text_input::{self, TextInput};
 use bay_widgets::ui::{Button, Notice};
-use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, AsyncApp, Context, Entity, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
 use std::rc::Rc;
+use zeroize::Zeroizing;
 
-/// A saved login's sheet (PasswordSheet): its password once revealed, and its fields while it's edited.
+/// A saved login's sheet (PasswordSheet): its password while it's unlocked, and its fields while it's edited.
 pub struct PasswordSheet {
     identity: Rc<()>,
     profile: String,
     login: Login,
-    password: Option<String>,
-    revealed: bool,
+    secret: Secret<Zeroizing<String>>,
     pub(super) editing: Option<(Entity<TextInput>, Entity<TextInput>)>,
+    /// A save or a delete the engine hasn't answered.
+    changing: bool,
+    /// Why the last save or delete didn't happen.
+    problem: Option<&'static str>,
+}
+
+impl PasswordSheet {
+    /// The unlock ended: the password goes, and the edit, whose field holds it.
+    fn lock(&mut self) {
+        let editing = self.editing.take().is_some();
+        // A save already with the engine still says how it went.
+        self.secret.lock(editing && !self.changing);
+        self.problem = None;
+    }
 }
 
 fn unlocked(view: &SettingsWindow, profile: &str) -> bool {
-    view.data
-        .unlocked_until
-        .get(profile)
-        .is_some_and(|until| now_ms() < *until)
+    model::unlocked(view.data.unlocked_until.get(profile).copied(), now_ms())
+}
+
+/// Locks each profile whose unlock has ended, dropping its logins and its sheet's password; whether one had. Every draw
+/// and click looks first, since the timer may be late after the computer slept.
+fn lock_ended(view: &mut SettingsWindow) -> bool {
+    let now = now_ms();
+    let mut ended = Vec::new();
+    view.data.unlocked_until.retain(|profile, until| {
+        let still = model::unlocked(Some(*until), now);
+        if !still {
+            ended.push(profile.clone());
+        }
+        still
+    });
+    if ended.is_empty() {
+        return false;
+    }
+    view.data.logins = data::Slot::default();
+    if let Some(Sheet::Password(sheet)) = view.data.sheet.as_mut()
+        && ended.contains(&sheet.profile)
+    {
+        sheet.lock();
+    }
+    true
+}
+
+/// Unlocks a profile's passwords until then, and locks them on time.
+fn unlock_until(
+    view: &mut SettingsWindow,
+    profile: &str,
+    until: f64,
+    cx: &mut Context<SettingsWindow>,
+) {
+    view.data.unlocked_until.insert(profile.to_owned(), until);
+    view.data.logins.reset();
+    view.data.lock_timer = Some(cx.spawn(async move |this, cx| {
+        loop {
+            let next = this.update(cx, |this, cx| {
+                if lock_ended(this) {
+                    cx.notify();
+                }
+                model::next_lock_check(this.data.unlocked_until.values().copied(), now_ms())
+            });
+            let Ok(Some(wait)) = next else {
+                return;
+            };
+            cx.background_executor().timer(wait).await;
+        }
+    }));
+}
+
+/// A click on something that needs `profile` unlocked: false once it isn't, and the window redraws locked.
+fn click_unlocked(
+    view: &mut SettingsWindow,
+    profile: &str,
+    cx: &mut Context<SettingsWindow>,
+) -> bool {
+    if lock_ended(view) {
+        cx.notify();
+    }
+    unlocked(view, profile)
 }
 
 fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindow>) {
@@ -49,6 +122,7 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
     );
     // The list is behind Touch ID: a profile that isn't unlocked shows nothing.
     if unlocked(view, profile) && view.data.logins.want(profile) {
+        view.data.never_saved_problem = None;
         let key = profile.to_owned();
         ask(
             view,
@@ -57,7 +131,9 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
             json!({}),
             cx,
             move |this, list, cx| {
-                let logins = model::logins(&list).unwrap_or_default();
+                let Some(logins) = model::logins(&list) else {
+                    return this.data.logins.answer(&key, None);
+                };
                 let profile = key.clone();
                 ask(
                     this,
@@ -68,7 +144,7 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
                     move |this, never, _| {
                         this.data
                             .logins
-                            .answer(&key, (logins, model::never_saved(&never)));
+                            .answer(&key, Some((logins, model::never_saved(&never))));
                     },
                 );
             },
@@ -84,12 +160,9 @@ fn unlock(this: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWin
         profile,
         json!({}),
         cx,
-        move |this, a, _| {
+        move |this, a, cx| {
             if a.get("unlocked").and_then(Value::as_bool) == Some(true) {
-                this.data
-                    .unlocked_until
-                    .insert(key, now_ms() + model::UNLOCK_MS);
-                this.data.logins.reset();
+                unlock_until(this, &key, now_ms() + model::UNLOCK_MS, cx);
             }
         },
     );
@@ -101,7 +174,7 @@ fn in_applications() -> bool {
         .unwrap_or(false)
 }
 
-/// Import CSV…: a file the person picks, each of its logins saved in turn; a failure ends it there.
+/// Import CSV…: a file the person picks, each of its logins saved in turn.
 fn import_csv(profile: &str, window: &gpui::Window, cx: &mut Context<SettingsWindow>) {
     let parent = bay_platform::services::ServiceParent::from_window(window);
     let (sender, picked) = futures::channel::oneshot::channel();
@@ -125,46 +198,86 @@ fn import_csv_file(
     path: &str,
     cx: &mut Context<SettingsWindow>,
 ) {
-    let rows = match std::fs::read_to_string(path)
-        .map_err(|e| e.to_string())
-        .and_then(|text| bay_import::parse_passwords_csv(&text).map_err(|e| e.to_string()))
-    {
-        Ok(rows) => model::importable(&rows),
-        Err(reason) => {
-            this.data.import_status = format!("Couldn’t import that file: {reason}");
-            return cx.notify();
-        }
-    };
+    if this.data.importing {
+        return;
+    }
+    this.data.importing = true;
+    this.data.import_status = model::IMPORTING.to_owned();
+    cx.notify();
+    let path = path.to_owned();
+    let read = cx
+        .background_executor()
+        .spawn(async move { read_csv(&path) });
     let (host, profile) = (this.host.clone(), profile.to_owned());
+    let period = host.sharing_period();
     cx.spawn(async move |this, cx| {
-        let mut saved = 0;
-        let mut failure = None;
-        for (origin, username, password) in rows {
-            let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-            let args = json!({ "origin": origin, "username": username, "password": password });
-            cx.update(|cx| {
-                host.engine_call("nn_passwords_add", &profile, args, cx, move |a| {
-                    let _ = tx.send(a);
-                })
-            });
-            match rx.await {
-                Ok(a) if a.get("error").is_none() => saved += 1,
-                _ => {
-                    failure = Some("a password couldn’t be saved");
-                    break;
+        let status = match read.await {
+            Ok(rows) => {
+                let import = save_rows(&host, &profile, rows, cx).await;
+                if import.not_saved > 0 {
+                    host.finished(
+                        period,
+                        FeatureOutcome::PasswordsNotImported(import.not_saved),
+                    );
                 }
+                import.text()
             }
-        }
+            Err(problem) => problem,
+        };
         let _ = this.update(cx, |this, cx| {
-            this.data.import_status = match failure {
-                Some(reason) => format!("Couldn’t import that file: {reason}"),
-                None => model::imported_text(saved),
-            };
+            this.data.importing = false;
+            this.data.import_status = status;
             this.data.logins.reset();
             cx.notify();
         });
     })
     .detach();
+}
+
+/// The logins in a CSV file, or the line that says why it has none.
+fn read_csv(path: &str) -> Result<Vec<(String, String, String)>, String> {
+    let text = std::fs::read_to_string(path)
+        .map(Zeroizing::new)
+        .map_err(|_| model::IMPORT_UNREADABLE.to_owned())?;
+    let mut rows = bay_import::parse_passwords_csv(&text)
+        .map_err(|e| format!("Couldn’t import that file: {}.", e.message))?;
+    let logins = model::importable(&rows);
+    bay_import::wipe(&mut rows);
+    Ok(logins)
+}
+
+/// Saves each login, going on past the ones the engine refuses.
+async fn save_rows(
+    host: &Host,
+    profile: &str,
+    rows: Vec<(String, String, String)>,
+    cx: &mut AsyncApp,
+) -> Import {
+    let existing = answer_of(host, "nn_passwords_list", profile, json!({}), cx).await;
+    let mut import = Import::new(model::logins(&existing).unwrap_or_default());
+    for (origin, username, password) in rows {
+        let args = json!({ "origin": origin, "username": username, "password": password });
+        let answer = answer_of(host, "nn_passwords_add", profile, args, cx).await;
+        import.count(Login { origin, username }, &answer);
+    }
+    import
+}
+
+/// An engine call's answer, which comes whether or not Settings is still open.
+async fn answer_of(
+    host: &Host,
+    name: &str,
+    profile: &str,
+    args: Value,
+    cx: &mut AsyncApp,
+) -> Value {
+    let (tx, rx) = futures::channel::oneshot::channel::<Value>();
+    cx.update(|cx| {
+        host.engine_call(name, profile, args, cx, move |answer| {
+            let _ = tx.send(answer);
+        })
+    });
+    rx.await.unwrap_or_else(|_| json!({ "error": "no answer" }))
 }
 
 fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow>) {
@@ -200,6 +313,7 @@ pub(super) fn pane(
 ) -> Vec<AnyElement> {
     let space = kit::shown_space(view, "passwords", cx);
     let profile = data::profile_of(view, &space, cx);
+    lock_ended(view);
     load(view, &profile, cx);
     let preference = view.data.password_autofill.value.as_ref();
     let sharing: Vec<String> = kit::spaces(view, cx)
@@ -264,7 +378,7 @@ pub(super) fn pane(
             "import-passwords",
             "Import CSV…",
             Kind::Normal,
-            true,
+            !view.data.importing,
             roles,
             cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)),
         )
@@ -389,12 +503,16 @@ pub(super) fn pane(
         .clone();
     let query = search.read(cx).text().to_owned();
     let loaded = view.data.logins.value.clone();
+    let failed = matches!(loaded, Some(None));
+    let loaded = loaded.flatten();
     let list = loaded
         .as_ref()
         .map(|(l, _)| l.as_slice())
         .unwrap_or_default();
     let shown = model::matching(list, &query);
-    let rows: Vec<AnyElement> = if loaded.is_none() {
+    let rows: Vec<AnyElement> = if failed {
+        vec![empty_row(roles, model::LIST_FAILED, None)]
+    } else if loaded.is_none() {
         vec![loading_row(roles)]
     } else if shown.is_empty() {
         let how = query
@@ -442,7 +560,11 @@ pub(super) fn pane(
         out.push(section_header(
             roles,
             "Never saved",
-            Some("Sites where you chose “Never on This Site”."),
+            Some(
+                view.data
+                    .never_saved_problem
+                    .unwrap_or("Sites where you chose “Never on This Site”."),
+            ),
         ));
         out.push(group(
             roles,
@@ -454,16 +576,7 @@ pub(super) fn pane(
                         format!("never-{origin}"),
                         &format!("Remove {}", host_label(origin)),
                         roles,
-                        cx.listener(move |this, _, _, cx| {
-                            ask(
-                                this,
-                                "nn_passwords_allow",
-                                &p,
-                                json!({ "origin": o }),
-                                cx,
-                                |this, _, _| this.data.logins.reset(),
-                            );
-                        }),
+                        cx.listener(move |this, _, _, cx| allow(this, &p, &o, cx)),
                     );
                     icon_row(
                         roles,
@@ -479,91 +592,237 @@ pub(super) fn pane(
     out
 }
 
+/// Takes a site off “Never saved”.
+fn allow(this: &mut SettingsWindow, profile: &str, origin: &str, cx: &mut Context<SettingsWindow>) {
+    if !click_unlocked(this, profile, cx) {
+        return;
+    }
+    ask(
+        this,
+        "nn_passwords_allow",
+        profile,
+        json!({ "origin": origin }),
+        cx,
+        |this, answer, _| match model::changed(&answer) {
+            Ok(()) => this.data.logins.reset(),
+            Err(_) => this.data.never_saved_problem = Some(model::ALLOW_FAILED),
+        },
+    );
+}
+
 fn open_login(
     this: &mut SettingsWindow,
     profile: &str,
     login: &Login,
     cx: &mut Context<SettingsWindow>,
 ) {
-    let identity = Rc::new(());
+    if !click_unlocked(this, profile, cx) {
+        return;
+    }
     this.data.sheet = Some(Sheet::Password(PasswordSheet {
-        identity: identity.clone(),
+        identity: Rc::new(()),
         profile: profile.to_owned(),
         login: login.clone(),
-        password: None,
-        revealed: false,
+        secret: Secret::Loading(Purpose::Hold),
         editing: None,
+        changing: false,
+        problem: None,
     }));
-    let args = json!({ "origin": login.origin, "username": login.username });
-    ask(
-        this,
-        "nn_passwords_reveal",
-        profile,
-        args,
-        cx,
-        move |this, a, _| {
-            if let Some(Sheet::Password(sheet)) = this.data.sheet.as_mut()
-                && Rc::ptr_eq(&sheet.identity, &identity)
-            {
-                sheet.password = Some(
-                    a.get("password")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_owned(),
-                );
-            }
-        },
-    );
+    reveal(this, cx);
     cx.notify();
 }
 
-fn with_sheet(this: &mut SettingsWindow, change: impl FnOnce(&mut PasswordSheet)) {
-    if let Some(Sheet::Password(sheet)) = this.data.sheet.as_mut() {
-        change(sheet);
+/// The open password sheet.
+fn open_sheet(this: &mut SettingsWindow) -> Option<&mut PasswordSheet> {
+    match this.data.sheet.as_mut() {
+        Some(Sheet::Password(sheet)) => Some(sheet),
+        _ => None,
+    }
+}
+
+/// The sheet an engine call was made from, while it's still the one open: its answer is dropped otherwise.
+fn sheet_of<'a>(this: &'a mut SettingsWindow, identity: &Rc<()>) -> Option<&'a mut PasswordSheet> {
+    open_sheet(this).filter(|sheet| Rc::ptr_eq(&sheet.identity, identity))
+}
+
+/// Asks the engine for the sheet's password, which may ask the person to unlock it.
+fn reveal(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(sheet) = open_sheet(this) else {
+        return;
+    };
+    let args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
+    let profile = sheet.profile.clone();
+    let identity = sheet.identity.clone();
+    ask(
+        this,
+        "nn_passwords_reveal",
+        &profile.clone(),
+        args,
+        cx,
+        move |this, mut answer, cx| {
+            let Some(sheet) = sheet_of(this, &identity) else {
+                return bay_import::wipe(&mut answer);
+            };
+            let next = sheet.secret.answered(answer);
+            if sheet.secret.password().is_some() {
+                let until = this.data.unlocked_until.get(&profile).copied();
+                let renewed = model::unlocked_by_reveal(until, now_ms());
+                if until != Some(renewed) {
+                    unlock_until(this, &profile, renewed, cx);
+                }
+            }
+            follow(this, next, cx);
+        },
+    );
+}
+
+/// Does what a press in the sheet, or the engine's answer, leads to.
+fn follow(this: &mut SettingsWindow, next: Next, cx: &mut Context<SettingsWindow>) {
+    match next {
+        Next::Nothing => {}
+        Next::Ask => reveal(this, cx),
+        Next::Edit => {
+            let Some(sheet) = open_sheet(this) else {
+                return;
+            };
+            let Some(password) = sheet.secret.password().cloned() else {
+                return;
+            };
+            let username = sheet.login.username.clone();
+            let fields = (
+                kit::text_field("", &username, cx),
+                kit::text_field("", &password, cx),
+            );
+            if let Some(sheet) = open_sheet(this) {
+                sheet.editing = Some(fields);
+            }
+        }
+    }
+}
+
+/// A press of the eye or of Edit. One that finds the unlock ended only shows that it has.
+fn press(
+    this: &mut SettingsWindow,
+    pressed: fn(&mut Secret<Zeroizing<String>>) -> Next,
+    cx: &mut Context<SettingsWindow>,
+) {
+    cx.notify();
+    if lock_ended(this) {
+        return;
+    }
+    let Some(sheet) = open_sheet(this) else {
+        return;
+    };
+    sheet.problem = None;
+    let next = pressed(&mut sheet.secret);
+    follow(this, next, cx);
+}
+
+/// Copies what `part` takes from the sheet, while its profile is unlocked.
+fn copy(
+    this: &mut SettingsWindow,
+    part: fn(&PasswordSheet) -> Option<&str>,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let Some(profile) = open_sheet(this).map(|sheet| sheet.profile.clone()) else {
+        return;
+    };
+    if click_unlocked(this, &profile, cx)
+        && let Some(sheet) = open_sheet(this)
+        && let Some(text) = part(sheet).filter(|text| !text.is_empty())
+    {
+        bay_widgets::copy_text(text, cx);
+    }
+}
+
+/// Copy or Cut in the sheet's fields: once the unlock has ended they're locked instead.
+fn keep_locked<A>(
+    this: &mut SettingsWindow,
+    _: &A,
+    _: &mut gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
+    if lock_ended(this) {
+        cx.stop_propagation();
+        cx.notify();
     }
 }
 
 fn save(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
+    cx.notify();
+    if lock_ended(this) {
+        return;
+    }
+    let Some(sheet) = open_sheet(this) else {
         return;
     };
-    if sheet.password.is_none() {
+    if sheet.changing || sheet.secret.password().is_none() {
         return;
     }
     let Some((username, password)) = sheet.editing.as_ref() else {
         return;
     };
-    let (new_user, new_password) = (
-        username.read(cx).text().to_owned(),
-        password.read(cx).text().to_owned(),
-    );
+    let new_user = username.read(cx).text().to_owned();
+    let new_password = password.read(cx).text().to_owned();
     let mut args = json!({ "origin": sheet.login.origin, "username": sheet.login.username });
     if new_user != sheet.login.username {
         args["newUsername"] = json!(new_user);
     }
     if !new_password.is_empty() {
-        args["newPassword"] = json!(new_password);
+        args["newPassword"] = Value::String(new_password);
     }
-    let profile = sheet.profile.clone();
-    let identity = sheet.identity.clone();
-    ask(
+    change(
         this,
         "nn_passwords_update",
-        &profile,
         args,
+        model::Refusal::save_line,
         cx,
-        move |this, _, _| {
-            this.data.logins.reset();
-            if matches!(this.data.sheet.as_ref(), Some(Sheet::Password(sheet)) if Rc::ptr_eq(&sheet.identity, &identity))
-            {
-                this.data.sheet = None;
-            }
-        },
     );
 }
 
+/// Has the engine change the sheet's login. The sheet closes once it's done; until then, and with `problem`'s line when
+/// it wasn't, it stays as it is.
+fn change(
+    this: &mut SettingsWindow,
+    name: &str,
+    args: Value,
+    problem: fn(model::Refusal) -> &'static str,
+    cx: &mut Context<SettingsWindow>,
+) {
+    let Some(sheet) = open_sheet(this) else {
+        return;
+    };
+    sheet.changing = true;
+    sheet.problem = None;
+    let profile = sheet.profile.clone();
+    let identity = sheet.identity.clone();
+    let period = this.host.sharing_period();
+    ask(this, name, &profile, args, cx, move |this, answer, _| {
+        this.data.logins.reset();
+        let changed = model::changed(&answer);
+        if changed.is_err_and(|refusal| refusal != model::Refusal::Cancelled) {
+            this.host
+                .finished(period, FeatureOutcome::PasswordChangeFailed);
+        }
+        let Some(sheet) = sheet_of(this, &identity) else {
+            return;
+        };
+        match changed {
+            Ok(()) => this.data.sheet = None,
+            Err(refusal) => {
+                sheet.changing = false;
+                sheet.problem = Some(problem(refusal));
+            }
+        }
+    });
+}
+
 fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
-    let Some(Sheet::Password(sheet)) = this.data.sheet.as_ref() else {
+    cx.notify();
+    if lock_ended(this) {
+        return;
+    }
+    let Some(sheet) = open_sheet(this) else {
         return;
     };
     let options = ConfirmOptions::new(
@@ -579,20 +838,22 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let profile = sheet.profile.clone();
     let identity = sheet.identity.clone();
     this.host.confirm_in(options, cx, move |this, cx| {
-        ask(
-            this,
-            "nn_passwords_remove",
-            &profile,
-            args,
-            cx,
-            move |this, _, _| {
-                this.data.logins.reset();
-                if matches!(this.data.sheet.as_ref(), Some(Sheet::Password(sheet)) if Rc::ptr_eq(&sheet.identity, &identity))
-                {
-                    this.data.sheet = None;
-                }
-            },
-        );
+        let still = click_unlocked(this, &profile, cx);
+        let Some(sheet) = sheet_of(this, &identity) else {
+            return;
+        };
+        if still {
+            change(
+                this,
+                "nn_passwords_remove",
+                args,
+                |_| model::DELETE_FAILED,
+                cx,
+            );
+        } else {
+            sheet.problem = Some(model::DELETE_LOCKED);
+        }
+        cx.notify();
     });
 }
 
@@ -601,10 +862,24 @@ pub(super) fn sheet(
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
+    lock_ended(view);
     let Some(Sheet::Password(sheet)) = view.data.sheet.as_ref() else {
         return None;
     };
-    let (login, password, revealed) = (sheet.login.clone(), sheet.password.clone(), sheet.revealed);
+    let open = unlocked(view, &sheet.profile);
+    let login = sheet.login.clone();
+    let (label, revealed) = (sheet.secret.label(), sheet.secret.is_shown());
+    let can_copy = open && sheet.secret.password().is_some_and(|p| !p.is_empty());
+    let changing = sheet.changing;
+    let line = match (sheet.problem, sheet.secret.note()) {
+        (Some(problem), _) => Some((problem, roles.problem)),
+        (None, note) => note.map(|note| (note, roles.text_second)),
+    }
+    .map(|(line, color)| {
+        kit::note(line, color)
+            .mt(px(space::ITEM))
+            .into_any_element()
+    });
     let editing = sheet.editing.clone();
     let text = |s: &str, mono: bool| {
         text_in(TextRole::Body, roles.text)
@@ -618,62 +893,54 @@ pub(super) fn sheet(
         false,
         roles,
     )
-    .on_click(cx.listener(|this, _, _, cx| {
-        with_sheet(this, |s| s.revealed = !s.revealed);
-        cx.notify();
-    }));
+    .on_click(cx.listener(|this, _, _, cx| press(this, Secret::press_eye, cx)));
     let username_control = match &editing {
         Some((field, _)) => field_box(roles, field, Some(220.)),
-        None => {
-            let u = login.username.clone();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::TIGHT))
-                .child(text(&login.username, false))
-                .child(
-                    kit::icon_button("copy-username", "doc.on.doc", "Copy Username", false, roles)
-                        .on_click(move |_, _, cx| bay_widgets::copy_text(&u, cx)),
-                )
-                .into_any_element()
-        }
+        None => div()
+            .flex()
+            .items_center()
+            .gap(px(space::TIGHT))
+            .child(text(&login.username, false))
+            .child(
+                kit::icon_button("copy-username", "doc.on.doc", "Copy Username", !open, roles)
+                    .when(open, |b| {
+                        b.on_click(cx.listener(|this, _, _, cx| {
+                            copy(this, |sheet| Some(&sheet.login.username), cx)
+                        }))
+                    }),
+            )
+            .into_any_element(),
     };
     let password_control = match &editing {
         Some((_, field)) => {
             field.update(cx, |field, cx| field.set_masked(!revealed, cx));
             field_box(roles, field, Some(220.))
         }
-        None => {
-            let shown = match &password {
-                None => "…".to_owned(),
-                Some(p) if revealed => p.clone(),
-                Some(p) => model::masked(p),
-            };
-            let copy = password.clone().unwrap_or_default();
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::TIGHT))
-                .child(text(&shown, revealed))
-                .child(eye)
-                .when(editing.is_none(), |d| {
-                    d.child(
-                        kit::icon_button(
-                            "copy-password",
-                            "doc.on.doc",
-                            "Copy Password",
-                            false,
-                            roles,
+        None => div()
+            .flex()
+            .items_center()
+            .gap(px(space::TIGHT))
+            .child(text(&label, revealed))
+            .child(eye)
+            .child(
+                kit::icon_button(
+                    "copy-password",
+                    "doc.on.doc",
+                    "Copy Password",
+                    !can_copy,
+                    roles,
+                )
+                .when(can_copy, |b| {
+                    b.on_click(cx.listener(|this, _, _, cx| {
+                        copy(
+                            this,
+                            |sheet| sheet.secret.password().map(|p| p.as_str()),
+                            cx,
                         )
-                        .on_click(move |_, _, cx| {
-                            if !copy.is_empty() {
-                                bay_widgets::copy_text(&copy, cx)
-                            }
-                        }),
-                    )
-                })
-                .into_any_element()
-        }
+                    }))
+                }),
+            )
+            .into_any_element(),
     };
     let right = if editing.is_some() {
         vec![
@@ -684,7 +951,10 @@ pub(super) fn sheet(
                 true,
                 roles,
                 cx.listener(|this, _, _, cx| {
-                    with_sheet(this, |s| s.editing = None);
+                    if let Some(sheet) = open_sheet(this) {
+                        sheet.editing = None;
+                        sheet.problem = None;
+                    }
                     cx.notify();
                 }),
             ),
@@ -692,7 +962,7 @@ pub(super) fn sheet(
                 "password-save",
                 "Save",
                 Kind::Main,
-                password.is_some(),
+                !changing,
                 roles,
                 cx.listener(|this, _, _, cx| save(this, cx)),
             ),
@@ -705,26 +975,12 @@ pub(super) fn sheet(
                 Kind::Normal,
                 true,
                 roles,
-                cx.listener(|this, _, _, cx| {
-                    let Some(Sheet::Password(s)) = this.data.sheet.as_ref() else {
-                        return;
-                    };
-                    let (user, pass) = (
-                        s.login.username.clone(),
-                        s.password.clone().unwrap_or_default(),
-                    );
-                    let fields = (
-                        kit::text_field("", &user, cx),
-                        kit::text_field("", &pass, cx),
-                    );
-                    with_sheet(this, |s| s.editing = Some(fields));
-                    cx.notify();
-                }),
+                cx.listener(|this, _, _, cx| press(this, Secret::press_edit, cx)),
             ),
             kit::close_button("password-done", "Done", Kind::Main, roles, cx),
         ]
     };
-    let body = vec![
+    let mut body = vec![
         div()
             .flex()
             .items_center()
@@ -738,6 +994,8 @@ pub(super) fn sheet(
             .into_any_element(),
         div()
             .mt(px(space::ROW))
+            .capture_action(cx.listener(keep_locked::<text_input::Copy>))
+            .capture_action(cx.listener(keep_locked::<text_input::Cut>))
             .child(group(
                 roles,
                 vec![
@@ -747,17 +1005,18 @@ pub(super) fn sheet(
                 ],
             ))
             .into_any_element(),
-        kit::buttons(
-            vec![kit::sheet_action(
-                "password-delete",
-                "Delete",
-                Kind::Destructive,
-                true,
-                roles,
-                cx.listener(|this, _, _, cx| remove(this, cx)),
-            )],
-            right,
-        ),
     ];
+    body.extend(line);
+    body.push(kit::buttons(
+        vec![kit::sheet_action(
+            "password-delete",
+            "Delete",
+            Kind::Destructive,
+            open && !changing,
+            roles,
+            cx.listener(|this, _, _, cx| remove(this, cx)),
+        )],
+        right,
+    ));
     Some(kit::sheet_frame("password", 440., roles, body, cx))
 }

@@ -22,6 +22,7 @@ pub fn rename(host: &Host, d: &Download, name: &str, cx: &mut App) -> Option<Str
     }
     let to = bay_runtime::tidy::rename_download(from, name)?;
     let path = to.to_string_lossy().into_owned();
+    crate::file_presence::forget(&path);
     let filename = to
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())

@@ -62,6 +62,14 @@ pub enum FeatureOutcome {
         splits: usize,
         link_rules: usize,
     },
+    /// A save of the Library or of Boosts that failed, or one that worked after failing.
+    LibrarySave {
+        saved: bool,
+    },
+    /// Logins of an imported file the engine refused, already saved ones aside.
+    PasswordsNotImported(usize),
+    /// An edit or a delete of a saved password that didn't happen.
+    PasswordChangeFailed,
 }
 
 pub trait AppHost {

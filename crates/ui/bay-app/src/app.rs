@@ -2713,6 +2713,7 @@ impl Shell {
     fn save_and_stop(&mut self, sync_deadline: Duration, terminated: bool, cx: &mut Context<Self>) {
         self.quitting = true;
         crate::easel::flush(cx);
+        crate::library::flush(cx);
         crate::live::flush();
         crate::plugins::shutdown();
         crate::sync::prepare_quit(sync_deadline);

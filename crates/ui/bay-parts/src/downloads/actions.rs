@@ -10,6 +10,7 @@ use bay_widgets::MenuItem;
 use gpui::App;
 use serde_json::{Value, json};
 
+use crate::file_presence::download_there;
 use crate::page::{Host, window_menu};
 use crate::tidy_name;
 
@@ -17,7 +18,12 @@ pub use bay_host::DownloadPlace as Place;
 
 const FAILED: &str = "That action couldn’t be completed. Try again.";
 
-/// Whether the file is where the download put it.
+/// Whether to draw the download with its file, as far as is known: the disk is asked in the background.
+pub fn shown_there(d: &Download, cx: &App) -> bool {
+    download_there(d, cx) && is_finished(d)
+}
+
+/// Whether the file is where the download put it, asked of the disk now: for a press, not while drawing.
 pub fn file_exists(d: &Download) -> bool {
     is_finished(d) && file_action(FileAction::Exists, &d.path)
 }

@@ -3,6 +3,7 @@
 
 pub mod downloads;
 pub mod drawing;
+pub mod file_presence;
 pub mod image_drag;
 pub mod import;
 pub mod page;

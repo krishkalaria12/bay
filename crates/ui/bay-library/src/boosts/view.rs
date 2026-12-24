@@ -185,7 +185,9 @@ impl Editor {
                                     return;
                                 };
                                 if let Ok(value) = serde_json::to_value(&fresh) {
-                                    e.reset_elements(false,cx);
+                                    if !e.reset_elements(false, cx) {
+                                        return;
+                                    }
                                     e.patch(value, cx);
                                 }
                                 e.css.update(cx, |f, cx| f.set_text(String::new(), cx));
@@ -207,8 +209,9 @@ impl Editor {
                         .within(&window);
                         let id = b.id.clone();
                         bay_host::host(cx).when_confirmed(options, cx, Box::new(move |cx| {
-                            close(&window, cx);
-                            crate::library::change_boosts(cx, |d| d.delete(&id));
+                            if crate::library::try_change_boosts(cx, |d| d.delete(&id)) {
+                                close(&window, cx);
+                            }
                         }));
                     }
                     other => {
@@ -530,10 +533,11 @@ fn element_edits(
                 } else {
                     "Remove Paused Edit"
                 };
-                d.child(
-                    Button::new("boost-restore", title, r)
-                        .on_click(cx.listener(|e, _, _, cx| e.restore_element(cx))),
-                )
+                d.child(Button::new("boost-restore", title, r).on_click(cx.listener(
+                    |e, _, _, cx| {
+                        e.restore_element(cx);
+                    },
+                )))
             })
             .child(
                 Button::new("boost-cancel-preview", "Cancel Preview", r)
@@ -549,8 +553,11 @@ fn element_edits(
         .when(any, |d| {
             // Undo brings them back, so it isn't a destructive one.
             d.child(
-                Button::new("boost-reset-site", "Reset Site Elements", r)
-                    .on_click(cx.listener(|e, _, _, cx| e.reset_elements(true, cx))),
+                Button::new("boost-reset-site", "Reset Site Elements", r).on_click(cx.listener(
+                    |e, _, _, cx| {
+                        e.reset_elements(true, cx);
+                    },
+                )),
             )
         })
 }

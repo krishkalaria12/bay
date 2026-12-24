@@ -26,6 +26,7 @@ futures = "0.3"
 gpui.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }
 serde_json.workspace = true
+zeroize = "1"
 
 [lints]
 workspace = true

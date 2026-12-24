@@ -2,10 +2,10 @@
 //! button, once the pointer has rested on it. It stays while the pointer is on it.
 
 use std::collections::HashMap;
-use std::path::Path;
 use std::time::Duration;
 
 use bay_parts::downloads::{actions, file_icon_element};
+use bay_parts::file_presence::file_there;
 use bay_runtime::library::lists::{media_shown, public_window};
 use bay_state::model::Download;
 use bay_theme::Theme;
@@ -131,8 +131,9 @@ fn file_row(
     picture: AnyElement,
     window_id: &str,
     roles: &Roles,
+    cx: &App,
 ) -> ListRow {
-    let exists = Path::new(path).exists();
+    let exists = file_there(path, cx);
     let (path, w) = (path.to_owned(), window_id.to_owned());
     let picture = div()
         .flex_none()
@@ -162,8 +163,7 @@ fn thumbnail(path: &str, roles: &Roles, cx: &mut App) -> AnyElement {
             .color(color)
             .into_any_element()
     };
-    let image = Path::new(path)
-        .exists()
+    let image = super::images::file_there(path, cx)
         .then(|| super::images::get(path, cx))
         .flatten();
     let Some(image) = image else {
@@ -244,7 +244,8 @@ pub fn preview(
         .iter()
         .map(|(id, name, path)| {
             let id = format!("recent-media-{id}");
-            file_row(id, name, path, thumbnail(path, &r, cx), window_id, &r)
+            let picture = thumbnail(path, &r, cx);
+            file_row(id, name, path, picture, window_id, &r, cx)
         })
         .collect();
     let downloads: Vec<ListRow> = downloads
@@ -253,7 +254,7 @@ pub fn preview(
             let (host, w, item) = (host.pages(), window_id.to_owned(), d.clone());
             let icon = file_icon_element(&d.path, PICTURE, ink(r.icon));
             let id = format!("recent-download-{}", d.id);
-            file_row(id, &d.filename, &d.path, icon, window_id, &r).on_menu(move |_, cx| {
+            file_row(id, &d.filename, &d.path, icon, window_id, &r, cx).on_menu(move |_, cx| {
                 actions::show_menu(&host, &w, &item, actions::Place::Sidebar, cx);
             })
         })

@@ -175,7 +175,7 @@ fn drop_image(view: &BrowserWindow, drag: &ImageDrag, id: &str, cx: &mut App) {
     let saved = match drag {
         ImageDrag::Media(media) => {
             let (item, at) = (b.new_id("item"), b.now());
-            library::save_drop(cx, |data| {
+            library::change(cx, |data| {
                 data.media
                     .get(media)
                     .is_some_and(|m| std::path::Path::new(&m.path).is_file())
@@ -213,7 +213,7 @@ fn drop_tab(view: &mut BrowserWindow, drag: &SidebarDrag, id: &str, cx: &mut App
     };
     let (url, title) = (tab.destination().to_owned(), tab_title(tab));
     let (item, at) = (b.new_id("item"), b.now());
-    let saved = library::save_drop(cx, |data| {
+    let saved = library::change(cx, |data| {
         data.add_link_to_easel(id, &url, &title, item, at)
     });
     report(&view.id, id, saved, "easel_link_drop", cx);

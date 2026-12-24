@@ -385,7 +385,10 @@ impl Render for DownloadsPanel {
         let rows = self.rows(cx);
         let selected = self.selected.min(rows.len().saturating_sub(1));
         let current = rows.get(selected);
-        let primary = primary_of(current, current.is_some_and(download::file_exists));
+        let primary = primary_of(
+            current,
+            current.is_some_and(|d| download::shown_there(d, cx)),
+        );
         let content = div()
             .h(px(height))
             .flex()
