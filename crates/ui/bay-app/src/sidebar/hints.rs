@@ -62,9 +62,9 @@ impl BrowserWindow {
 
 /// A numbered shortcut's key over what it goes to: a tab in the sidebar or across the top, or a space. It's as big as
 /// their icons, which it stands in for.
-pub(crate) fn badge(label: &str, theme: &Theme) -> AnyElement {
+pub(crate) fn badge(label: &str, size: f32, theme: &Theme) -> AnyElement {
     typed(div(), TextRole::Badge)
-        .size(px(16.))
+        .size(px(size))
         .flex_none()
         .rounded(px(corner::MARK))
         .flex()

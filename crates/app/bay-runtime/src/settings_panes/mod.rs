@@ -14,33 +14,6 @@ pub mod sync;
 
 use serde_json::Value;
 
-/// The first letter of a web address's host, upper-cased, `www.` left out (primitives.tsx hostInitial): what a site's
-/// icon shows before its page's is known. None for an IP address or no web host.
-pub fn host_initial(url: &str) -> Option<String> {
-    let (scheme, rest) = url.split_once("://")?;
-    if !matches!(
-        scheme.to_ascii_lowercase().as_str(),
-        "http" | "https" | "ftp"
-    ) {
-        return None;
-    }
-    let authority = rest.split(['/', '?', '#']).next()?;
-    let host = authority
-        .rsplit('@')
-        .next()?
-        .split(':')
-        .next()?
-        .to_lowercase();
-    if host.is_empty()
-        || host.starts_with('[')
-        || host.chars().all(|c| c.is_ascii_digit() || c == '.')
-    {
-        return None;
-    }
-    let shown = host.strip_prefix("www.").unwrap_or(&host);
-    shown.chars().next().map(|c| c.to_uppercase().collect())
-}
-
 static LOCAL_GROUPING: std::sync::OnceLock<fn(u64) -> Option<String>> = std::sync::OnceLock::new();
 
 /// Lets the host write numbers as the Mac's region does (`toLocaleString`, e.g. 2,47,445 in India); the first call wins.
@@ -69,9 +42,13 @@ pub fn english_grouped(n: u64) -> String {
     out
 }
 
-/// `count` and the noun, plural when it isn't one (store/model plural).
+/// "1 tab", "2,310 tabs": `count` as the region writes it, and the noun.
 pub fn plural(count: usize, noun: &str) -> String {
-    format!("{count} {noun}{}", if count == 1 { "" } else { "s" })
+    format!(
+        "{} {noun}{}",
+        grouped(count as u64),
+        if count == 1 { "" } else { "s" }
+    )
 }
 
 /// An address without its http(s) scheme, as the panes title a site.

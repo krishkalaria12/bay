@@ -1,5 +1,5 @@
 //! Chrome's offers after a form is sent (components/site/PermissionPrompts.tsx PasswordPrompt and AutofillPrompt): save
-//! or update a password, an address or a card, in Chrome's words, and the answers the page view takes back.
+//! or update a password, an address or a card, and the answers the page view takes back.
 
 use serde::Deserialize;
 use serde_json::Value;
@@ -79,18 +79,17 @@ impl PasswordPrompt {
     }
 
     pub fn title(&self) -> String {
-        if self.is_update() {
-            "Update saved password?".to_owned()
-        } else {
-            format!("Save password for {}?", host_of(&self.origin))
-        }
+        let act = if self.is_update() { "Update" } else { "Save" };
+        format!("{act} password for {}?", host_of(&self.origin))
     }
 
-    pub fn message(&self) -> String {
-        if self.is_update() {
-            format!("It will be auto-filled on {}", host_of(&self.origin))
+    pub fn message(&self) -> &'static str {
+        if !self.choices().is_empty() {
+            "Choose the account it’s for."
+        } else if self.is_update() {
+            "Bay can fill in the new one next time you sign in."
         } else {
-            "That way, it’ll be auto-filled next time".to_owned()
+            "Bay can fill it in next time you sign in."
         }
     }
 
@@ -108,7 +107,7 @@ impl PasswordPrompt {
         "•".repeat(self.password_length.min(16) as usize)
     }
 
-    /// The buttons, left to right, the last the primary one.
+    /// The buttons, left to right, the last the primary one. Never stands apart, at the start of the line.
     pub fn buttons(&self) -> Vec<(&'static str, PasswordAnswer)> {
         if self.is_update() {
             vec![
@@ -164,7 +163,6 @@ pub struct AutofillPrompt {
     pub title: String,
     pub message: String,
     pub accept: String,
-    pub decline: String,
     pub footer: String,
     pub lines: Vec<String>,
     pub changes: Vec<AutofillChange>,
@@ -176,7 +174,7 @@ pub struct AutofillPrompt {
 pub enum AutofillAnswer {
     /// Saves (or updates).
     Accept,
-    /// Chrome's "No thanks".
+    /// Not Now.
     Decline,
     /// Closed undecided.
     Dismiss,
@@ -226,6 +224,15 @@ impl AutofillPrompt {
             "creditcard.fill"
         } else {
             "mappin.and.ellipse"
+        }
+    }
+
+    /// Why save it, as the password prompt says it; an update names what it changes.
+    pub fn message(&self) -> &str {
+        match self.kind.as_str() {
+            "saveAddress" => "Bay can fill it in on other sites.",
+            "saveCard" => "Bay can fill it in next time you pay.",
+            _ => &self.message,
         }
     }
 
@@ -282,8 +289,8 @@ mod tests {
     #[test]
     fn an_update_for_several_usernames_lets_one_be_picked() {
         let mut s = password("update").shown().unwrap();
-        assert_eq!(s.prompt.title(), "Update saved password?");
-        assert_eq!(s.prompt.message(), "It will be auto-filled on shop.example");
+        assert_eq!(s.prompt.title(), "Update password for shop.example?");
+        assert_eq!(s.prompt.message(), "Choose the account it’s for.");
         assert_eq!(s.prompt.choices().len(), 2);
         assert_eq!(s.prompt.buttons()[0], ("Not Now", PasswordAnswer::Nope));
         s.chosen = Some("ada@work".into());
@@ -314,12 +321,13 @@ mod tests {
     fn an_offer_or_its_closing_is_read_from_the_event() {
         let (prompt, id) = parse_autofill_event(&json!({
             "id": 4, "kind": "saveCard", "origin": "https://pay.example", "title": "Save card?",
-            "message": "", "accept": "Save", "decline": "No thanks", "footer": "",
+            "message": "", "accept": "Save", "footer": "",
             "lines": ["Visa ••1111 • 12/31"]
         }));
         let prompt = prompt.unwrap();
         assert_eq!((prompt.id, id), (4, 4));
         assert_eq!(prompt.icon(), "creditcard.fill");
+        assert_eq!(prompt.message(), "Bay can fill it in next time you pay.");
         assert_eq!(
             prompt.sections(),
             [PromptLines {
@@ -337,11 +345,12 @@ mod tests {
     fn an_address_update_shows_new_values_over_old_or_only_what_it_adds() {
         let mut p: AutofillPrompt = serde_json::from_value(json!({
             "id": 1, "kind": "updateAddress", "title": "Update address?", "accept": "Update",
-            "decline": "No thanks", "newLabel": "New", "oldLabel": "Old",
+            "message": "Ada, 1 Main St", "newLabel": "New", "oldLabel": "Old",
             "changes": [{"field": "phone", "from": "", "to": "555"}, {"field": "name", "from": "Ada", "to": "Ada L"}]
         }))
         .unwrap();
         assert_eq!(p.icon(), "mappin.and.ellipse");
+        assert_eq!(p.message(), "Ada, 1 Main St");
         let s = p.sections();
         assert_eq!(s[0].label.as_deref(), Some("New"));
         assert_eq!(s[0].lines, ["555", "Ada L"]);

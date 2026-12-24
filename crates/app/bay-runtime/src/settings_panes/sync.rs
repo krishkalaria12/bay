@@ -31,12 +31,6 @@ pub const DATA_TYPES: [(&str, &str, &str); 6] = [
     ),
 ];
 
-/// The pane's opening paragraph.
-pub const INTRO: &str = "Sync your spaces, bookmarks, history, open tabs, pinned tabs, groups, passwords and settings across your devices. It all goes through a folder you choose, like one in iCloud Drive, and it’s end-to-end encrypted: only your devices can read it.";
-
-/// The note under the Off state's group.
-pub const NO_SERVER: &str = "No server and no account: your Macs meet in the sync folder. Your recovery phrase never leaves your devices, and without it the folder is unreadable, file names included.";
-
 /// The sync folder as the pane names it: a path in iCloud Drive from there, any other with ~ for the home folder
 /// (folderLabel).
 pub fn folder_label(path: &str) -> String {

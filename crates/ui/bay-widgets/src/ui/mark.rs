@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use bay_runtime::bar_actions::keycap_tokens;
-use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_theme::design::{Roles, TextRole, corner, letter_shades, space};
 use gpui::{
     App, Div, IntoElement, ParentElement, RenderOnce, SharedString, Styled, Window, div, px,
 };
@@ -99,11 +99,13 @@ pub fn letter_tile(roles: &Roles, letter: &str, size: f32) -> Div {
     if letter.is_empty() {
         return tile.child(Icon::new("globe").size(size * 0.8).color(ink(roles.icon)));
     }
+    let [ground, shade] =
+        letter_shades(letter, roles.dark).unwrap_or([roles.control_pressed, roles.text_second]);
     tile.rounded(px(size * 0.25))
-        .bg(ink(roles.control_pressed))
+        .bg(ink(ground))
         .text_size(px(size * 0.6))
         .line_height(px(size))
         .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(ink(roles.text_second))
+        .text_color(ink(shade))
         .child(SharedString::from(letter.to_owned()))
 }

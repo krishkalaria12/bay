@@ -342,8 +342,11 @@ fn item(
                         .into_any_element()
                 },
             );
-            let shown = if title.is_empty() { url } else { title };
-            (icon, shown.clone(), format!("{title}\n{url}"))
+            if title.is_empty() {
+                (icon, url.clone(), url.clone())
+            } else {
+                (icon, title.clone(), format!("{title}\n{url}"))
+            }
         }
         BookmarkNode::Folder { title, .. } => (symbol("folder", r), title.clone(), title.clone()),
     };

@@ -4,14 +4,14 @@
 use bay_runtime::prompts::permission::describe;
 use bay_runtime::prompts::{
     AutofillAnswer, AutofillPrompt, ChooserBody, ChooserState, DeviceOption, ExternalAppState,
-    PasswordState, PermissionRequest, PermissionResult, PopupsState, PromptKind,
+    PasswordAnswer, PasswordState, PermissionRequest, PermissionResult, PopupsState, PromptKind,
     chooser::option_detail, forms::PromptLines,
 };
 use bay_theme::Theme;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, Checkbox, MenuRow, Popover, Question, Side, Spinner,
-    SurfaceLook, SurfaceRole, icon_tile, ink, separator, solid_look, text, typed, well,
+    SurfaceLook, SurfaceRole, icon_tile, ink, solid_look, text, well,
 };
 use gpui::{
     AnyElement, App, ClickEvent, Context, Div, Role, SharedString, Window, div, img, prelude::*, px,
@@ -237,11 +237,14 @@ fn password(look: &SurfaceLook, tab_id: &str, state: &PasswordState) -> AnyEleme
         .enumerate()
         .fold(question, |question, (index, (title, value))| {
             let id = ("password-answer", index);
-            question.answer(if index == last {
-                main_answer(id, title, look, send(value))
+            let button = answer(id, title, look, send(value));
+            if value == PasswordAnswer::Never {
+                question.lead(Some(button))
+            } else if index == last {
+                question.answer(button.kind(ButtonKind::Main))
             } else {
-                answer(id, title, look, send(value))
-            })
+                question.answer(button)
+            }
         })
         .into_any_element()
 }
@@ -260,7 +263,7 @@ fn autofill(look: &SurfaceLook, tab_id: &str, prompt: &AutofillPrompt) -> AnyEle
         .children(sections.iter().map(|section| lines(r, section)));
     let mut question = Question::new(prompt.title.clone(), look)
         .icon(icon_tile(r, prompt.icon()))
-        .message(prompt.message.clone())
+        .message(prompt.message().to_owned())
         .detail(detail);
     if !prompt.footer.is_empty() {
         question = question.detail(text(
@@ -272,7 +275,7 @@ fn autofill(look: &SurfaceLook, tab_id: &str, prompt: &AutofillPrompt) -> AnyEle
     question
         .answer(answer(
             "autofill-decline",
-            prompt.decline.clone(),
+            "Not Now",
             look,
             send(AutofillAnswer::Decline),
         ))
@@ -334,14 +337,14 @@ fn external_app(
             icon_tile(r, symbol).into_any_element()
         }
     };
-    let mut question = Question::new(request.title.clone(), look)
+    let mut question = Question::new(request.title(), look)
         .icon(icon)
-        .message(request.message.clone().unwrap_or_default())
+        .message(request.message())
         .on_close(closes(tab_id, PromptKind::ExternalApp));
-    if let Some(label) = &request.remember {
+    if let Some(label) = request.always() {
         let tab = tab_id.to_owned();
         question = question.detail(
-            Checkbox::new("external-always", label.clone(), state.always, r)
+            Checkbox::new("external-always", label, state.always, r)
                 .on_click(clicked(move |cx| super::toggle_external_always(&tab, cx))),
         );
     }
@@ -370,11 +373,28 @@ fn popups(look: &SurfaceLook, tab_id: &str, state: &PopupsState) -> AnyElement {
             .role(Role::Button)
             .icon("arrow.up.forward.app")
             .on_click(clicked(move |cx| super::open_popup(&tab, &id, cx)))
+            .into_any_element()
     });
-    let question = Question::new(format!("Always allow pop-ups from {site}?"), look)
+    let blocked = well(r)
+        .p(px(space::TIGHT))
+        .children(rows)
+        .when(more > 0, |d| {
+            d.child(
+                text(TextRole::Support, r.text_second, format!("and {more} more"))
+                    .px(px(space::SMALL))
+                    .py(px(space::TIGHT)),
+            )
+        });
+    Question::new(format!("Allow pop-ups from {site}?"), look)
         .icon(icon_tile(r, "macwindow.badge.plus"))
-        .message("You can also open one of the pop-ups Bay blocked, below.")
-        .answer(answer("popups-deny", "Always Deny", look, send("deny")))
+        .message(state.message())
+        .detail(blocked)
+        .lead(Some(answer(
+            "popups-deny",
+            "Always Deny",
+            look,
+            send("deny"),
+        )))
         .answer(answer("popups-once", "Only Once", look, send("once")))
         .answer(main_answer(
             "popups-always",
@@ -382,27 +402,8 @@ fn popups(look: &SurfaceLook, tab_id: &str, state: &PopupsState) -> AnyElement {
             look,
             send("always"),
         ))
-        .on_close(closes(tab_id, PromptKind::Popups));
-    div()
-        .child(question)
-        .child(rows_under(r).children(rows).when(more > 0, |d| {
-            d.child(
-                text(TextRole::Support, r.text_second, format!("and {more} more"))
-                    .px(px(space::SMALL))
-                    .py(px(space::TIGHT)),
-            )
-        }))
+        .on_close(closes(tab_id, PromptKind::Popups))
         .into_any_element()
-}
-
-/// The rows a prompt offers under its answers.
-pub fn rows_under(r: &Roles) -> Div {
-    div()
-        .px(px(space::SMALL))
-        .pb(px(space::SMALL))
-        .flex()
-        .flex_col()
-        .child(separator(r))
 }
 
 // MARK: Device chooser
@@ -413,58 +414,44 @@ fn device_chooser(look: &SurfaceLook, tab_id: &str, state: &ChooserState) -> Any
         let tab = tab_id.to_owned();
         move |cx: &mut App| super::chooser_action(&tab, action, cx)
     };
-    let link = |id: &'static str, title: &'static str, action: &'static str| {
-        Button::new(id, title, r)
-            .size(ButtonSize::Small)
-            .on_click(clicked(act(action)))
-    };
-    let connect_tab = tab_id.to_owned();
+    let body = state.body();
     let mut question = Question::new(state.chooser.title.clone(), look)
         .icon(icon_tile(r, state.icon()))
+        .message(state.message())
         .answer(answer(
             "chooser-cancel",
             state.cancel_label().to_owned(),
             look,
             act("cancel"),
         ))
-        .answer(
-            main_answer(
-                "chooser-connect",
-                state.ok_label().to_owned(),
-                look,
-                move |cx| super::choose_device(&connect_tab, None, cx),
-            )
-            .disabled(!state.can_connect()),
-        )
         .on_close(closes(tab_id, PromptKind::Chooser));
-    match state.body() {
-        ChooserBody::Unauthorized => {
-            question = question
-                .message("Bay needs access to Bluetooth to find devices.")
-                .detail(div().flex().child(link(
-                    "chooser-settings",
-                    "Open Bluetooth Settings",
-                    "settings",
-                )));
-        }
-        ChooserBody::AdapterOff => {
-            question = question.message("Bluetooth is turned off. Turn it on to find devices.");
-        }
-        ChooserBody::Scanning => {}
-        ChooserBody::Options => {
-            if !state.chooser.options.is_empty() {
-                question = question.detail(devices(r, tab_id, state));
-            }
-            question = question.detail(device_status(
-                r,
-                state,
-                link("chooser-refresh", "Scan Again", "refresh"),
-            ));
-        }
+    if body == ChooserBody::Options {
+        let again = state.chooser.can_refresh.then(|| {
+            answer("chooser-refresh", "Scan Again", look, act("refresh"))
+                .disabled(state.chooser.refreshing)
+        });
+        question = question.detail(devices(r, tab_id, state)).lead(again);
     }
-    question.into_any_element()
+    if body == ChooserBody::Unauthorized {
+        let title = "Open Bluetooth Settings";
+        return question
+            .answer(main_answer(
+                "chooser-settings",
+                title,
+                look,
+                act("settings"),
+            ))
+            .into_any_element();
+    }
+    let tab = tab_id.to_owned();
+    let connect = move |cx: &mut App| super::choose_device(&tab, None, cx);
+    let title = state.ok_label().to_owned();
+    question
+        .answer(main_answer("chooser-connect", title, look, connect).disabled(!state.can_connect()))
+        .into_any_element()
 }
 
+/// The devices found so far, over a line that says it's still looking, or that there are none.
 fn devices(r: &Roles, tab_id: &str, state: &ChooserState) -> Div {
     let chooser = &state.chooser;
     let rows = chooser.options.iter().enumerate().map(|(index, option)| {
@@ -490,9 +477,33 @@ fn devices(r: &Roles, tab_id: &str, state: &ChooserState) -> Div {
         }
         row.into_any_element()
     });
+    let note = if chooser.refreshing {
+        Some(&chooser.scanning_text)
+    } else {
+        chooser
+            .options
+            .is_empty()
+            .then_some(&chooser.no_options_text)
+    };
     well(r)
         .p(px(space::TIGHT))
-        .child(list("chooser-options", rows))
+        .when(!chooser.options.is_empty(), |d| {
+            d.child(list("chooser-options", rows))
+        })
+        .children(note.map(|words| {
+            div()
+                .min_h(px(ButtonSize::Regular.height()))
+                .px(px(space::SMALL))
+                .flex()
+                .items_center()
+                .gap(px(space::SMALL))
+                .when(chooser.refreshing, |d| d.child(Spinner::new(r.icon)))
+                .child(
+                    text(TextRole::Support, r.text_second, words.clone())
+                        .flex_1()
+                        .min_w_0(),
+                )
+        }))
 }
 
 /// How strong a device's signal is, as four bars.
@@ -513,32 +524,6 @@ fn signal(r: &Roles, option: &DeviceOption) -> Div {
         }))
 }
 
-/// The line under the devices: still looking, or what was found and Scan Again.
-fn device_status(r: &Roles, state: &ChooserState, scan_again: Button) -> Div {
-    let chooser = &state.chooser;
-    let note = |words: &str| {
-        typed(div(), TextRole::Support)
-            .flex_1()
-            .min_w_0()
-            .text_color(ink(r.text_second))
-            .child(SharedString::from(words.to_owned()))
-    };
-    let line = div()
-        .min_h(px(ButtonSize::Small.height()))
-        .flex()
-        .items_center()
-        .gap(px(space::SMALL));
-    if chooser.refreshing {
-        return line
-            .child(Spinner::new(r.icon))
-            .child(note(&chooser.scanning_text));
-    }
-    line.when(chooser.options.is_empty(), |d| {
-        d.child(note(&chooser.no_options_text))
-    })
-    .when(chooser.can_refresh, |d| d.child(scan_again))
-}
-
 /// Every kind of prompt with something made up in it, for `bay://design`.
 #[cfg(debug_assertions)]
 pub fn samples(look: &SurfaceLook) -> Vec<(&'static str, AnyElement)> {
@@ -549,20 +534,17 @@ pub fn samples(look: &SurfaceLook) -> Vec<(&'static str, AnyElement)> {
     prompts.external_app(
         TAB,
         read(&json!({
-            "id": "dev-design", "app": "Codex", "title": "Open “Codex”?",
-            "message": "example.com wants to open this app.",
-            "remember": "Always allow example.com to open links of this type",
+            "id": "dev-design", "app": "Codex", "origin": "https://example.com", "remember": "Always",
         })),
     );
     prompts.password_prompt(
         TAB,
         read(&json!({
-            "state": "save", "origin": "https://example.com", "username": "sam@example.com", "password_length": 12,
+            "state": "save", "origin": "https://example.com", "username": "sam@example.com", "passwordLength": 12,
         })),
     );
     let (offer, id) = parse_autofill_event(&json!({
-        "id": -1, "kind": "address", "open": true, "title": "Save address?",
-        "message": "Bay fills it in on other sites.", "accept": "Save", "decline": "No Thanks",
+        "id": -1, "kind": "saveAddress", "title": "Save address?", "accept": "Save",
         "lines": ["Sam Doe", "1 Market Street, San Francisco"],
     }));
     prompts.autofill_prompt(TAB, offer, id);

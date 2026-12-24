@@ -741,6 +741,9 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "toolbar": toolbar::describe(tab_id, cx),
         "developerOffer": cx.try_global::<SiteState>().and_then(|s| s.developer.offer(tab_id)),
         "inspecting": cx.try_global::<SiteState>().is_some_and(|s| s.developer.inspecting(tab_id)),
-        "preview": t.preview.as_ref().map(|p| json!({ "url": p.link.url, "summary": p.summary })),
+        "preview": t.preview.as_ref().map(|p| {
+            let summary = p.summary.as_ref();
+            json!({ "url": p.link.url, "title": summary.map(|s| &s.title), "summary": summary.map(|s| &s.text) })
+        }),
     })
 }

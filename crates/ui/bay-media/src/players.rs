@@ -350,7 +350,7 @@ pub fn sidebar_player<W: MediaWindow>(
                 .items_center()
                 .h(px(IconButtonSize::Small.side()))
                 .mt(px(space::TIGHT))
-                .ml(px(-space::TIGHT))
+                .ml(px(-space::HAIR))
                 .children(transport_buttons(&host, &tab_id, "player", &s.session, r))
                 .child(place)
                 .children(more),
@@ -643,7 +643,12 @@ pub fn sessions_panel(
         .p(px(space::LABEL))
         .flex()
         .flex_col()
-        .child(panel_heading(r, title, Some(pause.into_any_element())))
+        // Its words end where the rows' buttons do, not its padding.
+        .child(panel_heading(
+            r,
+            title,
+            Some(div().mr(px(-space::SMALL)).child(pause).into_any_element()),
+        ))
         .child(
             div()
                 .id("media-rows")

@@ -3,7 +3,8 @@
 
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{
-    Choice, centered, field_box, group, icon_row, next_group, row, switch_row,
+    Choice, centered, empty_row, field_box, group, icon_row, loading_row, next_group, row,
+    section_header, switch_row,
 };
 use crate::settings::kit::{self, rich_row};
 use bay_platform::files::FileAction;
@@ -369,29 +370,26 @@ pub fn plugin_sheet(
     let id = manifest.id.clone();
     let switch = kit::action(
         "plugin-toggle",
-        if enabled { "Disable" } else { "Enable" },
+        if enabled { "Turn Off" } else { "Turn On" },
         kit::Kind::Normal,
         true,
         roles,
         move |_, _, cx| plugins::set_enabled(&id, !enabled, cx),
     );
     let mut body = vec![
-        kit::sheet_title(format!("{} {}", manifest.name, manifest.version)),
         div()
-            .mt(px(space::ITEM))
             .flex()
             .items_center()
             .gap(px(space::SMALL))
-            .child(
-                kit::note("", roles.text_second)
-                    .flex_1()
-                    .child(SharedString::from(format!(
-                        "Inspector · v{}",
-                        manifest.manifest_version
-                    ))),
-            )
+            .child(div().flex_1().min_w_0().child(kit::sheet_title(format!(
+                "{} {}",
+                manifest.name, manifest.version
+            ))))
             .child(reload)
             .child(switch)
+            .into_any_element(),
+        kit::note(&byline, roles.text_second)
+            .mt(px(space::TIGHT))
             .into_any_element(),
     ];
     let heading = |title: &'static str| {
@@ -399,60 +397,14 @@ pub fn plugin_sheet(
             .mt(px(space::ROW))
             .into_any_element()
     };
-    let mut details = vec![heading("Runtime activity")];
+    let mut details = Vec::new();
     if let Some(error) = entry.error {
         details.push(small(
             &inspector::status(&manifest, &error),
-            roles.text,
+            roles.problem,
             space::LABEL,
         ));
     }
-    details.extend(recovery::diagnostics(&manifest.id).into_iter().map(|line| {
-        kit::note(&line, roles.text_second)
-            .font_family(bay_widgets::tokens::mono_font())
-            .mt(px(space::HAIR))
-            .into_any_element()
-    }));
-    let contributions = plugins::ui::contributions(&manifest);
-    if !contributions.is_empty() {
-        details.push(heading("Contribution controls"));
-    }
-    for (key, off) in contributions {
-        let id = manifest.id.clone();
-        let button = kit::action(
-            SharedString::from(format!("mute-{key}")),
-            if off { "Unmute" } else { "Mute" },
-            kit::Kind::Normal,
-            true,
-            roles,
-            {
-                let key = key.clone();
-                move |_, _, cx| {
-                    if let Err(e) = plugins::ui::mute(&id, &key, !off, cx) {
-                        eprintln!("bay: {e}");
-                    }
-                }
-            },
-        );
-        details.push(
-            div()
-                .mt(px(space::LABEL))
-                .flex()
-                .items_center()
-                .child(div().flex_1().child(key))
-                .child(button)
-                .into_any_element(),
-        );
-    }
-    details.extend([
-        small(&byline, roles.text_second, space::ROW),
-        heading("Access and contributions"),
-    ]);
-    details.extend(
-        summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
-            .into_iter()
-            .map(|line| small(&format!("• {line}"), roles.text_second, space::HAIR)),
-    );
     let settings: Vec<AnyElement> = manifest
         .settings
         .iter()
@@ -466,6 +418,48 @@ pub fn plugin_sheet(
                 .into_any_element(),
         );
     }
+    details.push(heading("What it can do"));
+    details.extend(
+        summary(&serde_json::to_value(&manifest).unwrap_or(Value::Null))
+            .into_iter()
+            .map(|line| small(&format!("• {line}"), roles.text_second, space::HAIR)),
+    );
+    let parts: Vec<AnyElement> = plugins::ui::contributions(&manifest)
+        .into_iter()
+        .map(|(key, off)| {
+            let id = manifest.id.clone();
+            let name = key.clone();
+            switch_row(
+                roles,
+                SharedString::from(format!("mute-{key}")),
+                &key,
+                None,
+                !off,
+                true,
+                move |_, _, cx| {
+                    if let Err(e) = plugins::ui::mute(&id, &name, !off, cx) {
+                        eprintln!("bay: {e}");
+                    }
+                },
+            )
+        })
+        .collect();
+    if !parts.is_empty() {
+        details.push(heading("What it adds to Bay"));
+        details.push(
+            div()
+                .mt(px(space::LABEL))
+                .child(group(roles, parts))
+                .into_any_element(),
+        );
+    }
+    details.push(heading("Activity"));
+    details.extend(recovery::diagnostics(&manifest.id).into_iter().map(|line| {
+        kit::note(&line, roles.text_second)
+            .font_family(bay_widgets::tokens::mono_font())
+            .mt(px(space::HAIR))
+            .into_any_element()
+    }));
     body.push(
         div()
             .id(SharedString::from(format!(
@@ -553,9 +547,7 @@ pub fn pane(
     let mut out = vec![kit::header_with_action(
         roles,
         "Added to Bay",
-        Some(
-            "Review each plugin’s access before adding it. Open Details to inspect activity, reload a plugin or change its settings.",
-        ),
+        Some("Bay shows what a plugin can do before it’s added."),
         actions,
     )];
     let paused = recovery::safe_mode();
@@ -563,9 +555,9 @@ pub fn pane(
     let explanation = if forced {
         "BAY_PLUGIN_SAFE_MODE is set. Restart Bay without it to use the saved setting."
     } else if paused {
-        "All plugins are paused. Disable any problem plugins before leaving Safe Mode."
+        "Every plugin is paused. Turn off the one causing trouble before you leave Safe Mode."
     } else {
-        "Pause all plugins until you turn Safe Mode off. Your enabled plugins and settings stay saved."
+        "Pauses every plugin until you turn it off. Your plugins and their settings are kept."
     };
     let mut recovery_rows = vec![switch_row(
         roles,
@@ -584,9 +576,8 @@ pub fn pane(
             None,
         ));
     }
-    out.push(group(roles, recovery_rows));
     if halted {
-        out.push(next_group(
+        out.push(group(
             roles,
             vec![row(
                 roles,
@@ -597,27 +588,28 @@ pub fn pane(
         ));
     }
     let rows = if entries.is_empty() {
-        vec![row(
-            roles,
-            if plugins::loaded() {
-                "No plugins yet"
-            } else {
-                "Loading…"
-            },
-            Some(
-                "Add a plugin’s folder to try it. Bay keeps a copy, so changing the original changes nothing until you add it again.",
-            ),
-            None,
-        )]
+        vec![if plugins::loaded() {
+            empty_row(
+                roles,
+                "No plugins yet",
+                Some("Add a plugin’s folder, or install one below. Bay keeps its own copy."),
+            )
+        } else {
+            loading_row(roles)
+        }]
     } else {
         entries.iter().map(|e| plugin_row(e, roles, cx)).collect()
     };
-    out.push(next_group(roles, rows));
-    out.push(kit::header_with_action(
+    out.push(if halted {
+        next_group(roles, rows)
+    } else {
+        group(roles, rows)
+    });
+    out.push(next_group(roles, recovery_rows));
+    out.push(section_header(
         roles,
         "Plugin catalog",
-        Some("These signed examples are bundled with Bay. Review their access before installing."),
-        vec![],
+        Some("Signed examples that come with Bay."),
     ));
     let versions = plugins::distribution::versions();
     let catalog = bay_runtime::plugin_catalog::CATALOG
@@ -630,7 +622,7 @@ pub fn pane(
             let status = match (version, current) {
                 (None, _) => "Unavailable",
                 (Some(_), None) => "Install…",
-                (Some(_), Some(old)) if !old.catalog => "ID in use",
+                (Some(_), Some(old)) if !old.catalog => "Not from here",
                 (Some(v), Some(old))
                     if bay_runtime::plugin_catalog::newer(v, &old.manifest.version) =>
                 {
@@ -638,15 +630,26 @@ pub fn pane(
                 }
                 _ => "Installed",
             };
-            let button = kit::action(SharedString::from(format!("catalog-{id}")), status, kit::Kind::Normal, !halted && matches!(status, "Install…" | "Update"), roles, move |_, _, cx| plugins::distribution::select(id, update, cx));
+            let control = if matches!(status, "Install…" | "Update") {
+                kit::action(
+                    SharedString::from(format!("catalog-{id}")),
+                    status,
+                    kit::Kind::Normal,
+                    !halted,
+                    roles,
+                    move |_, _, cx| plugins::distribution::select(id, update, cx),
+                )
+            } else {
+                kit::description(roles, status, None)
+            };
             let title =
                 version.map_or_else(|| item.name.to_owned(), |v| format!("{} {}", item.name, v));
             let description = if current.is_some_and(|old| !old.catalog) {
-                "A plugin from another source uses this ID. Remove it before switching to the catalog."
+                "You have one from somewhere else. Remove it to install this one."
             } else {
                 item.description
             };
-            row(roles, &title, Some(description), Some(button))
+            row(roles, &title, Some(description), Some(control))
         })
         .collect();
     out.push(group(roles, catalog));
@@ -662,7 +665,7 @@ pub fn pane(
         out.push(kit::header_with_action(
             roles,
             "Folders Bay can’t run",
-            Some("These folders in the plugins folder aren’t plugins this Bay reads."),
+            Some("They’re in the plugins folder, but this Bay can’t read them as plugins."),
             vec![again],
         ));
         out.push(group(
@@ -673,7 +676,7 @@ pub fn pane(
                     rich_row(
                         roles,
                         SharedString::from(folder.clone()),
-                        Some(kit::description(roles, error.clone(), None)),
+                        Some(kit::description(roles, error.clone(), Some(roles.problem))),
                         Vec::new(),
                     )
                 })

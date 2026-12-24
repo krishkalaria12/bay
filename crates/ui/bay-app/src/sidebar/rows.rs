@@ -3,15 +3,17 @@
 
 use bay_runtime::sidebar::{DragSource, Row, RowKind, Section};
 use bay_runtime::site::address::own_page;
+use bay_runtime::unread::Unread;
+use bay_state::model::Tab;
 use bay_theme::Theme;
 use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{
-    IconButton, IconButtonSize, Ring, even_digits, ink, raised, shadow, shine, text, typed,
+    IconButton, IconButtonSize, Ring, Spinner, even_digits, ink, raised, shadow, shine, text, typed,
 };
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Context, Div, Entity, FontWeight, Modifiers, MouseButton, Role, SharedString,
-    Stateful, WeakEntity, Window, div, img, prelude::*, px, rgb,
+    AnyElement, App, Context, Div, Entity, Modifiers, MouseButton, Role, SharedString, Stateful,
+    WeakEntity, Window, div, img, prelude::*, px, rgb,
 };
 
 use super::{
@@ -203,10 +205,11 @@ impl RowContext {
                     "Drag tabs here",
                 ))
                 .into_any_element(),
-            RowKind::Divider => crate::tidy::divider::divider(
+            RowKind::Divider { parts } => crate::tidy::divider::divider(
                 &self.shell,
                 &self.window_id,
                 self.space_id.as_deref(),
+                *parts,
                 &self.roles,
                 cx,
             ),
@@ -352,7 +355,7 @@ impl RowContext {
     /// The tab's icon at the rows' icon size.
     fn favicon(&self, tab_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
         if let Some(key) = self.hints.get(tab_id) {
-            return super::hints::badge(key, &self.theme);
+            return super::hints::badge(key, self.metrics.icon as f32, &self.theme);
         }
         tab_favicon(
             &self.shell,
@@ -460,27 +463,19 @@ impl RowContext {
         let height = self.metrics.tile as f32;
         let selected = self.active.as_deref() == Some(id);
         let multi = self.selection.iter().any(|s| s == id);
-        let (title, away, unread, meeting, sound) = {
-            let b = &self.shell.read(cx).store;
+        let (title, spoken, away, unread, meeting, sound) = {
+            let shell = self.shell.read(cx);
+            let b = &shell.store;
             let t = b.tabs.get(id);
-            let badges = b
-                .settings
-                .value("unreadBadges")
-                .is_none_or(|v| v.as_bool() != Some(false));
-            let playing = b.live.get(id).is_some_and(|l| l.playing_audio);
+            let unread = t.and_then(|t| unread_of(b, t));
             (
                 t.map(tab_title).unwrap_or_default(),
+                t.map(|t| spoken_name(shell, t, unread.as_ref()))
+                    .unwrap_or_default(),
                 t.is_some_and(bay_state::store::away_from_pin),
-                t.filter(|_| badges)
-                    .and_then(|t| bay_runtime::unread::unread_from_title(&t.url, &t.title)),
+                unread,
                 t.and_then(|t| crate::calendar::badge_text(t, b.now())),
-                t.and_then(|t| {
-                    if t.muted {
-                        Some("speaker.slash.fill")
-                    } else {
-                        playing.then_some("speaker.wave.2.fill")
-                    }
-                }),
+                t.and_then(|t| sound_mark(b, t, r)),
             )
         };
         let hovered = self.hovered_tile.as_deref() == Some(id);
@@ -490,7 +485,13 @@ impl RowContext {
             .then(|| self.selected_tile(id, tile_width as f32, cx))
             .flatten();
         let icon = self.favicon(id, cx);
-        let icon = crate::media::badged(icon, &self.shell.read(cx).media.state, id, 16., Some(r));
+        let icon = crate::media::badged(
+            icon,
+            &self.shell.read(cx).media.state,
+            id,
+            self.metrics.icon as f32,
+            Some(r),
+        );
         // A one-color icon is in the picture already, in white.
         let icon = match &picture {
             Some((_, true)) => None,
@@ -515,7 +516,7 @@ impl RowContext {
             .justify_center()
             .role(Role::Tab)
             .aria_selected(selected)
-            .aria_label(SharedString::from(title.clone()))
+            .aria_label(SharedString::from(spoken))
             .when(self.is_outlined(&key), |t| t.aria_active_descendant())
             .when(selected && picture.is_none(), |t| t.bg(self.card.fill))
             .when(selected && r.shine.is_some(), |t| {
@@ -596,20 +597,7 @@ impl RowContext {
             .when_some(meeting, |t, text| {
                 t.child(crate::calendar::preview::badge(text, theme))
             })
-            .when_some(sound, |t, symbol| {
-                t.child(
-                    div()
-                        .absolute()
-                        .bottom(px(3.))
-                        .right(px(4.))
-                        .w(px(12.))
-                        .h(px(10.))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .child(Icon::new(symbol).size(8.).color(ink(r.icon))),
-                )
-            })
+            .children(sound)
             .when(self.line_before.as_deref() == Some(key.as_str()), |t| {
                 t.child(
                     self.drop_line()
@@ -753,21 +741,14 @@ impl RowContext {
                     .justify_center()
                     .child(space_glyph(icon.as_deref(), &name, size - 2., &self.theme)),
             )
-            .child(
-                text(TextRole::Section, r.text, name.clone())
-                    .ml(px(TITLE_GAP))
-                    .flex_1()
-                    .min_w_0()
-                    .truncate(),
-            )
-            .child(
-                div().flex_none().mx(px(space::LABEL)).child(
-                    Icon::new("chevron.down")
-                        .rotated(((open - 1.) * std::f64::consts::FRAC_PI_2) as f32)
-                        .size(9.)
-                        .color(ink(r.icon)),
-                ),
-            )
+            .child(named_chevron(
+                &name,
+                TextRole::Section,
+                ink(r.text),
+                ink(r.icon),
+                open,
+                true,
+            ))
             .child(
                 IconButton::new("space-menu", "ellipsis", "Space menu", r)
                     .size(IconButtonSize::Small)
@@ -865,14 +846,16 @@ impl RowContext {
     ) -> AnyElement {
         let roles = &self.roles;
         // What the row shows of its tab, read without copying the tab.
-        let (title, is_row, is_unloaded, muted, loading, playing, away) = {
-            let b = &self.shell.read(cx).store;
+        let (title, spoken, is_row, is_unloaded, muted, loading, playing, away) = {
+            let shell = self.shell.read(cx);
+            let b = &shell.store;
             let Some(t) = b.tabs.get(tab_id) else {
                 return div().into_any_element();
             };
             let live = b.live.get(tab_id);
             (
                 tab_title(t),
+                spoken_name(shell, t, None),
                 t.is_row(),
                 t.is_unloaded(),
                 t.muted,
@@ -890,11 +873,12 @@ impl RowContext {
             icon,
             &self.shell.read(cx).media.state,
             tab_id,
-            16.,
+            self.metrics.icon as f32,
             Some(&self.roles),
         );
         let icon = if away {
-            way_home(icon, &self.window_id, tab_id, "row", roles)
+            let size = self.metrics.icon as f32;
+            way_home(icon, size, &self.window_id, tab_id, "row", roles)
         } else {
             icon
         };
@@ -911,24 +895,17 @@ impl RowContext {
         };
         let (close, mute) = (self.shell.clone(), self.shell.clone());
         let (t_close, t_mute) = (tab_id.to_owned(), tab_id.to_owned());
-        let mute_label = if muted { "Unmute Site" } else { "Mute Site" };
         let close_button = end_button(format!("close:{tab_id}"), close_symbol, close_label, roles)
             .on_click(move |_, _, cx| {
                 cx.stop_propagation();
                 update_store(&close, cx, |b| close_row(b, &t_close));
             });
-        let spinner = (loading && !renaming).then(|| {
-            div().child(
-                Icon::new("circle.dotted")
-                    .size(LOADING)
-                    .color(ink(roles.icon)),
-            )
-        });
+        let spinner = (loading && !renaming).then(|| Spinner::new(roles.icon).size(LOADING));
         let percent = self.shell.read(cx).reading_percent(tab_id, false);
         let accessible = if percent > 0 {
-            format!("{title}, {percent}% read")
+            format!("{spoken}, {percent}% read")
         } else {
-            title.clone()
+            spoken
         };
         let frame = self
             .row_frame(&r.key, selected)
@@ -970,31 +947,10 @@ impl RowContext {
             .child(icon)
             .when(playing || muted, |row| {
                 row.child(
-                    div()
-                        .id(SharedString::from(format!("mute:{tab_id}")))
-                        .role(Role::Button)
-                        .aria_label(mute_label)
-                        .rounded(px(corner::MARK))
+                    sound_button(format!("mute:{tab_id}"), muted, roles)
                         .when(keyboard, |d| {
                             d.keyboard_stop(Ring::Around(corner::MARK), roles)
                         })
-                        .ml(px(space::LABEL))
-                        .w(px(18.))
-                        .h(px(16.))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .tooltip(bay_widgets::tooltip(mute_label))
-                        .child(
-                            Icon::new(if muted {
-                                "speaker.slash"
-                            } else {
-                                "speaker.wave.2"
-                            })
-                            .size(12.)
-                            .color(ink(roles.icon)),
-                        )
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             update_store(&mute, cx, |b| {
@@ -1013,7 +969,12 @@ impl RowContext {
                     .child(self.rename_field.clone())
                     .into_any_element()
             } else {
-                label(&title).into_any_element()
+                // The slot at the end is empty until the row is hovered, unless something is shown in it.
+                let ends = if loading || keyboard { 0. } else { CONTROL };
+                roomy_title(&title, "row", 24., ends)
+                    .h(px(TITLE_HEIGHT))
+                    .ml(px(TITLE_GAP))
+                    .into_any_element()
             })
             .when(!renaming, |row| {
                 row.child(hover_slot(spinner, close_button, keyboard))
@@ -1276,7 +1237,8 @@ impl RowContext {
                         .get(&r.key)
                         .copied()
                         .unwrap_or(if collapsed { 0. } else { 1. });
-                named_chevron(name, name_ink, ink(self.roles.icon), open, chevron)
+                let chevron_ink = ink(self.roles.icon);
+                named_chevron(name, TextRole::Label, name_ink, chevron_ink, open, chevron)
                     .into_any_element()
             })
             .on_click(move |event, window, cx| {
@@ -1302,7 +1264,9 @@ impl RowContext {
     /// Sidebar.tsx NewTabRow: + and "New Tab" in fainter text (brighter on hover), and ⌄ at its end for the open and
     /// recently closed tabs. ⌥ opens the new tab in a split.
     fn new_tab(&self) -> AnyElement {
+        const MENU: &str = "Open and recently closed tabs";
         let r = &self.roles;
+        let (hover, pressed) = (ink(r.control), ink(r.control_pressed));
         let (shell, w) = (self.shell.clone(), self.window_id.clone());
         let (menu_shell, menu_w) = (self.shell.clone(), self.window_id.clone());
         self.row_frame("new-tab", false)
@@ -1320,17 +1284,26 @@ impl RowContext {
             )
             .child(label("New Tab"))
             .child(
-                IconButton::new(
-                    "new-tab-menu",
-                    "chevron.down",
-                    "Open and recently closed tabs",
-                    r,
-                )
-                .size(IconButtonSize::Small)
-                .on_click(move |_, _, cx| {
-                    cx.stop_propagation();
-                    super::overflow::open(&menu_shell, &menu_w, cx);
-                }),
+                // An IconButton but for its chevron, which is the size of the ones that fold.
+                div()
+                    .id("new-tab-menu")
+                    .flex_none()
+                    .size(px(IconButtonSize::Small.side()))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(corner::SMALL))
+                    .hover(move |d| d.bg(hover))
+                    .active(move |d| d.bg(pressed))
+                    .role(Role::Button)
+                    .aria_label(MENU)
+                    .tooltip(bay_widgets::tooltip(MENU))
+                    .keyboard_stop(Ring::Around(corner::SMALL), r)
+                    .child(chevron(1., ink(r.icon)))
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::overflow::open(&menu_shell, &menu_w, cx);
+                    }),
             )
             .on_click(move |event, _, cx| open_new_tab(&shell, &w, event.modifiers().alt, cx))
             .into_any_element()
@@ -1430,6 +1403,117 @@ fn label(text: &str) -> Div {
         .child(crate::site::fade_text_over(text.to_owned(), 24.))
 }
 
+/// `title`, out into the `room` after it until `group` is hovered, when the control there shows and the title fades out
+/// short of it.
+pub(crate) fn roomy_title(title: &str, group: &'static str, fade: f32, room: f32) -> Div {
+    let part = |right: f32| {
+        div()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right(px(right))
+            .child(crate::site::fade_text_over(title.to_owned(), fade))
+    };
+    let frame = div().relative().flex_1().min_w_0();
+    if room <= 0. {
+        return frame.child(part(0.));
+    }
+    frame
+        .child(part(-room).group_hover(group, |d| d.invisible()))
+        .child(part(0.).invisible().group_hover(group, |d| d.visible()))
+}
+
+/// Mutes or unmutes a tab's site, beside its icon while it plays or is muted.
+pub(crate) fn sound_button(id: String, muted: bool, roles: &Roles) -> Stateful<Div> {
+    const SIDE: f32 = 18.;
+    let name = if muted { "Unmute Site" } else { "Mute Site" };
+    let (hover, pressed) = (ink(roles.control), ink(roles.control_pressed));
+    div()
+        .id(SharedString::from(id))
+        .role(Role::Button)
+        .aria_label(name)
+        .tooltip(bay_widgets::tooltip(name))
+        .ml(px(space::LABEL))
+        .size(px(SIDE))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .rounded(px(corner::MARK))
+        .hover(move |d| d.bg(hover))
+        .active(move |d| d.bg(pressed))
+        .child(
+            Icon::new(if muted {
+                "speaker.slash"
+            } else {
+                "speaker.wave.2"
+            })
+            .size(12.)
+            .color(ink(roles.icon)),
+        )
+}
+
+/// The speaker in a pinned tab's corner while it plays or is muted.
+pub(crate) fn sound_mark(b: &bay_state::Browser, tab: &Tab, roles: &Roles) -> Option<Div> {
+    let symbol = if tab.muted {
+        "speaker.slash.fill"
+    } else if b.live.get(&tab.id).is_some_and(|l| l.playing_audio) {
+        "speaker.wave.2.fill"
+    } else {
+        return None;
+    };
+    Some(
+        div()
+            .absolute()
+            .bottom(px(3.))
+            .right(px(4.))
+            .w(px(12.))
+            .h(px(10.))
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(Icon::new(symbol).size(8.).color(ink(roles.icon))),
+    )
+}
+
+/// A pinned tab's unread count, where Settings shows them.
+pub(crate) fn unread_of(b: &bay_state::Browser, tab: &Tab) -> Option<Unread> {
+    b.settings
+        .value("unreadBadges")
+        .is_none_or(|v| v.as_bool() != Some(false))
+        .then(|| bay_runtime::unread::unread_from_title(&tab.url, &tab.title))
+        .flatten()
+}
+
+/// Whether another tab of the space has the tab's name, on another page.
+pub(crate) fn has_namesake(b: &bay_state::Browser, tab: &Tab) -> bool {
+    b.tabs.values().any(|other| {
+        other.id != tab.id
+            && other.title == tab.title
+            && other.custom_title == tab.custom_title
+            && other.space_id == tab.space_id
+            && other.window_id == tab.window_id
+            && other.url != tab.url
+    })
+}
+
+/// What a screen reader calls a tab: its name, its address where another has the same name, then what its row, tile or
+/// top tab shows with a picture.
+pub(crate) fn spoken_name(shell: &Shell, tab: &Tab, unread: Option<&Unread>) -> String {
+    let live = shell.store.live.get(&tab.id);
+    let marks = bay_runtime::sidebar::TabMarks {
+        unread,
+        muted: tab.muted,
+        playing: live.is_some_and(|l| l.playing_audio),
+        loading: live.is_some_and(|l| l.is_loading),
+        asleep: shell.lifecycle.discarded.contains(&tab.id),
+    };
+    let address =
+        has_namesake(&shell.store, tab).then(|| bay_core::input::suggest::display_url(&tab.url));
+    marks.spoken(tab_title(tab), address)
+}
+
 /// The button at a row's end.
 fn end_button(id: String, symbol: &'static str, name: &'static str, roles: &Roles) -> IconButton {
     IconButton::new(SharedString::from(id), symbol, name, roles).size(IconButtonSize::Small)
@@ -1464,12 +1548,13 @@ fn custom_icon(icon: &str, size: f32, tint: Option<gpui::Rgba>, theme: &Theme) -
 /// chevron that turns with the fold (∨ open, › closed). An empty folder has none.
 fn named_chevron(
     name: &str,
+    role: TextRole,
     name_ink: gpui::Rgba,
     chevron_ink: gpui::Rgba,
     open: f64,
     chevron: bool,
 ) -> Div {
-    div()
+    typed(div(), role)
         .flex_1()
         .min_w_0()
         .h(px(TITLE_HEIGHT))
@@ -1485,7 +1570,6 @@ fn named_chevron(
                 .pr(px(space::SMALL))
                 .overflow_hidden()
                 .whitespace_nowrap()
-                .font_weight(FontWeight(f32::from(TextRole::Label.weight())))
                 .text_color(name_ink)
                 .child(div().invisible().child(SharedString::from(name.to_owned())))
                 .child(
@@ -1506,20 +1590,23 @@ fn named_chevron(
                     .flex()
                     .items_center()
                     .justify_center()
-                    .child(
-                        Icon::new("chevron.down")
-                            .rotated(((open - 1.) * std::f64::consts::FRAC_PI_2) as f32)
-                            .size(9.)
-                            .weight(600)
-                            .color(chevron_ink),
-                    ),
+                    .child(self::chevron(open, chevron_ink)),
             )
         })
 }
 
+/// The sidebar's one chevron, pointing down when `open` is 1.
+fn chevron(open: f64, ink: gpui::Rgba) -> Icon {
+    Icon::new("chevron.down")
+        .rotated(((open - 1.) * std::f64::consts::FRAC_PI_2) as f32)
+        .size(9.)
+        .weight(600)
+        .color(ink)
+}
+
 /// HoverSlot.tsx: a control's room at the row's end, showing `rest` until the pointer or the keyboard (`shown`) is on
-/// the row and `button` over it then, so neither moves the title.
-fn hover_slot(rest: Option<Div>, button: IconButton, shown: bool) -> Div {
+/// the row and `button` over it then.
+fn hover_slot(rest: Option<Spinner>, button: IconButton, shown: bool) -> Div {
     let place = || {
         div()
             .absolute()
@@ -1632,12 +1719,8 @@ pub fn start_rename(
 
 /// A favorite's or pinned tab's unread count, or a dot, in its tile's top corner (UnreadBadge): the left one while the tile is away
 /// from its pinned page, whose way back holds the right. The frame's own color cuts it out of the tile.
-pub(crate) fn unread_badge(
-    unread: bay_runtime::unread::Unread,
-    away: bool,
-    roles: &Roles,
-) -> AnyElement {
-    use bay_runtime::unread::{Unread, unread_label};
+pub(crate) fn unread_badge(unread: Unread, away: bool, roles: &Roles) -> AnyElement {
+    use bay_runtime::unread::unread_label;
     const COUNT: f32 = 16.;
     const DOT: f32 = 9.;
     let (body, label) = match unread {
@@ -1801,8 +1884,10 @@ pub(super) fn ghost_icon(
 }
 
 /// Hovering a saved page reveals a separate target. The title still resumes the current page.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn pin_icon(
     icon: AnyElement,
+    size: f32,
     shell: &Entity<Shell>,
     window: &str,
     tab: &str,
@@ -1819,29 +1904,29 @@ pub(crate) fn pin_icon(
     {
         return icon;
     }
-    way_home(icon, window, tab, group, &theme.roles(Ground::Window))
+    way_home(icon, size, window, tab, group, &theme.roles(Ground::Window))
 }
 
 /// A saved page's icon with the way back to it over it while `group` is hovered.
 fn way_home(
     icon: AnyElement,
+    size: f32,
     window: &str,
     tab: &str,
     group: &'static str,
     roles: &Roles,
 ) -> AnyElement {
-    const ICON: f32 = 16.;
     let (id, w) = (tab.to_owned(), window.to_owned());
     div()
         .relative()
         .flex_none()
-        .size(px(ICON))
+        .size(px(size))
         .child(div().group_hover(group, |d| d.invisible()).child(icon))
         .child(
             div()
                 .absolute()
-                .top(px((ICON - CONTROL) / 2.))
-                .left(px((ICON - CONTROL) / 2.))
+                .top(px((size - CONTROL) / 2.))
+                .left(px((size - CONTROL) / 2.))
                 .invisible()
                 .group_hover(group, |d| d.visible())
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())

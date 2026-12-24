@@ -113,13 +113,16 @@ pub struct Blocker {
 }
 
 /// The ad blocker row's detail (Block ads and trackers).
-pub fn blocker_detail(blocker: Option<Blocker>, blocked: u32) -> String {
+pub fn blocker_detail(blocker: Option<Blocker>, blocked: Option<u32>) -> String {
     match blocker {
         None => "Loading…".into(),
         Some(b) if !b.enabled => "Off in Settings".into(),
-        Some(b) if b.allowed => "Off".into(),
-        Some(_) if blocked > 0 => format!("On · {blocked} blocked"),
-        Some(_) => "On".into(),
+        Some(b) if b.allowed => "Off for this site".into(),
+        Some(_) => match blocked {
+            None => "On for this site".into(),
+            Some(0) => "Nothing blocked on this page".into(),
+            Some(count) => format!("{count} blocked on this page"),
+        },
     }
 }
 
@@ -225,11 +228,7 @@ pub fn security_badge(security: Option<&SecurityInfo>) -> (&'static str, &'stati
     match security.map(|s| s.level) {
         Some(Level::Secure) => ("lock", "Secure", false),
         None | Some(Level::None | Level::Local) => ("info.circle", "Local page", false),
-        _ => (
-            "lock.open.trianglebadge.exclamationmark",
-            "Not secure",
-            true,
-        ),
+        _ => ("exclamationmark.triangle", "Not secure", true),
     }
 }
 
@@ -283,7 +282,7 @@ pub fn connection(security: Option<&SecurityInfo>) -> Connection {
         } else if local {
             "info.circle"
         } else {
-            "lock.open.trianglebadge.exclamationmark.fill"
+            "exclamationmark.triangle.fill"
         },
         tone: match level {
             Level::CertificateError | Level::Insecure => Tone::Danger,
@@ -538,6 +537,17 @@ mod tests {
         // A window narrower than the panel.
         let (left, _, width, _) = sidebar_geometry(10., 90., 306., (240., 800.));
         assert_eq!((left, width), (8., 224.));
+    }
+
+    #[test]
+    fn the_ad_blocker_says_what_it_did_here() {
+        let detail =
+            |enabled, allowed, blocked| blocker_detail(Some(Blocker { enabled, allowed }), blocked);
+        assert_eq!(detail(true, false, Some(3)), "3 blocked on this page");
+        assert_eq!(detail(true, false, Some(0)), "Nothing blocked on this page");
+        assert_eq!(detail(true, false, None), "On for this site");
+        assert_eq!(detail(true, true, Some(3)), "Off for this site");
+        assert_eq!(detail(false, false, Some(0)), "Off in Settings");
     }
 
     #[test]

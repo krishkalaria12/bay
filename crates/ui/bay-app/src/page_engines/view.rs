@@ -96,9 +96,18 @@ pub fn offer(
     let body = Question::new(format!("Play {host} in WebKit?"), look)
         .icon(icon_tile(&look.roles, "play.rectangle"))
         .message("This site’s protected video doesn’t play in Chromium.")
+        .lead(Some(
+            prompt::answer(
+                "engine-offer-never",
+                "Don’t Ask Again",
+                look,
+                answer(OfferAnswer::Never),
+            )
+            .tip("Don’t ask again for this site"),
+        ))
         .answer(prompt::answer(
             "engine-offer-stay",
-            "Stay on Page",
+            "Not Now",
             look,
             answer(OfferAnswer::Stay),
         ))
@@ -109,23 +118,13 @@ pub fn offer(
             answer(OfferAnswer::Open),
         ))
         .on_close(prompt::clicked(answer(OfferAnswer::Stay)));
-    let never = MenuRow::new(
-        "engine-offer-never",
-        "Don’t Ask Again for This Site",
-        &look.roles,
-    )
-    .role(gpui::Role::Button)
-    .icon("nosign")
-    .on_click(prompt::clicked(answer(OfferAnswer::Never)));
     Some(prompt::under_address(
         look,
         format!("engine-offer:{tab_id}"),
         geometry.url_left,
         width,
         answer(OfferAnswer::Stay),
-        div()
-            .child(body)
-            .child(prompt::rows_under(&look.roles).child(never)),
+        body,
     ))
 }
 

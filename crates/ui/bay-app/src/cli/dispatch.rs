@@ -445,8 +445,8 @@ fn dispatch_space_delete(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut Ap
     }
 
     let mut options = ConfirmOptions::new(
-        &format!("Delete space \"{space_name}\"?"),
-        "A CLI client asked to delete this space and all of its tabs. This cannot be undone.",
+        &format!("Delete “{space_name}”?"),
+        "A command in the terminal asked to delete this space and all of its tabs. This action can’t be undone.",
         "Delete Space",
     );
     options.cancel_title = Some("Cancel".to_owned());
@@ -1278,7 +1278,7 @@ fn dispatch_extension_uninstall(ctx: DispatchContext, shell: Entity<Shell>, cx: 
     };
     let mut options = ConfirmOptions::new(
         "Uninstall extension?",
-        &format!("A CLI client asked to uninstall extension '{id}'."),
+        &format!("A command in the terminal asked to uninstall the extension “{id}”."),
         "Uninstall",
     );
     options.cancel_title = Some("Cancel".to_owned());

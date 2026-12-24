@@ -4,7 +4,7 @@
 use bay_state::{Browser, model::Download, store::is_incognito_space};
 use serde_json::Value;
 
-use crate::history_page::{host_label, matches_query};
+use crate::history_page::{matches_query, site_beside};
 
 /// A download as nn_downloads_list or downloads.changed reports it, of `profile` (NNCoreServices adds the profile).
 pub fn parse_download(value: &Value, profile: &str) -> Option<Download> {
@@ -164,10 +164,10 @@ pub fn download_status(d: &Download, exists: bool) -> String {
                 format_bytes(received)
             };
             if d.paused == Some(true) {
-                format!("{progress} \u{2014} Paused")
+                format!("{progress} · Paused")
             } else if speed > 0. && total > 0. {
                 format!(
-                    "{progress}, {}/s \u{2014} {}",
+                    "{progress} · {}/s · {}",
                     format_bytes(speed),
                     format_duration((total - received) / speed)
                 )
@@ -184,7 +184,7 @@ pub fn download_detail(d: &Download, exists: bool) -> String {
         .into_iter()
         .flatten()
         .find(|url| !url.is_empty())
-        .map(host_label)
+        .and_then(|url| site_beside(&d.filename, url))
         .unwrap_or_default();
     let status = download_status(d, exists);
     match (from.is_empty(), status.is_empty()) {

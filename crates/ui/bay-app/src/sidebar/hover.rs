@@ -503,7 +503,7 @@ impl BrowserWindow {
     }
 
     fn tab_card(&self, theme: &Theme, tab_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (tab, on_screen, asleep, profile) = {
+        let (tab, on_screen, asleep, profile, unread, namesake) = {
             let shell = self.shell.read(cx);
             let b = &shell.store;
             let tab = b.tabs.get(tab_id)?.clone();
@@ -514,17 +514,11 @@ impl BrowserWindow {
                     .and_then(|a| b.split_of(a))
                     .is_some_and(|s| s.tab_ids.iter().any(|t| t == tab_id));
             let profile = b.engine_profile(&tab.space_id);
-            (tab, on_screen, shell.is_asleep(tab_id), profile)
+            let unread = super::rows::unread_of(b, &tab);
+            let namesake = super::rows::has_namesake(b, &tab);
+            let asleep = shell.is_asleep(tab_id);
+            (tab, on_screen, asleep, profile, unread, namesake)
         };
-        let unread = self
-            .shell
-            .read(cx)
-            .store
-            .settings
-            .value("unreadBadges")
-            .is_none_or(|v| v.as_bool() != Some(false))
-            .then(|| bay_runtime::unread::unread_from_title(&tab.url, &tab.title))
-            .flatten();
         let away = !on_screen && bay_state::store::away_from_pin(&tab);
         let icon = self.shell.update(cx, |shell, _| {
             shell
@@ -532,7 +526,8 @@ impl BrowserWindow {
                 .favicon(&profile, &tab.url, tab.favicon.as_deref())
         });
         let host = bay_core::input::url::host_of(&tab.url);
-        let site = if own_page(&tab.url).is_some() || host.is_empty() {
+        // Another tab with the same name differs by its page's address.
+        let site = if namesake || own_page(&tab.url).is_some() || host.is_empty() {
             bay_core::input::suggest::display_url(&tab.url)
         } else {
             host
@@ -653,11 +648,7 @@ impl BrowserWindow {
         ids: &[String],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let count = if ids.len() == 1 {
-            "1 tab".to_owned()
-        } else {
-            format!("{} tabs", ids.len())
-        };
+        let count = bay_runtime::library::lists::tab_count(ids.len());
         let r = &theme.roles(Ground::Panel);
         let rows: Vec<AnyElement> = ids
             .iter()

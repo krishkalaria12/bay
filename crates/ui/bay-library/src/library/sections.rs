@@ -5,18 +5,18 @@ use std::path::Path;
 use std::rc::Rc;
 
 use bay_host::HostExt;
-use bay_runtime::history_page::host_label;
+use bay_parts::page::date_style;
+use bay_runtime::history_page::{DateStyle, edited_label, moment_label, site_beside};
 use bay_runtime::library::Section;
 use bay_runtime::library::lists::{
-    ArchiveEntry, archive_entries, easel_preview, easels_shown, grid_size, media_detail,
-    media_shown, space_entries, tab_title,
+    ArchiveEntry, Grid, archive_entries, easel_preview, easels_shown, grid_size, media_detail,
+    media_shown, space_entries, tab_count, tab_title,
 };
-use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{
     Button, ButtonSize, IconButton, IconButtonSize, ListRow, Notice, Row, Segmented, Switch,
-    column_margin, group, group_slice, ink, picture_button, text,
+    gallery_margin, group, group_slice, ink, picture_button, text,
 };
 use bay_widgets::{Icon, color};
 use gpui::{
@@ -31,22 +31,6 @@ use crate::artwork::INK;
 
 /// A row with its group's edge round it.
 const SLICE: f32 = ListRow::TALL + 2. * space::TIGHT;
-
-fn localized_date(now: f64, time: bool) -> String {
-    bay_platform::services::ask(
-        "pages.dateText",
-        &serde_json::json!({"now": now, "time": time}),
-    )
-    .as_str()
-    .map(str::to_owned)
-    .unwrap_or_else(|| {
-        if time {
-            bay_runtime::library::lists::date_time_label(now)
-        } else {
-            bay_runtime::library::lists::date_label(now)
-        }
-    })
-}
 
 /// Something a click does.
 pub type Action = Rc<dyn Fn(&mut App)>;
@@ -74,7 +58,7 @@ impl Body {
         if self.compact {
             space::TIGHT
         } else {
-            column_margin(width)
+            gallery_margin(width)
         }
     }
 
@@ -212,6 +196,20 @@ pub fn body(b: &Body, section: Section, width: f32, cx: &mut App) -> AnyElement 
     }
 }
 
+impl Body {
+    /// The cards' grid in a section `width` wide, and the room each side that keeps it in line with the page's
+    /// header.
+    fn grid(&self, width: f32) -> (Grid, f32) {
+        let beside = if self.compact {
+            0.
+        } else {
+            gallery_margin(width) - space::PAGE
+        };
+        let size = grid_size(f64::from(width - 2. * beside), self.compact);
+        (size, beside)
+    }
+}
+
 /// Cards in rows of the grid's columns, in a list padded so its edges (with the cells') are the grid's margin.
 fn grid(
     id: &'static str,
@@ -220,7 +218,7 @@ fn grid(
     cards: Vec<AnyElement>,
     keys: impl Iterator<Item = impl std::hash::Hash>,
 ) -> AnyElement {
-    let g = grid_size(f64::from(width), b.compact);
+    let (g, beside) = b.grid(width);
     let (content_x, _, content_bottom) = g.content;
     let (cell_x, cell_bottom) = g.cell;
     let mut rows: Vec<AnyElement> = Vec::new();
@@ -245,7 +243,7 @@ fn grid(
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .px(px(content_x as f32))
+        .px(px(beside + content_x as f32))
         .pt(px(space::TIGHT))
         .pb(px(content_bottom as f32))
         .children(rows)
@@ -323,7 +321,7 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             "Import images, or save a capture to the Library.",
         );
     }
-    let g = grid_size(f64::from(width), b.compact);
+    let (g, _) = b.grid(width);
     let cards = shown
         .iter()
         .map(|m| {
@@ -339,7 +337,8 @@ fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 .map(|image| {
                     img(image)
                         .size_full()
-                        .object_fit(ObjectFit::Contain)
+                        .rounded(px(corner::CARD - 1.))
+                        .object_fit(ObjectFit::Cover)
                         .into_any_element()
                 });
             let picture = picture.child(image.unwrap_or_else(|| {
@@ -386,7 +385,8 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             "Arrange images, links and notes on an Easel.",
         );
     }
-    let g = grid_size(f64::from(width), b.compact);
+    let (g, _) = b.grid(width);
+    let (now, style) = (b.host.store(cx).now(), date_style());
     let cards = shown
         .iter()
         .map(|e| {
@@ -458,7 +458,7 @@ fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
                 super::open_easel(&host, &w, &id, cx);
             };
             let board = picture_button(board, format!("Open {title}"), corner::CARD, r, open);
-            let edited = format!("Edited {}", localized_date(e.updated_at.0, false));
+            let edited = edited_label(e.updated_at.0, now, style);
             card(
                 format!("easel-more-{}", e.id),
                 r,
@@ -534,23 +534,29 @@ fn spaces(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             )
             .size(ButtonSize::Small)
             .on_click(move |_, _, cx| host.edit(cx, |s| s.switch_space(&w, &space)));
-            let count = match entry.tab_count {
-                0 => "No tabs".to_owned(),
-                1 => "1 tab".to_owned(),
-                n => format!("{n} tabs"),
-            };
-            let glyph =
-                bay_widgets::space_glyph(icon.as_deref(), &entry.name, space::GROUP, &b.theme);
+            // As big as its tabs' icons, so the names under one another line up.
+            let glyph = div()
+                .flex_none()
+                .size(px(space::BLOCK))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(bay_widgets::space_glyph(
+                    icon.as_deref(),
+                    &entry.name,
+                    space::BLOCK,
+                    &b.theme,
+                ));
             let head = Row::new(entry.name.clone(), r)
+                .content(text(TextRole::Section, r.text, entry.name.clone()).truncate())
                 .icon(glyph)
-                .detail(count)
+                .detail(tab_count(entry.tab_count))
                 .control(open)
                 .into_any_element();
             let tabs = tabs.iter().map(|tab| {
-                // Bay's own pages go by their names alone.
-                let site = own_page(&tab.url).is_none().then(|| host_label(&tab.url));
-                let row = tab_row(&b.host, &b.window_id, tab, r, cx)
-                    .when_some(site, |row, site| row.beside(site));
+                let site = site_beside(&tab_title(tab), &tab.url);
+                let row =
+                    tab_row(&b.host, &b.window_id, tab, r, cx).when_some(site, ListRow::beside);
                 div().p(px(space::TIGHT)).child(row).into_any_element()
             });
             let rows: Vec<AnyElement> = std::iter::once(head).chain(tabs).collect();
@@ -696,9 +702,10 @@ fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             .into_any_element();
     }
     let before = usize::from(filter.is_some());
+    let style = date_style();
     let rows = shown
         .iter()
-        .map(|entry| archive_row(b, entry, cx))
+        .map(|entry| archive_row(b, entry, style, cx))
         .collect();
     let keys = shown.iter().enumerate();
     b.list(
@@ -711,7 +718,7 @@ fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
     .into_any_element()
 }
 
-fn archive_row(b: &Body, entry: &ArchiveEntry, cx: &mut App) -> ListRow {
+fn archive_row(b: &Body, entry: &ArchiveEntry, style: DateStyle, cx: &mut App) -> ListRow {
     let r = &b.roles;
     let restore: Action = {
         let (host, w) = (b.host.clone(), b.window_id.clone());
@@ -757,17 +764,14 @@ fn archive_row(b: &Body, entry: &ArchiveEntry, cx: &mut App) -> ListRow {
             restore(cx);
         }
     });
+    let when = moment_label(entry.at, b.host.store(cx).now(), style);
     ListRow::new(
         SharedString::from(format!("archive-{}", entry.key())),
         entry.title.clone(),
         r,
     )
     .lead(icon)
-    .under(format!(
-        "{} · {}",
-        localized_date(entry.at, true),
-        entry.detail
-    ))
+    .under(format!("{when} · {}", entry.detail))
     .control(button)
     .on_click(move |_, _, cx| restore(cx))
 }

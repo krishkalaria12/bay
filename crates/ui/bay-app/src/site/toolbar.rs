@@ -149,6 +149,9 @@ pub fn layer(
         bay_runtime::site::controls::host_of(Some(&url))
     };
     let room = full_height - STRIP_HEIGHT;
+    // The pane's own card is behind the bar down to the page. Only over the page does the bar need its own.
+    let foot = full_height - room * frame.bar as f32;
+    let page_top = full_height - room * frame.page as f32;
     let (over, out, click) = (tab.to_owned(), tab.to_owned(), tab.to_owned());
     let mut layer = div()
         .absolute()
@@ -162,10 +165,20 @@ pub fn layer(
                 .top_0()
                 .left_0()
                 .right_0()
-                .h(px(full_height - room * frame.bar as f32))
-                .bg(color(&theme.card))
+                .h(px(foot))
                 .occlude(),
-        );
+        )
+        .when(foot > page_top, |d| {
+            d.child(
+                div()
+                    .absolute()
+                    .top(px(page_top))
+                    .left_0()
+                    .right_0()
+                    .h(px(foot - page_top))
+                    .bg(color(&theme.card)),
+            )
+        });
     if frame.mode == Mode::Collapsed {
         let fade =
             bay_runtime::motion::interpolate(frame.fade, &[0., 0.5, 1.], &[0., 0., 1.]) as f32;

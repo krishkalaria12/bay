@@ -3,16 +3,16 @@
 use super::{choice_cards, kit};
 use crate::artwork::{address_picture, side_picture};
 use crate::controls::{
-    Title, count_on, field_box, first_group, group, next_group, page_row, pop_up_row, row,
-    section_header, set_setting, setting_on, setting_toggle, switch_row, text_in,
+    Title, count_on, field_box, group, icon_row, next_group, page_row, pop_up_row, section_header,
+    set_setting, setting_on, setting_toggle, switch_row,
 };
 use crate::{Host, SettingsWindow};
 use bay_runtime::live_doc;
 use bay_runtime::settings_nav::Setting;
-use bay_theme::design::{Roles, TextRole, space};
+use bay_theme::design::{Roles, space};
 use bay_widgets::tokens::hint;
 use bay_widgets::ui::{ButtonSize, ink, layout_picker};
-use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, div, prelude::*, px};
 use serde_json::{Value, json};
 
 const NEVER: &str = "never";
@@ -65,9 +65,9 @@ pub(super) fn tabs(
             roles,
             vec![
                 new_tabs,
-                setting_toggle(host, roles, "unreadBadges", Setting::UnreadBadges, Some("Gmail, Slack, X, Discord and other sites that put a count in their title show it on their tile, also while asleep."), cx),
+                setting_toggle(host, roles, "unreadBadges", Setting::UnreadBadges, Some("For Gmail, Slack, Discord and other sites with a count in their title, also while asleep."), cx),
                 setting_toggle(host, roles, "tabReorderHaptics", Setting::TabReorderHaptics, None, cx),
-                setting_toggle(host, roles, "autoPictureInPicture", Setting::AutoPictureInPicture, Some("A video or call you\u{2019}re watching pops out when you switch tabs or leave the window, and returns when you come back."), cx),
+                setting_toggle(host, roles, "autoPictureInPicture", Setting::AutoPictureInPicture, Some("A video or call pops out when you leave its tab or window, and returns when you come back."), cx),
                 setting_toggle(host, roles, "autoGroupMeetingTabs", Setting::AutoGroupMeetingTabs, None, cx),
                 page_row(roles, "previews", Some("Hover a folder, group or tab to see what\u{2019}s there."), Some(previews_on(host, cx)), cx),
             ],
@@ -130,16 +130,23 @@ fn layout(
     let mut rows = Vec::new();
     if !top {
         if cfg!(target_os = "macos") {
-            rows.push(setting_toggle(host, roles, "showSidebarOnOption", Setting::ShowSidebarOnOption, Some("With the sidebar hidden (⌘S), it slides out while you hold Option and away when you let go."), cx));
+            rows.push(setting_toggle(
+                host,
+                roles,
+                "showSidebarOnOption",
+                Setting::ShowSidebarOnOption,
+                Some("With the sidebar hidden (⌘S), it slides out while you hold Option."),
+                cx,
+            ));
         }
-        rows.push(setting_toggle(host, roles, "hideSingleSpaceHeader", Setting::HideSingleSpaceHeader, Some("With only one space, the sidebar leaves out its name and keeps your pinned tabs open. It comes back when you add a space."), cx));
+        rows.push(setting_toggle(host, roles, "hideSingleSpaceHeader", Setting::HideSingleSpaceHeader, Some("Leaves out the space’s name and keeps pinned tabs open until you add another space."), cx));
     }
     rows.extend([
         setting_toggle(host, roles, "showFullUrl", Setting::ShowFullUrl, Some("Instead of the site alone."), cx),
-        setting_toggle(host, roles, "hideToolbarWhileScrolling", Setting::HideToolbarWhileScrolling, Some("With tabs across the top, scrolling down tucks the toolbar into a thin strip with the site\u{2019}s name. Scroll up, or click the strip, to bring it back."), cx),
+        setting_toggle(host, roles, "hideToolbarWhileScrolling", Setting::HideToolbarWhileScrolling, Some("With tabs across the top, the toolbar shrinks to a thin strip. Scroll up or click it to bring it back."), cx),
     ]);
     vec![
-        section_header(roles, Setting::TabLayout, Some("All windows")),
+        section_header(roles, Setting::TabLayout, Some("Applies to every window.")),
         layout_picker(if top { "top" } else { "sidebar" }, roles, {
             let host = host.clone();
             move |layout, _, cx| host.edit(cx, |b| b.set_tab_layout(layout))
@@ -148,22 +155,22 @@ fn layout(
         section_header(
             roles,
             Setting::SidebarPosition,
-            Some(if top {
-                "Tabs are across the top of the window. With tabs in the sidebar, it docks on the side you choose."
-            } else if cfg!(target_os = "macos") {
-                "Choose which side of the window the sidebar docks on. On the right, the page runs up to the window\u{2019}s top, and the window buttons show when you point there."
+            if top {
+                Some("Used when your tabs are in the sidebar.")
             } else {
-                "Choose which side of the window the sidebar docks on."
-            }),
+                cfg!(target_os = "macos").then_some(
+                    "On the right, the window buttons show when you point at the window’s top corner.",
+                )
+            },
         ),
         choice_cards(sides.into()),
         section_header(
             roles,
             Setting::AddressBar,
             Some(if top {
-                "Tabs are across the top of the window, so the address bar stays in the toolbar. Also in View › Show Address Bar in Sidebar."
+                "With tabs across the top, it stays in the toolbar."
             } else {
-                "Choose where the address bar appears. When the sidebar is hidden, it moves above the page. Also in View › Show Address Bar in Sidebar."
+                "While the sidebar is hidden, it’s above the page."
             }),
         ),
         choice_cards(addresses.into()),
@@ -178,7 +185,7 @@ const PREVIEWS: [(&str, &str, &str); 3] = [
     (
         "previewGithub",
         "GitHub",
-        "Your open pull requests and the ones waiting on your review, and whether they\u{2019}re approved.",
+        "Your open pull requests and the ones waiting on your review.",
     ),
 ];
 
@@ -215,7 +222,7 @@ pub(super) fn previews(
             roles,
             "What shows on hover",
             Some(
-                "Hover a closed folder or group, or a pinned or favorite tab on one of these sites, to see what\u{2019}s there without opening it.",
+                "Hover a closed folder or group, or a pinned tab on one of these sites, to see what’s there.",
             ),
         ),
         group(roles, rows),
@@ -230,13 +237,12 @@ pub(super) fn clean_up(
 ) -> Vec<AnyElement> {
     let host = &view.host;
     let mut out = vec![
-        first_group(roles, vec![clean_up_row(host, roles, cx)]),
+        section_header(roles, "Unused tabs", None),
+        group(roles, vec![clean_up_row(host, roles, cx)]),
         section_header(
             roles,
             Setting::AwakeSites,
-            Some(
-                "Idle tabs can sleep after two hours. These sites and their subdomains stay awake unless memory is critical, when they sleep last.",
-            ),
+            Some("Idle tabs can sleep after two hours. These do only when memory is critical."),
         ),
     ];
     out.extend(awake_sites(view, roles, cx));
@@ -252,10 +258,10 @@ pub(super) fn clean_up(
             roles,
             vec![
                 setting_toggle(host, roles, "tidyTabs", Setting::TidyTabs, Some(hint(
-                    "Show Tidy on the sidebar\u{2019}s line once six tabs are open. It sorts your loose tabs into named groups; ⌘Z puts them back.",
-                    "Show Tidy on the sidebar\u{2019}s line once six tabs are open. It sorts your loose tabs into named groups; Ctrl+Z puts them back.",
+                    "Shows Tidy in the sidebar once six tabs are open. It sorts loose tabs into groups; ⌘Z puts them back.",
+                    "Shows Tidy in the sidebar once six tabs are open. It sorts loose tabs into groups; Ctrl+Z puts them back.",
                 )), cx),
-                setting_toggle(host, roles, "tidyTabTitles", Setting::TidyTabTitles, Some("When you pin a tab, suggest a shorter name (\u{201c}Inbox – Gmail\u{201d} becomes \u{201c}Gmail\u{201d}). The original title stays one click away as Reset Name."), cx),
+                setting_toggle(host, roles, "tidyTabTitles", Setting::TidyTabTitles, Some("Suggests a shorter name, like “Gmail” for “Inbox – Gmail”. Reset Name brings the title back."), cx),
             ],
         ),
     ]);
@@ -271,7 +277,7 @@ fn clean_up_row(host: &Host, roles: &Roles, cx: &Context<SettingsWindow>) -> Any
         roles,
         Setting::CleanUpInactiveTabsAfterHours,
         Some(
-            "Closes duplicates and tabs you haven\u{2019}t used for this long. Pinned, playing and selected tabs stay; cleaned tabs are listed under Recently Cleaned. A space can have its own time, in its settings.",
+            "Duplicates close too. Pinned, playing and selected tabs stay. Find closed ones under Recently Cleaned.",
         ),
         &CLEAN_UP_CHOICES,
         &current,
@@ -298,27 +304,19 @@ fn awake_sites(
     let mut rows: Vec<AnyElement> = awake
         .iter()
         .map(|site| {
+            let icon = super::site_icon(host, &format!("https://{site}"), roles, cx);
             let (host, site_owned) = (host.clone(), site.clone());
-            row(
+            let remove = kit::remove_button(
+                format!("awake-remove-{site}"),
+                &format!("Remove {site}"),
                 roles,
-                site,
-                None,
-                Some(
-                    kit::button(
-                        SharedString::from(format!("awake-remove-{site}")),
-                        "Remove",
-                        kit::Kind::Normal,
-                        true,
-                        roles,
-                    )
-                    .on_click(move |_, _, cx| {
-                        host.edit(cx, |b| {
-                            bay_runtime::settings_panes::awake_sites::remove(b, &site_owned)
-                        });
-                    })
-                    .into_any_element(),
-                ),
-            )
+                move |_, _, cx| {
+                    host.edit(cx, |b| {
+                        bay_runtime::settings_panes::awake_sites::remove(b, &site_owned)
+                    });
+                },
+            );
+            icon_row(roles, icon, site, None, Some(remove))
         })
         .collect();
     let typed = !view.awake_field.read(cx).text().trim().is_empty();
@@ -326,28 +324,30 @@ fn awake_sites(
         div()
             .p(px(space::ROW))
             .flex()
-            .items_center()
-            .gap(px(space::SMALL))
+            .flex_col()
+            .gap(px(space::LABEL))
             .child(
                 div()
-                    .flex_1()
-                    .child(field_box(roles, &view.awake_field, None)),
+                    .flex()
+                    .items_center()
+                    .gap(px(space::SMALL))
+                    .child(
+                        div()
+                            .flex_1()
+                            .child(field_box(roles, &view.awake_field, None)),
+                    )
+                    .child(
+                        kit::button("awake-add", "Add", kit::Kind::Normal, typed, roles)
+                            .size(ButtonSize::Regular)
+                            .on_click(cx.listener(|this, _, _, cx| this.add_awake_site(cx))),
+                    ),
             )
-            .child(
-                kit::button("awake-add", "Add", kit::Kind::Normal, typed, roles)
-                    .size(ButtonSize::Regular)
-                    .on_click(cx.listener(|this, _, _, cx| this.add_awake_site(cx))),
+            .children(
+                view.awake_error
+                    .as_ref()
+                    .map(|error| kit::note(error, roles.problem)),
             )
             .into_any_element(),
     );
-    let mut out = vec![group(roles, rows)];
-    if let Some(error) = &view.awake_error {
-        out.push(
-            text_in(TextRole::Support, roles.text_second)
-                .mt(px(6.))
-                .child(SharedString::from(error.clone()))
-                .into_any_element(),
-        );
-    }
-    out
+    vec![group(roles, rows)]
 }

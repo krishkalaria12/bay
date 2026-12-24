@@ -57,8 +57,7 @@ fn raw_host(url: &str) -> String {
 }
 
 /// "Open “Codex”?": a site (or an OAuth redirect) sent the tab to another app's link (the page's "externalApp" event).
-/// `app` is None when no app on this Mac opens it; `remember` is the "always allow" line, None when the choice can't
-/// be kept. The wording comes from the engine.
+/// `app` is None when no app here opens it, which `message` says; `remember` is None when the choice can't be kept.
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase", default)]
 pub struct ExternalAppRequest {
@@ -70,9 +69,36 @@ pub struct ExternalAppRequest {
     pub app_path: Option<String>,
     /// The app's icon, as a data: URL.
     pub icon: Option<String>,
-    pub title: String,
     pub message: Option<String>,
     pub remember: Option<String>,
+}
+
+impl ExternalAppRequest {
+    pub fn title(&self) -> String {
+        match &self.app {
+            Some(app) => format!("Open {app}?"),
+            None => "No app opens this link".to_owned(),
+        }
+    }
+
+    /// Who asks; without an app, what's missing.
+    pub fn message(&self) -> String {
+        if self.app.is_none() {
+            return self.message.clone().unwrap_or_default();
+        }
+        let who = self.site().unwrap_or_else(|| "This page".to_owned());
+        format!("{who} wants to open this app.")
+    }
+
+    /// The box that keeps the answer, when it can be kept.
+    pub fn always(&self) -> Option<String> {
+        self.remember.as_ref()?;
+        Some(format!("Always open links like this from {}", self.site()?))
+    }
+
+    fn site(&self) -> Option<String> {
+        self.origin.as_deref().map(host_of)
+    }
 }
 
 /// An external app prompt being shown, with its "always allow" box.
@@ -138,6 +164,13 @@ impl PopupsState {
             .first()
             .map(|p| host_of(&p.origin))
             .unwrap_or_default()
+    }
+
+    pub fn message(&self) -> String {
+        match self.popups.len() {
+            1 => "Bay blocked a pop-up. You can still open it here.".to_owned(),
+            count => format!("Bay blocked {count} pop-ups. You can still open them here."),
+        }
     }
 }
 
@@ -369,11 +402,34 @@ mod tests {
             id: "x1".into(),
             url: "codex://open".into(),
             scheme: "codex".into(),
+            origin: Some("https://www.a.test".into()),
             app: Some("Codex".into()),
-            title: "Open “Codex”?".into(),
-            remember: remember.then(|| "Always allow a.test to open links of this type".into()),
+            message: Some("https://www.a.test wants to open this application.".into()),
+            remember: remember.then(|| "Always allow".into()),
             ..Default::default()
         }
+    }
+
+    #[test]
+    fn another_app_is_asked_for_by_name_and_site() {
+        let mut request = external(true);
+        assert_eq!(request.title(), "Open Codex?");
+        assert_eq!(request.message(), "a.test wants to open this app.");
+        assert_eq!(
+            request.always().as_deref(),
+            Some("Always open links like this from a.test")
+        );
+        assert!(external(false).always().is_none());
+        request.origin = None;
+        assert_eq!(request.message(), "This page wants to open this app.");
+        assert!(request.always().is_none());
+        request.app = None;
+        request.message = Some("Your Mac doesn’t have an app for “x:” links.".into());
+        assert_eq!(request.title(), "No app opens this link");
+        assert_eq!(
+            request.message(),
+            "Your Mac doesn’t have an app for “x:” links."
+        );
     }
 
     fn popup(id: &str) -> BlockedPopup {

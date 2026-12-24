@@ -11,6 +11,9 @@ use gpui::{
 
 use super::{InputLine, TextInput, display};
 
+/// The caret's width; it stands between two letters, half over each side.
+const CARET: Pixels = px(2.);
+
 pub(super) struct TextElement {
     pub(super) input: Entity<TextInput>,
 }
@@ -177,7 +180,7 @@ impl Element for TextElement {
         let mut scroll_y = input.scroll_y;
         if input.rows == 1 {
             let width = lines.first().map_or(px(0.), |line| line.line.width);
-            let room = bounds.size.width - px(2.);
+            let room = bounds.size.width - CARET;
             if input.reveal_cursor {
                 if cursor_x < scroll_x {
                     scroll_x = cursor_x;
@@ -240,10 +243,10 @@ impl Element for TextElement {
             fill(
                 Bounds::new(
                     point(
-                        origin.x + cursor_x,
+                        origin.x + cursor_x - CARET / 2.,
                         origin.y + line_height * cursor_row as f32,
                     ),
-                    size(px(2.), line_height),
+                    size(CARET, line_height),
                 ),
                 caret,
             )
@@ -305,12 +308,19 @@ impl Element for TextElement {
                     cx,
                 );
             }
-            if focus.is_focused(window)
-                && let Some(cursor) = prepaint.cursor.take()
-            {
-                window.paint_quad(cursor);
-            }
         });
+        if focus.is_focused(window)
+            && let Some(cursor) = prepaint.cursor.take()
+        {
+            // Before the first letter, half of it is outside the text.
+            let bounds = bounds.extend(gpui::Edges {
+                left: CARET / 2.,
+                ..Default::default()
+            });
+            window.with_content_mask(Some(ContentMask { bounds }), |window| {
+                window.paint_quad(cursor);
+            });
+        }
         self.input.update(cx, |input, cx| {
             let before = input.viewport_height();
             input.layout = std::mem::take(&mut prepaint.lines);

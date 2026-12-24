@@ -74,7 +74,8 @@ fn kit_sheet(
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let warning_text = "Save a copy of your Recovery Kit to another device or to the cloud. You’ll need it if you lose access to this device.";
+    let warning_text =
+        "Keep a copy on another device or in the cloud. You’ll need it if you lose this one.";
     let warning = div()
         .mt(px(space::ROW))
         .p(px(space::ITEM))
@@ -116,14 +117,17 @@ fn kit_sheet(
         .flex_col()
         .child(kit::sheet_title("Save your Recovery Kit"))
         .child(body(
-            "Your Recovery Kit contains all you need to recover your data should you lose access to this device.",
+            "It has all you need to get your data back if you lose this device.",
             roles,
         ))
         .child(warning)
         .when_some(saved, |d, path| {
             d.child(
-                kit::note(&format!("Saved to {}.", model::folder_label(&path)), roles.text_second)
-                    .mt(px(space::ITEM)),
+                kit::note(
+                    &format!("Saved to {}.", model::folder_label(&path)),
+                    roles.text_second,
+                )
+                .mt(px(space::ITEM)),
             )
         });
     let page = div()

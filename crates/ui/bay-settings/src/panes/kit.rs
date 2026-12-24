@@ -137,6 +137,18 @@ pub fn icon_button(
         .disabled(disabled)
 }
 
+/// Takes the thing a row is about off its list: quiet, since every row has one. `name` says what goes.
+pub fn remove_button(
+    id: impl Into<SharedString>,
+    name: &str,
+    roles: &Roles,
+    click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut App) + 'static,
+) -> AnyElement {
+    icon_button(id, "trash", name, false, roles)
+        .on_click(click)
+        .into_any_element()
+}
+
 /// Owned (value, title) options as a pop-up's choices.
 pub fn choices(options: impl IntoIterator<Item = (String, String)>) -> Vec<Choice> {
     options.into_iter().map(Choice::from).collect()

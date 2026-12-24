@@ -22,7 +22,7 @@ use bay_widgets::ui::{
 };
 use gpui::{
     AnyElement, App, Div, Global, InteractiveElement, IntoElement, ParentElement, Pixels,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Window, deferred, div,
     prelude::FluentBuilder, px, relative,
 };
 
@@ -40,6 +40,10 @@ const INSET: f32 = space::BLOCK;
 const GLYPH_DROP: f32 = 1.5;
 /// How wide Personalize is: the two layouts side by side, their words on one line.
 const WIDTH: f32 = 368.;
+/// How far over the pane's foot Personalize and a banner stand, clear of the Personalize button.
+const FOOT: f32 = INSET + IconButtonSize::Regular.side() + space::SMALL;
+/// A pane at least this tall or this wide has room for the extras around the command bar.
+const ROOM_BY_BAR: (f32, f32) = (1360., 760.);
 
 /// The window whose Personalize panel is open.
 #[derive(Default)]
@@ -52,8 +56,23 @@ fn open_in(cx: &App) -> Option<&str> {
 }
 
 fn set_open(window_id: Option<String>, cx: &mut App) {
+    if let Some(window) = &window_id {
+        close_bar(window, cx);
+    }
     cx.default_global::<Personalize>().0 = window_id;
     cx.refresh_windows();
+}
+
+/// Closes the command bar, so that what opens on the page isn't behind it.
+fn close_bar(window: &str, cx: &mut App) {
+    bay_host::host(cx).edit(cx, |b| b.close_panel(window));
+}
+
+/// A click on `extra` stays its own, and leaves the keyboard where it is, as in the command bar's field.
+fn over_page<E: InteractiveElement>(extra: E) -> E {
+    extra
+        .occlude()
+        .capture_any_mouse_down(|_, window, _| window.prevent_default())
 }
 
 /// Dev harness: Personalize and release notes on the test window.
@@ -85,14 +104,31 @@ pub fn extras(
     if !shows_personalize(view.host.store(cx), view.id) {
         return None;
     }
-    let open = open_in(cx) == Some(view.id);
+    let bar_open = view
+        .host
+        .store(cx)
+        .window_ui
+        .get(id)
+        .is_some_and(|ui| ui.panel.open);
+    let mut open = open_in(cx) == Some(view.id);
+    if bar_open {
+        // One thing at a time: the command bar takes the place of what was open here.
+        let window = view.id.to_owned();
+        cx.defer(move |cx| {
+            if open_in(cx) == Some(window.as_str()) {
+                set_open(None, cx);
+            }
+            cards::close_page(&window, cx);
+        });
+        open = false;
+    }
     let w = view.id.to_owned();
     let roles = theme.roles(if theme.backdrop_plate {
         Ground::Panel
     } else {
         Ground::Window
     });
-    let button = div()
+    let button = over_page(div())
         .child(motion::probe(view.id, "personalize"))
         .absolute()
         .right(px(INSET))
@@ -107,16 +143,22 @@ pub fn extras(
                     set_open(next, cx);
                 }),
         );
-    Some(
-        div()
-            .absolute()
-            .inset_0()
-            .line_height(relative(1.2))
-            .children(cards::render(view, theme, size, cx))
-            .child(button)
-            .when(open, |d| d.child(panel(view, theme, size, cx)))
-            .into_any_element(),
-    )
+    let extras = div()
+        .absolute()
+        .inset_0()
+        .overflow_hidden()
+        .line_height(relative(1.2))
+        .children(cards::render(view, theme, size, open, cx))
+        .child(button)
+        .when(open, |d| d.child(panel(view, theme, size, cx)));
+    // The command bar covers the page to close on a click beside it. Where there's room around it the extras stand
+    // over that, so they take their clicks themselves.
+    let beside_bar = bar_open && (size.0 >= ROOM_BY_BAR.0 || size.1 >= ROOM_BY_BAR.1);
+    Some(if beside_bar {
+        deferred(extras).with_priority(2).into_any_element()
+    } else {
+        extras.into_any_element()
+    })
 }
 
 /// What's on Personalize: the space's colors and the window's tab layout.
@@ -131,8 +173,7 @@ fn panel(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &App) -> Panel {
             .id("personalize-colors")
             .px(px(space::SMALL))
             .flex()
-            .flex_wrap()
-            .gap(px(space::TIGHT))
+            .justify_between()
             .role(gpui::Role::RadioGroup)
             .aria_label("Theme color")
             .children(color_dots(view, &chosen, r))
@@ -164,7 +205,7 @@ fn panel(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &App) -> Panel {
                 .child(text(
                     TextRole::Support,
                     r.text_second,
-                    "Choose how to view your tabs in this window and new ones.",
+                    "Your tabs, in this window and new ones",
                 ))
                 .child(
                     div()
@@ -223,13 +264,12 @@ impl RenderOnce for Panel {
         )
         .absolute()
         .inset_0();
-        let foot = height - INSET - IconButtonSize::Regular.side() - space::SMALL;
         let popover = Popover::new(
             "personalize-panel",
             "Personalize",
             &self.look,
             Side::Right(INSET),
-            (foot - f32::from(tall)).max(space::SMALL),
+            (height - FOOT - f32::from(tall)).max(space::SMALL),
         )
         .width(WIDTH.min(width - 2. * INSET))
         .rises(true)

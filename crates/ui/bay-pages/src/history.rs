@@ -1,12 +1,15 @@
 //! bay://history: the space's pages, newest first under a heading for each day, searched as typed. A click opens a page
 //! as its modifiers ask; the checkboxes pick pages to remove together.
 
+use std::cell::Cell;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
 
 use bay_host::HostExt;
-use bay_parts::page::{Host, open_from_page, page_favicon, page_theme};
-use bay_runtime::history_page::{HistoryItem, host_label, list_items, time_label};
+use bay_parts::page::{Host, date_style, open_from_page, page_favicon, page_theme};
+use bay_runtime::history_page::{
+    DateStyle, HistoryItem, host_label, list_items, site_beside, time_label,
+};
 use bay_runtime::open::{OpenMode, open_mode_for};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_state::store::HistoryEntry;
@@ -15,20 +18,25 @@ use bay_widgets::list_keys::{Ask, ListKeys};
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::ui::{
     Button, ButtonKind, Checkbox, Field, IconButton, IconButtonSize, ListRow, Notice, by_width,
-    column, group_slice, page_header, picked_count, style_field, text,
+    column, column_margin, group_slice, page_header, picked_count, style_field, text,
 };
 use bay_widgets::{ListItem, MenuItem, virtual_list};
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, InteractiveElement, IntoElement, KeyDownEvent,
     MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, px,
+    div, prelude::FluentBuilder, px,
 };
 
 /// A row with the group's edge round it, and a day's heading.
 const ROW: f32 = ListRow::HEIGHT + 2. * space::TIGHT;
 const HEADING: f32 = 44.;
+/// The row under the pointer, whose icon gives its place to its checkbox.
+const HOVERED: &str = "history-row";
 /// The room for "12:45 PM".
 const TIME: f32 = 60.;
+/// The narrowest page whose rows name their site, and whose rows say when.
+const WITH_SITE: f32 = 420.;
+const WITH_TIME: f32 = 300.;
 
 pub struct HistoryPage {
     host: Host,
@@ -172,7 +180,11 @@ impl HistoryPage {
             } else {
                 "Remove these pages?"
             },
-            "These pages are removed from this space’s history.",
+            if self.selected.len() == 1 {
+                "It’s removed from this space’s history."
+            } else {
+                "They’re removed from this space’s history."
+            },
             "Remove",
         )
         .destructive()
@@ -287,13 +299,14 @@ impl Render for HistoryPage {
         style_field(&self.search, &r, cx);
         let query = self.search.read(cx).text().to_owned();
         let space = self.space_id(cx);
+        let style = date_style();
         let (items, entries, profile, cleared) = {
             let b = self.host.store(cx);
             let history = b.history.get(&space).map(Vec::as_slice).unwrap_or_default();
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0., |d| d.as_millis() as f64);
-            let items = list_items(history, &query, now);
+            let items = list_items(history, &query, now, style);
             let mut by_url = HashMap::with_capacity(history.len());
             for entry in history {
                 by_url.entry(entry.url.as_str()).or_insert(entry);
@@ -337,6 +350,7 @@ impl Render for HistoryPage {
         let panel = ("history", &self.window_id, &self.tab_id, &space);
         let positions = cx.default_global::<bay_widgets::PanelPositions>();
         let scroll = positions.get(panel, &query);
+        let page_width = Rc::new(Cell::new(f32::INFINITY));
         let body = if items.is_empty() {
             scroll.clear();
             if cleared {
@@ -349,17 +363,28 @@ impl Render for HistoryPage {
             }
             .into_any_element()
         } else {
-            self.list(items, entries, &scroll, r, profile, window, cx)
+            let width = page_width.clone();
+            self.list(
+                items, entries, &scroll, r, profile, style, width, window, cx,
+            )
         };
         div()
             .relative()
             .size_full()
             .child(by_width(move |width, _, _| {
+                page_width.set(width);
                 div()
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(page_header(&r, width, "History", Some(search), actions))
+                    .child(page_header(
+                        &r,
+                        width,
+                        column_margin(width),
+                        "History",
+                        Some(search),
+                        actions,
+                    ))
                     .child(div().flex_1().min_h_0().child(body))
                     .into_any_element()
             }))
@@ -376,6 +401,8 @@ impl HistoryPage {
         scroll: &bay_widgets::PanelScroll,
         roles: Roles,
         profile: String,
+        style: DateStyle,
+        width: Rc<Cell<f32>>,
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -407,7 +434,9 @@ impl HistoryPage {
         let urls = Rc::new(urls);
         let row = Rc::new(RowContext {
             this: cx.entity(),
+            width,
             profile,
+            style,
             roles,
             selected: self.selected.clone(),
             current,
@@ -436,7 +465,7 @@ impl HistoryPage {
                                         &row.roles,
                                         *first,
                                         *last,
-                                        history_row(&row, entry, cx),
+                                        div().group(HOVERED).child(history_row(&row, entry, cx)),
                                     ))
                                     .into_any_element(),
                                     None => div().into_any_element(),
@@ -454,7 +483,10 @@ impl HistoryPage {
 /// What every row draws with and acts on.
 struct RowContext {
     this: Entity<HistoryPage>,
+    /// The page's, once it's laid out.
+    width: Rc<Cell<f32>>,
     profile: String,
+    style: DateStyle,
     roles: Roles,
     selected: HashSet<String>,
     /// The page the keyboard is on.
@@ -468,11 +500,35 @@ fn heading(roles: &Roles, day: &str) -> AnyElement {
             .size_full()
             .flex()
             .items_end()
-            .px(px(space::ROW))
+            // A row's words start past its group's edge.
+            .px(px(space::ROW + 1.))
             .pb(px(space::SMALL))
-            .child(text(TextRole::Section, roles.text, day.to_owned())),
+            .child(text(TextRole::Section, roles.text, day.to_owned()).truncate()),
     )
     .into_any_element()
+}
+
+/// A page's icon, or its checkbox in the same place while there's something to pick.
+fn icon_or_check(icon: impl IntoElement, check: Checkbox, picking: bool) -> impl IntoElement {
+    div()
+        .flex_none()
+        .relative()
+        .size(px(space::BLOCK))
+        .child(
+            div()
+                .when(picking, |d| d.invisible())
+                .group_hover(HOVERED, |d| d.invisible())
+                .child(icon),
+        )
+        .child(
+            div()
+                .absolute()
+                .inset_0()
+                .when(!picking, |d| {
+                    d.invisible().group_hover(HOVERED, |d| d.visible())
+                })
+                .child(check),
+        )
 }
 
 fn history_row(row: &Rc<RowContext>, entry: &HistoryEntry, cx: &mut App) -> ListRow {
@@ -494,7 +550,11 @@ fn history_row(row: &Rc<RowContext>, entry: &HistoryEntry, cx: &mut App) -> List
     } else {
         &entry.title
     };
-    let (time, site) = (time_label(entry.last_visit.0), host_label(&url));
+    let (time, site) = (
+        time_label(entry.last_visit.0, row.style),
+        site_beside(title, &url),
+    );
+    let current = row.current.as_deref() == Some(&url);
     let toggle = {
         let (row, url) = (row.clone(), url.clone());
         move |shift: bool, cx: &mut App| {
@@ -525,20 +585,25 @@ fn history_row(row: &Rc<RowContext>, entry: &HistoryEntry, cx: &mut App) -> List
                 menu(cx);
             }
         });
+    let name = [Some(title.as_str()), site.as_deref(), Some(&time)];
+    let name = name.into_iter().flatten().collect::<Vec<_>>().join(", ");
     ListRow::new(id("row"), title.clone(), r)
-        .name(format!("{title}, {site}, {time}"))
+        .name(name)
         .role(gpui::Role::ListItem)
         .selected(selected)
-        .current(row.current.as_deref() == Some(&url))
-        .mark(check)
-        .keep_mark(selecting)
-        .lead(
-            text(TextRole::Support, r.text_second, time)
-                .flex_none()
-                .w(px(TIME)),
+        .current(current)
+        .when(row.width.get() >= WITH_TIME, |d| {
+            d.lead(
+                text(TextRole::Support, r.text_second, time)
+                    .flex_none()
+                    .w(px(TIME)),
+            )
+        })
+        .lead(icon_or_check(icon, check, selecting || current))
+        .when_some(
+            site.filter(|_| row.width.get() >= WITH_SITE),
+            ListRow::beside,
         )
-        .lead(icon)
-        .beside(site)
         .control(more)
         .on_click({
             let (row, url) = (row.clone(), url.clone());

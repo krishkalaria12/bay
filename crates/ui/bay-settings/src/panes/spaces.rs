@@ -2,7 +2,8 @@
 
 use super::kit;
 use crate::controls::{
-    centered, field_box, group, next_group, page_row, pop_up_row, row, section_header, text_in,
+    centered, field_box, first, group, next_group, page_row, pop_up_row, row, section_header,
+    text_in,
 };
 use crate::{Place, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
@@ -227,10 +228,7 @@ pub(super) fn spaces(
         kit::header(
             roles,
             "Your spaces",
-            Some(bay_widgets::tokens::hint(
-                "Each has its own tabs, history, sign-ins, passwords, extensions and bookmarks. Drag to reorder. ⌃1–⌃9 switch to the first nine.",
-                "Each has its own tabs, history, sign-ins, passwords, extensions and bookmarks. Drag to reorder.",
-            )),
+            Some("Each has its own tabs, history and sign-ins. Drag to reorder."),
             Some(create),
         ),
         space_list(roles, rows),
@@ -251,7 +249,7 @@ pub(super) fn spaces(
         vec![page_row(
             roles,
             "liveFolders",
-            Some("Pull requests and documents that keep themselves up to date in the sidebar."),
+            Some("Pull requests and documents, kept up to date in the sidebar."),
             host.page_value("liveFolders", cx),
             cx,
         )],
@@ -354,8 +352,7 @@ pub(super) fn space_details(
         ..Default::default()
     });
     vec![
-        div()
-            .mt(px(gap::GROUP))
+        first(div())
             .flex()
             .flex_col()
             .items_center()
@@ -459,8 +456,7 @@ pub(super) fn space_details(
                             t.colors.len(),
                             if t.colors.len() == 1 { "" } else { "s" }
                         ),
-                        None => "Your own colors, intensity and grain, as Arc’s theme editor."
-                            .to_owned(),
+                        None => "Your own colors, intensity and grain.".to_owned(),
                     }),
                     Some(
                         div()
@@ -509,7 +505,7 @@ pub(super) fn space_details(
                     roles,
                     "Clean up tabs I haven’t used in",
                     Some(
-                        "Pinned, kept, grouped and playing tabs stay. Cleaned tabs are listed under Recently Cleaned.",
+                        "Pinned, kept, grouped and playing tabs stay. Find closed ones under Recently Cleaned.",
                     ),
                     &SPACE_CLEAN_UP,
                     &clean_up,

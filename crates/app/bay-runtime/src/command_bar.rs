@@ -1,5 +1,6 @@
 //! Command bar suggestions, row ordering, destinations and remote request lifetimes.
 
+pub mod lines;
 pub mod presentation;
 
 use crate::bar_actions::BarAction;

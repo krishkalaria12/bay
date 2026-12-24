@@ -9,7 +9,7 @@ use bay_runtime::bookmarks_page::{
     Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
     list_ids, path_label, select,
 };
-use bay_runtime::history_page::host_label;
+use bay_runtime::history_page::site_beside;
 use bay_runtime::open::{
     FOLDER_CONFIRM_OVER, FolderMode, OpenMode, folder_urls, open_folder, open_mode_for,
 };
@@ -20,7 +20,7 @@ use bay_widgets::list_keys::{Ask, ListKeys};
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, Field, IconButton, IconButtonSize, ListRow, Notice, Select,
-    by_width, column, ink, page_header, picked_count, style_field, text, well,
+    by_width, column, column_margin, ink, page_header, picked_count, style_field, text, well,
 };
 use bay_widgets::{Icon, ListItem, MenuItem, virtual_list};
 use gpui::{
@@ -37,6 +37,8 @@ const TREE_WIDTH: f32 = 200.;
 /// The narrowest page with room for the tree beside the list.
 const WITH_TREE: f32 = 600.;
 const LIST_PAD: f32 = space::TIGHT;
+/// The room for a word where there are no rows.
+const NOTHING: f32 = 176.;
 
 /// The rows a drag holds.
 #[derive(Clone)]
@@ -441,14 +443,17 @@ impl BookmarksPage {
         cx: &mut Context<Self>,
     ) {
         let pos = event.event.position;
-        let next = if event.bounds.contains(&pos) {
-            let y = f32::from(pos.y - event.bounds.top())
+        // The page under a short list is its end too.
+        let across = event.bounds.left() <= pos.x && pos.x < event.bounds.right();
+        let over = across && pos.y >= event.bounds.top();
+        let next = if over {
+            let y = f32::from(pos.y.min(event.bounds.bottom()) - event.bounds.top())
                 - f32::from(self.scroll.offset().y)
                 - LIST_PAD;
             let at = (y / ROW).floor().max(0.) as usize;
             let searching = !self.search.read(cx).text().trim().is_empty();
             let moving = event.drag(cx).ids.clone();
-            let over = match ids.get(at) {
+            let target = match ids.get(at) {
                 Some(id) => DropOver::Row {
                     id: id.clone(),
                     index: at,
@@ -466,11 +471,11 @@ impl BookmarksPage {
                     None => return self.set_drop(None, cx),
                 },
             };
-            drop_for(&over, &moving, self.folder.as_deref(), searching)
+            drop_for(&target, &moving, self.folder.as_deref(), searching)
         } else {
             None
         };
-        if event.bounds.contains(&pos)
+        if over
             || self
                 .drop
                 .as_ref()
@@ -548,14 +553,17 @@ fn shown(b: &bay_state::Browser, id: &str, searching: bool) -> Option<Shown> {
             url,
             favicon,
             ..
-        } => Shown {
-            id: id.to_owned(),
-            folder: false,
-            title: if title.is_empty() { url } else { title }.clone(),
-            detail: place(host_label(url)),
-            url: url.clone(),
-            favicon: favicon.clone(),
-        },
+        } => {
+            let title = if title.is_empty() { url } else { title };
+            Shown {
+                id: id.to_owned(),
+                folder: false,
+                title: title.clone(),
+                detail: place(site_beside(title, url).unwrap_or_default()),
+                url: url.clone(),
+                favicon: favicon.clone(),
+            }
+        }
         BookmarkNode::Folder {
             title, children, ..
         } => Shown {
@@ -676,6 +684,10 @@ impl Render for BookmarksPage {
                 .size(ButtonSize::Small)
                 .on_click(cx.listener(|this, _, _, cx| this.folder_menu(cx)))
         });
+        let content_height = match rows.len() {
+            0 => NOTHING,
+            n => n as f32 * ROW + 2. * LIST_PAD,
+        };
         let content = if rows.is_empty() {
             if searching {
                 Notice::no_matches(&r)
@@ -734,11 +746,12 @@ impl Render for BookmarksPage {
                     .rounded(px(corner::CARD))
                     .flex_1()
                     .min_w_0()
-                    .h_full()
+                    .self_start()
+                    .max_h_full()
                     .overflow_hidden()
                     .child(heading)
                     .child(div().flex_none().h(px(1.)).bg(ink(r.separator)))
-                    .child(div().flex_1().min_h_0().child(content));
+                    .child(div().h(px(content_height)).min_h_0().child(content));
                 let body = div()
                     .id("bookmarks-body")
                     .size_full()
@@ -752,7 +765,14 @@ impl Render for BookmarksPage {
                     .size_full()
                     .flex()
                     .flex_col()
-                    .child(page_header(&r, width, "Bookmarks", Some(search), actions))
+                    .child(page_header(
+                        &r,
+                        width,
+                        column_margin(width),
+                        "Bookmarks",
+                        Some(search),
+                        actions,
+                    ))
                     .child(div().flex_1().min_h_0().child(column(body)))
                     .into_any_element()
             }))
@@ -954,10 +974,14 @@ fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -
         row.title.clone(),
         r,
     )
-    .name(format!("{}, {}", row.title, row.detail))
+    .name(if row.detail.is_empty() {
+        row.title.clone()
+    } else {
+        format!("{}, {}", row.title, row.detail)
+    })
     .role(gpui::Role::ListItem)
     .lead(icon)
-    .beside(row.detail.clone())
+    .when(!row.detail.is_empty(), |d| d.beside(row.detail.clone()))
     .selected(ctx.selected.contains(&row.id) || slid.is_some())
     .current(ctx.current == Some(index))
     .aimed(ctx.into.as_deref() == Some(&*id))
@@ -1008,9 +1032,12 @@ fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -
     // Dragged, the row slides with the pointer over the others, a little see-through.
     match slid {
         Some((_, dy)) => {
+            // As far as the list goes: past its ends the row would be cut away.
+            let (first, last) = (index as f32, (ctx.count - 1 - index) as f32);
+            let dy = dy.clamp(-first * ROW, last * ROW);
             let lifted = div()
                 .relative()
-                .top(px(*dy))
+                .top(px(dy))
                 .rounded(px(corner::CONTROL))
                 .bg(ink(r.panel))
                 .opacity(0.85)

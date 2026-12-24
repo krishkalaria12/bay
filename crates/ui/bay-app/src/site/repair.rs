@@ -1,6 +1,7 @@
 //! Site recovery. Keep a confirmation and any asynchronous reload tied to the
 //! document that opened it, even if its tab moves to another profile.
-use bay_runtime::site::{TabSite, controls::boost_site};
+use bay_runtime::site::TabSite;
+use bay_runtime::site::controls::{self as model, boost_site};
 use bay_theme::design::Roles;
 use bay_widgets::ui::{MenuRow, panel_heading, separator};
 use gpui::{AnyElement, App, Entity, div, prelude::*};
@@ -166,6 +167,8 @@ pub(super) fn panel(
                 action.run(&target, &shell, cx);
             })
     };
+    let host = model::host_of(Some(&target.origin));
+    let site_name = bay_core::input::idn::display_host(&host);
     let mut panel = div()
         .flex()
         .flex_col()
@@ -176,7 +179,7 @@ pub(super) fn panel(
             None,
             Action::Back,
         ))
-        .child(panel_heading(r, target.origin.clone(), None))
+        .child(panel_heading(r, site_name, None))
         .child(entry(
             "repair-reload",
             "Reload Without Cache",
@@ -193,7 +196,7 @@ pub(super) fn panel(
                 "Turn Off Blocking for This Site"
             },
             "shield.lefthalf.filled",
-            Some("Across profiles until changed back"),
+            Some("In every space, until you change it back"),
             Action::Blocking(blocker.allowed),
         ));
     }
@@ -232,7 +235,7 @@ pub(super) fn panel(
             "repair-permissions",
             "Reset Permissions",
             "hand.raised",
-            Some("Use browser defaults and reload"),
+            Some("Back to what you chose for all sites"),
             Action::Permissions,
         ));
     }

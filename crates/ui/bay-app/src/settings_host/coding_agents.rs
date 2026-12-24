@@ -3,11 +3,14 @@
 
 use crate::settings::SettingsWindow;
 use bay_runtime::cli::agents;
-use bay_settings::controls::{group, row, section_header, text_in};
+use bay_settings::controls::{empty_row, group, row, section_header, setting_on, text_in};
 use bay_settings::kit;
-use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::ui::Checkbox;
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{ButtonSize, Checkbox, ink};
 use gpui::{AnyElement, App, Context, SharedString, div, prelude::*, px};
+
+/// The command that connects an agent, for the most common one.
+const CONNECT: &str = "bay mcp install --agent claude-code";
 
 fn buttons(children: Vec<AnyElement>) -> AnyElement {
     div()
@@ -32,13 +35,7 @@ pub(super) fn pane(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let found = crate::cli::agents(cx);
-    let mut out = vec![section_header(
-        roles,
-        "Connecting an agent",
-        Some(
-            "In a terminal: bay mcp install --agent claude-code (or codex, cursor, vscode). Bay asks the first time an agent connects, and lets it use only the spaces you allow, never Incognito windows. “Let the bay command control Bay” has to be on.",
-        ),
-    )];
+    let allowed = setting_on(&view.host, "cliControl", cx);
     let b = view.host.store(cx);
     let mut rows = Vec::new();
     for request in &found.requests {
@@ -46,7 +43,7 @@ pub(super) fn pane(
         rows.push(row(
             roles,
             &request.name,
-            Some("Asked to use Bay and is waiting for your answer."),
+            Some("Waiting for your answer."),
             Some(buttons(vec![
                 kit::button(
                     SharedString::from(format!("agent-refuse-{refuse}")),
@@ -85,28 +82,70 @@ pub(super) fn pane(
                 )
                 .on_click(move |_, _, cx| crate::cli::open_sheet(&spaces, cx))
                 .into_any_element(),
-                kit::button(
-                    SharedString::from(format!("agent-remove-{remove}")),
-                    "Remove",
-                    kit::Kind::Destructive,
-                    true,
+                kit::remove_button(
+                    format!("agent-remove-{remove}"),
+                    &format!("Remove {}", agent.name),
                     roles,
-                )
-                .on_click(move |_, _, cx| crate::cli::remove_agent(&remove, cx))
-                .into_any_element(),
+                    move |_, _, cx| crate::cli::remove_agent(&remove, cx),
+                ),
             ])),
         ));
     }
     if rows.is_empty() {
-        rows.push(row(
+        rows.push(empty_row(
             roles,
             "No agents yet",
-            Some("One that asks to use Bay shows up here."),
-            None,
+            Some("Bay asks you the first time one connects."),
         ));
     }
-    out.push(group(roles, rows));
-    out
+    let command = div()
+        .p(px(space::ROW))
+        .flex()
+        .items_center()
+        .gap(px(space::SMALL))
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .h(px(ButtonSize::Regular.height()))
+                .px(px(space::ITEM))
+                .flex()
+                .items_center()
+                .rounded(px(corner::CONTROL))
+                .bg(ink(roles.field))
+                .border(px(1.))
+                .border_color(ink(roles.field_edge))
+                .child(
+                    text_in(TextRole::Body, roles.text)
+                        .font_family(bay_widgets::tokens::mono_font())
+                        .truncate()
+                        .child(CONNECT),
+                ),
+        )
+        .child(
+            kit::button("agent-copy", "Copy", kit::Kind::Normal, true, roles)
+                .size(ButtonSize::Regular)
+                .on_click(|_, _, cx| bay_widgets::copy_text(CONNECT, cx)),
+        )
+        .into_any_element();
+    vec![
+        section_header(
+            roles,
+            "Agents that can use Bay",
+            Some("Each uses only the spaces you allow, and never Incognito windows."),
+        ),
+        group(roles, rows),
+        section_header(
+            roles,
+            "Connect an agent",
+            Some(if allowed {
+                "Run this in a terminal. For another agent, use codex, cursor or vscode."
+            } else {
+                "Turn on “Let the bay command control Bay” first, then run this in a terminal."
+            }),
+        ),
+        group(roles, vec![command]),
+    ]
 }
 
 /// A checkbox with its label; a turned-off one doesn't change.
@@ -141,7 +180,7 @@ pub(super) fn spaces_sheet(
         text_in(TextRole::Support, roles.text_second)
             .mt(px(space::TIGHT))
             .mb(px(space::ROW))
-            .child("It can open, read and use web pages in these spaces. Incognito windows are never reachable.")
+            .child("It can open, read and use pages in these, but never in Incognito windows.")
             .into_any_element(),
         check(
             "agent-sheet-every".to_owned(),

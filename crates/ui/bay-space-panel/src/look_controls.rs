@@ -3,11 +3,11 @@
 //! full turn is none) with the grain itself in its middle.
 
 use bay_runtime::theme_controls::{
-    DIAL, DIAL_STEPS, WAVE_AMPLITUDE, WAVE_HEIGHT, WAVE_PERIOD, custom_grain, dial_point,
-    dial_step, dial_value, wave_points,
+    DIAL, DIAL_STEPS, WAVE_AMPLITUDE, WAVE_PERIOD, custom_grain, dial_point, dial_step, dial_value,
+    wave_points,
 };
-use bay_theme::design::{Roles, corner, space};
-use bay_widgets::ui::{Ring, focus_ring, ink};
+use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_widgets::ui::{Ring, focus_ring, ink, text};
 use bay_widgets::{color, grain_hash};
 use gpui::{
     AccessibleAction, App, Bounds, Context, Div, DragMoveEvent, Hsla, LineCap, MouseButton,
@@ -22,6 +22,8 @@ use super::SpacePanel;
 
 /// The wave's ends, kept clear of the thumb.
 const ENDS: f32 = 10.;
+/// As tall as the wave's thumb gets, so its name is right under it.
+const WAVE_HEIGHT: f32 = 38.;
 
 #[derive(Clone, Copy)]
 struct LookDrag {
@@ -145,17 +147,27 @@ impl SpacePanel {
 
     pub(super) fn look_controls(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
         let (intensity, grain) = self.dials();
-        let wave_width = (width - space::ROW - DIAL as f32).max(60.);
+        let wave_width = (width - space::BLOCK - DIAL as f32).max(60.);
+        // The slider says its name itself.
+        let named = |slider: Stateful<Div>, name: &'static str| {
+            div()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(space::HAIR))
+                .child(slider)
+                .child(text(TextRole::Support, r.text_second, name))
+        };
         div()
             .flex()
-            .items_center()
-            .gap(px(space::ROW))
-            .child(self.wave(wave_width, intensity, r, cx))
-            .child(self.dial(grain, r, cx))
+            .items_end()
+            .gap(px(space::BLOCK))
+            .child(named(self.wave(wave_width, intensity, r, cx), "Intensity"))
+            .child(named(self.dial(grain, r, cx), "Grain"))
     }
 
     fn wave(&self, width: f32, value: f64, r: &Roles, cx: &mut Context<Self>) -> Stateful<Div> {
-        let height = WAVE_HEIGHT as f32;
+        let height = WAVE_HEIGHT;
         let run = (width - 2. * ENDS).max(1.);
         let thumb_x = ENDS + value as f32 * run;
         let colors: Vec<Hsla> = self.colors().iter().map(|c| color(c).into()).collect();
@@ -163,7 +175,7 @@ impl SpacePanel {
         let points: Vec<(f32, f32)> = wave_points(
             f64::from(ENDS),
             f64::from(width - ENDS),
-            WAVE_HEIGHT,
+            f64::from(height),
             value,
             WAVE_AMPLITUDE,
             WAVE_PERIOD,

@@ -236,6 +236,7 @@ fn card(
                 .child(
                     IconButton::new("extension-panel-more", "ellipsis", "More Actions", r)
                         .size(IconButtonSize::Small)
+                        .disabled(more.is_none())
                         .on_click(move |_, _, cx| {
                             if let Some(ext) = &more {
                                 super::extension_menu(&w1, ext, cx);
@@ -249,7 +250,14 @@ fn card(
                 ),
         )
         .child(div().flex_none().h(px(0.5)).bg(ink(r.separator)))
-        .child(div().flex_1().min_h_0().bg(gpui::white()).children(native))
+        .child(
+            // An extension's page is made for a white ground; until it's there, the panel keeps its own.
+            div()
+                .flex_1()
+                .min_h_0()
+                .when(native.is_some(), |d| d.bg(gpui::white()))
+                .children(native),
+        )
         .into_any_element()
 }
 

@@ -2,7 +2,7 @@
 
 use bay_theme::design::{
     Depth, Ground, MARK_CONTRAST, Roles, TEXT_CONTRAST, TEXT_CONTRAST_INCREASED, TextRole,
-    contrast, contrast_on, corner, over,
+    contrast, contrast_on, corner, letter_shades, over,
 };
 use bay_theme::{Rgba, theme_for};
 
@@ -171,4 +171,19 @@ fn a_page_is_opaque_even_in_a_glass_window() {
         let Rgba { a, .. } = bay_theme::parse_color(theme_for(key).page_color()).unwrap();
         assert_eq!(a, 1.);
     }
+}
+
+#[test]
+fn a_sites_letter_reads_on_its_own_tile_and_neighbours_look_apart() {
+    for dark in [false, true] {
+        let tiles: Vec<[Rgba; 2]> = ('A'..='Z')
+            .map(|letter| letter_shades(&letter.to_string(), dark).unwrap())
+            .collect();
+        for [tile, letter] in &tiles {
+            assert!(contrast(*letter, *tile) >= 4.5);
+        }
+        assert!(tiles.windows(2).all(|pair| pair[0][0] != pair[1][0]));
+    }
+    assert_eq!(letter_shades("4", false), None);
+    assert_eq!(letter_shades("", true), None);
 }

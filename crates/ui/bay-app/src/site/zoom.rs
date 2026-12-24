@@ -1,7 +1,7 @@
 //! Page zoom: the address field's button while the page isn't at 100%, its bubble
 //! (− and + with Reset) and the stepper Site Controls shows.
 
-use bay_runtime::site::zoom::{label, percent};
+use bay_runtime::site::zoom::{indicator_shown, label, percent};
 use bay_theme::Theme;
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::ui::{Button, ButtonKind, ButtonSize, IconButton, IconButtonSize, text};
@@ -90,6 +90,7 @@ pub fn bubble(
         .child(
             Button::new("zoom-reset", "Reset", r)
                 .size(ButtonSize::Small)
+                .disabled(!indicator_shown(zoom))
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
                     step(&shell, &tab, 0, cx);

@@ -404,11 +404,11 @@ impl EaselPage {
         }
     }
 
-    fn modifiers(m: gpui::Modifiers) -> Modifiers {
+    fn modifiers(m: gpui::Modifiers, cx: &App) -> Modifiers {
         Modifiers {
             shift: m.shift,
             option: m.alt,
-            command: m.platform,
+            command: m.secondary(cx),
         }
     }
 
@@ -426,7 +426,7 @@ impl EaselPage {
         self.editor.pointer_down(
             at,
             Press {
-                modifiers: Self::modifiers(event.modifiers),
+                modifiers: Self::modifiers(event.modifiers, cx),
                 button,
                 click_count: event.click_count,
             },
@@ -626,7 +626,7 @@ impl EaselPage {
             "down" => "ArrowDown".into(),
             other => other.to_owned(),
         };
-        if self.editor.key_down(&key, Self::modifiers(k.modifiers)) {
+        if self.editor.key_down(&key, Self::modifiers(k.modifiers, cx)) {
             cx.stop_propagation();
         }
         self.sync(window, cx);
@@ -642,7 +642,7 @@ impl EaselPage {
     fn scrolled(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(16.));
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
-        if event.modifiers.platform || event.modifiers.alt {
+        if event.modifiers.secondary(cx) || event.modifiers.alt {
             let at = self.local(event.position);
             self.editor.zoom_by((dy * 0.01).exp(), Some(at));
         } else {
@@ -684,7 +684,7 @@ impl EaselPage {
             return show(
                 cx,
                 &self.window_id,
-                Toast::plain("Enter a Web Address")
+                Toast::plain("Enter a web address")
                     .message("Links must start with https:// or http://."),
             );
         }
@@ -944,7 +944,7 @@ impl EaselPage {
 
     /// Add Link: asks for the address.
     fn ask_link(&self, window: &mut Window, cx: &mut Context<Self>) {
-        let options = bay_runtime::prompts::dialog::PromptOptions::new("Add Link", "Add")
+        let options = bay_runtime::prompts::dialog::PromptOptions::new("Add link", "Add")
             .message("Paste the address of a webpage.")
             .placeholder("https://")
             .within(&self.window_id);

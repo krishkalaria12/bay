@@ -29,7 +29,7 @@ pub enum Popover {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Preview {
     pub link: LinkHeld,
-    pub summary: Option<String>,
+    pub summary: Option<link_preview::Summary>,
     /// Which request it is: an answer for an older one is dropped.
     pub generation: u64,
 }
@@ -181,7 +181,12 @@ impl SiteTabs {
     }
 
     /// The preview's page answered: its summary, unless a newer preview or none is shown now.
-    pub fn preview_answered(&mut self, tab_id: &str, generation: u64, summary: String) -> bool {
+    pub fn preview_answered(
+        &mut self,
+        tab_id: &str,
+        generation: u64,
+        summary: link_preview::Summary,
+    ) -> bool {
         match self.tabs.get_mut(tab_id).and_then(|t| t.preview.as_mut()) {
             Some(p) if p.generation == generation => {
                 p.summary = Some(summary);
@@ -379,12 +384,13 @@ mod tests {
             panic!("no fetch");
         };
         assert_eq!(url, "https://b.test/");
-        assert!(!s.preview_answered("t", first, "old".into()));
-        assert!(s.preview_answered("t", second, "new".into()));
+        let summary = link_preview::Summary::note;
+        assert!(!s.preview_answered("t", first, summary("old")));
+        assert!(s.preview_answered("t", second, summary("new")));
         let preview = s.get("t").unwrap().preview.clone().unwrap();
-        assert_eq!(preview.summary.as_deref(), Some("new"));
+        assert_eq!(preview.summary, Some(summary("new")));
         s.clear_preview("t");
-        assert!(!s.preview_answered("t", second, "late".into()));
+        assert!(!s.preview_answered("t", second, summary("late")));
     }
 
     #[test]

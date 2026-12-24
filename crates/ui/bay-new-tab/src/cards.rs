@@ -114,7 +114,14 @@ pub(super) fn dismiss_check_in(cx: &mut App) {
     cx.refresh_windows();
 }
 
-pub fn render(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> Vec<AnyElement> {
+/// The page's cards. A banner gives its place to Personalize while that's open.
+pub fn render(
+    view: &NewTab,
+    theme: &Theme,
+    size: (f32, f32),
+    personalizing: bool,
+    cx: &mut App,
+) -> Vec<AnyElement> {
     start(cx);
     let onboarding = onboarding();
     if onboarding["completedAt"].is_null() {
@@ -132,7 +139,9 @@ pub fn render(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> V
     if notes {
         out.extend(super::postcard::card(view, theme, size, cx));
     }
-    if let Some(banner) = model::banner(&onboarding, now(), notes, || view.host.ask_done()) {
+    if !personalizing
+        && let Some(banner) = model::banner(&onboarding, now(), notes, || view.host.ask_done())
+    {
         out.push(super::banners::render(
             view,
             theme,
@@ -145,6 +154,7 @@ pub fn render(view: &NewTab, theme: &Theme, size: (f32, f32), cx: &mut App) -> V
 
 pub(super) fn open_page(window: &str, cx: &mut App) {
     super::postcard::reset(window, cx);
+    super::close_bar(window, cx);
     cx.default_global::<Cards>().page = Some(window.to_owned());
     retire(cx);
 }

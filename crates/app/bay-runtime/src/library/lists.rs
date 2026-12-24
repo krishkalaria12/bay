@@ -4,10 +4,9 @@
 use bay_state::Browser;
 use bay_state::model::{Download, Tab, TabSnapshot, internal_page_of};
 use bay_state::store::is_incognito_space;
-use chrono::{Datelike, Local, TimeZone, Timelike};
 
 use super::doc::{Easel, LibraryData, LibraryMedia};
-use crate::history_page::{host_label, matches_query};
+use crate::history_page::{host_label, matches_query, site_beside};
 use crate::site::address::own_page;
 
 /// The Library button combines active transfers by byte count, including paused ones.
@@ -414,6 +413,15 @@ impl ArchiveEntry {
     }
 }
 
+/// "No tabs", "1 tab", "3 tabs".
+pub fn tab_count(count: usize) -> String {
+    match count {
+        0 => "No tabs".to_owned(),
+        1 => "1 tab".to_owned(),
+        n => format!("{n} tabs"),
+    }
+}
+
 fn snapshot_title(t: &TabSnapshot) -> String {
     [t.custom_title.as_deref(), Some(t.title.as_str())]
         .into_iter()
@@ -472,14 +480,14 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
             .map(str::to_owned)
             .or_else(|| Some(host_label(&t.url)).filter(|h| !h.is_empty()))
             .unwrap_or_else(|| "New Tab".into());
+        let mut detail = format!("{} · {how}", space_name(&t.space_id));
+        if let Some(site) = site_beside(&title, &t.url) {
+            detail = format!("{detail} · {site}");
+        }
         entries.push(ArchiveEntry {
             id: entry.id.clone(),
             title,
-            detail: format!(
-                "{} · {how} · {}",
-                space_name(&t.space_id),
-                host_label(&t.url)
-            ),
+            detail,
             at: entry.closed_at.0,
             icon: "archivebox",
             cleaned,
@@ -503,9 +511,9 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
                 entry.group.name.clone()
             },
             detail: format!(
-                "{} · {} tabs · {}",
+                "{} · {} · {}",
                 space_name(&first.space_id),
-                tabs.len(),
+                tab_count(tabs.len()),
                 list(&tabs)
             ),
             at: entry.closed_at.0,
@@ -524,9 +532,9 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
             id: entry.id.clone(),
             title: "Closed window".into(),
             detail: format!(
-                "{} · {} tabs · {}",
+                "{} · {} · {}",
                 space_name(&entry.window.space_id),
-                tabs.len(),
+                tab_count(tabs.len()),
                 list(&tabs)
             ),
             at: entry.closed_at.0,
@@ -539,7 +547,11 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
     let any_small = entries.iter().any(|e| e.small);
     let mut shown: Vec<ArchiveEntry> = entries
         .into_iter()
-        .filter(|e| (!only_small || e.small) && matches_query(query, &[&e.title, &e.detail]))
+        .filter(|e| !only_small || e.small)
+        .filter(|e| {
+            let url = e.tab.as_ref().map_or("", |t| t.url.as_str());
+            matches_query(query, &[&e.title, &e.detail, url])
+        })
         .collect();
     shown.sort_by(|a, b| b.at.total_cmp(&a.at));
     (shown, any_small)
@@ -564,32 +576,6 @@ pub fn file_kind(name: &str) -> String {
         _ => return ext.to_ascii_uppercase(),
     };
     kind.into()
-}
-
-fn local(ms: f64) -> chrono::DateTime<Local> {
-    Local
-        .timestamp_millis_opt(ms as i64)
-        .single()
-        .unwrap_or_else(Local::now)
-}
-
-/// The date as JavaScript's toLocaleDateString writes it in English: "11/29/2026".
-pub fn date_label(ms: f64) -> String {
-    let d = local(ms);
-    format!("{}/{}/{}", d.month(), d.day(), d.year())
-}
-
-/// The moment as toLocaleString writes it in English: "11/29/2026, 4:05:09 PM".
-pub fn date_time_label(ms: f64) -> String {
-    let d = local(ms);
-    let (pm, hour) = d.hour12();
-    format!(
-        "{}, {hour}:{:02}:{:02} {}",
-        date_label(ms),
-        d.minute(),
-        d.second(),
-        if pm { "PM" } else { "AM" }
-    )
 }
 
 #[cfg(test)]

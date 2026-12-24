@@ -253,6 +253,14 @@ fn look(e: &Editor, b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> AnyElemen
     let has = b.color.is_some();
     let current = b.color.clone().unwrap_or_default();
     let edits = super::elements::read(b, cx);
+    let script = crate::library::state(cx).map(|s| model::script(&s.boosts.0, &e.id).code);
+    let written: Vec<&str> = [
+        ("CSS", b.css.as_str()),
+        ("JavaScript", script.as_deref().unwrap_or_default()),
+    ]
+    .into_iter()
+    .filter_map(|(name, code)| (!code.trim().is_empty()).then_some(name))
+    .collect();
     div()
         .flex()
         .flex_col()
@@ -314,8 +322,8 @@ fn look(e: &Editor, b: &Boost, r: &Roles, cx: &mut Context<Editor>) -> AnyElemen
                         .size(TextRole::Body.size())
                         .color(ink(r.icon)),
                 )
-                .when(!b.css.trim().is_empty(), |row| {
-                    row.control(text(TextRole::Support, r.text_second, "CSS"))
+                .when(!written.is_empty(), |row| {
+                    row.control(text(TextRole::Support, r.text_second, written.join(" · ")))
                 })
                 .opens()
                 .on_click(
@@ -485,6 +493,7 @@ fn element_edits(
                 layout,
                 r,
             )
+            .icon("arrow.up.left.and.arrow.down.right")
             .on_click(cx.listener(|e, _, _, cx| e.picking("layout", cx))),
         )
         .when(zapping, |d| {

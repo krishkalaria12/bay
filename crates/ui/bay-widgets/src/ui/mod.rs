@@ -43,7 +43,10 @@ pub use field::{Field, labelled, style_field};
 pub use list::{ListRow, Progress, Tab, group_slice};
 pub use look::{ColorDot, PictureInks, color_dot, layout_picker, picture_frame};
 pub use mark::{Spinner, key_hint, letter_tile};
-pub use page::{Notice, by_width, column, column_margin, page_header, picked_count};
+pub use page::{
+    Notice, by_width, column, column_margin, gallery_column, gallery_margin, page_header,
+    picked_count,
+};
 pub use panel::{
     Modal, Popover, Question, Side, Tile, dim, icon_tile, panel_heading, separator, solid_look,
     well,

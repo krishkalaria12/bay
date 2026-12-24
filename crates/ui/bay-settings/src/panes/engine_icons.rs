@@ -18,6 +18,7 @@ thread_local! { static ICONS: RefCell<Icons> = RefCell::default(); }
 pub(super) fn render(
     host: &Host,
     url: &str,
+    name: &str,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
@@ -40,7 +41,7 @@ pub(super) fn render(
             fetch(url, cx);
         }
     }
-    super::site_icon(host, url, roles, cx)
+    super::named_icon(host, url, name, 16., roles, cx)
 }
 
 fn fetch(url: &str, cx: &mut Context<SettingsWindow>) {

@@ -3,8 +3,10 @@
 
 use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
+use bay_theme::design::Ground;
+use bay_widgets::ui::letter_tile;
 use bay_widgets::{Icon, color};
-use gpui::{AnyElement, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, div, prelude::*, px};
 
 /// assets/new-tab-bay.svg drawn at `size`: the app icon's sun over its horizon and a fainter line below, in white or
 /// black at 40 %.
@@ -45,9 +47,6 @@ pub fn new_tab_mark(size: f32, dark: bool) -> AnyElement {
         .into_any_element()
 }
 
-/// How strong the tile behind a letter is, of the letter's own color.
-const TILE_FILL: f32 = 0.2;
-
 /// The symbol of the app's own page, else the host's initial on a rounded tile, or a globe for an address without one
 /// (FaviconFallback).
 pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
@@ -68,31 +67,13 @@ pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
             .into_any_element();
     }
     let tile = (size * 14. / 16.).round();
-    let letter = color(&theme.icon);
-    let fill = gpui::Rgba {
-        a: letter.a * TILE_FILL,
-        ..letter
-    };
     div()
         .size(px(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .child(
-            div()
-                .size(px(tile))
-                .rounded(px(tile * 0.32))
-                .bg(fill)
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_size(px((tile * 0.64).round()))
-                .line_height(px(tile))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(letter)
-                .child(SharedString::from(initial)),
-        )
+        .child(letter_tile(&theme.roles(Ground::Window), &initial, tile))
         .into_any_element()
 }
 

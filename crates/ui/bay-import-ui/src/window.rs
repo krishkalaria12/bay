@@ -7,31 +7,38 @@ use std::time::Duration;
 use bay_host::HostExt;
 use bay_runtime::import_flow::{
     self as logic, BrowserSource, DIA_NOT_SHARED, DiaStatus, KINDS, Status, Step, kind_symbol,
-    plural,
+    kind_title, listed,
 };
+use bay_runtime::settings_panes::plural;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::{
-    Button, ButtonKind, ButtonSize, Checkbox, Field, Notice, Row, Select, Spinner, group, ink,
-    letter_tile, style_field, text,
+    Button, ButtonKind, ButtonSize, Checkbox, Field, Row, Select, Spinner, group, ink, letter_tile,
+    section_header, style_field, text,
 };
 use bay_widgets::{Icon, MenuItem, color};
 use gpui::{
     AnimationExt, AnyElement, App, AppContext, Context, Div, Entity, FocusHandle, Focusable,
     InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px,
+    StatefulInteractiveElement, Styled, Window, div, img, prelude::FluentBuilder, px, relative,
 };
 
 use bay_parts::import::ImportFlow;
 
 /// The strip along the top that moves the window.
 const DRAG_BAR: f32 = 40.;
-/// A profile's or a space's picture, and a browser's where it hands its data over.
+/// A profile's or a space's picture, and the one over a step's title.
 const PICTURE: f32 = 28.;
-const HANDOFF: f32 = 56.;
-/// The widest a centered message gets.
-const MESSAGE: f32 = 420.;
+const HEAD_PICTURE: f32 = 56.;
+/// The widest what's said in the middle gets.
+const MESSAGE: f32 = 460.;
+/// How large the symbol of how things stand is.
+const SYMBOL: f32 = 46.;
+/// How wide the primary password's field is.
+const PASSWORD: f32 = 280.;
+/// How many kinds of data stand side by side.
+const KINDS_ACROSS: f32 = 3.;
 /// How much later each row of the progress list comes in than the one over it, in seconds.
 const STAGGER: f64 = motion::HOVER / 2.;
 
@@ -54,12 +61,15 @@ pub struct ImportWindow {
 
 type Cx<'a> = Context<'a, ImportWindow>;
 
-/// One step: its content, its bar of buttons, and what Return and Escape do in it.
+/// One step: its content, in the middle of the window; its bar of buttons, which leads back at its start and on at its
+/// end; and what Return and Escape do in it.
 struct Screen {
     content: Vec<AnyElement>,
     footer: Vec<AnyElement>,
     main: Option<Press>,
     leave: Press,
+    /// Its content starts at the top, so what a choice adds under it doesn't move it.
+    grows: bool,
 }
 
 impl Screen {
@@ -70,11 +80,17 @@ impl Screen {
             footer,
             main: None,
             leave: close(),
+            grows: false,
         }
     }
 
     fn main(mut self, main: Option<Press>) -> Self {
         self.main = main;
+        self
+    }
+
+    fn grows(mut self) -> Self {
+        self.grows = true;
         self
     }
 
@@ -230,7 +246,12 @@ impl Render for ImportWindow {
         }
         let screen = match step {
             Step::Loading => Screen::new(
-                vec![Notice::loading("Looking for other browsers", &roles).into_any_element()],
+                vec![head(
+                    &roles,
+                    Some(busy(&roles)),
+                    "Looking for other browsers",
+                    "",
+                )],
                 vec![spacer(), cancel(&roles)],
             ),
             Step::Choose => self.choose(&roles, cx),
@@ -256,10 +277,9 @@ impl Render for ImportWindow {
                 _ => true,
             })
             .map(|problem| {
-                text(TextRole::Body, roles.problem, problem)
+                centered(text(TextRole::Body, roles.problem, problem))
                     .id("import-problem")
                     .role(gpui::Role::Alert)
-                    .mt(px(space::ROW))
             });
         let caption_buttons = bay_platform::caption::render_buttons(
             "import",
@@ -291,13 +311,22 @@ impl Render for ImportWindow {
                     .overflow_y_scroll()
                     .track_scroll(&self.scroll)
                     .px(px(space::WIDE))
-                    .pt(px(DRAG_BAR + space::LABEL))
+                    .pt(px(DRAG_BAR))
                     .pb(px(space::GROUP))
                     .child(
                         div()
                             .w_full()
+                            .min_h_full()
                             .flex()
                             .flex_col()
+                            .map(|d| {
+                                if screen.grows {
+                                    d.pt(px(space::GROUP))
+                                } else {
+                                    d.justify_center()
+                                }
+                            })
+                            .gap(px(space::GROUP))
                             .children(screen.content)
                             .children(problem),
                     ),
@@ -396,50 +425,72 @@ impl ImportWindow {
 
     fn choose(&self, roles: &Roles, cx: &App) -> Screen {
         let flow = self.flow.read(cx);
-        let mut content = vec![heading(
-            roles,
-            "Import from another browser",
-            "Import once and stay in your flow. Your tabs, passwords, bookmarks and history come with you, and you stay signed in.",
-            false,
-        )];
+        let choose_file = |kind| {
+            let flow = self.flow.clone();
+            let press: Press =
+                Rc::new(move |window, cx| flow.update(cx, |f, cx| f.choose_html(window, cx)));
+            (
+                button(roles, "html", "Open Bookmarks File…", kind, press.clone()),
+                press,
+            )
+        };
         if flow.browsers.is_empty() {
-            let notice = match &flow.error {
-                Some(problem) => Notice::error(problem.clone(), roles),
-                None => Notice::empty("globe", "No other browsers found", roles).detail(
-                    "There’s nothing to import on this device. You can still open a bookmarks HTML file.",
+            let head = match &flow.error {
+                Some(problem) => head(
+                    roles,
+                    Some(symbol("exclamationmark.triangle.fill", roles.problem)),
+                    "Couldn’t look for other browsers",
+                    problem.clone(),
+                ),
+                None => head(
+                    roles,
+                    Some(symbol("globe", roles.text_faint)),
+                    "No other browsers found",
+                    "You can still bring in bookmarks from an HTML file.",
                 ),
             };
-            content.push(notice.into_any_element());
-        } else {
-            let rows = flow.browsers.iter().map(|b| {
-                let chosen = flow.source.as_ref().is_some_and(|s| s.id == b.id);
-                self.browser_row(roles, b, chosen)
-            });
-            content.push(
-                group(roles, rows)
-                    .id("import-browsers")
-                    .role(gpui::Role::RadioGroup)
-                    .aria_label("Browser")
-                    .into_any_element(),
-            );
+            let (file, press) = choose_file(ButtonKind::Main);
+            let mut footer = vec![spacer()];
+            footer.extend(self.target_picker(roles, cx));
+            footer.extend([cancel(roles), file.into_any_element()]);
+            return Screen::new(vec![head], footer).main(Some(press));
         }
+        let rows = flow.browsers.iter().map(|b| {
+            let chosen = flow.source.as_ref().is_some_and(|s| s.id == b.id);
+            self.browser_row(roles, b, chosen)
+        });
+        let mut content = vec![
+            head(
+                roles,
+                None,
+                "Import from another browser",
+                "Bring your tabs, passwords, bookmarks and history, and stay signed in.",
+            ),
+            group(roles, rows)
+                .id("import-browsers")
+                .role(gpui::Role::RadioGroup)
+                .aria_label("Browser")
+                .into_any_element(),
+        ];
         if let Some(s) = flow
             .source
             .as_ref()
             .filter(|s| !s.requires_export && !s.needs_full_disk_access)
         {
             let boxes = logic::offered_kinds(s).into_iter().map(|(kind, label)| {
-                Checkbox::new(
-                    SharedString::from(format!("kind-{kind}")),
-                    label,
-                    flow.kinds.contains(kind),
-                    roles,
+                div().flex_none().w(relative(1. / KINDS_ACROSS)).child(
+                    Checkbox::new(
+                        SharedString::from(format!("kind-{kind}")),
+                        label,
+                        flow.kinds.contains(kind),
+                        roles,
+                    )
+                    .on_click(self.pick(move |f, cx| f.toggle_kind(kind, cx))),
                 )
-                .on_click(self.pick(move |f, cx| f.toggle_kind(kind, cx)))
             });
             content.push(
                 div()
-                    .mt(px(space::GROUP))
+                    .px(px(space::ROW))
                     .flex()
                     .flex_col()
                     .gap(px(space::ITEM))
@@ -448,8 +499,7 @@ impl ImportWindow {
                         div()
                             .flex()
                             .flex_wrap()
-                            .gap_x(px(space::GROUP))
-                            .gap_y(px(space::ITEM))
+                            .gap_y(px(space::SMALL))
                             .children(boxes),
                     )
                     .children(
@@ -469,20 +519,11 @@ impl ImportWindow {
             ready,
             self.press(|f, cx| f.next(cx)),
         );
-        let html = button(
-            roles,
-            "html",
-            "Bookmarks HTML File…",
-            ButtonKind::Normal,
-            Rc::new({
-                let flow = self.flow.clone();
-                move |window, cx| flow.update(cx, |f, cx| f.choose_html(window, cx))
-            }),
-        );
-        let mut footer = vec![html.into_any_element(), spacer()];
+        let (file, _) = choose_file(ButtonKind::Normal);
+        let mut footer = vec![file.into_any_element(), spacer()];
         footer.extend(self.target_picker(roles, cx));
         footer.extend([cancel(roles), next.into_any_element()]);
-        Screen::new(content, footer).main(main)
+        Screen::new(content, footer).main(main).grows()
     }
 
     fn browser_row(&self, roles: &Roles, b: &BrowserSource, chosen: bool) -> AnyElement {
@@ -498,9 +539,16 @@ impl ImportWindow {
             })
             .when(b.needs_keychain, |d| {
                 d.child(
-                    Icon::new("lock")
-                        .size(TextRole::Badge.size())
-                        .color(ink(roles.icon)),
+                    div()
+                        .id("encrypted")
+                        .tooltip(bay_widgets::tooltip(
+                            "Some of it is encrypted, so your system may ask for your password",
+                        ))
+                        .child(
+                            Icon::new("lock")
+                                .size(TextRole::Badge.size())
+                                .color(ink(roles.icon)),
+                        ),
                 )
             });
         Row::new(b.name.clone(), roles)
@@ -538,25 +586,26 @@ impl ImportWindow {
             return Screen::new(Vec::new(), Vec::new());
         };
         let arc = source.is_arc();
-        let (title, about, more) = if arc {
+        let target = flow
+            .host
+            .store(cx)
+            .spaces
+            .get(&flow.target)
+            .map_or("this space", |space| space.name.as_str());
+        let (title, about) = if arc {
             (
-                "Select spaces to import",
-                "We’ll import your Arc spaces, tabs and folders to Bay.",
-                "Customize which spaces to bring over to Bay. Each space becomes a space in Bay.",
+                "Choose spaces to import",
+                "Each one becomes a space in Bay, with its tabs and folders.".to_owned(),
+            )
+        } else if source.profiles.len() > 1 {
+            (
+                "Choose profiles to import",
+                format!("The first goes into {target}. Each of the others becomes a new space."),
             )
         } else {
             (
-                if source.is_dia_tabs() {
-                    "Choose Dia profiles"
-                } else {
-                    "Choose profiles to import"
-                },
-                if source.is_dia_tabs() {
-                    "Select the profiles whose tabs you want to bring over."
-                } else {
-                    "Select the profiles you want to import."
-                },
-                "The first profile goes into your selected space. The others become new spaces.",
+                "Choose profiles to import",
+                format!("What’s in it goes into {target}."),
             )
         };
         let rows: Vec<AnyElement> = if arc {
@@ -604,10 +653,12 @@ impl ImportWindow {
                 .collect()
         };
         let content = vec![
-            heading(roles, title, about, false),
-            text(TextRole::Support, roles.text_second, more)
-                .mb(px(space::ITEM))
-                .into_any_element(),
+            head(
+                roles,
+                Some(source_picture(roles, Some(source), HEAD_PICTURE)),
+                title,
+                about,
+            ),
             group(roles, rows).into_any_element(),
         ];
         let ready = if arc {
@@ -637,42 +688,35 @@ impl ImportWindow {
         let name = &source.name;
         let (why, what) = if cfg!(target_os = "macos") {
             (
-                if flow.source_profiles.len() > 1 {
-                    "Some data is encrypted, so macOS will ask for your computer password once for each selected profile."
-                } else {
-                    "Some data is encrypted, so macOS will ask for your computer password to bring it securely into Bay."
-                }
-                .to_owned(),
                 format!(
-                    "macOS may ask whether Bay can use “{name} Safe Storage” from your keychain: it’s the key {name} encrypts passwords, cookies and cards with. Click Allow. Your data stays on this Mac."
+                    "{name} encrypts your passwords, cookies and cards. macOS asks for your computer password{} before Bay can bring them over.",
+                    if flow.source_profiles.len() > 1 {
+                        ", once for each profile,"
+                    } else {
+                        ""
+                    }
+                ),
+                format!(
+                    "It may ask about “{name} Safe Storage”, the key they’re encrypted with. Click Allow. Your data stays on this Mac."
                 ),
             )
         } else {
             (
                 format!(
-                    "Some data is encrypted. Bay opens it with the key {name} keeps on this device."
+                    "{name} encrypts your passwords, cookies and cards. Bay opens them with the key {name} keeps on this device."
                 ),
                 "Your system may ask for your password first. Your data stays on this device."
                     .to_owned(),
             )
         };
         let content = vec![
-            heading(
+            head(
                 roles,
-                "Unlock your data for import",
-                "Bay can securely import logins, cookies and cards from your previous browser, so you stay signed in and don’t have to enter your passwords again.",
-                false,
+                Some(handoff(roles, source, "lock.fill")),
+                "Unlock your data",
+                why,
             ),
-            div()
-                .mt(px(space::ITEM))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(space::BLOCK))
-                .child(handoff(roles, Some(source), "lock.fill"))
-                .child(centered(text(TextRole::Body, roles.text, why)))
-                .child(centered(text(TextRole::Support, roles.text_second, what)))
-                .into_any_element(),
+            fine_print(roles, what),
         ];
         let back = self.step_to(if source.profiles.len() > 1 || source.is_arc() {
             Step::Profiles
@@ -705,160 +749,139 @@ impl ImportWindow {
     }
 
     fn safari(&self, roles: &Roles, cx: &App) -> Screen {
-        let (content, main) = if self.flow.read(cx).full_disk_access {
-            self.safari_granted(roles, cx)
-        } else {
-            let (steps, main) = self.disk_access_steps(roles);
-            let content = vec![
-                heading(
-                    roles,
-                    "Give Bay access to Safari",
-                    "To import Safari’s bookmarks, history and tabs directly, Bay needs Full Disk Access.",
-                    false,
-                ),
-                steps,
-                text(
-                    TextRole::Section,
-                    roles.text,
-                    "Or import everything, passwords included, from an export file",
-                )
-                .mb(px(space::SMALL))
-                .into_any_element(),
-                numbered(
-                    roles,
-                    &[
-                        "Open Safari",
-                        "Choose File › Export Browsing Data to File",
-                        "Bring the .zip file here",
-                    ],
-                )
-                .mb(px(space::ROW))
-                .into_any_element(),
-                self.file_drop(roles),
-            ];
-            (content, main)
-        };
         let back = self.step_to(Step::Choose);
         let mut footer = vec![back_button(roles, &back), spacer()];
         footer.extend(self.target_picker(roles, cx));
-        footer.push(cancel(roles));
-        Screen::new(content, footer).main(main).leave(back)
-    }
-
-    fn safari_granted(&self, roles: &Roles, cx: &App) -> (Vec<AnyElement>, Option<Press>) {
         let flow = self.flow.read(cx);
-        let (direct, main) = main_button(
-            roles,
-            "safari-direct",
-            "Import from Safari",
-            true,
-            self.press(|f, cx| f.safari(None, cx)),
-        );
-        let picture = flow
-            .source
-            .as_ref()
-            .filter(|s| s.icon_path.is_some())
-            .map(|source| source_picture(roles, Some(source), space::WIDE));
-        let data = Row::new("Bookmarks, history, Reading List and tabs", roles)
-            .detail("Full Disk Access is on.")
-            .when_some(picture, Row::icon)
-            .control(direct);
-        let cookies = Checkbox::new(
-            "safari-cookies",
-            "Cookies (stay signed in)",
-            flow.safari_cookies,
-            roles,
-        )
-        .on_click(self.pick(|f, cx| {
-            f.safari_cookies = !f.safari_cookies;
-            cx.notify();
-        }));
+        let picture = source_picture(roles, flow.source.as_ref(), HEAD_PICTURE);
+        if flow.full_disk_access {
+            let (import, main) = main_button(
+                roles,
+                "safari-direct",
+                "Import",
+                true,
+                self.press(|f, cx| f.safari(None, cx)),
+            );
+            footer.push(import.into_any_element());
+            let cookies = Row::new("Cookies", roles)
+                .detail("Keep you signed in")
+                .check(flow.safari_cookies)
+                .on_click(
+                    "safari-cookies",
+                    self.pick(|f, cx| {
+                        f.safari_cookies = !f.safari_cookies;
+                        cx.notify();
+                    }),
+                );
+            let content = vec![
+                head(
+                    roles,
+                    Some(picture),
+                    "Import from Safari",
+                    "Full Disk Access is on, so Bay can read Safari directly.",
+                ),
+                group(
+                    roles,
+                    [
+                        Row::new("Bookmarks, history, Reading List and tabs", roles)
+                            .into_any_element(),
+                        cookies.into_any_element(),
+                    ],
+                )
+                .into_any_element(),
+                self.export_file(roles, "Passwords and cards come from an export file"),
+            ];
+            return Screen::new(content, footer).main(main).leave(back);
+        }
+        let (open, main) = open_settings(roles, "disk");
+        footer.extend([self.check_disk_access(roles), open]);
         let content = vec![
-            heading(
+            head(
                 roles,
-                "Import from Safari",
-                "Bay can read Safari directly. Bring your bookmarks, history, Reading List, open tabs and sign-ins into Bay.",
-                false,
+                Some(picture),
+                "Give Bay access to Safari",
+                "macOS protects Safari’s data from other apps, so Bay needs Full Disk Access to read it.",
             ),
-            group(
+            numbered(roles, &DISK_ACCESS),
+            self.export_file(
                 roles,
-                [
-                    data.into_any_element(),
-                    Row::new("Cookies", roles)
-                        .content(cookies)
-                        .into_any_element(),
-                ],
-            )
-            .mb(px(space::GROUP))
-            .into_any_element(),
-            text(
-                TextRole::Support,
-                roles.text_second,
-                "Bay can’t read Safari’s passwords and payment cards directly. Import them from an export file:",
-            )
-            .mb(px(space::SMALL))
-            .into_any_element(),
-            self.file_drop(roles),
+                "Or bring it all in an export file, passwords included",
+            ),
         ];
-        (content, main)
+        Screen::new(content, footer).main(main).leave(back)
     }
 
     fn access(&self, roles: &Roles, cx: &App) -> Screen {
-        let name = self
-            .flow
-            .read(cx)
-            .source
-            .as_ref()
-            .map_or("your browser", |s| s.name.as_str());
-        let (steps, main) = self.disk_access_steps(roles);
+        let source = self.flow.read(cx).source.as_ref();
+        let name = source.map_or("your browser", |s| s.name.as_str());
         let content = vec![
-            heading(
+            head(
                 roles,
+                Some(source_picture(roles, source, HEAD_PICTURE)),
                 format!("Give Bay access to {name}"),
                 format!(
-                    "macOS protects {name}’s data from other apps. To import your bookmarks, history, tabs, passwords and cookies, Bay needs Full Disk Access."
+                    "macOS protects {name}’s data from other apps, so Bay needs Full Disk Access to read it."
                 ),
-                false,
             ),
-            steps,
+            numbered(roles, &DISK_ACCESS),
         ];
         let back = self.step_to(Step::Choose);
-        let footer = vec![back_button(roles, &back), spacer(), cancel(roles)];
+        let (open, main) = open_settings(roles, "disk");
+        let footer = vec![
+            back_button(roles, &back),
+            spacer(),
+            self.check_disk_access(roles),
+            open,
+        ];
         Screen::new(content, footer).main(main).leave(back)
+    }
+
+    fn check_disk_access(&self, roles: &Roles) -> AnyElement {
+        button(
+            roles,
+            "safari-check",
+            "Check Again",
+            ButtonKind::Normal,
+            self.press(|f, cx| f.recheck_access(cx)),
+        )
+        .into_any_element()
     }
 
     fn dia(&self, roles: &Roles, cx: &App) -> Screen {
         let flow = self.flow.read(cx);
-        if flow.source.is_none() {
+        let Some(source) = &flow.source else {
             return Screen::new(Vec::new(), Vec::new());
-        }
-        let again = |id: &'static str, title: &'static str| {
+        };
+        let picture = || Some(source_picture(roles, Some(source), HEAD_PICTURE));
+        let again = |title: &'static str| {
             button(
                 roles,
-                id,
+                "dia-check",
                 title,
                 ButtonKind::Normal,
                 self.press(|f, cx| f.refresh_dia(cx)),
             )
+            .into_any_element()
         };
-        let mut allow = None;
-        let (content, main) = match flow.dia_status {
+        let (content, buttons, main) = match flow.dia_status {
             DiaStatus::Checking | DiaStatus::Reading => (
-                vec![heading(
+                vec![head(
                     roles,
+                    Some(busy(roles)),
                     "Reading Dia’s tabs",
-                    "Asking Dia for its profiles, open tabs and pinned tabs…",
-                    true,
+                    "Asking Dia for its profiles, open tabs and pinned tabs",
                 )],
+                Vec::new(),
                 None,
             ),
             DiaStatus::NotInstalled => (
-                vec![heading(
+                vec![head(
                     roles,
+                    picture(),
                     "Dia isn’t installed",
                     "Install Dia and open it to import its tabs into Bay.",
-                    false,
                 )],
+                Vec::new(),
                 None,
             ),
             DiaStatus::NotRunning => {
@@ -869,22 +892,16 @@ impl ImportWindow {
                     true,
                     self.press(|f, cx| f.open_dia(cx)),
                 );
-                let content = vec![
-                    heading(
+                (
+                    vec![head(
                         roles,
+                        picture(),
                         "Open Dia to import its tabs",
-                        "Bay asks Dia for its tabs, so Dia has to be open. Open it and the import goes on by itself.",
-                        false,
-                    ),
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(space::ITEM))
-                        .child(open)
-                        .child(again("dia-check", "Check Again"))
-                        .into_any_element(),
-                ];
-                (content, main)
+                        "Bay asks Dia for its tabs, so Dia has to be open. The import then goes on by itself.",
+                    )],
+                    vec![again("Check Again"), open.into_any_element()],
+                    main,
+                )
             }
             DiaStatus::NotDetermined => {
                 let asking = flow.unlocking;
@@ -895,112 +912,97 @@ impl ImportWindow {
                     true,
                     self.press(|f, cx| f.dia(cx)),
                 );
-                allow = Some(
-                    next.busy(asking)
-                        .when(asking, |next| next.name("Waiting for macOS"))
-                        .into_any_element(),
-                );
-                let content = vec![
-                    heading(
-                        roles,
-                        "Allow Bay to read Dia’s tabs",
-                        "Dia shares its tabs through AppleScript, and macOS asks you before an app can use it.",
-                        false,
-                    ),
-                    div()
-                        .mt(px(space::ITEM))
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .gap(px(space::BLOCK))
-                        .child(handoff(roles, flow.source.as_ref(), "square.on.square"))
-                        .child(centered(text(
-                            TextRole::Body,
-                            roles.text,
-                            "When you continue, macOS asks whether “Bay” may control “Dia”. Click Allow, and Bay asks Dia for its profiles, open tabs and pinned tabs. It only reads them: nothing in Dia changes.",
-                        )))
-                        .child(centered(text(
-                            TextRole::Support,
-                            roles.text_second,
-                            DIA_NOT_SHARED,
-                        )))
-                        .into_any_element(),
-                ];
-                (content, main.filter(|_| !asking))
+                let next = next
+                    .busy(asking)
+                    .when(asking, |next| next.name("Waiting for macOS"));
+                (
+                    vec![
+                        head(
+                            roles,
+                            Some(handoff(roles, source, "square.on.square")),
+                            "Allow Bay to read Dia’s tabs",
+                            "macOS asks whether “Bay” may control “Dia”. Click Allow. Bay only reads its profiles and tabs: nothing in Dia changes.",
+                        ),
+                        fine_print(roles, DIA_NOT_SHARED),
+                    ],
+                    vec![next.into_any_element()],
+                    main.filter(|_| !asking),
+                )
             }
             DiaStatus::Denied => {
-                let (steps, main) = settings_steps(
-                    roles,
-                    &[
-                        "Click “Open Automation Settings” below",
-                        "Under Bay, turn on Dia",
-                        "Come back here, and Bay continues by itself",
+                let (open, main) = open_settings(roles, "automation");
+                (
+                    vec![
+                        head(
+                            roles,
+                            picture(),
+                            "Bay can’t read Dia’s tabs",
+                            "macOS doesn’t let Bay control Dia yet. You can allow it in System Settings.",
+                        ),
+                        numbered(
+                            roles,
+                            &[
+                                "Open System Settings below",
+                                "Under Automation, turn on Dia for Bay",
+                                "Come back here, and Bay goes on by itself",
+                            ],
+                        ),
                     ],
-                    "Open Automation Settings",
-                    "automation",
-                    again("dia-check", "Check Again"),
-                );
-                let content = vec![
-                    heading(
-                        roles,
-                        "Bay can’t read Dia’s tabs",
-                        "macOS doesn’t allow Bay to control Dia. You can allow it in System Settings › Privacy & Security › Automation.",
-                        false,
-                    ),
-                    steps,
-                ];
-                (content, main)
+                    vec![again("Check Again"), open],
+                    main,
+                )
             }
             DiaStatus::Granted => (
-                vec![
-                    heading(roles, "Import tabs from Dia", DIA_NOT_SHARED, false),
-                    div()
-                        .flex()
-                        .child(again("dia-again", "Try Again"))
-                        .into_any_element(),
-                ],
+                vec![head(
+                    roles,
+                    picture(),
+                    "Import tabs from Dia",
+                    DIA_NOT_SHARED,
+                )],
+                vec![again("Try Again")],
                 None,
             ),
         };
         let back = self.step_to(Step::Choose);
         let mut footer = vec![back_button(roles, &back), spacer()];
         footer.extend(self.target_picker(roles, cx));
-        footer.push(cancel(roles));
-        footer.extend(allow);
+        footer.extend(buttons);
         Screen::new(content, footer).main(main).leave(back)
     }
 
     fn progress(&self, roles: &Roles, cx: &App) -> Screen {
         let flow = self.flow.read(cx);
-        let name = if flow.is_dia_tabs() {
-            "Dia"
+        let title = if flow.is_dia_tabs() {
+            "Importing from Dia".to_owned()
         } else {
-            flow.source.as_ref().map_or("file", |s| s.name.as_str())
+            flow.source.as_ref().map_or_else(
+                || "Importing your bookmarks".to_owned(),
+                |source| format!("Importing from {}", source.name),
+            )
         };
-        let about = if flow.preparing > 1 {
-            format!("Preparing {} profiles", flow.preparing)
-        } else {
-            "Preparing your profile".to_owned()
-        };
-        let rows = KINDS
+        let rows: Vec<AnyElement> = KINDS
             .iter()
             .filter_map(|(kind, title, _)| {
                 let status = flow.status.iter().find(|(k, _)| k == kind)?.1;
                 Some((*kind, *title, status))
             })
             .enumerate()
-            .map(|(index, (kind, title, status))| category_row(roles, kind, title, status, index));
-        let content = vec![
-            heading(roles, format!("Importing from {name}"), about, true),
-            text(
-                TextRole::Support,
-                roles.text_second,
-                "Hold on while we fetch your data…",
-            )
-            .mb(px(space::ROW))
-            .into_any_element(),
-            group(roles, rows).into_any_element(),
-        ];
+            .map(|(index, (kind, title, status))| category_row(roles, kind, title, status, index))
+            .collect();
+        // Until it says what it's on, the picture says that it works.
+        let picture = match &flow.source {
+            Some(source) if !rows.is_empty() => source_picture(roles, Some(source), HEAD_PICTURE),
+            _ => busy(roles),
+        };
+        let mut content = vec![head(
+            roles,
+            Some(picture),
+            title,
+            "Keep this window open until it’s done.",
+        )];
+        if !rows.is_empty() {
+            content.push(group(roles, rows).into_any_element());
+        }
         Screen::new(content, vec![spacer(), cancel(roles)])
     }
 
@@ -1009,37 +1011,32 @@ impl ImportWindow {
         let Some(source) = &flow.source else {
             return Screen::new(Vec::new(), Vec::new());
         };
-        let locked: Vec<&str> = flow.locked.iter().map(|p| p.name.as_str()).collect();
+        let locked: Vec<String> = flow.locked.iter().map(|p| p.name.clone()).collect();
         let content = vec![
-            heading(
+            head(
                 roles,
+                Some(handoff(roles, source, "lock.fill")),
                 format!("Enter {}’s primary password", source.name),
                 format!(
                     "Everything else from {} is in Bay. Its saved passwords are locked with the primary password you set in {}.",
-                    locked.join(", "),
+                    listed(&locked),
                     source.name
                 ),
-                false,
             ),
             div()
-                .mt(px(space::ITEM))
                 .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(space::BLOCK))
-                .child(handoff(roles, Some(source), "lock.fill"))
+                .justify_center()
                 .child(
-                    div().w(px(280.)).child(
+                    div().w(px(PASSWORD)).child(
                         Field::new(&self.password, roles)
                             .problem(flow.error.clone().map(SharedString::from)),
                     ),
                 )
-                .child(centered(text(
-                    TextRole::Support,
-                    roles.text_second,
-                    "It’s used once, to open the passwords on this device, and isn’t kept.",
-                )))
                 .into_any_element(),
+            fine_print(
+                roles,
+                "It’s used once, to open the passwords on this device, and isn’t kept.",
+            ),
         ];
         let ready = flow.unlocking || !self.password.read(cx).text().is_empty();
         let (import, main) = main_button(
@@ -1078,69 +1075,59 @@ impl ImportWindow {
         let flow = self.flow.read(cx);
         let failed = !flow.failures.is_empty();
         let summary = flow.counts.summary();
-        let brought = (!summary.is_empty()).then(|| format!("Imported {}.", summary.join(", ")));
-        let notes = (!flow.notes.is_empty())
-            .then(|| text(TextRole::Support, roles.text_second, flow.notes.join(" ")));
-        let content = if failed {
-            let (title, about) = if brought.is_some() {
-                (
-                    "Some data wasn’t imported",
-                    "Try again to bring over the rest.",
-                )
-            } else {
-                (
+        let brought = (!summary.is_empty()).then(|| format!("Imported {}.", listed(&summary)));
+        let mut content = if failed {
+            let (title, about) = match &brought {
+                Some(brought) => ("Some data wasn’t imported", brought.clone()),
+                None => (
                     "Couldn’t import your data",
-                    "Quit the other browser, then try again.",
-                )
+                    "Quit the other browser, then try again.".to_owned(),
+                ),
             };
+            let rows = flow.failures.iter().map(|failure| {
+                Row::new(kind_title(&failure.kind).to_owned(), roles)
+                    .icon(kind_picture(roles, &failure.kind))
+                    .when(!failure.profiles.is_empty(), |row| {
+                        row.detail(listed(&failure.profiles))
+                    })
+                    .status("Not imported")
+                    .control(
+                        Icon::new("exclamationmark.triangle.fill")
+                            .size(TextRole::PanelTitle.size())
+                            .color(ink(roles.problem)),
+                    )
+                    .into_any_element()
+            });
             vec![
-                heading(roles, title, about, false),
+                head(
+                    roles,
+                    Some(symbol("exclamationmark.triangle.fill", roles.problem)),
+                    title,
+                    about,
+                ),
                 div()
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::TIGHT))
-                    .child(text(TextRole::Section, roles.text, "What wasn’t imported"))
-                    .children(
-                        logic::failure_lines(&flow.failures)
-                            .into_iter()
-                            .map(|line| text(TextRole::Body, roles.text_second, line)),
-                    )
-                    .into_any_element(),
-                div()
-                    .mt(px(space::ROW))
-                    .flex()
-                    .flex_col()
-                    .gap(px(space::ITEM))
-                    .children(
-                        brought.map(|brought| text(TextRole::Body, roles.text_second, brought)),
-                    )
-                    .children(notes)
-                    .child(text(
-                        TextRole::Support,
-                        roles.text_second,
-                        "You can import again later from the app menu.",
-                    ))
+                    .child(section_header(roles, "What wasn’t imported", None, None))
+                    .child(group(roles, rows))
                     .into_any_element(),
             ]
         } else {
-            vec![
-                div()
-                    .mt(px(space::WIDE))
-                    .flex()
-                    .flex_col()
-                    .items_center()
-                    .gap(px(space::ROW))
-                    .child(success_mark(roles))
-                    .child(text(TextRole::Welcome, roles.text, "You’re all set"))
-                    .child(centered(text(
-                        TextRole::Body,
-                        roles.text_second,
-                        brought.unwrap_or_else(|| "There was nothing new to import.".to_owned()),
-                    )))
-                    .children(notes.map(centered))
-                    .into_any_element(),
-            ]
+            let (title, about) = match brought {
+                Some(brought) => ("You’re all set", brought),
+                None => (
+                    "Nothing new to import",
+                    "What you chose is in Bay already, or there was nothing in it.".to_owned(),
+                ),
+            };
+            vec![head(
+                roles,
+                Some(settling(symbol("checkmark.circle.fill", roles.text))),
+                title,
+                about,
+            )]
         };
+        if !flow.notes.is_empty() {
+            content.push(fine_print(roles, flow.notes.join(" ")));
+        }
         let mut footer = vec![spacer()];
         if failed {
             let again = button(
@@ -1152,42 +1139,16 @@ impl ImportWindow {
             );
             footer.push(again.into_any_element());
         }
-        let title = if failed {
-            "Continue"
-        } else {
-            "Finish Importing"
-        };
-        let (finish, main) = main_button(roles, "finish", title, true, close());
+        let (finish, main) = main_button(roles, "finish", "Done", true, close());
         footer.push(finish.into_any_element());
         Screen::new(content, footer).main(main)
     }
 
-    /// The steps to Full Disk Access, for Safari's data or a protected browser's.
-    fn disk_access_steps(&self, roles: &Roles) -> (AnyElement, Option<Press>) {
-        settings_steps(
-            roles,
-            &[
-                "Click “Open Full Disk Access Settings” below",
-                "Turn on Bay in the list",
-                "Come back here, and Bay continues by itself",
-            ],
-            "Open Full Disk Access Settings",
-            "disk",
-            button(
-                roles,
-                "safari-check",
-                "Check Again",
-                ButtonKind::Normal,
-                self.press(|f, cx| f.recheck_access(cx)),
-            ),
-        )
-    }
-
-    /// Where Safari's export goes.
-    fn file_drop(&self, roles: &Roles) -> AnyElement {
+    /// Where Safari's export goes, and what for.
+    fn export_file(&self, roles: &Roles, title: &'static str) -> AnyElement {
         let r = *roles;
         let flow = self.flow.clone();
-        div()
+        let drop = div()
             .id("safari-file-drop")
             .drag_over::<gpui::ExternalPaths>(move |s, _, _, _| {
                 s.border_color(ink(r.accent)).bg(ink(r.selected))
@@ -1200,7 +1161,7 @@ impl ImportWindow {
                 }
             })
             .w_full()
-            .py(px(space::GROUP))
+            .p(px(space::BLOCK))
             .rounded(px(corner::CARD))
             .border(px(1.))
             .border_dashed()
@@ -1210,18 +1171,21 @@ impl ImportWindow {
             .items_center()
             .gap(px(space::ITEM))
             .child(Icon::new("doc.zipper").size(24.).color(ink(r.icon)))
-            .child(text(
+            .child(centered(text(
                 TextRole::Body,
                 r.text_second,
-                "Drag the .zip file here, or choose it",
-            ))
+                "In Safari, choose File › Export Browsing Data to File, then drag the .zip here.",
+            )))
             .child(button(
                 roles,
                 "choose-zip",
                 "Choose .zip File…",
                 ButtonKind::Normal,
                 self.press(|f, cx| f.choose_safari(cx)),
-            ))
+            ));
+        div()
+            .child(section_header(roles, title, None, None))
+            .child(drop)
             .into_any_element()
     }
 }
@@ -1269,67 +1233,90 @@ fn back_button(roles: &Roles, back: &Press) -> AnyElement {
     button(roles, "back", "Back", ButtonKind::Normal, back.clone()).into_any_element()
 }
 
-/// A step's title, with what it's about under it and a spinner while it's `busy`.
-fn heading(
+/// What a step is about, in the middle: a picture, its title and a sentence.
+fn head(
     roles: &Roles,
+    picture: Option<AnyElement>,
     title: impl Into<SharedString>,
     about: impl Into<SharedString>,
-    busy: bool,
 ) -> AnyElement {
+    let about = about.into();
     div()
-        .mb(px(space::GROUP))
         .flex()
         .flex_col()
+        .items_center()
         .gap(px(space::LABEL))
-        .child(text(TextRole::Welcome, roles.text, title))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::SMALL))
-                .when(busy, |d| d.child(Spinner::new(roles.icon)))
-                .child(
-                    text(TextRole::Body, roles.text_second, about)
-                        .flex_1()
-                        .min_w_0(),
-                ),
-        )
+        .children(picture.map(|picture| div().mb(px(space::SMALL)).child(picture)))
+        .child(text(TextRole::Welcome, roles.text, title).text_center())
+        .when(!about.is_empty(), |d| {
+            d.child(centered(text(TextRole::Body, roles.text_second, about)))
+        })
         .into_any_element()
 }
 
 fn centered(words: Div) -> Div {
-    words.max_w(px(MESSAGE)).text_center()
+    div()
+        .flex()
+        .justify_center()
+        .child(words.max_w(px(MESSAGE)).text_center())
 }
 
-/// A browser's icon, or a globe for one that has none.
+/// What's good to know, under what a step asks for.
+fn fine_print(roles: &Roles, words: impl Into<SharedString>) -> AnyElement {
+    centered(text(TextRole::Support, roles.text_second, words)).into_any_element()
+}
+
+/// The picture of a step that's at work.
+fn busy(roles: &Roles) -> AnyElement {
+    Spinner::new(roles.icon)
+        .size(space::WIDE)
+        .into_any_element()
+}
+
+/// The picture of how things stand.
+fn symbol(name: &'static str, tint: bay_theme::Rgba) -> AnyElement {
+    Icon::new(name)
+        .size(SYMBOL)
+        .color(ink(tint))
+        .into_any_element()
+}
+
+/// A browser's icon: its app's, the one Bay has for it, or a globe.
 fn source_picture(roles: &Roles, source: Option<&BrowserSource>, size: f32) -> AnyElement {
-    match source
-        .and_then(|s| s.icon_path.as_deref())
+    let Some(source) = source else {
+        return letter_tile(roles, "", size).into_any_element();
+    };
+    let installed = source
+        .icon_path
+        .as_deref()
         .map(std::path::PathBuf::from)
-        .filter(|path| path.is_file())
-    {
-        Some(path) => img(path).flex_none().size(px(size)).into_any_element(),
-        None => letter_tile(roles, "", size).into_any_element(),
-    }
+        .filter(|path| path.is_file());
+    let icon = match (installed, bay_parts::import::browser_icon(&source.id)) {
+        (Some(path), _) => img(path),
+        (None, Some(image)) => img(image),
+        (None, None) => return letter_tile(roles, "", size).into_any_element(),
+    };
+    icon.flex_none().size(px(size)).into_any_element()
 }
 
 /// The browser hands data to the keychain or to AppleScript.
-fn handoff(roles: &Roles, source: Option<&BrowserSource>, symbol: &'static str) -> Div {
+fn handoff(roles: &Roles, source: &BrowserSource, symbol: &'static str) -> AnyElement {
     let icon = |name: &'static str, size: f32| Icon::new(name).size(size).color(ink(roles.icon));
     div()
         .flex()
         .items_center()
         .gap(px(space::BLOCK))
-        .child(source_picture(roles, source, HANDOFF))
-        .child(icon("arrow.right", 16.))
+        .child(source_picture(roles, Some(source), HEAD_PICTURE))
+        .child(icon("arrow.right", space::BLOCK))
         .child(
             div()
-                .size(px(HANDOFF))
+                .size(px(HEAD_PICTURE))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(icon(symbol, 30.)),
         )
+        .into_any_element()
 }
 
 /// Puts a picture on the color its owner has in the browser it comes from.
@@ -1373,6 +1360,20 @@ fn space_picture(roles: &Roles, tint: Option<&str>, emoji: Option<&str>) -> Div 
     on_own_color(tile, roles, tint)
 }
 
+/// The symbol of a kind of data, in the room every row's has.
+fn kind_picture(roles: &Roles, kind: &str) -> Div {
+    div()
+        .size(px(space::GROUP))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(
+            Icon::new(kind_symbol(kind))
+                .size(TextRole::Body.size())
+                .color(ink(roles.icon)),
+        )
+}
+
 /// A kind of data in the progress list, and how far it is.
 fn category_row(
     roles: &Roles,
@@ -1396,18 +1397,8 @@ fn category_row(
             Some(ended(kind, "exclamationmark.triangle.fill", roles.problem)),
         ),
     };
-    let symbol = div()
-        .size(px(space::GROUP))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            Icon::new(kind_symbol(kind))
-                .size(TextRole::Body.size())
-                .color(ink(roles.icon)),
-        );
     let row = Row::new(title, roles)
-        .icon(symbol)
+        .icon(kind_picture(roles, kind))
         .status(state)
         .disabled(status == Status::Pending)
         .when_some(mark, Row::control);
@@ -1452,13 +1443,10 @@ fn ended(kind: &str, symbol: &'static str, tint: bay_theme::Rgba) -> AnyElement 
         .into_any_element()
 }
 
-fn success_mark(roles: &Roles) -> AnyElement {
+/// `mark` grows into place.
+fn settling(mark: AnyElement) -> AnyElement {
     div()
-        .child(
-            Icon::new("checkmark.circle.fill")
-                .size(46.)
-                .color(ink(roles.text)),
-        )
+        .child(mark)
         .with_animation(
             "success-mark",
             gpui::Animation::new(Duration::from_secs_f64(motion::TRAVEL))
@@ -1468,32 +1456,29 @@ fn success_mark(roles: &Roles) -> AnyElement {
         .into_any_element()
 }
 
-fn numbered(roles: &Roles, steps: &[&'static str]) -> Div {
-    div()
-        .flex()
-        .flex_col()
-        .gap(px(space::LABEL))
-        .children(steps.iter().enumerate().map(|(i, step)| {
-            div()
-                .flex()
-                .gap(px(space::SMALL))
-                .child(text(TextRole::Body, roles.text_second, format!("{}.", i + 1)).flex_none())
-                .child(text(TextRole::Body, roles.text, *step).flex_1().min_w_0())
-        }))
+/// The way to Full Disk Access, for Safari's data or a protected browser's.
+const DISK_ACCESS: [&str; 3] = [
+    "Open System Settings below",
+    "Under Full Disk Access, turn on Bay",
+    "Come back here, and Bay goes on by itself",
+];
+
+/// What to do, step by step.
+fn numbered(roles: &Roles, steps: &[&'static str]) -> AnyElement {
+    let rows = steps.iter().enumerate().map(|(index, step)| {
+        Row::new(*step, roles)
+            .icon(letter_tile(roles, &(index + 1).to_string(), space::GROUP))
+            .into_any_element()
+    });
+    group(roles, rows).into_any_element()
 }
 
-/// Numbered steps toward a System Settings pane, with the button that opens it and Check Again, and what Return does.
-fn settings_steps(
-    roles: &Roles,
-    steps: &[&'static str],
-    title: &'static str,
-    pane: &'static str,
-    check_again: Button,
-) -> (AnyElement, Option<Press>) {
+/// The main button that opens one of System Settings' panes, and what Return does.
+fn open_settings(roles: &Roles, pane: &'static str) -> (AnyElement, Option<Press>) {
     let (open, main) = main_button(
         roles,
         "open-settings",
-        title,
+        "Open System Settings",
         true,
         Rc::new(move |_, _| {
             bay_platform::services::call(
@@ -1503,19 +1488,5 @@ fn settings_steps(
             );
         }),
     );
-    let content = div()
-        .mb(px(space::GROUP))
-        .flex()
-        .flex_col()
-        .gap(px(space::BLOCK))
-        .child(numbered(roles, steps))
-        .child(
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::ITEM))
-                .child(open)
-                .child(check_again),
-        );
-    (content.into_any_element(), main)
+    (open.into_any_element(), main)
 }

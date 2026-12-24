@@ -163,8 +163,8 @@ pub fn bar(
         if let Some(address) = &address {
             for preview in [false, true] {
                 let button = if preview {
-                    button("selection-preview", "eye", label("Preview"), r)
-                        .name(format!("Preview {}", address.host))
+                    button("selection-preview", "eye", label("Peek"), r)
+                        .name(format!("Peek at {}", address.host))
                 } else {
                     button("selection-open", "arrow.up.right", open.to_owned(), r)
                         .name(format!("Open {}", address.host))

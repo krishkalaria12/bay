@@ -6,6 +6,7 @@
 use std::rc::Rc;
 
 use bay_host::{AppHost, HostExt};
+use bay_runtime::library::lists::tab_count;
 use bay_runtime::motion::Tween;
 use bay_state::JsNumber;
 use bay_state::model::SpaceTheme;
@@ -41,9 +42,10 @@ pub use dev::{describe, run as dev};
 
 actions!(space_panel, [Close, Submit]);
 
-const PAD: f32 = space::ROW;
 /// How wide the panel is when it only edits a look, beside the sidebar.
-const LOOK_WIDTH: f32 = 296.;
+const LOOK_WIDTH: f32 = 320.;
+/// A look this wide has full-size buttons under its wheel.
+const WIDE_LOOK: f32 = 240.;
 /// How far the panel stands over the window's foot, clear of the sidebar's buttons there.
 const FOOT: f32 = 43.;
 /// How far a step's content comes from the side.
@@ -449,7 +451,7 @@ impl SpacePanel {
     }
 
     /// The space as it'll be: its icon, and its name or "Untitled". While it's named, a click on the icon offers others.
-    fn card(&self, big: bool, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> Div {
+    fn card(&self, big: bool, width: f32, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> Div {
         let name = self.name.read(cx).text().trim().to_owned();
         let (ink_of_name, name) = if name.is_empty() {
             (r.text_faint, "Untitled".to_owned())
@@ -499,7 +501,10 @@ impl SpacePanel {
                 cx.notify();
             }),
         );
-        let tabs = if self.take { "1 tab" } else { "No tabs yet" };
+        let count = self.space.as_ref().map_or(usize::from(self.take), |space| {
+            self.host.store(cx).space_tab_ids(space).len()
+        });
+        let tabs = tab_count(count);
         well(r)
             .p(px(space::ROW))
             .gap(px(space::ITEM))
@@ -512,13 +517,15 @@ impl SpacePanel {
                     .child(text(TextRole::Support, r.text_second, tabs)),
             )
             .child(title(TextRole::Title))
-            .when(self.picking_icon, |d| d.child(self.icons(theme, r, cx)))
+            .when(self.picking_icon, |d| {
+                d.child(self.icons(width - 2. * space::ROW, theme, r, cx))
+            })
     }
 
-    fn icons(&self, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> Div {
+    fn icons(&self, width: f32, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> Div {
         div()
-            .flex()
-            .flex_wrap()
+            .grid()
+            .grid_cols((width / ICON_CELL).max(1.) as u16)
             .children(SPACE_EMOJI.iter().map(|&emoji| {
                 let chosen = emoji == self.icon;
                 let cell = div()
@@ -532,7 +539,7 @@ impl SpacePanel {
                     .when(!chosen, |d| d.hover(|d| d.bg(ink(r.hovered))))
                     .aria_toggled(chosen.into())
                     .child(space_glyph(Some(emoji), "", TextRole::Title.size(), theme));
-                picture_button(
+                div().flex().justify_center().child(picture_button(
                     cell,
                     emoji,
                     corner::CONTROL,
@@ -543,12 +550,12 @@ impl SpacePanel {
                         window.focus(&this.name.focus_handle(cx), cx);
                         cx.notify();
                     }),
-                )
+                ))
             }))
     }
 
     /// The color wheel (ThemeEditor's ColorField): hue round the center, lightness out from it; the first color's dot
-    /// drags and the others follow it in the harmony.
+    /// drags and the others follow it in the harmony. Under it, how the window looks and what the colors do.
     fn wheel(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
         let appearance = self
             .host
@@ -558,6 +565,11 @@ impl SpacePanel {
             .unwrap_or("auto")
             .to_owned();
         let count = self.colors().len();
+        let size = if width >= WIDE_LOOK {
+            IconButtonSize::Regular
+        } else {
+            IconButtonSize::Small
+        };
         // Remove a color, add one, or try the next harmony: each rearranges the colors from the first.
         let arrangements: [(_, _, _, _, Rearrange); 3] = [
             ("theme-minus", "minus", "Remove Color", count > 1, |h, n| {
@@ -590,7 +602,7 @@ impl SpacePanel {
         let schemes = schemes.map(|(mode, symbol, name)| {
             let id = SharedString::from(format!("scheme:{mode}"));
             let button = IconButton::new(id.clone(), symbol, name, r)
-                .size(IconButtonSize::Small)
+                .size(size)
                 .on(appearance == mode)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     this.host.edit(cx, |b| {
@@ -602,7 +614,7 @@ impl SpacePanel {
         });
         let arrangements = arrangements.map(|(id, symbol, name, enabled, next)| {
             let button = IconButton::new(id, symbol, name, r)
-                .size(IconButtonSize::Small)
+                .size(size)
                 .disabled(!enabled)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     let colors = this.colors();
@@ -611,32 +623,25 @@ impl SpacePanel {
                 }));
             tracked(id, button)
         });
-        let across = || div().absolute().left_0().right_0().flex().justify_center();
-        div()
-            .relative()
-            .child(self.field(width, r, cx))
-            .child(
-                across().top(px(space::SMALL)).child(
-                    over_field()
+        let buttons = || div().flex().gap(px(space::HAIR));
+        column(space::SMALL).child(self.field(width, r, cx)).child(
+            div()
+                .flex()
+                .justify_between()
+                .child(
+                    buttons()
                         .id("theme-appearance")
                         .role(Role::Group)
                         .aria_label("Appearance")
                         .aria_description(scheme)
                         .children(schemes),
-                ),
-            )
-            .child(
-                across()
-                    .bottom(px(space::SMALL))
-                    .child(over_field().children(arrangements)),
-            )
+                )
+                .child(buttons().children(arrangements)),
+        )
     }
 
     fn controls(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
-        div()
-            .flex()
-            .flex_col()
-            .gap(px(space::ROW))
+        column(space::BLOCK)
             .child(self.wheel(width, r, cx))
             .child(self.swatches(width, r, cx))
             .child(self.look_controls(width, r, cx))
@@ -765,7 +770,7 @@ impl SpacePanel {
             },
         ));
         let row = Row::new(title, r)
-            .detail("Pages that have one tint the window.")
+            .detail("Tints the window")
             .control(switch);
         group(r, [row.into_any_element()])
     }
@@ -786,7 +791,7 @@ impl SpacePanel {
                       title: &'static str,
                       detail: String,
                       take: bool| {
-            let detail = div().line_clamp(4).child(SharedString::from(detail));
+            let detail = div().line_clamp(2).child(SharedString::from(detail));
             let row = Row::new(title, r)
                 .icon(icon_tile(r, symbol))
                 .detail(detail)
@@ -804,37 +809,31 @@ impl SpacePanel {
             "space-empty",
             "plus",
             "Empty space",
-            "Starts with a clean row of tabs.".to_owned(),
+            "With no tabs".to_owned(),
             false,
         );
-        let take = tab.map(|title| {
-            choice(
-                "space-take",
-                "arrow.up.right",
-                "Take this tab",
-                format!("{title} moves into it."),
-                true,
-            )
-        });
+        let take =
+            tab.map(|title| choice("space-take", "arrow.up.right", "Take this tab", title, true));
         group(r, [empty].into_iter().chain(take)).into_any_element()
     }
 
     fn name_step(
         &self,
+        width: f32,
         editing: bool,
         theme: &Theme,
         r: &Roles,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let (title, kind) = if editing {
-            ("Next: Look", ButtonKind::Normal)
+            ("Change Look", ButtonKind::Normal)
         } else {
             ("Continue", ButtonKind::Main)
         };
         let next = wide_button("space-continue", title, kind, r)
             .on_click(cx.listener(|this, _, window, cx| this.go(Step::Look, window, cx)));
         steps()
-            .child(self.card(true, theme, r, cx))
+            .child(self.card(true, width, theme, r, cx))
             .child(Field::new(&self.name, r))
             .child(tracked("space-continue", next))
             .when(editing, |d| d.child(self.done(r, cx)))
@@ -857,7 +856,7 @@ impl SpacePanel {
             tracked("space-continue", next)
         };
         steps()
-            .child(self.card(false, theme, r, cx))
+            .child(self.card(false, width, theme, r, cx))
             .child(self.controls(width, r, cx))
             .child(button)
             .into_any_element()
@@ -869,7 +868,13 @@ impl SpacePanel {
         tracked("space-done", done)
     }
 
-    fn sign_ins_step(&self, theme: &Theme, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
+    fn sign_ins_step(
+        &self,
+        width: f32,
+        theme: &Theme,
+        r: &Roles,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let from = {
             let b = self.host.store(cx);
             b.windows
@@ -894,20 +899,20 @@ impl SpacePanel {
             option(
                 "signins-shared",
                 "Shared sign-ins",
-                format!("Shares sign-ins, passwords and Favorites with {from}."),
+                format!("Same passwords and Favorites as {from}"),
                 true,
             ),
             option(
                 "signins-own",
                 "Its own sign-ins",
-                "Starts signed out, with its own history, passwords and Favorites.".to_owned(),
+                "Its own passwords, history and Favorites".to_owned(),
                 false,
             ),
         ];
         let create = wide_button("space-create", "Create Space", ButtonKind::Main, r)
             .on_click(cx.listener(|this, _, _, cx| this.create(cx)));
         steps()
-            .child(self.card(false, theme, r, cx))
+            .child(self.card(false, width, theme, r, cx))
             .child(
                 div()
                     .id("signins")
@@ -940,12 +945,12 @@ fn wide_button(id: &'static str, title: &'static str, kind: ButtonKind, r: &Role
 }
 
 fn steps() -> Div {
-    div().flex().flex_col().gap(px(space::ROW))
+    column(space::ROW)
 }
 
-/// What holds buttons over the wheel, so a click on one isn't one on the wheel.
-fn over_field() -> Div {
-    div().occlude().flex().gap(px(space::HAIR))
+/// A column with `gap` between what's in it.
+fn column(gap: f32) -> Div {
+    div().flex().flex_col().gap(px(gap))
 }
 
 #[derive(Clone, Copy)]
@@ -1001,7 +1006,12 @@ impl Render for SpacePanel {
         } else {
             sidebar_width - 2. * space::LABEL
         };
-        let inner = width - PAD * 2.;
+        let pad = if self.look_only {
+            space::BLOCK
+        } else {
+            space::ROW
+        };
+        let inner = width - pad * 2.;
         let editing = self.space.is_some();
         let title = match self.step {
             Step::Look => "Look",
@@ -1011,13 +1021,16 @@ impl Render for SpacePanel {
         };
         let back = !matches!(self.step, Step::Start) && !(editing && self.step == Step::Name);
         let body = if self.look_only {
-            self.controls(inner, r, cx).into_any_element()
+            div()
+                .child(self.header(title, false, r, cx))
+                .child(self.controls(inner, r, cx))
+                .into_any_element()
         } else {
             let step = match self.step {
                 Step::Start => self.start_step(r, cx),
-                Step::Name => self.name_step(editing, &theme, r, cx),
+                Step::Name => self.name_step(inner, editing, &theme, r, cx),
                 Step::Look => self.look_step(inner, editing, &theme, r, cx),
-                Step::SignIns => self.sign_ins_step(&theme, r, cx),
+                Step::SignIns => self.sign_ins_step(inner, &theme, r, cx),
             };
             let now = bay_widgets::clock::now();
             if !self.slide.done(now) {
@@ -1060,6 +1073,7 @@ impl Render for SpacePanel {
         let bounds = self.bounds.clone();
         // It comes up from the foot of the sidebar.
         let foot = if self.look_only { space::ROW } else { FOOT };
+        let tallest = f32::from(window.viewport_size().height) - foot - space::ROW;
         let panel = div()
             .id("space-panel")
             .absolute()
@@ -1092,7 +1106,14 @@ impl Render for SpacePanel {
             .child(
                 Surface::new("space-panel-surface", &look)
                     .shown(shown)
-                    .child(div().p(px(PAD)).child(body)),
+                    .child(
+                        div()
+                            .id("space-panel-body")
+                            .max_h(px(tallest))
+                            .overflow_y_scroll()
+                            .p(px(pad))
+                            .child(body),
+                    ),
             );
         deferred(
             div()

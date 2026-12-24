@@ -4,7 +4,7 @@ use super::kit::{self, rich_row};
 use super::pane_state::{RecordTarget, RuleSheet};
 use crate::SettingsWindow;
 use crate::controls::{
-    Choice, Title, field_box, group, row, section_header, set_setting, setting_toggle,
+    Choice, Title, empty_row, field_box, group, row, section_header, set_setting, setting_toggle,
 };
 use bay_runtime::links_pane as links;
 use bay_runtime::settings_nav::Setting;
@@ -253,10 +253,15 @@ pub(super) fn rule_sheet(
             "From app, optional",
             field_box(roles, &sheet.source_app, None),
             Some(
-                "Use the app’s bundle ID, such as com.tinyspeck.slackmacgap for Slack or com.apple.mail for Mail. Applies when the sending app is known.",
+                "The app’s bundle ID, like com.apple.mail for Mail. It applies when Bay knows which app sent the link.",
             ),
         ),
-        kit::labelled(roles, "Open in", target_pop_up, None),
+        kit::labelled(
+            roles,
+            "Open in",
+            target_pop_up,
+            Some("With a space, the rule also covers links on pages that open a new tab."),
+        ),
     ];
     let mut body = body;
     if let Some(error) = &sheet.error {
@@ -357,11 +362,10 @@ fn link_rules(
         Some(default_pop_up),
     )];
     if rules.is_empty() {
-        rows.push(row(
+        rows.push(empty_row(
             roles,
-            "No link rules",
+            "No link rules yet",
             Some("Send matching links to a space, Little Bay or a new window."),
-            None,
         ));
     }
     let count = rules.len();
@@ -383,11 +387,11 @@ fn link_rules(
             vec![
                 mover(-1, "arrow.up", "Move rule up", index == 0),
                 mover(1, "arrow.down", "Move rule down", index + 1 == count),
-                kit::button(
-                    SharedString::from(format!("rule-edit-{id}")),
-                    "Edit…",
-                    kit::Kind::Normal,
-                    true,
+                kit::icon_button(
+                    format!("rule-edit-{id}"),
+                    "square.and.pencil",
+                    "Edit rule",
+                    false,
                     roles,
                 )
                 .on_click(cx.listener(move |this, _, window, cx| {
@@ -405,9 +409,7 @@ fn link_rules(
         kit::header_with_action(
             roles,
             Setting::ExternalLinkRules,
-            Some(
-                "The most specific domain wins, then other rules in order. Domain rules that target a space also apply to new-tab links. Private tabs and sign-in pop-ups stay put.",
-            ),
+            Some("The most specific domain wins, then the rules in order."),
             vec![add],
         ),
         group(roles, rows),
@@ -545,9 +547,7 @@ fn little_bay(
                 row(
                     roles,
                     Setting::LittleBayPutAwayAfterHours,
-                    Some(
-                        "A Little Bay you’ve left alone closes. Its page is in the Library’s archive, under Little Bay.",
-                    ),
+                    Some("Closes one you’ve left alone. Its page stays in the Library’s archive."),
                     Some(put_away),
                 ),
             ],
@@ -572,8 +572,8 @@ pub(super) fn pane(
             roles,
             vec![
                 setting_toggle(&host, roles, "peekLinksFromPinnedTabs", Setting::PeekLinksFromPinnedTabs, Some(bay_widgets::tokens::hint(
-                        "For pinned tabs and favorites. Shift-click a link in any tab to Peek even when this is off. Esc closes it. ⌘O keeps it as a tab.",
-                        "For pinned tabs and favorites. Shift-click a link in any tab to Peek even when this is off. Esc closes it. Ctrl+O keeps it as a tab.",
+                        "From pinned tabs and favorites. Shift-click peeks from any tab, and ⌘O keeps the page as a tab.",
+                        "From pinned tabs and favorites. Shift-click peeks from any tab, and Ctrl+O keeps the page as a tab.",
                     )), cx),
                 setting_toggle(
                     &host,
@@ -601,8 +601,8 @@ pub(super) fn pane(
                         ),
                     ),
                     Some(bay_widgets::tokens::hint(
-                        "⌥⇧-click a tab to open it in a group with the current tab. (⌥⇧-clicking a link opens it in a split.)",
-                        "Alt+Shift-click a tab to open it in a group with the current tab. (Alt+Shift-clicking a link opens it in a split.)",
+                        "Groups it with the current tab. On a link, ⌥⇧-click opens a split.",
+                        "Groups it with the current tab. On a link, Alt+Shift-click opens a split.",
                     )),
                     cx,
                 ),

@@ -190,9 +190,11 @@ fn overlaps(nodes: &Nodes, controls: &[Control]) -> Vec<Value> {
 }
 
 /// Why a text can't be read in full, other than being shortened with an "…" or faded out, which both fit their room.
-fn cut(text: &Value) -> Option<&'static str> {
+/// `foot` is the bottom of the window.
+fn cut(text: &Value, foot: Option<f64>) -> Option<&'static str> {
     let room = Rect::of(&text["bounds"])?;
-    let seen = room.shared(Rect::of(&text["clip"])?);
+    let clip = Rect::of(&text["clip"])?;
+    let seen = room.shared(clip);
     let side = |key| text[key].as_f64();
     let (width, height, line) = (side("width")?, side("height")?, side("line_height")?);
     if width > room.width() + SLACK {
@@ -201,8 +203,11 @@ fn cut(text: &Value) -> Option<&'static str> {
         Some("taller than its room")
     } else if width > seen.width() + SLACK {
         Some("cut off at the side")
-    } else if Rect::of(&text["clip"])?.height() < line.min(height) - SLACK {
-        // A list scrolled halfway through a line cuts it too, but has room for all of it.
+    } else if clip.height() < line.min(height) - SLACK
+        && foot.is_none_or(|foot| clip.bottom < foot - SLACK)
+    {
+        // A list scrolled halfway through a line cuts it too, but has room for all of it. So does a group of rows that
+        // goes on under the window's bottom.
         Some("cut off above or below")
     } else {
         None
@@ -210,12 +215,13 @@ fn cut(text: &Value) -> Option<&'static str> {
 }
 
 fn cut_texts(tree: &Value) -> Vec<Value> {
+    let foot = tree["frame"]["viewport_size"]["height"].as_f64();
     tree["texts"]
         .as_array()
         .into_iter()
         .flatten()
         .filter_map(|text| {
-            let why = cut(text)?;
+            let why = cut(text, foot)?;
             let mut found = text.clone();
             found["why"] = json!(why);
             Some(found)
@@ -391,6 +397,20 @@ mod tests {
             why(text(room(), rect(0., 0., 400., 10.), 60., 16.)),
             "cut off above or below"
         );
+    }
+
+    #[test]
+    fn a_group_may_go_on_under_the_windows_bottom() {
+        let mut tree = text(
+            rect(0., 390., 60., 16.),
+            rect(0., 390., 400., 10.),
+            60.,
+            16.,
+        );
+        tree["frame"] = json!({"viewport_size": {"width": 400., "height": 400.}});
+        assert_eq!(count(&tree, "cutTexts"), 0);
+        tree["frame"]["viewport_size"]["height"] = json!(500.);
+        assert_eq!(count(&tree, "cutTexts"), 1);
     }
 
     #[test]

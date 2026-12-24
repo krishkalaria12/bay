@@ -2,75 +2,59 @@
 
 use super::kit;
 use crate::controls::{
-    Title, centered, count_on, first_group, group, page_row, pop_up_row, row, section_header,
-    set_setting, setting_on, setting_pop_up, setting_toggle, switch_row, text_in,
+    Title, count_on, group, icon_row, page_row, pop_up_row, row, section_header, set_setting,
+    setting_on, setting_pop_up, setting_toggle, switch_row,
 };
 use crate::{Host, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
-use bay_theme::design::{Roles, TextRole, corner, space};
+use bay_theme::design::Roles;
 use bay_widgets::Icon;
 use bay_widgets::tokens::hint;
 use bay_widgets::ui::ink;
-use gpui::{AnyElement, Context, div, prelude::*, px};
+use gpui::{AnyElement, Context, prelude::*};
 use serde_json::Value;
 
-fn default_browser_banner(roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
+fn default_browser(roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let is_default = bay_platform::desktop::is_default_browser();
-    div()
-        .mt(px(space::GROUP))
-        .p(px(space::ROW))
-        .rounded(px(corner::CARD))
-        .flex()
-        .items_center()
-        .gap(px(space::ROW))
-        .bg(ink(roles.group))
-        .border(px(1.))
-        .border_color(ink(roles.group_edge))
-        .child(
-            centered().flex_none().size(px(28.)).child(
-                Icon::new(if is_default {
-                    "checkmark.seal.fill"
-                } else {
-                    "safari"
-                })
-                .size(20.)
-                .color(ink(if is_default { roles.accent } else { roles.icon })),
-            ),
+    let set = (!is_default).then(|| {
+        kit::button(
+            "default-browser",
+            "Set Bay as Default",
+            kit::Kind::Main,
+            true,
+            roles,
         )
-        .child(
-            text_in(TextRole::Body, roles.text)
-                .flex_1()
-                .child(if is_default {
-                    "Bay is your default browser"
-                } else {
-                    "Bay works best as your default browser"
-                }),
-        )
-        .when(!is_default, |d| {
-            d.child(
-                kit::button(
-                    "default-browser",
-                    "Set Bay as Default",
-                    kit::Kind::Main,
-                    true,
-                    roles,
-                )
-                .on_click(cx.listener(|_, _, _, cx| {
-                    let this = cx.entity().downgrade();
-                    let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-                    bay_platform::desktop::set_default_browser(move |done| {
-                        let _ = tx.send(done);
-                    });
-                    // Asked of the person by macOS: the banner says what came of it.
-                    cx.spawn(async move |_, cx| {
-                        let _ = rx.await;
-                        let _ = this.update(cx, |_, cx| cx.notify());
-                    })
-                    .detach();
-                })),
-            )
-        })
+        .on_click(cx.listener(|_, _, _, cx| {
+            let this = cx.entity().downgrade();
+            let (tx, rx) = futures::channel::oneshot::channel::<bool>();
+            bay_platform::desktop::set_default_browser(move |done| {
+                let _ = tx.send(done);
+            });
+            // Asked of the person by macOS: the row says what came of it.
+            cx.spawn(async move |_, cx| {
+                let _ = rx.await;
+                let _ = this.update(cx, |_, cx| cx.notify());
+            })
+            .detach();
+        }))
         .into_any_element()
+    });
+    let icon = Icon::new(if is_default {
+        "checkmark.seal.fill"
+    } else {
+        "safari"
+    })
+    .size(16.)
+    .color(ink(if is_default { roles.accent } else { roles.icon }));
+    let words = if is_default {
+        "Bay is your default browser"
+    } else {
+        "Bay works best as your default browser"
+    };
+    group(
+        roles,
+        vec![icon_row(roles, icon.into_any_element(), words, None, set)],
+    )
 }
 
 /// The warnings Ask before lists: each one's key and setting, and what else to know.
@@ -103,7 +87,8 @@ pub(super) fn general(
 ) -> Vec<AnyElement> {
     let host = &view.host.clone();
     let mut out = vec![
-        default_browser_banner(roles, cx),
+        section_header(roles, "Default browser", None),
+        default_browser(roles, cx),
         section_header(roles, "Startup and quitting", None),
         startup(host, roles, cx),
     ];
@@ -124,7 +109,7 @@ pub(super) fn general(
                 roles,
                 Setting::ImportBrowser,
                 Some(
-                    "Bookmarks, history, passwords, tabs and Arc spaces from Chrome, Arc, Safari, Firefox and more.",
+                    "Bookmarks, history, passwords and tabs from Chrome, Arc, Safari, Firefox and more.",
                 ),
                 Some(import),
             ),
@@ -144,7 +129,14 @@ pub(super) fn ask_before(
     let rows = WARNINGS
         .map(|(key, setting, detail)| setting_toggle(&view.host, roles, key, setting, detail, cx))
         .into();
-    vec![first_group(roles, rows)]
+    vec![
+        section_header(
+            roles,
+            "Warnings",
+            Some("Bay asks first, so nothing closes by accident."),
+        ),
+        group(roles, rows),
+    ]
 }
 
 /// What Bay shows as it opens, keeps as it quits, and asks before.
@@ -183,9 +175,7 @@ fn startup(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyE
         pop_up_row(
             roles,
             Setting::RestoreSession,
-            Some(
-                "What you see the next time you open Bay. Closed windows stay in History › Recently Closed.",
-            ),
+            Some("When you open Bay again. Closed windows stay in History › Recently Closed."),
             &[
                 ("keep", "Preserve tabs and windows"),
                 ("close", "Start fresh"),
@@ -228,7 +218,7 @@ fn downloads(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> Ve
                 "tidyDownloads",
                 Setting::TidyDownloads,
                 Some(
-                    "Rename files the web hands over with machine names, like IMG_20261024_8812.pdf, as they finish downloading, so you can find them later. You can undo each rename; files you named yourself are left alone.",
+                    "Gives files with machine names, like IMG_20261024_8812.pdf, names you can find. You can undo each one.",
                 ),
                 cx,
             )],
@@ -274,9 +264,7 @@ fn battery_saver(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -
             roles,
             "batterySaver",
             Setting::BatterySaver,
-            Some(
-                "When unplugged and below 20%, Chromium limits pages to 30 fps and Bay pauses background previews.",
-            ),
+            Some("While unplugged, limits pages to 30 fps and pauses background previews."),
             cx,
         ),
     }

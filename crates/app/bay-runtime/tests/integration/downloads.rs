@@ -129,17 +129,14 @@ fn a_reported_download_reads_its_state() {
     assert_eq!(d.profile.as_deref(), Some(""));
     assert_eq!(
         download_status(&d, true),
-        "500 KB of 2.0 MB, 250 KB/s \u{2014} 6 sec left"
+        "500 KB of 2.0 MB · 250 KB/s · 6 sec left"
     );
     assert!((progress(&d) - 0.25).abs() < 1e-9);
     let paused = bay_state::model::Download {
         paused: Some(true),
         ..d.clone()
     };
-    assert_eq!(
-        download_status(&paused, true),
-        "500 KB of 2.0 MB \u{2014} Paused"
-    );
+    assert_eq!(download_status(&paused, true), "500 KB of 2.0 MB · Paused");
     let done = bay_state::model::Download {
         state: "finished".into(),
         ..d.clone()
@@ -302,6 +299,8 @@ fn a_row_says_where_a_download_came_from_and_how_its_doing() {
     );
     d.tab_url = Some("https://www.example.com/files".into());
     assert!(download_detail(&d, true).starts_with("example.com · "));
+    d.filename = "example.com".into();
+    assert_eq!(download_detail(&d, true), status, "its name says the site");
     d.tab_url = None;
     d.url = String::new();
     assert_eq!(download_detail(&d, true), status, "no site to name");

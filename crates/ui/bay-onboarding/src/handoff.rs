@@ -43,7 +43,7 @@ const DIP: f32 = 26.;
 const DOTS: usize = 15;
 /// Bay's icon has a night sky; its half shares a few of the stars: x, y (fractions) and radius.
 const STARS: [(f32, f32, f32); 11] = [
-    (0.12, 0.1, 2.),
+    (0.07, 0.2, 2.),
     (0.34, 0.06, 1.5),
     (0.58, 0.13, 2.),
     (0.82, 0.08, 1.5),
@@ -676,7 +676,7 @@ pub fn render(
 
     // Bay's half.
     let content = bay_content(view, phase, &name, ready, &sky, cx);
-    let start_fresh = matches!(phase, Phase::Handoff | Phase::Empty);
+    let start_fresh = phase == Phase::Handoff;
     root = root.child(
         div()
             .relative()
@@ -1049,7 +1049,7 @@ fn bay_content(
             .child(headline(
                 sky,
                 "Welcome to Bay.",
-                "No other browsers to bring things from, so you’re starting fresh.",
+                "Nothing to bring over, so you’re starting fresh.",
             ))
             .child(actions(vec![main_button(
                 "empty-continue",

@@ -56,7 +56,7 @@ pub(super) fn updates(
                     "setting-automaticUpdateChecks",
                     Setting::AutomaticUpdateChecks,
                     Some(
-                        "baybrowser.in counts update checks by version and day, and whether it’s this copy’s first. Nothing else.",
+                        "baybrowser.in counts checks by version and day, and each copy’s first. Nothing else.",
                     ),
                     ready && checks,
                     ready,
@@ -69,9 +69,7 @@ pub(super) fn updates(
                     roles,
                     "setting-automaticUpdateDownloads",
                     Setting::AutomaticUpdateDownloads,
-                    Some(
-                        "Downloads updates in the background and installs them the next time it restarts.",
-                    ),
+                    Some("Downloads in the background and installs the next time Bay restarts."),
                     ready && checks && downloads,
                     state.downloads_enabled(),
                     {
@@ -87,7 +85,7 @@ pub(super) fn updates(
                     Some(if busy {
                         "Finish the current update before changing channels."
                     } else {
-                        "Nightly gets each day’s fixes first and is tested less. Switching back to Stable never downgrades: you stay on this version until the next stable release."
+                        "Nightly gets fixes first and is tested less. Back on Stable, you keep this version until its next release."
                     }),
                     Some(channel),
                 ),

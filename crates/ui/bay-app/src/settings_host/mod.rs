@@ -293,7 +293,8 @@ impl SettingsHost for ShellHost {
         window: &mut Window,
         cx: &mut Context<SettingsWindow>,
     ) -> bool {
-        (event.keystroke.key == "escape" && crate::feedback::dismiss(view, cx))
+        (event.keystroke.key == "escape"
+            && (crate::feedback::dismiss(view, cx) || dismiss(view, cx)))
             || (event.keystroke.key == "enter" && live_folders::on_return(view, window, cx))
     }
 
@@ -313,4 +314,18 @@ impl SettingsHost for ShellHost {
         out.insert("liveSheet".into(), live.into());
         out.insert("pluginSheet".into(), plugin.into());
     }
+}
+
+/// Closes the sheet one of these panes has open, as its Cancel would.
+fn dismiss(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
+    if view.slot::<LivePane>().sheet.is_some() {
+        live_folders::end_sheet(view, cx);
+    } else if view.slot::<PluginsPane>().sheet.is_some() {
+        plugins::close_sheet(view, cx);
+    } else if crate::cli::sheet(cx).is_some() {
+        crate::cli::set_sheet(None, cx);
+    } else {
+        return sync::dismiss(view, cx);
+    }
+    true
 }

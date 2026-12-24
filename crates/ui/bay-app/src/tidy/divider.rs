@@ -4,6 +4,7 @@
 use std::cell::RefCell;
 use std::collections::HashMap;
 
+use bay_runtime::sidebar::{DIVIDER_HEIGHT, ROW_GAP, RowKind, SidebarLayout};
 use bay_runtime::tidy_tabs::{DividerWave, Wave};
 use bay_state::Browser;
 use bay_theme::design::{Roles, TextRole, corner, space};
@@ -18,8 +19,10 @@ use crate::app::{Shell, update_store};
 use crate::sidebar::{KeyboardControl, LEAD, TRAIL};
 use crate::window::BrowserWindow;
 
-/// The room under the line while Tidy or Clear shows: their text reaches below it (CLEAR_GAP).
-pub const BUTTONS_GAP: f64 = 6.;
+/// The room Tidy and Clear add round the line.
+const BUTTONS_GAP: f64 = 12.;
+/// The room they add with nothing pinned: they're a line of their own, as far from the space's title as from New Tab.
+const BARE_GAP: f64 = 21.;
 /// The line's own room, above and below (PINNED_DIVIDER_PAD), and what Clear and Tidy take at its end.
 const PAD: f32 = 6.;
 const CLEAR_WIDTH: f32 = 44.;
@@ -55,6 +58,14 @@ pub fn has_buttons(b: &Browser, window_id: &str, space_id: Option<&str>) -> bool
     };
     let (offered, running) = offer(b, window_id, &space);
     offered || running || b.has_clearable_tabs(window_id, Some(&space))
+}
+
+/// Gives the divider the room Tidy and Clear need.
+pub fn make_room(layout: &mut SidebarLayout) {
+    let bare = layout
+        .row("divider")
+        .is_some_and(|d| d.kind == RowKind::Divider { parts: false });
+    layout.add_room_under("divider", if bare { BARE_GAP } else { BUTTONS_GAP });
 }
 
 /// Whether the window's divider is moving: it keeps asking for frames.
@@ -111,11 +122,13 @@ fn wave_line(wave: Wave, ink: Rgba) -> AnyElement {
     .into_any_element()
 }
 
-/// The line, and at its end Tidy (it sorts the loose tabs) and Clear (it puts away every tab but the one shown).
+/// The line, there when it `parts` something pinned from the tabs, and at its end Tidy (it sorts the loose tabs) and
+/// Clear (it puts away every tab but the one shown).
 pub fn divider(
     shell: &Entity<Shell>,
     window_id: &str,
     space_id: Option<&str>,
+    parts: bool,
     roles: &Roles,
     cx: &App,
 ) -> AnyElement {
@@ -131,6 +144,12 @@ pub fn divider(
     let buttons =
         if clearable { CLEAR_WIDTH } else { 0. } + if tidy_shown { TIDY_WIDTH } else { 0. };
     let inset = if buttons > 0. { TRAIL + buttons } else { LEAD };
+    // As far from the row above as from New Tab below. With nothing pinned there's a row's gap above it already.
+    let middle = match (parts, buttons > 0.) {
+        (true, true) => PAD + BUTTONS_GAP as f32 / 2.,
+        (true, false) => PAD,
+        (false, _) => ((DIVIDER_HEIGHT + BARE_GAP - ROW_GAP) / 2.) as f32,
+    };
     // The words end where the glyphs at the rows' ends do.
     let label = |id: &'static str, words: &'static str, lit: bool| {
         let (rest, hover) = if lit {
@@ -174,13 +193,13 @@ pub fn divider(
     div()
         .relative()
         .size_full()
-        .when(wave.is_none(), |d| {
+        .when(parts && wave.is_none(), |d| {
             d.child(
                 div()
                     .absolute()
                     .left(px(LEAD))
                     .right(px(inset))
-                    .top(px(PAD))
+                    .top(px(middle))
                     .h(px(1.))
                     .bg(line),
             )
@@ -190,7 +209,7 @@ pub fn divider(
                 .absolute()
                 .left(px(LEAD))
                 .right(px(inset))
-                .top(px(PAD - 5.))
+                .top(px(middle - 5.))
                 .h(px(11.))
                 .overflow_hidden()
                 .child(wave_line(wave, line))
@@ -199,7 +218,7 @@ pub fn divider(
             div()
                 .absolute()
                 .right(px(TRAIL))
-                .top(px(PAD - BUTTON / 2.))
+                .top(px(middle - BUTTON / 2.))
                 .h(px(BUTTON))
                 .flex()
                 .items_center()

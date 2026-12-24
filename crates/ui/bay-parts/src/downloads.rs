@@ -7,7 +7,7 @@ use bay_runtime::downloads::{matches, matching};
 use bay_state::model::Download;
 use bay_theme::design::{Ground, space};
 use bay_widgets::list_keys::{Ask, ListKeys};
-use bay_widgets::ui::{ListRow, Notice, column, group_slice};
+use bay_widgets::ui::{ListRow, Notice, gallery_column, group_slice};
 use bay_widgets::{ListItem, virtual_list};
 use gpui::{
     App, Context, InteractiveElement, IntoElement, KeyDownEvent, ParentElement, Render,
@@ -172,7 +172,7 @@ impl Render for DownloadsList {
                     if sidebar {
                         return div().px(px(space::TIGHT)).child(row).into_any_element();
                     }
-                    column(group_slice(&r, at == 0, at == last, row)).into_any_element()
+                    gallery_column(group_slice(&r, at == 0, at == last, row)).into_any_element()
                 };
                 // The first and last items are the room above and below the rows.
                 range
