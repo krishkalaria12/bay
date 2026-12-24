@@ -208,6 +208,7 @@ mod native {
         fn bay_menu_popup_capture(view: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_capture_window(window: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_place(parent: *mut c_void, x: f64, y: f64);
+        fn bay_menu_popup_point(parent: *mut c_void, x: *mut f64, y: *mut f64) -> bool;
         fn bay_menu_popup_release(parent: *mut c_void);
         fn bay_menu_popup_show(
             parent: *mut c_void,
@@ -247,6 +248,13 @@ mod native {
         pub fn place(&self, x: f64, y: f64) {
             // SAFETY: the retained request is live until `show` or drop.
             unsafe { bay_menu_popup_place(self.0.as_ptr(), x, y) };
+        }
+
+        /// Where the menu opens, in points from the window's top left.
+        pub fn point(&self) -> Option<[f64; 2]> {
+            let (mut x, mut y) = (0., 0.);
+            // SAFETY: the retained request is live until `show` or drop; both outputs outlive the call.
+            unsafe { bay_menu_popup_point(self.0.as_ptr(), &mut x, &mut y) }.then_some([x, y])
         }
 
         /// Posts native presentation. Neither presentation nor completion runs inline.

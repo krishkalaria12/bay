@@ -1,9 +1,9 @@
 import AppKit
 import UniformTypeIdentifiers
 
-/// The share sheet (Capture.swift's CaptureFiles.share and shareQuote, SharedFoldersModule's share) and the shared
-/// folders' watch (SharedFoldersModule.watch). A test instance notes what it would share and never opens the sheet; it
-/// watches only folders inside its own data folder.
+/// The share sheet (Capture.swift's CaptureFiles.share and shareQuote, SharedFoldersModule's share, a tab's link) and
+/// the shared folders' watch (SharedFoldersModule.watch). A test instance notes what it would share and never opens the
+/// sheet; it watches only folders inside its own data folder.
 func registerSharingServices() {
   // ShellModule.openTextFile: one UTF-8 file, up to a megabyte; cancellation has no result.
   MacServices.on("sharing.openText") { args, reply in
@@ -65,6 +65,23 @@ func registerSharingServices() {
       return reply(true)
     }
     reply(SharingSheet.file(path: path, name: name, link: link, windowId: args["windowId"] as? String, anchor: args["anchor"] as? [Double]))
+  }
+  // A page's link under its title, wherever its tab is and whether or not it's loaded: {url, title, windowId, anchor?}
+  // as for a file. The sheet opens once the event that asked is over.
+  MacServices.on("sharing.link") { args, reply in
+    guard let link = (args["url"] as? String).flatMap({ URL(string: $0) }), let host = link.host else { return reply(false) }
+    let title = (args["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? host
+    if TestInstance.isOne {
+      TestInstance.log("share \(title) (\(link.absoluteString))")
+      return reply(true)
+    }
+    guard let windowId = args["windowId"] as? String, WindowManager.shared.windows[windowId] != nil else { return reply(false) }
+    let anchor = args["anchor"] as? [Double]
+    DispatchQueue.main.async {
+      let item = NSPreviewRepresentingActivityItem(item: link as NSURL, title: title, image: nil, icon: nil)
+      _ = SharingSheet.show([item], windowId: windowId, anchor: anchor)
+    }
+    reply(true)
   }
   // A folder, where iCloud Drive's Collaborate invites people to it (Invite People…): {path, windowId}.
   MacServices.on("sharing.folder") { args, reply in

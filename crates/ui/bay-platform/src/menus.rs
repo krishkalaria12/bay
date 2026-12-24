@@ -66,6 +66,21 @@ impl MenuParent {
         }
     }
 
+    /// Where its menu opens, in points from the window's top left: for what a choice opens there next.
+    pub fn point(&self) -> Option<[f64; 2]> {
+        match &self.parent {
+            Parent::Closed => None,
+            #[cfg(target_os = "macos")]
+            Parent::AppKit(parent) => parent.point(),
+            #[cfg(any(
+                target_os = "windows",
+                target_os = "linux",
+                feature = "chromium-host-tests"
+            ))]
+            Parent::Chromium(_, at) => Some(at.map(f64::from)),
+        }
+    }
+
     pub fn show(
         self,
         items: Vec<MenuItem>,
