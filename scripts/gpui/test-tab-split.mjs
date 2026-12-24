@@ -1,7 +1,7 @@
 // macOS, after scripts/gpui/build-app.sh: node scripts/gpui/test-tab-split.mjs
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { gpuiRequest } from "./desktop-platform.mjs";
@@ -21,42 +21,39 @@ async function checkLayout(layout) {
   const ask = (command, timeout) => gpuiRequest(data, command, { timeout, alive: () => child.exitCode === null });
 
   try {
-    const tabs = ["First", "Second", "Third"].map((id) => ({ id, url: `http://127.0.0.1:${server.address().port}/${id}` }));
-    const settings = layout === "top" ? { tabLayout: "top" } : { sidebarPosition: layout };
+    const tabs = ["First", "Second", "Third", "Fourth"].map((id) => ({ id, url: `http://127.0.0.1:${server.address().port}/${id}` }));
+    const settings = layout === "top" ? { tabLayout: "top" } : { sidebarPosition: layout === "right" ? "right" : "left" };
     const fixture = session({ tabs, settings: { ...settings, restoreSession: true, launchTab: "lastTab" } });
     writeFileSync(join(data, "session.json"), JSON.stringify(fixture));
     writeFileSync(join(data, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
-    child = spawn(binary, ["--disable-features=MacWebContentsOcclusion"], {
-      env: { ...process.env, BAY_DATA_DIR: data, BAY_BACKGROUND: "1", BAY_DEV_RENDER_HIDDEN: "1" },
-      stdio: "ignore",
-    });
-    for (const end = Date.now() + 30000; ;) {
-      try {
-        await ask({ app: "a11y", enabled: true }, 1500);
-        break;
-      } catch (error) {
-        if (error.message !== "GPUI harness timed out" || Date.now() >= end) throw error;
+    async function start() {
+      child = spawn(binary, ["--disable-features=MacWebContentsOcclusion"], {
+        env: { ...process.env, BAY_DATA_DIR: data, BAY_BACKGROUND: "1", BAY_DEV_RENDER_HIDDEN: "1" },
+        stdio: "ignore",
+      });
+      for (const end = Date.now() + 30000; ;) {
+        try {
+          await ask({ app: "a11y", enabled: true }, 1500);
+          return;
+        } catch (error) {
+          if (error.message !== "GPUI harness timed out" || Date.now() >= end) throw error;
+        }
       }
     }
+    async function stop() {
+      if (!child || child.exitCode !== null) return;
+      child.kill();
+      await new Promise((resolve) => child.once("exit", resolve));
+    }
+    await start();
 
     const getTree = async () => (await ask({ app: "a11y" })).windows[0]?.tree;
     const find = (frame, id) => Object.values(frame?.nodes ?? {}).find((n) => n.element_id === `Name("${id}")`);
-    async function drag(tab, anchor, fraction, expected) {
-      let from, to;
-      for (const end = Date.now() + 5000; Date.now() < end;) {
-        const tree = await getTree();
-        const row = find(tree, `${layout === "top" ? "strip" : "t"}:${tab}`);
-        const pane = find(tree, `pane:${anchor}`);
-        if (!row || pane?.aria.label !== anchor) continue;
-        const point = ({ x, y, width, height }, f) => ({
-          x: (x + width * f) / tree.frame.scale_factor,
-          y: (y + height / 2) / tree.frame.scale_factor,
-        });
-        from = point(row.bounds, 0.5);
-        to = point(pane.bounds, fraction);
-        break;
-      }
-      assert.ok(from && to, `Missing tab ${tab} or page ${anchor}`);
+    const point = (tree, { x, y, width, height }, across, down = 0.5) => ({
+      x: (x + width * across) / tree.frame.scale_factor,
+      y: (y + height * down) / tree.frame.scale_factor,
+    });
+    async function dragBetween(from, to) {
       const steps = [
         { type: "move", ...from },
         { type: "down", ...from },
@@ -66,17 +63,72 @@ async function checkLayout(layout) {
       }
       steps.push({ type: "up", ...to });
       await ask({ app: "mouse", steps });
-      let visible;
+    }
+    /** The panes shown, from the left and then the top, once `ready` says so. */
+    async function shownPanes(ready) {
+      let panes;
       for (const end = Date.now() + 5000; Date.now() < end;) {
         const tree = await getTree();
-        visible = expected
-          .map((id) => find(tree, `pane:${id}`))
+        panes = tabs
+          .map(({ id }) => find(tree, `pane:${id}`))
           .filter((pane) => pane?.bounds.width > 0)
-          .sort((a, b) => a.bounds.x - b.bounds.x)
-          .map((pane) => pane.aria.label);
-        if (visible.length === expected.length && visible.includes(tab)) break;
+          .sort((a, b) => a.bounds.x - b.bounds.x || a.bounds.y - b.bounds.y);
+        if (ready(panes)) break;
       }
-      assert.deepEqual(visible, expected);
+      return panes;
+    }
+    const names = (panes) => panes.map((pane) => pane.aria.label);
+    async function drag(tab, anchor, fraction, expected, down) {
+      let from, to;
+      for (const end = Date.now() + 5000; Date.now() < end;) {
+        const tree = await getTree();
+        const row = find(tree, `${layout === "top" ? "strip" : "t"}:${tab}`);
+        const pane = find(tree, `pane:${anchor}`);
+        if (!row || pane?.aria.label !== anchor) continue;
+        from = point(tree, row.bounds, 0.5);
+        to = point(tree, pane.bounds, fraction, down);
+        break;
+      }
+      assert.ok(from && to, `Missing tab ${tab} or page ${anchor}`);
+      await dragBetween(from, to);
+      const panes = await shownPanes((panes) => panes.length === expected.length && names(panes).includes(tab));
+      assert.deepEqual(names(panes), expected);
+    }
+    /** Two columns of two: made by dragging, resized, and the same after a restart. */
+    async function checkFour() {
+      await drag("Second", "First", 0.6, ["First", "Second"]);
+      await drag("Third", "First", 0.5, ["First", "Third", "Second"], 0.95);
+      await drag("Fourth", "Second", 0.5, ["First", "Third", "Second", "Fourth"], 0.95);
+      const four = (panes) => panes.length === 4;
+      const bounds = (panes) => panes.map((pane) => pane.bounds);
+      const even = bounds(await shownPanes(four));
+      const tree = await getTree();
+      const [, , second, fourth] = even;
+      // The gap between the two on the right, and only theirs.
+      const gap = { ...second, y: second.y + second.height, height: fourth.y - second.y - second.height };
+      const from = point(tree, gap, 0.5);
+      await dragBetween(from, { ...from, y: from.y - 60 });
+      const moved = 60 * tree.frame.scale_factor;
+      const near = (a, b) => Math.abs(a - b) <= 2 * tree.frame.scale_factor;
+      const resized = bounds(await shownPanes((panes) => near(panes[2].bounds.height, second.height - moved)));
+      assert.ok(near(resized[2].height, second.height - moved) && near(resized[3].height, fourth.height + moved));
+      assert.deepEqual(resized.slice(0, 2), even.slice(0, 2));
+      const saved = () => JSON.parse(readFileSync(join(data, "session.json"), "utf8")).splits[0]?.stacks?.[1];
+      for (const end = Date.now() + 10000; !(saved()?.sizes[0] < 0.5);) {
+        assert.ok(Date.now() < end, "The split wasn't saved");
+        await new Promise((resolve) => setTimeout(resolve, 200));
+      }
+      await stop();
+      await start();
+      const again = await shownPanes(four);
+      assert.deepEqual(names(again), ["First", "Third", "Second", "Fourth"]);
+      assert.deepEqual(bounds(again), resized);
+      console.log("Passed opening, resizing and restoring four panes");
+    }
+
+    if (layout === "four") {
+      await checkFour();
+      return;
     }
 
     // With the sidebar on the right this is right of the page midpoint but left of the old window-based threshold.
@@ -94,7 +146,7 @@ async function checkLayout(layout) {
 
 try {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
-  for (const layout of ["right", "left", "top"]) await checkLayout(layout);
+  for (const layout of ["right", "left", "top", "four"]) await checkLayout(layout);
 } finally {
   server.close();
 }

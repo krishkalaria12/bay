@@ -406,27 +406,85 @@ pub struct LocalFilePin {
     pub extra: Extra,
 }
 
+/// Up to four tabs side by side or one above another, in slots. A slot has one pane, or a stack of them across it.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(from = "SavedSplit", into = "SavedSplit")]
 pub struct SplitView {
     pub id: String,
     pub tab_ids: Vec<String>,
     /// "horizontal" or "vertical".
     pub orientation: String,
-    #[serde(default)]
+    /// Each slot's share.
     pub sizes: Vec<JsNumber>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub stack: Option<SplitStack>,
+    pub stacks: Vec<SplitStack>,
+    pub extra: Extra,
+}
+
+impl SplitView {
+    /// The stack whose first pane is the split's `index`th.
+    pub fn stack_at(&self, index: usize) -> Option<&SplitStack> {
+        self.stacks.iter().find(|s| s.index.0 == index as f64)
+    }
+
+    pub(crate) fn stack_at_mut(&mut self, index: usize) -> Option<&mut SplitStack> {
+        self.stacks.iter_mut().find(|s| s.index.0 == index as f64)
+    }
+}
+
+/// The panes that share a slot: where the first is in the split's tabs, and each one's share.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct SplitStack {
+    pub index: JsNumber,
+    pub sizes: Vec<JsNumber>,
     #[serde(flatten)]
     pub extra: Extra,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub struct SplitStack {
-    pub index: JsNumber,
-    pub sizes: [JsNumber; 2],
+/// A split as sessions hold it. Versions before four panes know one stacked pair, as `stack`, and can't read a session
+/// with anything else there, so other stacks are in `stacks`.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct SavedSplit {
+    id: String,
+    tab_ids: Vec<String>,
+    orientation: String,
+    #[serde(default)]
+    sizes: Vec<JsNumber>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    stack: Option<SplitStack>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    stacks: Vec<SplitStack>,
     #[serde(flatten)]
-    pub extra: Extra,
+    extra: Extra,
+}
+
+impl From<SavedSplit> for SplitView {
+    fn from(saved: SavedSplit) -> Self {
+        Self {
+            id: saved.id,
+            tab_ids: saved.tab_ids,
+            orientation: saved.orientation,
+            sizes: saved.sizes,
+            stacks: saved.stack.into_iter().chain(saved.stacks).collect(),
+            extra: saved.extra,
+        }
+    }
+}
+
+impl From<SplitView> for SavedSplit {
+    fn from(split: SplitView) -> Self {
+        let mut stacks = split.stacks;
+        let pair = matches!(stacks.as_slice(), [only] if only.sizes.len() == 2);
+        Self {
+            id: split.id,
+            tab_ids: split.tab_ids,
+            orientation: split.orientation,
+            sizes: split.sizes,
+            stack: if pair { stacks.pop() } else { None },
+            stacks,
+            extra: split.extra,
+        }
+    }
 }
 
 /// What a closed tab keeps of its tab, to reopen it.

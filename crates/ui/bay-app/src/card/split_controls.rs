@@ -117,7 +117,7 @@ fn items(b: &Browser, w: &str, tab: &str, size: (f64, f64)) -> Vec<MenuItem> {
             })
             .collect();
         items.push(MenuItem::submenu("Swap Pane With", others).symbol("arrow.left.arrow.right"));
-        let (before, after) = if split.stack.is_some() {
+        let (before, after) = if !split.stacks.is_empty() {
             ("Move Pane Earlier", "Move Pane Later")
         } else if horizontal {
             ("Move Pane Left", "Move Pane Right")

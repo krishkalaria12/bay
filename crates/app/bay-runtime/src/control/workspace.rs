@@ -276,18 +276,18 @@ pub fn serialize_folder(b: &Browser, f: &PinnedFolder) -> Value {
 
 pub fn serialize_split(s: &SplitView) -> Value {
     let sizes: Vec<f64> = s.sizes.iter().map(|n| n.0).collect();
-    let stack = s.stack.as_ref().map(|st| {
-        json!({
-            "index": st.index.0,
-            "sizes": [st.sizes[0].0, st.sizes[1].0],
-        })
-    });
+    let stacks: Vec<Value> = s
+        .stacks
+        .iter()
+        .map(|st| json!({ "index": st.index.0, "sizes": st.sizes }))
+        .collect();
     json!({
         "id": s.id,
         "tabIds": s.tab_ids,
         "orientation": s.orientation,
         "sizes": sizes,
-        "stack": stack,
+        "stack": stacks.first(),
+        "stacks": stacks,
     })
 }
 

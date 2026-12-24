@@ -17,6 +17,7 @@ mod integration {
     mod store_shared;
     mod store_sidebar_undo;
     mod store_spaces;
+    mod store_splits;
     mod store_synced;
     mod store_tabs;
     mod store_windows;

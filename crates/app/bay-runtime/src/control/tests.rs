@@ -703,6 +703,51 @@ fn ops_cover_spaces_tabs_groups_folders_splits_peeks_bookmarks_search_and_dark_m
 }
 
 #[test]
+fn a_split_of_four_is_made_and_each_of_its_stacks_resized() {
+    let mut b = test_browser();
+    let facts = std::collections::HashMap::new();
+    let mut run = |op: &str, params: Value| {
+        super::ops::dispatch_store_method(&mut b, op, &params, &facts)
+            .map(|outcome| outcome.unwrap().value)
+    };
+    let mut open = |i: usize| {
+        let url = format!("https://{i}.example/");
+        run("tabs.open", json!({ "url": url, "background": true })).unwrap()["id"].clone()
+    };
+    let t: Vec<Value> = (0..5).map(&mut open).collect();
+    assert!(run("splits.create", json!({ "tabIds": t })).is_err());
+    let row = run("splits.create", json!({ "tabIds": t[..4] })).unwrap();
+    assert_eq!(row["split"]["tabIds"].as_array().unwrap().len(), 4);
+    let full = run(
+        "splits.openPane",
+        json!({ "anchorTabId": t[0], "tabId": t[4] }),
+    );
+    assert!(full.is_err());
+    // Two columns of two: 0 over 2, 1 over 3.
+    let split = run("splits.create", json!({ "tabIds": t[..2] })).unwrap()["id"].clone();
+    for (anchor, tab) in [(0, 2), (1, 3)] {
+        let below = json!({ "anchorTabId": t[anchor], "tabId": t[tab], "side": "bottom" });
+        run("splits.openPane", below).unwrap();
+    }
+    let mut resize = |params: Value| {
+        let mut all = json!({ "splitId": split, "stackSizes": [0.25, 0.75] });
+        all.as_object_mut()
+            .unwrap()
+            .extend(params.as_object().unwrap().clone());
+        run("splits.resize", all)
+    };
+    let sizes = |split: &Value, stack: usize| split["split"]["stacks"][stack]["sizes"].clone();
+    let first = resize(json!({})).unwrap();
+    assert_eq!(sizes(&first, 0), json!([0.25, 0.75]));
+    assert_eq!(first["split"]["stack"], first["split"]["stacks"][0]);
+    let second = resize(json!({ "stackIndex": 2, "stackSizes": [0.75, 0.25] })).unwrap();
+    assert_eq!(sizes(&second, 0), json!([0.25, 0.75]));
+    assert_eq!(sizes(&second, 1), json!([0.75, 0.25]));
+    assert!(resize(json!({ "stackIndex": 1 })).is_err());
+    assert!(resize(json!({ "stackSizes": [0.5, -1] })).is_err());
+}
+
+#[test]
 fn apply_runs_50_tab_layout_with_backrefs_under_40ms_and_rolls_back_on_error() {
     let mut b = test_browser();
     let facts = std::collections::HashMap::new();

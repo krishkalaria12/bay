@@ -126,8 +126,8 @@ fn gradient(theme: &Value, depth: u32) -> Vec<Value> {
         .unwrap_or_default()
 }
 
-/// The most panes a split keeps in Bay. The rest open beside it.
-const SPLIT_PANES: usize = 3;
+/// The most panes a split keeps in Bay (`MAX_SPLIT_PANES`), as many as Arc has. The rest open beside it.
+const SPLIT_PANES: usize = 4;
 
 /// A Split View its tabs are in: its id, and whether they sit side by side ("horizontal") or stacked ("vertical").
 #[derive(Clone)]
@@ -336,11 +336,9 @@ pub(crate) fn changed_on_the_way(spaces: &[Value]) -> Option<String> {
     }
     match wide {
         0 => {}
-        1 => {
-            said.push("1 Split View had more than three tabs, so the others are next to it".into())
-        }
+        1 => said.push("1 Split View had more than four tabs, so the others are next to it".into()),
         n => said.push(format!(
-            "{n} Split Views had more than three tabs, so the others are next to them"
+            "{n} Split Views had more than four tabs, so the others are next to them"
         )),
     }
     (!said.is_empty()).then(|| said.join(". "))
@@ -561,4 +559,36 @@ pub fn arc_sidebar_from_json(text: &str) -> Result<Value> {
         }
     }
     Ok(result)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_split_of_more_than_four_loses_its_shape() {
+        let said = |panes: usize| {
+            let ids: Vec<String> = (0..panes).map(|i| format!("t{i}")).collect();
+            let split = json!({
+                "childrenIds": &ids,
+                "data": {"splitView": {"layoutOrientation": "horizontal"}},
+            });
+            let mut items: BTreeMap<String, &Value> = BTreeMap::new();
+            let root = json!({"childrenIds": ["split"]});
+            let tab =
+                json!({"data": {"tab": {"savedURL": "https://a.example/", "savedTitle": "A"}}});
+            items.insert("root".into(), &root);
+            items.insert("split".into(), &split);
+            items.extend(ids.into_iter().map(|id| (id, &tab)));
+            let tabs = Walker { items }.flat("root", &mut BTreeSet::new(), false);
+            assert_eq!(tabs.len(), panes);
+            assert!(tabs.iter().all(|tab| tab["splitId"] == "split"));
+            changed_on_the_way(&[json!({"tabs": tabs})])
+        };
+        assert_eq!(said(4), None);
+        assert_eq!(
+            said(5).as_deref(),
+            Some("1 Split View had more than four tabs, so the others are next to it")
+        );
+    }
 }

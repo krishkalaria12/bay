@@ -740,7 +740,7 @@ fn prop_1_5_split_view_sanitization_disjointness_and_weights() {
                 .push(make_tab(id, sp, "", &format!("https://s.test/{id}")));
         }
         for s_idx in 0..4 {
-            let len = 1 + rng.usize(4);
+            let len = 1 + rng.usize(MAX_SPLIT_PANES + 1);
             let tab_ids: Vec<String> = (0..len)
                 .map(|_| (*rng.pick(&tab_pool)).to_owned())
                 .collect();
@@ -751,7 +751,7 @@ fn prop_1_5_split_view_sanitization_disjointness_and_weights() {
                 tab_ids,
                 orientation: "horizontal".to_owned(),
                 sizes: weights.into_iter().map(|x| JsNumber(x / total)).collect(),
-                stack: None,
+                stacks: Vec::new(),
                 extra: Default::default(),
             });
         }

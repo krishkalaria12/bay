@@ -81,7 +81,7 @@ async function drag(id, outcome = "save") {
   await mouse({ type: "up", ...to });
   await until("destinations to close", async () => !(await point("easel-drop:ideas")));
   if (outcome === "fail") {
-    await until("failure toast", async () => (await ask({ app: "capture" })).toasts.w1?.title === "Couldn’t Add to Easel");
+    await until("failure toast", async () => (await ask({ app: "capture" })).toasts.w1?.title === "Couldn’t save your Library");
     rmdirSync(file);
     renameSync(file + ".backup", file);
     assert.deepEqual(readdirSync(join(data, "Library Media")), []);

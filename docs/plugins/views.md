@@ -99,7 +99,7 @@ owner. Another eligible replacement can take over, otherwise Bay displays its no
 
 [The tiling example](tiling/) shows how to present an existing split, stack panes and add
 an HTTPS frame. A live tab needs a separate `viewport` grant. Embedded content needs an
-`embed` origin. A layout supports up to three distinct surfaces. Browser prompts, page
+`embed` origin. A layout supports up to four distinct surfaces. Browser prompts, page
 crashes and fullscreen take priority. The browser owns tab lifetime and split state.
 
 See the [SDK types](../../packages/plugin-sdk/runtime.d.ts) for supported fields and events.
