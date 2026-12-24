@@ -47,8 +47,20 @@ use crate::window::{BrowserWindow, layout};
 actions!(
     sidebar,
     [
-        KeyUp, KeyDown, KeyHome, KeyEnd, KeyLeft, KeyRight, KeyEnter, KeySpace, KeyClose, KeyMenu,
-        KeyEscape, UndoEdit
+        KeyUp,
+        KeyDown,
+        KeyHome,
+        KeyEnd,
+        KeyLeft,
+        KeyRight,
+        KeyEnter,
+        KeySpace,
+        KeyClose,
+        KeyMute,
+        KeyBackToPin,
+        KeyMenu,
+        KeyEscape,
+        UndoEdit
     ]
 );
 
@@ -84,6 +96,12 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", KeyEnter, c),
         KeyBinding::new("space", KeySpace, c),
         KeyBinding::new("backspace", KeyClose, c),
+        KeyBinding::new("m", KeyMute, c),
+        KeyBinding::new(
+            bay_widgets::tokens::key_spec("cmd-enter", "ctrl-enter"),
+            KeyBackToPin,
+            c,
+        ),
         KeyBinding::new("shift-f10", KeyMenu, c),
         #[cfg(target_os = "macos")]
         KeyBinding::new("ctrl-enter", KeyMenu, c),
@@ -293,6 +311,8 @@ pub fn render(
         .on_action(cx.listener(BrowserWindow::sidebar_enter))
         .on_action(cx.listener(BrowserWindow::sidebar_space))
         .on_action(cx.listener(BrowserWindow::sidebar_close))
+        .on_action(cx.listener(BrowserWindow::sidebar_mute))
+        .on_action(cx.listener(BrowserWindow::sidebar_back_to_pin))
         .on_action(cx.listener(BrowserWindow::sidebar_menu_key))
         .on_action(cx.listener(BrowserWindow::sidebar_escape))
         // Two fingers page between spaces in the slot around it (sidebar_swipe_area), which stays under the pointer.
@@ -1336,13 +1356,40 @@ impl BrowserWindow {
         });
     }
 
-    /// The row's menu: what a right click on it opens.
+    /// M: the site of the row's tab, muted or not.
+    fn sidebar_mute(&mut self, _: &KeyMute, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some((key, _, _)) = self.keyboard_entry(window, cx)
+            && let Some(tab) = self.row_tab(&key, cx)
+        {
+            update_store(&self.shell, cx, |b| {
+                let muted = b.tabs.get(&tab).is_some_and(|t| t.muted);
+                b.set_site_muted(&tab, !muted);
+            });
+        }
+    }
+
+    /// ⌘↩: the row's pinned tab back at the page it was pinned with.
+    fn sidebar_back_to_pin(
+        &mut self,
+        _: &KeyBackToPin,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Some((key, _, _)) = self.keyboard_entry(window, cx)
+            && let Some(tab) = self.row_tab(&key, cx)
+        {
+            crate::prompts::pin_home(&tab, &self.id, cx);
+        }
+    }
+
+    /// The row's menu: what a right click on it opens, under the row.
     fn sidebar_menu_key(&mut self, _: &KeyMenu, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, _, _)) = self.keyboard_entry(window, cx) else {
             return;
         };
         let (shell, w) = (self.shell.clone(), self.id.clone());
-        match key.split_once(':') {
+        let below = self.under_row(&key, cx);
+        bay_platform::menus::open_at(below, || match key.split_once(':') {
             Some(("t" | "s", _)) => {
                 if let Some(tab) = self.row_tab(&key, cx) {
                     menus::tab_menu(&shell, &w, &tab, cx);
@@ -1358,7 +1405,7 @@ impl BrowserWindow {
                 }
             }
             _ => {}
-        }
+        });
     }
 
     fn sidebar_escape(&mut self, _: &KeyEscape, window: &mut Window, cx: &mut Context<Self>) {

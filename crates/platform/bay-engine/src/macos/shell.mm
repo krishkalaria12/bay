@@ -1197,7 +1197,10 @@ extern "C" void bay_shell_window_simulate_keys(void *pointer, const char *steps)
       };
       NSEvent *down = make(true);
       NSString *took = @"keyDown";
-      if ([window performKeyEquivalent:down]) took = @"window";
+      // AppKit never offers a Tab without Command or Control as a key equivalent.
+      bool held = flags & (NSEventModifierFlagCommand | NSEventModifierFlagControl);
+      if ([key isEqualToString:@"tab"] && !held) [window.firstResponder keyDown:down];
+      else if ([window performKeyEquivalent:down]) took = @"window";
       else if ([NSApp.mainMenu performKeyEquivalent:down]) took = @"menu";
       else [window.firstResponder keyDown:down];
       [window.firstResponder keyUp:make(false)];

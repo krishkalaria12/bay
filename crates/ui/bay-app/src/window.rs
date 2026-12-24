@@ -826,6 +826,7 @@ impl Render for BrowserWindow {
         // Sample once before deriving the backdrop, rows and footer for this frame.
         self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
+        bay_widgets::theme_tooltips(&theme, window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
         crate::telemetry::glass_supported(window.liquid_glass_available());
@@ -960,6 +961,12 @@ impl Render for BrowserWindow {
         if dock.moving(now) {
             window.request_animation_frame();
         }
+        // Docked while it's slid out over the page: the same sidebar goes to its place.
+        let settling = self.motion.sidebar_settling.follow(
+            dock_progress,
+            dock.moving(now) && !tab_layout_top && !small && !fullscreen_page,
+            sidebar_open && self.peek_out,
+        );
         let slot = if small && !fullscreen_page {
             crate::little_bay::INSET
         } else if dock_mounted && !tab_layout_top {
@@ -1044,11 +1051,17 @@ impl Render for BrowserWindow {
         }
         // The hidden sidebar: its edge shows it over the page, as does ⌥ held (showSidebarOnOption).
         let can_peek = !w_sidebar_open && !fullscreen_page && !small;
-        if !can_peek {
+        if settling.is_some() {
+            self.peek_target = sidebar_open || self.pointer_in_peek;
+        } else if !can_peek {
             self.peek_target = false;
+            if sidebar_open {
+                // It's docked: nothing is left over the page to slide away.
+                self.motion.sidebar_peek = bay_runtime::sidebar_motion::Slide::new(0.);
+            }
         }
         self.motion.sidebar_peek.set_target(
-            if can_peek && self.peek_target { 1. } else { 0. },
+            if self.peek_target { 1. } else { 0. },
             now,
             cx.reduce_motion(),
         );
@@ -1057,7 +1070,7 @@ impl Render for BrowserWindow {
             serde_json::json!({
                 "at": now, "window": self.id,
                 "viewport": [f32::from(viewport.width), f32::from(viewport.height)],
-                "dock": dock_progress, "peek": peek_progress,
+                "dock": dock_progress, "peek": peek_progress, "settling": settling,
                 "peekLive": self.peek_out, "peekTarget": self.peek_target,
                 "slot": slot, "sidebarWidth": sidebar_width,
                 "reduced": cx.reduce_motion(), "keyboard": self.sidebar.keyboard_row,
@@ -1072,8 +1085,20 @@ impl Render for BrowserWindow {
         // frame where the peek unmounts and there may be no further redraw.
         use bay_runtime::sidebar_motion::SidebarFrame;
         let dock_frame = SidebarFrame::dock(dock_progress, sidebar_width, layout::CARD_INSET);
-        let peek_frame = SidebarFrame::peek(peek_progress, sidebar_width);
-        let peeking = can_peek && self.peek_out;
+        let settled = settling.unwrap_or(0.);
+        let peek_frame = SidebarFrame::peek(peek_progress, sidebar_width).settling(settled);
+        let peek_top = if caption_bar {
+            caption.height
+        } else {
+            layout::CARD_TOP
+        };
+        let docked_top = if caption.sidebar_under_caption {
+            caption.height
+        } else {
+            0.
+        };
+        let peek_top = peek_top + (docked_top - peek_top) * settled;
+        let peeking = (can_peek || settling.is_some()) && self.peek_out;
         let lights = {
             use crate::platform::shell::LightsMode;
             let in_sidebar = b.settings.str("addressBar") == Some("sidebar");
@@ -1096,7 +1121,11 @@ impl Render for BrowserWindow {
                 Some(crate::tab_strip::LIGHTS_CENTER)
             } else if follows_sidebar && opacity > 0. {
                 let left = header.left(right, viewport_width, sidebar_width);
-                let top = if peeking { layout::CARD_TOP } else { 0. };
+                let top = if peeking {
+                    layout::CARD_TOP * (1. - settled)
+                } else {
+                    0.
+                };
                 Some((
                     f64::from(((left + 25.) * 2.).round() / 2.),
                     f64::from(top + 27.),
@@ -1114,11 +1143,12 @@ impl Render for BrowserWindow {
                 },
             }
         };
-        let sidebar = (dock_mounted && !small && !tab_layout_top).then(|| {
-            let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
-            let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
-            self.sidebar_swipe_area(slide, cx)
-        });
+        let sidebar =
+            (dock_mounted && !small && !tab_layout_top && settling.is_none()).then(|| {
+                let tabs = timing.sidebar(|| sidebar::render(self, &theme, tabs_width, window, cx));
+                let slide = sidebar::library_slide::render(&library, tabs, tabs_width, right);
+                self.sidebar_swipe_area(slide, cx)
+            });
         let peek = peeking.then(|| {
             if tab_layout_top {
                 let width = (f32::from(viewport.width) - 13.).max(0.);
@@ -1291,11 +1321,7 @@ impl Render for BrowserWindow {
                     .children(sidebar.map(|sidebar| {
                         div()
                             .absolute()
-                            .top(px(if caption.sidebar_under_caption {
-                                caption.height
-                            } else {
-                                0.
-                            }))
+                            .top(px(docked_top))
                             .bottom_0()
                             .w(px(sidebar_width))
                             .left(px(if right { 0. } else { dock_frame.inset }))
@@ -1386,23 +1412,30 @@ impl Render for BrowserWindow {
             })
             .when_some(peek, |root, peek| {
                 // Over the page: solid, in the frame's own colors, with the edge and shadow of what floats.
-                let radius = px(corner::CARD);
+                // Going to its docked place, it comes down onto the frame it will be part of.
+                let lifted = 1. - settled;
+                let radius = px(corner::CARD * lifted);
                 let edge = if roles.contrast {
                     px(1.)
                 } else {
                     px(1. / window.scale_factor())
                 };
+                let mut shadow = bay_widgets::ui::shadow(Depth::Floating, theme.dark);
+                for layer in &mut shadow {
+                    layer.color = layer.color.opacity(lifted);
+                }
+                let ground = WindowBackdrop::ground_over_page(&theme, lifted);
                 let floating = |panel: gpui::Stateful<gpui::Div>| {
                     panel
                         .absolute()
                         .rounded(radius)
-                        .bg(color(&theme.window_tint[0]))
+                        .bg(color(&theme.window_tint[0]).opacity(ground))
                         .border(edge)
-                        .border_color(ink(roles.panel_edge))
-                        .shadow(bay_widgets::ui::shadow(Depth::Floating, theme.dark))
+                        .border_color(ink(roles.panel_edge).opacity(lifted))
+                        .shadow(shadow)
                         .occlude()
                 };
-                let backdrop = WindowBackdrop::over_page(&theme, corner::CARD);
+                let backdrop = WindowBackdrop::over_page(&theme, corner::CARD * lifted);
                 if tab_layout_top {
                     return root
                         .child(
@@ -1445,36 +1478,34 @@ impl Render for BrowserWindow {
                                 ),
                         );
                 }
-                root.child(
+                root.when(settling.is_none(), |root| {
                     // The rest of the window hides it: the pointer reaching the page, or a click there.
-                    div()
-                        .id("peek-away")
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .when(right, |d| d.left_0().right(px(PEEK_INSET + sidebar_width)))
-                        .when(!right, |d| d.right_0().left(px(PEEK_INSET + sidebar_width)))
-                        .on_mouse_move(cx.listener(|this, _, _, cx| {
-                            this.pointer_in_peek = false;
-                            this.hide_peek(cx);
-                        }))
-                        .on_mouse_down(
-                            gpui::MouseButton::Left,
-                            cx.listener(|this, _, _, cx| {
+                    root.child(
+                        div()
+                            .id("peek-away")
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .when(right, |d| d.left_0().right(px(PEEK_INSET + sidebar_width)))
+                            .when(!right, |d| d.right_0().left(px(PEEK_INSET + sidebar_width)))
+                            .on_mouse_move(cx.listener(|this, _, _, cx| {
                                 this.pointer_in_peek = false;
-                                this.peek_target = false;
-                                cx.notify();
-                            }),
-                        ),
-                )
+                                this.hide_peek(cx);
+                            }))
+                            .on_mouse_down(
+                                gpui::MouseButton::Left,
+                                cx.listener(|this, _, _, cx| {
+                                    this.pointer_in_peek = false;
+                                    this.peek_target = false;
+                                    cx.notify();
+                                }),
+                            ),
+                    )
+                })
                 .child(
                     floating(div().id("sidebar-peek"))
-                        .top(px(if caption_bar {
-                            caption.height
-                        } else {
-                            layout::CARD_TOP
-                        }))
-                        .bottom(px(layout::CARD_INSET))
+                        .top(px(peek_top))
+                        .bottom(px(layout::CARD_INSET * lifted))
                         .w(px(sidebar_width))
                         .when(right, |d| d.right(px(peek_frame.inset)))
                         .when(!right, |d| d.left(px(peek_frame.inset)))
@@ -1488,7 +1519,7 @@ impl Render for BrowserWindow {
                             }
                         }))
                         .opacity(peek_frame.opacity)
-                        .child(backdrop)
+                        .child(div().absolute().inset_0().opacity(ground).child(backdrop))
                         .child(peek),
                 )
             })

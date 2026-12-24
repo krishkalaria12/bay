@@ -426,17 +426,12 @@ fn mark(symbol: &str, r: &Roles) -> Icon {
 
 /// The count, or what Replace did. A screen reader says `spoken` each time it changes.
 fn status(words: String, spoken: String, r: &Roles) -> impl IntoElement + use<> {
-    text(TextRole::Support, r.text_second, words)
+    let count = text(TextRole::Support, r.text_second, words)
         .id("find-count")
         .flex_none()
         .whitespace_nowrap()
-        .font_features(even_digits())
-        .role(Role::Status)
-        .a11y_synthetic_children(move |tree| {
-            let node = tree.parent_node();
-            node.set_value(spoken);
-            node.set_live(gpui::accesskit::Live::Polite);
-        })
+        .font_features(even_digits());
+    bay_widgets::a11y::spoken(count, spoken)
 }
 
 /// One of the bar's two fields.

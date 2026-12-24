@@ -1007,6 +1007,7 @@ impl Render for SettingsWindow {
         self.follow_search(cx);
         controls::forget_geometry();
         let theme = self.theme(window, cx);
+        bay_widgets::theme_tooltips(&theme, window, cx);
         let roles = theme.roles(Ground::Page);
         ui::style_field(self.search.field(), &roles, cx);
         let query = self

@@ -90,6 +90,7 @@ pub(super) struct NativeViews {
     pub(super) background: Option<Rgba>,
     pub(super) hit_test_callback: Option<HitTestCallback>,
     pub(super) focused_callback: Option<Box<dyn FnMut(NativeViewId)>>,
+    pub(super) tabbed_out_callback: Option<Box<dyn FnMut(NativeViewId, bool)>>,
     pub(super) key_down_before_callback: Option<Box<dyn FnMut(KeyDownEvent) -> bool>>,
 }
 
@@ -219,6 +220,7 @@ impl NativeViews {
         self.last_placement = None;
         self.hit_test_callback = None;
         self.focused_callback = None;
+        self.tabbed_out_callback = None;
         self.key_down_before_callback = None;
         self.views
             .drain(..)
@@ -1334,6 +1336,17 @@ pub(super) fn add_window_methods(decl: &mut ClassBuilder) {
             sel!(makeFirstResponder:),
             make_first_responder as extern "C" fn(_, Sel, *mut AnyObject) -> Bool,
         );
+        for selector in [
+            sel!(selectNextKeyView:),
+            sel!(selectPreviousKeyView:),
+            sel!(selectKeyViewFollowingView:),
+            sel!(selectKeyViewPrecedingView:),
+        ] {
+            decl.add_method(
+                selector,
+                select_key_view as extern "C" fn(_, Sel, *mut AnyObject),
+            );
+        }
         decl.add_method(
             sel!(sendEvent:),
             send_event as extern "C" fn(_, Sel, *mut AnyObject),
@@ -1722,6 +1735,67 @@ extern "C" fn make_first_responder(this: &AnyObject, _: Sel, responder: *mut Any
             || msg_send![super(this, superclass), makeFirstResponder: responder],
         )
     }
+}
+
+/// `selectNextKeyView:` and its three siblings, which a view calls once Tab has
+/// gone through what it holds.
+extern "C" fn select_key_view(this: &AnyObject, selector: Sel, sender: *mut AnyObject) {
+    let backwards =
+        selector == sel!(selectPreviousKeyView:) || selector == sel!(selectKeyViewPrecedingView:);
+    // SAFETY: `this` is a live GPUI window and `sender` null or a live object.
+    unsafe {
+        if route_tab_out(this, window_state_if_set(this), backwards) {
+            return;
+        }
+        let superclass = window_superclass(this);
+        if selector == sel!(selectNextKeyView:) {
+            msg_send![super(this, superclass), selectNextKeyView: sender]
+        } else if selector == sel!(selectPreviousKeyView:) {
+            msg_send![super(this, superclass), selectPreviousKeyView: sender]
+        } else if selector == sel!(selectKeyViewFollowingView:) {
+            msg_send![super(this, superclass), selectKeyViewFollowingView: sender]
+        } else {
+            msg_send![super(this, superclass), selectKeyViewPrecedingView: sender]
+        }
+    }
+}
+
+/// Hands GPUI the Tab that left the native view it has focused, whose next key
+/// view AppKit doesn't know: the window's controls are drawn, not views.
+/// Returns whether it did.
+///
+/// # Safety
+///
+/// `this` must be a live window, and this must be called on the main thread.
+pub(super) unsafe fn route_tab_out(
+    this: &AnyObject,
+    window_state: Option<Rc<Mutex<MacWindowState>>>,
+    backwards: bool,
+) -> bool {
+    let Some(window_state) = window_state else {
+        return false;
+    };
+    let (id, callback) = {
+        let Some(mut lock) = window_state.try_lock() else {
+            return false;
+        };
+        // SAFETY: The caller upholds that `this` is live.
+        let current: *mut AnyObject = unsafe { msg_send![this, firstResponder] };
+        let views = &mut lock.native_views;
+        let Some(id) = views.containing(current) else {
+            return false;
+        };
+        if views.focused != Some(id) {
+            return false;
+        }
+        (id, views.tabbed_out_callback.take())
+    };
+    let Some(mut callback) = callback else {
+        return false;
+    };
+    callback(id, backwards);
+    window_state.lock().native_views.tabbed_out_callback = Some(callback);
+    true
 }
 
 pub(super) unsafe fn route_make_first_responder(

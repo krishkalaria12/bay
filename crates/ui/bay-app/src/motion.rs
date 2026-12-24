@@ -18,6 +18,7 @@ pub struct WindowMotion {
     pub library: crate::sidebar::library_slide::LibrarySlide,
     pub sidebar_dock: Option<bay_runtime::sidebar_motion::Slide>,
     pub sidebar_peek: bay_runtime::sidebar_motion::Slide,
+    pub sidebar_settling: bay_runtime::sidebar_motion::Settling,
     /// The spaces two fingers page between (SpaceSwipe.tsx with NNPager).
     pub pager: bay_runtime::motion::Pager,
     /// The width a space's page takes (the sidebar's).
@@ -49,6 +50,7 @@ impl Default for WindowMotion {
             library: Default::default(),
             sidebar_dock: None,
             sidebar_peek: bay_runtime::sidebar_motion::Slide::new(0.),
+            sidebar_settling: Default::default(),
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
             swipe: Swipe::Idle,

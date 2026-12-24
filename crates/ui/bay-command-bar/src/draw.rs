@@ -2,6 +2,7 @@
 
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
+use bay_widgets::a11y::spoken;
 use bay_widgets::ui::{
     ButtonSize, Surface, SurfaceRole, even_digits, ink, key_hint, panel_heading, surface_look,
     surface_presence, text, typed,
@@ -69,10 +70,8 @@ fn message_height(message: &SharedString, room: f32, window: &Window) -> f32 {
 
 /// What the bar says about its rows, in line with their words.
 fn message_line(message: SharedString, r: &Roles) -> AnyElement {
-    text(TextRole::Body, r.text_second, message.clone())
-        .id("command-bar-message")
-        .role(Role::Status)
-        .aria_label(message)
+    let line = text(TextRole::Body, r.text_second, message.clone()).id("command-bar-message");
+    spoken(line, message)
         .flex_none()
         .pl(px(WORDS))
         .pr(px(space::ROW))
@@ -300,10 +299,25 @@ impl CommandBar {
         } else {
             format!("{title}, {submit}")
         };
+        // The keyboard stays in the field, so a screen reader is told the row the arrows are on.
+        let said = (selected && self.keyboard_selection).then(|| {
+            let detail = if detail.is_empty() {
+                String::new()
+            } else {
+                format!("{detail}, ")
+            };
+            let place = format!("{} of {}", i + 1, self.items.len());
+            spoken(
+                div().id("said").absolute().inset_0(),
+                format!("{label}, {detail}{place}"),
+            )
+        });
         let bar = cx.entity();
         let row = s.clone();
         div()
             .id(("suggestion", i))
+            .relative()
+            .children(said)
             .h(px(row_height(s)))
             .flex_none()
             .px(px(space::ROW))

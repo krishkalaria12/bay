@@ -3,8 +3,8 @@
 // script. Windows and tabs are NNCore's own; the app places the page views itself.
 //
 // Input routing follows the reference port's hosted windows: GPUI draws in a window NNCore made, so that window's
-// sendEvent:, keyDown:, makeFirstResponder: and performKeyEquivalent: ask GPUI first. The methods are replaced once
-// per window class, and only windows routed with bay_engine_route_window go through the hooks.
+// sendEvent:, keyDown:, makeFirstResponder:, performKeyEquivalent: and the key view methods ask GPUI first. The methods
+// are replaced once per window class, and only windows routed with bay_engine_route_window go through the hooks.
 #import <AppKit/AppKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <WebKit/WebKit.h>
@@ -316,6 +316,14 @@ IMP BoolImp(Class cls, SEL selector, BoolHook BayHostedHooks::*slot) {
   });
 }
 
+// The four ways a page asks for the view after or before it, once Tab has gone through what it holds.
+IMP KeyViewImp(Class cls, SEL selector, bool backwards) {
+  return imp_implementationWithBlock(^(NSWindow *window, id sender) {
+    if (Routed(window) && gHooks.tab_out && gHooks.tab_out((__bridge void *)window, backwards)) return;
+    reinterpret_cast<void (*)(id, SEL, id)>(Next(cls, selector))(window, selector, sender);
+  });
+}
+
 bool OwnsMethod(Class cls, SEL selector) {
   unsigned count = 0;
   Method *methods = class_copyMethodList(cls, &count);
@@ -344,7 +352,13 @@ bool Install(Class cls) {
             Replace(cls, @selector(makeFirstResponder:),
                     BoolImp(cls, @selector(makeFirstResponder:), &BayHostedHooks::make_first_responder)) &&
             Replace(cls, @selector(performKeyEquivalent:),
-                    BoolImp(cls, @selector(performKeyEquivalent:), &BayHostedHooks::perform_key_equivalent));
+                    BoolImp(cls, @selector(performKeyEquivalent:), &BayHostedHooks::perform_key_equivalent)) &&
+            Replace(cls, @selector(selectNextKeyView:), KeyViewImp(cls, @selector(selectNextKeyView:), false)) &&
+            Replace(cls, @selector(selectPreviousKeyView:), KeyViewImp(cls, @selector(selectPreviousKeyView:), true)) &&
+            Replace(cls, @selector(selectKeyViewFollowingView:),
+                    KeyViewImp(cls, @selector(selectKeyViewFollowingView:), false)) &&
+            Replace(cls, @selector(selectKeyViewPrecedingView:),
+                    KeyViewImp(cls, @selector(selectKeyViewPrecedingView:), true));
   if (ok) [installed addObject:cls];
   return ok;
 }
