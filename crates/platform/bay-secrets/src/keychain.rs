@@ -85,7 +85,12 @@ pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
 }
 
 /// Writes a connected account labelled "Bay: <account>", or the sync key labelled with its service, never
-/// synchronized, this device only, after first unlock.
+/// synchronized through iCloud.
+///
+/// The sync key asks for `AfterFirstUnlockThisDeviceOnly`, but the login keychain is a file and drops
+/// `kSecAttrAccessible`: only the data protection keychain (`kSecUseDataProtectionKeychain`) keeps it. So the key is
+/// open whenever the login keychain is, and nothing ties it to this Mac but that file. Moving it needs entitlements and
+/// risks losing the key.
 pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
     let data = CFData::from_buffer(secret).as_CFType();
     let label = match item {
