@@ -82,6 +82,18 @@ pub fn default_destination(b: &Browser) -> LinkDestination {
         })
 }
 
+/// Links with no rule open in Little Bay, or in the main window if they did: the choice Settings › Links makes.
+pub fn toggle_default(b: &mut Browser) {
+    let kind = match default_destination(b) {
+        LinkDestination::LittleBay => "mostRecentSpace",
+        _ => "littleBay",
+    };
+    b.update_settings([(
+        "externalLinkDefault".to_owned(),
+        serde_json::json!({ "kind": kind }),
+    )]);
+}
+
 /// Where one incoming link goes: the best matching rule for it and the app it came from, else the default. A
 /// rule's space that's gone falls back to the default too.
 pub fn destination_for(b: &Browser, url: &str, source_app: Option<&str>) -> LinkDestination {
