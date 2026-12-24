@@ -172,9 +172,13 @@ fn spawn_detached_daemon(config: &DaemonConfig) -> Result<(), String> {
         cmd.creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
     }
 
+    #[cfg(windows)]
+    let _std_handles = win_spawn::UninheritedStdHandles::acquire();
     let mut child = cmd
         .spawn()
         .map_err(|e| format!("couldn't spawn browse daemon: {e}"))?;
+    #[cfg(windows)]
+    drop(_std_handles);
     if let Some(mut stdin) = child.stdin.take() {
         let payload = serde_json::to_vec(config)
             .map_err(|e| format!("couldn't serialize daemon config: {e}"))?;
@@ -183,6 +187,64 @@ fn spawn_detached_daemon(config: &DaemonConfig) -> Result<(), String> {
     }
     // Intentionally do not wait on `child`: it runs detached in the background.
     Ok(())
+}
+
+#[cfg(windows)]
+mod win_spawn {
+    use std::sync::{Mutex, MutexGuard, PoisonError};
+    use windows_sys::Win32::Foundation::{
+        GetHandleInformation, HANDLE, HANDLE_FLAG_INHERIT, INVALID_HANDLE_VALUE,
+        SetHandleInformation,
+    };
+    use windows_sys::Win32::System::Console::{
+        GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE,
+    };
+
+    static LOCK: Mutex<()> = Mutex::new(());
+
+    /// Temporarily clears `HANDLE_FLAG_INHERIT` on this process's own standard handles
+    /// so a detached daemon cannot inherit a caller's stdout/stderr pipes and stall
+    /// `Command::output()` or shell redirections until the daemon exits.
+    pub(super) struct UninheritedStdHandles {
+        _guard: MutexGuard<'static, ()>,
+        restored: Vec<HANDLE>,
+    }
+
+    impl UninheritedStdHandles {
+        pub(super) fn acquire() -> Self {
+            let guard = LOCK.lock().unwrap_or_else(PoisonError::into_inner);
+            let mut restored = Vec::with_capacity(3);
+            for which in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+                unsafe {
+                    let handle = GetStdHandle(which);
+                    if handle.is_null() || handle == INVALID_HANDLE_VALUE {
+                        continue;
+                    }
+                    let mut flags: u32 = 0;
+                    if GetHandleInformation(handle, &mut flags) != 0
+                        && (flags & HANDLE_FLAG_INHERIT) != 0
+                        && SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0) != 0
+                    {
+                        restored.push(handle);
+                    }
+                }
+            }
+            Self {
+                _guard: guard,
+                restored,
+            }
+        }
+    }
+
+    impl Drop for UninheritedStdHandles {
+        fn drop(&mut self) {
+            for &handle in &self.restored {
+                unsafe {
+                    let _ = SetHandleInformation(handle, HANDLE_FLAG_INHERIT, HANDLE_FLAG_INHERIT);
+                }
+            }
+        }
+    }
 }
 
 /// An open connection to a session's daemon.
