@@ -18,13 +18,15 @@ bay-import.workspace = true
 bay-parts.workspace = true
 bay-platform.workspace = true
 bay-runtime.workspace = true
-bay-secrets.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true
 futures = "0.3"
 gpui.workspace = true
 serde_json.workspace = true
 zeroize = "1"
+
+[target.'cfg(not(target_os = "windows"))'.dependencies]
+bay-secrets.workspace = true
 
 [lints]
 workspace = true
