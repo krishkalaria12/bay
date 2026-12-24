@@ -8,6 +8,8 @@
 #include <vector>
 
 #include "base/functional/bind.h"
+#include "base/time/time.h"
+#include "bay/core/nn_telemetry.h"
 #include "chrome/browser/bay/pip/nn_pip_controls.h"
 #include "chrome/browser/bay/pip/nn_pip_platform.h"
 #include "chrome/browser/picture_in_picture/picture_in_picture_widget_fade_animator.h"
@@ -23,6 +25,7 @@
 #include "ui/gfx/font_list.h"
 #include "ui/gfx/geometry/resize_utils.h"
 #include "ui/gfx/text_constants.h"
+#include "ui/views/animation/ink_drop.h"
 #include "ui/views/background.h"
 #include "ui/views/controls/image_view.h"
 #include "ui/views/controls/label.h"
@@ -34,6 +37,11 @@ namespace {
 // Measured on Dia at 60 fps.
 constexpr base::TimeDelta kCloseFade = base::Milliseconds(100);
 constexpr base::TimeDelta kHideFade = base::Milliseconds(70);
+
+// The skip buttons: Chrome's icons at 28 pt (4 pt of padding on each side), this
+// far from play/pause.
+constexpr int kSkipButtonSize = 36;
+constexpr int kSkipButtonGap = 16;
 
 // Puts `replacement` where `view` is in its parent and deletes `view`.
 template <typename T, typename U>
@@ -91,6 +99,17 @@ void BayVideoOverlayWindow::SetUpViews() {
   play_pause_controls_view_ =
       ReplaceView(play_pause_controls_view_, std::move(play_pause));
 
+  // Chrome's skip buttons, larger beside our play/pause and with no ink drop.
+  for (bool forward : {false, true}) {
+    SimpleOverlayWindowImageButton* button =
+        forward ? forward_10_seconds_button_ : replay_10_seconds_button_;
+    button->SetSize({kSkipButtonSize, kSkipButtonSize});
+    button->SetCallback(
+        base::BindRepeating(&BayVideoOverlayWindow::OnSkipButtonPressed,
+                            base::Unretained(this), forward));
+    views::InkDrop::Get(button)->SetMode(views::InkDropHost::InkDropMode::OFF);
+  }
+
   // Dia's progress bar, right after Chrome's (hidden) one in the tree.
   nn_progress_bar_ = playback_controls_container_view_->AddChildViewAt(
       std::make_unique<BayProgressBar>(base::BindRepeating(
@@ -125,9 +144,9 @@ void BayVideoOverlayWindow::OnUpdateControlsBounds() {
     return;
   }
 
-  // Dia's playback controls are the play/pause glyph at the centre of the
-  // window and its progress bar; Chrome's skip, track, time, captions and mute
-  // controls stay hidden (keyboard shortcuts still work).
+  // The playback controls are the play/pause glyph at the centre of the window,
+  // a skip button on each side of it and the progress bar; Chrome's track, time,
+  // captions and mute controls stay hidden (keyboard shortcuts still work).
   play_pause_controls_view_->SetPosition(
       {size.width() / 2 - kCenterButtonSize / 2,
        (size.height() + 1) / 2 - kCenterButtonSize / 2});
@@ -140,8 +159,14 @@ void BayVideoOverlayWindow::OnUpdateControlsBounds() {
   if (toggle_mute_button_) {
     toggle_mute_button_->SetVisible(false);
   }
-  replay_10_seconds_button_->SetVisible(false);
-  forward_10_seconds_button_->SetVisible(false);
+  const int skip_y = (size.height() + 1) / 2 - kSkipButtonSize / 2;
+  const int skip_offset = kCenterButtonSize / 2 + kSkipButtonGap;
+  replay_10_seconds_button_->SetPosition(
+      {size.width() / 2 - skip_offset - kSkipButtonSize, skip_y});
+  forward_10_seconds_button_->SetPosition(
+      {size.width() / 2 + skip_offset, skip_y});
+  replay_10_seconds_button_->SetVisible(CanSkip());
+  forward_10_seconds_button_->SetVisible(CanSkip());
   previous_track_controls_view_->SetVisible(false);
   next_track_controls_view_->SetVisible(false);
 }
@@ -196,7 +221,11 @@ gfx::Rect BayVideoOverlayWindow::GetProgressViewBounds() {
 
 void BayVideoOverlayWindow::SetMediaPosition(
     const media_session::MediaPosition& position) {
+  const bool could_skip = CanSkip();
   VideoOverlayWindowViews::SetMediaPosition(position);
+  if (CanSkip() != could_skip) {
+    OnUpdateControlsBounds();
+  }
   nn_progress_bar_->SetMediaPosition(position);
 }
 
@@ -288,6 +317,22 @@ void BayVideoOverlayWindow::OnCloseButtonPressed() {
   nn_hide_fade_ = kCloseFade;
   // Closes without pausing (chromium-zz-pip-close-keeps-playing.patch).
   CloseAndPauseIfAvailable();
+}
+
+void BayVideoOverlayWindow::OnSkipButtonPressed(bool forward) {
+  bay::EngineMetrics().Count(
+      bay::EngineMetrics().Ticket(
+          base::Time::Now().InMillisecondsSinceUnixEpoch()),
+      &bay::EngineTotals::pip_skips);
+  if (forward) {
+    Forward10Seconds();
+  } else {
+    Replay10Seconds();
+  }
+}
+
+bool BayVideoOverlayWindow::CanSkip() const {
+  return !is_live_ && position_.duration().is_positive();
 }
 
 void BayVideoOverlayWindow::OnNativeWidgetMove() {

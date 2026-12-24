@@ -327,7 +327,9 @@ impl Browser {
             );
         }
         if let Some(i) = first_regular
-            && let Some(window) = self.main_window_for(None)
+            && let Some(window) = self
+                .main_window_for(None)
+                .filter(|w| self.window_takes(&self.windows[w], &space_id))
         {
             self.windows[&window]
                 .active_tab_ids

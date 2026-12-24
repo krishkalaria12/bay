@@ -246,7 +246,7 @@ impl Browser {
                 }));
             }
             Some(LinkDestination::NewWindow) => {
-                return self.move_tabs_to_window(std::slice::from_ref(&peek.tab_id), None);
+                return self.show_tabs_in_window(std::slice::from_ref(&peek.tab_id), None);
             }
             Some(LinkDestination::MostRecentSpace) => Some(most_recent),
             Some(LinkDestination::Space { space_id, .. }) => Some(space_id),
@@ -262,10 +262,10 @@ impl Browser {
             .unwrap_or_else(|| window_id.to_owned());
         // The page goes to its window before the space changes, so the opener's window stays on its space.
         if target != window_id {
-            self.move_tabs_to_window(std::slice::from_ref(&peek.tab_id), Some(&target));
+            self.show_tabs_in_window(std::slice::from_ref(&peek.tab_id), Some(&target));
         }
-        self.move_tab_to_space(&peek.tab_id, &space_id, None);
-        Some(target)
+        self.show_tab_in_space(&peek.tab_id, &space_id, None);
+        self.tabs.get(&peek.tab_id).map(|t| t.window_id.clone())
     }
 
     /// Open in Split View: the peek becomes a tab beside its opener, in one split (a tab of its own if the split is full).

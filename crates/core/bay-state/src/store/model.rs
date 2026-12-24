@@ -331,6 +331,9 @@ impl Browser {
         if tab.space_id != w.space_id || self.in_pinned_container(id) {
             return false;
         }
+        if self.one_window_per_space() && !w.is_small() && !w.incognito {
+            return self.keeps_no_tab_without(&w.id, std::slice::from_ref(&tab.id));
+        }
         let other_window_in_space = !w.is_small()
             && !w.incognito
             && self.windows.values().any(|other| {
@@ -422,6 +425,11 @@ impl Browser {
         pinned: bool,
     ) -> Tab {
         let now = JsNumber(self.now());
+        // A page never waits in a window that can't show it.
+        let window_id = match self.windows.get(window_id) {
+            Some(w) if !self.window_takes(w, space_id) => "",
+            _ => window_id,
+        };
         let mut tab = Tab {
             id: self.new_id("tab"),
             window_id: window_id.to_owned(),

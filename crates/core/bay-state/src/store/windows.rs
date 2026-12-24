@@ -33,7 +33,8 @@ fn valid_size(size: &[JsNumber]) -> bool {
 }
 
 impl Browser {
-    /// The frontmost main window on the space, else the frontmost main window: where a Little Bay page goes.
+    /// The frontmost main window on the space, else the frontmost main window: where a Little Bay page goes. With one
+    /// window per space, only a window on the space will do.
     pub fn main_window_for(&self, space_id: Option<&str>) -> Option<String> {
         let order: Vec<&String> = unique_ids(&self.ui.focus_order, &self.window_order)
             .into_iter()
@@ -45,7 +46,9 @@ impl Browser {
             .collect();
         space_id
             .and_then(|space| order.iter().find(|id| self.windows[**id].space_id == space))
-            .or(order.first())
+            .or(order
+                .first()
+                .filter(|_| space_id.is_none() || !self.one_window_per_space()))
             .map(|id| (*id).clone())
     }
 
@@ -202,6 +205,8 @@ impl Browser {
             _ if o.incognito => incognito_space_id(&id),
             Some(space) if self.spaces.contains_key(space) => space.clone(),
             _ if small => self.little_bay_space(),
+            // Another window of the space in front (⌘N).
+            _ if self.one_window_per_space() => self.most_recent_space(),
             _ => self.settings.default_space_id().to_owned(),
         };
         // macOS places windows in global coordinates: the frame is kept, a size and maximized beside it.
@@ -256,13 +261,18 @@ impl Browser {
             }
         }
         if let Some(focused) = focused.filter(|_| o.background) {
-            self.ui.focus_order.retain(|w| *w != focused && *w != id);
-            self.ui
-                .focus_order
-                .splice(0..0, [focused.clone(), id.clone()]);
-            self.ui.focused_window_id = Some(focused);
+            self.put_behind(&id, focused);
         }
         id
+    }
+
+    /// The window just opened goes behind the one that had focus.
+    pub(crate) fn put_behind(&mut self, id: &str, focused: String) {
+        self.ui.focus_order.retain(|w| *w != focused && w != id);
+        self.ui
+            .focus_order
+            .splice(0..0, [focused.clone(), id.to_owned()]);
+        self.ui.focused_window_id = Some(focused);
     }
 
     /// The window goes; its tabs stay their space's, their pages unloaded (as Arc's). A private window's tabs and a
@@ -390,7 +400,7 @@ impl Browser {
     }
 
     /// The window goes to the space: the tab it showed there last, else the space's most recent one (not one another
-    /// window shows), else a new one.
+    /// window shows), else a new one. With one window per space, the space's own window comes forward instead.
     pub fn switch_space(&mut self, window_id: &str, space_id: &str) {
         let Some(w) = self.windows.get(window_id) else {
             return;
@@ -401,6 +411,9 @@ impl Browser {
             || w.space_id == space_id
         {
             return;
+        }
+        if self.one_window_per_space() {
+            return self.show_space(space_id);
         }
         let target = match self.tab_to_show(window_id, space_id) {
             Some(id) => id,

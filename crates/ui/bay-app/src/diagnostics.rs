@@ -569,6 +569,7 @@ fn take_engine(force: bool) {
                 for field in [
                     "engine_rejected",
                     "engine_process_gone",
+                    "engine_pip_skips",
                     "omnibox_ok",
                     "omnibox_failed",
                     "omnibox_blocked",

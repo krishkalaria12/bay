@@ -72,6 +72,9 @@ static void ClosedBeforePresentation(void *context, const char *choice, const ch
     void *parent = bay_menu_popup_capture_window((__bridge void *)window);
     captured = (__bridge id)parent;
     bay_menu_popup_place(parent, 40, 30);
+    double x = 0, y = 0;
+    assert(bay_menu_popup_point(parent, &x, &y));
+    assert(x == 40 && y == 30);
     originalPopup = method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(popUpMenuPositioningItem:atLocation:inView:)), (IMP)CloseDuringPopup);
     originalCancel = method_setImplementation(class_getInstanceMethod(NSMenu.class, @selector(cancelTracking)), (IMP)FakeCancel);
     returned = false;

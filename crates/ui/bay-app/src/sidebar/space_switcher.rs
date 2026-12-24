@@ -33,14 +33,16 @@ pub fn render(
         )
     };
     let room = width - 2. * (crate::window::layout::SIDEBAR_INSET + SPACE_PLUS + 4.);
-    let icons = icon_window(
-        spaces.len(),
-        spaces.iter().position(|(id, _, _)| *id == current),
-        room,
-    );
     let now = crate::motion::now();
     let reduced = cx.reduce_motion();
-    let position = view.motion.pager.position;
+    let current_slot = spaces.iter().position(|(id, _, _)| *id == current);
+    let icons = icon_window(spaces.len(), current_slot, room);
+    // The pager counts only this window's spaces: with one window per space, just the current one.
+    let position = if view.shell.read(cx).store.one_window_per_space() {
+        current_slot.unwrap_or_default() as f64
+    } else {
+        view.motion.pager.position
+    };
     let dot = ink(roles.text);
     let mut left = 0.;
     let mut cells: Vec<_> = spaces

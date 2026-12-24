@@ -328,6 +328,12 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                 .enabled(has_page)
                 .shortcut("c", &["shift", "command"]),
         );
+        if bay_platform::capabilities::CURRENT.share_sheet {
+            items.push(
+                item("share", "Share…", "square.and.arrow.up")
+                    .enabled(crate::site::shared_url(t).is_some()),
+            );
+        }
         items.push(item("rename", "Rename…", "pencil").shortcut("r", &["control", "command"]));
         items.push(item("duplicate", "Duplicate", "plus.square.on.square"));
         if !current
@@ -382,6 +388,10 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
     let tab = tab_id.to_owned();
     // A shared space lists the tab in windows its page isn't in; the stale check is its space, not its page's window.
     let opened_space = tab_space(shell, &tab, cx);
+    let opened_at = shell
+        .read(cx)
+        .menu_parent(window_id)
+        .and_then(|parent| parent.point());
     open_popup(
         shell,
         window_id,
@@ -404,6 +414,9 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     let b = &shell.read(cx).store;
                     let text = links(b, std::slice::from_ref(&tab), choice == "copyMd");
                     return crate::site::copy_text(text.trim_start_matches("- "), cx);
+                }
+                "share" => {
+                    return crate::site::share_tab(shell, window_id, &tab, opened_at, cx);
                 }
                 "backToPin" => return crate::prompts::pin_home(&tab, window_id, cx),
                 "siteControls" => {
@@ -546,7 +559,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                                 .unwrap_or_default(),
                             _ => list.into_iter().filter(|id| *id != tab).collect(),
                         };
-                        b.close_tabs(&closing);
+                        b.close_other_tabs(&closing);
                     }
                     "duplicate" => {
                         b.duplicate_tab(&tab);
@@ -1015,7 +1028,8 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
                 update_store(shell, cx, |b| {
                     crate::feature_metrics::switch(b, "sidebar", window_id, space_id)
                 });
-                crate::live::menus::run_new_folder(&crate::live::host(cx), window_id, &choice, cx);
+                let shown = shell.read(cx).store.window_showing(window_id, space_id);
+                crate::live::menus::run_new_folder(&crate::live::host(cx), &shown, &choice, cx);
                 return;
             }
             match choice.as_str() {
@@ -1038,9 +1052,10 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             edit(shell, window_id, cx, |b, w| {
                 if choice == "newFolder" {
                     crate::feature_metrics::switch(b, "sidebar", w, &space);
+                    let shown = b.window_showing(w, &space);
                     crate::feature_metrics::new_folder(
                         b,
-                        w,
+                        &shown,
                         &[],
                         "New Folder",
                         None,

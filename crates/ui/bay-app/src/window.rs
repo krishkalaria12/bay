@@ -794,7 +794,7 @@ impl BrowserWindow {
                 .pager
                 .selected
                 .checked_add_signed(d)
-                .and_then(|i| b.space_order.get(i))
+                .and_then(|i| b.window_spaces(&self.id).get(i))
                 .cloned()
         };
         let mut theme = match page(near).filter(|_| near != 0) {

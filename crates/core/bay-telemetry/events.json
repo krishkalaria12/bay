@@ -46,7 +46,7 @@
     },
     "browser_action": {
       "group": "Usage",
-      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts Downloads lists cleared and put back, tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, wallpaper color and grain changes, images and links dropped onto Easels, and imports and exports of Spaces and preferences.",
+      "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tabs shared from their menu, tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts Downloads lists cleared and put back, tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, wallpaper color and grain changes, images and links dropped onto Easels, and imports and exports of Spaces and preferences.",
       "fields": {
         "action": [
           "find_case",
@@ -116,13 +116,14 @@
           "space_export",
           "space_import",
           "downloads_cleared",
-          "downloads_restored"
+          "downloads_restored",
+          "tab_share_opened"
         ]
       }
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library, interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. How often you press the skip buttons in Picture in Picture. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out.",
       "fields": {
         "period_minutes": "number",
         "session_saves_failed": "number",
@@ -216,6 +217,7 @@
         "screenshots_taken": "number",
         "engine_rejected": "number",
         "engine_process_gone": "number",
+        "engine_pip_skips": "number",
         "folders_created": "number",
         "tours_finished": "number",
         "tours_skipped": "number",
@@ -256,12 +258,13 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs, without private windows and Peek, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
+      "line": "Daily counts of spaces, windows and tabs, without private windows and Peek, whether each window keeps to one space, and whether you chose Solid or Glass. If Glass can't show, the general reason: not supported here, or an accessibility setting.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
         "setting_tabs": "number",
-        "setting_glass": ["solid", "glass", "unsupported", "accessibility"]
+        "setting_glass": ["solid", "glass", "unsupported", "accessibility"],
+        "setting_one_window_per_space": "boolean"
       }
     },
     "settings_section_opened": {

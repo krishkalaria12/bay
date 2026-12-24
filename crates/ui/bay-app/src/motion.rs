@@ -97,9 +97,10 @@ fn sample_time(event: &gpui::ScrollEvent) -> f64 {
 
 /// The window's space and the spaces in order, for its pager (none in a private window).
 fn space_index(b: &bay_state::Browser, window_id: &str) -> Option<(usize, usize)> {
-    let w = b.windows.get(window_id).filter(|w| !w.incognito)?;
-    let at = b.space_order.iter().position(|id| *id == w.space_id)?;
-    Some((at, b.space_order.len()))
+    let space = &b.windows.get(window_id)?.space_id;
+    let spaces = b.window_spaces(window_id);
+    let at = spaces.iter().position(|id| id == space)?;
+    Some((at, spaces.len()))
 }
 
 impl crate::window::BrowserWindow {
@@ -146,7 +147,7 @@ impl crate::window::BrowserWindow {
         let Some((at, count)) = space_index(b, &self.id) else {
             return;
         };
-        let space = &b.space_order[at];
+        let space = &b.window_spaces(&self.id)[at];
         let switched = self.motion.space.as_ref().is_some_and(|s| s != space);
         if self.motion.space.as_ref() != Some(space) {
             self.motion.space = Some(space.clone());
@@ -370,7 +371,10 @@ impl crate::window::BrowserWindow {
 
     /// Selects a footer icon with the same pager spring used by the trackpad.
     pub fn pager_select(&mut self, target: usize, cx: &mut gpui::Context<Self>) {
-        self.motion.pager.step_to(target, now());
+        // With one window per space, this one keeps its page and the space's own comes forward.
+        if !self.shell.read(cx).store.one_window_per_space() {
+            self.motion.pager.step_to(target, now());
+        }
         self.page_to(target, "sidebar", cx);
         cx.notify();
     }

@@ -284,13 +284,14 @@ impl Pages {
                 && !w.incognito
                 && !w.is_small()
         }) {
-            let Some(at) = b.space_order.iter().position(|id| *id == w.space_id) else {
+            let spaces = b.window_spaces(window_id);
+            let Some(at) = spaces.iter().position(|id| *id == w.space_id) else {
                 continue;
             };
             let neighbours = [at.checked_sub(1), Some(at + 1)]
                 .into_iter()
                 .flatten()
-                .filter_map(|i| b.space_order.get(i));
+                .filter_map(|i| spaces.get(i));
             for space in neighbours {
                 let Some(tab_id) = w.active_tab_ids.get(space) else {
                     continue;

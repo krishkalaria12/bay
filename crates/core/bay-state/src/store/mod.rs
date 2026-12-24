@@ -33,6 +33,7 @@ mod spaces;
 mod splits;
 mod synced;
 mod tabs;
+mod window_per_space;
 mod window_ui;
 mod windows;
 
@@ -618,12 +619,16 @@ impl Browser {
     /// Changes settings, as `updateSettings` does with the fields it's given.
     pub fn update_settings(&mut self, patch: impl IntoIterator<Item = (String, Value)>) {
         let mut adaptive_dark = false;
+        let was_split = self.one_window_per_space();
         for (key, value) in patch {
             adaptive_dark |= adaptive_dark::KEYS.contains(&key.as_str());
             self.settings.0.insert(key, value);
         }
         if adaptive_dark {
             adaptive_dark::normalize(&mut self.settings);
+        }
+        if !was_split {
+            self.split_mixed_windows();
         }
     }
 }

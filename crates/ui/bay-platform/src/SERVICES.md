@@ -48,7 +48,7 @@ routed verbs use `call`/`services::answer`.
 | localFiles.grant / watch / changed | none | none | unsupported: no security-scoped grants are needed; folder watching needs a host watch service, so pinned folders refresh on reopen |
 | sharing.saveText / openText | BayShell.saveTextFile [name, text] / openTextFile [extensions] | same | parent |
 | sharing.watch / folderChanged | BaySharedFolders.watch [path, on] per changed path, serialized until all replies settle / onChange {path} | same | wired; session-owned watchers and events |
-| sharing.file / folder | none | none | unsupported (`share_sheet`): Share hidden |
+| sharing.file / link / folder | none | none | unsupported (`share_sheet`): Share hidden |
 | sync.readPasswords | BaySync.readPasswords [profile] | same | wired through shared native data dispatch |
 | syncKit.pdf / preview | none (BaySync.recoveryKitPreview / saveRecoveryKit have other shapes) | same | unsupported (`recovery_kit_pdf`) |
 | plugins.start / stop / post, plugins.message / exit | none (plugins.cc serves list/install/remove/reveal/fetch only) | same | unsupported (`plugin_processes`) |

@@ -23,5 +23,6 @@ mod integration {
     mod tidy;
     mod tidy_tabs;
     mod translate;
+    mod window_per_space;
     mod windows;
 }

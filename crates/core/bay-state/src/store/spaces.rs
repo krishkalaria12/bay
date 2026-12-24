@@ -418,6 +418,9 @@ impl Browser {
             .map(|w| w.id.clone())
             .collect();
         for w in windows {
+            if let Some(window) = self.windows.get_mut(&w) {
+                window.space_id.clone_from(&fallback);
+            }
             let tab = match self.tab_to_show(&w, &fallback) {
                 Some(tab) => Some(tab),
                 None => self.with_blank_tab(
@@ -429,9 +432,6 @@ impl Browser {
                     },
                 ),
             };
-            if let Some(window) = self.windows.get_mut(&w) {
-                window.space_id.clone_from(&fallback);
-            }
             if let Some(tab) = tab {
                 self.activate_in(&tab, Some(&w));
             }

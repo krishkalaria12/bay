@@ -1479,6 +1479,33 @@ mod tests {
     }
 
     #[test]
+    fn links_in_main_window_is_checked_when_they_open_there() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
+        b.create_window(Default::default());
+        let facts = commands::AppFacts {
+            markdown: &|_| false,
+            back_to_new_tab: &|_| false,
+            on_top: &|_| false,
+            app_dark: false,
+        };
+        let ids = ["toggleOpenLinksInLittleBay".to_owned()];
+        let checked = |b: &Browser| commands::states(b, &facts, &ids)[0].checked;
+        assert_eq!(checked(&b), Some(false), "Little Bay takes them at first");
+        bay_runtime::little_bay::toggle_default(&mut b);
+        assert_eq!(checked(&b), Some(true));
+        bay_runtime::little_bay::toggle_default(&mut b);
+        assert_eq!(checked(&b), Some(false));
+
+        // A space chosen in Settings, which the older switch didn't change.
+        let space = b.space_order[0].clone();
+        let chosen = serde_json::json!({ "kind": "space", "spaceId": space });
+        b.update_settings([("externalLinkDefault".to_owned(), chosen)]);
+        assert_eq!(checked(&b), Some(true));
+        bay_runtime::little_bay::toggle_default(&mut b);
+        assert_eq!(checked(&b), Some(false));
+    }
+
+    #[test]
     fn desktop_commands_keep_every_key_the_table_gives_them() {
         let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         b.create_window(Default::default());
