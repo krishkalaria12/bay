@@ -5,6 +5,8 @@
 use bay_runtime::control::PillDisplay;
 use bay_runtime::overlay_motion::{Curve, Presence};
 use bay_theme::Theme;
+use bay_theme::design::TextRole;
+use bay_widgets::ui::typed;
 use bay_widgets::{GlassPanel, Icon, color};
 use gpui::{AnyElement, App, Role, SharedString, Window, div, prelude::*, px};
 
@@ -84,8 +86,7 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
         .id("cli-control-pill-caller")
         .tooltip(bay_widgets::tooltip(display.label.clone()))
         .child(super::marks::badge(display.caller.as_ref(), BADGE, theme));
-    let stop = div()
-        .id("cli-control-pill-stop")
+    let stop = typed(div().id("cli-control-pill-stop"), TextRole::Support)
         .h(px(BADGE))
         .px(px(9.))
         .flex()
@@ -94,7 +95,6 @@ pub fn layer(theme: &Theme, window: &mut Window, cx: &mut App) -> Option<AnyElem
         .bg(color(&theme.url_pill))
         .hover(|b| b.bg(color(&theme.toolbar_hover)))
         .active(|b| b.bg(color(&theme.toolbar_pressed)))
-        .text_size(px(12.))
         .font_weight(gpui::FontWeight::MEDIUM)
         .text_color(color(&theme.text_primary))
         .role(Role::Button)
