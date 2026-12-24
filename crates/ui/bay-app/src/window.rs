@@ -908,6 +908,11 @@ impl Render for BrowserWindow {
         }
         // The Library in the sidebar's place, wider (components/library/LibrarySidebar.tsx).
         let current_library = crate::library::shown_sidebar(&library_host, &self.id, window, cx);
+        if current_library.is_none() {
+            self.motion
+                .library
+                .preview(|| crate::library::preview_sidebar(&library_host, &self.id, window, cx));
+        }
         if self.animating(cx) {
             window.request_animation_frame();
         }
