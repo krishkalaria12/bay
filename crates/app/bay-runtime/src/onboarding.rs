@@ -499,9 +499,10 @@ pub fn preselected_sites(history: &[(String, f64)]) -> Vec<String> {
 pub fn history_of(b: &Browser, window_id: &str) -> Vec<(String, f64)> {
     let space = b.windows.get(window_id).map(|w| w.space_id.as_str());
     space
-        .and_then(|s| b.history.get(s))
-        .map(|list| list.iter().map(|h| (h.url.clone(), h.visits.0)).collect())
-        .unwrap_or_default()
+        .map_or(&[][..], |s| b.history_of(s))
+        .iter()
+        .map(|h| (h.url.clone(), h.visits.0))
+        .collect()
 }
 
 /// Pins the sites chosen that the window hasn't pinned, behind the tab it shows (pinSites).

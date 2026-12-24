@@ -2,11 +2,12 @@
 //! the app's view of it, one entry per address, newest first, filled from the engine; nothing here is saved. Changes
 //! go to the engine (`Effect`) and land in the view at once.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use serde::{Deserialize, Serialize};
 
 use super::model::is_incognito_space;
+use super::spaces::engine_id_of;
 use super::{Browser, Effect};
 use crate::number::JsNumber;
 
@@ -22,6 +23,16 @@ pub struct HistoryEntry {
     pub last_visit: JsNumber,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub visit_times: Option<Vec<JsNumber>>,
+}
+
+/// One engine profile's history. Spaces sharing sign-ins share it.
+#[derive(Debug, Default)]
+pub(super) struct ProfileHistory {
+    entries: Vec<HistoryEntry>,
+    /// The engine has reported it (until then it's empty, not "no history").
+    ready: bool,
+    /// Where a full view ends: an address last visited at or before this may only be missing from it.
+    floor: Option<f64>,
 }
 
 /// A visit to import: an entry without its icon.
@@ -64,23 +75,89 @@ fn by_last_visit(list: &mut [HistoryEntry]) {
 }
 
 impl Browser {
+    /// The engine profile whose history the space shows: None for a private space, or one that's gone.
+    fn history_profile(&self, space_id: &str) -> Option<&str> {
+        if is_incognito_space(space_id) {
+            return None;
+        }
+        self.spaces.get(space_id).map(engine_id_of)
+    }
+
+    fn profile_history(&self, space_id: &str) -> Option<&ProfileHistory> {
+        self.history.get(self.history_profile(space_id)?)
+    }
+
+    fn profile_history_mut(&mut self, space_id: &str) -> Option<&mut ProfileHistory> {
+        let profile = self.history_profile(space_id)?.to_owned();
+        Some(self.history.entry(profile).or_default())
+    }
+
+    /// The space's history, newest first. A private space has none.
+    pub fn history_of(&self, space_id: &str) -> &[HistoryEntry] {
+        self.profile_history(space_id)
+            .map_or(&[], |h| h.entries.as_slice())
+    }
+
+    /// Whether the engine has reported the space's history.
+    pub fn history_is_ready(&self, space_id: &str) -> bool {
+        self.profile_history(space_id).is_some_and(|h| h.ready)
+    }
+
+    /// Where the space's view ends, when it's full: older addresses may only be missing from it.
+    pub fn history_floor_of(&self, space_id: &str) -> Option<f64> {
+        self.profile_history(space_id)?.floor
+    }
+
+    /// Each engine profile's history, once, in space order.
+    pub fn histories(&self) -> impl Iterator<Item = (&str, &[HistoryEntry])> {
+        let mut seen = HashSet::new();
+        self.space_engine_profiles()
+            .filter(move |&p| seen.insert(p))
+            .filter_map(|p| Some((p, self.history.get(p)?.entries.as_slice())))
+    }
+
+    /// Changes the view only (sync tells the engine itself). `edit` keeps it newest first.
+    pub fn edit_history_view(&mut self, space_id: &str, edit: impl FnOnce(&mut Vec<HistoryEntry>)) {
+        if let Some(history) = self.profile_history_mut(space_id) {
+            edit(&mut history.entries);
+        }
+    }
+
+    /// Histories handed to `hydrate_data` (tests), by engine profile: they count as read.
+    pub(super) fn restore_histories(&mut self, saved: HashMap<String, Vec<HistoryEntry>>) {
+        self.history = saved
+            .into_iter()
+            .map(|(profile, entries)| {
+                let history = ProfileHistory {
+                    entries,
+                    ready: true,
+                    floor: None,
+                };
+                (profile, history)
+            })
+            .collect();
+    }
+
     pub fn remove_history(&mut self, space_id: &str, urls: &[String]) {
-        if urls.is_empty() || is_incognito_space(space_id) {
+        if urls.is_empty() {
             return;
         }
-        self.history
-            .entry(space_id.to_owned())
-            .or_default()
-            .retain(|h| !urls.contains(&h.url));
+        let Some(history) = self.profile_history_mut(space_id) else {
+            return;
+        };
+        history.entries.retain(|h| !urls.contains(&h.url));
         self.effects.push(Effect::DeleteHistoryUrls {
             profile: self.engine_profile(space_id),
             urls: urls.to_vec(),
         });
     }
 
-    /// The view only: Clear Browsing Data deletes from the engine.
+    /// The view only, for every space sharing the profile: Clear Browsing Data deletes from the engine.
     pub fn clear_history(&mut self, space_id: &str, since: Option<f64>) {
-        let list = self.history.entry(space_id.to_owned()).or_default();
+        let Some(history) = self.profile_history_mut(space_id) else {
+            return;
+        };
+        let list = &mut history.entries;
         let Some(since) = since else {
             list.clear();
             return;
@@ -95,9 +172,9 @@ impl Browser {
 
     /// Adds the addresses the view doesn't have (web and file pages only); how many it added.
     pub fn import_history(&mut self, space_id: &str, entries: &[HistoryRow]) -> usize {
-        if is_incognito_space(space_id) {
+        let Some(history) = self.profile_history_mut(space_id) else {
             return 0;
-        }
+        };
         let rows: Vec<HistoryRow> = entries
             .iter()
             .filter(|e| {
@@ -107,7 +184,7 @@ impl Browser {
             })
             .cloned()
             .collect();
-        let list = self.history.entry(space_id.to_owned()).or_default();
+        let list = &mut history.entries;
         let mut known: HashSet<String> = list.iter().map(|h| h.url.clone()).collect();
         let mut added = 0;
         for e in &rows {
@@ -180,28 +257,22 @@ impl Browser {
             .map(|id| self.engine_profile_ref(id))
     }
 
-    fn spaces_using(&self, engine: &str) -> Vec<String> {
-        self.spaces
-            .keys()
-            .filter(|id| !is_incognito_space(id) && self.engine_profile_ref(id) == engine)
-            .cloned()
-            .collect()
-    }
-
     /// Shows Chrome's history for the engine profile (a read): every space using it sees it.
     pub fn set_history_view(&mut self, engine: &str, mut list: Vec<HistoryEntry>) {
+        // Read for a space deleted meanwhile, or a private window.
+        if !self.space_engine_profiles().any(|p| p == engine) {
+            return;
+        }
         list.retain(|h| shown_in_history(&h.url));
         by_last_visit(&mut list);
         list.truncate(MAX_HISTORY);
         let floor = floor_of(&list);
-        for id in self.spaces_using(engine) {
-            match floor {
-                Some(floor) => self.history_floor.insert(id.clone(), floor),
-                None => self.history_floor.remove(&id),
-            };
-            self.history.insert(id.clone(), list.clone());
-            self.history_ready.insert(id);
-        }
+        let history = ProfileHistory {
+            entries: list,
+            ready: true,
+            floor,
+        };
+        self.history.insert(engine.to_owned(), history);
     }
 
     /// Applies Chrome's change to the profile's view. False when the view must be read again (a range was deleted).
@@ -209,25 +280,13 @@ impl Browser {
         if matches!(change, HistoryChange::Deleted { all: true, .. }) {
             return false;
         }
-        let ids = self.spaces_using(engine);
-        let Some(owner_idx) = ids.iter().position(|id| self.history.contains_key(id)) else {
+        let Some(history) = self.history.get_mut(engine) else {
             return true;
         };
-        let mut list = self.history.remove(&ids[owner_idx]).unwrap_or_default();
-        apply_change(&mut list, change);
-        let floor = floor_of(&list);
-        let last = ids.len().saturating_sub(1);
-        for (i, id) in ids.into_iter().enumerate() {
-            // Between reads it only rises.
-            if let Some(floor) = floor {
-                let was = self.history_floor.entry(id.clone()).or_insert(floor);
-                *was = was.max(floor);
-            }
-            if i == last {
-                self.history.insert(id, list);
-                break;
-            }
-            self.history.insert(id, list.clone());
+        apply_change(&mut history.entries, change);
+        // Between reads it only rises.
+        if let Some(floor) = floor_of(&history.entries) {
+            history.floor = Some(history.floor.map_or(floor, |was| was.max(floor)));
         }
         true
     }

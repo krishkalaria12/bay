@@ -595,9 +595,9 @@ impl Browser {
         self.on_url_change(&mut t, &home);
         // The page's title and icon from history, when it was visited.
         let visited = self
-            .history
-            .get(&t.space_id)
-            .and_then(|h| h.iter().find(|e| same_page(&e.url, &home)));
+            .history_of(&t.space_id)
+            .iter()
+            .find(|e| same_page(&e.url, &home));
         if let Some(entry) = visited {
             t.title.clone_from(&entry.title);
         }

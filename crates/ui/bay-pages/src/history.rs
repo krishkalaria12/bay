@@ -241,7 +241,7 @@ impl Render for HistoryPage {
         let space = self.space_id(cx);
         let (items, entries, profile, cleared) = {
             let b = self.host.store(cx);
-            let history = b.history.get(&space).map(Vec::as_slice).unwrap_or_default();
+            let history = b.history_of(&space);
             let now = std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
                 .map_or(0., |d| d.as_millis() as f64);

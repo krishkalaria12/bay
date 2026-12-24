@@ -83,10 +83,10 @@ impl HistoryAdapter {
     fn view(&self) -> Option<(Vec<HistoryEntry>, Option<f64>, String)> {
         let space = self.space.clone();
         on_store(&self.host, move |b| {
-            b.history_ready.contains(&space).then(|| {
+            b.history_is_ready(&space).then(|| {
                 (
-                    b.history.get(&space).cloned().unwrap_or_default(),
-                    b.history_floor.get(&space).copied(),
+                    b.history_of(&space).to_vec(),
+                    b.history_floor_of(&space),
                     b.engine_profile(&space),
                 )
             })
@@ -234,8 +234,9 @@ impl Adapter for HistoryAdapter {
         let space = self.space.clone();
         on_store(&self.host, move |b| {
             // The view as it is now (Chrome's reports may have landed meanwhile), with the records merged in.
-            let list = b.history.remove(&space).unwrap_or_default();
-            b.history.insert(space, merge(list, updates));
+            b.edit_history_view(&space, |list| {
+                *list = merge(std::mem::take(list), updates);
+            });
         })
         .is_some()
     }
