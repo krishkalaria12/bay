@@ -295,6 +295,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                         &kinds,
                         spaces.as_deref(),
                         unlocked,
+                        bay_runtime::clock::now_ms(),
                         Cancel(&flag),
                     )
                 },
@@ -311,7 +312,7 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
                     }
                     let home = safari_home()
                         .ok_or_else(|| Failure::new("notFound", "Couldn’t find Safari’s data"))?;
-                    bay_import::safari::load(&home, Cancel(&flag))
+                    bay_import::safari::load(&home, bay_runtime::clock::now_ms(), Cancel(&flag))
                 },
                 move |result| done(kept(&job, &cancel, result)),
             );

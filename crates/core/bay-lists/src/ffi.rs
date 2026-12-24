@@ -35,7 +35,20 @@ struct State {
 }
 
 /// A built engine on its way to the host, which applies it ([`bay_lists_apply`]) or drops it.
-pub struct BayListsBuilt(Built);
+pub struct BayListsBuilt {
+    built: Built,
+    /// How long the build took, in milliseconds.
+    ms: f64,
+}
+
+/// What `build` makes, timed, as the host holds it: null for none.
+fn give_built(build: impl FnOnce() -> Option<Built>) -> *mut BayListsBuilt {
+    let start = Instant::now();
+    build().map_or(std::ptr::null_mut(), |built| {
+        let ms = start.elapsed().as_secs_f64() * 1000.0;
+        Box::into_raw(Box::new(BayListsBuilt { built, ms }))
+    })
+}
 
 /// # Safety
 /// `text` must be null or a valid NUL-terminated string.
@@ -618,13 +631,14 @@ pub unsafe extern "C" fn bay_lists_build(
         };
         // SAFETY: as the caller's.
         let resources = unsafe { read(resources) }.map(PathBuf::from);
-        let built = files::build(
-            Path::new(&directory),
-            &sources,
-            resources.as_deref(),
-            use_cache,
-        );
-        Box::into_raw(Box::new(BayListsBuilt(built)))
+        give_built(|| {
+            Some(files::build(
+                Path::new(&directory),
+                &sources,
+                resources.as_deref(),
+                use_cache,
+            ))
+        })
     })
 }
 
@@ -652,14 +666,13 @@ pub unsafe extern "C" fn bay_lists_stand_in(
         };
         // SAFETY: as the caller's.
         let resources = unsafe { read(resources) }.map(PathBuf::from);
-        files::stand_in(
-            Path::new(&directory),
-            Path::new(&bundled),
-            &sources,
-            resources.as_deref(),
-        )
-        .map_or(std::ptr::null_mut(), |built| {
-            Box::into_raw(Box::new(BayListsBuilt(built)))
+        give_built(|| {
+            files::stand_in(
+                Path::new(&directory),
+                Path::new(&bundled),
+                &sources,
+                resources.as_deref(),
+            )
         })
     })
 }
@@ -672,13 +685,13 @@ pub unsafe extern "C" fn bay_lists_stand_in(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_built_report(built: *const BayListsBuilt) -> *mut c_char {
     // SAFETY: as the caller's.
-    let Some(BayListsBuilt(built)) = (unsafe { built.as_ref() }) else {
+    let Some(BayListsBuilt { built, ms }) = (unsafe { built.as_ref() }) else {
         return std::ptr::null_mut();
     };
     guard(std::ptr::null_mut(), || {
         give_json(&json!({
             "lists": built.counts.len(),
-            "ms": built.ms,
+            "ms": ms,
             "source": built.source.name(),
             "resources": built.resources,
         }))
@@ -699,13 +712,13 @@ pub unsafe extern "C" fn bay_lists_apply(
         return std::ptr::null_mut();
     }
     // SAFETY: as the caller's.
+    let BayListsBuilt { built, ms } = *unsafe { Box::from_raw(built) };
     let Built {
         blocker,
         counts,
-        ms,
         source,
         ..
-    } = unsafe { Box::from_raw(built) }.0;
+    } = built;
     // SAFETY: as the caller's.
     unsafe {
         with_lists(lists, std::ptr::null_mut(), move |lists| {

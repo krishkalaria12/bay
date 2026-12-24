@@ -1278,6 +1278,7 @@ dependencies = [
  "cap-fs-ext",
  "cap-tempfile",
  "ed25519-dalek",
+ "getrandom 0.4.3",
  "libc",
  "png",
  "semver",
