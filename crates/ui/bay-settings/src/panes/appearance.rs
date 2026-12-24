@@ -23,7 +23,7 @@ pub(super) fn appearance(
         (
             get("appearance", "auto"),
             get("density", "comfortable"),
-            get("windowMaterial", "solid"),
+            get("windowMaterial", ""),
         )
     };
     let set = |key: &'static str, value: &'static str| {
