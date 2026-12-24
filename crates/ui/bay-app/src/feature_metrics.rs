@@ -1,7 +1,7 @@
 //! Successful UI transitions and asynchronous feature outcomes. Callers keep
 //! profile, page and extension identifiers local to the feature that owns them.
 use crate::{
-    diagnostics::{add, hit},
+    diagnostics::{self, hit},
     telemetry,
 };
 use bay_state::{
@@ -108,7 +108,7 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         }
         LibrarySave { saved: false } => hit("library_saves_failed"),
         LibrarySave { saved: true } => hit("library_saves_recovered"),
-        PasswordsNotImported(count) => add("passwords_not_imported", count as u64),
+        PasswordsNotImported(count) => diagnostics::add("passwords_not_imported", count as u64),
         PasswordChangeFailed => hit("password_changes_failed"),
     }
 }
