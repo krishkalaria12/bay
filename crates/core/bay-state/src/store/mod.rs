@@ -79,7 +79,7 @@ pub use organize::{
     away_from_pin,
 };
 pub use pages::{LivePatch, TabPatch};
-pub use peeks::{ClosedPeek, Peek, peek_site_of};
+pub use peeks::{ClosedPeek, Peek};
 pub use placing::TabPlacement;
 pub use settings::{EngineInput, normalize_awake_site, site_from_input};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};

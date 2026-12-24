@@ -4,7 +4,7 @@
 
 use super::{
     Browser, CreateWindow, LinkDestination, OpenPane, SplitSide, TabLive, is_incognito_space,
-    matching_link_rule, normalize_external_link_rules,
+    matching_link_rule, normalize_external_link_rules, site_domain_of,
 };
 
 /// An opener's peek: its page's tab and the tab it peeks from, and where its link was clicked (for the card to open
@@ -24,39 +24,6 @@ pub struct ClosedPeek {
     pub after_tab: Option<String>,
 }
 
-const SECOND_LEVEL: [&str; 21] = [
-    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au", "co.nz", "co.jp", "ne.jp",
-    "or.jp", "co.in", "com.br", "com.mx", "com.ar", "com.tr", "com.cn", "com.hk", "com.sg",
-    "co.za", "co.kr",
-];
-
-/// A host's site: its last two labels, or three under a common second-level suffix.
-pub fn peek_site_of(host: &str) -> String {
-    let host = host.to_lowercase();
-    let labels: Vec<&str> = host.strip_suffix('.').unwrap_or(&host).split('.').collect();
-    let two = labels[labels.len().saturating_sub(2)..].join(".");
-    if labels.len() > 2 && SECOND_LEVEL.contains(&two.as_str()) {
-        labels[labels.len() - 3..].join(".")
-    } else {
-        two
-    }
-}
-
-fn web_host(url: &str) -> &str {
-    let lower = url
-        .get(..8)
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    let rest = if lower.starts_with("https://") {
-        &url[8..]
-    } else if lower.starts_with("http://") {
-        &url[7..]
-    } else {
-        return "";
-    };
-    &rest[..rest.find(['/', '?', '#', ':']).unwrap_or(rest.len())]
-}
-
 impl Browser {
     /// Whether the tab peeks its links: a pinned page in a main window, with the setting on.
     pub fn peeks_links(&self, from_id: &str) -> bool {
@@ -72,12 +39,12 @@ impl Browser {
                 .is_some_and(|w| !w.incognito && !w.is_small())
     }
 
-    /// Whether a link the tab opens goes to a peek: one to another site, from a tab that peeks its links.
+    /// Whether a link the tab opens goes to a peek: one to another site, from a tab that peeks its links. A page with
+    /// no web address has no site, so every web link from it is to another.
     pub fn opens_in_peek(&self, from_id: &str, url: &str) -> bool {
-        let host = web_host(url);
-        !host.is_empty()
-            && self.peeks_links(from_id)
-            && peek_site_of(host) != peek_site_of(web_host(&self.tabs[from_id].url))
+        self.peeks_links(from_id)
+            && site_domain_of(url)
+                .is_some_and(|site| site_domain_of(&self.tabs[from_id].url) != Some(site))
     }
 
     /// Only the focused pane owns the visible overlay. Other parents keep their exact live page.
