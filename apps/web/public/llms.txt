@@ -7,7 +7,7 @@ Bay is an independent browser. It is not made by, or affiliated with, The Browse
 ## Pages
 
 - [Bay](https://baybrowser.in/): what Bay is, what it does, and answers to common questions.
-- [How to switch from Arc to Bay](https://baybrowser.in/switch-from-arc/): importing spaces, tabs, pinned tabs, folders, favorites, bookmarks, history and passwords, and where each Arc feature is in Bay.
+- [How to switch from Arc to Bay](https://baybrowser.in/switch-from-arc/): importing spaces, tabs, pinned tabs, folders, favorites, bookmarks, history, passwords and extensions now that Arc has shut down, where each Arc feature is in Bay, and what Bay adds.
 - [Download Bay](https://baybrowser.in/downloads/): the Mac download (Apple silicon, macOS 14 or later), and Linux installs from Bay's signed APT and RPM repositories, the AUR (bay-browser-bin), or as an AppImage, .deb, .rpm, tarball or NixOS archive.
 - [Privacy](https://baybrowser.in/privacy/): what Bay keeps on your computer and what it sends: update checks, opt-in crash reports and usage stats, and pages you share.
 
@@ -17,8 +17,10 @@ Bay is an independent browser. It is not made by, or affiliated with, The Browse
 - Spaces: each with its own icon, theme and profile; switch by clicking a space's icon at the foot of the sidebar or swiping two fingers across it.
 - Pinned tabs and folders that never close, and favorites in every window.
 - Peek: a link opens over the page; keep it as a tab or put it beside the page in Split View.
-- Split View: two tabs side by side in one tab.
-- Little Bay: links from other apps open in a small window.
+- Split View: two or three tabs side by side in one tab.
+- Little Bay: links from other apps open in a small window, and link rules send them to the space you choose.
+- Live folders: your pull requests and the ones waiting for your review, from GitHub, GitLab or Bitbucket.
+- Tabs across the top of the window instead of the sidebar, if you prefer.
 - Old tabs put away after a time set per space, and still searchable from the command bar.
 
 ## Extras
@@ -26,6 +28,7 @@ Bay is an independent browser. It is not made by, or affiliated with, The Browse
 - Built-in blocking of ads and trackers, with a per-site switch.
 - Chrome extensions from the Chrome Web Store.
 - Boosts: change a site's colours and fonts, hide parts of a page, or add your own CSS and JavaScript.
+- On the Mac, Netflix opens in WebKit, Safari's engine, which can play its protected video.
 - End-to-end encrypted sync through a folder you choose, such as one in iCloud Drive.
 - Importing from Arc, Chrome, Safari, Firefox and Dia.
 

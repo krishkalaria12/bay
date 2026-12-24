@@ -7,32 +7,40 @@ import RollText from "../components/RollText.astro";
 import Rise from "../components/Rise.astro";
 import { inline } from "../releases";
 import importShot from "../assets/shots/bay-import.webp";
-import { downloadLink, faqPage, fromArc, ids, site, type JsonLd } from "../site";
+import { baysOwn, downloadLink, faqPage, fromArc, ids, site, type JsonLd } from "../site";
 
 const url = `${site.url}/switch-from-arc/`;
 const title = "How to switch from Arc to Bay";
 
 const description =
-  "Move from Arc to Bay in a few minutes: import your spaces, tabs, pinned tabs, folders, favorites, bookmarks, history and passwords, then pick up where you left off.";
+  "Move from Arc to Bay in a few minutes: import your spaces, tabs, pinned tabs, folders, favorites, bookmarks, history, passwords and extensions, then pick up where you left off.";
 
 const published = "2026-10-09";
-const updated = "2026-12-21";
+const updated = "2026-12-24";
 
 const steps = [
-  ["Download Bay and open it", `Bay runs on ${site.requirement}. Keep Arc installed: Bay reads Arc’s data right where it lives.`],
+  ["Download Bay and open it", `Bay runs on ${site.requirement}. Arc no longer works, but leave it in your Applications folder for now: Bay reads what you kept in it right where it lives.`],
   ["Say goodbye to Arc", "The first time you open Bay, it finds Arc and offers to bring everything over. Drag Arc’s icon into Bay to start. Already past that screen? Go to Settings › General › Import from another browser."],
   ["Pick your Spaces", "Bay lists Arc’s spaces. Select the ones you want; each becomes a Bay Space with its own tabs."],
   ["Choose what comes with them",
-    "Spaces and tabs, pinned tabs and folders, Favorites, bookmarks, history and passwords. Arc’s pinned tabs and folders land in each space’s pinned section.",
+    "Spaces and tabs, pinned tabs and folders, Favorites, bookmarks, history, passwords and the cookies that keep you signed in. Arc’s pinned tabs and folders land in each space’s pinned section.",
   ],
-  ["Add your extensions", "Extensions aren’t part of an import. Install them again from the Chrome Web Store; they work just as they did in Arc."],
+  ["Bring your extensions", "Choose Extensions in the same list, and Bay installs them in the Space you import into, with their settings. Add any others from the Chrome Web Store."],
   ["Make Bay your default browser", "So links from other apps open in Bay. Bay offers this on first launch, or use System Settings › Desktop & Dock › Default web browser."],
 ] as const;
 
 const faqs = [
   {
-    q: "Do I need to uninstall Arc first?",
-    a: "No. Bay imports from Arc’s data on your Mac, so keep Arc installed until you’ve settled in.",
+    q: "Arc has stopped working. Can Bay still import from it?",
+    a: "Yes. Arc shut down on 22 December 2026, but what you kept in it is still on your Mac, and Bay reads it from there. You don’t need to open Arc or sign in to it.",
+  },
+  {
+    q: "What if I’ve already deleted Arc?",
+    a: "Go to Settings › General › Import from another browser. Moving Arc to the Trash leaves its data behind, so if Arc is in the list, everything can still come over. An app that cleans up after deleted apps may have removed it.",
+  },
+  {
+    q: "When can I delete Arc?",
+    a: "Once you’ve imported and everything looks right. Bay keeps its own copy and doesn’t need Arc after that.",
   },
   {
     q: "Will my Arc spaces keep their pinned tabs and folders?",
@@ -40,7 +48,7 @@ const faqs = [
   },
   {
     q: "Do my extensions come over from Arc?",
-    a: "Not automatically. Bay runs Chrome extensions, so install the ones you use from the Chrome Web Store.",
+    a: "Yes. Choose Extensions when you import, and Bay installs them with their settings. If one can’t come over, Bay tells you, and you can add it from the Chrome Web Store.",
   },
   {
     q: "Does Bay have Boosts?",
@@ -95,12 +103,12 @@ const schema: JsonLd[] = [
           <li aria-hidden="true">/</li>
           <li aria-current="page" class="text-muted">Switch from Arc</li>
           <li aria-hidden="true" class="ml-2">·</li>
-          <li>Updated <time datetime={updated}>21 December 2026</time></li>
+          <li>Updated <time datetime={updated}>24 December 2026</time></li>
         </ol>
       </nav>
       <p data-fade style="--d:280ms" class="mt-8 max-w-[60ch] border-l-2 border-dusk-1 py-1 pl-5 text-[15px] leading-[1.6] text-ink-2 text-pretty">
-        Using Arc Search on your phone? Its sign-in and sync stopped on 23 November 2026, and the Android app leaves the
-        Play Store on 22 December. Export your open tabs from it and bring them into Bay while you still can.
+        Arc stopped working on 22 December 2026. What you kept in it is still on your Mac, and that’s where Bay reads it
+        from. Don’t delete Arc or its data until you’ve brought everything over.
       </p>
     </PageHero>
 
@@ -174,8 +182,27 @@ const schema: JsonLd[] = [
       </div>
     </section>
 
+    <!-- What Arc's list leaves out, in Bay's own words. -->
+    <section class="bay-container mt-28 sm:mt-40" aria-labelledby="own">
+      <div class="bay-grid">
+        <div class="lg:col-span-10 lg:col-start-3" data-reveal>
+          <h2 id="own" class="display-m text-ink"><Rise text="And some of Bay’s own." /></h2>
+          <ul class="own mt-10">
+            {
+              baysOwn.map(([name, what], i) => (
+                <li class="own__item" data-fade style={`--d:${i * 60}ms`}>
+                  <h3 class="own__name">{name}</h3>
+                  <p class="own__what">{what}</p>
+                </li>
+              ))
+            }
+          </ul>
+        </div>
+      </div>
+    </section>
+
     <aside class="bay-container mt-28 text-center sm:mt-40" data-reveal>
-      <p class="display-m mx-auto max-w-[18ch] text-ink"><Rise text="Tip: keep Arc around for a week. You won’t open it." /></p>
+      <p class="display-m mx-auto max-w-[18ch] text-ink"><Rise text="Tip: keep Arc until your Spaces are across. Then let it go." /></p>
       <Bars id="arc-tip-bars" class="mx-auto mt-8 w-24" />
     </aside>
 
@@ -294,5 +321,39 @@ const schema: JsonLd[] = [
     .arc-map__arrow {
       margin-left: 0;
     }
+  }
+
+  .own {
+    display: grid;
+    column-gap: clamp(32px, 5vw, 80px);
+    border-top: 1px solid var(--color-ink);
+  }
+
+  @media (min-width: 768px) {
+    .own {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  .own__item {
+    padding-block: 28px;
+    border-bottom: 1px solid var(--color-hairline);
+  }
+
+  .own__name {
+    font-weight: 600;
+    font-size: clamp(20px, 2.2vw, 26px);
+    line-height: 1.2;
+    letter-spacing: -0.025em;
+    color: var(--color-ink);
+  }
+
+  .own__what {
+    margin-top: 8px;
+    max-width: 46ch;
+    font-size: 15px;
+    line-height: 1.6;
+    color: var(--color-muted);
+    text-wrap: pretty;
   }
 </style>

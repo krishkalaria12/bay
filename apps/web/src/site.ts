@@ -40,11 +40,21 @@ export const fromArc = [
   ["Folders", "Folders", "Tabs grouped under a name, opened in place."],
   ["Archive", "Old tabs put away", "Unused tabs leave after a time you set for each space, and stay searchable."],
   ["Peek", "Peek", "A link opens over the page; keep it as a tab or put it beside the page."],
-  ["Split View", "Split View", "Two tabs side by side in one tab."],
+  ["Split View", "Split View", "Two or three tabs side by side in one tab."],
   ["Little Arc", "Little Bay", "Links from Slack, Mail or Discord open in a small window."],
+  ["Air Traffic Control", "Link rules", "Send links from other apps to the Space you choose, by their address or the app they came from."],
+  ["Live Folders", "Live folders", "Your pull requests and the ones waiting for your review, from GitHub, GitLab or Bitbucket."],
   ["Command Bar", "Command bar", "Addresses, searches, open tabs and the ones put away."],
   ["Boosts", "Boosts", "Change a site’s colours and fonts, hide parts of a page, or add your own CSS and JavaScript."],
   ["Easels", "Easels", "A whiteboard for captures, images, links, text and drawings."],
+] as const;
+
+/** What Bay brings of its own, for the switching guide. Each is in the version people download, not only on main. */
+export const baysOwn = [
+  ["Ad blocking, built in", "On from the start, with no extension to add. Turn it off for any site you like."],
+  ["Encrypted sync", "Spaces, pinned tabs, bookmarks, history and passwords, sealed with a key only you hold, in a folder you pick."],
+  ["Netflix that plays", "On a Mac, Netflix opens in WebKit, Safari’s engine, which can play its protected video. Set other sites to open there too."],
+  ["Tabs across the top", "Prefer a row of tabs to a sidebar? Switch in Settings › Tabs, and back whenever you like."],
 ] as const;
 
 /** One JSON-LD node: string keys holding JSON values, nested as deep as a page's schema goes. */
