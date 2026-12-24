@@ -10,6 +10,9 @@ use super::{Browser, MAX_CLOSED_TABS, Panel, TabLive, keep_last};
 use crate::model::{BrowserWindow, ClosedTab, GroupRef, Tab, TabGroup, TabSnapshot};
 use crate::number::JsNumber;
 
+/// How many tabs load behind the shown ones when one action opens many.
+pub const BATCH_LOADS: usize = 5;
+
 /// How `new_tab` opens a tab.
 #[derive(Clone, Debug, Default)]
 pub struct NewTab {
@@ -716,6 +719,39 @@ impl Browser {
         Some(id)
     }
 
+    /// Runs one action that may open many tabs. The shown ones load, then the first `BATCH_LOADS` in list order; the
+    /// rest wait, unloaded, until opened. Tabs opened one by one don't go through this.
+    pub fn opening_together<R>(&mut self, open: impl FnOnce(&mut Self) -> R) -> R {
+        let before: HashSet<String> = self
+            .tabs
+            .values()
+            .filter(|t| t.wants_page())
+            .map(|t| t.id.clone())
+            .collect();
+        let result = open(self);
+        let shown = self.shown_tab_ids();
+        let held: Vec<String> = self
+            .tab_lists
+            .values()
+            .flatten()
+            .filter(|id| !before.contains(*id) && !shown.contains(*id))
+            .filter(|id| {
+                self.tabs
+                    .get(*id)
+                    .is_some_and(|t| t.wants_page() && t.adopt_id.is_none() && !t.opens_blank())
+            })
+            .skip(BATCH_LOADS)
+            .cloned()
+            .collect();
+        for id in &held {
+            let tab = &mut self.tabs[id];
+            tab.navigation = None;
+            tab.unloaded = Some(true);
+        }
+        self.tabs_held_back += held.len() as u64;
+        result
+    }
+
     pub fn close_tab(&mut self, id: &str) {
         let Some(tab) = self.tabs.get(id) else {
             return;
@@ -745,7 +781,7 @@ impl Browser {
             if view.iter().any(|id| closes.contains(id))
                 && view
                     .iter()
-                    .all(|id| closes.contains(id) || self.tabs[id].is_unloaded())
+                    .all(|id| closes.contains(id) || self.put_away(id, &w))
             {
                 self.with_blank_tab(&w, &NewTab::default());
             }

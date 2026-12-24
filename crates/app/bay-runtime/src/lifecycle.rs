@@ -66,20 +66,7 @@ pub fn policy_for(physical_memory: u64) -> (f64, usize) {
 
 /// The tabs on screen: each window's shown tab, its split's panes, and the peek over it.
 pub fn shown_tabs(b: &Browser) -> HashSet<String> {
-    let mut shown = HashSet::new();
-    for id in b.windows.keys() {
-        let Some(active) = b.active_tab_id(id, None) else {
-            continue;
-        };
-        if let Some(split) = b.split_of(&active) {
-            shown.extend(split.tab_ids.iter().cloned());
-        }
-        shown.insert(active);
-        if let Some(peek) = b.shown_peek(id) {
-            shown.insert(peek.tab_id.clone());
-        }
-    }
-    shown
+    b.shown_tab_ids()
 }
 
 /// Why a tab's page stays awake whatever the policy, if it does (keepAliveReason).

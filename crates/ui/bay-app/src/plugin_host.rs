@@ -2,10 +2,11 @@
 use crate::{app::Shell, host::ShellHost, platform::shell::PageView};
 use bay_plugins_ui::{PluginHost, decide_link};
 use bay_runtime::{
-    little_bay::open_link,
+    little_bay,
     plugin_browser::{self, Mutation},
     plugin_host as host,
 };
+use bay_state::store::BATCH_LOADS;
 use gpui::{App, Context, Entity};
 use serde_json::{Value, json};
 
@@ -94,16 +95,28 @@ pub(crate) fn needs_card(shell: &Shell, tab: &str, cx: &App) -> bool {
 /// Opens links from another app, each where a plugin decides, else where the rules say (openExternalUrls).
 pub fn open_links(urls: Vec<String>, source_app: Option<String>, cx: &mut Context<Shell>) {
     cx.spawn(async move |shell, cx| {
-        for url in urls {
-            let Ok(question) = shell.read_with(cx, |shell, _| {
-                host::link_question(&shell.store, &url, source_app.as_deref())
-            }) else {
-                return;
-            };
-            let decision = decide_link(question, cx).await;
+        // A few open as each is decided; more wait for every answer, so that they open as one batch.
+        let batch = if urls.len() > BATCH_LOADS {
+            urls.len()
+        } else {
+            1
+        };
+        for urls in urls.chunks(batch) {
+            let mut decisions = Vec::new();
+            for url in urls {
+                let Ok(question) = shell.read_with(cx, |shell, _| {
+                    host::link_question(&shell.store, url, source_app.as_deref())
+                }) else {
+                    return;
+                };
+                decisions.push((url.clone(), decide_link(question, cx).await));
+            }
             let _ = shell.update(cx, |shell, cx| {
-                let decided = decision.and_then(|d| host::link_destination(&shell.store, d));
-                open_link(&mut shell.store, &url, source_app.as_deref(), decided);
+                let links = decisions
+                    .into_iter()
+                    .map(|(url, d)| (url, d.and_then(|d| host::link_destination(&shell.store, d))))
+                    .collect();
+                little_bay::open_links(&mut shell.store, links, source_app.as_deref());
                 shell.changed(cx);
             });
         }

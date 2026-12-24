@@ -223,6 +223,7 @@ impl Pages {
         &self,
         b: &'a Browser,
         ready: &dyn Fn(&str) -> bool,
+        shown: &HashSet<String>,
     ) -> HashMap<&'a str, Wanted<'a>> {
         let mut wanted: HashMap<&'a str, Wanted<'a>> = HashMap::with_capacity(b.tabs.len());
         // Resolve a space's profile once, borrowing it until a new view needs its own copy.
@@ -255,6 +256,14 @@ impl Pages {
             let Some(t) = b.tabs.get(tab_id).filter(|t| t.wants_page()) else {
                 continue;
             };
+            // A blank tab costs a process and shows nothing: no page until it's shown or has an address.
+            if t.opens_blank()
+                && !shown.contains(tab_id)
+                && !self.mounted.contains_key(tab_id)
+                && !self.handed_off.contains_key(tab_id)
+            {
+                continue;
+            }
             wanted.insert(
                 tab_id,
                 Wanted {
@@ -324,7 +333,8 @@ impl Pages {
     ) -> Vec<PageOp> {
         // Closing a window mid-gesture can drop its view before the lift arrives.
         self.swiping.retain(|id| b.windows.contains_key(id));
-        let wanted = self.wanted(b, ready);
+        let shown = crate::lifecycle::shown_tabs(b);
+        let wanted = self.wanted(b, ready, &shown);
         let mut ops = Vec::new();
         // A tab shown while it's a New Tab page: the page it opens leads back to it (TabPageCard's wasNewTab).
         for window_id in b.windows.keys() {
@@ -365,7 +375,6 @@ impl Pages {
             });
         }
 
-        let shown = crate::lifecycle::shown_tabs(b);
         let now = b.now();
         self.waiting = false;
         self.background.retain(|id, deadline| {

@@ -91,7 +91,7 @@ pub use spaces::{
 };
 pub use splits::{OpenPane, PaneRefused, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
-pub use tabs::NewTab;
+pub use tabs::{BATCH_LOADS, NewTab};
 pub use window_ui::{FindState, MAX_DOWNLOADS, download_visible_in};
 pub use windows::CreateWindow;
 
@@ -420,6 +420,8 @@ pub struct Browser {
     undo_depth: u32,
     /// Each window's selected tabs.
     pub selection: HashMap<String, Vec<String>>,
+    /// Tabs left waiting because one action opened many (`opening_together`), since launch. Not saved.
+    pub tabs_held_back: u64,
     pub ui: Ui,
     pub window_ui: HashMap<String, WindowUi>,
     /// Live peeks by parent tab ID. Reopen history stays per window.
@@ -490,6 +492,7 @@ impl Browser {
             sidebar_undo: HashMap::new(),
             undo_depth: 0,
             selection: HashMap::new(),
+            tabs_held_back: 0,
             ui: Ui::default(),
             window_ui: HashMap::new(),
             peeks: HashMap::new(),

@@ -855,15 +855,25 @@ impl Browser {
             }
             None => self.cleaned_tabs = left,
         }
+        self.opening_together(|b| b.put_back(entries, private_id.as_deref(), entry_id.is_some()))
+    }
+
+    /// The cleaned-up tabs back in their windows; `show` shows the last one, and gives its id.
+    fn put_back(
+        &mut self,
+        entries: Vec<ClosedTab>,
+        private_id: Option<&str>,
+        show: bool,
+    ) -> Option<String> {
         let mut restored = None;
         for e in entries {
             // A private tab only ever goes back to its own private window.
-            let window_id = match &private_id {
+            let window_id = match private_id {
                 Some(id) => self
                     .windows
                     .get(id)
                     .filter(|w| w.incognito)
-                    .map(|_| id.clone()),
+                    .map(|_| id.to_owned()),
                 None => self.restore_target(&e.window_id, None),
             };
             let Some(window_id) = window_id else {
@@ -905,7 +915,7 @@ impl Browser {
                 sync_group_order(&mut self.groups, &next);
                 self.set_list(next);
             }
-            if entry_id.is_some() {
+            if show {
                 self.activate_in(&id, Some(&window_id));
                 restored = Some(id);
             }

@@ -518,19 +518,21 @@ pub fn pin_sites(b: &mut Browser, window_id: &str, ids: &[String]) {
         .map(|t| t.url.clone())
         .collect();
     let shown = b.active_tab_id(window_id, None);
-    for (id, _, url) in PINNABLE_SITES {
-        if ids.iter().any(|i| i == id) && !pinned.iter().any(|p| p == url) {
-            b.new_tab(
-                window_id,
-                NewTab {
-                    url: Some(url.to_owned()),
-                    pinned: Some(true),
-                    background: true,
-                    ..Default::default()
-                },
-            );
+    b.opening_together(|b| {
+        for (id, _, url) in PINNABLE_SITES {
+            if ids.iter().any(|i| i == id) && !pinned.iter().any(|p| p == url) {
+                b.new_tab(
+                    window_id,
+                    NewTab {
+                        url: Some(url.to_owned()),
+                        pinned: Some(true),
+                        background: true,
+                        ..Default::default()
+                    },
+                );
+            }
         }
-    }
+    });
     if let Some(shown) = shown {
         b.activate(&shown, Some(window_id));
     }

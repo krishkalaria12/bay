@@ -126,13 +126,26 @@ fn opens_in_little_bay(url: &str) -> bool {
 
 /// Opens links from another app (openExternalUrls) where each one's destination says. The window to bring forward.
 pub fn open_external(b: &mut Browser, urls: &[String], source_app: Option<&str>) -> Option<String> {
-    urls.iter()
-        .filter_map(|url| open_link(b, url, source_app, None))
-        .last()
+    let links = urls.iter().map(|url| (url.clone(), None)).collect();
+    open_links(b, links, source_app)
+}
+
+/// Opens links that came together, each with where a plugin `decided`, if one did.
+pub fn open_links(
+    b: &mut Browser,
+    links: Vec<(String, Option<LinkDestination>)>,
+    source_app: Option<&str>,
+) -> Option<String> {
+    b.opening_together(|b| {
+        links
+            .into_iter()
+            .filter_map(|(url, decided)| open_link(b, &url, source_app, decided))
+            .last()
+    })
 }
 
 /// Opens one link from another app where a plugin `decided`, else where the rules say.
-pub fn open_link(
+fn open_link(
     b: &mut Browser,
     url: &str,
     source_app: Option<&str>,

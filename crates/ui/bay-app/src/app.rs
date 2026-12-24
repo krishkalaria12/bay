@@ -829,7 +829,7 @@ impl Shell {
         } else {
             b.view_tab_ids(window_id, None)
                 .into_iter()
-                .filter(|id| b.tabs.get(id).is_some_and(|t| !t.is_unloaded()))
+                .filter(|id| b.tabs.contains_key(id) && !b.put_away(id, window_id))
                 .collect()
         };
         ids.into_iter()

@@ -161,6 +161,17 @@ pub fn join_meeting(
     if b.windows.get(window_id).is_none_or(|w| w.incognito) {
         return None;
     }
+    b.opening_together(|b| open_meeting(b, groups, window_id, event, join_url, open_all))
+}
+
+fn open_meeting(
+    b: &mut Browser,
+    groups: &mut MeetingGroups,
+    window_id: &str,
+    event: &CalendarEvent,
+    join_url: &str,
+    open_all: bool,
+) -> Option<String> {
     let call = b.new_tab(
         window_id,
         NewTab {
