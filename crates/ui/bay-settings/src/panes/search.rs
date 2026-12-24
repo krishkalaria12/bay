@@ -5,14 +5,14 @@ use super::engine_icons::render as site_icon;
 use super::kit::{self, Kind};
 use crate::SettingsWindow;
 use crate::controls::{
-    centered, first_group, group, icon_row, page_row, pop_up_row, row, row_with, section_header,
+    centered, empty_row, group, icon_row, page_row, pop_up_row, row_with, section_header,
     set_setting, setting_pop_up, setting_toggle,
 };
 use bay_core::input::engines::{SearchEngine, engine_host, validate_engine};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, space};
 use bay_widgets::Icon;
-use bay_widgets::ui::ink;
+use bay_widgets::ui::{IconButton, ink};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::Value;
 
@@ -41,7 +41,7 @@ pub(super) fn search(
                     roles,
                     "commandBarPreference",
                     Setting::CommandBarPreference,
-                    Some("What happens when what you type could be a website or a search."),
+                    Some("What the command bar tries first."),
                     &[
                         ("website", "Use website first"),
                         ("search", "Prefer search engine"),
@@ -61,9 +61,7 @@ pub(super) fn search(
                     roles,
                     "calculatorEnabled",
                     Setting::CalculatorEnabled,
-                    Some(
-                        "Show answers for math, unit conversions and currency conversions. Currency rates require an internet connection.",
-                    ),
+                    Some("Answers math, units and currencies. Rates come from the internet."),
                     cx,
                 ),
                 page_row(
@@ -149,7 +147,7 @@ fn engine_icon(
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let site = format!("https://{}", engine_host(&engine.url));
-    site_icon(&view.host, &site, roles, cx)
+    site_icon(&view.host, &site, &engine.name, roles, cx)
 }
 
 /// Opens the sheet on a custom engine.
@@ -166,6 +164,17 @@ fn edit(
             cx,
         );
     }
+}
+
+/// The pencil that opens the sheet on `name`, one to a row.
+fn edit_button(id: String, name: &str, roles: &Roles) -> IconButton {
+    kit::icon_button(
+        id,
+        "square.and.pencil",
+        &format!("Edit {name}"),
+        false,
+        roles,
+    )
 }
 
 /// Opens an empty sheet, to add an engine that's a shortcut too.
@@ -200,18 +209,13 @@ pub(super) fn engines(
             // The one a former version kept has no fields to edit.
             let pencil = (engine.custom && engine.id != "custom").then(|| {
                 let edit = edit(engine);
-                kit::icon_button(
-                    format!("engine-edit-{}", engine.id),
-                    "pencil",
-                    "Edit",
-                    false,
-                    roles,
+                edit_button(format!("engine-edit-{}", engine.id), &engine.name, roles).on_click(
+                    cx.listener(move |this, _, window, cx| {
+                        // The row under it would pick the engine.
+                        cx.stop_propagation();
+                        edit(this, window, cx);
+                    }),
                 )
-                .on_click(cx.listener(move |this, _, window, cx| {
-                    // The row under it would pick the engine.
-                    cx.stop_propagation();
-                    edit(this, window, cx);
-                }))
             });
             let (host, id) = (view.host.clone(), engine.id.clone());
             row_with(roles, &engine.name, |row| {
@@ -227,22 +231,22 @@ pub(super) fn engines(
             })
         })
         .collect();
-    let mut out: Vec<AnyElement> = controlling
-        .map(|engine| first_group(roles, vec![controlled_row(view, engine, roles, cx)]))
-        .into_iter()
-        .collect();
-    out.push(kit::header_with_action(
+    let mut out = vec![kit::header_with_action(
         roles,
         "Available engines",
         Some("The command bar and the New Tab page use the one you pick."),
         vec![add_button("engine-add", roles, cx)],
-    ));
+    )];
+    if let Some(engine) = controlling {
+        out.push(group(roles, vec![controlled_row(view, engine, roles, cx)]));
+    }
     out.push(
         div()
             .id("search-engines")
             .role(gpui::Role::RadioGroup)
             .aria_label("Search engine")
             .flex_none()
+            .when(controlling.is_some(), |d| d.mt(px(space::ROW)))
             .child(group(roles, rows))
             .into_any_element(),
     );
@@ -292,7 +296,7 @@ fn controlled_row(
             )
             .into_any_element(),
         format!("{name} is controlling this setting"),
-        Some("To change your default search engine, disable the extension or manage its settings."),
+        Some("Disable it to pick your own search engine."),
         Some(
             div()
                 .flex()
@@ -320,11 +324,10 @@ pub(super) fn site_shortcuts(
         .filter(|engine| engine.custom)
         .collect();
     let custom_rows: Vec<AnyElement> = if custom.is_empty() {
-        vec![row(
+        vec![empty_row(
             roles,
-            "No shortcuts of your own",
-            Some("Add one with a URL where %s stands for the search terms."),
-            None,
+            "No shortcuts of your own yet",
+            Some("Add a site’s search address, with %s where the words go."),
         )]
     } else {
         custom
@@ -332,15 +335,9 @@ pub(super) fn site_shortcuts(
             .map(|engine| {
                 let button = (engine.id != "custom").then(|| {
                     let edit = edit(engine);
-                    kit::button(
-                        SharedString::from(format!("shortcut-edit-{}", engine.id)),
-                        "Edit…",
-                        Kind::Normal,
-                        true,
-                        roles,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| edit(this, window, cx)))
-                    .into_any_element()
+                    edit_button(format!("shortcut-edit-{}", engine.id), &engine.name, roles)
+                        .on_click(cx.listener(move |this, _, window, cx| edit(this, window, cx)))
+                        .into_any_element()
                 });
                 let icon = engine_icon(view, engine, roles, cx);
                 let detail = custom_detail(engine, ddg);
@@ -354,42 +351,37 @@ pub(super) fn site_shortcuts(
         .filter(|(_, _, keyword, _)| !custom_keywords.iter().any(|k| k == keyword))
         .map(|(site, name, keyword, url)| {
             let description = if ddg {
-                format!("!{keyword} query")
+                format!("!{keyword}")
             } else {
-                format!("{keyword} → Tab → query")
+                keyword.to_owned()
             };
-            let icon = site_icon(&host, &format!("https://{site}"), roles, cx);
+            let icon = site_icon(&host, &format!("https://{site}"), name, roles, cx);
             icon_row(
                 roles,
                 icon,
                 name,
                 Some(&description),
                 Some(
-                    kit::button(
-                        SharedString::from(format!("common-{site}")),
-                        "Edit…",
-                        Kind::Normal,
-                        true,
-                        roles,
-                    )
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_engine_sheet(None, true, (name, keyword, url), window, cx)
-                    }))
-                    .into_any_element(),
+                    edit_button(format!("common-{site}"), name, roles)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.open_engine_sheet(None, true, (name, keyword, url), window, cx)
+                        }))
+                        .into_any_element(),
                 ),
             )
         })
         .collect();
     let mut out = vec![
-        first_group(
+        section_header(roles, "Typing a shortcut", None),
+        group(
             roles,
             vec![pop_up_row(
                 roles,
                 Setting::SearchShortcutMode,
                 Some(if ddg {
-                    "Type !shortcut followed by your query, like !yt funny cats. Your default search engine stays the same."
+                    "Type !yt funny cats to search YouTube."
                 } else {
-                    "Type a shortcut, press Tab, then enter your query, like yt → Tab → funny cats."
+                    "Type yt, press Tab, then type funny cats to search YouTube."
                 }),
                 &[("arc", "Arc-style"), ("duckduckgo", "DuckDuckGo-style")],
                 if ddg { "duckduckgo" } else { "arc" },
@@ -405,9 +397,9 @@ pub(super) fn site_shortcuts(
             roles,
             Setting::OtherSearchEngines,
             Some(if ddg {
-                "They work as bangs: a shortcut named yt becomes !yt, and overrides a built-in bang of the same name."
+                "Yours come before a built-in one with the same letters."
             } else {
-                "Type a shortcut and press Tab to search a site directly. You can also pick these as your search engine."
+                "You can also pick any of these as your search engine."
             }),
             vec![add_button("shortcut-add", roles, cx)],
         ),
@@ -417,15 +409,15 @@ pub(super) fn site_shortcuts(
     let profile = data::profile_of(view, &space, cx);
     let picker = kit::space_picker(view, "siteShortcuts", roles, cx);
     out.push(kit::header(roles, "Added by sites",
-        Some("Sites that offer OpenSearch appear here for this profile. Type a site’s address and press Tab to search it."), picker));
+        Some("Sites you’ve visited that offer their own search. Type a site’s address, then press Tab."), picker));
     let mut site_rows = Vec::new();
     for site in view.host.site_shortcuts(cx).list(&profile) {
         let (key, name, id) = (site.host.clone(), site.name.clone(), profile.clone());
-        let rename = kit::button(
-            SharedString::from(format!("site-rename-{key}")),
-            "Rename…",
-            Kind::Normal,
-            true,
+        let rename = kit::icon_button(
+            format!("site-rename-{key}"),
+            "square.and.pencil",
+            &format!("Rename {name}"),
+            false,
             roles,
         )
         .on_click(cx.listener(move |this, _, _, cx| {
@@ -449,28 +441,35 @@ pub(super) fn site_shortcuts(
             );
         }));
         let (key, id) = (site.host.clone(), profile.clone());
-        let remove = kit::button(
-            SharedString::from(format!("site-remove-{key}")),
-            "Remove…",
-            Kind::Normal,
-            true,
+        let remove = kit::remove_button(
+            format!("site-remove-{key}"),
+            &format!("Remove {}", site.name),
             roles,
-        )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            let (key, id) = (key.clone(), id.clone());
-            let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
-                "Remove shortcut?",
-                &format!("Bay will stop suggesting {key} for this profile."),
-                "Remove",
-            )
-            .destructive();
-            this.host.confirm_in(options, cx, move |view, cx| {
-                view.host.site_shortcuts(cx).remove(&id, &key);
-                cx.notify();
-            });
-        }));
-        site_rows.push(row(
+            cx.listener(move |this, _, _, cx| {
+                let (key, id) = (key.clone(), id.clone());
+                let options = bay_runtime::prompts::dialog::ConfirmOptions::new(
+                    "Remove shortcut?",
+                    &format!("Bay stops offering to search {key}."),
+                    "Remove",
+                )
+                .destructive();
+                this.host.confirm_in(options, cx, move |view, cx| {
+                    view.host.site_shortcuts(cx).remove(&id, &key);
+                    cx.notify();
+                });
+            }),
+        );
+        let icon = super::named_icon(
+            &view.host,
+            &format!("https://{}", site.host),
+            &site.name,
+            16.,
             roles,
+            cx,
+        );
+        site_rows.push(icon_row(
+            roles,
+            icon,
             &site.name,
             Some(&site.host),
             Some(
@@ -484,14 +483,18 @@ pub(super) fn site_shortcuts(
         ));
     }
     if site_rows.is_empty() {
-        site_rows.push(row(roles, "No site shortcuts yet", None, None));
+        site_rows.push(empty_row(
+            roles,
+            "No site shortcuts yet",
+            Some("A site that offers its own search is added when you visit it."),
+        ));
     }
     out.push(group(roles, site_rows));
     if !common.is_empty() {
         out.push(section_header(
             roles,
             "Common shortcuts",
-            Some("Edit one to save a custom shortcut with your own search URL."),
+            Some("Ready to use. Edit one to make it your own."),
         ));
         out.push(group(roles, common));
     }

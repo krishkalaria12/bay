@@ -4,10 +4,12 @@
 
 use crate::app::Shell;
 use crate::settings::SettingsWindow;
+use bay_runtime::extensions::middle_ellipsis;
 use bay_runtime::settings_nav::{Page, Setting};
 use bay_runtime::settings_panes::sync as model;
 use bay_settings::controls::{
-    centered, first_group, group, icon_row, next_group, page_row, row, section_header, switch_row,
+    centered, empty_row, group, icon_row, next_group, page_row, row_with, section_header,
+    switch_row,
 };
 use bay_settings::kit::{self, Kind};
 use bay_sync_engine::ui::{phone_problem, status_line, word_count};
@@ -27,6 +29,11 @@ pub(super) use sheets::sync_sheet;
 
 /// What the row that turns sync on, or says how it's doing, is called.
 const TITLE: &str = "Sync between your devices";
+
+const INTRO: &str = "Keeps your spaces, history, passwords and settings the same on your devices, end-to-end encrypted, through a folder you choose.";
+
+/// The note under it while it's off.
+const NO_SERVER: &str = "No account, no server. Only your recovery phrase opens the folder.";
 
 /// The words of a recovery phrase.
 const WORDS: usize = 24;
@@ -216,6 +223,15 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
     });
 }
 
+/// Closes the sheet, if there's one.
+pub(super) fn dismiss(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
+    let open = view.slot::<SyncPane>().sheet.is_some();
+    if open {
+        close(view, cx);
+    }
+    open
+}
+
 fn close(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if let Some(SyncSheet::Delete { busy, .. }) = view.slot::<SyncPane>().sheet.as_ref() {
         if !busy {
@@ -276,7 +292,7 @@ pub(super) fn section(
         return Vec::new();
     }
     let info = crate::sync::folder_info();
-    let mut out = vec![section_header(roles, "Sync", Some(model::INTRO))];
+    let mut out = vec![section_header(roles, "Sync", Some(INTRO))];
     if ui.enabled {
         out.extend(on(&ui, &info, roles, cx));
     } else {
@@ -298,14 +314,23 @@ fn needs_sync(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement
     ]
 }
 
+/// The most of the sync folder's path its row shows, on one line; its tooltip has the rest.
+const PATH_LENGTH: usize = 52;
+
 fn folder_row(info: &FolderInfo, roles: &Roles, control: Option<AnyElement>) -> AnyElement {
-    icon_row(
-        roles,
-        symbol("folder", roles),
-        Setting::SyncFolder,
-        Some(&model::folder_label(&info.path)),
-        control,
-    )
+    let shown = model::folder_label(&info.path);
+    let path = div()
+        .id("sync-folder-path")
+        .truncate()
+        .child(SharedString::from(middle_ellipsis(&shown, PATH_LENGTH)))
+        .when(shown.chars().count() > PATH_LENGTH, |d| {
+            d.tooltip(bay_widgets::tooltip(shown.clone()))
+        });
+    row_with(roles, Setting::SyncFolder, |row| {
+        row.icon(symbol("folder", roles))
+            .detail(path)
+            .when_some(control, |row, control| row.control(control))
+    })
 }
 
 fn choose_folder(cx: &mut Context<SettingsWindow>) {
@@ -377,7 +402,7 @@ fn off(
     let has_data = info.has_sync_data;
     let description = match (&ui.error, ui.status) {
         (Some(error), SyncStatus::Reset) => error.clone(),
-        _ if has_data => "This folder has synced data already. To sync with your other devices, enter the recovery phrase from one of them.".into(),
+        _ if has_data => "This folder already has synced data. Enter the recovery phrase from one of your other devices.".into(),
         _ => "Off".into(),
     };
     let phrase = |kind, enabled| {
@@ -474,7 +499,7 @@ fn off(
                 .size(14.)
                 .color(ink(roles.problem))).into_any_element(),
             "iCloud Drive is off on this Mac",
-            Some("Turn on iCloud Drive in System Settings, or choose another folder that syncs between your Macs, like one in Dropbox, on a NAS or on a USB drive."),
+            Some("Turn it on in System Settings, or choose another folder your Macs share, like one in Dropbox."),
             Some(kit::action("sync-icloud-settings", "Open iCloud Settings", Kind::Normal, true, roles, |_, _, _| { crate::platform::desktop::open_url("x-apple.systempreferences:com.apple.preferences.AppleIDPrefPane", |_| ()); })),
         ));
     }
@@ -491,7 +516,7 @@ fn off(
         );
     }
     out.push(
-        kit::note(model::NO_SERVER, roles.text_second)
+        kit::note(NO_SERVER, roles.text_second)
             .mt(px(space::ROW))
             .px(px(space::ROW))
             .into_any_element(),
@@ -616,7 +641,7 @@ fn on(
                             .color(ink(roles.problem)),
                     ),
                 )
-                .child(kit::note(error, roles.text_second).flex_1())
+                .child(kit::note(error, roles.problem).flex_1())
                 .into_any_element(),
         );
     }
@@ -660,9 +685,9 @@ pub(super) fn contents(
         roles,
         "Spaces",
         Some(if cfg!(target_os = "macos") {
-            "Choose which spaces sync on this Mac. Each syncs on its own."
+            "The ones that sync on this Mac."
         } else {
-            "Choose which spaces sync on this device. Each syncs on its own."
+            "The ones that sync on this device."
         }),
     ));
     type SpaceSummary = (String, String, String, Option<String>, Option<String>);
@@ -774,15 +799,14 @@ pub(super) fn devices(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<An
         return needs_sync(roles, cx);
     }
     let device_rows: Vec<AnyElement> = if ui.devices.is_empty() {
-        vec![row(
+        vec![empty_row(
             roles,
             if cfg!(target_os = "macos") {
                 "Just this Mac so far"
             } else {
                 "Just this device so far"
             },
-            Some("Other devices show here once they sync."),
-            None,
+            Some("Other devices are listed here once they sync."),
         )]
     } else {
         ui.devices
@@ -815,12 +839,15 @@ pub(super) fn devices(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<An
             })
             .collect()
     };
-    let mut out = vec![first_group(roles, device_rows)];
+    let mut out = vec![
+        section_header(roles, "Your devices", None),
+        group(roles, device_rows),
+    ];
 
     out.push(section_header(
         roles,
         "Phones",
-        Some("Your iPhone or Android phone syncs through Bay’s relay, which keeps the same encrypted files as your sync folder and can’t read them."),
+        Some("Phones sync through Bay’s relay, which holds the same encrypted files and can’t read them."),
     ));
     let relay_off = ui.status == SyncStatus::Locked;
     let relay_on = ui.relay;
@@ -831,7 +858,7 @@ pub(super) fn devices(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<An
                 roles,
                 symbol("iphone", roles),
                 "Add a phone",
-                Some("Type the code your phone shows, check the digits match, and let it in."),
+                Some("With the code your iPhone or Android phone shows."),
                 Some(
                     kit::button(
                         "sync-add-phone",

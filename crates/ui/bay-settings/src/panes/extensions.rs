@@ -5,7 +5,10 @@ use super::data::{self, ask};
 use super::kit::{self, Kind};
 use crate::Host;
 use crate::SettingsWindow;
-use crate::controls::{centered, field_box, group, row, row_with, section_header, switch_row};
+use crate::controls::{
+    centered, empty_row, field_box, first, group, loading_row, row, row_with, section_header,
+    switch_row,
+};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::extensions::{self as model, Extension};
@@ -65,16 +68,15 @@ fn icon(
 }
 
 fn enabled_switch(
-    id: &str,
-    on: bool,
+    ext: &Extension,
     profile: &str,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let (id, p) = (id.to_owned(), profile.to_owned());
+    let (id, p, on) = (ext.id.clone(), profile.to_owned(), ext.enabled);
     Switch::new(
         SharedString::from(format!("extension-on-{id}")),
-        "Enable extension",
+        SharedString::from(format!("Turn on {}", ext.name)),
         on,
         roles,
     )
@@ -114,23 +116,22 @@ pub(super) fn pane(
     let mut out = vec![kit::header(
         roles,
         "Added to this space",
-        Some(
-            "Add features to Bay with extensions from the Chrome Web Store. Each space has its own.",
-        ),
+        Some("Each space has its own."),
         picker,
     )];
-    let rows: Vec<AnyElement> = if list.is_empty() {
-        vec![row(
+    let rows: Vec<AnyElement> = if !known {
+        vec![loading_row(roles)]
+    } else if list.is_empty() {
+        vec![empty_row(
             roles,
             "No extensions yet",
-            Some("Extensions you add appear here and in the Extensions menu."),
-            None,
+            Some("Add one below. You’ll find it here and in the Extensions menu."),
         )]
     } else {
         list.iter()
             .map(|ext| {
                 let picture = icon(view, ext, 24., true, roles);
-                let switch = enabled_switch(&ext.id, ext.enabled, &profile, roles, cx);
+                let switch = enabled_switch(ext, &profile, roles, cx);
                 let shown = (ext.id.clone(), ext.name.clone());
                 let name = div()
                     .flex()
@@ -219,7 +220,7 @@ pub(super) fn pane(
             row(
                 roles,
                 Setting::ChromeWebStore,
-                Some("Browse the store; its Add to Bay button installs here."),
+                Some("Its Add to Bay button adds to this space."),
                 Some(store),
             ),
             row(
@@ -231,7 +232,7 @@ pub(super) fn pane(
             row(
                 roles,
                 Setting::LoadUnpackedExtension,
-                Some("For developers: load an extension folder with a manifest.json."),
+                Some("For developers: a folder with a manifest.json."),
                 Some(unpacked),
             ),
         ],
@@ -258,8 +259,7 @@ fn details(
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let picture = icon(view, ext, 48., false, roles);
-    let heading = div()
-        .mt(px(space::GROUP))
+    let heading = first(div())
         .px(px(space::ROW))
         .flex()
         .items_center()
@@ -275,7 +275,7 @@ fn details(
                 .child(ui::text(TextRole::Title, roles.text, &ext.name))
                 .child(kit::note(&ext.detail_line(), roles.text_second)),
         )
-        .child(enabled_switch(&ext.id, ext.enabled, profile, roles, cx))
+        .child(enabled_switch(ext, profile, roles, cx))
         .into_any_element();
     let mut out = vec![heading];
     if !ext.description.is_empty() {
@@ -287,12 +287,7 @@ fn details(
         );
     }
     let mut permissions: Vec<AnyElement> = if ext.permissions.is_empty() {
-        vec![row(
-            roles,
-            "This extension requires no special permissions.",
-            None,
-            None,
-        )]
+        vec![empty_row(roles, "Needs no special permissions", None)]
     } else {
         ext.permissions
             .iter()
@@ -356,7 +351,7 @@ fn details(
         configure(
             "pinned",
             "Pin to toolbar",
-            "Show its button next to the address.",
+            "Shows its button next to the address.",
             ext.pinned,
             true,
             cx,
@@ -410,7 +405,9 @@ fn details(
         ));
     }
     if let Some(errors) = ext.errors_text() {
-        settings.push(row(roles, "Errors", Some(&errors), None));
+        settings.push(row_with(roles, "Errors", |row| {
+            row.detail(kit::description(roles, errors, Some(roles.problem)))
+        }));
     }
     settings.push(row_with(roles, "ID", |row| {
         row.control(ui::text(TextRole::Support, roles.text_second, &ext.id))

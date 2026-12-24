@@ -5,7 +5,7 @@
 use super::kit;
 use crate::SettingsWindow;
 use crate::controls::{
-    Choice, Title, group, row, section_header, setting_toggle, switch_row, text_in,
+    Choice, Title, empty_row, group, row, section_header, setting_toggle, switch_row, text_in,
 };
 use bay_platform::calendar::{self as system_calendar, CalendarAccess};
 use bay_runtime::live_doc::{self, ALERT_LEADS, CalendarSettings};
@@ -252,7 +252,7 @@ pub(super) fn pane(
             roles,
             "Your day in Bay",
             Some(
-                "Pin Google Calendar, Outlook, iCloud or Notion Calendar to see your day when you hover it, a countdown to your next meeting, and alerts with a Join button before meetings start. Events come from the Calendar app’s accounts.",
+                "Pin Google Calendar, Outlook, iCloud or Notion Calendar, and hover it to see your day. Events come from the Calendar app.",
             ),
         ),
         group(
@@ -267,9 +267,7 @@ pub(super) fn pane(
                 row(
                     roles,
                     Setting::CalendarAlertMode,
-                    Some(
-                        "With Always, alerts also appear in Notification Center while you’re in another app.",
-                    ),
+                    Some("Always also uses Notification Center while you’re in another app."),
                     Some(mode),
                 ),
             ],
@@ -282,7 +280,7 @@ pub(super) fn pane(
                     roles,
                     "setting-calendarPreview",
                     Setting::CalendarPreview,
-                    "Hover a pinned calendar tab to see the rest of your day.",
+                    "Hover the tab to see the rest of your day.",
                     settings.show_preview,
                     "showPreview",
                 ),
@@ -290,7 +288,7 @@ pub(super) fn pane(
                     roles,
                     "setting-calendarTimeToNext",
                     Setting::CalendarTimeToNext,
-                    "A badge on the pinned calendar tab within the hour before a meeting.",
+                    "A badge on the tab in the hour before a meeting.",
                     settings.show_time_to_next,
                     "showTimeToNext",
                 ),
@@ -304,9 +302,7 @@ pub(super) fn pane(
                 roles,
                 "autoGroupMeetingTabs",
                 "Automatically group tabs for meetings",
-                Some(
-                    "Joining a call makes a tab group for it; links you open from the meeting join the group.",
-                ),
+                Some("A call gets its own tab group, with the links you open from it."),
                 cx,
             )],
         ),
@@ -329,13 +325,15 @@ pub(super) fn pane(
         ));
         out.push(group(roles, lists));
     } else if access == CalendarAccess::Full {
-        out.push(
-            text_in(TextRole::Support, roles.text_second)
-                .mt(px(space::ROW))
-                .px(px(space::ROW))
-                .child("No calendars found. Add accounts in the Calendar app.")
-                .into_any_element(),
-        );
+        out.push(section_header(roles, "Calendars that count", None));
+        out.push(group(
+            roles,
+            vec![empty_row(
+                roles,
+                "No calendars found",
+                Some("Add an account in the Calendar app."),
+            )],
+        ));
     }
     out
 }

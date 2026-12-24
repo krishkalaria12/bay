@@ -8,7 +8,7 @@ use bay_core::settings::transfer::{MAX_BYTES, PreferencePlan, PreferenceRow};
 use bay_host::FeatureOutcome;
 use bay_runtime::preference_transfer::{self as transfer, Patch};
 use bay_runtime::settings_nav::Setting;
-use bay_theme::design::{Roles, TextRole};
+use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::ui;
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::{Value, json};
@@ -33,7 +33,7 @@ pub(super) fn transfer_row(
     let enabled = !view.data.transferring;
     let actions = div()
         .flex()
-        .gap(px(8.))
+        .gap(px(space::SMALL))
         .child(kit::action(
             "preferences-import",
             "Import…",
@@ -54,11 +54,9 @@ pub(super) fn transfer_row(
     row(
         roles,
         Setting::Preferences,
-        Some(
-            view.data
-                .preference_status
-                .unwrap_or("Choose shortcuts, appearance, search, privacy and blocking settings."),
-        ),
+        Some(view.data.preference_status.unwrap_or(
+            "Your shortcuts, appearance, search, privacy and blocking settings, as a file.",
+        )),
         Some(actions),
     )
 }
@@ -163,7 +161,7 @@ pub(super) fn sheet(
     if review.rows.is_empty() {
         body.push(
             ui::text(TextRole::Body, roles.text_second, "No changes to apply.")
-                .mt(px(8.))
+                .mt(px(space::SMALL))
                 .into_any_element(),
         );
     } else {
@@ -195,15 +193,7 @@ pub(super) fn sheet(
                 )
             })
             .collect();
-        body.push(
-            div()
-                .id("preferences-rows")
-                .mt(px(10.))
-                .max_h(px(380.))
-                .overflow_y_scroll()
-                .child(group(roles, rows))
-                .into_any_element(),
-        );
+        body.push(kit::scrolling("preferences-rows", vec![group(roles, rows)]));
     }
     if review.plan.skipped() > 0 {
         body.push(
@@ -211,7 +201,7 @@ pub(super) fn sheet(
                 &format!("Skipped {} unavailable preferences.", review.plan.skipped()),
                 roles.text_second,
             )
-            .mt(px(8.))
+            .mt(px(space::SMALL))
             .into_any_element(),
         );
     }
@@ -223,7 +213,7 @@ pub(super) fn sheet(
         cx,
     )];
     if !review.rows.is_empty() {
-        buttons.push(kit::action(
+        buttons.push(kit::sheet_action(
             "preferences-confirm",
             if importing {
                 "Apply Changes"

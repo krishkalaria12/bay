@@ -4,8 +4,9 @@
 
 use crate::live;
 use crate::settings::SettingsWindow;
+use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_panes::live_folders as live_text;
-use bay_settings::controls::{group, icon_row, section_header};
+use bay_settings::controls::{empty_row, group, icon_row, section_header};
 use bay_settings::kit::{self, rich_row};
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::text_input::TextInput;
@@ -189,7 +190,7 @@ pub(super) fn connect_sheet(
     let (busy, error) = (sheet.busy, sheet.error.clone());
     let fields = sheet.fields.clone();
     let specs = live_text::field_specs(&source, live::read(|s| s.config.clone()));
-    let icon = crate::settings::site_icon_size(&view.host, &info.site, 22., roles, cx);
+    let icon = crate::settings::named_icon(&view.host, &info.site, &info.name, 22., roles, cx);
     let mut body = vec![
         div()
             .flex()
@@ -386,7 +387,7 @@ fn source_row(
             },
         )
     };
-    let icon = crate::settings::site_icon_size(&view.host, &info.site, 18., roles, cx);
+    let icon = crate::settings::named_icon(&view.host, &info.site, &info.name, 18., roles, cx);
     icon_row(roles, icon, info.name.as_ref(), Some(&text), Some(control))
 }
 
@@ -410,12 +411,19 @@ pub(super) fn pane(
     });
     let mut out = vec![section_header(
         roles,
-        "Adding one",
-        Some(
-            "Right-click empty space in the sidebar and choose New Live Folder to add one. Live folders refresh every few minutes; items open as tabs that stay in the folder.",
-        ),
+        "Your live folders",
+        Some("They refresh every few minutes. What you open in one stays in it as a tab."),
     )];
-    if !folders.is_empty() {
+    if folders.is_empty() {
+        out.push(group(
+            roles,
+            vec![empty_row(
+                roles,
+                "No live folders yet",
+                Some("Right-click empty space in the sidebar and choose New Live Folder."),
+            )],
+        ));
+    } else {
         let host = view.host.clone();
         let rows = folders
             .iter()
@@ -431,36 +439,39 @@ pub(super) fn pane(
                     .map(|s| bay_live::sources::source_info(s).name.into_owned())
                     .collect();
                 let text = format!("{space} · {} · {status}", sources.join(", "));
-                let (refresh_id, delete_id) = (f.id.clone(), f.id.clone());
+                let (refresh_id, delete_id, name) = (f.id.clone(), f.id.clone(), f.name.clone());
                 rich_row(
                     roles,
                     SharedString::from(f.name.clone()),
                     Some(kit::description(roles, text, None)),
                     vec![
-                        div()
-                            .flex()
-                            .gap(px(space::SMALL))
-                            .children([
-                                kit::action(
-                                    SharedString::from(format!("live-refresh-{}", f.id)),
-                                    "Refresh",
-                                    kit::Kind::Normal,
-                                    true,
-                                    roles,
-                                    move |_, _, cx| live::refresh_folder(&refresh_id, cx),
-                                ),
-                                kit::action(
-                                    SharedString::from(format!("live-delete-{}", f.id)),
+                        kit::icon_button(
+                            format!("live-refresh-{}", f.id),
+                            "arrow.clockwise",
+                            &format!("Refresh {}", f.name),
+                            false,
+                            roles,
+                        )
+                        .on_click(move |_, _, cx| live::refresh_folder(&refresh_id, cx))
+                        .into_any_element(),
+                        kit::remove_button(
+                            format!("live-delete-{}", f.id),
+                            &format!("Delete {}", f.name),
+                            roles,
+                            cx.listener(move |view, _, _, cx| {
+                                let id = delete_id.clone();
+                                let options = ConfirmOptions::new(
+                                    &format!("Delete “{name}”?"),
+                                    "The tabs you opened from it close too.",
                                     "Delete",
-                                    kit::Kind::Destructive,
-                                    true,
-                                    roles,
-                                    move |_, _, cx| {
-                                        live::delete_folder(&live::host(cx), &delete_id, cx)
-                                    },
-                                ),
-                            ])
-                            .into_any_element(),
+                                )
+                                .destructive();
+                                view.host.confirm_in(options, cx, move |_, cx| {
+                                    live::delete_folder(&live::host(cx), &id, cx);
+                                    cx.notify();
+                                });
+                            }),
+                        ),
                     ],
                 )
             })

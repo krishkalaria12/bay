@@ -27,7 +27,7 @@ use gpui::{
 pub use crate::host::{Host, IconChosen, Place, SearchEnd, SettingsHost};
 pub use crate::search::bind_keys;
 
-pub use panes::{kit, restore_app_icon, site_icon_size};
+pub use panes::{kit, named_icon, restore_app_icon};
 
 const SIDEBAR_WIDTH: f32 = 220.;
 /// Widevine's component id (@bay/chromium WIDEVINE_COMPONENT_ID).

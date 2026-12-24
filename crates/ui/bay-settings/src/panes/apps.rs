@@ -1,6 +1,6 @@
 //! Settings › Extensions & Apps: what adds to Bay, and what may control it.
 
-use crate::controls::{first_group, page_row};
+use crate::controls::{group, page_row, section_header};
 use crate::{Place, SettingsWindow};
 use bay_theme::design::Roles;
 use gpui::{AnyElement, Context};
@@ -37,7 +37,7 @@ pub(super) fn pane(
             cx,
         ));
     }
-    let mut out = vec![first_group(roles, rows)];
+    let mut out = vec![section_header(roles, "Add-ons", None), group(roles, rows)];
     out.extend(host.sections(Place::Automation, view, roles, cx));
     out
 }

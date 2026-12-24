@@ -5,7 +5,7 @@ use super::data::{self, Sheet, ask};
 use super::kit::{self, Kind};
 use crate::SettingsWindow;
 use crate::artwork::card_badge;
-use crate::controls::{centered, field_box, group, row, row_with, text_in};
+use crate::controls::{centered, empty_row, field_box, group, loading_row, row, row_with, text_in};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
 use bay_runtime::settings_panes::autofill::{self as model, Address, Card};
@@ -173,7 +173,7 @@ pub(super) fn pane(
             roles,
             "Saving and filling",
             Some(&format!(
-                "Addresses and cards you save are offered when you fill in a form, separately for each space. Card numbers are kept in {}.",
+                "Offered when you fill in a form, separately for each space. Card numbers are kept in {}.",
                 model::CARD_STORE
             )),
             picker,
@@ -184,15 +184,13 @@ pub(super) fn pane(
                 row(
                     roles,
                     Setting::SaveAddresses,
-                    Some("Names, addresses, email addresses and phone numbers."),
+                    Some("With names, email addresses and phone numbers."),
                     Some(switch(&profile, on, false, roles, cx)),
                 ),
                 row(
                     roles,
                     Setting::SaveCreditCards,
-                    Some(
-                        "Filling in or showing a card number asks for Touch ID or your login password.",
-                    ),
+                    Some("Card numbers ask for Touch ID or your login password first."),
                     Some(switch(&profile, on, true, roles, cx)),
                 ),
             ],
@@ -214,14 +212,13 @@ pub(super) fn pane(
     out.push(group(
         roles,
         match addresses {
-            Some(list) if list.is_empty() => vec![row(
+            Some(list) if list.is_empty() => vec![empty_row(
                 roles,
-                "No saved addresses",
-                Some("Addresses you enter in forms can be saved here."),
-                None,
+                "No saved addresses yet",
+                Some("Bay offers to save the ones you enter in forms."),
             )],
-            list => list
-                .unwrap_or_default()
+            None => vec![loading_row(roles)],
+            Some(list) => list
                 .into_iter()
                 .map(|a| {
                     let p = profile.clone();
@@ -263,14 +260,13 @@ pub(super) fn pane(
     out.push(group(
         roles,
         match cards {
-            Some(list) if list.is_empty() => vec![row(
+            Some(list) if list.is_empty() => vec![empty_row(
                 roles,
-                "No saved cards",
-                Some("Cards you enter at checkout can be saved here."),
-                None,
+                "No saved cards yet",
+                Some("Bay offers to save the ones you enter at checkout."),
             )],
-            list => list
-                .unwrap_or_default()
+            None => vec![loading_row(roles)],
+            Some(list) => list
                 .into_iter()
                 .map(|c| {
                     let p = profile.clone();
@@ -582,7 +578,7 @@ fn address_sheet(
             "Add address"
         }),
         div()
-            .mt(px(14.))
+            .mt(px(space::ROW))
             .child(group(roles, rows))
             .into_any_element(),
         sheet_buttons(

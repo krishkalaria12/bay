@@ -212,17 +212,20 @@ pub fn section_header_action(
     action: Option<AnyElement>,
 ) -> AnyElement {
     let title = title.into();
-    let header = ui::section_header(roles, title.words.clone(), description, action);
+    let shown = ui::section_header(roles, title.words.clone(), description, action);
     let tint = title.mark().map(|mark| {
         ui::found_tint(roles, 0., mark.strength)
             .top(px(-space::TIGHT))
             .bottom(px(space::TIGHT))
     });
-    placed("section", &title, header)
-        .mt(px(space::PAGE))
+    placed("section", &title, shown)
+        .mt(px(FIRST))
         .children(tint)
         .into_any_element()
 }
+
+/// How far what a page starts with is from its top, and a heading from the group before it.
+const FIRST: f32 = space::PAGE;
 
 /// Rows in a rounded box, a hairline between each.
 pub fn group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
@@ -234,11 +237,35 @@ pub fn next_group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
     ui::group(roles, rows).mt(px(space::ROW)).into_any_element()
 }
 
-/// A group at the top of a page, with no title over it.
-pub fn first_group(roles: &Roles, rows: Vec<AnyElement>) -> AnyElement {
-    ui::group(roles, rows)
-        .mt(px(space::GROUP))
+/// What a page starts with when it isn't a heading.
+pub fn first(shown: Div) -> Div {
+    shown.mt(px(FIRST))
+}
+
+/// What a group says when it has nothing to list, and how it comes to have something.
+pub fn empty_row(roles: &Roles, words: &str, detail: Option<&str>) -> AnyElement {
+    div()
+        .px(px(space::ROW))
+        .py(px(space::BLOCK))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(space::HAIR))
+        .text_center()
+        .child(ui::text(
+            TextRole::Body,
+            roles.text_second,
+            words.to_owned(),
+        ))
+        .children(
+            detail.map(|detail| ui::text(TextRole::Support, roles.text_second, detail.to_owned())),
+        )
         .into_any_element()
+}
+
+/// What a group says until what it lists has been read.
+pub fn loading_row(roles: &Roles) -> AnyElement {
+    empty_row(roles, "Loading…", None)
 }
 
 /// A row that opens one of Settings' pages, named as the page is: what it's for, and how it's set at its end.

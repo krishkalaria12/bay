@@ -121,12 +121,33 @@ pub fn site_icon(
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    site_icon_size(host, url, 16., roles, cx)
+    let letter = bay_runtime::tab_icon::host_initial(url);
+    icon_or_letter(host, url, letter, 16., roles, cx)
 }
 
-pub fn site_icon_size(
+/// The icon at `url` of something with a name of its own, whose first letter stands in for it: Yahoo's is a Y, not the
+/// S of search.yahoo.com.
+pub fn named_icon(
     host: &Host,
     url: &str,
+    name: &str,
+    size: f32,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> AnyElement {
+    let letter: String = name
+        .trim()
+        .chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .collect();
+    icon_or_letter(host, url, letter, size, roles, cx)
+}
+
+fn icon_or_letter(
+    host: &Host,
+    url: &str,
+    letter: String,
     size: f32,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
@@ -136,10 +157,7 @@ pub fn site_icon_size(
             .size(px(size))
             .rounded(px(corner::MARK))
             .into_any_element(),
-        None => {
-            let letter = bay_runtime::settings_panes::host_initial(url).unwrap_or_default();
-            letter_tile(roles, &letter, size).into_any_element()
-        }
+        None => letter_tile(roles, &letter, size).into_any_element(),
     }
 }
 

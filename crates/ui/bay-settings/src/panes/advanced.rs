@@ -22,7 +22,7 @@ fn turned_off(host: &Host, roles: &Roles) -> Vec<AnyElement> {
         section_header(
             roles,
             "Turned off by Bay",
-            Some("Until a fix ships, these are off in this version. They come back by themselves."),
+            Some("Off in this version until a fix ships. They come back by themselves."),
         ),
         group(roles, rows),
     ]
@@ -37,13 +37,20 @@ pub(super) fn advanced(
     let host = view.host.clone();
     let show_import = !setting_on(&host, "hideBookmarksBarImport", cx);
     let version = view.chromium_version.clone();
-    let widevine = match &view.widevine {
-        None => "Checking…".to_owned(),
-        Some(Some(version)) => format!("Version {version}"),
-        Some(None) => {
-            "Not available in this build: video that needs it, like Netflix or Disney+, won’t play."
-                .to_owned()
-        }
+    let value = |text: String| {
+        text_in(TextRole::Body, roles.text_second)
+            .child(SharedString::from(text))
+            .into_any_element()
+    };
+    let (widevine, plays) = match &view.widevine {
+        None => (Some(value("…".to_owned())), true),
+        Some(Some(version)) => (Some(value(version.clone())), true),
+        Some(None) => (None, false),
+    };
+    let widevine_detail = if plays {
+        "Plays protected video, like Netflix."
+    } else {
+        "Not in this build, so protected video, like Netflix, won’t play."
     };
     let mut out = turned_off(&host, roles);
     out.extend(super::engines::sections(view, roles, cx));
@@ -70,16 +77,10 @@ pub(super) fn advanced(
                 row(
                     roles,
                     Setting::Chromium,
-                    version.is_some().then_some("NNCore"),
-                    Some(
-                        text_in(TextRole::Body, roles.text_second)
-                            .child(SharedString::from(
-                                version.unwrap_or_else(|| "…".to_owned()),
-                            ))
-                            .into_any_element(),
-                    ),
+                    Some("Draws most pages."),
+                    Some(value(version.unwrap_or_else(|| "…".to_owned()))),
                 ),
-                row(roles, "Widevine (protected video)", Some(&widevine), None),
+                row(roles, "Widevine", Some(widevine_detail), widevine),
             ],
         ),
     ]);

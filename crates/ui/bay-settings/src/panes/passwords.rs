@@ -6,8 +6,8 @@ use super::kit::{self, Kind};
 use super::site_icon;
 use crate::SettingsWindow;
 use crate::controls::{
-    field_box, group, icon_row, pop_up_row, row, row_with, search_field, section_header,
-    status_row, text_in,
+    empty_row, field_box, group, icon_row, loading_row, pop_up_row, row, row_with, search_field,
+    section_header, status_row, text_in,
 };
 use bay_runtime::history_page::host_label;
 use bay_runtime::prompts::dialog::ConfirmOptions;
@@ -27,7 +27,7 @@ pub struct PasswordSheet {
     login: Login,
     password: Option<String>,
     revealed: bool,
-    editing: Option<(Entity<TextInput>, Entity<TextInput>)>,
+    pub(super) editing: Option<(Entity<TextInput>, Entity<TextInput>)>,
 }
 
 fn unlocked(view: &SettingsWindow, profile: &str) -> bool {
@@ -292,12 +292,12 @@ pub(super) fn pane(
         )
     };
     let import_line = if view.data.import_status.is_empty() {
-        "From a CSV exported by Chrome, Safari, Firefox, 1Password, Bitwarden…".to_owned()
+        "From a CSV file another browser or password manager made.".to_owned()
     } else {
         view.data.import_status.clone()
     };
     let export_line = if view.data.export_status.is_empty() {
-        "To a CSV file. Anyone who can open the file can read your passwords.".to_owned()
+        "To a CSV file, which anyone who opens it can read.".to_owned()
     } else {
         view.data.export_status.clone()
     };
@@ -333,11 +333,11 @@ pub(super) fn pane(
                 super::engines::read_passkeys(view);
                 if let Some(access) = view.pane_state.passkey_access {
                     let note = if access.status == model::PasskeyStatus::Unavailable {
-                        "This build can’t connect Apple’s iCloud Passwords extension to the Passwords app."
+                        "This build can’t connect Apple’s extension to the Passwords app."
                     } else if !access.apple_passwords {
                         "Apple’s browser helper is unavailable. Check for macOS and Safari updates."
                     } else {
-                        "Use Apple’s extension in Chromium to fill passwords and verification codes. Open the extension to pair it with this Mac."
+                        "Apple’s extension fills passwords and verification codes in Chromium. Open it once to pair it."
                     };
                     let store = access.apple_passwords.then(|| {
                         let p = profile.clone();
@@ -385,7 +385,7 @@ pub(super) fn pane(
     let search = view
         .data
         .password_search
-        .get_or_insert_with(|| kit::text_field("Search", "", cx))
+        .get_or_insert_with(|| kit::text_field("Search passwords", "", cx))
         .clone();
     let query = search.read(cx).text().to_owned();
     let loaded = view.data.logins.value.clone();
@@ -394,8 +394,14 @@ pub(super) fn pane(
         .map(|(l, _)| l.as_slice())
         .unwrap_or_default();
     let shown = model::matching(list, &query);
-    let rows: Vec<AnyElement> = if loaded.is_some() && shown.is_empty() {
-        vec![row(roles, model::empty_title(&query), None, None)]
+    let rows: Vec<AnyElement> = if loaded.is_none() {
+        vec![loading_row(roles)]
+    } else if shown.is_empty() {
+        let how = query
+            .trim()
+            .is_empty()
+            .then_some("Bay offers to save one after you sign in to a site.");
+        vec![empty_row(roles, model::empty_title(&query), how)]
     } else {
         shown
             .iter()
@@ -420,13 +426,16 @@ pub(super) fn pane(
         roles,
         model::list_title(loaded.as_ref().map(|(l, _)| l.len())),
         None,
-        Some(
+        None,
+    ));
+    if !list.is_empty() {
+        out.push(
             div()
-                .w(px(200.))
+                .mb(px(space::SMALL))
                 .child(search_field(roles, &search, cx))
                 .into_any_element(),
-        ),
-    ));
+        );
+    }
     out.push(group(roles, rows));
     let never = loaded.map(|(_, n)| n).unwrap_or_default();
     if !never.is_empty() {
@@ -441,11 +450,9 @@ pub(super) fn pane(
                 .iter()
                 .map(|origin| {
                     let (o, p) = (origin.clone(), profile.clone());
-                    let remove = kit::action(
-                        SharedString::from(format!("never-{origin}")),
-                        "Remove",
-                        Kind::Normal,
-                        true,
+                    let remove = kit::remove_button(
+                        format!("never-{origin}"),
+                        &format!("Remove {}", host_label(origin)),
                         roles,
                         cx.listener(move |this, _, _, cx| {
                             ask(

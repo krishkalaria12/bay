@@ -19,6 +19,8 @@ use std::rc::Rc;
 
 /// The least room a shortcut's keys have.
 const FIELD_WIDTH: f32 = 110.;
+/// How wide the button that clears them is.
+const CLEAR: f32 = 16.;
 
 /// The person's shortcuts, as the store has them.
 pub(super) fn overrides(host: &Host, cx: &App) -> Overrides {
@@ -91,8 +93,11 @@ pub(super) fn shortcut_field(
             .id(SharedString::from(format!("keys-{field_id}")))
             .min_w(px(FIELD_WIDTH))
             .flex()
-            .justify_end()
-            .tooltip(bay_widgets::tooltip("macOS keeps these keys"))
+            .justify_center()
+            .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
+                "macOS keeps these keys",
+                "These keys can’t be changed",
+            )))
             .child(SharedString::from(if text.is_empty() {
                 "—".to_owned()
             } else {
@@ -105,6 +110,7 @@ pub(super) fn shortcut_field(
     let accent = ink(roles.accent);
     let radius = corner::SMALL;
     let clears = !recording && !combo.key.is_empty();
+    let empty = !recording && combo.key.is_empty();
     let clear = Rc::new(clear);
     let clear_key = clear.clone();
     div()
@@ -113,16 +119,22 @@ pub(super) fn shortcut_field(
         .child(crate::controls::probe(format!("shortcut-{field_id}")))
         .min_w(px(FIELD_WIDTH))
         .h(px(ButtonSize::Small.height()))
-        .px(px(space::SMALL))
+        // The clear button has the room beside the keys, so they stay where they are when it shows.
+        .px(px(if clears {
+            CLEAR + space::TIGHT
+        } else {
+            space::SMALL
+        }))
         .rounded(px(radius))
         .flex()
         .items_center()
         .justify_center()
-        .gap(px(space::TIGHT))
         .bg(if recording {
             Rgba { a: 0.2, ..accent }
         } else if hovered {
             ink(roles.control_hover)
+        } else if empty {
+            gpui::transparent_black().into()
         } else {
             ink(roles.control)
         })
@@ -192,7 +204,11 @@ pub(super) fn shortcut_field(
             d.child(
                 centered()
                     .id(SharedString::from(format!("clear-{field_id}")))
-                    .size(px(14.))
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(px(space::HAIR))
+                    .w(px(CLEAR))
                     .role(gpui::Role::Button)
                     .aria_label("Remove Shortcut")
                     .tooltip(bay_widgets::tooltip("Remove Shortcut"))
@@ -312,32 +328,32 @@ pub(super) fn pane(
             });
         },
     )
+    .size(ButtonSize::Regular)
     .into_any_element();
-    let reset_all = {
+    let reset_all = (!overrides.is_empty()).then(|| {
         let host = host.clone();
         kit::action(
             "reset-all-shortcuts",
-            "Reset All Shortcuts",
+            "Reset All",
             kit::Kind::Normal,
-            !overrides.is_empty(),
+            true,
             roles,
             move |_, _, cx| save(&host, &Overrides::new(), cx),
         )
-    };
+    });
     let mut out = vec![
-        text_in(TextRole::Support, roles.text_second)
-            .mt(px(space::GROUP))
-            .px(px(space::ROW))
-            .child("Click an action’s keys, then press the ones you want.")
-            .into_any_element(),
+        kit::header(
+            roles,
+            "Shortcuts",
+            Some("Click an action’s keys, then press the ones you want."),
+            reset_all,
+        ),
         div()
-            .mt(px(space::ROW))
             .flex()
             .items_center()
             .gap(px(space::SMALL))
             .child(div().flex_1().child(search_field(roles, &query, cx)))
             .child(filter_pop_up)
-            .child(reset_all)
             .into_any_element(),
     ];
     if shown.is_empty() {

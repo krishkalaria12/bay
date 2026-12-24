@@ -52,12 +52,8 @@ pub(super) fn appearance(
             )
         });
     let densities = [
-        (
-            "comfortable",
-            "Comfortable",
-            "36-point rows, 16-point icons",
-        ),
-        ("compact", "Compact", "30-point rows, 14-point icons"),
+        ("comfortable", "Comfortable", "Roomier rows, larger icons"),
+        ("compact", "Compact", "Fits more tabs in the sidebar"),
     ]
     .map(|(value, title, detail)| {
         let chosen = set("density", value);
@@ -101,7 +97,7 @@ pub(super) fn appearance(
                 "adaptiveDarkMode",
                 Setting::AdaptiveDarkMode,
                 Some(
-                    "Darkens light websites while Bay is dark. Sites with their own dark style, or that ask to stay light, are left as they are. Turn it on or off for one site in Site Controls.",
+                    "Darkens light websites while Bay is dark. Change it for one site in Site Controls.",
                 ),
                 cx,
             )],
@@ -109,16 +105,16 @@ pub(super) fn appearance(
         section_header(
             roles,
             Setting::Density,
-            Some("Resize sidebar rows, pinned tiles and the address field together."),
+            Some("The size of sidebar rows, pinned tiles and the address field."),
         ),
         choice_cards(densities.into_iter().collect()),
         section_header(
             roles,
             Setting::WindowMaterial,
             Some(if cfg!(target_os = "macos") {
-                "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Glass lets the desktop show through it, except in full screen or with Reduce Transparency or Increase Contrast on."
+                "Solid takes the page’s color, or your space’s. Glass lets the desktop show through, unless Reduce Transparency is on."
             } else {
-                "Solid fills the window with the page\u{2019}s color, or your space\u{2019}s when it has none. Translucent Glass is available on macOS; this platform renders an opaque surface while keeping your choice."
+                "Solid takes the page’s color, or your space’s. Glass stays opaque on this system."
             }),
         ),
         choice_cards(materials.into_iter().collect()),
@@ -145,9 +141,7 @@ pub(super) fn appearance(
                 roles,
                 "dockWindowCount",
                 Setting::DockWindowCount,
-                Some(
-                    "Counts open browser windows, including minimized windows. Little Bay windows are separate.",
-                ),
+                Some("Counts minimized windows too, but not Little Bay’s."),
                 cx,
             )],
         ));

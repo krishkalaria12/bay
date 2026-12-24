@@ -80,9 +80,7 @@ pub(super) fn automation(
                     roles,
                     "showControlPill",
                     Setting::ShowControlPill,
-                    Some(
-                        "A pill at the bottom of the window names what’s in control and can stop it.",
-                    ),
+                    Some("A pill at the bottom of the window names it and can stop it."),
                     cx,
                 ),
                 row(
@@ -101,7 +99,7 @@ pub(super) fn automation(
                 page_row(
                     roles,
                     "codingAgents",
-                    Some("Agents that use your web page tabs over MCP."),
+                    Some("Agents you let use your pages."),
                     view.host.page_value("codingAgents", cx),
                     cx,
                 ),
