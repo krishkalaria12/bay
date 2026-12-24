@@ -1080,6 +1080,7 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
     };
     let mut items = vec![
         item("newTab", "New Tab", "plus").shortcut("t", &["command"]),
+        item("search", "Search Tabs…", "magnifyingglass").shortcut("a", &["shift", "command"]),
         MenuItem::separator(),
         item("clean", "Clean Up Tabs", "wand.and.stars").shortcut("k", &["option", "command"]),
         item("tidy", "Tidy Tabs", "rectangle.stack"),
@@ -1132,6 +1133,8 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             item("readingProgress", "Remember Reading Progress", "book")
                 .checked(current.reading.enabled()),
         );
+        items.push(MenuItem::separator());
+        items.push(item("theme", "Edit Theme…", "paintpalette"));
     }
     if let Some(synced) = crate::sync::menu::for_window(shell, window_id, cx) {
         items.insert(1, synced);
@@ -1173,6 +1176,18 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             if choice == "newTab" {
                 let w = window_id.to_owned();
                 return update_store(shell, cx, |b| b.open_new_tab_panel(&w, None));
+            }
+            if choice == "search" {
+                return update_store(shell, cx, |b| b.open_search_tabs(window_id));
+            }
+            if choice == "theme" {
+                let w = window_id.to_owned();
+                return shell.update(cx, |shell, cx| {
+                    if let Some(space) = shell.store.windows.get(&w).map(|w| w.space_id.clone()) {
+                        shell.edit_space = Some((w, space, true));
+                        shell.changed(cx);
+                    }
+                });
             }
             if choice == "tidy" {
                 return crate::tidy::tidy_tabs(window_id, cx);

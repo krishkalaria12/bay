@@ -180,6 +180,9 @@ class InputView final : public views::Textfield {
     SetBorder(nullptr);
     SetBackground(nullptr);
     SetAccessibleName(u"Bay");
+    // GPUI answers right clicks. Textfield's Cut and Paste menu would open
+    // over Bay's own.
+    set_context_menu_controller(nullptr);
   }
   gfx::Size GetMinimumSize() const override {
     const auto fallback = views::Textfield::GetMinimumSize();
