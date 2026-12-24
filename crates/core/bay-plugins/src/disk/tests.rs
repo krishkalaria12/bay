@@ -267,7 +267,7 @@ fn private_limits_allow_replacing_an_existing_file() {
 
 #[test]
 fn a_panic_under_the_locks_keeps_storage_usable_and_a_stopped_plugin_stopped() {
-    let (temp, disk, m) = setup();
+    let (_temp, disk, m) = setup();
     std::thread::scope(|s| {
         let held = s.spawn(|| {
             let _transaction = lock(&TRANSACTION);
@@ -281,9 +281,13 @@ fn a_panic_under_the_locks_keeps_storage_usable_and_a_stopped_plugin_stopped() {
         disk.call(&m, "files.read", read.clone()).unwrap_err(),
         DENIED
     );
-    fs::create_dir(temp.path().join("chosen")).unwrap();
-    fs::write(temp.path().join("chosen/note"), "a").unwrap();
-    disk.grant("chosen", temp.path().join("chosen")).unwrap();
+    disk.grant_scratch("chosen").unwrap();
+    disk.call(
+        &m,
+        "files.write",
+        json!({"root":"chosen","path":"note","data":"YQ=="}),
+    )
+    .unwrap();
     assert_eq!(disk.call(&m, "files.read", read).unwrap(), "YQ==");
     let item = json!({"key":"item","value":1});
     disk.call(&m, "storage.set", item.clone()).unwrap();
