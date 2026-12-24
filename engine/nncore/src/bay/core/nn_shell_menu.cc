@@ -7,6 +7,7 @@
 #include <utility>
 
 #include "base/base64.h"
+#include "base/containers/fixed_flat_map.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
 #include "base/json/json_writer.h"
@@ -16,6 +17,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "build/build_config.h"
 #include "cc/paint/paint_flags.h"
+#include "chrome/app/vector_icons/vector_icons.h"
 #include "components/vector_icons/vector_icons.h"
 #include "skia/ext/image_operations.h"
 #include "third_party/skia/include/core/SkBitmap.h"
@@ -54,38 +56,80 @@ class SwatchImage final : public gfx::CanvasImageSource {
 const gfx::VectorIcon* Symbol(std::string_view name) {
   // SF names used by shared menus, rendered using Chromium's bundled vectors.
   // An unmapped name is reported by Describe, never a fictitious image.
-  if (name == "folder")
-    return &vector_icons::kFolderOpenIcon;
-  if (name == "plus")
-    return &vector_icons::kAdd2Icon;
-  if (name == "pencil")
-    return &vector_icons::kEditIcon;
-  if (name == "doc.on.doc")
-    return &vector_icons::kContentCopyIcon;
-  if (name == "globe")
-    return &vector_icons::kGlobeIcon;
-  if (name == "link")
-    return &vector_icons::kLinkIcon;
-  if (name == "arrow.down.doc" || name == "square.and.arrow.down")
-    return &vector_icons::kDownloadIcon;
-  if (name == "arrow.clockwise" || name == "arrow.counterclockwise" ||
-      name == "arrow.triangle.2.circlepath")
-    return &vector_icons::kRefreshIcon;
-  if (name == "xmark" || name == "xmark.circle")
-    return &vector_icons::kCloseIcon;
-  if (name == "stop.circle")
-    return &vector_icons::kStopCircleIcon;
-  if (name == "magnifyingglass")
-    return &vector_icons::kSearchIcon;
-  if (name == "gearshape")
-    return &vector_icons::kSettingsIcon;
-  if (name == "clock")
-    return &vector_icons::kHistoryIcon;
-  if (name == "questionmark.circle")
-    return &vector_icons::kHelpIcon;
-  if (name == "info.circle")
-    return &vector_icons::kInfoIcon;
-  return nullptr;
+  static constexpr auto kIcons =
+      base::MakeFixedFlatMap<std::string_view, const gfx::VectorIcon*>({
+          {"arrow.clockwise", &vector_icons::kRefreshIcon},
+          {"arrow.counterclockwise", &vector_icons::kRefreshIcon},
+          {"arrow.down", &::kArrowDownwardIcon},
+          {"arrow.down.doc", &vector_icons::kDownloadIcon},
+          {"arrow.left.arrow.right", &vector_icons::kSyncIcon},
+          {"arrow.triangle.2.circlepath", &vector_icons::kRefreshIcon},
+          {"arrow.triangle.pull", &::kConversionPathIcon},
+          {"arrow.up", &::kArrowUpwardIcon},
+          {"arrow.up.left.and.arrow.down.right", &::kOpenInFullIcon},
+          {"arrow.uturn.backward", &vector_icons::kUndoIcon},
+          {"book", &::kMenuBookIcon},
+          {"bookmark", &::kStarIcon},
+          {"character.cursor.ibeam", &vector_icons::kTextSelectEndIcon},
+          {"clock", &vector_icons::kHistoryIcon},
+          {"clock.arrow.circlepath", &vector_icons::kHistoryIcon},
+          {"dice", &::kAutorenewIcon},
+          {"doc.on.doc", &vector_icons::kContentCopyIcon},
+          {"doc.plaintext", &vector_icons::kDescriptionIcon},
+          {"doc.text", &vector_icons::kDescriptionIcon},
+          {"dot.radiowaves.left.and.right", &vector_icons::kSensorsIcon},
+          {"ellipsis.circle", &::kMoreVertIcon},
+          {"face.smiling", &::kImageIcon},
+          {"folder", &vector_icons::kFolderOpenIcon},
+          {"folder.badge.minus", &::kUngroupIcon},
+          {"folder.badge.plus", &vector_icons::kFolderFlippableIcon},
+          {"gearshape", &vector_icons::kSettingsIcon},
+          {"globe", &vector_icons::kGlobeIcon},
+          {"info.circle", &vector_icons::kInfoIcon},
+          {"link", &vector_icons::kLinkIcon},
+          {"m.square", &vector_icons::kDescriptionIcon},
+          {"macwindow", &::kWebAssetIcon},
+          {"macwindow.badge.plus", &::kNewWindowIcon},
+          {"macwindow.on.rectangle", &::kNewWindowIcon},
+          {"magnifyingglass", &vector_icons::kSearchIcon},
+          {"moon", &::kPauseCircleIcon},
+          {"moon.zzz", &::kPauseCircleIcon},
+          {"paintbrush.pointed", &::kBrushFilledIcon},
+          {"paintpalette", &::kBrushFilledIcon},
+          {"pencil", &vector_icons::kEditIcon},
+          {"person.2", &::kGroupCustomIcon},
+          {"person.crop.circle.badge.plus", &::kPersonAddIcon},
+          {"pin", &::kKeepIcon},
+          {"pin.slash", &::kKeepOffIcon},
+          {"plus", &vector_icons::kAdd2Icon},
+          {"plus.rectangle.on.rectangle", &::kLibraryAddIcon},
+          {"plus.square.on.square", &::kLibraryAddIcon},
+          {"questionmark.circle", &vector_icons::kHelpIcon},
+          {"rectangle.split.2x1", &::kSplitSceneIcon},
+          {"rectangle.split.2x1.slash", &::kWebAssetIcon},
+          {"rectangle.stack", &::kMoveGroupIcon},
+          {"slider.horizontal.3", &vector_icons::kTuneIcon},
+          {"speaker.slash", &vector_icons::kVolumeOffIcon},
+          {"speaker.wave.2", &vector_icons::kVolumeUpIcon},
+          {"square.and.arrow.down", &vector_icons::kDownloadIcon},
+          {"square.and.arrow.up", &vector_icons::kSendIcon},
+          {"square.grid.2x2", &::kGridViewIcon},
+          {"square.stack", &::kGridViewIcon},
+          {"square.stack.3d.up", &::kTabMoveIcon},
+          {"stop.circle", &vector_icons::kStopCircleIcon},
+          {"sun.max", &vector_icons::kLightbulbIcon},
+          {"sunrise", &::kPlayCircleIcon},
+          {"text.badge.checkmark", &vector_icons::kMarkEmailReadIcon},
+          {"translate", &vector_icons::kGTranslateIcon},
+          {"trash", &::kDeleteIcon},
+          {"tv.and.mediabox", &::kTvIcon},
+          {"wand.and.stars", &vector_icons::kButtonMagicIcon},
+          {"xmark", &vector_icons::kCloseIcon},
+          {"xmark.circle", &vector_icons::kCloseIcon},
+          {"xmark.square", &::kTabCloseIcon},
+      });
+  const auto found = kIcons.find(name);
+  return found == kIcons.end() ? nullptr : found->second;
 }
 
 bool BoundedPng(std::string_view png) {

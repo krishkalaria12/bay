@@ -700,6 +700,7 @@ if (is_win || is_linux) {
       "//base/test:test_support",
       "//bay/core:shell_menu_types",
       "//cc/paint",
+      "//chrome/app/vector_icons",
       "//components/vector_icons",
       "//mojo/core/embedder",
       "//skia",
