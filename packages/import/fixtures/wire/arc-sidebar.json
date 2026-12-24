@@ -46,6 +46,7 @@
       "name": "Personal",
       "pinned": [
         {
+          "lastActive": 1788220740000.0,
           "pageTitle": "Calendar – Week of Sep 1",
           "title": "Cal",
           "type": "url",
@@ -54,6 +55,7 @@
         {
           "children": [
             {
+              "lastActive": 1788220740000.0,
               "title": "A long blog post",
               "type": "url",
               "url": "https://blog.example/post"
@@ -61,6 +63,7 @@
             {
               "children": [
                 {
+                  "lastActive": 1788220740000.0,
                   "title": "Later",
                   "type": "url",
                   "url": "https://later.example/"
@@ -74,11 +77,17 @@
           "type": "folder"
         },
         {
+          "lastActive": 1788220740000.0,
+          "splitId": "SV-1",
+          "splitOrientation": "horizontal",
           "title": "Left",
           "type": "url",
           "url": "https://left.example/"
         },
         {
+          "lastActive": 1788220740000.0,
+          "splitId": "SV-1",
+          "splitOrientation": "horizontal",
           "title": "Right",
           "type": "url",
           "url": "https://right.example/"
@@ -116,6 +125,7 @@
       "name": "Work",
       "pinned": [
         {
+          "lastActive": 1788220740000.0,
           "title": "Board",
           "type": "url",
           "url": "https://jira.example/"
@@ -130,6 +140,7 @@
       "name": "Space 1",
       "pinned": [
         {
+          "lastActive": 1788220740000.0,
           "title": "Untitled space tab",
           "type": "url",
           "url": "https://untitled.example/"

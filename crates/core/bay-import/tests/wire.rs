@@ -430,3 +430,35 @@ fn encrypted_chromium_sessions_open_with_the_browsers_key() {
         .unwrap_err();
     assert_eq!(wrong.code, "locked");
 }
+
+#[test]
+fn arcs_link_rules_are_read_in_order_and_unknown_ones_counted() {
+    use serde_json::json;
+    let url = |how: &str, text: &str| json!([{"id": "C", "componentType": {"urlMatch": {"_0": {how: {}}, "_1": text}}}]);
+    let recent = json!({"_0": {"mostRecent": {}}});
+    let space = |id: &str| json!({"space": {"_0": {"specific": {"_0": id}}}});
+    let mut two = url("contains", "two.example");
+    two.as_array_mut()
+        .unwrap()
+        .push(json!({"id": "A", "componentType": {"application": {"_0": "com.example.chat"}}}));
+    let source = json!({"version": 1, "defaultDestination": {"littleArc": recent}, "rules": [
+        {"id": "1", "sourceComponents": url("contains", "work.example"), "destination": space("S-WORK")},
+        {"id": "2", "sourceComponents": url("isEqualTo", "news.example/top"), "destination": {"space": recent}},
+        {"id": "3", "sourceComponents": url("exact", "http://docs.example/"), "destination": {"littleArc": recent}},
+        {"id": "4", "sourceComponents": two, "destination": space("S-WORK")},
+        {"id": "5", "sourceComponents": url("regex", ".*"), "destination": space("S-WORK")},
+        {"id": "6", "sourceComponents": url("contains", " "), "destination": space("S-WORK")},
+        {"id": "7", "sourceComponents": url("contains", "x"), "destination": {"window": {}}},
+        "junk",
+    ]});
+    let read = bay_import::arc_link_rules_from_json(&source.to_string()).unwrap();
+    assert_eq!(
+        read,
+        json!({"skipped": 5, "rules": [
+            {"pattern": "work.example", "matchType": "contains", "destination": {"kind": "space", "spaceId": "S-WORK"}},
+            {"pattern": "https://news.example/top", "matchType": "equals", "destination": {"kind": "mostRecentSpace"}},
+            {"pattern": "http://docs.example/", "matchType": "equals", "destination": {"kind": "littleBay"}},
+        ]})
+    );
+    assert!(bay_import::arc_link_rules_from_json("{").is_err());
+}

@@ -829,6 +829,7 @@ pub fn read(
                     if !sidebar.exists() {
                         return Err(Failure::new("notFound", "No Arc sidebar data"));
                     }
+                    let routing = sidebar.with_file_name("StorableLinkRouting.json");
                     let sidebar = crate::arc_sidebar(&sidebar)?;
                     if kind == "favorites" {
                         result["favorites"] = sidebar["favorites"]
@@ -855,6 +856,14 @@ pub fn read(
                         .collect();
                     if kind == "tabs" {
                         result["tabs"] = tabs_of(&spaces);
+                    }
+                    if result.get("linkRules").is_none() {
+                        // The rules are extra: without them, the spaces still come.
+                        result["linkRules"] =
+                            crate::arc_link_rules(&routing).unwrap_or_else(|_| json!({}));
+                        if let Some(said) = crate::arc::changed_on_the_way(&spaces) {
+                            notes.push(("changed", said));
+                        }
                     }
                     result["spaces"] = Value::Array(spaces);
                 }
@@ -1042,6 +1051,23 @@ pub fn read(
                 .as_array_mut()
                 .expect("warnings is a list")
                 .push(note);
+        }
+    }
+    if !source.firefox() {
+        let brought = ["tabs", "spaces", "favorites"];
+        let mut pages = HashSet::new();
+        for key in brought {
+            crate::icons::pages_of(&result[key], &mut pages);
+        }
+        // An icon that can't be read is only a letter in its place.
+        match crate::chromium_icons(path, &pages, cancel) {
+            Ok(icons) => {
+                for key in brought {
+                    crate::icons::put_icons(&mut result[key], &icons);
+                }
+            }
+            Err(error) if error.code == "cancelled" => return Err(error),
+            Err(_) => {}
         }
     }
     cancel.check()?;

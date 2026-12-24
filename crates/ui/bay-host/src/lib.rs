@@ -59,6 +59,8 @@ pub enum FeatureOutcome {
     Imported {
         kind: &'static str,
         success: bool,
+        splits: usize,
+        link_rules: usize,
     },
 }
 

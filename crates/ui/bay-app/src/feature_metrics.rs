@@ -100,11 +100,19 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
             }
             telemetry::record("translate_finished", json!({"success":success}));
         }
-        Imported { kind, success } => {
+        Imported {
+            kind,
+            success,
+            splits,
+            link_rules,
+        } => {
             if !success {
                 hit("imports_failed");
             }
-            telemetry::record("browser_import", json!({"kind":kind,"success":success}));
+            telemetry::record(
+                "browser_import",
+                json!({"kind":kind,"success":success,"splits":splits,"link_rules":link_rules}),
+            );
         }
     }
 }
