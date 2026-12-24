@@ -43,6 +43,7 @@ try {
   );
   assert.equal(JSON.parse(JSON.parse(rows[0].props).frames)[0].offset, 123);
   assert.deepEqual(JSON.parse(rows.at(-1).props), { tabs_opened: 3 });
+  assert.equal(JSON.parse(rows.find((r) => r.event === "app_launched").props).link_only_startup, true);
   assert(!JSON.stringify(body).includes("private.invalid"));
   console.log("Rust → Worker → D1: 6 distinct events, sanitized frames, no duplicate rows");
   if (process.argv[2]) {

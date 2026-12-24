@@ -27,8 +27,8 @@ use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
 pub use button::library_button;
 pub use page::LibraryPage;
 pub use sidebar::{
-    LibrarySidebar, close as close_sidebar, show as show_sidebar, shown as shown_sidebar,
-    sidebar_section,
+    LibrarySidebar, close as close_sidebar, preview as preview_sidebar, show as show_sidebar,
+    shown as shown_sidebar, sidebar_section,
 };
 
 /// The Library's documents as the app has them, and the section each window's sidebar shows it at (sidebarState.ts):
@@ -95,6 +95,24 @@ pub fn change(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) -> bool
     {
         eprintln!("bay: library.json couldn’t be written: {e}");
     }
+    cx.refresh_windows();
+    true
+}
+
+/// Commit a drop in one write, including a fresh capture's Media entry. Keep the
+/// original document if saving fails so the user can safely retry the drop.
+pub fn save_drop(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) -> bool {
+    start(cx);
+    let Some(dir) = data_dir() else { return false };
+    let state = cx.global_mut::<LibraryState>();
+    if state.error.is_some() {
+        return false;
+    }
+    let mut next = state.data.clone();
+    if !edit(&mut next) || next.save(&dir).is_err() {
+        return false;
+    }
+    state.data = next;
     cx.refresh_windows();
     true
 }
@@ -380,8 +398,45 @@ pub fn keep_picture(
     source: Option<CaptureSource>,
     cx: &mut App,
 ) -> Option<LibraryMedia> {
+    let media = retain_picture(b, path, name, source)?;
+    let kept = media.clone();
+    change(cx, |data| {
+        data.add_media(kept);
+        true
+    })
+    .then_some(media)
+}
+
+/// A preview drop publishes the retained picture and its Easel item together.
+pub fn drop_picture(
+    b: &Browser,
+    easel: &str,
+    path: &str,
+    name: &str,
+    source: Option<CaptureSource>,
+    cx: &mut App,
+) -> bool {
+    let Some(media) = retain_picture(b, path, name, source) else {
+        return false;
+    };
+    let saved = save_drop(cx, |data| {
+        data.add_media(media.clone());
+        data.add_media_to_easel(easel, &media.id, b.new_id("item"), b.now())
+    });
+    if !saved {
+        let _ = std::fs::remove_file(&media.path);
+    }
+    saved
+}
+
+fn retain_picture(
+    b: &Browser,
+    path: &str,
+    name: &str,
+    source: Option<CaptureSource>,
+) -> Option<LibraryMedia> {
     let (path, width, height) = retain_image(path)?;
-    let media = LibraryMedia {
+    Some(LibraryMedia {
         id: b.new_id("media"),
         name: name.to_owned(),
         path,
@@ -389,13 +444,7 @@ pub fn keep_picture(
         height: f64::from(height).into(),
         created_at: b.now().into(),
         source,
-    };
-    let kept = media.clone();
-    change(cx, |data| {
-        data.add_media(kept);
-        true
     })
-    .then_some(media)
 }
 
 /// Takes a picture `keep_picture` kept back out, unless an Easel has it.
