@@ -916,7 +916,8 @@ fn split_chip(
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let selected = tab_ids.iter().any(|t| t == active);
-    let narrow = TabFit::of(f64::from(width / 2.)) == TabFit::Icon;
+    let room = f64::from(width) / tab_ids.len().max(1) as f64;
+    let narrow = TabFit::of(room) == TabFit::Icon;
     let (theme, r) = paint.on(selected);
     let first = tab_ids.first().cloned().unwrap_or_default();
     let parts: Vec<(String, String, AnyElement)> = tab_ids
