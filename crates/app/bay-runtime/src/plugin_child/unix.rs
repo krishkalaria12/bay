@@ -1,4 +1,5 @@
 use super::{Pipes, Size};
+use bay_plugins::lock;
 use std::fs::File;
 use std::io::{self, Write};
 use std::os::fd::{AsRawFd, FromRawFd};
@@ -9,7 +10,7 @@ use std::sync::Mutex;
 /// Keep the leader unreaped until its group is dead. This prevents a late kill
 /// from targeting a new process that happened to reuse the same PID.
 pub(super) struct Tree {
-    leader: Mutex<Option<libc::pid_t>>,
+    pub(super) leader: Mutex<Option<libc::pid_t>>,
     // This parent is the only writer. Even SIGKILL closes its descriptor.
     liveness: io::PipeWriter,
 }
@@ -21,7 +22,7 @@ impl Tree {
     }
 
     pub(super) fn kill(&self) {
-        let mut group = self.leader.lock().unwrap();
+        let mut group = lock(&self.leader);
         if let Some(pid) = group.take() {
             // SAFETY: spawn sets up a dedicated child process group or session.
             unsafe {
@@ -50,7 +51,7 @@ impl Tree {
                 continue;
             }
             if error.raw_os_error() == Some(libc::ECHILD) {
-                self.leader.lock().unwrap().take();
+                lock(&self.leader).take();
                 return None;
             }
             break;

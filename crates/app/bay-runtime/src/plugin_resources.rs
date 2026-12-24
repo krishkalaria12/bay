@@ -9,9 +9,25 @@ use bay_plugins::{
 };
 use serde_json::Value;
 use std::{
+    panic::{AssertUnwindSafe, catch_unwind},
     path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    sync::atomic::{AtomicBool, AtomicU64, Ordering},
 };
+
+static CAUGHT: AtomicU64 = AtomicU64::new(0);
+
+/// Makes a panic an error for whoever waits on `work`. Left alone, it would end Bay from the app's executor.
+pub(crate) fn caught<T>(work: impl FnOnce() -> Result<T, String>) -> Result<T, String> {
+    catch_unwind(AssertUnwindSafe(work)).unwrap_or_else(|_| {
+        CAUGHT.fetch_add(1, Ordering::Relaxed);
+        Err("Plugin operation failed".into())
+    })
+}
+
+/// How many plugin operations panicked in this process since the last call.
+pub fn take_caught() -> u64 {
+    CAUGHT.swap(0, Ordering::Relaxed)
+}
 
 pub struct Resources {
     manifest: Manifest,
@@ -91,7 +107,7 @@ impl Resources {
 
     pub fn grant(&self, name: &str, path: PathBuf) -> Result<(), String> {
         self.authorize("files.pick", name, true)?;
-        self.disk.grant(name, path)
+        caught(|| self.disk.grant(name, path))
     }
 
     /// Native calls also require this check in the parent before opening a
@@ -140,13 +156,13 @@ impl Resources {
     /// Blocking adapters run on the parent's background executor.
     pub fn call(&self, method: &str, args: Value, activated: bool) -> Result<Value, String> {
         self.authorize(method, args["name"].as_str().unwrap_or_default(), activated)?;
-        match method.split_once('.').map(|p| p.0) {
+        caught(|| match method.split_once('.').map(|p| p.0) {
             Some("files" | "storage") => self.disk.call(&self.manifest, method, args),
             Some("network") => self.network.call(&self.manifest, method, args),
             Some("process") => self.processes.call(&self.manifest, method, args),
             Some("workers" | "timers") => self.tasks.call(&self.manifest, method, args),
             _ => Err("Unknown resource operation".into()),
-        }
+        })
     }
 }
 
@@ -157,9 +173,60 @@ impl Drop for Resources {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use serde_json::json;
+    use std::mem::ManuallyDrop;
+    use std::sync::Arc;
+    use std::task::{Context, Wake, Waker};
+    #[cfg(unix)]
+    use std::{
+        sync::Mutex,
+        time::{Duration, Instant},
+    };
+
+    #[cfg(unix)]
+    pub(crate) fn poison<T: Send>(mutex: &Mutex<T>) {
+        std::thread::scope(|s| {
+            let held = s.spawn(|| {
+                let _held = mutex.lock();
+                panic!("while holding the lock");
+            });
+            assert!(held.join().is_err());
+        });
+        assert!(mutex.is_poisoned());
+    }
+
+    /// The thread that sends the next event panics while it wakes this receiver.
+    pub(crate) fn send_will_panic<T>(events: &async_channel::Receiver<T>) {
+        struct Panics;
+        impl Wake for Panics {
+            fn wake(self: Arc<Self>) {
+                panic!("while sending an event");
+            }
+        }
+        // Leaked, as the channel cannot remove a receiver whose wake panicked.
+        let event = Box::leak(Box::new(events.clone()));
+        let mut event = ManuallyDrop::new(Box::pin(event.recv()));
+        let waker = Waker::from(Arc::new(Panics));
+        assert!(
+            event
+                .as_mut()
+                .poll(&mut Context::from_waker(&waker))
+                .is_pending()
+        );
+    }
+
+    #[cfg(unix)]
+    pub(crate) fn assert_exits(pid: u32) {
+        let deadline = Instant::now() + Duration::from_secs(4);
+        // SAFETY: signal zero only tests PID existence. A reaped child has none.
+        while unsafe { libc::kill(pid as i32, 0) } == 0 {
+            assert!(Instant::now() < deadline, "The process still runs");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
     #[test]
     fn user_gestures_and_generation_shutdown_gate_resources() {
         let dir = tempfile::tempdir().unwrap();

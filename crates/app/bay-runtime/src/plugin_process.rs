@@ -12,6 +12,7 @@ use std::sync::{Arc, Mutex};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
+use crate::plugin_resources::caught;
 use async_channel::{Receiver, Sender};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -223,7 +224,7 @@ impl PluginHost {
         let task = thread::Builder::new()
             .name("plugin-watchdog".into())
             .spawn(move || {
-                let result = worker.run(start, inbox);
+                let result = caught(|| worker.run(start, inbox));
                 let stopped = worker.state.stopped.swap(true, Ordering::SeqCst);
                 cleanup();
                 if let Err(error) = result
@@ -719,6 +720,30 @@ mod tests {
             events.recv_blocking(),
             Ok(HostEvent::Failed { .. })
         ));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_panic_in_the_watchdog_still_stops_the_generation() {
+        use crate::plugin_resources::tests::{assert_exits, send_will_panic};
+
+        let (done, wait) = mpsc::sync_channel(1);
+        let (host, events) = PluginHost::launch(
+            Command::new("/bin/sh").args([
+                "-c",
+                &format!("read -r start; {DONE}; read -r go; {DONE}; exec /bin/sleep 30"),
+            ]),
+            42,
+            "entry",
+            move || done.send(()).unwrap(),
+        )
+        .unwrap();
+        assert!(matches!(events.recv_blocking(), Ok(HostEvent::Done { .. })));
+        send_will_panic(&events);
+        host.send(json!({"kind":"event"}), false).unwrap();
+        wait.recv_timeout(Duration::from_secs(3)).unwrap();
+        assert_exits(host.pid());
+        assert!(host.send(json!({"kind":"event"}), false).is_err());
     }
 
     #[cfg(unix)]

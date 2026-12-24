@@ -6,7 +6,7 @@
 #   crates/app       the desktop app's headless orchestration: store plans, sync, the dev harness's in-app side
 #   crates/ui        the GPUI desktop app, its widgets and its host adapters
 #   crates/ffi       the libraries the native hosts link (C ABI)
-#   crates/tools     the bay CLI, UniFFI's generator and xtask
+#   crates/tools     the bay CLI, the plugins' network helper, UniFFI's generator and xtask
 #   apps/sync-relay  the sync relay (a Cloudflare Worker, built for wasm32): core only
 [workspace]
 resolver = "3"
@@ -69,6 +69,7 @@ bay-space-panel = { path = "crates/ui/bay-space-panel" }
 bay-translate = { path = "crates/ui/bay-translate" }
 bay-widgets = { path = "crates/ui/bay-widgets" }
 bay-desktop = { path = "crates/ffi/bay-desktop" }
+bay-plugin-network = { path = "crates/tools/bay-plugin-network" }
 
 # Shared third-party versions.
 async-trait = "0.1"

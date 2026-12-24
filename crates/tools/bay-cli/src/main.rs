@@ -4,7 +4,6 @@ mod feedback;
 mod plugin_build;
 mod plugin_host;
 mod plugin_init;
-mod plugin_network;
 mod plugin_test;
 mod telemetry;
 use std::io::{IsTerminal, Read};
@@ -426,7 +425,7 @@ fn seconds(text: &str) -> Result<f64, String> {
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     if args == ["--internal-plugin-network"] {
-        std::process::exit(i32::from(plugin_network::serve().is_err()));
+        std::process::exit(i32::from(bay_plugin_network::serve().is_err()));
     }
     if args == ["--internal-plugin-host"] {
         std::process::exit(i32::from(bay_script_engine::host::serve().is_err()));

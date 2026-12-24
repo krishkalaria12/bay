@@ -18,10 +18,13 @@ use std::time::Duration;
 use base64::{Engine, engine::general_purpose::STANDARD};
 use bay_plugins::{
     capabilities::{CapabilityKind, Scope},
+    lock,
     manifest::Manifest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use crate::plugin_resources::caught;
 
 type Answer = Result<Value, String>;
 const CHUNK: usize = 16 * 1024;
@@ -71,12 +74,10 @@ fn approved(manifest: &Manifest, path: &str) -> bool {
 
 impl Processes {
     pub fn count(&self) -> usize {
-        self.0.lock().unwrap().tools.len()
+        lock(&self.0).tools.len()
     }
     pub(crate) fn diagnostics(&self) -> Vec<String> {
-        self.0
-            .lock()
-            .unwrap()
+        lock(&self.0)
             .tools
             .iter()
             .map(|(id, tool)| {
@@ -88,7 +89,7 @@ impl Processes {
                 } else {
                     "pipes"
                 };
-                let status = if tool.exit.try_lock().is_ok_and(|exit| exit.is_some()) {
+                let status = if lock(&tool.exit).is_some() {
                     "exited"
                 } else {
                     "open"
@@ -98,18 +99,35 @@ impl Processes {
             .collect()
     }
     pub fn stop(&self) {
-        let mut state = self.0.lock().unwrap();
+        let mut state = lock(&self.0);
         state.stopped = true;
         for tool in std::mem::take(&mut state.tools).into_values().flatten() {
             tool.tree.kill();
         }
     }
 
+    // Reserve before spawning. Never hold the registry across a potentially
+    // slow executable lookup, a pipe operation or a wait. A panic in between
+    // must still reach commit, which frees the slot.
+    fn launch(&self, prepare: impl FnOnce() -> Result<Tool, String>) -> Answer {
+        let id = {
+            let mut state = lock(&self.0);
+            if state.stopped || state.tools.len() >= LIMIT {
+                return Err("Tool limit reached or plugin stopped".into());
+            }
+            state.next += 1;
+            let id = state.next;
+            state.tools.insert(id, None);
+            id
+        };
+        self.commit(id, caught(prepare))
+    }
+
     // The slot reservation alone never authorizes execution. Only publish
     // a launch after its readers, cancellation handles and reaper are ready.
     // stop() serializes with this single write (Unix) or resume (Windows).
-    fn commit(&self, id: u64, prepared: std::io::Result<Tool>) -> Answer {
-        let mut state = self.0.lock().unwrap();
+    fn commit(&self, id: u64, prepared: Result<Tool, String>) -> Answer {
+        let mut state = lock(&self.0);
         if let Ok(tool) = prepared
             && !state.stopped
             && let Some(slot @ None) = state.tools.get_mut(&id)
@@ -136,26 +154,10 @@ impl Processes {
             if let Some(size) = launch.pty {
                 size.checked()?;
             }
-            // Reserve before spawning. Never hold the registry across a potentially
-            // slow executable lookup, a pipe operation or a wait.
-            let id = {
-                let mut state = self.0.lock().unwrap();
-                if state.stopped || state.tools.len() >= LIMIT {
-                    return Err("Tool limit reached or plugin stopped".into());
-                }
-                state.next += 1;
-                let id = state.next;
-                state.tools.insert(id, None);
-                id
-            };
-            let prepared = Tool::prepare(launch);
-            self.commit(id, prepared)
+            self.launch(|| Tool::prepare(launch).map_err(|e| e.to_string()))
         } else {
             let id = args["id"].as_u64().ok_or("Missing tool handle")?;
-            let tool = self
-                .0
-                .lock()
-                .unwrap()
+            let tool = lock(&self.0)
                 .tools
                 .get(&id)
                 .and_then(Clone::clone)
@@ -165,15 +167,15 @@ impl Processes {
             }
             match method {
                 "process.read" => {
-                    let output = tool.output.lock().unwrap();
+                    let output = lock(&tool.output);
                     return match output.recv_timeout(Duration::from_millis(20)) {
                         Ok((stream, data)) => {
                             Ok(json!({"stream":stream,"data":STANDARD.encode(data)}))
                         }
                         Err(mpsc::RecvTimeoutError::Timeout) => Ok(Value::Null),
                         Err(mpsc::RecvTimeoutError::Disconnected) => {
-                            self.0.lock().unwrap().tools.remove(&id);
-                            Ok(json!({"exit":*tool.exit.lock().unwrap()}))
+                            lock(&self.0).tools.remove(&id);
+                            Ok(json!({"exit":*lock(&tool.exit)}))
                         }
                     };
                 }
@@ -186,9 +188,7 @@ impl Processes {
                     if bytes.len() > CHUNK {
                         return Err("Tool input exceeds 16 KiB".into());
                     }
-                    tool.input
-                        .lock()
-                        .unwrap()
+                    lock(&tool.input)
                         .as_ref()
                         .ok_or("Tool input closed")?
                         .try_send(bytes)
@@ -198,11 +198,11 @@ impl Processes {
                     if tool.terminal.is_some() {
                         return Err("A terminal cannot half-close stdin".into());
                     }
-                    tool.input.lock().unwrap().take();
+                    lock(&tool.input).take();
                 }
                 "process.kill" => {
                     tool.tree.kill();
-                    self.0.lock().unwrap().tools.remove(&id);
+                    lock(&self.0).tools.remove(&id);
                 }
                 "process.resize" => {
                     let size: Size =
@@ -290,14 +290,14 @@ impl Tool {
         if let Err(e) = thread::Builder::new()
             .name("plugin-tool-wait".into())
             .spawn(move || {
-                let mut child = slot.lock().unwrap().take().unwrap();
-                *status.lock().unwrap() = tree.wait(&mut child);
+                let mut child = lock(&slot).take().unwrap();
+                *lock(&status) = tree.wait(&mut child);
                 drop(guard);
                 drop(dir);
             })
         {
             tool.tree.kill();
-            child = child_slot.lock().unwrap().take().unwrap();
+            child = lock(&child_slot).take().unwrap();
             let _ = child.wait();
             return Err(e);
         }
@@ -339,6 +339,7 @@ impl Tool {
 #[cfg(all(test, unix))]
 mod tests {
     use super::*;
+    use crate::plugin_resources::tests::{assert_exits, poison};
     use std::time::Instant;
 
     fn manifest() -> Manifest {
@@ -463,6 +464,50 @@ mod tests {
                 .recv_timeout(Duration::from_secs(3)),
             Err(mpsc::RecvTimeoutError::Disconnected)
         ));
+    }
+
+    #[test]
+    fn panics_under_every_lock_leave_tools_usable_and_stoppable() {
+        let p = Processes::default();
+        let id = launch(&p, "/bin/cat; exec /bin/sleep 30");
+        let tool = lock(&p.0).tools[&1].clone().unwrap();
+        poison(&p.0);
+        poison(&tool.input);
+        poison(&tool.output);
+        poison(&tool.exit);
+        poison(&tool.tree.leader);
+        assert_eq!(p.count(), 1);
+        assert!(p.diagnostics()[0].ends_with("open"));
+        let data = STANDARD.encode(b"still here");
+        p.call(
+            &manifest(),
+            "process.write",
+            json!({"id":id["id"],"data":data}),
+        )
+        .unwrap();
+        assert_eq!(read(&p, &id), json!({"stream":"stdout","data":data}));
+        let other = launch(&p, "exit 5");
+        assert_eq!(read(&p, &other), json!({"exit":5}));
+        assert_eq!(p.count(), 1);
+        p.stop();
+        assert_eq!(p.count(), 0);
+        assert_exits(tool.pid);
+        assert!(
+            p.call(&manifest(), "process.spawn", json!({"path":"/bin/sh"}))
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_panic_while_launching_frees_the_slot() {
+        let p = Processes::default();
+        for _ in 0..=LIMIT {
+            let error = p.launch(|| panic!("while launching")).unwrap_err();
+            assert_eq!(error, "Cannot start trusted tool");
+        }
+        assert_eq!(p.count(), 0);
+        let id = launch(&p, "exit 6");
+        assert_eq!(read(&p, &id), json!({"exit":6}));
     }
 
     #[test]

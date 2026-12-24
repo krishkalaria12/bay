@@ -871,6 +871,7 @@ name = "bay-cli"
 version = "0.1.0"
 dependencies = [
  "base64 0.22.1",
+ "bay-plugin-network",
  "bay-plugins",
  "bay-runtime",
  "bay-script-engine",
@@ -1252,6 +1253,21 @@ dependencies = [
  "sysinfo",
  "windows 0.62.2",
  "zbus 5.19.0",
+]
+
+[[package]]
+name = "bay-plugin-network"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "bay-plugins",
+ "bay-runtime",
+ "futures-util",
+ "reqwest",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-tungstenite",
 ]
 
 [[package]]

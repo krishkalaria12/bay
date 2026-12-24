@@ -64,8 +64,8 @@ else
   cargo_args[0]=rustc
   cargo_args+=(--config 'profile.app.strip="none"' --config 'profile.app.debug=1' -- -C split-debuginfo=packed)
 fi
-# The trusted plugin broker shares the CLI's TLS stack. Never look for a command on PATH.
-(cd "$workspace" && cargo build -p bay-cli --bin bay --profile "$profile" --locked)
+# The trusted plugin broker goes in the bundle. Never look for a command on PATH.
+(cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network --profile "$profile" --locked)
 (cd "$workspace" && cargo "${cargo_args[@]}")
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")
 binary="$workspace/target/$target_dir/bay-gpui"
@@ -97,7 +97,7 @@ elif [ "$distribution" = 0 ] && [ "$harness" = 0 ]; then
   echo "build-app: the copied executable has no dev harness (dev-eval.js); another cargo build may have replaced it, run this again" >&2
   exit 1
 fi
-cp "$workspace/target/$target_dir/bay" "$contents/MacOS/bay-plugin-network"
+cp "$workspace/target/$target_dir/bay-plugin-network" "$contents/MacOS/"
 cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/crates/ui/bay-app/Cargo.toml" | head -1)

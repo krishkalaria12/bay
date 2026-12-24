@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use crate::lock;
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
 
 /// A plugin's limits: what its folder may hold.
@@ -288,25 +289,20 @@ pub fn approve_files(root: &Path, expected: &Package) -> Result<(), Refusal> {
         root.canonicalize().map_err(|e| Refusal(e.to_string()))?,
         expected.manifest.id.clone(),
     );
-    file_approvals()
-        .lock()
-        .map_err(|_| Refusal("The plugin file approval lock failed".into()))?
-        .insert(
-            key,
-            Some(Arc::new(ApprovedFiles {
-                manifest: package.manifest,
-                hashes,
-            })),
-        );
+    lock(file_approvals()).insert(
+        key,
+        Some(Arc::new(ApprovedFiles {
+            manifest: package.manifest,
+            hashes,
+        })),
+    );
     Ok(())
 }
 
 /// Release file hashes while continuing to deny late requests from a stopped native host.
 pub fn stop_files(root: &Path, id: &str) {
-    if let Ok(root) = root.canonicalize()
-        && let Ok(mut approvals) = file_approvals().lock()
-    {
-        approvals.insert((root, id.to_owned()), None);
+    if let Ok(root) = root.canonicalize() {
+        lock(file_approvals()).insert((root, id.to_owned()), None);
     }
 }
 
@@ -527,9 +523,7 @@ fn plugin_folder(root: &Path, id: &str) -> Option<PathBuf> {
 /// else a plain file in the plugin's own folder. None for anything else.
 pub fn read(root: &Path, id: &str, path: &str) -> Option<(Vec<u8>, &'static str)> {
     let folder = plugin_folder(root, id)?;
-    let approval = file_approvals()
-        .lock()
-        .ok()?
+    let approval = lock(file_approvals())
         .get(&(root.canonicalize().ok()?, id.to_owned()))
         .cloned();
     let approved = match approval {
@@ -597,6 +591,22 @@ mod tests {
         write(dir, "main.js", "bay.commands.on('hi', () => {});");
         write(dir, "lib/util.js", "export {};");
         write(dir, ".git/config", "secret");
+    }
+
+    #[test]
+    fn approvals_and_stops_hold_after_a_panic_under_their_lock() {
+        let root = tempfile::tempdir().unwrap();
+        plugin(&root.path().join("hello"), "hello");
+        let package = check_package(&root.path().join("hello")).unwrap();
+        let held = std::thread::spawn(|| {
+            let _held = lock(file_approvals());
+            panic!("while holding the lock");
+        });
+        assert!(held.join().is_err());
+        approve_files(root.path(), &package).unwrap();
+        assert!(read(root.path(), "hello", "main.js").is_some());
+        stop_files(root.path(), "hello");
+        assert!(read(root.path(), "hello", "main.js").is_none());
     }
 
     #[test]

@@ -248,6 +248,9 @@ void ContentBlocker::PublishLive() {
     live->enabled = settings->GetDict().FindBool("enabled").value_or(true);
     live->allowed = Strings(settings->GetDict().FindList("allowed"));
     live->pages = Strings(settings->GetDict().FindList("pages"));
+  } else {
+    // Without the paused sites, blocking could break one.
+    live->enabled = false;
   }
   // Only engines with such rules need every response marshalled to the host.
   const bool filtering = live->enabled && live->engine;
@@ -372,9 +375,13 @@ void ContentBlocker::Apply(uint64_t generation,
                            std::vector<std::string> missing,
                            Rebuilt done,
                            content_blocker::BuiltEngine built) {
-  const bool current = generation == generation_ && built;
+  BayBlocker* blocker = generation == generation_ && built
+                            ? bay_lists_apply(lists_, built.release())
+                            : nullptr;
+  // A failed build leaves the engine there is.
+  const bool current = blocker != nullptr;
   if (current) {
-    engine_ = std::make_shared<Engine>(bay_lists_apply(lists_, built.release()));
+    engine_ = std::make_shared<Engine>(blocker);
     PublishLive();
   }
   if (finished)

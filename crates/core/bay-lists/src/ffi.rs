@@ -4,6 +4,8 @@
 //! A `BayLists` holds the catalogue and the settings behind a lock, so any thread may call it; nothing on it touches
 //! the disk except `bay_lists_open` and `bay_lists_save`. The functions that take a directory instead of a handle work
 //! on the list files and block on the disk.
+//!
+//! A null handle or directory, or a panic, gives the answer that changes nothing: null, false, 0 or "not done".
 
 use std::ffi::{CStr, CString, c_char};
 use std::path::{Path, PathBuf};
@@ -44,6 +46,31 @@ unsafe fn read(text: *const c_char) -> Option<String> {
             .to_string_lossy()
             .into_owned()
     })
+}
+
+/// [`bay_adblock::guard`], where a test can make the call panic.
+fn guard<T>(fallback: T, run: impl FnOnce() -> T) -> T {
+    bay_adblock::guard::guard(fallback, || {
+        #[cfg(test)]
+        tests::panic_if_asked();
+        run()
+    })
+}
+
+/// What `ask` answers about the lists, or `fallback` for null ones or a panic.
+///
+/// # Safety
+/// `lists` must be null or live.
+unsafe fn with_lists<T>(
+    lists: *const BayLists,
+    fallback: T,
+    ask: impl FnOnce(&BayLists) -> T,
+) -> T {
+    // SAFETY: as the caller's.
+    match unsafe { lists.as_ref() } {
+        Some(lists) => guard(fallback, || ask(lists)),
+        None => fallback,
+    }
 }
 
 fn give(text: String) -> *mut c_char {
@@ -110,8 +137,8 @@ impl State {
 
 /// Opens the blocker's settings in `directory` (`<data>/Content Blocker`) with the catalogue at `catalogue`
 /// (`filter_lists.json`); `languages` is a JSON array of the person's languages, for the regional lists on by default.
-/// A missing or unreadable catalogue opens empty (`bay_lists_catalogue_size` is 0). Null only when `directory` is.
-/// Free with `bay_lists_free`.
+/// A missing or unreadable catalogue opens empty (`bay_lists_catalogue_size` is 0). Null only when it couldn't
+/// be opened. Free with `bay_lists_free`.
 ///
 /// # Safety
 /// `directory` and `catalogue` must be valid strings (`catalogue` may be null); `languages` null or a valid string.
@@ -121,32 +148,34 @@ pub unsafe extern "C" fn bay_lists_open(
     catalogue: *const c_char,
     languages: *const c_char,
 ) -> *mut BayLists {
-    let opened = Instant::now();
-    // SAFETY: as the caller's.
-    let Some(directory) = (unsafe { read(directory) }).map(PathBuf::from) else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: as the caller's.
-    let catalogue = unsafe { read(catalogue) }
-        .and_then(|path| std::fs::read_to_string(path).ok())
-        .map(|text| Catalogue::parse(&text))
-        .unwrap_or_default();
-    // SAFETY: as the caller's.
-    let languages = unsafe { read_ids(languages) };
-    let saved = std::fs::read_to_string(directory.join("settings.json")).ok();
-    let settings = Settings::load(saved.as_deref(), &catalogue, &languages);
-    Box::into_raw(Box::new(BayLists {
-        directory,
-        catalogue,
-        languages,
-        state: Mutex::new(State {
-            settings,
-            counts: Vec::new(),
-            parse_ms: 0.0,
-            opened,
-            first: None,
-        }),
-    }))
+    guard(std::ptr::null_mut(), || {
+        let opened = Instant::now();
+        // SAFETY: as the caller's.
+        let Some(directory) = (unsafe { read(directory) }).map(PathBuf::from) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: as the caller's.
+        let catalogue = unsafe { read(catalogue) }
+            .and_then(|path| std::fs::read_to_string(path).ok())
+            .map(|text| Catalogue::parse(&text))
+            .unwrap_or_default();
+        // SAFETY: as the caller's.
+        let languages = unsafe { read_ids(languages) };
+        let saved = std::fs::read_to_string(directory.join("settings.json")).ok();
+        let settings = Settings::load(saved.as_deref(), &catalogue, &languages);
+        Box::into_raw(Box::new(BayLists {
+            directory,
+            catalogue,
+            languages,
+            state: Mutex::new(State {
+                settings,
+                counts: Vec::new(),
+                parse_ms: 0.0,
+                opened,
+                first: None,
+            }),
+        }))
+    })
 }
 
 /// # Safety
@@ -166,7 +195,7 @@ pub unsafe extern "C" fn bay_lists_free(lists: *mut BayLists) {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_catalogue_size(lists: *const BayLists) -> usize {
     // SAFETY: as the caller's.
-    unsafe { &*lists }.catalogue.lists.len()
+    unsafe { with_lists(lists, 0, |lists| lists.catalogue.lists.len()) }
 }
 
 /// Whether the catalogue has the list `id`.
@@ -176,9 +205,11 @@ pub unsafe extern "C" fn bay_lists_catalogue_size(lists: *const BayLists) -> usi
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_known(lists: *const BayLists, id: *const c_char) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    unsafe { read(id) }.is_some_and(|id| lists.full_catalogue().list(&id).is_some())
+    unsafe {
+        with_lists(lists, false, |lists| {
+            read(id).is_some_and(|id| lists.full_catalogue().list(&id).is_some())
+        })
+    }
 }
 
 /// The chosen lists in catalogue order, for `bay_lists_build`: `[{"id": "…", "hosts": bool}]`.
@@ -188,14 +219,17 @@ pub unsafe extern "C" fn bay_lists_known(lists: *const BayLists, id: *const c_ch
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_selected(lists: *const BayLists) -> *mut c_char {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    let selected = lists.lock().settings.selected.clone();
-    let chosen: Vec<Value> = lists
-        .full_catalogue()
-        .in_order(&selected)
-        .map(|list| json!({ "id": list.id, "hosts": list.hosts }))
-        .collect();
-    give_json(&Value::Array(chosen))
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let selected = lists.lock().settings.selected.clone();
+            let chosen: Vec<Value> = lists
+                .full_catalogue()
+                .in_order(&selected)
+                .map(|list| json!({ "id": list.id, "hosts": list.hosts }))
+                .collect();
+            give_json(&Value::Array(chosen))
+        })
+    }
 }
 
 /// The ids of the chosen lists in catalogue order: a JSON array, for `bay_lists_seed`, `bay_lists_absent` and
@@ -206,10 +240,13 @@ pub unsafe extern "C" fn bay_lists_selected(lists: *const BayLists) -> *mut c_ch
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_selected_ids(lists: *const BayLists) -> *mut c_char {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    give_json(&json!(
-        lists.lock().settings.selected_in_order(&lists.catalogue)
-    ))
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            give_json(&json!(
+                lists.lock().settings.selected_in_order(&lists.catalogue)
+            ))
+        })
+    }
 }
 
 /// The URLs to download list `id` from, first choice first: a JSON array, or null for a list the catalogue lacks.
@@ -219,13 +256,15 @@ pub unsafe extern "C" fn bay_lists_selected_ids(lists: *const BayLists) -> *mut 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_urls(lists: *const BayLists, id: *const c_char) -> *mut c_char {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    let Some(list) = unsafe { read(id) }.and_then(|id| lists.full_catalogue().list(&id).cloned())
-    else {
-        return std::ptr::null_mut();
-    };
-    give_json(&json!(list.urls))
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let Some(list) = read(id).and_then(|id| lists.full_catalogue().list(&id).cloned())
+            else {
+                return std::ptr::null_mut();
+            };
+            give_json(&json!(list.urls))
+        })
+    }
 }
 
 /// What the request filter needs: `{"enabled": bool, "allowed": [hosts], "pages": [hosts]}`.
@@ -235,8 +274,12 @@ pub unsafe extern "C" fn bay_lists_urls(lists: *const BayLists, id: *const c_cha
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_live(lists: *const BayLists) -> *mut c_char {
     // SAFETY: as the caller's.
-    let live = unsafe { &*lists }.lock().settings.live();
-    give_json(&json!(live))
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let live = lists.lock().settings.live();
+            give_json(&json!(live))
+        })
+    }
 }
 
 /// # Safety
@@ -244,7 +287,7 @@ pub unsafe extern "C" fn bay_lists_live(lists: *const BayLists) -> *mut c_char {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_enabled(lists: *const BayLists) -> bool {
     // SAFETY: as the caller's.
-    unsafe { &*lists }.lock().settings.enabled
+    unsafe { with_lists(lists, false, |lists| lists.lock().settings.enabled) }
 }
 
 /// Turns the blocker on or off. True when that turned it back on, so its lists may have gone stale meanwhile.
@@ -254,9 +297,13 @@ pub unsafe extern "C" fn bay_lists_enabled(lists: *const BayLists) -> bool {
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_set_enabled(lists: *const BayLists, enabled: bool) -> bool {
     // SAFETY: as the caller's.
-    let mut state = unsafe { &*lists }.lock();
-    let was = std::mem::replace(&mut state.settings.enabled, enabled);
-    enabled && !was
+    unsafe {
+        with_lists(lists, false, |lists| {
+            let mut state = lists.lock();
+            let was = std::mem::replace(&mut state.settings.enabled, enabled);
+            enabled && !was
+        })
+    }
 }
 
 /// Turns list `id` on or off: 1 when the selection changed, 0 when it already was, -1 for a list the catalogue lacks.
@@ -270,13 +317,14 @@ pub unsafe extern "C" fn bay_lists_set_list(
     enabled: bool,
 ) -> i32 {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    let Some(id) = unsafe { read(id) }.filter(|id| lists.full_catalogue().list(id).is_some())
-    else {
-        return -1;
-    };
-    i32::from(lists.lock().settings.set_list(&id, enabled))
+    unsafe {
+        with_lists(lists, -1, |lists| {
+            let Some(id) = read(id).filter(|id| lists.full_catalogue().list(id).is_some()) else {
+                return -1;
+            };
+            i32::from(lists.lock().settings.set_list(&id, enabled))
+        })
+    }
 }
 
 /// Whether the blocker is paused on `host` (a URL or host) or a site covering it.
@@ -286,9 +334,11 @@ pub unsafe extern "C" fn bay_lists_set_list(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_is_allowed(lists: *const BayLists, host: *const c_char) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    unsafe { read(host) }.is_some_and(|host| lists.lock().settings.is_allowed(&host))
+    unsafe {
+        with_lists(lists, false, |lists| {
+            read(host).is_some_and(|host| lists.lock().settings.is_allowed(&host))
+        })
+    }
 }
 
 /// Pauses the blocker on a site, or blocks there again (ending every pause that covers it). False when `host` has no
@@ -303,10 +353,11 @@ pub unsafe extern "C" fn bay_lists_set_allowed(
     allowed: bool,
 ) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    unsafe { read(host) }
-        .is_some_and(|host| lists.lock().settings.set_allowed(&host, allowed).is_ok())
+    unsafe {
+        with_lists(lists, false, |lists| {
+            read(host).is_some_and(|host| lists.lock().settings.set_allowed(&host, allowed).is_ok())
+        })
+    }
 }
 
 /// Visit Anyway on a blocked page, for this session or always (`remember`); taking it back ends both. False when
@@ -322,15 +373,17 @@ pub unsafe extern "C" fn bay_lists_set_page_allowed(
     remember: bool,
 ) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    unsafe { read(host) }.is_some_and(|host| {
-        lists
-            .lock()
-            .settings
-            .set_page_allowed(&host, allowed, remember)
-            .is_ok()
-    })
+    unsafe {
+        with_lists(lists, false, |lists| {
+            read(host).is_some_and(|host| {
+                lists
+                    .lock()
+                    .settings
+                    .set_page_allowed(&host, allowed, remember)
+                    .is_ok()
+            })
+        })
+    }
 }
 
 /// Writes `settings.json`. Blocks on the disk. False when it couldn't.
@@ -340,10 +393,13 @@ pub unsafe extern "C" fn bay_lists_set_page_allowed(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_save(lists: *const BayLists) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    let text = lists.lock().settings.to_json();
-    std::fs::create_dir_all(&lists.directory).is_ok()
-        && std::fs::write(lists.directory.join("settings.json"), text).is_ok()
+    unsafe {
+        with_lists(lists, false, |lists| {
+            let text = lists.lock().settings.to_json();
+            std::fs::create_dir_all(&lists.directory).is_ok()
+                && std::fs::write(lists.directory.join("settings.json"), text).is_ok()
+        })
+    }
 }
 
 /// The blocker's numbers for Settings: `{"ready", "readyMs", "readyFrom", "enabled", "networkFilters",
@@ -359,11 +415,14 @@ pub unsafe extern "C" fn bay_lists_stats(
     timing: *const c_char,
 ) -> *mut c_char {
     // SAFETY: as the caller's.
-    let timing = unsafe { read(timing) }
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null);
-    // SAFETY: as the caller's.
-    give_json(&unsafe { &*lists }.lock().stats(&timing))
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let timing = read(timing)
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or(Value::Null);
+            give_json(&lists.lock().stats(&timing))
+        })
+    }
 }
 
 /// Everything Settings › Privacy shows: `{"enabled", "version", "lists": [{"id", "title", "category", "enabled",
@@ -377,50 +436,51 @@ pub unsafe extern "C" fn bay_lists_state(
     timing: *const c_char,
 ) -> *mut c_char {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    let timing = unsafe { read(timing) }
-        .and_then(|text| serde_json::from_str(&text).ok())
-        .unwrap_or(Value::Null);
-    let catalogue = lists.full_catalogue();
-    let state = lists.lock();
-    let rows: Vec<Value> = catalogue
-        .lists
-        .iter()
-        .map(|list| {
-            let filters = state
-                .counts
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let timing = read(timing)
+                .and_then(|text| serde_json::from_str(&text).ok())
+                .unwrap_or(Value::Null);
+            let catalogue = lists.full_catalogue();
+            let state = lists.lock();
+            let rows: Vec<Value> = catalogue
+                .lists
                 .iter()
-                .find(|(id, _)| *id == list.id)
-                .map_or(0.0, |(_, count)| {
-                    f64::from(count.network_filters) + f64::from(count.cosmetic_filters)
-                });
-            {
-                let mut row = json!({
-                    "id": list.id,
-                    "title": list.title,
-                    "category": list.category,
-                    "enabled": state.settings.selected.contains(&list.id),
-                    "defaultOn": list.on_by_default(&lists.languages),
-                    "filters": filters,
-                });
-                if list.category == "custom"
-                    && let Some(url) = list.urls.first()
-                {
-                    row["url"] = json!(url);
-                }
-                row
-            }
+                .map(|list| {
+                    let filters = state.counts.iter().find(|(id, _)| *id == list.id).map_or(
+                        0.0,
+                        |(_, count)| {
+                            f64::from(count.network_filters) + f64::from(count.cosmetic_filters)
+                        },
+                    );
+                    {
+                        let mut row = json!({
+                            "id": list.id,
+                            "title": list.title,
+                            "category": list.category,
+                            "enabled": state.settings.selected.contains(&list.id),
+                            "defaultOn": list.on_by_default(&lists.languages),
+                            "filters": filters,
+                        });
+                        if list.category == "custom"
+                            && let Some(url) = list.urls.first()
+                        {
+                            row["url"] = json!(url);
+                        }
+                        row
+                    }
+                })
+                .collect();
+            give_json(&json!({
+                "enabled": state.settings.enabled,
+                "version": VERSION,
+                "lists": rows,
+                "allowedHosts": state.settings.allowed_hosts,
+                "allowedPages": state.settings.allowed_pages,
+                "stats": state.stats(&timing),
+            }))
         })
-        .collect();
-    give_json(&json!({
-        "enabled": state.settings.enabled,
-        "version": VERSION,
-        "lists": rows,
-        "allowedHosts": state.settings.allowed_hosts,
-        "allowedPages": state.settings.allowed_pages,
-        "stats": state.stats(&timing),
-    }))
+    }
 }
 
 /// When to first check for list updates after launch, in seconds.
@@ -446,19 +506,21 @@ pub unsafe extern "C" fn bay_lists_seed(
     bundled: *const c_char,
     ids: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: as the caller's.
-    let (Some(directory), bundled, ids) = (
-        unsafe { read(directory) },
-        unsafe { read(bundled) },
-        unsafe { read_ids(ids) },
-    ) else {
-        return std::ptr::null_mut();
-    };
-    give_json(&json!(files::seed(
-        Path::new(&directory),
-        bundled.as_deref().map(Path::new),
-        &ids
-    )))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), bundled, ids) = (
+            unsafe { read(directory) },
+            unsafe { read(bundled) },
+            unsafe { read_ids(ids) },
+        ) else {
+            return std::ptr::null_mut();
+        };
+        give_json(&json!(files::seed(
+            Path::new(&directory),
+            bundled.as_deref().map(Path::new),
+            &ids
+        )))
+    })
 }
 
 /// The `ids` (a JSON array) with no list file, as a JSON array. Blocks on the disk.
@@ -470,11 +532,13 @@ pub unsafe extern "C" fn bay_lists_absent(
     directory: *const c_char,
     ids: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: as the caller's.
-    let (Some(directory), ids) = (unsafe { read(directory) }, unsafe { read_ids(ids) }) else {
-        return std::ptr::null_mut();
-    };
-    give_json(&json!(files::absent(Path::new(&directory), &ids)))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), ids) = (unsafe { read(directory) }, unsafe { read_ids(ids) }) else {
+            return std::ptr::null_mut();
+        };
+        give_json(&json!(files::absent(Path::new(&directory), &ids)))
+    })
 }
 
 /// The `ids` (a JSON array) whose list has gone stale by `now` (seconds since 1970), or was never fetched, as a JSON
@@ -488,11 +552,13 @@ pub unsafe extern "C" fn bay_lists_due(
     ids: *const c_char,
     now: f64,
 ) -> *mut c_char {
-    // SAFETY: as the caller's.
-    let (Some(directory), ids) = (unsafe { read(directory) }, unsafe { read_ids(ids) }) else {
-        return std::ptr::null_mut();
-    };
-    give_json(&json!(files::due(Path::new(&directory), &ids, now)))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), ids) = (unsafe { read(directory) }, unsafe { read_ids(ids) }) else {
+            return std::ptr::null_mut();
+        };
+        give_json(&json!(files::due(Path::new(&directory), &ids, now)))
+    })
 }
 
 /// Keeps a downloaded list `id` when it is one, and records when it was fetched (`now`, seconds since 1970): 1 when
@@ -509,31 +575,33 @@ pub unsafe extern "C" fn bay_lists_store(
     length: usize,
     now: f64,
 ) -> i32 {
-    // SAFETY: as the caller's.
-    let (Some(directory), Some(id)) = (unsafe { read(directory) }, unsafe { read(id) }) else {
-        return -2;
-    };
-    let body = if body.is_null() || length == 0 {
-        &[][..]
-    } else {
-        // SAFETY: the caller passes `length` readable bytes.
-        unsafe { std::slice::from_raw_parts(body, length) }
-    };
-    match files::store(Path::new(&directory), &id, body, now) {
-        Ok(Stored::Changed) => 1,
-        Ok(Stored::Unchanged) => 0,
-        Ok(Stored::Rejected) => -1,
-        Err(_) => -2,
-    }
+    guard(-2, || {
+        // SAFETY: as the caller's.
+        let (Some(directory), Some(id)) = (unsafe { read(directory) }, unsafe { read(id) }) else {
+            return -2;
+        };
+        let body = if body.is_null() || length == 0 {
+            &[][..]
+        } else {
+            // SAFETY: the caller passes `length` readable bytes.
+            unsafe { std::slice::from_raw_parts(body, length) }
+        };
+        match files::store(Path::new(&directory), &id, body, now) {
+            Ok(Stored::Changed) => 1,
+            Ok(Stored::Unchanged) => 0,
+            Ok(Stored::Rejected) => -1,
+            Err(_) => -2,
+        }
+    })
 }
 
 /// Builds the engine for `lists` (`bay_lists_selected`'s JSON) from the files in `directory`: from the cache when
 /// `use_cache` and the files are the same, else compiled and cached. `resources`: the scriptlet and redirect resources
 /// file, or null. Blocks on the disk and the CPU. Apply it with `bay_lists_apply`, or free it with
-/// `bay_lists_built_free`.
+/// `bay_lists_built_free`. Null when it couldn't be built.
 ///
 /// # Safety
-/// `directory` must be a valid string; `lists` and `resources` null or valid strings.
+/// Each string must be null or valid.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_build(
     directory: *const c_char,
@@ -541,21 +609,23 @@ pub unsafe extern "C" fn bay_lists_build(
     resources: *const c_char,
     use_cache: bool,
 ) -> *mut BayListsBuilt {
-    // SAFETY: as the caller's.
-    let Some(directory) = (unsafe { read(directory) }) else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: as the caller's.
-    let sources = unsafe { sources_of(lists) };
-    // SAFETY: as the caller's.
-    let resources = unsafe { read(resources) }.map(PathBuf::from);
-    let built = files::build(
-        Path::new(&directory),
-        &sources,
-        resources.as_deref(),
-        use_cache,
-    );
-    Box::into_raw(Box::new(BayListsBuilt(built)))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), Some(sources)) =
+            (unsafe { read(directory) }, unsafe { sources_of(lists) })
+        else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: as the caller's.
+        let resources = unsafe { read(resources) }.map(PathBuf::from);
+        let built = files::build(
+            Path::new(&directory),
+            &sources,
+            resources.as_deref(),
+            use_cache,
+        );
+        Box::into_raw(Box::new(BayListsBuilt(built)))
+    })
 }
 
 /// The app's stand-in engine (`bundled/engine.dat`, made with the bundled lists), to apply while `bay_lists_build`
@@ -571,23 +641,26 @@ pub unsafe extern "C" fn bay_lists_stand_in(
     lists: *const c_char,
     resources: *const c_char,
 ) -> *mut BayListsBuilt {
-    // SAFETY: as the caller's.
-    let (Some(directory), Some(bundled)) = (unsafe { read(directory) }, unsafe { read(bundled) })
-    else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: as the caller's.
-    let sources = unsafe { sources_of(lists) };
-    // SAFETY: as the caller's.
-    let resources = unsafe { read(resources) }.map(PathBuf::from);
-    files::stand_in(
-        Path::new(&directory),
-        Path::new(&bundled),
-        &sources,
-        resources.as_deref(),
-    )
-    .map_or(std::ptr::null_mut(), |built| {
-        Box::into_raw(Box::new(BayListsBuilt(built)))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), Some(bundled), Some(sources)) = (
+            unsafe { read(directory) },
+            unsafe { read(bundled) },
+            unsafe { sources_of(lists) },
+        ) else {
+            return std::ptr::null_mut();
+        };
+        // SAFETY: as the caller's.
+        let resources = unsafe { read(resources) }.map(PathBuf::from);
+        files::stand_in(
+            Path::new(&directory),
+            Path::new(&bundled),
+            &sources,
+            resources.as_deref(),
+        )
+        .map_or(std::ptr::null_mut(), |built| {
+            Box::into_raw(Box::new(BayListsBuilt(built)))
+        })
     })
 }
 
@@ -599,25 +672,32 @@ pub unsafe extern "C" fn bay_lists_stand_in(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_built_report(built: *const BayListsBuilt) -> *mut c_char {
     // SAFETY: as the caller's.
-    let built = &unsafe { &*built }.0;
-    give_json(&json!({
-        "lists": built.counts.len(),
-        "ms": built.ms,
-        "source": built.source.name(),
-        "resources": built.resources,
-    }))
+    let Some(BayListsBuilt(built)) = (unsafe { built.as_ref() }) else {
+        return std::ptr::null_mut();
+    };
+    guard(std::ptr::null_mut(), || {
+        give_json(&json!({
+            "lists": built.counts.len(),
+            "ms": built.ms,
+            "source": built.source.name(),
+            "resources": built.resources,
+        }))
+    })
 }
 
 /// Takes the built engine as the current one: its counts and timing go into the stats, and the engine to the caller,
-/// who frees it with `bay_blocker_free`. Consumes `built`.
+/// who frees it with `bay_blocker_free`. Null when it couldn't: keep the engine there is. Consumes `built`.
 ///
 /// # Safety
-/// `lists` must be live; `built` must come from `bay_lists_build` and not be used again.
+/// `lists` must be live; `built` must be null or come from `bay_lists_build`, and not be used again.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_apply(
     lists: *const BayLists,
     built: *mut BayListsBuilt,
 ) -> *mut Blocker {
+    if built.is_null() {
+        return std::ptr::null_mut();
+    }
     // SAFETY: as the caller's.
     let Built {
         blocker,
@@ -627,13 +707,17 @@ pub unsafe extern "C" fn bay_lists_apply(
         ..
     } = unsafe { Box::from_raw(built) }.0;
     // SAFETY: as the caller's.
-    let mut state = unsafe { &*lists }.lock();
-    state.counts = counts;
-    state.parse_ms = ms;
-    if state.first.is_none() {
-        state.first = Some((state.opened.elapsed().as_secs_f64() * 1000.0, source));
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), move |lists| {
+            let mut state = lists.lock();
+            state.counts = counts;
+            state.parse_ms = ms;
+            if state.first.is_none() {
+                state.first = Some((state.opened.elapsed().as_secs_f64() * 1000.0, source));
+            }
+            Box::into_raw(Box::new(blocker))
+        })
     }
-    Box::into_raw(Box::new(blocker))
 }
 
 /// Drops a built engine the host didn't apply (a newer selection replaced it).
@@ -659,24 +743,26 @@ pub unsafe extern "C" fn bay_lists_webkit_key(
     lists: *const c_char,
     extra: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: as the caller's.
-    let (Some(directory), sources, extra) = (
-        unsafe { read(directory) },
-        unsafe { sources_of(lists) },
-        unsafe { read(extra) },
-    ) else {
-        return std::ptr::null_mut();
-    };
-    let ids: Vec<String> = sources
-        .iter()
-        .filter(|list| files::list_path(Path::new(&directory), &list.id).exists())
-        .map(|list| list.id.clone())
-        .collect();
-    give(files::webkit_rules_key(
-        Path::new(&directory),
-        &ids,
-        &extra.unwrap_or_default(),
-    ))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), Some(sources), extra) = (
+            unsafe { read(directory) },
+            unsafe { sources_of(lists) },
+            unsafe { read(extra) },
+        ) else {
+            return std::ptr::null_mut();
+        };
+        let ids: Vec<String> = sources
+            .iter()
+            .filter(|list| files::list_path(Path::new(&directory), &list.id).exists())
+            .map(|list| list.id.clone())
+            .collect();
+        give(files::webkit_rules_key(
+            Path::new(&directory),
+            &ids,
+            &extra.unwrap_or_default(),
+        ))
+    })
 }
 
 /// The chosen lists' WebKit content rules (`files::webkit_rules`), a JSON array. Blocks on the disk and the CPU.
@@ -713,38 +799,37 @@ unsafe fn webkit_json(
     extra: *const c_char,
     encode: fn(&Path, &[ListSource], &str) -> String,
 ) -> *mut c_char {
-    // SAFETY: as the caller's.
-    let (Some(directory), sources, extra) = (
-        unsafe { read(directory) },
-        unsafe { sources_of(lists) },
-        unsafe { read(extra) },
-    ) else {
-        return std::ptr::null_mut();
-    };
-    give(encode(
-        Path::new(&directory),
-        &sources,
-        &extra.unwrap_or_default(),
-    ))
+    guard(std::ptr::null_mut(), || {
+        // SAFETY: as the caller's.
+        let (Some(directory), Some(sources), extra) = (
+            unsafe { read(directory) },
+            unsafe { sources_of(lists) },
+            unsafe { read(extra) },
+        ) else {
+            return std::ptr::null_mut();
+        };
+        give(encode(
+            Path::new(&directory),
+            &sources,
+            &extra.unwrap_or_default(),
+        ))
+    })
 }
 
-/// `bay_lists_selected`'s JSON as list sources; anything else reads as none.
+/// `bay_lists_selected`'s JSON as list sources, or `None` for anything else: a failed answer isn't an empty selection.
 ///
 /// # Safety
 /// `lists` must be null or a valid NUL-terminated string.
-unsafe fn sources_of(lists: *const c_char) -> Vec<ListSource> {
+unsafe fn sources_of(lists: *const c_char) -> Option<Vec<ListSource>> {
     // SAFETY: as the caller's.
-    unsafe { read(lists) }
-        .and_then(|text| serde_json::from_str::<Vec<Value>>(&text).ok())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|list| {
-            Some(ListSource {
-                id: list.get("id")?.as_str()?.to_owned(),
-                hosts: list.get("hosts").and_then(Value::as_bool).unwrap_or(false),
-            })
+    let lists: Vec<Value> = serde_json::from_str(&unsafe { read(lists) }?).ok()?;
+    let sources = lists.iter().filter_map(|list| {
+        Some(ListSource {
+            id: list.get("id")?.as_str()?.to_owned(),
+            hosts: list.get("hosts").and_then(Value::as_bool).unwrap_or(false),
         })
-        .collect()
+    });
+    Some(sources.collect())
 }
 
 /// Adds a list by URL (http or https) and turns it on; `title` may be null or empty (the URL's host then). Its id,
@@ -760,16 +845,18 @@ pub unsafe extern "C" fn bay_lists_add_custom(
     title: *const c_char,
 ) -> *mut c_char {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    let (Some(url), title) = (unsafe { read(url) }, unsafe { read(title) }) else {
-        return std::ptr::null_mut();
-    };
-    lists
-        .lock()
-        .settings
-        .add_custom(&url, &title.unwrap_or_default())
-        .map_or(std::ptr::null_mut(), |list| give(list.id))
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let (Some(url), title) = (read(url), read(title)) else {
+                return std::ptr::null_mut();
+            };
+            lists
+                .lock()
+                .settings
+                .add_custom(&url, &title.unwrap_or_default())
+                .map_or(std::ptr::null_mut(), |list| give(list.id))
+        })
+    }
 }
 
 /// Removes a list added by URL, and its file. Whether there was one.
@@ -782,16 +869,18 @@ pub unsafe extern "C" fn bay_lists_remove_custom(
     id: *const c_char,
 ) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    let Some(id) = (unsafe { read(id) }) else {
-        return false;
-    };
-    let removed = lists.lock().settings.remove_custom(&id);
-    if removed {
-        let _ = std::fs::remove_file(files::list_path(&lists.directory, &id));
+    unsafe {
+        with_lists(lists, false, |lists| {
+            let Some(id) = read(id) else {
+                return false;
+            };
+            let removed = lists.lock().settings.remove_custom(&id);
+            if removed {
+                let _ = std::fs::remove_file(files::list_path(&lists.directory, &id));
+            }
+            removed
+        })
     }
-    removed
 }
 
 /// The person's own rules (My Filters), as they wrote them; empty when there are none.
@@ -801,10 +890,13 @@ pub unsafe extern "C" fn bay_lists_remove_custom(
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn bay_lists_user_filters(lists: *const BayLists) -> *mut c_char {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    let text =
-        std::fs::read(files::list_path(&lists.directory, crate::MY_FILTERS)).unwrap_or_default();
-    give(String::from_utf8_lossy(&text).into_owned())
+    unsafe {
+        with_lists(lists, std::ptr::null_mut(), |lists| {
+            let text = std::fs::read(files::list_path(&lists.directory, crate::MY_FILTERS))
+                .unwrap_or_default();
+            give(String::from_utf8_lossy(&text).into_owned())
+        })
+    }
 }
 
 /// Writes the person's own rules and turns My Filters on, or off when `text` is blank. False when the file couldn't be
@@ -818,26 +910,40 @@ pub unsafe extern "C" fn bay_lists_set_user_filters(
     text: *const c_char,
 ) -> bool {
     // SAFETY: as the caller's.
-    let lists = unsafe { &*lists };
-    // SAFETY: as the caller's.
-    let text = unsafe { read(text) }.unwrap_or_default();
-    let path = files::list_path(&lists.directory, crate::MY_FILTERS);
-    let written = path
-        .parent()
-        .is_some_and(|folder| std::fs::create_dir_all(folder).is_ok())
-        && std::fs::write(&path, text.as_bytes()).is_ok();
-    if written {
-        lists
-            .lock()
-            .settings
-            .set_list(crate::MY_FILTERS, !text.trim().is_empty());
+    unsafe {
+        with_lists(lists, false, |lists| {
+            let Some(text) = read(text) else {
+                return false;
+            };
+            let path = files::list_path(&lists.directory, crate::MY_FILTERS);
+            let written = path
+                .parent()
+                .is_some_and(|folder| std::fs::create_dir_all(folder).is_ok())
+                && std::fs::write(&path, text.as_bytes()).is_ok();
+            if written {
+                lists
+                    .lock()
+                    .settings
+                    .set_list(crate::MY_FILTERS, !text.trim().is_empty());
+            }
+            written
+        })
     }
-    written
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::cell::Cell;
+
+    thread_local! {
+        /// Makes this thread's next guarded call panic.
+        static PANIC_NEXT: Cell<bool> = const { Cell::new(false) };
+    }
+
+    pub(super) fn panic_if_asked() {
+        assert!(!PANIC_NEXT.take(), "a test's panic");
+    }
 
     unsafe extern "C" {
         fn bay_string_free(text: *mut c_char);
@@ -1060,6 +1166,270 @@ mod tests {
             assert!(bay_lists_set_user_filters(lists, text("  ").as_ptr()));
             assert!(bay_lists_remove_custom(lists, text(&id).as_ptr()));
             assert_eq!(take(bay_lists_selected_ids(lists)), json!(["a"]));
+            bay_lists_free(lists);
+        }
+    }
+
+    const NONE: *const c_char = std::ptr::null();
+
+    /// Whether a text answer is null; one that isn't is freed.
+    fn no_text(text: *mut c_char) -> bool {
+        // SAFETY: null or a string this library returned, freed once.
+        unsafe { bay_string_free(text) };
+        text.is_null()
+    }
+
+    fn no_build(built: *mut BayListsBuilt) -> bool {
+        // SAFETY: null or a build this library returned, freed once.
+        unsafe { bay_lists_built_free(built) };
+        built.is_null()
+    }
+
+    /// Asks each function that takes the lists, with whether its answer changed nothing.
+    type Question = (&'static str, fn(*const BayLists) -> bool);
+
+    // SAFETY: each is asked about null or live lists, with live strings.
+    const QUESTIONS: &[Question] = unsafe {
+        &[
+            ("catalogue_size", |l| bay_lists_catalogue_size(l) == 0),
+            ("known", |l| !bay_lists_known(l, c"a".as_ptr())),
+            ("selected", |l| no_text(bay_lists_selected(l))),
+            ("selected_ids", |l| no_text(bay_lists_selected_ids(l))),
+            ("urls", |l| no_text(bay_lists_urls(l, c"a".as_ptr()))),
+            ("live", |l| no_text(bay_lists_live(l))),
+            ("enabled", |l| !bay_lists_enabled(l)),
+            ("set_enabled", |l| {
+                // Off and on again, so there is a change to report.
+                if !PANIC_NEXT.get() {
+                    bay_lists_set_enabled(l, false);
+                }
+                !bay_lists_set_enabled(l, true)
+            }),
+            ("set_list", |l| {
+                bay_lists_set_list(l, c"a".as_ptr(), true) == -1
+            }),
+            ("set_allowed", |l| {
+                !bay_lists_set_allowed(l, c"site.test".as_ptr(), true)
+            }),
+            ("is_allowed", |l| {
+                !bay_lists_is_allowed(l, c"site.test".as_ptr())
+            }),
+            ("set_page_allowed", |l| {
+                !bay_lists_set_page_allowed(l, c"page.test".as_ptr(), true, false)
+            }),
+            ("save", |l| !bay_lists_save(l)),
+            ("stats", |l| no_text(bay_lists_stats(l, NONE))),
+            ("state", |l| no_text(bay_lists_state(l, NONE))),
+            ("add_custom", |l| {
+                let url = c"https://mine.test/list.txt".as_ptr();
+                no_text(bay_lists_add_custom(l, url, NONE))
+            }),
+            ("user_filters", |l| no_text(bay_lists_user_filters(l))),
+            ("set_user_filters", |l| {
+                !bay_lists_set_user_filters(l, c"||own.test^".as_ptr())
+            }),
+        ]
+    };
+
+    /// `fell_back` before, during and after a panic.
+    fn survives_a_panic(name: &str, fell_back: impl Fn() -> bool) {
+        assert!(!fell_back(), "{name} has an answer");
+        PANIC_NEXT.set(true);
+        assert!(fell_back(), "{name} falls back after a panic");
+        assert!(!PANIC_NEXT.take(), "{name} is guarded");
+        assert!(!fell_back(), "{name} answers again");
+    }
+
+    /// Lists in `directory`: one, `a`, on and with its file.
+    fn open(directory: &Path) -> (CString, *mut BayLists) {
+        let catalogue = directory.join("filter_lists.json");
+        std::fs::write(
+            &catalogue,
+            r#"{"lists":[{"id":"a","urls":["https://a.test/a.txt"],"defaultOn":true}]}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(directory.join("lists")).unwrap();
+        std::fs::write(files::list_path(directory, "a"), "||ads.example^\n").unwrap();
+        let dir = text(directory.to_str().unwrap());
+        let catalogue = text(catalogue.to_str().unwrap());
+        // SAFETY: live strings.
+        let lists = unsafe { bay_lists_open(dir.as_ptr(), catalogue.as_ptr(), NONE) };
+        (dir, lists)
+    }
+
+    #[test]
+    fn a_panic_gives_the_fallback_and_the_next_call_works() {
+        let directory = tempfile::tempdir().unwrap();
+        let (dir, lists) = open(directory.path());
+        for (name, ask) in QUESTIONS {
+            survives_a_panic(name, || ask(lists));
+        }
+        let dir = dir.as_ptr();
+        let ids = c"[\"a\"]".as_ptr();
+        let selected = c"[{\"id\":\"a\"}]".as_ptr();
+        // SAFETY: every pointer below is a live string or a handle this test owns.
+        unsafe {
+            survives_a_panic("open", || {
+                let lists = bay_lists_open(dir, NONE, NONE);
+                bay_lists_free(lists);
+                lists.is_null()
+            });
+            survives_a_panic("remove_custom", || {
+                let panics = PANIC_NEXT.take();
+                let id = bay_lists_add_custom(lists, c"https://b.test/b.txt".as_ptr(), NONE);
+                PANIC_NEXT.set(panics);
+                let removed = bay_lists_remove_custom(lists, id);
+                bay_string_free(id);
+                !removed
+            });
+            survives_a_panic("seed", || no_text(bay_lists_seed(dir, NONE, ids)));
+            survives_a_panic("absent", || no_text(bay_lists_absent(dir, ids)));
+            survives_a_panic("due", || no_text(bay_lists_due(dir, ids, 1.0)));
+            let body = b"! Title: a\n||ads.example^\n";
+            survives_a_panic("store", || {
+                bay_lists_store(dir, c"a".as_ptr(), body.as_ptr(), body.len(), 1.0) == -2
+            });
+            survives_a_panic("webkit_key", || {
+                no_text(bay_lists_webkit_key(dir, selected, NONE))
+            });
+            survives_a_panic("webkit_rules", || {
+                no_text(bay_lists_webkit_rules(dir, selected, NONE))
+            });
+            survives_a_panic("webkit_rule_chunks", || {
+                no_text(bay_lists_webkit_rule_chunks(dir, selected, NONE))
+            });
+
+            let bundled = directory.path().join("bundled");
+            std::fs::create_dir(&bundled).unwrap();
+            std::fs::write(bundled.join("a.txt"), "||ads.example^\n").unwrap();
+            let source = ListSource {
+                id: "a".to_owned(),
+                hosts: false,
+            };
+            files::write_stand_in(&bundled, &[source]).unwrap();
+            let bundled = text(bundled.to_str().unwrap());
+            survives_a_panic("stand_in", || {
+                no_build(bay_lists_stand_in(dir, bundled.as_ptr(), selected, NONE))
+            });
+            survives_a_panic("build", || {
+                no_build(bay_lists_build(dir, selected, NONE, true))
+            });
+
+            let built = bay_lists_build(dir, selected, NONE, true);
+            survives_a_panic("built_report", || no_text(bay_lists_built_report(built)));
+            bay_lists_built_free(built);
+            survives_a_panic("apply", || {
+                let panics = PANIC_NEXT.take();
+                let built = bay_lists_build(dir, selected, NONE, true);
+                PANIC_NEXT.set(panics);
+                let blocker = bay_lists_apply(lists, built);
+                bay_blocker_free(blocker.cast());
+                blocker.is_null()
+            });
+            bay_lists_free(lists);
+        }
+    }
+
+    #[test]
+    fn the_settings_lock_keeps_working_after_a_panic_that_held_it() {
+        let directory = tempfile::tempdir().unwrap();
+        let (_, lists) = open(directory.path());
+        // SAFETY: live lists and strings.
+        unsafe {
+            with_lists(lists, (), |lists| {
+                let _held = lists.lock();
+                panic!("a test's panic");
+            });
+            assert!((*lists).state.is_poisoned());
+            assert_eq!(bay_lists_set_list(lists, c"a".as_ptr(), false), 1);
+            assert_eq!(take(bay_lists_selected_ids(lists)), json!([]));
+            assert!(bay_lists_save(lists));
+            bay_lists_free(lists);
+        }
+    }
+
+    #[test]
+    fn null_arguments_give_the_fallback() {
+        for (name, ask) in QUESTIONS {
+            assert!(ask(std::ptr::null()), "{name} without lists");
+        }
+        let directory = tempfile::tempdir().unwrap();
+        let (dir, lists) = open(directory.path());
+        let dir = dir.as_ptr();
+        // SAFETY: every pointer below is null, a live string or a handle this test owns.
+        unsafe {
+            assert!(bay_lists_set_user_filters(lists, c"||own.test^".as_ptr()));
+            for (name, fell_back) in [
+                ("known", !bay_lists_known(lists, NONE)),
+                ("urls", no_text(bay_lists_urls(lists, NONE))),
+                ("set_list", bay_lists_set_list(lists, NONE, true) == -1),
+                ("is_allowed", !bay_lists_is_allowed(lists, NONE)),
+                ("set_allowed", !bay_lists_set_allowed(lists, NONE, true)),
+                (
+                    "set_page_allowed",
+                    !bay_lists_set_page_allowed(lists, NONE, true, true),
+                ),
+                (
+                    "add_custom",
+                    no_text(bay_lists_add_custom(lists, NONE, NONE)),
+                ),
+                ("remove_custom", !bay_lists_remove_custom(lists, NONE)),
+                ("set_user_filters", !bay_lists_set_user_filters(lists, NONE)),
+                ("open", bay_lists_open(NONE, NONE, NONE).is_null()),
+                ("seed", no_text(bay_lists_seed(NONE, NONE, NONE))),
+                ("absent", no_text(bay_lists_absent(NONE, NONE))),
+                ("due", no_text(bay_lists_due(NONE, NONE, 1.0))),
+                (
+                    "store",
+                    bay_lists_store(NONE, NONE, std::ptr::null(), 9, 1.0) == -2,
+                ),
+                (
+                    "store without a body",
+                    bay_lists_store(dir, c"a".as_ptr(), std::ptr::null(), 9, 1.0) == -1,
+                ),
+                ("build", no_build(bay_lists_build(NONE, NONE, NONE, true))),
+                (
+                    "build without lists",
+                    no_build(bay_lists_build(dir, NONE, NONE, true)),
+                ),
+                (
+                    "build of unreadable lists",
+                    no_build(bay_lists_build(dir, c"".as_ptr(), NONE, true)),
+                ),
+                (
+                    "stand_in",
+                    no_build(bay_lists_stand_in(NONE, NONE, NONE, NONE)),
+                ),
+                (
+                    "built_report",
+                    no_text(bay_lists_built_report(std::ptr::null())),
+                ),
+                (
+                    "apply",
+                    bay_lists_apply(lists, std::ptr::null_mut()).is_null(),
+                ),
+                (
+                    "webkit_key",
+                    no_text(bay_lists_webkit_key(NONE, NONE, NONE)),
+                ),
+                (
+                    "webkit_rules",
+                    no_text(bay_lists_webkit_rules(NONE, NONE, NONE)),
+                ),
+                (
+                    "webkit_rule_chunks",
+                    no_text(bay_lists_webkit_rule_chunks(NONE, NONE, NONE)),
+                ),
+            ] {
+                assert!(fell_back, "{name}");
+            }
+            let kept = bay_lists_user_filters(lists);
+            assert_eq!(CStr::from_ptr(kept), c"||own.test^");
+            bay_string_free(kept);
+
+            let built = bay_lists_build(dir, c"[]".as_ptr(), NONE, true);
+            assert!(!built.is_null(), "no lists chosen is a selection too");
+            assert!(bay_lists_apply(std::ptr::null(), built).is_null());
             bay_lists_free(lists);
         }
     }

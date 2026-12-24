@@ -264,3 +264,34 @@ fn private_limits_allow_replacing_an_existing_file() {
     assert_eq!(write("0", "Yg==").unwrap_err(), QUOTA);
     assert_eq!(dir.read("0").unwrap(), b"a");
 }
+
+#[test]
+fn a_panic_under_the_locks_keeps_storage_usable_and_a_stopped_plugin_stopped() {
+    let (_temp, disk, m) = setup();
+    std::thread::scope(|s| {
+        let held = s.spawn(|| {
+            let _transaction = lock(&TRANSACTION);
+            let _grants = lock(&disk.grants);
+            panic!("while holding the locks");
+        });
+        assert!(held.join().is_err());
+    });
+    let read = json!({"root":"chosen","path":"note"});
+    assert_eq!(
+        disk.call(&m, "files.read", read.clone()).unwrap_err(),
+        DENIED
+    );
+    disk.grant_scratch("chosen").unwrap();
+    disk.call(
+        &m,
+        "files.write",
+        json!({"root":"chosen","path":"note","data":"YQ=="}),
+    )
+    .unwrap();
+    assert_eq!(disk.call(&m, "files.read", read).unwrap(), "YQ==");
+    let item = json!({"key":"item","value":1});
+    disk.call(&m, "storage.set", item.clone()).unwrap();
+    disk.stop();
+    assert!(disk.call(&m, "storage.set", item).is_err());
+    uninstall(&disk.base, "test").unwrap();
+}

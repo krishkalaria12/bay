@@ -315,7 +315,7 @@
     },
     "perf_summary": {
       "group": "Speed",
-      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, CPU and memory use, how often Bay wakes to check for work, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
+      "line": "Frame stages by window type, the longest phase of layouts over 50 ms (sidebar, content, other rendering or element layout), scroll and pinch latency, the longest phase of inputs taking at least 33 ms (delivery, waiting for a frame or presentation), counts of scroll frames delayed by at least 250 ms, dropped frames, stalls, tab switching, new tabs, navigation and suggestion latency, counts of responses checked by the content blocker and how often it requested header values, number of scripts rewritten by the content blocker, counts of content blocker cookie rule checks and matches, maximum number of parameter removal rules considered per request, how many internal errors the content blocker and plugins recovered from, CPU and memory use, how often Bay wakes to check for work, tab and process counts, uptime, diagnostic queue and upload sizes and outcomes.",
       "fields": {
         "wakeups": "number",
         "stall_250_500": "number",
@@ -442,7 +442,9 @@
         "blocker_scripts_rewritten": "number",
         "blocker_cookie_checks": "number",
         "blocker_cookie_matches": "number",
-        "blocker_max_prune_candidates": "number"
+        "blocker_max_prune_candidates": "number",
+        "blocker_panics_caught": "number",
+        "plugin_panics_caught": "number"
       }
     },
     "$exception": {

@@ -185,6 +185,12 @@ int main(int argc, char **argv) {
     Until(^BOOL { return newDone && Blocks("https://german.example/pixel"); }, "newer download applies after stale failure");
     puts("PASS: an older failed download cannot overwrite a newer list selection");
 
+    __block BOOL failedDone = NO;
+    Apply(nullptr, gGeneration.load(), ^(BOOL current) { Require(!current, "a failed build isn't applied"); failedDone = YES; });
+    Until(^BOOL { return failedDone; }, "a failed build finishes");
+    Require(Blocks("https://german.example/pixel"), "a failed build leaves the engine there is");
+    puts("PASS: a build that fails keeps the rules in force");
+
     // A download is a list by its bytes: a decoded prefix can end inside a multibyte character, as Croatian and
     // Vietnamese lists' first 512 bytes do.
     NSMutableData *list = [[@"! Title: " dataUsingEncoding:NSUTF8StringEncoding] mutableCopy];

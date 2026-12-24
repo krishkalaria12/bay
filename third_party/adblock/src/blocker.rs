@@ -183,7 +183,10 @@ impl Blocker {
         #[allow(unused_mut)]
         let mut manager = self.regex_manager.borrow_mut();
         #[cfg(not(feature = "single-thread"))]
-        let mut manager = self.regex_manager.lock().unwrap();
+        let mut manager = self
+            .regex_manager
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
 
         #[cfg(not(target_arch = "wasm32"))]
         manager.update_time();

@@ -3,7 +3,7 @@
 mod files;
 mod store;
 
-use crate::manifest::Manifest;
+use crate::{lock, manifest::Manifest};
 use cap_fs_ext::{DirExt, FollowSymlinks, MetadataExt, OpenOptions, OpenOptionsFollowExt};
 use cap_tempfile::{
     TempFile, ambient_authority,
@@ -27,6 +27,7 @@ const QUOTA: &str = "Plugin storage limit exceeded";
 
 // Serialize read-modify-write and cleanup even across overlapping generations.
 // Only acquired by the host's background disk tasks. Never wait on a plugin.
+// Files are replaced whole, so a panic leaves nothing half done for the next holder.
 static TRANSACTION: Mutex<()> = Mutex::new(());
 
 pub struct Disk {
@@ -79,10 +80,7 @@ impl Disk {
         // database lock while waiting for an unrelated external filesystem.
         let files = method.starts_with("files.");
         let private = !files || matches!(args["root"].as_str(), Some("private" | "profile"));
-        let _lock = private
-            .then(|| TRANSACTION.lock())
-            .transpose()
-            .map_err(|_| IO_ERROR)?;
+        let _lock = private.then(|| lock(&TRANSACTION));
         self.active()?;
         if files {
             return self.files(manifest, method, &args);
@@ -189,12 +187,12 @@ fn remove(dir: &Dir, name: &str) -> Result<()> {
 }
 
 pub fn uninstall(base: &Path, plugin: &str) -> Result<()> {
-    let _lock = TRANSACTION.lock().map_err(|_| IO_ERROR)?;
+    let _lock = lock(&TRANSACTION);
     remove(&base_dir(base)?, &digest(plugin))
 }
 
 pub fn purge_profile(base: &Path, profile: &str) -> Result<()> {
-    let _lock = TRANSACTION.lock().map_err(|_| IO_ERROR)?;
+    let _lock = lock(&TRANSACTION);
     let dir = base_dir(base)?;
     let name = digest(profile);
     for entry in dir.entries().map_err(|_| IO_ERROR)? {
