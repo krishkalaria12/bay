@@ -8,7 +8,8 @@ description = "The desktop app's look: its colour tokens, each space's theme and
 
 [dependencies]
 bay-state.workspace = true
-serde.workspace = true
+
+[dev-dependencies]
 serde_json.workspace = true
 
 [lints]

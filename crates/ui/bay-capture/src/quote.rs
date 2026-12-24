@@ -16,7 +16,7 @@ fn failed(cx: &mut App, window: &str, message: &str) {
     bay_host::host(cx).toast(
         cx,
         window,
-        Toast::new("quote.bubble", "Couldn't Share Quote")
+        Toast::new("quote.bubble", "Couldn’t share the quote")
             .message(message)
             .key("share-quote"),
     );
@@ -111,7 +111,7 @@ pub(super) fn selection_read(
         failed(
             cx,
             &window,
-            "The card couldn't be rendered. Try a shorter selection.",
+            "The card couldn’t be drawn. Try a shorter selection.",
         );
         return false;
     };
@@ -125,7 +125,7 @@ pub(super) fn selection_read(
                 return failed(
                     cx,
                     &window,
-                    "The card couldn't be copied. Try a shorter selection.",
+                    "The card couldn’t be copied. Try a shorter selection.",
                 );
             }
             let image = Some(image);
@@ -133,12 +133,12 @@ pub(super) fn selection_read(
             bay_host::host(cx).toast(
                 cx,
                 &window,
-                Toast::new("quote.bubble.fill", "Copied Quote")
+                Toast::new("quote.bubble.fill", "Copied quote")
                     .message("Paste the card or its link into another app.")
                     .key("share-quote")
                     .action("Share…", move |cx| {
                         let shared = image.as_ref().is_some_and(|image| {
-                            bay_library::sharing::sheet::share_file(
+                            bay_parts::share::share_file(
                                 &image.path,
                                 &card.title,
                                 Some(&card.url),
@@ -149,7 +149,7 @@ pub(super) fn selection_read(
                             failed(
                                 cx,
                                 &at,
-                                "The share menu couldn't be opened. You can still paste the quote.",
+                                "The share menu couldn’t be opened. You can still paste the quote.",
                             );
                         }
                     }),

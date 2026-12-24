@@ -116,7 +116,7 @@ base::DictValue ReadSnapshot(const base::FilePath& source,
       base::CopyDirectory(source, temp.GetPath().AppendASCII("settings"), true);
   lock.Unlock();
   if (!copied) {
-    warnings.Append("Could not snapshot extension settings");
+    warnings.Append("Couldn’t snapshot extension settings");
     return {};
   }
   value_store::LeveldbValueStore store("Extensions",
@@ -173,7 +173,7 @@ Snapshot Stage(std::string id,
         path, extensions::mojom::ManifestLocation::kUnpacked,
         Extension::NO_FLAGS, &error);
     if (!extension) {
-      result.error = "Could not validate the prepared extension";
+      result.error = "Couldn’t validate the prepared extension";
       return result;
     }
     if (!id.empty() && id != extension->id()) {
@@ -216,7 +216,7 @@ Snapshot Stage(std::string id,
       profile_root, result.warnings);
   if (result.warnings.size() > snapshot_warning_count) {
     result.error =
-        "Could not take a consistent settings snapshot. Close the source "
+        "Couldn’t take a consistent settings snapshot. Close the source "
         "browser and retry.";
   }
   return result;
@@ -379,7 +379,7 @@ class ImportState : public ProfileState {
   void Downloaded(int key, base::FilePath path) {
     Job& job = *jobs_.at(key);
     if (path.empty())
-      return Fail(key, "Could not download the signed Web Store extension");
+      return Fail(key, "Couldn’t download the signed Web Store extension");
     job.installer = extensions::CrxInstaller::CreateSilent(profile());
     job.installer->set_expected_id(job.snapshot.id);
     job.installer->set_is_gallery_install(true);
@@ -398,7 +398,7 @@ class ImportState : public ProfileState {
                 const base::FilePath&,
                 const std::u16string& error) {
     if (!extension)
-      return Fail(key, "Could not install the prepared extension");
+      return Fail(key, "Couldn’t install the prepared extension");
     Hydrate(key, StorageAreaNamespace::kLocal);
   }
   void CrxInstalled(int key,
@@ -443,13 +443,13 @@ class ImportState : public ProfileState {
               std::string error;
               value_store::ValueStoreChangeList changes;
               if (!destination) {
-                error = "Could not open destination extension settings";
+                error = "Couldn’t open destination extension settings";
               } else {
                 // The read and missing-key write run in one backend task,
                 // preventing a sync update from interleaving and being lost.
                 auto existing = destination->Get();
                 if (!existing.status().ok()) {
-                  error = "Could not read destination extension settings";
+                  error = "Couldn’t read destination extension settings";
                 } else {
                   base::DictValue missing;
                   for (auto [name, value] : source) {
@@ -460,7 +460,7 @@ class ImportState : public ProfileState {
                     auto written = destination->Set(
                         value_store::ValueStore::DEFAULTS, missing);
                     if (!written.status().ok()) {
-                      error = "Could not restore extension settings";
+                      error = "Couldn’t restore extension settings";
                     } else {
                       count = static_cast<int>(missing.size());
                       changes = written.PassChanges();
@@ -507,7 +507,7 @@ class ImportState : public ProfileState {
             job.snapshot.id,
             extensions::disable_reason::DISABLE_PERMISSIONS_INCREASE)) {
       job.snapshot.warnings.Append(
-          "Extension permissions changed or original grants could not be "
+          "Extension permissions changed or original grants couldn’t be "
           "verified; re-enable it to review permissions");
     }
     prefs->UpdateExtensionPref(job.snapshot.id, kPending, std::nullopt);

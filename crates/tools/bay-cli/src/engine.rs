@@ -175,25 +175,35 @@ fn sloppy() -> EvalOptions {
     options
 }
 
-/// The JavaScript exception behind a QuickJS failure, so the message says what actually went wrong.
+/// What a QuickJS failure says: its error's name and message, then where it was thrown (QuickJS keeps only that part in
+/// `stack`).
+pub fn error_text(ctx: &rquickjs::Ctx<'_>, error: &rquickjs::Error) -> String {
+    if !matches!(error, rquickjs::Error::Exception) {
+        return error.to_string();
+    }
+
+    let caught = ctx.catch();
+    let Some(exception) = caught.as_exception() else {
+        return caught
+            .as_string()
+            .and_then(|text| text.to_string().ok())
+            .unwrap_or_else(|| "the JavaScript raised".to_owned());
+    };
+    let name = exception
+        .get::<_, String>("name")
+        .unwrap_or_else(|_| "Error".to_owned());
+    let message = exception.message().unwrap_or_default();
+    let stack = exception.stack().unwrap_or_default();
+
+    format!("{name}: {message}\n{stack}").trim_end().to_owned()
+}
+
 fn describe(ctx: &rquickjs::Ctx<'_>, error: rquickjs::Error) -> rquickjs::Error {
     if !matches!(error, rquickjs::Error::Exception) {
         return error;
     }
 
-    let caught = ctx.catch();
-    let text = caught
-        .as_object()
-        .and_then(|object| {
-            object
-                .get::<_, String>("stack")
-                .ok()
-                .filter(|text| !text.is_empty())
-                .or_else(|| object.get::<_, String>("message").ok())
-        })
-        .or_else(|| caught.as_string().and_then(|text| text.to_string().ok()))
-        .unwrap_or_else(|| "the JavaScript raised".to_owned());
-
+    let text = error_text(ctx, &error);
     rquickjs::Error::new_from_js_message("bay", "JavaScript", text)
 }
 
@@ -214,7 +224,7 @@ fn run_script(prepared: &str, filename: &str) -> String {
       ok: false,
       name: (error && error.name) || "Error",
       message: String((error && error.message) || error),
-      stack: String((error && error.stack) || error),
+      stack: bayErrorText(error),
       endpoint: error instanceof EndpointError,
       forbidden: error instanceof ForbiddenCommand,
     }});
@@ -437,7 +447,7 @@ async fn host_call(bridge: &Bridge, op: &str, arg: &str) -> String {
         "pinned" => {
             let root = parsed.get("root").and_then(Value::as_str);
 
-            match crate::browsing::pinned(root.map(PathBuf::from)) {
+            match crate::browsing::pinned(root.map(PathBuf::from)).await {
                 Ok(rows) => ok(rows),
                 Err(error) => failure("browsing", &error),
             }
@@ -446,9 +456,13 @@ async fn host_call(bridge: &Bridge, op: &str, arg: &str) -> String {
             let root = parsed.get("root").and_then(Value::as_str);
             let options = parsed.get("options").cloned().unwrap_or_else(|| json!({}));
 
-            match crate::browsing::history(root.map(PathBuf::from), &options) {
-                Ok(rows) => ok(rows),
-                Err(error) => failure("browsing", &error),
+            let root = root.map(PathBuf::from);
+            match tokio::task::spawn_blocking(move || crate::browsing::history(root, &options))
+                .await
+            {
+                Ok(Ok(rows)) => ok(rows),
+                Ok(Err(error)) => failure("browsing", &error),
+                Err(error) => failure("browsing", &error.to_string()),
             }
         }
         other => failure("internal", &format!("unknown host operation: {other}")),

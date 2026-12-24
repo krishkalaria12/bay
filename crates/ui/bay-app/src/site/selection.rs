@@ -5,45 +5,29 @@ use bay_runtime::capture::quote::SELECTION_CONTEXT;
 use bay_runtime::pages::OpenRequest;
 use bay_runtime::site::TabSite;
 use bay_runtime::site::selection::{
-    POPOVER_HEIGHT, bar_origin, quote_available, search_disposition, search_query, search_tooltip,
+    EDGE, bar_origin, quote_available, search_disposition, search_query, search_tooltip,
     selection_link,
 };
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
-use gpui::{
-    Animation, AnimationExt, AnyElement, App, Context, Entity, FontWeight, Role, SharedString, div,
-    prelude::*, px,
-};
+use bay_theme::design::{Roles, space};
+use bay_widgets::ui::{Button, ButtonKind, ButtonSize, Popover, Side};
+use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
 
-use super::popover::row_fill;
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
 use crate::toast::{Toast, show};
 use crate::window::BrowserWindow;
 
-/// The buttons' shaped text and fixed insets, matching `button` below.
-fn bar_width(titles: &[&str], cx: &App) -> f64 {
-    let mut font = gpui::font(bay_widgets::tokens::ui_font());
-    font.weight = FontWeight::MEDIUM;
-    let width = |text: &str| {
-        let run = gpui::TextRun {
-            len: text.len(),
-            font: font.clone(),
-            color: gpui::black(),
-            background_color: None,
-            underline: None,
-            strikethrough: None,
-        };
-        f64::from(f32::from(
-            gpui::WindowTextSystem::new(cx.text_system().clone())
-                .shape_line(SharedString::from(text.to_owned()), px(13.), &[run], None)
-                .width,
-        )) + 7.
-            + 9.
-            + 16.
-            + 5.
-    };
-    6. + titles.iter().map(|title| width(title)).sum::<f64>()
+/// What a narrow pane's bar has beside the address it opens.
+const NARROW_BUTTONS: f64 = 182.;
+/// Round the buttons.
+const PADDING: f32 = space::TIGHT;
+
+/// How wide the bar is with these buttons on it, in points of the page's pane.
+fn bar_width(buttons: &[Button], cx: &App) -> f64 {
+    let gaps = buttons.len().saturating_sub(1) as f32 * space::HAIR;
+    let buttons: f32 = buttons.iter().map(|button| button.width(cx)).sum();
+    f64::from(buttons + gaps + 2. * PADDING)
 }
 
 /// Searches the default engine for the words, in a new tab where the keys say (searchSelection); empty `text` takes
@@ -130,7 +114,7 @@ pub fn copy_link_to_selection(shell: &Entity<Shell>, tab_id: &str, cx: &mut App)
             show(
                 cx,
                 &window,
-                Toast::new("quote.bubble.fill", "Copied Quote Link")
+                Toast::new("quote.bubble.fill", "Copied quote link")
                     .message("Links directly to the selected text."),
             );
         }
@@ -139,50 +123,17 @@ pub fn copy_link_to_selection(shell: &Entity<Shell>, tab_id: &str, cx: &mut App)
 
 fn button(
     id: &'static str,
-    theme: &Theme,
     icon: &'static str,
     title: impl Into<SharedString>,
-    label: String,
-) -> gpui::Stateful<gpui::Div> {
-    let (fill, press) = (row_fill(theme, false), row_fill(theme, true));
-    div()
-        .id(id)
-        .h(px(POPOVER_HEIGHT as f32 - 6.))
-        .pl(px(7.))
-        .pr(px(9.))
-        .rounded(px(7.))
-        .flex()
-        .items_center()
-        .gap(px(5.))
-        .role(Role::Button)
-        .aria_label(SharedString::from(label))
-        .hover(move |s| s.bg(fill))
-        .active(move |s| s.bg(press))
-        .child(
-            div()
-                .size(px(16.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new(icon)
-                        .size(12.)
-                        .weight(500)
-                        .color(color(&theme.icon)),
-                ),
-        )
-        .child(
-            div()
-                .text_size(px(13.))
-                .line_height(gpui::relative(1.2))
-                .font_family(bay_widgets::tokens::ui_font())
-                .font_weight(FontWeight::MEDIUM)
-                .text_color(color(&theme.text_primary))
-                .child(title.into()),
-        )
+    r: &Roles,
+) -> Button {
+    Button::new(id, title, r)
+        .icon(icon)
+        .kind(ButtonKind::Plain)
+        .size(ButtonSize::Small)
 }
 
-/// The bar over the shown selection, rising into place.
+/// The bar over the shown selection.
 pub fn bar(
     view: &BrowserWindow,
     theme: &Theme,
@@ -192,6 +143,8 @@ pub fn bar(
     area: (f64, f64),
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
+    let look = view.tools_look(theme);
+    let r = &look.roles;
     let selection = site.shown_selection()?.clone();
     let b = &view.shell.read(cx).store;
     let tab = b.tabs.get(tab_id)?;
@@ -199,226 +152,142 @@ pub fn bar(
     let quote = address.is_none()
         && crate::platform::capabilities::CURRENT.capture_rendering
         && quote_available(&tab.url);
-    let mut open = address
-        .as_ref()
-        .map(|a| format!("Open {}", a.host))
-        .unwrap_or_default();
-    let width = |title: &str, compact: bool| {
-        let label = |text: &'static str| if compact { "" } else { text };
-        let mut titles = vec![label("Search"), label("Copy")];
-        if address.is_some() {
-            titles.extend([title, label("Preview")]);
-        } else if quote {
-            titles.push(label("Share Quote"));
-        }
-        bar_width(&titles, cx)
-    };
-    let compact = width(&open, false) + 16. > area.0;
-    if let Some(address) = &address
-        && compact
-        && width(&open, true) + 16. > area.0
-    {
-        // A validated web host is ASCII. Keep the domain end visible in narrow split panes.
-        let available = ((area.0 - 182.) / 8.).max(4.) as usize;
-        let host = &address.host;
-        open = if host.len() > available {
-            format!("…{}", &host[host.len() - available..])
-        } else {
-            host.clone()
-        };
-    }
-    let label = |text: &'static str| if compact { "" } else { text };
     let engine = b.settings.search_engine().name;
-    let (x, y, above) = bar_origin(selection.rect, zoom, width(&open, compact), area)?;
     let normal = b
         .windows
         .get(&tab.window_id)
         .is_some_and(|window| !window.incognito);
-    let navigation = address
-        .into_iter()
-        .flat_map(|address| {
-            [false, true].map(|preview| {
-                let shell = view.shell.clone();
-                let id = tab_id.to_owned();
-                let url = address.url.clone();
-                let (key, icon, title) = if preview {
-                    ("selection-preview", "eye", label("Preview").to_owned())
+    let row = |open: &str, compact: bool| {
+        let label = |title: &'static str| if compact { "" } else { title };
+        let mut buttons = Vec::new();
+        if let Some(address) = &address {
+            for preview in [false, true] {
+                let button = if preview {
+                    button("selection-preview", "eye", label("Peek"), r)
+                        .name(format!("Peek at {}", address.host))
                 } else {
-                    ("selection-open", "arrow.up.right", open.clone())
+                    button("selection-open", "arrow.up.right", open.to_owned(), r)
+                        .name(format!("Open {}", address.host))
                 };
-                button(
-                    key,
-                    theme,
-                    icon,
-                    title,
-                    format!(
-                        "{} {}",
-                        if preview { "Preview" } else { "Open" },
-                        address.host
-                    ),
-                )
-                .tooltip(bay_widgets::tooltip(url.clone()))
+                let (shell, id, url) = (view.shell.clone(), tab_id.to_owned(), address.url.clone());
+                buttons.push(button.tip(url.clone()).on_click(move |_, _, cx| {
+                    cx.stop_propagation();
+                    go(&shell, &id, &url, preview, normal, cx);
+                }));
+            }
+        }
+        let (shell, id, text) = (
+            view.shell.clone(),
+            tab_id.to_owned(),
+            selection.text.clone(),
+        );
+        buttons.push(
+            button("selection-search", "magnifyingglass", label("Search"), r)
+                .name(format!("Search {engine}"))
+                .tip(search_tooltip(&engine, &selection.text))
+                .on_click(move |event, _, cx| {
+                    cx.stop_propagation();
+                    let m = event.modifiers();
+                    let keys = (m.platform || m.control, m.shift, m.alt, false);
+                    search(&shell, &id, &text, keys, cx);
+                }),
+        );
+        let (id, text) = (tab_id.to_owned(), selection.text.clone());
+        buttons.push(
+            button("selection-copy", "doc.on.doc", label("Copy"), r)
+                .name("Copy selected text")
+                .tip("Copy selected text")
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
-                    if !shell.read(cx).store.tabs.contains_key(&id) {
-                        return;
-                    }
+                    copy_text(&text, cx);
                     state(cx).tabs.clear_selection(&id);
-                    if normal {
-                        let action = if preview {
-                            "selection_preview"
-                        } else {
-                            "selection_open"
-                        };
-                        crate::telemetry::record(
-                            "browser_action",
-                            serde_json::json!({"action": action}),
-                        );
-                    }
-                    update_store(&shell, cx, |b| {
-                        if preview {
-                            b.open_peek(&id, &url, None, None);
-                        } else {
-                            bay_runtime::pages::open_from_page(
-                                b,
-                                &id,
-                                OpenRequest {
-                                    url: url.clone(),
-                                    disposition: "foreground".into(),
-                                    ..Default::default()
-                                },
-                            );
-                        }
-                    });
-                })
-            })
-        })
-        .collect::<Vec<_>>();
-    let copy_id = tab_id.to_owned();
-    let copied = selection.text.clone();
-    let copy_button = button(
-        "selection-copy",
-        theme,
-        "doc.on.doc",
-        label("Copy"),
-        "Copy selected text".into(),
-    )
-    .tooltip(bay_widgets::tooltip("Copy selected text"))
-    .on_click(move |_, _, cx| {
-        cx.stop_propagation();
-        copy_text(&copied, cx);
-        state(cx).tabs.clear_selection(&copy_id);
-        cx.refresh_windows();
-    });
-    let (s1, s2) = (view.shell.clone(), view.shell.clone());
-    let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
-    let (text, quoting) = (selection.text.clone(), site.quoting);
-    let search_button = button(
-        "selection-search",
-        theme,
-        "magnifyingglass",
-        label("Search"),
-        format!("Search {engine}"),
-    )
-    .tooltip(bay_widgets::tooltip(search_tooltip(
-        &engine,
-        &selection.text,
-    )))
-    .on_click(move |event, _, cx| {
-        cx.stop_propagation();
-        let m = event.modifiers();
-        search(
-            &s1,
-            &t1,
-            &text,
-            (m.platform || m.control, m.shift, m.alt, false),
-            cx,
+                    cx.refresh_windows();
+                }),
         );
-    });
-    let quote_button =
-        (quote && crate::platform::capabilities::CURRENT.capture_rendering).then(|| {
-            button(
-                "selection-quote",
-                theme,
-                "quote.bubble",
-                label("Share Quote"),
-                "Share Quote".to_owned(),
-            )
-            .px(px(8.))
-            .when(site.quoting, |d| d.opacity(0.5))
-            .tooltip(bay_widgets::tooltip(
-                "Copy the selected text as a card and link",
-            ))
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                if !quoting {
-                    share_quote(&s2, &t2, cx);
-                }
-            })
-        });
-    let key = format!("selection-bar-{}-{}", selection.rect.x, selection.rect.y);
+        if quote {
+            let (shell, id) = (view.shell.clone(), tab_id.to_owned());
+            buttons.push(
+                button("selection-quote", "quote.bubble", label("Share Quote"), r)
+                    .name("Share Quote")
+                    .tip("Copy the selected text as a card and link")
+                    .busy(site.quoting)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        share_quote(&shell, &id, cx);
+                    }),
+            );
+        }
+        buttons
+    };
+    let fits = |buttons: &[Button]| bar_width(buttons, cx) + 2. * EDGE <= area.0;
+    let open = address
+        .as_ref()
+        .map(|a| format!("Open {}", a.host))
+        .unwrap_or_default();
+    let mut buttons = row(&open, false);
+    if !fits(&buttons) {
+        buttons = row(&open, true);
+    }
+    if let Some(address) = &address
+        && !fits(&buttons)
+    {
+        // A validated web host is ASCII. Keep the domain end visible in narrow split panes.
+        let room = ((area.0 - NARROW_BUTTONS) / 8.).max(4.) as usize;
+        let host = &address.host;
+        let host = match host.len().checked_sub(room) {
+            Some(over) if over > 0 => format!("…{}", &host[over..]),
+            _ => host.clone(),
+        };
+        buttons = row(&host, true);
+    }
+    let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(&buttons, cx), area)?;
+    // Each selection's bar is its own, so it opens in its place.
+    let id = format!("selection-bar-{}-{}", selection.rect.x, selection.rect.y);
     Some(
-        div()
-            .absolute()
-            .left(px(x as f32))
-            .top(px(y as f32))
-            .child(
-                gpui::visual_effect(gpui::VisualEffectMaterial::Menu)
-                    .blending(gpui::VisualEffectBlending::WithinWindow)
-                    .state(gpui::VisualEffectState::Active)
-                    .relative()
-                    .h(px(POPOVER_HEIGHT as f32))
-                    .p(px(3.))
-                    .flex()
-                    .items_center()
-                    .rounded(px(10.))
-                    .border(px(0.5))
-                    .border_color(color(if theme.dark {
-                        "rgba(255,255,255,0.14)"
-                    } else {
-                        "rgba(0,0,0,0.12)"
-                    }))
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., if theme.dark { 0.45 } else { 0.16 }),
-                        offset: gpui::point(px(0.), px(6.)),
-                        blur_radius: px(14.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .occlude()
-                    .child(
-                        div()
-                            .absolute()
-                            .inset_0()
-                            .rounded(px(10.))
-                            .pointer_events_none()
-                            .bg(color(if cfg!(target_os = "macos") {
-                                if theme.dark {
-                                    "rgba(38,36,37,0.72)"
-                                } else {
-                                    "rgba(252,251,252,0.7)"
-                                }
-                            } else {
-                                super::popover::fill(theme)
-                            })),
-                    )
-                    .children(navigation)
-                    .child(search_button)
-                    .child(copy_button)
-                    .children(quote_button),
-            )
-            .with_animation(
-                SharedString::from(key),
-                Animation::new(std::time::Duration::from_millis(150))
-                    .with_easing(|t| 1. - (1. - t).powi(3)),
-                move |d, t| {
-                    let rise = (1. - t) * if above { 3. } else { -3. };
-                    d.opacity(t)
-                        .scale(0.94 + 0.06 * t)
-                        .transform_origin(gpui::point(0.5, if above { 1. } else { 0. }))
-                        .mt(px(rise))
-                },
-            )
-            .into_any_element(),
+        Popover::new(
+            SharedString::from(id),
+            "Selected text",
+            &look,
+            Side::Left(x as f32),
+            y as f32,
+        )
+        .rises(above)
+        .child(
+            div()
+                .p(px(PADDING))
+                .flex()
+                .items_center()
+                .gap(px(space::HAIR))
+                .children(buttons),
+        )
+        .into_any_element(),
     )
+}
+
+/// Opens the address the selection is, or peeks at it. A private window (`normal` is false) isn't counted.
+fn go(shell: &Entity<Shell>, tab_id: &str, url: &str, preview: bool, normal: bool, cx: &mut App) {
+    if !shell.read(cx).store.tabs.contains_key(tab_id) {
+        return;
+    }
+    state(cx).tabs.clear_selection(tab_id);
+    if normal {
+        let action = if preview {
+            "selection_preview"
+        } else {
+            "selection_open"
+        };
+        crate::telemetry::record("browser_action", serde_json::json!({"action": action}));
+    }
+    update_store(shell, cx, |b| {
+        if preview {
+            b.open_peek(tab_id, url, None, None);
+        } else {
+            let request = OpenRequest {
+                url: url.to_owned(),
+                disposition: "foreground".into(),
+                ..Default::default()
+            };
+            bay_runtime::pages::open_from_page(b, tab_id, request);
+        }
+    });
 }

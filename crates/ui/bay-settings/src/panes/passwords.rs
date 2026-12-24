@@ -1,30 +1,26 @@
-//! Settings › Passwords (components/settings/panes/Passwords.tsx): the password manager, CSV import and export, and a
-//! space's saved logins behind Touch ID, each opening its sheet.
-
-use std::rc::Rc;
-
-use bay_host::FeatureOutcome;
-use bay_runtime::history_page::host_label;
-use bay_runtime::settings_panes::passwords::{self as model, Import, Login, Next, Purpose, Secret};
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::text_input::{self, TextInput};
-use bay_widgets::{Icon, color};
-use gpui::{
-    AnyElement, AsyncApp, Context, Entity, InteractiveElement, IntoElement, ParentElement,
-    SharedString, StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-};
-use serde_json::{Value, json};
-use zeroize::Zeroizing;
+//! Settings › Privacy & Passwords › Passwords: the password manager, CSV import and export, and a space's saved logins
+//! behind Touch ID, each opening its sheet.
 
 use super::data::{self, Sheet, ask, now_ms};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::controls::centered;
-use crate::controls::text_in;
-use crate::controls::{group, icon_row, pop_up_row, row, status_row};
+use crate::controls::{
+    empty_row, field_box, group, icon_row, loading_row, pop_up_row, row, row_with, search_field,
+    section_header, status_row, text_in,
+};
 use crate::{Host, SettingsWindow};
+use bay_host::FeatureOutcome;
+use bay_runtime::history_page::host_label;
 use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::passwords::{self as model, Import, Login, Next, Purpose, Secret};
+use bay_theme::design::{Roles, TextRole, space};
+use bay_widgets::text_input::{self, TextInput};
+use bay_widgets::ui::{Button, Notice};
+use gpui::{AnyElement, AsyncApp, Context, Entity, SharedString, div, prelude::*, px};
+use serde_json::{Value, json};
+use std::rc::Rc;
+use zeroize::Zeroizing;
 
 /// A saved login's sheet (PasswordSheet): its password while it's unlocked, and its fields while it's edited.
 pub struct PasswordSheet {
@@ -32,7 +28,7 @@ pub struct PasswordSheet {
     profile: String,
     login: Login,
     secret: Secret<Zeroizing<String>>,
-    editing: Option<(Entity<TextInput>, Entity<TextInput>)>,
+    pub(super) editing: Option<(Entity<TextInput>, Entity<TextInput>)>,
     /// A save or a delete the engine hasn't answered.
     changing: bool,
     /// Why the last save or delete didn't happen.
@@ -244,7 +240,7 @@ fn read_csv(path: &str) -> Result<Vec<(String, String, String)>, String> {
         .map(Zeroizing::new)
         .map_err(|_| model::IMPORT_UNREADABLE.to_owned())?;
     let mut rows = bay_import::parse_passwords_csv(&text)
-        .map_err(|e| format!("Couldn't import that file: {}.", e.message))?;
+        .map_err(|e| format!("Couldn’t import that file: {}.", e.message))?;
     let logins = model::importable(&rows);
     bay_import::wipe(&mut rows);
     Ok(logins)
@@ -303,7 +299,7 @@ fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow
                 "Saved. Import it in Safari › Settings › Passwords › ⋯ › Import Passwords, then delete the file.".to_owned()
             }
         } else if status == Some("writeFailed") {
-            "Couldn't write the file. Try another folder.".to_owned()
+            "Couldn’t write the file. Try another folder.".to_owned()
         } else {
             String::new()
         };
@@ -312,7 +308,7 @@ fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow
 
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let space = kit::shown_space(view, "passwords", cx);
@@ -325,15 +321,15 @@ pub(super) fn pane(
         .filter(|(id, _)| *id != space && data::profile_of(view, id, cx) == profile)
         .map(|(_, name)| name)
         .collect();
-    let picker = kit::space_picker(view, "passwords", theme, cx);
+    let picker = kit::space_picker(view, "passwords", roles, cx);
     let manager = if let Some(Some(pref)) = preference {
         let autofill = pref.autofill;
         let description =
             model::manager_description(autofill, model::shared_note(&sharing).as_deref());
         if let Some(control) = &pref.control {
             status_row(
-                theme,
-                "Password manager",
+                roles,
+                Setting::PasswordManager,
                 &format!("{description} {control}"),
                 None,
             )
@@ -341,12 +337,11 @@ pub(super) fn pane(
             let p = profile.clone();
             let this = cx.entity().downgrade();
             pop_up_row(
-                theme,
-                "Password manager",
+                roles,
+                Setting::PasswordManager,
                 Some(&description),
                 &model::MANAGERS,
                 if autofill { "bay" } else { "none" },
-                230.,
                 move |choice, cx| {
                     let on = choice == "bay";
                     let args = json!({ "name": "credentials_enable_service", "value": on });
@@ -375,16 +370,16 @@ pub(super) fn pane(
         } else {
             "Couldn’t read the password manager setting."
         };
-        status_row(theme, "Password manager", note, None)
+        status_row(roles, Setting::PasswordManager, note, None)
     };
     let import = {
         let p = profile.clone();
         kit::action(
             "import-passwords",
             "Import CSV…",
-            Kind::Default,
+            Kind::Normal,
             !view.data.importing,
-            theme,
+            roles,
             cx.listener(move |_, _, window, cx| import_csv(&p, window, cx)),
         )
     };
@@ -393,9 +388,9 @@ pub(super) fn pane(
         kit::action(
             "export-passwords",
             "Export CSV…",
-            Kind::Default,
+            Kind::Normal,
             true,
-            theme,
+            roles,
             cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)),
         )
     };
@@ -404,37 +399,42 @@ pub(super) fn pane(
         kit::action(
             "export-to-passwords",
             "Export to Passwords…",
-            Kind::Default,
+            Kind::Normal,
             true,
-            theme,
+            roles,
             cx.listener(move |_, _, _, cx| export_csv(&profile, true, cx)),
         )
     };
     let import_line = if view.data.import_status.is_empty() {
-        "From a CSV exported by Chrome, Safari, Firefox, 1Password, Bitwarden…".to_owned()
+        "From a CSV file another browser or password manager made.".to_owned()
     } else {
         view.data.import_status.clone()
     };
     let export_line = if view.data.export_status.is_empty() {
-        "To a CSV file. Anyone who can open the file can read your passwords.".to_owned()
+        "To a CSV file, which anyone who opens it can read.".to_owned()
     } else {
         view.data.export_status.clone()
     };
     let mut out = vec![
-        kit::header(theme, "Passwords", Some(model::STORAGE), picker),
-        group(theme, {
+        kit::header(roles, "Saving and filling", Some(model::STORAGE), picker),
+        group(roles, {
             let mut rows = vec![
                 manager,
-                row(theme, "Import passwords", Some(&import_line), Some(import)),
                 row(
-                    theme,
-                    "Export passwords",
+                    roles,
+                    Setting::ImportPasswords,
+                    Some(&import_line),
+                    Some(import),
+                ),
+                row(
+                    roles,
+                    Setting::ExportPasswords,
                     Some(&export_line),
                     Some(
                         div()
                             .flex()
                             .items_center()
-                            .gap(px(12.))
+                            .gap(px(space::SMALL))
                             .child(export)
                             .when(bay_platform::capabilities::CURRENT.mac_integration, |d| {
                                 d.child(export_to_passwords)
@@ -443,25 +443,24 @@ pub(super) fn pane(
                     ),
                 ),
             ];
-            // Engines' Passkeys row (PasskeysRow.tsx), as React's pane has it.
-            rows.extend(super::engines::passkeys(view, theme, cx));
             if bay_platform::capabilities::CURRENT.mac_integration {
+                super::engines::read_passkeys(view);
                 if let Some(access) = view.pane_state.passkey_access {
                     let note = if access.status == model::PasskeyStatus::Unavailable {
-                        "This build can’t connect Apple’s iCloud Passwords extension to the Passwords app."
+                        "This build can’t connect Apple’s extension to the Passwords app."
                     } else if !access.apple_passwords {
                         "Apple’s browser helper is unavailable. Check for macOS and Safari updates."
                     } else {
-                        "Use Apple’s extension in Chromium to fill passwords and verification codes. Open the extension to pair it with this Mac."
+                        "Apple’s extension fills passwords and verification codes in Chromium. Open it once to pair it."
                     };
                     let store = access.apple_passwords.then(|| {
                         let p = profile.clone();
                         kit::action(
                             "icloud-passwords-store",
                             "View in Web Store",
-                            Kind::Default,
+                            Kind::Normal,
                             true,
-                            theme,
+                            roles,
                             cx.listener(move |this, _, _, cx| {
                                 this.host.add_extension_from_store(
                                     model::ICLOUD_PASSWORDS_STORE,
@@ -471,11 +470,11 @@ pub(super) fn pane(
                             }),
                         )
                     });
-                    rows.push(status_row(theme, "iCloud Passwords", note, store));
+                    rows.push(status_row(roles, Setting::IcloudPasswords, note, store));
                 }
                 rows.push(row(
-                    theme,
-                    "Password manager apps",
+                    roles,
+                    Setting::PasswordManagerApps,
                     Some(&model::apps_note(in_applications())),
                     None,
                 ));
@@ -486,32 +485,11 @@ pub(super) fn pane(
     if !unlocked(view, &profile) {
         let p = profile.clone();
         out.push(
-            div()
-                .mt(px(40.))
-                .flex()
-                .flex_col()
-                .items_center()
-                .gap(px(10.))
-                .child(
-                    centered().size(px(36.)).flex_none().child(
-                        Icon::new("lock.fill")
-                            .size(26.)
-                            .color(color(&theme.text_tertiary)),
-                    ),
-                )
-                .child(
-                    div()
-                        .text_size(px(14.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .child("Passwords are locked"),
-                )
-                .child(
-                    text_in(12., &theme.text_secondary)
-                        .child("Unlock with Touch ID or your login password to see them."),
-                )
-                .child(
-                    kit::button("unlock-passwords", "Unlock", Kind::Primary, true, theme)
-                        .mt(px(6.))
+            Notice::empty("lock.fill", "Passwords are locked", roles)
+                .detail("Unlock with Touch ID or your login password to see them.")
+                .action(
+                    Button::new("unlock-passwords", "Unlock", roles)
+                        .kind(Kind::Main)
                         .on_click(cx.listener(move |this, _, _, cx| unlock(this, &p, cx))),
                 )
                 .into_any_element(),
@@ -521,7 +499,7 @@ pub(super) fn pane(
     let search = view
         .data
         .password_search
-        .get_or_insert_with(|| kit::text_field("Search", "", cx))
+        .get_or_insert_with(|| kit::text_field("Search passwords", "", cx))
         .clone();
     let query = search.read(cx).text().to_owned();
     let loaded = view.data.logins.value.clone();
@@ -533,46 +511,54 @@ pub(super) fn pane(
         .unwrap_or_default();
     let shown = model::matching(list, &query);
     let rows: Vec<AnyElement> = if failed {
-        vec![row(theme, model::LIST_FAILED, None, None)]
-    } else if loaded.is_some() && shown.is_empty() {
-        vec![row(theme, model::empty_title(&query), None, None)]
+        vec![empty_row(roles, model::LIST_FAILED, None)]
+    } else if loaded.is_none() {
+        vec![loading_row(roles)]
+    } else if shown.is_empty() {
+        let how = query
+            .trim()
+            .is_empty()
+            .then_some("Bay offers to save one after you sign in to a site.");
+        vec![empty_row(roles, model::empty_title(&query), how)]
     } else {
         shown
             .iter()
             .map(|login| {
                 let (login, p) = ((*login).clone(), profile.clone());
-                kit::pressable_row(
-                    SharedString::from(format!("login-{}|{}", login.origin, login.username)),
-                    theme,
-                    icon_row(
-                        theme,
-                        site_icon(&view.host, &login.origin, theme, cx),
-                        &host_label(&login.origin),
-                        Some(model::username_label(&login.username)),
-                        None,
-                    ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| open_login(this, &p, &login, cx)))
-                .into_any_element()
+                let id = SharedString::from(format!("login-{}|{}", login.origin, login.username));
+                let icon = site_icon(&view.host, &login.origin, roles, cx);
+                let name = model::username_label(&login.username).to_owned();
+                row_with(roles, host_label(&login.origin), |row| {
+                    row.icon(icon)
+                        .detail(SharedString::from(name))
+                        .opens()
+                        .on_click(
+                            id,
+                            cx.listener(move |this, _, _, cx| open_login(this, &p, &login, cx)),
+                        )
+                })
             })
             .collect()
     };
     out.push(kit::header(
-        theme,
-        &model::list_title(loaded.as_ref().map(|(l, _)| l.len())),
+        roles,
+        model::list_title(loaded.as_ref().map(|(l, _)| l.len())),
         None,
-        Some(
-            div()
-                .w(px(200.))
-                .child(crate::controls::search_field(theme, &search, cx))
-                .into_any_element(),
-        ),
+        None,
     ));
-    out.push(group(theme, rows));
+    if !list.is_empty() {
+        out.push(
+            div()
+                .mb(px(space::SMALL))
+                .child(search_field(roles, &search, cx))
+                .into_any_element(),
+        );
+    }
+    out.push(group(roles, rows));
     let never = loaded.map(|(_, n)| n).unwrap_or_default();
     if !never.is_empty() {
-        out.push(crate::controls::section_header(
-            theme,
+        out.push(section_header(
+            roles,
             "Never saved",
             Some(
                 view.data
@@ -581,23 +567,21 @@ pub(super) fn pane(
             ),
         ));
         out.push(group(
-            theme,
+            roles,
             never
                 .iter()
                 .map(|origin| {
                     let (o, p) = (origin.clone(), profile.clone());
-                    let remove = kit::action(
-                        SharedString::from(format!("never-{origin}")),
-                        "Remove",
-                        Kind::Default,
-                        true,
-                        theme,
+                    let remove = kit::remove_button(
+                        format!("never-{origin}"),
+                        &format!("Remove {}", host_label(origin)),
+                        roles,
                         cx.listener(move |this, _, _, cx| allow(this, &p, &o, cx)),
                     );
                     icon_row(
-                        theme,
-                        site_icon(&view.host, origin, theme, cx),
-                        &host_label(origin),
+                        roles,
+                        site_icon(&view.host, origin, roles, cx),
+                        host_label(origin),
                         None,
                         Some(remove),
                     )
@@ -846,7 +830,7 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
             "Delete the password for {}?",
             host_label(&sheet.login.origin)
         ),
-        "You won't be able to sign in with it automatically any more.",
+        "You won’t be able to sign in with it automatically anymore.",
         "Delete",
     )
     .destructive();
@@ -875,7 +859,7 @@ fn remove(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
 
 pub(super) fn sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     lock_ended(view);
@@ -887,16 +871,18 @@ pub(super) fn sheet(
     let (label, revealed) = (sheet.secret.label(), sheet.secret.is_shown());
     let can_copy = open && sheet.secret.password().is_some_and(|p| !p.is_empty());
     let changing = sheet.changing;
-    let destructive = form_colors(theme.dark).destructive;
     let line = match (sheet.problem, sheet.secret.note()) {
-        (Some(problem), _) => Some((problem, destructive)),
-        (None, note) => note.map(|note| (note, theme.text_secondary.as_str())),
+        (Some(problem), _) => Some((problem, roles.problem)),
+        (None, note) => note.map(|note| (note, roles.text_second)),
     }
-    .map(|(line, ink)| kit::note(line, 12., ink).mt(px(10.)).into_any_element());
+    .map(|(line, color)| {
+        kit::note(line, color)
+            .mt(px(space::ITEM))
+            .into_any_element()
+    });
     let editing = sheet.editing.clone();
     let text = |s: &str, mono: bool| {
-        div()
-            .text_size(px(13.))
+        text_in(TextRole::Body, roles.text)
             .when(mono, |d| d.font_family(bay_widgets::tokens::mono_font()))
             .child(SharedString::from(s.to_owned()))
     };
@@ -905,18 +891,18 @@ pub(super) fn sheet(
         if revealed { "eye.slash" } else { "eye" },
         if revealed { "Hide" } else { "Show" },
         false,
-        theme,
+        roles,
     )
     .on_click(cx.listener(|this, _, _, cx| press(this, Secret::press_eye, cx)));
     let username_control = match &editing {
-        Some((field, _)) => crate::controls::field_box(theme, field, Some(220.)),
+        Some((field, _)) => field_box(roles, field, Some(220.)),
         None => div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(space::TIGHT))
             .child(text(&login.username, false))
             .child(
-                kit::icon_button("copy-username", "doc.on.doc", "Copy Username", !open, theme)
+                kit::icon_button("copy-username", "doc.on.doc", "Copy Username", !open, roles)
                     .when(open, |b| {
                         b.on_click(cx.listener(|this, _, _, cx| {
                             copy(this, |sheet| Some(&sheet.login.username), cx)
@@ -928,12 +914,12 @@ pub(super) fn sheet(
     let password_control = match &editing {
         Some((_, field)) => {
             field.update(cx, |field, cx| field.set_masked(!revealed, cx));
-            crate::controls::field_box(theme, field, Some(220.))
+            field_box(roles, field, Some(220.))
         }
         None => div()
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(space::TIGHT))
             .child(text(&label, revealed))
             .child(eye)
             .child(
@@ -942,7 +928,7 @@ pub(super) fn sheet(
                     "doc.on.doc",
                     "Copy Password",
                     !can_copy,
-                    theme,
+                    roles,
                 )
                 .when(can_copy, |b| {
                     b.on_click(cx.listener(|this, _, _, cx| {
@@ -958,12 +944,12 @@ pub(super) fn sheet(
     };
     let right = if editing.is_some() {
         vec![
-            kit::action(
+            kit::sheet_action(
                 "password-cancel",
                 "Cancel",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx.listener(|this, _, _, cx| {
                     if let Some(sheet) = open_sheet(this) {
                         sheet.editing = None;
@@ -972,34 +958,34 @@ pub(super) fn sheet(
                     cx.notify();
                 }),
             ),
-            kit::action(
+            kit::sheet_action(
                 "password-save",
                 "Save",
-                Kind::Primary,
+                Kind::Main,
                 !changing,
-                theme,
+                roles,
                 cx.listener(|this, _, _, cx| save(this, cx)),
             ),
         ]
     } else {
         vec![
-            kit::action(
+            kit::sheet_action(
                 "password-edit",
                 "Edit",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx.listener(|this, _, _, cx| press(this, Secret::press_edit, cx)),
             ),
-            kit::close_button("password-done", "Done", Kind::Primary, theme, cx),
+            kit::close_button("password-done", "Done", Kind::Main, roles, cx),
         ]
     };
     let mut body = vec![
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .child(site_icon(&view.host, &login.origin, theme, cx))
+            .gap(px(space::ITEM))
+            .child(site_icon(&view.host, &login.origin, roles, cx))
             .child(
                 div()
                     .flex_1()
@@ -1007,30 +993,30 @@ pub(super) fn sheet(
             )
             .into_any_element(),
         div()
-            .mt(px(14.))
+            .mt(px(space::ROW))
             .capture_action(cx.listener(keep_locked::<text_input::Copy>))
             .capture_action(cx.listener(keep_locked::<text_input::Cut>))
             .child(group(
-                theme,
+                roles,
                 vec![
-                    row(theme, "Website", Some(&login.origin), None),
-                    row(theme, "Username", None, Some(username_control)),
-                    row(theme, "Password", None, Some(password_control)),
+                    row(roles, "Website", Some(&login.origin), None),
+                    row(roles, "Username", None, Some(username_control)),
+                    row(roles, "Password", None, Some(password_control)),
                 ],
             ))
             .into_any_element(),
     ];
     body.extend(line);
     body.push(kit::buttons(
-        vec![kit::action(
+        vec![kit::sheet_action(
             "password-delete",
             "Delete",
             Kind::Destructive,
             open && !changing,
-            theme,
+            roles,
             cx.listener(|this, _, _, cx| remove(this, cx)),
         )],
         right,
     ));
-    Some(kit::sheet_frame("password", 440., theme, body, cx))
+    Some(kit::sheet_frame("password", 440., roles, body, cx))
 }

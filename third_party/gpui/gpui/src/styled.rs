@@ -748,6 +748,13 @@ pub trait Styled: Sized {
         self
     }
 
+    /// Sets the opacity of this element and its children as one picture, so what overlaps never shows through.
+    /// It costs a texture while it's between 0 and 1; use [`Self::opacity`] for what doesn't overlap.
+    fn group_opacity(mut self, opacity: f32) -> Self {
+        self.style().group_opacity = Some(opacity);
+        self
+    }
+
     /// Disables pointer events for this element and all descendants, while retaining drawing and layout.
     fn pointer_events_none(mut self) -> Self {
         self.style().pointer_events = Some(false);

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>Fast and beautiful · A field guide</title>
+    <link
+      rel="icon"
+      href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%228%22 fill=%22%23100f10%22/%3E%3Ccircle cx=%2216%22 cy=%2216%22 r=%229%22 fill=%22none%22 stroke=%22%23f65225%22 stroke-width=%223%22/%3E%3C/svg%3E"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <style>
+      @font-face {
+        font-family: Literata;
+        src: url(../harbor/literata.woff2);
+        font-weight: 200 900;
+      }
+      @font-face {
+        font-family: Inter;
+        src: url(../harbor/inter.woff2);
+        font-weight: 100 900;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      body {
+        margin: 0;
+        background: #fffaf2;
+        color: #100f10;
+        font:
+          15px/1.45 Inter,
+          sans-serif;
+      }
+      header {
+        position: relative;
+        height: 520px;
+        overflow: hidden;
+        color: #fffaf2;
+        background: #100f10 url(stars58.jpg) 50% 18% / cover;
+      }
+      header::after {
+        content: "";
+        position: absolute;
+        inset: 0;
+        background: linear-gradient(#0006, #0000 30%, #0000 45%, #000a);
+      }
+      nav,
+      h1,
+      header p {
+        position: absolute;
+        z-index: 1;
+        margin: 0;
+      }
+      nav {
+        top: 24px;
+        left: 40px;
+        right: 40px;
+        display: flex;
+        gap: 28px;
+        font-weight: 550;
+      }
+      nav b {
+        margin-right: auto;
+        font-weight: 700;
+      }
+      h1 {
+        left: 38px;
+        bottom: 66px;
+        font:
+          500 74px/0.98 Literata,
+          serif;
+        letter-spacing: -0.035em;
+      }
+      header p {
+        left: 42px;
+        bottom: 30px;
+        opacity: 0.86;
+        white-space: nowrap;
+      }
+      main {
+        display: grid;
+        grid-template-columns: repeat(4, 1fr);
+        gap: 18px;
+        padding: 26px 40px 60px;
+      }
+      a {
+        color: inherit;
+        text-decoration: none;
+      }
+      a img {
+        display: block;
+        width: 100%;
+        height: 190px;
+        object-fit: cover;
+        border-radius: 14px;
+      }
+      a strong {
+        display: block;
+        margin-top: 14px;
+        font:
+          550 21px/1.15 Literata,
+          serif;
+        letter-spacing: -0.015em;
+      }
+      a span {
+        display: block;
+        margin-top: 5px;
+        color: #6f675f;
+      }
+    </style>
+  </head>
+  <body>
+    <header>
+      <nav><b>Field Guide</b><i style="font-style: normal">Machines</i><i style="font-style: normal">Nature</i><i style="font-style: normal">Places</i></nav>
+      <h1>Fast and<br />beautiful.</h1>
+      <p>Star trails from the International Space Station, at 28,000 km/h.</p>
+    </header>
+    <main>
+      <a href="https://en.wikipedia.org/wiki/Lockheed_SR-71_Blackbird"
+        ><img src="sr71.jpg" alt="" /><strong>SR-71 Blackbird</strong><span>Three times the speed of sound</span></a
+      >
+      <a href="https://en.wikipedia.org/wiki/Eye_(cyclone)"
+        ><img src="hurricane.jpg" alt="" /><strong>The eye of a storm</strong><span>Calm in the middle of it all</span></a
+      >
+      <a href="https://en.wikipedia.org/wiki/Spiral_stairs"
+        ><img src="spiral.jpg" alt="" /><strong>A spiral stair</strong><span>Hong Kong, looking down</span></a
+      >
+      <a href="https://en.wikipedia.org/wiki/Dahlia"><img src="dahlia.jpg" alt="" /><strong>Dahlia</strong><span>Late summer, full bloom</span></a>
+    </main>
+  </body>
+</html>

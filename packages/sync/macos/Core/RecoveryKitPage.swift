@@ -4,7 +4,7 @@ import AppKit
 public enum RecoveryKitPage {
   static let intro = "If you don’t have access to the Mac on which you first turned on sync, you can still get your synced data on another Mac:"
   static let steps = [
-    "Open Bay › Settings › Sync, and choose the same sync folder.",
+    "Open Bay › Settings › Spaces & Sync, and choose the same sync folder.",
     "Click Enter Recovery Phrase.",
     "Paste the 24 words below.",
   ]

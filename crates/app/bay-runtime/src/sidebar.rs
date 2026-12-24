@@ -12,18 +12,21 @@ pub const ROW_GAP: f64 = 2.;
 pub const PINNED_HEIGHT: f64 = 41.;
 pub const TILE_GAP: f64 = 6.;
 pub const MIN_TILE: f64 = 50.;
-pub const GROUP_INDENT: f64 = 12.;
+/// How far a group's or a folder's rows are set in.
 pub const FOLDER_INDENT: f64 = 14.;
-pub const NEW_TAB_GAP: f64 = 6.;
-pub const SPACE_TITLE_GAP: f64 = 6.;
 pub const DIVIDER_HEIGHT: f64 = 13.;
-/// dnd.tsx FinderDropZone's minHeight: the pinned section's least room, its 6 pt top margin included.
-pub const PINNED_MIN_HEIGHT: f64 = 12.;
-/// The room under the pinned groups, before the live folders or the list.
+/// The room under the pinned groups and under the live folders, before what comes next.
 pub const PINNED_GROUPS_GAP: f64 = 7.;
 /// The gap above the first row: under the address field, or the header's band without it.
 pub const TOP_GAP_FIELD: f64 = 6.;
 pub const TOP_GAP_NO_FIELD: f64 = 54. - 46.;
+
+/// Where a row's icon starts, from the row's edge, and its title, from the icon's box.
+pub const LEAD: f32 = 9.;
+pub const TITLE_GAP: f32 = 7.;
+/// How far a control at a row's end stays from the row's edge. They're all one size with what's drawn in them centered,
+/// so they line up.
+pub const TRAIL: f32 = 6.;
 
 /// Controls that compact density shrinks together (lib/sidebarDensity.ts).
 #[derive(Clone, Copy, Debug)]
@@ -92,7 +95,10 @@ pub enum RowKind {
     },
     EmptyFolder,
     /// The line under the Pinned section.
-    Divider,
+    /// The line over today's tabs. `parts`: the space has something pinned above it.
+    Divider {
+        parts: bool,
+    },
     NewTab,
     /// A live folder's block (sidebar/LiveFolderBlock.tsx), after the pinned groups.
     Live(String),
@@ -280,16 +286,9 @@ impl Builder<'_> {
                     ROW_HEIGHT,
                     g.tab_ids.clone(),
                 );
-                let children = b.group_entries(id);
-                if children
-                    .iter()
-                    .any(|child| self.unfolded || !collapsed || self.holds_active(child))
-                {
-                    self.y -= ROW_GAP;
-                }
-                for child in children {
+                for child in b.group_entries(id) {
                     if self.unfolded || !collapsed || self.holds_active(&child) {
-                        self.entry(&child, section, Some(id), indent + GROUP_INDENT);
+                        self.entry(&child, section, Some(id), indent + FOLDER_INDENT);
                     }
                 }
             }
@@ -443,11 +442,9 @@ pub fn sidebar_layout_files(
         s.fixed("space-title".into(), RowKind::SpaceTitle, ROW_HEIGHT);
         s.y -= ROW_GAP;
     }
-    // The pinned section folds away with the title (Sidebar.tsx FoldAway): its rows 6 pt under the title, in a Finder
-    // drop zone at least PINNED_MIN_HEIGHT tall, there with no title (a private window) and no rows too.
-    let zone = s.y;
+    // The pinned section folds away with the title (Sidebar.tsx FoldAway), and the gap over its first row with it.
     if !folded {
-        s.y += SPACE_TITLE_GAP;
+        s.y += ROW_GAP;
         for entry in &entries.pinned {
             s.entry(entry, Section::Pinned, None, 0.);
         }
@@ -462,46 +459,39 @@ pub fn sidebar_layout_files(
             }
         }
     }
-    let pinned_shown = !folded && !(entries.pinned.is_empty() && files.is_empty());
-    if !folded {
-        // A section's drop tail (dnd.tsx, a −2 margin) takes back the gap after its last row: the line's own padding
-        // is all there is between them, above and below it.
-        if pinned_shown {
-            s.y -= ROW_GAP;
-        }
-        s.y = s.y.max(zone + PINNED_MIN_HEIGHT);
+    let parts = !(entries.pinned.is_empty() && files.is_empty());
+    let pinned_shown = !folded && parts;
+    // The line's own padding is all there is between it and the rows above and below it.
+    if pinned_shown {
+        s.y -= ROW_GAP;
     }
     let listed = !entries.list.is_empty() || (!folded && !entries.pinned_groups.is_empty());
     if pinned_shown || listed {
-        s.fixed("divider".into(), RowKind::Divider, DIVIDER_HEIGHT);
+        let line = RowKind::Divider { parts };
+        s.fixed("divider".into(), line, DIVIDER_HEIGHT);
         s.y -= ROW_GAP;
     }
     if !folded && !entries.pinned_groups.is_empty() {
         for group in &entries.pinned_groups {
             s.entry(&format!("g:{group}"), Section::PinnedGroups, None, 0.);
         }
-        // Sidebar.tsx: 7 under the pinned groups.
         s.y += PINNED_GROUPS_GAP - ROW_GAP;
     }
     if !live.is_empty() {
         for (id, height) in live {
             s.fixed(format!("l:{id}"), RowKind::Live(id.clone()), *height);
         }
-        // Under open pinned groups the list keeps its own gap below.
-        let spaced = !space_folded && !entries.pinned_groups.is_empty();
-        s.y += if spaced { 14. } else { 7. } - ROW_GAP;
+        s.y += PINNED_GROUPS_GAP - ROW_GAP;
     }
     let single_tab = entries.list.len() == 1 && entries.list[0].starts_with("t:");
     let at_top = single_tab || b.settings.new_tabs_at_top();
     if at_top {
         s.new_tab();
-        s.y += NEW_TAB_GAP - ROW_GAP;
     }
     for entry in &entries.list {
         s.entry(entry, Section::List, None, 0.);
     }
     if !at_top {
-        s.y += NEW_TAB_GAP - ROW_GAP;
         s.new_tab();
     }
     let mut layout = SidebarLayout {
@@ -514,7 +504,7 @@ pub fn sidebar_layout_files(
             row.y -= removed;
             let shrink = match &row.kind {
                 RowKind::Tiles { ids, columns, .. } => ids.len().div_ceil(*columns) as f64 * 6.,
-                RowKind::Divider | RowKind::Live(_) => 0.,
+                RowKind::Divider { .. } | RowKind::Live(_) => 0.,
                 _ if row.height == ROW_HEIGHT => 6.,
                 _ => 0.,
             };
@@ -524,6 +514,44 @@ pub fn sidebar_layout_files(
         layout.height -= removed;
     }
     layout
+}
+
+/// What a tab's row, tile or top tab shows with a picture, for a screen reader.
+#[derive(Default)]
+pub struct TabMarks<'a> {
+    pub unread: Option<&'a crate::unread::Unread>,
+    pub muted: bool,
+    pub playing: bool,
+    pub loading: bool,
+    pub asleep: bool,
+}
+
+impl TabMarks<'_> {
+    /// The tab's name, its address where another has the same name, then the marks.
+    pub fn spoken(&self, name: String, address: Option<String>) -> String {
+        let unread = self.unread.map(|unread| match unread {
+            crate::unread::Unread::Count(count) => {
+                format!("{} unread", crate::unread::unread_label(*count))
+            }
+            crate::unread::Unread::Dot => "unread".to_owned(),
+        });
+        let sound = if self.muted {
+            Some("muted")
+        } else {
+            self.playing.then_some("playing audio")
+        };
+        let marks = [
+            sound,
+            self.loading.then_some("loading"),
+            self.asleep.then_some("asleep"),
+        ];
+        std::iter::once(name)
+            .chain(address)
+            .chain(unread)
+            .chain(marks.into_iter().flatten().map(str::to_owned))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
 }
 
 // MARK: Dragging

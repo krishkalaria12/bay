@@ -106,14 +106,14 @@ impl Installer {
         }
         if !is_version(&self.version) {
             return Err(format!(
-                "This build's version ({}) has no bay command release.",
+                "This build’s version ({}) has no bay command release.",
                 self.version
             ));
         }
         let script = std::fs::canonicalize(self.resources.join(SCRIPT))
             .ok()
             .filter(|s| s.is_file())
-            .ok_or("The installer isn't in this build of Bay.")?;
+            .ok_or("The installer isn’t in this build of Bay.")?;
         let digest = self.digest().ok_or(
             "This build has no verified bay command release. Build a release with its CLI checksum first.",
         )?;
@@ -142,7 +142,7 @@ impl Installer {
         #[cfg(not(unix))]
         {
             let _ = on_line;
-            InstallResult::refused("The installer isn't in this build of Bay.".to_owned())
+            InstallResult::refused("The installer isn’t in this build of Bay.".to_owned())
         }
     }
 
@@ -156,7 +156,7 @@ impl Installer {
         let mut child = match command.spawn() {
             Ok(child) => child,
             Err(error) => {
-                return InstallResult::refused(format!("Couldn't run the installer: {error}"));
+                return InstallResult::refused(format!("Couldn’t run the installer: {error}"));
             }
         };
         let errors = child.stderr.take().map(|mut errors| {
@@ -431,7 +431,7 @@ mod tests {
         let error = installer.run(|_| panic!("ran")).error.unwrap();
         assert_eq!(
             error,
-            "This build's version (1.2.3-dev) has no bay command release."
+            "This build’s version (1.2.3-dev) has no bay command release."
         );
         installer.version = "1.2.3-nightly.4".to_owned();
         std::fs::write(installer.resources.join(DIGEST), "123\n").unwrap();
@@ -440,7 +440,7 @@ mod tests {
         std::fs::remove_file(installer.resources.join(SCRIPT)).unwrap();
         assert_eq!(
             installer.run(|_| panic!("ran")).error.as_deref(),
-            Some("The installer isn't in this build of Bay.")
+            Some("The installer isn’t in this build of Bay.")
         );
         for bad in [
             "", "1.2", "1.2.3.4", "1.2.x", "1.2.3-", "1.2.3-a.", "v1.2.3",

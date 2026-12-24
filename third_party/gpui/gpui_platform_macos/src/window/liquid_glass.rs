@@ -297,10 +297,20 @@ impl GlassPlacement {
     }
 }
 
+/// A color under glass, in the window's coordinates.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct BackingPlacement {
+    frame: [f64; 4],
+    clip: Option<[f64; 4]>,
+    corner_radius: f64,
+    color: Rgba,
+}
+
 #[derive(Default, Debug, PartialEq)]
 pub(super) struct GlassLayout {
     regions: Vec<(u64, DrawOrder, GlassPlacement)>,
     groups: Vec<(GroupKey, DrawOrder)>,
+    backings: Vec<(u64, DrawOrder, BackingPlacement)>,
 }
 
 type AlphaGroup = (u64, u32, [f64; 4]);
@@ -358,18 +368,41 @@ impl GlassLayout {
     pub(super) fn new(
         regions: &[LiquidGlassRegion],
         occluders: impl IntoIterator<Item = (DrawOrder, Bounds<ScaledPixels>)>,
+        pages: &[(DrawOrder, Bounds<ScaledPixels>)],
         scale_factor: f64,
         gpui_frame: [f64; 4],
         appearance: Option<BackdropAppearance>,
     ) -> Self {
-        Self::with_groups(
+        let mut layout = Self::with_groups(
             regions,
             occluders,
             scale_factor,
             gpui_frame,
             appearance,
             group_class().is_some(),
-        )
+        );
+        layout.backings = regions
+            .iter()
+            .filter(|region| is_finite(region))
+            .filter_map(|region| {
+                let color = region.backing?;
+                let placement = GlassPlacement::new(region, scale_factor, gpui_frame, None, None);
+                // Under the first page the glass reaches over, which then hides the color.
+                let order = pages
+                    .iter()
+                    .filter(|(_, bounds)| bounds.intersects(&region.visible_bounds()))
+                    .map(|(order, _)| *order)
+                    .fold(region.order, DrawOrder::min);
+                let backing = BackingPlacement {
+                    frame: placement.frame,
+                    clip: placement.clip,
+                    corner_radius: placement.corner_radius,
+                    color,
+                };
+                Some((region.id, order, backing))
+            })
+            .collect();
+        layout
     }
 
     pub(super) fn with_groups(
@@ -406,7 +439,13 @@ impl GlassLayout {
             layout.regions.push((
                 region.id,
                 region.order,
-                GlassPlacement::new(region, scale_factor, gpui_frame, group, appearance),
+                GlassPlacement::new(
+                    region,
+                    scale_factor,
+                    gpui_frame,
+                    group,
+                    region.appearance.or(appearance),
+                ),
             ));
         }
         layout
@@ -416,13 +455,25 @@ impl GlassLayout {
         self.regions.is_empty()
     }
 
-    pub(super) fn units<V: Clone>(&self, views: &[V], containers: &[V]) -> Vec<(DrawOrder, V)> {
-        let mut units = self
+    /// The views in the order they stack. A color comes first of those with the same order.
+    pub(super) fn units<V: Clone>(
+        &self,
+        views: &[V],
+        containers: &[V],
+        backings: &[V],
+    ) -> Vec<(DrawOrder, V)> {
+        let glass = self
             .regions
             .iter()
             .zip(views)
             .filter(|((_, _, placement), _)| placement.group.is_none())
+            .map(|((_, order, _), view)| (*order, view.clone()));
+        let mut units = self
+            .backings
+            .iter()
+            .zip(backings)
             .map(|((_, order, _), view)| (*order, view.clone()))
+            .chain(glass)
             .chain(
                 self.groups
                     .iter()
@@ -439,6 +490,7 @@ impl GlassLayout {
 pub(super) struct GlassHost {
     views: Pool<Retained<NSView>, u64, GlassPlacement>,
     groups: Pool<Retained<NSView>, GroupKey, ([f64; 4], f64)>,
+    backings: Pool<Retained<NSView>, u64, BackingPlacement>,
     slot_members: Vec<Vec<*const NSView>>,
 }
 
@@ -498,15 +550,26 @@ impl GlassHost {
             }
             self.slot_members = slot_members;
         }
-        layout.units(&views, &containers)
+        let backings = layout
+            .backings
+            .iter()
+            .map(|(id, _, placement)| (*id, *placement))
+            .collect::<Vec<_>>();
+        let backings = self
+            .backings
+            .sync(&backings, &mut BackingOps { host, gpui_view });
+        layout.units(&views, &containers, &backings)
     }
 
     pub(super) fn is_idle(&self) -> bool {
-        self.views.is_idle() && self.groups.is_idle()
+        self.views.is_idle() && self.groups.is_idle() && self.backings.is_idle()
     }
 
     pub(super) fn owned_views(&self) -> impl Iterator<Item = &Retained<NSView>> {
-        self.groups.views().chain(self.views.views())
+        self.groups
+            .views()
+            .chain(self.views.views())
+            .chain(self.backings.views())
     }
 
     pub(super) fn remove(self) {
@@ -661,6 +724,57 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
 
     fn hide(&mut self, view: &Retained<NSView>) {
         note("hide");
+        view.setHidden(true);
+    }
+
+    fn discard(&mut self, view: Retained<NSView>) {
+        view.removeFromSuperview();
+    }
+}
+
+struct BackingOps<'a> {
+    host: &'a NSView,
+    gpui_view: &'a NSView,
+}
+
+impl PoolOps<Retained<NSView>, BackingPlacement> for BackingOps<'_> {
+    fn create(&mut self) -> Retained<NSView> {
+        let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
+        let view: Retained<NSView> =
+            unsafe { msg_send![msg_send![slot_class(), alloc], initWithFrame: frame] };
+        view.setWantsLayer(true);
+        view.setHidden(true);
+        view
+    }
+
+    fn apply(
+        &mut self,
+        view: &Retained<NSView>,
+        placement: &BackingPlacement,
+        _: Option<&BackingPlacement>,
+    ) {
+        if !is_below(self.host, view, self.gpui_view) {
+            self.host.addSubview_positioned_relativeTo(
+                view,
+                NSWindowOrderingMode::Below,
+                Some(self.gpui_view),
+            );
+        }
+        view.setFrame(rect(placement.frame));
+        set_clip(view, placement.clip);
+        if let Some(layer) = layer_of(view) {
+            unsafe {
+                let _: () = msg_send![&*layer, setCornerRadius: placement.corner_radius];
+                set_layer_color(&layer, Some(&ns_color(placement.color, false)));
+            }
+        }
+    }
+
+    fn show(&mut self, view: &Retained<NSView>) {
+        view.setHidden(false);
+    }
+
+    fn hide(&mut self, view: &Retained<NSView>) {
         view.setHidden(true);
     }
 

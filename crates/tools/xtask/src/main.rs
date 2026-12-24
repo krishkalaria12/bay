@@ -3,6 +3,7 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod design;
 mod harness;
 mod headers;
 mod layers;
@@ -10,6 +11,7 @@ mod layers;
 const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
+  design    find design values typed into the desktop app's screens (--update shortens the list of old ones)
   headers   check the C headers in crates/*/*/include against the Rust FFI they declare
   harness   check that what ships has no dev harness
   layers    check that each crate depends only on its own layer and the ones below (ARCHITECTURE.md)
@@ -19,6 +21,10 @@ commands:
 fn main() -> ExitCode {
     let command = std::env::args().nth(1);
     let result = match command.as_deref() {
+        Some("design") => match std::env::args().nth(2).as_deref() {
+            Some("--update") => design::update(&repo()),
+            _ => design::check(&repo()),
+        },
         Some("headers") => headers::check(&repo()),
         Some("harness") => harness::check(&repo()),
         Some("layers") => layers::check(&repo()),
@@ -26,6 +32,7 @@ fn main() -> ExitCode {
         Some("check") => layers::check(&repo())
             .and_then(|()| harness::check(&repo()))
             .and_then(|()| headers::check(&repo()))
+            .and_then(|()| design::check(&repo()))
             .and_then(|()| plugin_contract()),
         _ => {
             eprintln!("{USAGE}");

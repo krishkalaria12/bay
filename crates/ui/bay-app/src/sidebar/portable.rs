@@ -39,7 +39,7 @@ fn save(window: String, document: String, cx: &mut App) {
                 Toast::plain(if saved {
                     "Space exported"
                 } else {
-                    "Couldn’t save this Space"
+                    "Couldn’t save this space"
                 }),
             );
         });
@@ -58,22 +58,22 @@ fn review(
         toast::show(
             cx,
             &window,
-            Toast::plain("Couldn’t transfer this Space")
-                .message("Use a valid Bay Space file up to 2 MB with public web addresses."),
+            Toast::plain("Couldn’t transfer this space")
+                .message("Use a valid Bay space file up to 2 MB with public web addresses."),
         );
         return;
     };
     let (title, action, notice) = if export {
         (
-            "Export Space?",
+            "Export this space?",
             "Save As…",
             "The file contains page titles and addresses. Check for personal information before sharing.",
         )
     } else {
         (
-            "Import Space?",
+            "Import this space?",
             "Add Space",
-            "Bay will add a new Space with separate sign-ins. Existing Spaces won’t change.",
+            "Bay will add a new space with separate sign-ins. Existing spaces won’t change.",
         )
     };
     let mut message = format!(

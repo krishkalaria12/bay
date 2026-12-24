@@ -10,10 +10,13 @@ use bay_live::github::pr_badge;
 use bay_live::rows::{BORDER, BlockRow, PAD, PlacedRow, STACK_INDENT};
 use bay_live::store::FolderPatch;
 use bay_live::{CompletionState, FolderState, LiveItem};
+use bay_runtime::sidebar;
 use bay_theme::Theme;
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_widgets::ui::{IconButton, IconButtonSize, Spinner, ink, raised, text, typed};
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Entity, MouseButton, Rgba, SharedString, div, img, prelude::*, px, rgba,
+    AnyElement, App, Div, Entity, MouseButton, SharedString, Stateful, div, img, prelude::*, px,
 };
 
 use super::{read, with};
@@ -21,89 +24,23 @@ use crate::Host;
 use bay_host::HostExt;
 use std::rc::Rc;
 
-/// The live folders' colours (components/activity/colors.ts).
-pub struct LiveColors {
-    pub success: Rgba,
-    pub failure: Rgba,
-    pub pending: Rgba,
-    pub merged: Rgba,
-    pub draft: Rgba,
-    pub conflict: Rgba,
-    pub pip: Rgba,
-    pub ci_track: Rgba,
-    pub chip: Rgba,
-}
+pub use crate::artwork::{LiveColors, live_colors};
 
-pub fn live_colors(dark: bool) -> LiveColors {
-    if dark {
-        LiveColors {
-            success: color("#3FB950"),
-            failure: color("#F85149"),
-            pending: color("#D29922"),
-            merged: color("#A371F7"),
-            draft: color("#8B949E"),
-            conflict: color("#DB6D28"),
-            pip: color("#4C8DF6"),
-            ci_track: rgba(0xffffff1a),
-            chip: rgba(0xffffff1a),
-        }
-    } else {
-        LiveColors {
-            success: color("#1A7F37"),
-            failure: color("#CF222E"),
-            pending: color("#9A6700"),
-            merged: color("#8250DF"),
-            draft: color("#6E7781"),
-            conflict: color("#BC4C00"),
-            pip: color("#0969DA"),
-            ci_track: rgba(0x00000014),
-            chip: rgba(0x0000000f),
-        }
-    }
-}
-
-impl LiveColors {
-    pub fn named(&self, name: &str) -> Rgba {
-        match name {
-            "success" => self.success,
-            "failure" => self.failure,
-            "pending" => self.pending,
-            "merged" => self.merged,
-            "draft" => self.draft,
-            "conflict" => self.conflict,
-            _ => self.pip,
-        }
-    }
-}
-
-/// The group block's own colours (sidebar/tokens.ts): its fill, rim, title, header hover and count pill.
-struct Tokens {
-    fill: Rgba,
-    stroke: Rgba,
-    title: Rgba,
-    header_hover: Rgba,
-    count_pill: Rgba,
-}
-
-fn tokens(dark: bool) -> Tokens {
-    if dark {
-        Tokens {
-            fill: rgba(0xffffff1a),
-            stroke: rgba(0xffffff1a),
-            title: rgba(0xffffffff),
-            header_hover: rgba(0xffffff1f),
-            count_pill: rgba(0xffffff26),
-        }
-    } else {
-        Tokens {
-            fill: rgba(0x0000000d),
-            stroke: rgba(0x0000001a),
-            title: rgba(0x000000d9),
-            header_hover: rgba(0xffffff66),
-            count_pill: rgba(0x00000026),
-        }
-    }
-}
+/// How far the block's rows are in from the sidebar's other rows.
+pub const INSET: f32 = (PAD + BORDER) as f32;
+/// Where a row's icon starts and its end's control stops, in line with the other rows'.
+const LEAD: f32 = sidebar::LEAD - INSET;
+const TRAIL: f32 = sidebar::TRAIL - INSET;
+/// The box a row's icon is in.
+const ICON: f32 = 16.;
+/// The box a row's mark or button has at its end.
+const SLOT: f32 = IconButtonSize::Small.side();
+/// The unread pip.
+const PIP: f32 = 5.;
+/// How much of the shown row's card there is on a light glass frame.
+const ON_GLASS: f32 = 0.85;
+/// How thick the outline of the row the keyboard is on is.
+const OUTLINE: f32 = 2.;
 
 /// A completed item's mark and colour (COMPLETION_GLYPH).
 pub fn completion_glyph(state: CompletionState) -> (&'static str, &'static str, &'static str) {
@@ -111,6 +48,48 @@ pub fn completion_glyph(state: CompletionState) -> (&'static str, &'static str, 
         CompletionState::Merged => ("checkmark.circle.fill", "merged", "Merged"),
         CompletionState::Reviewed => ("checkmark.circle.fill", "success", "Reviewed"),
         CompletionState::Closed => ("xmark.circle.fill", "draft", "Closed"),
+    }
+}
+
+/// The look of the shown tab's row.
+#[derive(Clone, Copy)]
+pub struct SelectedRow {
+    pub fill: gpui::Rgba,
+    pub edge: gpui::Rgba,
+    pub text: gpui::Rgba,
+}
+
+impl SelectedRow {
+    /// A light card in light, white on a frame of any color and a little clear on glass; a wash of `frame`'s own text
+    /// in dark.
+    pub fn new(theme: &Theme, frame: &Roles) -> Self {
+        if theme.dark {
+            return Self {
+                fill: ink(frame.selected),
+                edge: ink(frame.control_edge),
+                text: ink(frame.text),
+            };
+        }
+        let panel = theme.roles(Ground::Panel);
+        let (fill, edge) = if frame.shine.is_some() {
+            let clear = bay_theme::Rgba {
+                a: ON_GLASS,
+                ..panel.field
+            };
+            (clear, frame.control_edge)
+        } else {
+            (panel.field, panel.field_edge)
+        };
+        Self {
+            fill: ink(fill),
+            edge: ink(edge),
+            text: ink(panel.text),
+        }
+    }
+
+    /// How thick its edge is.
+    pub fn border(roles: &Roles) -> f32 {
+        if roles.contrast { 1. } else { 0.5 }
     }
 }
 
@@ -122,6 +101,9 @@ pub struct BlockContext {
     pub host: Host,
     pub window_id: String,
     pub theme: Theme,
+    /// The sidebar's colors, and its shown row's look.
+    pub roles: Roles,
+    pub selected: SelectedRow,
     /// The block's top in the list, for the hover card's place.
     pub row_y: f32,
     pub keyboard_row: Option<String>,
@@ -129,6 +111,15 @@ pub struct BlockContext {
     pub rename_field: Option<Entity<bay_widgets::text_input::TextInput>>,
     /// The rows of its stray tabs, drawn as tab rows.
     pub strays: Vec<(String, AnyElement)>,
+}
+
+/// What a row is drawn with.
+#[derive(Clone, Copy)]
+struct Look<'a> {
+    roles: &'a Roles,
+    colors: &'a LiveColors,
+    /// The sidebar's keyboard is on it.
+    keyboard: bool,
 }
 
 thread_local! {
@@ -171,7 +162,10 @@ pub fn site_icon(
     }
     let picture = icon.filter(|i| i.starts_with("http"));
     match host.profile_icon("", site, picture, cx) {
-        Some(image) => img(image).size(px(size)).rounded(px(3.)).into_any_element(),
+        Some(image) => img(image)
+            .size(px(size))
+            .rounded(px(corner::MARK))
+            .into_any_element(),
         None => Icon::new("globe")
             .size(size - 2.)
             .color(color(&theme.icon))
@@ -179,30 +173,72 @@ pub fn site_icon(
     }
 }
 
-fn label(text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .overflow_hidden()
-        .whitespace_nowrap()
-        .text_ellipsis()
-        .child(text.into())
+/// The corner of what fills the block's width, inside its own.
+fn row_corner() -> f32 {
+    corner::nested(corner::CARD, PAD as f32)
 }
 
-fn pill(count: usize, height: f32, fill: Rgba, theme: &Theme) -> gpui::Div {
-    div()
-        .min_w(px(height + 2.))
+/// A row's title, after its icon.
+fn label(role: TextRole, words: impl Into<SharedString>) -> Div {
+    typed(div(), role)
+        .ml(px(sidebar::TITLE_GAP))
+        .flex_1()
+        .min_w_0()
+        .truncate()
+        .child(words.into())
+}
+
+/// How many something holds.
+fn pill(count: usize, height: f32, roles: &Roles) -> Div {
+    text(TextRole::Badge, roles.text_second, count.to_string())
+        .min_w(px(height + space::HAIR))
         .h(px(height))
-        .px(px(if height > 17. { 6. } else { 5. }))
+        .px(px(space::LABEL))
         .rounded(px(height / 2.))
-        .bg(fill)
+        .bg(ink(roles.selected))
         .flex()
         .items_center()
         .justify_center()
-        .text_size(px(if height > 17. { 11. } else { 10. }))
-        .font_weight(gpui::FontWeight::SEMIBOLD)
-        .text_color(color(&theme.text_tab))
-        .child(SharedString::from(count.to_string()))
+}
+
+/// A mark in the box a row has at its end, named `tip`.
+fn mark(id: String, tip: impl Into<SharedString>, mark: impl IntoElement) -> Stateful<Div> {
+    let tip = tip.into();
+    div()
+        .id(SharedString::from(id))
+        .flex_none()
+        .size(px(SLOT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .role(gpui::Role::Image)
+        .aria_label(tip.clone())
+        .tooltip(bay_widgets::tooltip(tip))
+        .child(mark)
+}
+
+/// A button in a row: pressing it doesn't press the row.
+fn in_row(button: IconButton) -> Div {
+    div()
+        .flex_none()
+        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .child(button.size(IconButtonSize::Small))
+}
+
+/// What a row shows only while the pointer or the keyboard is on it.
+fn on_hover(d: Div, group: &'static str, look: Look) -> Div {
+    d.when(!look.keyboard, |d| {
+        d.invisible().group_hover(group, |d| d.visible())
+    })
+}
+
+/// What `on_hover`'s takes the place of.
+fn off_hover(d: Div, group: &'static str, look: Look) -> Div {
+    if look.keyboard {
+        d.invisible()
+    } else {
+        d.group_hover(group, |d| d.invisible())
+    }
 }
 
 /// The block for `folder_id` at row `r`.
@@ -211,7 +247,8 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
         let b = ctx.host.store(cx);
         super::block_of(b, &ctx.window_id, None, folder_id)
     };
-    let t = tokens(ctx.theme.dark);
+    let roles = ctx.roles;
+    let colors = live_colors(ctx.theme.dark);
     let mut strays = ctx
         .strays
         .into_iter()
@@ -224,11 +261,20 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
         .rows
         .iter()
         .map(|placed| {
+            // A stray tab's row draws its own outline.
+            let keyboard = ctx.keyboard_row.is_some()
+                && !matches!(placed.row, BlockRow::Stray(_))
+                && ctx.keyboard_row == super::keyboard::row_key(folder_id, &placed.row);
+            let look = Look {
+                roles: &roles,
+                colors: &colors,
+                keyboard,
+            };
             let body = match &placed.row {
                 BlockRow::Stray(tab) => strays
                     .remove(tab)
                     .unwrap_or_else(|| div().into_any_element()),
-                row => row_body(&ctx, folder_id, placed, row, cx),
+                row => row_body(&ctx, look, folder_id, placed, row, cx),
             };
             div()
                 .absolute()
@@ -242,12 +288,17 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
                     folder_id,
                     &placed.row,
                 ))
-                .when(
-                    ctx.keyboard_row.is_some()
-                        && ctx.keyboard_row == super::keyboard::row_key(folder_id, &placed.row),
-                    |row| row.rounded(px(8.)).bg(color(&ctx.theme.tab_hover)),
-                )
                 .child(body)
+                .when(keyboard, |row| {
+                    row.child(
+                        div()
+                            .absolute()
+                            .inset_0()
+                            .rounded(px(row_corner()))
+                            .border(px(OUTLINE))
+                            .border_color(ink(roles.accent)),
+                    )
+                })
                 .into_any_element()
         })
         .collect();
@@ -256,10 +307,10 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
         .relative()
         .w_full()
         .h(px(height))
-        .rounded(px(12.))
-        .bg(t.fill)
+        .rounded(px(corner::CARD))
+        .bg(ink(roles.group))
         .border(px(BORDER as f32))
-        .border_color(t.stroke)
+        .border_color(ink(roles.group_edge))
         .overflow_hidden()
         .children(rows)
         .into_any_element()
@@ -267,27 +318,26 @@ pub fn render(ctx: BlockContext, height: f32, folder_id: &str, cx: &mut App) -> 
 
 fn row_body(
     ctx: &BlockContext,
+    look: Look,
     folder_id: &str,
     placed: &PlacedRow,
     row: &BlockRow,
     cx: &mut App,
 ) -> AnyElement {
     match row {
-        BlockRow::Header => header(ctx, folder_id, cx),
+        BlockRow::Header => header(ctx, look, folder_id, cx),
         BlockRow::Section(title) => div()
             .h_full()
             .flex()
             .flex_col()
             .justify_end()
-            .pl(px(9.))
-            .pb(px(2.))
-            .text_size(px(11.))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(color(&ctx.theme.text_secondary))
-            .child(*title)
+            .pl(px(LEAD))
+            .pb(px(space::HAIR))
+            .child(text(TextRole::Support, look.roles.text_second, *title))
             .into_any_element(),
         BlockRow::Item { item, stack } => item_row(
             ctx,
+            look,
             folder_id,
             item,
             if stack.is_some() { STACK_INDENT } else { 0. } as f32,
@@ -299,19 +349,41 @@ fn row_body(
             repo,
             count,
             collapsed,
-        } => stack_row(ctx, id, repo, *count, *collapsed),
-        BlockRow::More { section, count } => more_row(ctx, folder_id, section, *count),
-        BlockRow::Note => note(ctx, folder_id),
-        BlockRow::Completed { count, .. } => completed_footer(ctx, folder_id, *count),
-        BlockRow::CompletedItem(c) => completed_row(ctx, folder_id, c),
+        } => stack_row(look, id, repo, *count, *collapsed),
+        BlockRow::More { section, count } => more_row(look, folder_id, section, *count),
+        BlockRow::Note => note(ctx, look, folder_id),
+        BlockRow::Completed { count, .. } => completed_footer(look, folder_id, *count),
+        BlockRow::CompletedItem(c) => completed_row(ctx, look, folder_id, c),
         BlockRow::Stray(_) => div().into_any_element(),
     }
 }
 
-fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
+/// A row that fills its place in the block. The sidebar's keyboard moves through them, so none is a stop of its own.
+fn row(id: String, name: impl Into<SharedString>, look: Look) -> Stateful<Div> {
+    div()
+        .id(SharedString::from(id))
+        .h_full()
+        .w_full()
+        .pl(px(LEAD))
+        .pr(px(TRAIL))
+        .flex()
+        .items_center()
+        .rounded(px(row_corner()))
+        .role(gpui::Role::Button)
+        .aria_label(name.into())
+        .when(look.keyboard, |d| d.aria_active_descendant())
+}
+
+/// `row` as it takes a click.
+fn pressed(d: Stateful<Div>, roles: &Roles) -> Stateful<Div> {
+    let (hover, press) = (ink(roles.hovered), ink(roles.selected));
+    d.hover(move |d| d.bg(hover)).active(move |d| d.bg(press))
+}
+
+fn header(ctx: &BlockContext, look: Look, folder_id: &str, cx: &mut App) -> AnyElement {
+    const GROUP: &str = "live-header";
     let theme = &ctx.theme;
-    let t = tokens(theme.dark);
-    let colors = live_colors(theme.dark);
+    let r = look.roles;
     let Some((folder, count, unread, status)) = read(|s| {
         let f = s.folders.get(folder_id)?.clone();
         Some((
@@ -339,7 +411,7 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
         (folder.sources.len() > 1 && folder.kind == bay_live::FolderKind::Documents)
             .then(|| "symbol:doc.text".to_owned())
     });
-    let leading = site_icon(&ctx.host, &site, icon.as_deref(), theme, 16., cx);
+    let leading = site_icon(&ctx.host, &site, icon.as_deref(), theme, ICON, cx);
     let error = status.and_then(|s| s.error);
     let (toggle_id, collapsed) = (folder_id.to_owned(), folder.collapsed);
     let (menu_host, menu_window, menu_folder) = (
@@ -347,24 +419,26 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
         ctx.window_id.clone(),
         folder_id.to_owned(),
     );
-    let refresh_folder = folder_id.to_owned();
-    let settings_host = ctx.host.clone();
-    let refresh_button = div()
-        .id(SharedString::from(format!("live-refresh:{folder_id}")))
-        .size(px(22.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .rounded(px(6.))
-        .hover(|d| d.bg(color(&theme.toolbar_hover)))
-        .tooltip(bay_widgets::tooltip(tip.clone()))
-        .child(
-            Icon::new(if paused { "play" } else { "arrow.clockwise" })
-                .size(10.)
-                .weight(600)
-                .color(color(&theme.text_secondary)),
+    let trailing: AnyElement = if updating {
+        mark(
+            format!("live-updating:{folder_id}"),
+            tip,
+            Spinner::new(r.text_second),
         )
-        .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+        .into_any_element()
+    } else {
+        let refresh_folder = folder_id.to_owned();
+        let (symbol, action) = if paused {
+            ("play", "Resume Refresh")
+        } else {
+            ("arrow.clockwise", "Refresh")
+        };
+        let refresh = IconButton::new(
+            SharedString::from(format!("live-refresh:{folder_id}")),
+            symbol,
+            format!("{action} · {tip}"),
+            r,
+        )
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
             if paused {
@@ -375,146 +449,115 @@ fn header(ctx: &BlockContext, folder_id: &str, cx: &mut App) -> AnyElement {
                 super::refresh_folder(&refresh_folder, cx);
             }
         });
-    let trailing: AnyElement = if updating {
-        div()
-            .id(SharedString::from(format!("live-updating:{folder_id}")))
-            .size(px(22.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .tooltip(bay_widgets::tooltip(tip))
-            .child(
-                Icon::new("arrow.clockwise")
-                    .spinning()
-                    .size(10.)
-                    .weight(600)
-                    .color(color(&theme.text_secondary)),
-            )
-            .into_any_element()
-    } else {
         div()
             .relative()
+            .flex_none()
             .flex()
             .items_center()
             .justify_end()
-            .min_w(px(22.))
-            .h(px(22.))
+            .min_w(px(SLOT))
+            .h(px(SLOT))
             .child(
-                div()
+                off_hover(div(), GROUP, look)
                     .flex()
                     .items_center()
-                    .gap(px(5.))
-                    .mr(px(2.))
-                    .group_hover("live-header", |d| d.invisible())
+                    .gap(px(space::TIGHT))
+                    .mr(px(space::HAIR))
                     .when(collapsed && unread, |d| {
-                        d.child(div().size(px(7.)).rounded(px(3.5)).bg(colors.pip))
+                        d.child(div().size(px(PIP)).rounded_full().bg(ink(r.accent)))
                     })
-                    .when(collapsed, |d| {
-                        d.child(pill(count, 18., t.count_pill, theme))
-                    }),
+                    .when(collapsed, |d| d.child(pill(count, 18., r))),
             )
             .child(
-                div()
+                on_hover(in_row(refresh), GROUP, look)
                     .absolute()
                     .right_0()
-                    .top_0()
-                    .invisible()
-                    .group_hover("live-header", |d| d.visible())
-                    .child(refresh_button),
+                    .top_0(),
             )
             .into_any_element()
     };
     let name: AnyElement = match &ctx.rename_field {
         Some(field) => div()
             .flex_1()
-            .ml(px(5.))
+            .ml(px(sidebar::TITLE_GAP))
             .key_context("RenameField")
             .child(field.clone())
             .into_any_element(),
-        None => label(if paused {
-            format!("{} · Paused", folder.name)
-        } else {
-            folder.name.clone()
-        })
-        .ml(px(5.))
-        .text_size(px(13.))
-        .font_weight(gpui::FontWeight::MEDIUM)
-        .text_color(t.title)
+        None => label(
+            TextRole::Label,
+            if paused {
+                format!("{} · Paused", folder.name)
+            } else {
+                folder.name.clone()
+            },
+        )
+        .text_color(ink(r.text))
         .into_any_element(),
     };
-    div()
-        .id(SharedString::from(format!("live-header:{folder_id}")))
-        .group("live-header")
-        .h_full()
-        .w_full()
-        .pl(px(9.))
-        .pr(px(6. - PAD as f32))
-        .flex()
-        .items_center()
-        .rounded(px(10.))
-        .hover(|d| d.bg(t.header_hover))
-        .active(|d| d.bg(color(&theme.tab_pressed)))
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(format!(
-            "{}, {}",
-            folder.name,
-            if collapsed { "collapsed" } else { "expanded" }
-        )))
-        .child(leading)
-        .child(name)
-        .when_some(error, |d, error| {
-            d.child(
-                div()
-                    .id(SharedString::from(format!("live-error:{folder_id}")))
-                    .size(px(18.))
-                    .mr(px(2.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .tooltip(bay_widgets::tooltip(bay_live::refresh::error_text(
-                        error.kind,
-                        &error.source,
-                    )))
-                    .child(
-                        Icon::new("exclamationmark.triangle.fill")
-                            .size(10.)
-                            .color(colors.pending),
-                    )
-                    .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        if feed {
-                            return;
-                        }
-                        settings_host.open_settings(Some("liveFolders"), None, cx);
-                    }),
-            )
-        })
-        .child(trailing)
-        .on_click(move |_, _, cx| {
-            super::update_folder(
-                &toggle_id,
-                FolderPatch {
-                    collapsed: Some(!collapsed),
-                    ..Default::default()
+    let problem = error.map(|error| {
+        let words = bay_live::refresh::error_text(error.kind, &error.source);
+        let id = format!("live-error:{folder_id}");
+        let symbol = "exclamationmark.triangle.fill";
+        if feed {
+            let icon = Icon::new(symbol)
+                .size(TextRole::Support.size())
+                .color(ink(r.problem));
+            return mark(id, words, icon).into_any_element();
+        }
+        let host = ctx.host.clone();
+        let warned = Roles {
+            icon: r.problem,
+            ..*r
+        };
+        in_row(
+            IconButton::new(SharedString::from(id), symbol, words, &warned).on_click(
+                move |_, _, cx| {
+                    cx.stop_propagation();
+                    host.open_settings(Some("liveFolders"), None, cx);
                 },
-                cx,
-            );
-        })
-        .on_mouse_down(MouseButton::Right, move |_, _, cx| {
-            cx.stop_propagation();
-            super::menus::folder_menu(&menu_host, &menu_window, &menu_folder, cx);
-        })
+            ),
+        )
         .into_any_element()
+    });
+    let spoken = format!(
+        "{}, {}",
+        folder.name,
+        if collapsed { "collapsed" } else { "expanded" }
+    );
+    pressed(
+        row(format!("live-header:{folder_id}"), spoken, look),
+        look.roles,
+    )
+    .group(GROUP)
+    .child(leading)
+    .child(name)
+    .children(problem)
+    .child(trailing)
+    .on_click(move |_, _, cx| {
+        super::update_folder(
+            &toggle_id,
+            FolderPatch {
+                collapsed: Some(!collapsed),
+                ..Default::default()
+            },
+            cx,
+        );
+    })
+    .on_mouse_down(MouseButton::Right, move |_, _, cx| {
+        cx.stop_propagation();
+        super::menus::folder_menu(&menu_host, &menu_window, &menu_folder, cx);
+    })
+    .into_any_element()
 }
 
 fn item_icon(
     ctx: &BlockContext,
+    look: Look,
     item: &LiveItem,
     completion: Option<CompletionState>,
     cx: &mut App,
 ) -> AnyElement {
-    let colors = live_colors(ctx.theme.dark);
+    let colors = look.colors;
     if let Some(state) = completion {
         let (symbol, tone, _) = completion_glyph(state);
         return Icon::new(symbol)
@@ -541,69 +584,48 @@ fn item_icon(
     } else {
         item.url.clone()
     };
-    site_icon(&ctx.host, &site, item.icon.as_deref(), &ctx.theme, 16., cx)
+    site_icon(&ctx.host, &site, item.icon.as_deref(), &ctx.theme, ICON, cx)
 }
 
-fn trailing(
-    ctx: &BlockContext,
-    item: &LiveItem,
-    completion: Option<CompletionState>,
-) -> AnyElement {
-    let theme = &ctx.theme;
-    let colors = live_colors(theme.dark);
+/// What a row says at its end: how its item was completed, or what its pull request waits for.
+fn trailing(look: Look, item: &LiveItem, completion: Option<CompletionState>) -> AnyElement {
     if let Some(state) = completion {
-        let (_, tone, text) = completion_glyph(state);
-        return div()
-            .mr(px(4.))
-            .text_size(px(11.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(colors.named(tone))
-            .child(text)
+        let (_, _, words) = completion_glyph(state);
+        return text(TextRole::Badge, look.roles.text_second, words)
+            .mr(px(space::TIGHT))
             .into_any_element();
     }
     let Some(badge) = item.pr.as_ref().and_then(pr_badge) else {
         return div().into_any_element();
     };
     let (symbol, tone, tip) = badge.spec();
-    let mark: AnyElement = match symbol {
+    let tint = look.colors.named(tone);
+    let sign: AnyElement = match symbol {
         Some(symbol) => Icon::new(symbol)
             .size(11.)
             .weight(600)
-            .color(colors.named(tone))
+            .color(tint)
             .into_any_element(),
         None => div()
             .size(px(7.))
-            .rounded(px(3.5))
-            .bg(colors.named(tone))
-            .border(px(0.5))
-            .border_color(if theme.dark {
-                rgba(0x0000004d)
-            } else {
-                rgba(0x0000001a)
-            })
+            .rounded_full()
+            .bg(tint)
             .into_any_element(),
     };
-    div()
-        .id(SharedString::from(format!("badge:{}", item.id)))
-        .size(px(22.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .tooltip(bay_widgets::tooltip(tip))
-        .child(mark)
-        .into_any_element()
+    mark(format!("badge:{}", item.id), tip, sign).into_any_element()
 }
 
 fn item_row(
     ctx: &BlockContext,
+    look: Look,
     folder_id: &str,
     item: &LiveItem,
     indent: f32,
     y: f32,
     cx: &mut App,
 ) -> AnyElement {
-    let theme = &ctx.theme;
-    let colors = live_colors(theme.dark);
+    const GROUP: &str = "live-item";
+    let r = look.roles;
     let (tab, active) = {
         let b = ctx.host.store(cx);
         let tab = super::item_tab(b, &ctx.window_id, folder_id, &item.id);
@@ -624,7 +646,7 @@ fn item_row(
         (s.is_unread(folder_id, &item.id), completion)
     });
     let key = format!("{folder_id}|{}", item.id);
-    let icon = item_icon(ctx, item, completion, cx);
+    let icon = item_icon(ctx, look, item, completion, cx);
     let (open_host, open_window, open_folder, open_item) = (
         ctx.host.clone(),
         ctx.window_id.clone(),
@@ -641,130 +663,113 @@ fn item_row(
     let hover = ctx.hover.clone();
     let hover_key = key.clone();
     let row_y = ctx.row_y + y;
-    let close = tab.clone().filter(|_| completion.is_none()).map(|tab| {
+    let close = tab.filter(|_| completion.is_none()).map(|tab| {
         let host = ctx.host.clone();
-        div()
-            .id(SharedString::from(format!("live-close:{key}")))
+        let close = IconButton::new(
+            SharedString::from(format!("live-close:{key}")),
+            "xmark",
+            bay_widgets::tokens::hint("Close Tab (⌘W)", "Close Tab (Ctrl+W)"),
+            r,
+        )
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            let tab = tab.clone();
+            host.edit(cx, |b| b.close_tab(&tab));
+        });
+        on_hover(in_row(close), GROUP, look)
             .absolute()
             .right_0()
             .top_0()
-            .size(px(22.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(6.))
-            .invisible()
-            .group_hover("live-item", |d| d.visible())
-            .hover(|d| d.bg(color(&theme.toolbar_hover)))
-            .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
-                "Close Tab (⌘W)",
-                "Close Tab (Ctrl+W)",
-            )))
-            .child(
-                Icon::new("xmark")
-                    .size(10.)
-                    .weight(600)
-                    .color(color(&theme.icon)),
-            )
-            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
-            .on_click(move |_, _, cx| {
-                cx.stop_propagation();
-                let tab = tab.clone();
-                host.edit(cx, |b| b.close_tab(&tab));
-            })
     });
-    let has_close = close.is_some();
-    div()
-        .id(SharedString::from(format!("live-item:{key}")))
-        .group("live-item")
+    let end = trailing(look, item, completion);
+    let end = if close.is_some() {
+        off_hover(div(), GROUP, look).child(end)
+    } else {
+        div().child(end)
+    };
+    let spoken = if unread {
+        format!("{}, unread", item.title)
+    } else {
+        item.title.clone()
+    };
+    let title = if unread {
+        TextRole::Label
+    } else {
+        TextRole::Body
+    };
+    let position = item
+        .pr
+        .as_ref()
+        .and_then(|p| p.stack.as_ref())
+        .map(|s| s.position);
+    row(format!("live-item:{key}"), spoken, look)
+        .group(GROUP)
         .relative()
-        .h_full()
-        .w_full()
-        .pl(px(9. + indent))
-        .pr(px(6.))
-        .flex()
-        .items_center()
-        .rounded(px(10.))
-        .text_size(px(13.))
-        .role(gpui::Role::Button)
-        .aria_label(SharedString::from(item.title.clone()))
-        .when(active, |d| {
-            d.bg(color(&theme.tab_selected))
-                .border(px(1.))
-                .border_color(color(&theme.tab_selected_border[0]))
-                .shadow_sm()
-        })
-        .when(!active, |d| {
-            d.hover(|d| d.bg(color(&theme.tab_hover)))
-                .active(|d| d.bg(color(&theme.tab_pressed)))
+        .pl(px(LEAD + indent))
+        .aria_selected(active)
+        .map(|d| {
+            if active {
+                let edge = div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(px(row_corner()))
+                    .border(px(SelectedRow::border(r)))
+                    .shadow(raised(r))
+                    .border_color(ctx.selected.edge);
+                d.bg(ctx.selected.fill).child(edge)
+            } else {
+                pressed(d, r)
+            }
         })
         .when(unread, |d| {
             d.child(
                 div()
                     .absolute()
-                    .left(px(2. + indent))
-                    .size(px(5.))
-                    .rounded(px(2.5))
-                    .bg(colors.pip),
+                    .left(px(indent))
+                    .size(px(PIP))
+                    .rounded_full()
+                    .bg(ink(r.accent)),
             )
         })
         .child(
             div()
-                .size(px(16.))
+                .flex_none()
+                .size(px(ICON))
                 .flex()
                 .items_center()
                 .justify_center()
                 .child(icon),
         )
-        .child(
-            label(item.title.clone())
-                .ml(px(5.))
-                .when(unread, |d| d.font_weight(gpui::FontWeight::MEDIUM))
-                .text_color(color(if active {
-                    &theme.tab_selected_text
-                } else if completion.is_some() {
-                    &theme.text_secondary
-                } else {
-                    &theme.text_tab
-                })),
-        )
-        .when_some(
-            item.pr
-                .as_ref()
-                .and_then(|p| p.stack.as_ref())
-                .map(|s| s.position),
-            |d, position| {
-                d.child(
-                    div()
-                        .ml(px(4.))
-                        .min_w(px(16.))
-                        .h(px(16.))
-                        .px(px(4.))
-                        .rounded(px(5.))
-                        .bg(colors.chip)
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_size(px(10.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(position.to_string())),
-                )
-            },
-        )
+        .child(label(title, item.title.clone()).text_color(if active {
+            ctx.selected.text
+        } else if completion.is_some() {
+            ink(r.text_second)
+        } else {
+            ink(r.text)
+        }))
+        .children(position.map(|position| {
+            text(TextRole::Badge, r.text_second, position.to_string())
+                .flex_none()
+                .ml(px(space::TIGHT))
+                .min_w(px(ICON))
+                .h(px(ICON))
+                .px(px(space::TIGHT))
+                .rounded(px(corner::MARK))
+                .bg(ink(r.selected))
+                .flex()
+                .items_center()
+                .justify_center()
+        }))
         .child(
             div()
                 .relative()
-                .min_w(px(22.))
-                .h(px(22.))
+                .flex_none()
+                .min_w(px(SLOT))
+                .h(px(SLOT))
                 .flex()
                 .items_center()
                 .justify_end()
-                .child(
-                    div()
-                        .when(has_close, |d| d.group_hover("live-item", |d| d.invisible()))
-                        .child(trailing(ctx, item, completion)),
-                )
+                .child(end)
                 .children(close),
         )
         .when(completion.is_none(), |d| {
@@ -798,59 +803,40 @@ fn item_row(
         .into_any_element()
 }
 
-fn small_row(id: String, theme: &Theme) -> gpui::Stateful<gpui::Div> {
-    div()
-        .id(SharedString::from(id))
-        .h_full()
-        .w_full()
-        .pl(px(9.))
-        .flex()
-        .items_center()
-        .rounded(px(8.))
-        .text_size(px(12.))
-        .text_color(color(&theme.text_secondary))
+/// The symbol a smaller row starts with.
+fn lead(symbol: &'static str, roles: &Roles) -> Icon {
+    Icon::new(symbol).size(11.).color(ink(roles.icon))
 }
 
-fn stack_row(
-    ctx: &BlockContext,
-    id: &str,
-    repo: &str,
-    count: usize,
-    collapsed: bool,
-) -> AnyElement {
-    let theme = &ctx.theme;
-    let t = tokens(theme.dark);
-    let name = repo.split('/').nth(1).unwrap_or(repo).to_owned();
+/// `label` of a smaller row, in the second color.
+fn quiet(words: impl Into<SharedString>, roles: &Roles) -> Div {
+    label(TextRole::Support, words).text_color(ink(roles.text_second))
+}
+
+fn stack_row(look: Look, id: &str, repo: &str, count: usize, collapsed: bool) -> AnyElement {
+    let r = look.roles;
+    let name = repo.split('/').nth(1).unwrap_or(repo);
     let stack = id.to_owned();
-    small_row(format!("live-stack:{id}"), theme)
-        .pr(px(8.))
-        .hover(|d| d.bg(color(&theme.row_hover)))
-        .role(gpui::Role::Button)
-        .aria_label(if collapsed {
-            "Expand pull request stack"
-        } else {
-            "Collapse pull request stack"
-        })
+    let spoken = if collapsed {
+        "Expand pull request stack"
+    } else {
+        "Collapse pull request stack"
+    };
+    pressed(row(format!("live-stack:{id}"), spoken, look), r)
+        .child(lead("square.stack.3d.up", r))
+        .child(quiet(format!("{name} stack"), r))
+        .child(pill(count, 16., r).mr(px(space::TIGHT)))
         .child(
-            Icon::new("square.stack.3d.up")
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
-        .child(
-            label(format!("{name} stack"))
-                .ml(px(5.))
-                .font_weight(gpui::FontWeight::MEDIUM),
-        )
-        .child(pill(count, 16., t.count_pill, theme).mr(px(4.)))
-        .child(
-            Icon::new(if collapsed {
-                "chevron.right"
-            } else {
-                "chevron.down"
-            })
-            .size(9.)
-            .weight(600)
-            .color(color(&theme.text_secondary)),
+            div().flex_none().w(px(SLOT)).flex().justify_center().child(
+                Icon::new(if collapsed {
+                    "chevron.right"
+                } else {
+                    "chevron.down"
+                })
+                .size(9.)
+                .weight(600)
+                .color(ink(r.icon)),
+            ),
         )
         .on_click(move |_, _, cx| {
             super::change(cx, |s| {
@@ -860,22 +846,13 @@ fn stack_row(
         .into_any_element()
 }
 
-fn more_row(ctx: &BlockContext, folder_id: &str, section: &str, count: usize) -> AnyElement {
-    let theme = &ctx.theme;
+fn more_row(look: Look, folder_id: &str, section: &str, count: usize) -> AnyElement {
+    let r = look.roles;
     let key = format!("{folder_id}:{section}");
-    small_row(format!("live-more:{key}"), theme)
-        .hover(|d| d.bg(color(&theme.row_hover)))
-        .role(gpui::Role::Button)
-        .child(
-            Icon::new("ellipsis")
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
-        .child(
-            div()
-                .ml(px(5.))
-                .child(SharedString::from(format!("Show {count} More"))),
-        )
+    let title = SharedString::from(format!("Show {count} More"));
+    pressed(row(format!("live-more:{key}"), title.clone(), look), r)
+        .child(lead("ellipsis", r))
+        .child(quiet(title, r))
         .on_click(move |_, _, cx| {
             super::change(cx, |s| {
                 s.show_all.insert(key.clone(), true);
@@ -884,9 +861,8 @@ fn more_row(ctx: &BlockContext, folder_id: &str, section: &str, count: usize) ->
         .into_any_element()
 }
 
-fn note(ctx: &BlockContext, folder_id: &str) -> AnyElement {
-    let theme = &ctx.theme;
-    let colors = live_colors(theme.dark);
+fn note(ctx: &BlockContext, look: Look, folder_id: &str) -> AnyElement {
+    let r = look.roles;
     let (status, kind) = read(|s| {
         (
             s.status.get(folder_id).cloned(),
@@ -899,7 +875,7 @@ fn note(ctx: &BlockContext, folder_id: &str) -> AnyElement {
     });
     let error = status.and_then(|s| s.error);
     let feed = kind == Some(bay_live::FolderKind::Feed);
-    let (text, symbol) = if feed && read(|s| s.folders[folder_id].feed_paused()) {
+    let (words, symbol) = if feed && read(|s| s.folders[folder_id].feed_paused()) {
         ("Refresh paused".to_owned(), None)
     } else if loading {
         ("Loading…".to_owned(), Some("arrow.triangle.2.circlepath"))
@@ -921,55 +897,57 @@ fn note(ctx: &BlockContext, folder_id: &str) -> AnyElement {
             None,
         )
     };
+    let words = SharedString::from(words);
     let host = ctx.host.clone();
-    small_row(format!("live-note:{folder_id}"), theme)
-        .pr(px(6.))
-        .gap(px(6.))
-        .when(error.is_some() && !feed, |d| {
-            d.hover(|d| d.bg(color(&theme.row_hover)))
-                .on_click(move |_, _, cx| host.open_settings(Some("liveFolders"), None, cx))
-        })
-        .when_some(symbol, |d, symbol| {
-            d.child(Icon::new(symbol).size(10.).color(if loading {
-                color(&theme.text_secondary)
+    let opens = error.is_some() && !feed;
+    row(format!("live-note:{folder_id}"), words.clone(), look)
+        .map(|d| {
+            if opens {
+                pressed(d, r).on_click(move |_, _, cx| {
+                    host.open_settings(Some("liveFolders"), None, cx);
+                })
             } else {
-                colors.pending
-            }))
+                d.role(gpui::Role::Status)
+            }
         })
+        .gap(px(space::LABEL))
+        .children(symbol.map(|symbol| {
+            Icon::new(symbol)
+                .size(10.)
+                .color(ink(if loading { r.icon } else { r.problem }))
+        }))
         .child(
-            div()
+            text(TextRole::Support, r.text_second, words)
                 .flex_1()
                 .min_w_0()
-                .line_clamp(2)
-                .child(SharedString::from(text)),
+                .line_clamp(2),
         )
         .into_any_element()
 }
 
-fn completed_footer(ctx: &BlockContext, folder_id: &str, count: usize) -> AnyElement {
-    let theme = &ctx.theme;
+fn completed_footer(look: Look, folder_id: &str, count: usize) -> AnyElement {
+    let r = look.roles;
     let open = with(|m| m.completed_open.contains(folder_id)) == Some(true);
-    let folder = folder_id.to_owned();
-    small_row(format!("live-completed:{folder_id}"), theme)
-        .when(open, |d| d.bg(color(&theme.row_hover)))
-        .child(
-            Icon::new("checkmark.circle")
-                .size(11.)
-                .color(color(&theme.text_secondary)),
-        )
-        .child(
-            div()
-                .ml(px(5.))
-                .child(SharedString::from(format!("{count} Completed"))),
-        )
+    let (folder, pressed_folder) = (folder_id.to_owned(), folder_id.to_owned());
+    let title = SharedString::from(format!("{count} Completed"));
+    row(format!("live-completed:{folder_id}"), title.clone(), look)
+        .aria_expanded(open)
+        .when(open, |d| d.bg(ink(r.hovered)))
+        .child(lead("checkmark.circle", r))
+        .child(quiet(title, r))
         .on_hover(move |hovered, _, cx| footer_hover(&folder, *hovered, cx))
+        .on_click(move |_, _, cx| footer_hover(&pressed_folder, true, cx))
         .into_any_element()
 }
 
-fn completed_row(ctx: &BlockContext, folder_id: &str, c: &bay_live::CompletedItem) -> AnyElement {
-    let theme = &ctx.theme;
-    let colors = live_colors(theme.dark);
-    let (symbol, tone, _) = completion_glyph(c.state);
+fn completed_row(
+    ctx: &BlockContext,
+    look: Look,
+    folder_id: &str,
+    c: &bay_live::CompletedItem,
+) -> AnyElement {
+    let r = look.roles;
+    let (symbol, tone, state) = completion_glyph(c.state);
     let (host, window, folder, item) = (
         ctx.host.clone(),
         ctx.window_id.clone(),
@@ -977,13 +955,15 @@ fn completed_row(ctx: &BlockContext, folder_id: &str, c: &bay_live::CompletedIte
         c.item.clone(),
     );
     let hover_folder = folder_id.to_owned();
-    small_row(format!("live-done:{folder_id}|{}", c.item.id), theme)
-        .pr(px(8.))
-        .opacity(0.75)
-        .active(|d| d.bg(color(&theme.tab_pressed)))
-        .child(Icon::new(symbol).size(12.).color(colors.named(tone)))
-        .child(label(c.item.title.clone()).ml(px(5.)).text_size(px(12.5)))
-        .on_hover(move |hovered, _, cx| footer_hover(&hover_folder, *hovered, cx))
-        .on_click(move |_, _, cx| super::open_item(&host, &window, &folder, &item, false, cx))
-        .into_any_element()
+    let title = SharedString::from(c.item.title.clone());
+    let spoken = format!("{title}, {state}");
+    pressed(
+        row(format!("live-done:{folder_id}|{}", c.item.id), spoken, look),
+        r,
+    )
+    .child(Icon::new(symbol).size(12.).color(look.colors.named(tone)))
+    .child(quiet(title, r))
+    .on_hover(move |hovered, _, cx| footer_hover(&hover_folder, *hovered, cx))
+    .on_click(move |_, _, cx| super::open_item(&host, &window, &folder, &item, false, cx))
+    .into_any_element()
 }

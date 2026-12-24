@@ -1,36 +1,43 @@
-//! The downloads panel (components/downloads/DownloadsPanel.tsx): the window's downloads as a palette over the page,
-//! searched as typed and filtered by kind, ↩ for the selected file (open, pause, resume, remove) and ⌘K for the rest.
+//! The quick Downloads panel: the window's downloads as a palette over the page, searched as typed and filtered by kind,
+//! ↩ for the selected file and ⌘K for everything else. Its rows and actions are the Library's.
 
-use bay_platform::files::FileAction;
-use bay_platform::files::file_action;
+use bay_host::HostExt;
 use bay_runtime::downloads::{
-    FILTERS, Filter, Primary, download_status, is_finished, primary_of, primary_title, progress,
-    shown_in,
+    FILTERS, Filter, Primary, is_finished, primary_of, primary_title, shown_in,
 };
-use bay_runtime::history_page::host_label;
+use bay_runtime::palette_menu;
 use bay_state::model::Download;
+use bay_theme::design::{Roles, TextRole, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::Icon;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{GlassPanel, Icon, color};
-use gpui::AnimationExt as _;
+use bay_widgets::tokens::hint;
+use bay_widgets::ui::{
+    Button, ButtonKind, ListRow, Notice, Select, Surface, ink, style_field, surface_look,
+    surface_presence,
+};
 use gpui::{
-    App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Render, ScrollHandle, SharedString, StatefulInteractiveElement,
-    Styled, Window, actions, deferred, div, prelude::FluentBuilder, px, relative,
+    AnyElement, App, AppContext, Context, Entity, FocusHandle, Focusable, InteractiveElement,
+    IntoElement, KeyBinding, ParentElement, Render, ScrollHandle, SharedString,
+    StatefulInteractiveElement, Styled, Window, actions, deferred, div, prelude::FluentBuilder, px,
 };
 use serde_json::{Value, json};
 
 mod menu;
 
-use super::downloads::file_icon_element;
-use super::page_theme;
-use crate::Host;
-use crate::file_presence::download_there;
-use bay_host::HostExt;
+use bay_parts::downloads::actions::{self as download, Place};
+use bay_parts::downloads::download_row;
+use bay_parts::page::{Host, page_behind, page_theme};
 
-const FIELD: f32 = 58.;
-const FOOTER: f32 = 44.;
-const ROW: f32 = 44.;
-const LIST_TOP: f32 = 4.;
+const WIDTH: f32 = 760.;
+/// The panel's height, in the window's room: what its rows take, with space for a word where there are none.
+const HEIGHT: std::ops::RangeInclusive<f32> = 208. ..=560.;
+/// Its height with nothing downloaded yet.
+const EMPTY: f32 = 288.;
+const HEAD: f32 = 52.;
+const FOOT: f32 = 44.;
+/// How far it rises as it opens.
+const RISE: f32 = 6.;
 const ASK_PREF: &str = "download.prompt_for_download";
 
 actions!(
@@ -84,22 +91,14 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     keys
 }
 
-/// Where downloads land: the scratch folder a check names, else ~/Downloads.
-fn downloads_folder() -> Option<String> {
-    std::env::var("BAY_DOWNLOADS_DIR")
-        .ok()
-        .filter(|d| !d.is_empty())
-        .or_else(|| {
-            std::env::var("HOME")
-                .ok()
-                .map(|home| format!("{home}/Downloads"))
-        })
-}
-
-fn open_downloads_folder() {
-    if let Some(folder) = downloads_folder() {
-        file_action(FileAction::Open, &folder);
-    }
+/// How tall the panel is for `count` downloads in a window `window` tall.
+fn panel_height(count: usize, window: f32) -> f32 {
+    let wanted = match count {
+        0 => EMPTY,
+        n => HEAD + n as f32 * ListRow::TALL + 2. * space::LABEL + FOOT,
+    };
+    let most = (window - 2. * space::WIDE).min(*HEIGHT.end());
+    wanted.min(most).max(*HEIGHT.start())
 }
 
 pub struct DownloadsPanel {
@@ -112,20 +111,20 @@ pub struct DownloadsPanel {
     /// Whether the panel showed last time the store changed, to start over when it opens.
     shown: bool,
     revealed: Option<String>,
+    /// The most downloads there were since it opened. It keeps their room, so it doesn't shrink under the pointer.
+    most: usize,
     /// "Ask Where to Save Each File", once the engine has said.
     ask_where: Option<bool>,
     scroll: ScrollHandle,
-    /// ⌘K's or ⌘P's menu, drawn in the palette.
+    /// ⌘K's or ⌘P's menu, drawn in the panel.
     menu: Option<menu::PaletteMenu>,
-    /// The download named by the current Actions menu, independent of row insertions.
-    action_download: Option<String>,
-    /// How many times it has opened: each opening plays its entrance again.
+    /// How many times it has opened: each opening has its own glass.
     opened: usize,
 }
 
 impl DownloadsPanel {
     pub fn new(host: Host, window_id: String, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let field = cx.new(|cx| TextInput::new("Search downloads…", cx));
+        let field = cx.new(|cx| TextInput::new("Search downloads", cx));
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
             this.selected = 0;
             cx.notify();
@@ -142,11 +141,11 @@ impl DownloadsPanel {
             selected: 0,
             shown: false,
             revealed: None,
+            most: 0,
             opened: 0,
             ask_where: None,
             scroll: ScrollHandle::new(),
             menu: None,
-            action_download: None,
         }
     }
 
@@ -171,8 +170,8 @@ impl DownloadsPanel {
         if open && (!was_shown || destination.is_some() && destination != self.revealed) {
             self.revealed.clone_from(&destination);
             self.opened += 1;
+            self.most = 0;
             self.menu = None;
-            bay_new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
             self.filter = Filter::All;
             self.selected = 0;
             self.field.update(cx, |f, cx| f.set_text("", cx));
@@ -201,7 +200,6 @@ impl DownloadsPanel {
 
     fn read_ask_where(&mut self, cx: &mut Context<Self>) {
         let profile = self.profile(cx);
-        let this = cx.entity().downgrade();
         let (tx, rx) = futures::channel::oneshot::channel::<Value>();
         self.host.call_engine(
             "nn_prefs_get",
@@ -212,7 +210,7 @@ impl DownloadsPanel {
                 let _ = tx.send(answer);
             }),
         );
-        cx.spawn(async move |_, cx| {
+        cx.spawn(async move |this, cx| {
             if let Ok(answer) = rx.await {
                 let value = answer.get("value").and_then(Value::as_bool);
                 let _ = this.update(cx, |this, cx| {
@@ -239,47 +237,53 @@ impl DownloadsPanel {
         rows.get(at).cloned()
     }
 
-    fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+    fn dismiss(&mut self, _: &Dismiss, _: &mut Window, cx: &mut Context<Self>) {
         if !self.field.read(cx).text().is_empty() {
             self.field.update(cx, |f, cx| f.set_text("", cx));
             self.selected = 0;
             return cx.notify();
         }
-        self.close(window, cx);
+        self.close(cx);
     }
 
-    fn close(&mut self, _: &mut Window, cx: &mut Context<Self>) {
+    fn close(&mut self, cx: &mut Context<Self>) {
         let w = self.window_id.clone();
         self.host.edit(cx, |b| b.set_downloads_open(&w, false));
     }
 
-    fn command(&self, command: &str, id: &str, cx: &mut App) {
-        self.host.download_command(command, id, cx);
+    /// Runs an action on the selected download that has no menu to say how it went.
+    fn run(&mut self, d: &Download, choice: &str, cx: &mut Context<Self>) {
+        download::run_in_list(&self.host, &self.window_id, d, choice, Place::Panel, cx);
+    }
+
+    fn open_folder(&mut self, cx: &mut Context<Self>) {
+        let failed = download::toast_failure(&self.host, &self.window_id);
+        download::open_folder(cx, failed);
+    }
+
+    fn show_all(&mut self, cx: &mut Context<Self>) {
+        self.close(cx);
+        download::show_all(&self.host, &self.window_id, cx);
     }
 
     fn submit(&mut self, _: &Submit, _: &mut Window, cx: &mut Context<Self>) {
-        let d = self.current(cx);
-        let exists = d
-            .as_ref()
-            .is_some_and(|d| !is_finished(d) || file_action(FileAction::Exists, &d.path));
-        match (primary_of(d.as_ref(), exists), d) {
-            (Primary::Folder, _) => open_downloads_folder(),
-            (Primary::Open, Some(d)) => {
-                file_action(FileAction::Open, &d.path);
-            }
-            (Primary::Pause, Some(d)) => self.command("pause", &d.id, cx),
-            (Primary::Resume, Some(d)) => self.command("resume", &d.id, cx),
-            (Primary::Remove, Some(d)) => self.host.edit(cx, |b| b.remove_download(&d.id)),
-            _ => {}
-        }
+        let Some(d) = self.current(cx) else {
+            return self.open_folder(cx);
+        };
+        let choice = match primary_of(Some(&d), download::file_exists(&d)) {
+            Primary::Folder => return self.open_folder(cx),
+            Primary::Open => "open",
+            Primary::Pause => "pause",
+            Primary::Resume => "resume",
+            Primary::Remove => "remove",
+        };
+        self.run(&d, choice, cx);
     }
 
     fn reveal(&mut self, _: &Reveal, _: &mut Window, cx: &mut Context<Self>) {
-        match self.current(cx) {
-            Some(d) if is_finished(&d) => {
-                file_action(FileAction::Reveal, &d.path);
-            }
-            _ => open_downloads_folder(),
+        match self.current(cx).filter(is_finished) {
+            Some(d) => self.run(&d, "reveal", cx),
+            None => self.open_folder(cx),
         }
     }
 
@@ -296,7 +300,7 @@ impl DownloadsPanel {
 
     fn copy_link(&mut self, _: &CopyLink, _: &mut Window, cx: &mut Context<Self>) {
         if let Some(d) = self.current(cx) {
-            bay_widgets::copy_text(&d.url, cx);
+            self.run(&d, "copy", cx);
         }
     }
 
@@ -305,301 +309,47 @@ impl DownloadsPanel {
             return;
         }
         if let Some(d) = self.current(cx).filter(|d| d.state != "downloading") {
-            self.host.edit(cx, |b| b.remove_download(&d.id));
+            self.run(&d, "remove", cx);
         }
     }
 
-    /// ⌘P: the kinds of file to show, in the palette's menu.
+    /// ⌘P: the kinds of file to show.
     fn filters(&mut self, _: &Filters, window: &mut Window, cx: &mut Context<Self>) {
-        let actions = bay_runtime::palette_menu::filter_actions(self.filter);
-        self.open_menu(menu::MenuKind::Filter, "Show".into(), actions, window, cx);
+        let actions = palette_menu::filter_actions(self.filter);
+        self.open_menu(menu::MenuFor::Filter, "Show".into(), actions, window, cx);
     }
 
-    /// ⌘K: what can be done with the selected download, then the panel's own (downloadActions), in the palette's
-    /// menu.
+    /// ⌘K: what can be done with the selected download, then the panel's own.
     fn actions(&mut self, _: &Actions, window: &mut Window, cx: &mut Context<Self>) {
         if self.menu.as_ref().is_some_and(|menu| !menu.closing) {
             return self.close_menu(window, cx);
         }
         let d = self.current(cx);
-        let exists = d
-            .as_ref()
-            .is_some_and(|d| is_finished(d) && file_action(FileAction::Exists, &d.path));
-        let when_done = d
-            .as_ref()
-            .is_some_and(|d| self.host.open_when_done(&d.id, cx));
-        let tidy = d
-            .as_ref()
-            .and_then(|d| super::tidy_name::suggestion(&self.host, d, cx));
         let clearable = self
             .host
             .store(cx)
             .downloads_in(&self.window_id)
             .iter()
             .any(|x| x.state != "downloading");
-        let actions = bay_runtime::palette_menu::download_actions(
-            d.as_ref(),
-            exists,
-            when_done,
-            tidy.as_ref().map(|t| t.filename.as_str()),
+        let mut actions = d
+            .as_ref()
+            .map(|d| download::offered(&self.host, d, cx))
+            .unwrap_or_default();
+        actions.extend(palette_menu::panel_actions(
+            d.is_none(),
             self.ask_where,
             clearable,
-        )
-        .into_iter()
-        .map(|mut action| {
-            action.hint = action.hint.as_deref().map(|h| {
-                match h {
-                    "⌘↩" => bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"),
-                    "⇧⌘C" => bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C"),
-                    "⇧⌫" => bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"),
-                    "⌘K" => bay_widgets::tokens::hint("⌘K", "Ctrl+K"),
-                    other => other,
-                }
-                .to_owned()
-            });
-            action
-        })
-        .collect();
+        ));
+        for action in &mut actions {
+            action.hint = action.hint.take().map(menu::system_hint);
+        }
         let title = d
             .as_ref()
             .map(|d| d.filename.clone())
-            .filter(|f| !f.is_empty())
+            .filter(|name| !name.is_empty())
             .unwrap_or_else(|| "Downloads".into());
-        self.action_download = d.as_ref().map(|d| d.id.clone());
-        self.open_menu(menu::MenuKind::Actions, title, actions, window, cx);
-    }
-
-    /// An action of ⌘K's menu, on the download it was opened for.
-    fn run_action(&mut self, choice: &str, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let d = self.action_download.as_deref().and_then(|id| {
-            self.host
-                .store(cx)
-                .downloads_in(&self.window_id)
-                .into_iter()
-                .find(|download| download.id == id)
-                .cloned()
-        });
-        if d.is_none() && !matches!(choice, "folder" | "ask" | "clear") {
-            return self.action_failed("This download is no longer available.", cx);
-        }
-        let (path, url, id) = d
-            .as_ref()
-            .map(|d| (d.path.clone(), d.url.clone(), d.id.clone()))
-            .unwrap_or_default();
-        match choice {
-            "pause" | "resume" | "cancel" => {
-                let profile = d
-                    .as_ref()
-                    .and_then(|download| {
-                        download
-                            .extra
-                            .get("engineProfile")
-                            .and_then(Value::as_str)
-                            .map(str::to_owned)
-                            .or_else(|| download.profile.clone())
-                    })
-                    .unwrap_or_default();
-                return self.engine_action(
-                    &format!("nn_downloads_{choice}"),
-                    &profile,
-                    json!({"id": id}),
-                    window,
-                    cx,
-                    |_| (),
-                );
-            }
-            "whenDone" => self.host.toggle_open_when_done(&id, cx),
-            "tidy" => {
-                if let Some(d) = &d
-                    && let Some(t) = super::tidy_name::suggestion(&self.host, d, cx)
-                {
-                    self.host.rename_by_hand(d, &t, &self.window_id, cx);
-                }
-            }
-            "open" | "reveal" | "copyFile" => {
-                let (action, message) = match choice {
-                    "open" => (FileAction::Open, "The file couldn't be opened."),
-                    "reveal" => (FileAction::Reveal, "The file couldn't be shown in Finder."),
-                    _ => (FileAction::Copy, "The file couldn't be copied."),
-                };
-                return self.file_action(action, &path, message, window, cx, |_, _| ());
-            }
-            "copyPath" => bay_widgets::copy_text(&path, cx),
-            "copy" => bay_widgets::copy_text(&url, cx),
-            "trash" => {
-                return self.file_action(
-                    FileAction::Trash,
-                    &path,
-                    "The file couldn't be moved to Trash.",
-                    window,
-                    cx,
-                    move |view, cx| view.host.edit(cx, |b| b.remove_download(&id)),
-                );
-            }
-            "remove" => self.host.edit(cx, |b| b.remove_download(&id)),
-            "folder" => {
-                let Some(folder) = downloads_folder() else {
-                    return self.action_failed("The Downloads folder couldn't be opened.", cx);
-                };
-                return self.file_action(
-                    FileAction::Open,
-                    &folder,
-                    "The Downloads folder couldn't be opened.",
-                    window,
-                    cx,
-                    |_, _| (),
-                );
-            }
-            "ask" => {
-                let next = !self.ask_where.unwrap_or(false);
-                return self.engine_action(
-                    "nn_prefs_set",
-                    &self.profile(cx),
-                    json!({"name": ASK_PREF, "value": next}),
-                    window,
-                    cx,
-                    move |this| this.ask_where = Some(next),
-                );
-            }
-            "clear" => {
-                let w = self.window_id.clone();
-                self.host.edit(cx, |b| b.clear_downloads(Some(&w)));
-            }
-            _ => {}
-        }
-        cx.notify();
-        true
-    }
-
-    /// Keeps the menu open until an engine action answers; a late reply never closes a different menu.
-    fn engine_action(
-        &mut self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        applied: impl FnOnce(&mut Self) + 'static,
-    ) -> bool {
-        let host = self.host.clone();
-        self.menu_action(
-            |done, cx| {
-                host.call_engine(
-                    name,
-                    profile,
-                    args,
-                    cx,
-                    Box::new(move |answer| {
-                        let failed = answer.is_null()
-                            || answer.get("error").is_some()
-                            || answer.get("ok") == Some(&Value::Bool(false));
-                        done(if failed {
-                            Err(answer
-                                .get("error")
-                                .and_then(Value::as_str)
-                                .unwrap_or("That action couldn't be completed. Try again.")
-                                .to_owned())
-                        } else {
-                            Ok(())
-                        });
-                    }),
-                );
-            },
-            window,
-            cx,
-            move |this, _| applied(this),
-        )
-    }
-
-    fn file_action(
-        &mut self,
-        action: FileAction,
-        path: &str,
-        message: &str,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        applied: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
-    ) -> bool {
-        let message = message.to_owned();
-        self.menu_action(
-            |done, _| {
-                bay_platform::files::perform(action, path, move |ok| {
-                    done(if ok { Ok(()) } else { Err(message) });
-                })
-            },
-            window,
-            cx,
-            applied,
-        )
-    }
-
-    /// File and engine replies share the same menu identity and pending/error lifecycle.
-    fn menu_action(
-        &mut self,
-        start: impl FnOnce(Box<dyn FnOnce(Result<(), String>)>, &mut Context<Self>),
-        window: &mut Window,
-        cx: &mut Context<Self>,
-        applied: impl FnOnce(&mut Self, &mut Context<Self>) + 'static,
-    ) -> bool {
-        let Some(menu) = self.menu.as_mut().filter(|menu| !menu.closing) else {
-            return false;
-        };
-        let field = menu.list.field.clone();
-        menu.busy = true;
-        menu.error = None;
-        let (tx, rx) = futures::channel::oneshot::channel();
-        start(
-            Box::new(move |answer| {
-                let _ = tx.send(answer);
-            }),
-            cx,
-        );
-        let handle = window.window_handle();
-        cx.spawn(async move |this, cx| {
-            let answer = rx.await.unwrap_or_else(|_| {
-                Err("That action couldn't be completed. Try again.".to_owned())
-            });
-            let focus = this
-                .update(cx, |this, cx| {
-                    let current = this
-                        .menu
-                        .as_ref()
-                        .is_some_and(|menu| menu.list.field == field && !menu.closing);
-                    if let Err(message) = answer {
-                        if current && let Some(menu) = this.menu.as_mut() {
-                            menu.busy = false;
-                            menu.error = Some(message);
-                            cx.notify();
-                        }
-                        return None;
-                    }
-                    applied(this, cx);
-                    cx.notify();
-                    if current {
-                        this.menu = None;
-                        Some(this.field.focus_handle(cx))
-                    } else {
-                        None
-                    }
-                })
-                .ok()
-                .flatten();
-            if let Some(focus) = focus {
-                let _ = cx.update_window(handle, |_, window, cx| window.focus(&focus, cx));
-            }
-        })
-        .detach();
-        cx.notify();
-        false
-    }
-
-    fn action_failed(&mut self, message: &str, cx: &mut Context<Self>) -> bool {
-        if let Some(menu) = self.menu.as_mut() {
-            menu.busy = false;
-            menu.error = Some(message.to_owned());
-        }
-        cx.notify();
-        false
+        let on = menu::MenuFor::Actions(d.map(|d| d.id));
+        self.open_menu(on, title, actions, window, cx);
     }
 }
 
@@ -611,518 +361,219 @@ impl Focusable for DownloadsPanel {
 
 impl Render for DownloadsPanel {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if !self.is_open(cx) {
+        let open = self.is_open(cx);
+        let role = SurfaceRole::Palette;
+        let key = SharedString::from(format!("downloads-shown:{}", self.window_id));
+        let Some(shown) = surface_presence(key, role, open, window, cx) else {
+            self.menu = None;
             return div().into_any_element();
-        }
+        };
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
-        let placeholder = color(&theme.placeholder);
-        self.field.update(cx, |field, cx| {
-            field.style(placeholder.into(), 20., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
-        let reduced = bay_new_tab::motion::reduced(cx);
+        let look = surface_look(role, &theme, window);
+        let r = look.roles;
+        style_field(&self.field, &r, cx);
+
         let viewport = window.viewport_size();
         let (vw, vh) = (f32::from(viewport.width), f32::from(viewport.height));
-        let width = (vw - 32.).min(760.);
-        let height = (vh - 56.).clamp(240., 560.);
+        let width = (vw - 2. * space::BLOCK).min(WIDTH);
+        let count = self.host.store(cx).downloads_in(&self.window_id).len();
+        self.most = self.most.max(count);
+        // Once the last one's gone, there's room for the words that say so.
+        let height = panel_height(self.most, vh).max(panel_height(count, vh));
+        let top = ((vh - height) / 2.).max(space::BLOCK) + RISE * (1. - shown);
+
         let rows = self.rows(cx);
-        let any = !self.host.store(cx).downloads_in(&self.window_id).is_empty();
         let selected = self.selected.min(rows.len().saturating_sub(1));
         let current = rows.get(selected);
-        let exists = current.is_some_and(|d| download_there(d, cx));
-        let primary = primary_of(current, exists);
+        let primary = primary_of(
+            current,
+            current.is_some_and(|d| download::shown_there(d, cx)),
+        );
+        let content = div()
+            .h(px(height))
+            .flex()
+            .flex_col()
+            .child(self.head(&r, cx))
+            .child(match rows.is_empty() {
+                true => self.nothing(&r, count > 0, cx),
+                false => self.list(&r, &rows, selected, cx),
+            })
+            .child(foot(&r, primary, cx));
+        let id = SharedString::from(format!("downloads-surface:{}", self.opened));
+        let mut surface = Surface::new(id, &look).shown(shown).child(content);
+        if let Some(behind) = page_behind(self.host.store(cx), &self.window_id, &theme) {
+            surface = surface.behind(behind);
+        }
+        // A menu may be taller than a short panel: it goes on over the page, up to the window's edge.
+        let room = (vh + height) / 2. - space::BLOCK;
+        let menu = self.render_menu(&theme, (width, room), window, cx);
+
+        let panel = div()
+            .id("downloads-panel")
+            .absolute()
+            .inset_0()
+            .when(!open, |d| d.pointer_events_none())
+            .when(open, |d| {
+                d.key_context("DownloadsPanel")
+                    .track_focus(&self.focus)
+                    .on_action(cx.listener(Self::dismiss))
+                    .on_action(cx.listener(Self::submit))
+                    .on_action(cx.listener(Self::reveal))
+                    .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
+                    .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(-1, cx)))
+                    .on_action(cx.listener(Self::actions))
+                    .on_action(cx.listener(Self::filters))
+                    .on_action(cx.listener(Self::copy_link))
+                    .on_action(cx.listener(Self::remove_selected))
+                    .occlude()
+                    .role(gpui::Role::Dialog)
+                    .aria_label("Downloads")
+                    .child(
+                        div()
+                            .id("downloads-away")
+                            .absolute()
+                            .inset_0()
+                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+                    )
+            })
+            .child(
+                div()
+                    .id("downloads-palette")
+                    .absolute()
+                    .left(px((vw - width) / 2.))
+                    .top(px(top))
+                    .w(px(width))
+                    .h(px(height))
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(surface)
+                    .children(menu),
+            );
+        deferred(panel).with_priority(1).into_any_element()
+    }
+}
+
+impl DownloadsPanel {
+    /// The search field, and which kinds of file show.
+    fn head(&self, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
         let filter = FILTERS
             .iter()
-            .find(|(f, _, _)| *f == self.filter)
-            .copied()
-            .unwrap_or(FILTERS[0]);
-        let chip_fill = color(if theme.dark { "#FFFFFF0C" } else { "#00000006" });
-        let chip_edge = color(if theme.dark { "#FFFFFF16" } else { "#00000010" });
-
-        let field = div()
-            .h(px(FIELD))
+            .find(|(f, ..)| *f == self.filter)
+            .map_or(FILTERS[0].1, |(_, title, _)| title);
+        div()
             .flex_none()
+            .h(px(HEAD))
+            .px(px(space::ROW))
             .flex()
             .items_center()
-            .px(px(10.))
-            .gap(px(6.))
+            .gap(px(space::ITEM))
+            .border_b(px(1.))
+            .border_color(ink(r.separator))
             .child(
-                div()
-                    .id("downloads-close")
-                    .tooltip(bay_widgets::tooltip("Close (Esc)"))
-                    .size(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(8.))
-                    .hover(|s| s.bg(color(&theme.row_hover)))
-                    .on_click(cx.listener(|this, _, window, cx| this.close(window, cx)))
-                    .child(
-                        Icon::new("chevron.left")
-                            .size(14.)
-                            .weight(600)
-                            .color(color(&theme.text_secondary)),
+                Icon::new("magnifyingglass")
+                    .size(TextRole::PanelTitle.size())
+                    .color(ink(r.icon)),
+            )
+            .child(div().flex_1().min_w_0().child(self.field.clone()))
+            .child(
+                Select::new("downloads-filter", "Kind of file", filter, r)
+                    .choices(FILTERS.map(|(_, title, _)| title.into()))
+                    .about(Some(hint("⌘P", "Ctrl+P").into()))
+                    .on_click(
+                        cx.listener(|this, _, window, cx| this.filters(&Filters, window, cx)),
                     ),
             )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .text_size(px(20.))
-                    .child(self.field.clone()),
-            )
-            .child(
-                div()
-                    .id("downloads-filter")
-                    .tooltip(bay_widgets::tooltip(bay_widgets::tokens::hint(
-                        "Filter (⌘P)",
-                        "Filter (Ctrl+P)",
-                    )))
-                    .h(px(30.))
-                    .px(px(8.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(8.))
-                    .hover(|s| s.bg(color(&theme.row_hover)))
-                    .on_click(cx.listener(|this, _, window, cx| this.filters(&Filters, window, cx)))
-                    .child(
-                        Icon::new(filter.2)
-                            .size(14.)
-                            .color(color(&theme.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(14.))
-                            .text_color(color(&theme.text_secondary))
-                            .child(filter.1),
-                    )
-                    .child(
-                        Icon::new("chevron.down")
-                            .size(9.)
-                            .weight(600)
-                            .color(color(&theme.text_tertiary)),
-                    ),
-            );
+            .into_any_element()
+    }
 
-        let body = if rows.is_empty() {
-            empty(&theme, any).into_any_element()
+    fn nothing(&self, r: &Roles, any: bool, cx: &mut Context<Self>) -> AnyElement {
+        let notice = if any {
+            Notice::no_matches(r)
         } else {
-            let list = rows.iter().enumerate().map(|(index, d)| {
-                let id = d.id.clone();
-                panel_row(&theme, d, index == selected, cx)
-                    .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
-                        if *hovered && this.selected != index {
-                            this.selected = index;
-                            cx.notify();
-                        }
-                    }))
-                    .on_click(cx.listener({
-                        let id = id.clone();
-                        move |this, _, _, cx| {
-                            this.selected = index;
-                            if let Some(d) = this.rows(cx).into_iter().find(|d| d.id == id)
-                                && is_finished(&d)
-                                && file_action(FileAction::Exists, &d.path)
-                            {
-                                file_action(FileAction::Open, &d.path);
-                            }
-                            cx.notify();
-                        }
-                    }))
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        cx.listener(move |this, _, window, cx| {
-                            this.selected = index;
-                            this.actions(&Actions, window, cx);
-                        }),
-                    )
-            });
-            div()
-                .id("downloads-rows")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
-                .px(px(7.))
-                .pt(px(LIST_TOP))
-                .pb(px(6.))
-                .children(list)
-                .into_any_element()
-        };
-
-        // FooterButton (CommandBarContent.tsx): its label and keycaps, the row's hover behind them.
-        let footer_button = |id: &'static str, label: &str, hint: &str| {
-            div()
-                .id(id)
-                .h(px(30.))
-                .px(px(9.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .gap(px(7.))
-                .rounded(px(16.))
-                .hover(|s| s.bg(color(&theme.row_hover)))
-                .child(
-                    div()
-                        .text_size(px(12.))
-                        .line_height(relative(1.2))
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(label.to_owned())),
+            Notice::empty("arrow.down.circle", "No downloads yet", r)
+                .detail("Files you download appear here.")
+                .action(
+                    Button::new("downloads-empty-open", "Open Downloads Folder", r)
+                        .on_click(cx.listener(|this, _, _, cx| this.open_folder(cx))),
                 )
-                .child(menu::keycaps(&theme, hint))
         };
-        let footer = div()
-            .h(px(FOOTER))
-            .flex_none()
-            .px(px(7.))
-            .pb(px(7.))
-            .flex()
-            .items_center()
-            .child(
-                div()
-                    .h(px(30.))
-                    .pl(px(9.))
-                    .pr(px(12.))
-                    .flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .rounded(px(16.))
-                    .bg(chip_fill)
-                    .border(px(0.5))
-                    .border_color(chip_edge)
-                    .child(
-                        Icon::new("arrow.down.circle")
-                            .size(13.)
-                            .color(color(&theme.text_secondary)),
-                    )
-                    .child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_primary))
-                            .child("Downloads"),
-                    ),
-            )
-            .child(div().flex_1())
-            .child(
-                bay_widgets::palette::footer_group(&theme)
-                    .child(
-                        footer_button("downloads-primary", primary_title(primary), "↩").on_click(
+        div().flex_1().min_h_0().child(notice).into_any_element()
+    }
+
+    fn list(
+        &self,
+        r: &Roles,
+        rows: &[Download],
+        selected: usize,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let rows = rows.iter().enumerate().map(|(index, d)| {
+            let picked = index == selected;
+            let row = download_row(&self.host, &self.window_id, d, r, Place::Panel, cx)
+                .role(gpui::Role::ListBoxOption)
+                .selected(picked)
+                .keep_controls(picked)
+                .current(false);
+            div()
+                .id(SharedString::from(format!("downloads-row-{}", d.id)))
+                .h(px(ListRow::TALL))
+                .flex_none()
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    if *hovered && this.selected != index {
+                        this.selected = index;
+                        cx.notify();
+                    }
+                }))
+                .child(row)
+        });
+        div()
+            .id("downloads-rows")
+            .role(gpui::Role::ListBox)
+            .aria_label("Downloads")
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .track_scroll(&self.scroll)
+            .p(px(space::LABEL))
+            .children(rows)
+            .into_any_element()
+    }
+}
+
+/// What ↩ and ⌘K do.
+fn foot(r: &Roles, primary: Primary, cx: &mut Context<DownloadsPanel>) -> impl IntoElement {
+    div()
+        .flex_none()
+        .h(px(FOOT))
+        .px(px(space::LABEL))
+        .flex()
+        .items_center()
+        .justify_between()
+        .border_t(px(1.))
+        .border_color(ink(r.separator))
+        .child(
+            Button::new("downloads-all", "Show All Downloads", r)
+                .kind(ButtonKind::Plain)
+                .on_click(cx.listener(|this, _, _, cx| this.show_all(cx))),
+        )
+        .child(
+            div()
+                .flex()
+                .gap(px(space::TIGHT))
+                .child(
+                    Button::new("downloads-primary", primary_title(primary), r)
+                        .kind(ButtonKind::Plain)
+                        .keys("↩")
+                        .on_click(
                             cx.listener(|this, _, window, cx| this.submit(&Submit, window, cx)),
                         ),
-                    )
-                    .child(
-                        footer_button(
-                            "downloads-actions",
-                            "Actions",
-                            bay_widgets::tokens::hint("⌘K", "Ctrl+K"),
-                        )
+                )
+                .child(
+                    Button::new("downloads-actions", "Actions", r)
+                        .kind(ButtonKind::Plain)
+                        .keys(hint("⌘K", "Ctrl+K"))
                         .on_click(
                             cx.listener(|this, _, window, cx| this.actions(&Actions, window, cx)),
                         ),
-                    ),
-            );
-
-        deferred(
-            div()
-                .id("downloads-panel")
-                .absolute()
-                .inset_0()
-                .key_context("DownloadsPanel")
-                .track_focus(&self.focus)
-                .on_action(cx.listener(Self::dismiss))
-                .on_action(cx.listener(Self::submit))
-                .on_action(cx.listener(Self::reveal))
-                .on_action(cx.listener(|this, _: &Next, _, cx| this.step(1, cx)))
-                .on_action(cx.listener(|this, _: &Previous, _, cx| this.step(-1, cx)))
-                .on_action(cx.listener(Self::actions))
-                .on_action(cx.listener(Self::filters))
-                .on_action(cx.listener(Self::copy_link))
-                .on_action(cx.listener(Self::remove_selected))
-                .occlude()
-                .role(gpui::Role::Dialog)
-                .aria_label("Downloads")
-                .child(
-                    div()
-                        .id("downloads-backdrop")
-                        .absolute()
-                        .inset_0()
-                        .bg(color(if theme.dark { "#00000012" } else { "#00000006" }))
-                        .on_click(cx.listener(|this, _, window, cx| this.close(window, cx))),
-                )
-                .child(
-                    div()
-                        .id("downloads-palette")
-                        .absolute()
-                        .left(px((vw - width) / 2.))
-                        .top(px(((vh - height) / 2.).max(16.)))
-                        .w(px(width))
-                        .h(px(height))
-                        .on_click(|_, _, cx| cx.stop_propagation())
-                        .child(
-                            GlassPanel::new(&theme).radius(22.).child(
-                                div()
-                                    .h(px(height))
-                                    .flex()
-                                    .flex_col()
-                                    .text_color(color(&theme.text_primary))
-                                    .child(field)
-                                    .child(body)
-                                    .child(footer),
-                            ),
-                        )
-                        .children(self.render_menu(&theme, width, height, cx))
-                        // Fades in as it rises 6 pt: 150 ms, cubic ease-out (DownloadsPanel's appear).
-                        .with_animation(
-                            SharedString::from(format!("downloads-appear-{}", self.opened)),
-                            gpui::Animation::new(std::time::Duration::from_millis(if reduced {
-                                1
-                            } else {
-                                150
-                            }))
-                            .with_easing(|t| 1. - (1. - t).powi(3)),
-                            |d, t| d.opacity(t).mt(px((1. - t) * 6.)),
-                        ),
                 ),
-        )
-        .with_priority(1)
-        .into_any_element()
-    }
-}
-
-fn panel_row(
-    theme: &bay_theme::Theme,
-    d: &Download,
-    selected: bool,
-    cx: &App,
-) -> gpui::Stateful<gpui::Div> {
-    let file_there = download_there(d, cx);
-    let running = d.state == "downloading";
-    let name = if d.filename.is_empty() {
-        "Preparing…".to_owned()
-    } else {
-        d.filename.clone()
-    };
-    div()
-        .id(SharedString::from(format!("downloads-row-{}", d.id)))
-        .role(gpui::Role::ListBoxOption)
-        .aria_selected(selected)
-        .aria_label(SharedString::from(format!(
-            "{name}, {}",
-            download_status(d, file_there)
-        )))
-        .h(px(ROW))
-        .flex()
-        .items_center()
-        .gap(px(11.))
-        .px(px(10.))
-        .rounded(px(9.))
-        .when(selected, |s| {
-            s.bg(color(if theme.dark { "#FFFFFF10" } else { "#0000000B" }))
-        })
-        .child(
-            div()
-                .flex_none()
-                .size(px(26.))
-                .when(!file_there, |s| s.opacity(0.45))
-                .child(file_icon_element(
-                    if d.path.is_empty() {
-                        &d.filename
-                    } else {
-                        &d.path
-                    },
-                    26.,
-                    theme,
-                )),
-        )
-        .child(
-            div()
-                .flex_shrink_1()
-                .min_w_0()
-                .max_w(relative(0.5))
-                .truncate()
-                .text_size(px(13.))
-                .text_color(color(if file_there {
-                    &theme.text_primary
-                } else {
-                    &theme.text_secondary
-                }))
-                .when(!file_there, |s| s.line_through())
-                .child(SharedString::from(name)),
-        )
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(if running {
-                    download_status(d, true)
-                } else {
-                    host_label(&d.url)
-                })),
-        )
-        .child(if running {
-            div()
-                .flex_none()
-                .w(px(72.))
-                .h(px(4.))
-                .rounded(px(2.))
-                .bg(color(if theme.dark { "#FFFFFF1F" } else { "#0000001A" }))
-                .child(
-                    div()
-                        .h_full()
-                        .w(relative(progress(d).max(0.03) as f32))
-                        .rounded(px(2.))
-                        .bg(color(if d.paused == Some(true) {
-                            &theme.text_tertiary
-                        } else {
-                            &theme.accent
-                        })),
-                )
-        } else {
-            div()
-                .flex_none()
-                .text_size(px(12.))
-                .text_color(color(&theme.text_tertiary))
-                .child(SharedString::from(download_status(d, file_there)))
-        })
-        .when(selected, |s| {
-            s.child(
-                div()
-                    .flex_none()
-                    .h(px(20.))
-                    .min_w(px(20.))
-                    .px(px(4.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(5.))
-                    .bg(color(if theme.dark { "#FFFFFF14" } else { "#0000000D" }))
-                    .text_size(px(11.))
-                    .text_color(color(&theme.text_secondary))
-                    .child("↩"),
-            )
-        })
-}
-
-fn empty(theme: &bay_theme::Theme, filtered: bool) -> impl IntoElement {
-    let body = div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .px(px(24.))
-        .pb(px(12.));
-    if filtered {
-        return body
-            .child(
-                Icon::new("magnifyingglass")
-                    .size(26.)
-                    .color(color(&theme.text_tertiary)),
-            )
-            .child(
-                div()
-                    .mt(px(12.))
-                    .text_size(px(15.))
-                    .line_height(relative(1.2))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
-                    .child("No matching downloads"),
-            )
-            .child(
-                div()
-                    .mt(px(4.))
-                    .text_size(px(13.))
-                    .line_height(relative(1.2))
-                    .text_color(color(&theme.text_secondary))
-                    .child("Try another name, or show all files."),
-            );
-    }
-    body.child(
-        div()
-            .size(px(56.))
-            .rounded(px(14.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(color("#5EC2CB"))
-            .child(
-                Icon::new("arrow.down.circle")
-                    .size(30.)
-                    .weight(500)
-                    .color(gpui::white().into()),
-            ),
-    )
-    .child(
-        div()
-            .mt(px(18.))
-            .text_size(px(17.))
-            .line_height(relative(1.2))
-            .font_weight(gpui::FontWeight::SEMIBOLD)
-            .text_color(color(&theme.text_primary))
-            .child("Nothing downloaded yet"),
-    )
-    .child(
-        div()
-            .mt(px(6.))
-            .max_w(px(320.))
-            .text_size(px(13.))
-            .line_height(px(17.))
-            .text_center()
-            .text_color(color(&theme.text_secondary))
-            .child(
-                "Files you download land in Downloads and are listed here, one Enter from Finder.",
-            ),
-    )
-    .child(open_folder_button(theme))
-}
-
-/// The empty state's button (EmptyState): the theme inverted, light on dark and dark on light, with its ↩ keycap.
-fn open_folder_button(theme: &bay_theme::Theme) -> impl IntoElement {
-    let (fill, hover, ink, cap, cap_ink) = if theme.dark {
-        ("#EDEDF0", "#FFFFFF", "#1C1C1E", "#0000001A", "#1C1C1E99")
-    } else {
-        ("#1C1C1E", "#000000", "#FFFFFF", "#FFFFFF26", "#FFFFFFB3")
-    };
-    div()
-        .id("downloads-empty-open")
-        .mt(px(18.))
-        .h(px(30.))
-        .pl(px(11.))
-        .pr(px(4.))
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .rounded(px(8.))
-        .bg(color(fill))
-        .hover(move |s| s.bg(color(hover)))
-        .on_click(|_, _, _| open_downloads_folder())
-        .child(
-            div()
-                .text_size(px(13.))
-                .line_height(relative(1.2))
-                .font_weight(gpui::FontWeight::MEDIUM)
-                .text_color(color(ink))
-                .child("Open Downloads Folder"),
-        )
-        .child(
-            div()
-                .h(px(22.))
-                .min_w(px(22.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .bg(color(cap))
-                .text_size(px(12.))
-                .text_color(color(cap_ink))
-                .child("↩"),
         )
 }

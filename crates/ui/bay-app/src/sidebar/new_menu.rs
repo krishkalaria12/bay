@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use bay_runtime::overlay_motion::{Curve, Presence};
 use bay_state::store::{MAX_SPLIT_PANES, OpenPane, PaneRefused};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Ground, space};
+use bay_widgets::ui::{MenuRow, Surface, SurfaceRole, separator, surface_look};
 use gpui::{
     AnyElement, App, Context, Entity, FocusHandle, Global, Render, Role, SharedString, Window, div,
     prelude::*, px,
@@ -17,7 +18,7 @@ use crate::app::{Shell, update_store};
 use crate::window::BrowserWindow;
 
 const WIDTH: f32 = 230.;
-const ENTER: f64 = 0.170;
+const ENTER: f64 = SurfaceRole::Popover.motion();
 const EXIT: f64 = ENTER * 0.7;
 type Frame = (f32, f32, f32, f32);
 
@@ -208,7 +209,7 @@ impl Panel {
                         crate::toast::show(
                             cx,
                             &id,
-                            crate::toast::Toast::plain("Cannot Add New Pane").message(format!(
+                            crate::toast::Toast::plain("Can’t add another pane").message(format!(
                                 "Split View can show up to {MAX_SPLIT_PANES} tabs at once."
                             )),
                         );
@@ -300,100 +301,51 @@ impl Render for Panel {
         if self.selected.is_some_and(|id| !ids.contains(&id)) {
             self.selected = None;
         }
-        let theme = &self.theme;
-        let body = div()
-            .relative()
-            .w(px(WIDTH))
-            .p(px(5.))
-            .rounded(px(14.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32),
-                offset: gpui::point(px(0.), px(10.)),
-                blur_radius: px(24.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
-            .children(rows.into_iter().flat_map(|(id, title, icon, shortcut)| {
-                let separator = (id == "split" || (id == "space" && has_update)).then(|| {
-                    div()
-                        .h(px(1.))
-                        .my(px(4.))
-                        .mx(px(10.))
-                        .bg(gpui::hsla(
-                            0.,
-                            0.,
-                            if theme.dark { 1. } else { 0. },
-                            if theme.dark { 0.1 } else { 0.08 },
-                        ))
-                        .into_any_element()
-                });
-                let row = div()
-                    .id(SharedString::from(format!("new-menu-{id}")))
-                    .relative()
-                    .child(probe(format!("{}:{id}", self.window_id), |s| &mut s.frames))
-                    .h(px(30.))
-                    .rounded(px(8.))
+        let look = surface_look(SurfaceRole::Popover, &self.theme, window);
+        let r = &look.roles;
+        let rows = rows.into_iter().flat_map(|(id, title, icon, shortcut)| {
+            let first = id == "split" || (id == "space" && has_update);
+            let line = first.then(|| separator(r).into_any_element());
+            let row = MenuRow::new(
+                SharedString::from(format!("new-menu-{id}")),
+                title.to_owned(),
+                r,
+            )
+            .icon(icon)
+            .when(!shortcut.is_empty(), |row| row.keys(shortcut))
+            .selected(self.keyboard_selection && self.selected == Some(id))
+            .on_click(cx.listener(move |this, _, _, cx| this.close(Some(id), cx)));
+            let row = div()
+                .id(SharedString::from(format!("new-menu-over-{id}")))
+                .relative()
+                .child(probe(format!("{}:{id}", self.window_id), |s| &mut s.frames))
+                .on_hover(cx.listener(move |this, hovered, _, cx| {
+                    if *hovered {
+                        this.selected = Some(id);
+                        this.keyboard_selection = false;
+                        cx.notify();
+                    } else if !this.keyboard_selection && this.selected == Some(id) {
+                        this.selected = None;
+                        cx.notify();
+                    }
+                }))
+                .child(row)
+                .into_any_element();
+            line.into_iter().chain(Some(row))
+        });
+        let body = Surface::new("surface", &look)
+            .shown(p)
+            .behind(self.theme.roles(Ground::Window).ground[1])
+            .child(
+                div()
+                    .id("new-menu-rows")
+                    .w(px(WIDTH))
+                    .p(px(space::LABEL))
                     .flex()
-                    .items_center()
-                    .px(px(8.))
-                    .gap(px(8.))
-                    .role(Role::MenuItem)
-                    .aria_label(SharedString::from(title.to_owned()))
-                    .when(self.keyboard_selection && self.selected == Some(id), |d| {
-                        d.bg(color(&theme.tab_hover))
-                    })
-                    .hover(|d| d.bg(color(&theme.tab_hover)))
-                    .active(|d| d.bg(color(&theme.tab_pressed)))
-                    .on_hover(cx.listener(move |this, hovered, _, cx| {
-                        if *hovered {
-                            this.selected = Some(id);
-                            this.keyboard_selection = false;
-                            cx.notify();
-                        } else if !this.keyboard_selection && this.selected == Some(id) {
-                            this.selected = None;
-                            cx.notify();
-                        }
-                    }))
-                    .child(
-                        div()
-                            .size(px(18.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(Icon::new(icon).size(14.).color(color(&theme.text_primary))),
-                    )
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w_0()
-                            .text_size(px(13.))
-                            .line_height(px(16.))
-                            .text_color(color(&theme.text_primary))
-                            .truncate()
-                            .child(SharedString::from(title.to_owned())),
-                    )
-                    .when(!shortcut.is_empty(), |d| {
-                        let label = div()
-                            .text_size(px(12.))
-                            .line_height(px(15.))
-                            .text_color(color(&theme.text_tertiary));
-                        d.child(if cfg!(target_os = "macos") {
-                            // letterSpacing 1: GPUI text has no tracking, so each key is spaced.
-                            label.flex().gap(px(1.)).children(
-                                shortcut.chars().map(|c| SharedString::from(c.to_string())),
-                            )
-                        } else {
-                            label.child(SharedString::from(shortcut))
-                        })
-                    })
-                    .on_click(cx.listener(move |this, _, _, cx| this.close(Some(id), cx)))
-                    .into_any_element();
-                separator.into_iter().chain(Some(row))
-            }));
+                    .flex_col()
+                    .role(Role::Menu)
+                    .children(rows),
+            );
         div()
             .absolute()
             .inset_0()
@@ -449,10 +401,8 @@ impl Render for Panel {
                     .id("new-menu")
                     .occlude()
                     .absolute()
-                    .left(px(left + (1. - p) * if self.right { 8. } else { -8. }))
-                    .bottom(px(bottom - (1. - p) * 10.))
-                    .opacity(p)
-                    .scale(0.94 + 0.06 * p)
+                    .left(px(left))
+                    .bottom(px(bottom - (1. - p) * space::TIGHT))
                     .child(body),
             )
     }

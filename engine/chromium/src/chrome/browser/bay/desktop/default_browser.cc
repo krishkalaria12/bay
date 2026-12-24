@@ -143,7 +143,7 @@ void DefaultBrowser::SetIfDesktopEntry(uint64_t request, bool installed) {
   // what is missing instead (an AppImage or archive run without integration).
   std::move(pending.mapped())
       .Run(Error("desktop_entry_missing",
-                 "Bay can't be your default browser until " +
+                 "Bay can’t be your default browser until " +
                      DesktopEntryName() +
                      " is in an applications folder, such as "
                      "~/.local/share/applications."));

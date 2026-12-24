@@ -26,7 +26,7 @@ pub struct HistoryEntry {
 }
 
 /// One engine profile's history. Spaces sharing sign-ins share it.
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub(super) struct ProfileHistory {
     entries: Vec<HistoryEntry>,
     /// The engine has reported it (until then it's empty, not "no history").
@@ -330,17 +330,22 @@ fn apply_change(list: &mut Vec<HistoryEntry>, change: &HistoryChange) {
                 entry.visits = JsNumber(visits.max(1.));
                 entry.last_visit = JsNumber(newest);
                 entry.visit_times = Some(visit_times);
-                // Reposition in-place: find target index among remaining items.
-                let new_idx = list
-                    .iter()
-                    .enumerate()
-                    .position(|(i, h)| i != old_idx && h.last_visit.0 <= newest)
-                    .unwrap_or(list.len());
-                if new_idx < old_idx {
-                    list[new_idx..=old_idx].rotate_right(1);
-                } else if new_idx > old_idx + 1 {
-                    let target = (new_idx - 1).min(list.len() - 1);
-                    list[old_idx..=target].rotate_left(1);
+                // Reposition in-place: `list` is descending by `last_visit` except for `old_idx`.
+                // Fast-path: newest visit moves straight to index 0 (the 99% case).
+                if old_idx > 0 && list[0].last_visit.0 <= newest {
+                    list[0..=old_idx].rotate_right(1);
+                } else {
+                    let new_idx = list
+                        .iter()
+                        .enumerate()
+                        .position(|(i, h)| i != old_idx && h.last_visit.0 <= newest)
+                        .unwrap_or(list.len());
+                    if new_idx < old_idx {
+                        list[new_idx..=old_idx].rotate_right(1);
+                    } else if new_idx > old_idx + 1 {
+                        let target = (new_idx - 1).min(list.len() - 1);
+                        list[old_idx..=target].rotate_left(1);
+                    }
                 }
             } else {
                 let entry = HistoryEntry {
@@ -351,10 +356,7 @@ fn apply_change(list: &mut Vec<HistoryEntry>, change: &HistoryChange) {
                     last_visit: JsNumber(newest),
                     visit_times: Some(visit_times),
                 };
-                let at_idx = list
-                    .iter()
-                    .position(|h| h.last_visit.0 <= newest)
-                    .unwrap_or(list.len());
+                let at_idx = list.partition_point(|h| h.last_visit.0 > newest);
                 list.insert(at_idx, entry);
                 list.truncate(MAX_HISTORY);
             }

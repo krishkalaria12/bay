@@ -301,6 +301,9 @@ pub struct Style {
     /// The opacity of this element
     pub opacity: Option<f32>,
 
+    /// The opacity of this element and its children, drawn as one picture
+    pub group_opacity: Option<f32>,
+
     /// Whether this element and its descendants receive pointer events.
     pub pointer_events: bool,
 
@@ -845,6 +848,7 @@ impl Default for Style {
             text: TextStyleRefinement::default(),
             mouse_cursor: None,
             opacity: None,
+            group_opacity: None,
             pointer_events: true,
             transform_origin: None,
             scale: None,

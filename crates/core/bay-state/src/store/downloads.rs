@@ -83,6 +83,11 @@ impl Browser {
             .position(|x| start_time(x).is_none_or(|time| time <= started))
             .unwrap_or(self.downloads.len());
         self.downloads.insert(at, d);
+        self.cut_downloads();
+    }
+
+    /// Cuts the list to the newest hundred. What the engine still has a record of comes back once there's room.
+    pub(super) fn cut_downloads(&mut self) {
         while self.downloads.len() > MAX_DOWNLOADS
             && let Some(oldest) = self
                 .downloads
@@ -112,6 +117,11 @@ impl Browser {
                 asked: false,
             });
         }
+    }
+
+    /// The download is back on the list, so the engine keeps its record.
+    pub(super) fn unnote_removed(&mut self, id: &str) {
+        self.removed_downloads.retain(|r| r.id != id);
     }
 
     /// The engine no longer has the download.

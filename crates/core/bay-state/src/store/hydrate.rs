@@ -547,6 +547,25 @@ impl Browser {
         Ok(String::from_utf8(buf).unwrap_or_default())
     }
 
+    /// Hashes the serialized session bytes directly without allocating a `Session` or JSON `String`.
+    pub fn session_json_hash(&self) -> Result<u64, crate::DocumentError> {
+        use std::hash::Hasher;
+        struct HashWriter(std::collections::hash_map::DefaultHasher);
+        impl std::io::Write for HashWriter {
+            fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+                self.0.write(buf);
+                Ok(buf.len())
+            }
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+        let mut w = HashWriter(std::collections::hash_map::DefaultHasher::new());
+        self.write_session_json(&mut w)
+            .map_err(|source| crate::DocumentError::unreadable(crate::session::SESSION, source))?;
+        Ok(w.0.finish())
+    }
+
     /// The session to save: no private window, Little Bay or peek, nothing of a private window's.
     pub fn to_session(&self) -> Session {
         let windows: Vec<BrowserWindow> = self

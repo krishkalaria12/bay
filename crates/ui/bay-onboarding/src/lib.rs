@@ -1,13 +1,13 @@
 //! Onboarding (components/onboarding): Set up Bay, the first launch's steps on a card over the window
 //! (OnboardingOverlay.tsx). When it starts and what each step sets are bay_runtime::onboarding's; the import step's
-//! handoff runs the import window's flow (handoff.rs). The intro and tour use the same copy, shader and music as the React app.
+//! handoff runs the import window's flow (handoff.rs).
 
+mod artwork;
 mod handoff;
 mod intro;
 mod steps;
 pub mod tour;
 mod tracked;
-mod tween;
 mod ui;
 
 use std::rc::Rc;
@@ -15,13 +15,16 @@ use std::rc::Rc;
 use bay_host::{AppHost, HostExt, Toast, host};
 use bay_runtime::onboarding::{self as logic, AtLaunch, Onboarding, Step};
 use bay_state::DataDir;
+use bay_theme::Theme;
+use bay_theme::design::{Depth, Ground, corner};
+use bay_widgets::color;
+use bay_widgets::ui::{ink, shadow};
 use gpui::AnimationExt;
 use gpui::{
     AnyView, App, AppContext, Context, Entity, FocusHandle, Global, InteractiveElement,
-    IntoElement, ParentElement, Render, Styled, Window, div, prelude::FluentBuilder, px,
+    IntoElement, ParentElement, Render, StatefulInteractiveElement, Styled, Window, div,
+    linear_color_stop, linear_gradient, prelude::FluentBuilder, px,
 };
-
-use ui::Colors;
 
 /// The setup overlay and tour share a single session across browser windows.
 #[derive(Default)]
@@ -98,6 +101,7 @@ fn show(window: Option<String>, step: Step, picked: Vec<(Step, Vec<String>)>, cx
         g.session += 1;
         g.session
     };
+    bay_widgets::motion::reset(ui::MOTION, "", cx);
     let state = Onboarding::new(&window, step, picked, session);
     save(host(cx).data_dir(), state.saved_patch());
     let view = cx.new(|cx| OnboardingView::new(state, cx));
@@ -131,7 +135,7 @@ fn dismiss(cx: &mut App) {
 }
 
 fn keep_import(
-    flow: Entity<bay_import_ui::flow::ImportFlow>,
+    flow: Entity<bay_parts::import::ImportFlow>,
     window: String,
     session: u64,
     cx: &mut App,
@@ -169,7 +173,7 @@ fn keep_import(
                 let title = if f.failures.is_empty() {
                     "Moved in"
                 } else {
-                    "Some of your things didn't move in"
+                    "Some of your things didn’t move in"
                 };
                 let summary = f.counts.summary();
                 let mut toast = Toast::new("checkmark", title);
@@ -241,11 +245,63 @@ pub fn describe(cx: &App) -> serde_json::Value {
     })
 }
 
-/// The overlay: the window dimmed behind the card, and the step on it.
+/// The appearance setting, or the window's own for "auto": the store changes before the system tells the window.
+fn is_dark(window: &Window, cx: &App) -> bool {
+    match host(cx).store(cx).settings.str("appearance") {
+        Some("light") => false,
+        Some("dark") => true,
+        _ => matches!(
+            window.appearance(),
+            gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
+        ),
+    }
+}
+
+/// The look of a browser window's space, for what setup and the tour draw over it.
+fn window_theme(window_id: &str, window: &Window, cx: &App) -> Rc<Theme> {
+    let look = bay_theme::LookInputs {
+        app_dark: is_dark(window, cx),
+        contrast: bay_platform::a11y::increase_contrast(),
+        ..Default::default()
+    };
+    let host = host(cx);
+    bay_theme::theme_for_rc(&bay_theme::theme_key(
+        host.store(cx),
+        Some(window_id),
+        None,
+        &look,
+    ))
+}
+
+/// What's behind the card: the space's colors, mostly under the page's. It's opaque, so nothing of the window shows.
+fn background(theme: &Theme) -> gpui::Div {
+    let [top, bottom] = &theme.window_tint;
+    let veil = if theme.dark {
+        gpui::black().opacity(0.7)
+    } else {
+        gpui::white().opacity(0.82)
+    };
+    div()
+        .absolute()
+        .inset_0()
+        .bg(linear_gradient(
+            180.,
+            linear_color_stop(color(top), 0.),
+            linear_color_stop(color(bottom), 1.),
+        ))
+        .child(div().size_full().bg(veil))
+}
+
+/// The card's edge.
+const EDGE: f32 = 1.;
+
+/// The overlay: setup's own background over the whole window, and the step's card on it.
 struct OnboardingView {
     host: Rc<dyn AppHost>,
     pub state: Onboarding,
     focus: FocusHandle,
+    /// What had the keyboard is gone from the card, so the card takes it back.
+    refocus: bool,
     /// The import step's handoff, kept for the whole of onboarding so its import can carry on behind later steps.
     handoff: handoff::Handoff,
     /// The steps' own choices while they show.
@@ -254,6 +310,8 @@ struct OnboardingView {
     card_progress: std::rc::Rc<std::cell::Cell<f32>>,
     presence_progress: std::rc::Rc<std::cell::Cell<f32>>,
     exit_from: (f32, f32),
+    /// How opaque the overlay starts: it fades in over the window, but follows the intro at once.
+    enter_from: f32,
 }
 
 impl OnboardingView {
@@ -275,12 +333,14 @@ impl OnboardingView {
             host,
             state,
             focus: cx.focus_handle(),
+            refocus: false,
             handoff,
             steps,
             intro,
             card_progress: Default::default(),
             presence_progress: Default::default(),
             exit_from: (1., 1.),
+            enter_from: 0.,
         }
     }
 
@@ -297,12 +357,15 @@ impl OnboardingView {
             return false;
         };
         intro.release(cx);
+        self.enter_from = 1.;
+        self.refocus = true;
         true
     }
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
         self.finish_intro(cx);
         self.state.step = step;
+        self.refocus = true;
         self.steps = steps::StepState::new(self.host.store(cx), &self.state, self.host.sharing());
         save(self.host.data_dir(), self.state.saved_patch());
         cx.notify();
@@ -408,6 +471,13 @@ impl OnboardingView {
         }
     }
 
+    /// Gives the card the keyboard when nothing on it has it.
+    fn keep_keyboard(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.refocus) || !self.focus.contains_focused(window, cx) {
+            window.focus(&self.focus, cx);
+        }
+    }
+
     fn skip(&mut self, cx: &mut Context<Self>) {
         if self.state.step == Step::Personalize {
             let w = self.state.window_id.clone();
@@ -417,78 +487,46 @@ impl OnboardingView {
         self.advance(None, cx);
     }
 
-    /// The appearance setting, or the window's own for "auto" (useTheme().dark): the store changes before AppKit
-    /// tells the window, and this view re-renders on the store.
-    fn dark(&self, window: &Window, cx: &App) -> bool {
-        match self.host.store(cx).settings.str("appearance") {
-            Some("light") => false,
-            Some("dark") => true,
-            _ => matches!(
-                window.appearance(),
-                gpui::WindowAppearance::Dark | gpui::WindowAppearance::VibrantDark
-            ),
+    /// Return goes on to the next step, unless a control has the keyboard: that answers Return itself. Tab keeps to the
+    /// card.
+    fn key(&mut self, event: &gpui::KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let modifiers = event.keystroke.modifiers;
+        if modifiers.platform || modifiers.control || modifiers.alt || self.state.leaving {
+            return;
         }
-    }
-}
-
-impl OnboardingView {
-    /// What React's fullScreenUI material shows of the window under the overlay: the window, blurred. A within-window
-    /// material can't sample GPUI's own drawing (it shows the empty material instead), so this paints the blurred
-    /// window's colours: the space's window tint, top to bottom, mostly under its page card.
-    fn blurred_window(&self, dark: bool, cx: &App) -> gpui::Div {
-        let b = self.host.store(cx);
-        let space = b
-            .windows
-            .get(&self.state.window_id)
-            .and_then(|w| b.spaces.get(&w.space_id));
-        let theme = bay_theme::theme_for(&bay_theme::space_theme_key(space, dark, false));
-        let [top, bottom] = &theme.window_tint;
-        div()
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
-            .bg(gpui::linear_gradient(
-                180.,
-                gpui::linear_color_stop(bay_widgets::color(top), 0.),
-                gpui::linear_color_stop(bay_widgets::color(bottom), 1.),
-            ))
-            .child(
-                div()
-                    .size_full()
-                    .bg(bay_widgets::color(&theme.card))
-                    // Measured against the reference's light and dark backdrops.
-                    .opacity(if dark { 0.5 } else { 0.8 }),
-            )
+        match event.keystroke.key.as_str() {
+            "tab" => window.focus_next_in(&self.focus, modifiers.shift, cx),
+            "escape" if self.intro.is_some() => intro::skip(self, cx),
+            // Held down, it would run through the steps.
+            "enter" if self.focus.is_focused(window) && !event.is_held => {
+                if self.intro.is_some() {
+                    intro::skip(self, cx);
+                } else {
+                    self.primary(cx);
+                }
+            }
+            _ => return,
+        }
+        cx.stop_propagation();
     }
 }
 
 impl Render for OnboardingView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let colors = Colors::of(self.dark(window, cx));
+        let theme = window_theme(&self.state.window_id, window, cx);
+        let roles = theme.roles(Ground::Page);
+        let root = div()
+            .id("onboarding")
+            .track_focus(&self.focus)
+            .on_key_down(cx.listener(Self::key))
+            .absolute()
+            .inset_0()
+            .occlude()
+            .child(background(&theme));
         if self.intro.is_some() {
-            let intro = intro::render(self, &colors, window, cx);
-            let backdrop = if cfg!(target_os = "macos") {
-                gpui::visual_effect(gpui::VisualEffectMaterial::FullScreenUi)
-                    .blending(gpui::VisualEffectBlending::WithinWindow)
-                    .state(gpui::VisualEffectState::Active)
-                    .absolute()
-                    .inset_0()
-                    .into_any_element()
-            } else {
-                self.blurred_window(colors.dark, cx).into_any_element()
-            };
-            return div()
-                .id("onboarding")
-                .absolute()
-                .inset_0()
-                .child(backdrop)
-                .child(div().absolute().inset_0().bg(colors.overlay))
-                .child(intro)
-                .into_any_element();
-        }
-        if !self.focus.is_focused(window) {
-            window.focus(&self.focus, cx);
+            let intro = intro::render(self, &roles, window, cx);
+            self.keep_keyboard(window, cx);
+            return root.child(intro).into_any_element();
         }
         let viewport = window.viewport_size();
         let (card_w, card_h, margin) = logic::CARD;
@@ -498,15 +536,16 @@ impl Render for OnboardingView {
         let body = match self.state.step {
             Step::Import => handoff::render(
                 self,
-                (width - 1.).max(0.),
-                (height - 1.).max(0.),
+                (width - EDGE * 2.).max(0.),
+                (height - EDGE * 2.).max(0.),
                 window,
                 cx,
             ),
-            _ => steps::render(self, &colors, window, cx),
+            _ => steps::render(self, &roles, window, cx),
         };
+        self.keep_keyboard(window, cx);
         let status = (self.state.step != Step::Import)
-            .then(|| handoff::background_status(self, cx))
+            .then(|| handoff::background_status(self, &theme, cx))
             .flatten();
         let bottom = ((f32::from(viewport.height) - height) / 2. - 40.).max(6.);
         // The card comes in once, as the intro ends (the steps reveal their own parts).
@@ -514,54 +553,37 @@ impl Render for OnboardingView {
         let card_progress = self.card_progress.clone();
         let presence_progress = self.presence_progress.clone();
         let (card_from, presence_from) = self.exit_from;
-        div()
-            .id("onboarding")
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, event: &gpui::KeyDownEvent, _, cx| {
-                if event.keystroke.key == "enter" && this.state.step == Step::Import {
-                    this.primary(cx);
-                }
-            }))
-            .absolute()
-            .top_0()
-            .left_0()
-            .size_full()
+        let presence_enter = self.enter_from;
+        root
             // The font's own line height.
             .line_height(gpui::relative(1.2))
-            .occlude()
             .on_mouse_down(gpui::MouseButton::Left, |_, window, _| {
                 window.start_window_move()
             })
             .flex()
             .items_center()
             .justify_center()
-            .child(self.blurred_window(colors.dark, cx))
-            .child(
-                div()
-                    .absolute()
-                    .top_0()
-                    .left_0()
-                    .size_full()
-                    .bg(colors.overlay),
-            )
             .child(
                 div()
                     .id("onboarding-card")
                     .w(px(width))
                     .h(px(height))
-                    .rounded(px(20.))
+                    .role(gpui::Role::Dialog)
+                    .aria_label("Set Up Bay")
+                    .rounded(px(corner::PALETTE))
                     .overflow_hidden()
-                    .bg(colors.card)
-                    .border(px(0.5))
-                    .border_color(colors.card_border)
-                    .shadow(vec![gpui::BoxShadow {
-                        color: gpui::hsla(0., 0., 0., 0.28),
-                        offset: gpui::point(px(0.), px(18.)),
-                        blur_radius: px(40.),
-                        spread_radius: px(0.),
-                        inset: false,
-                    }])
-                    .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                    .bg(ink(roles.ground[0]))
+                    .border(px(EDGE))
+                    .border_color(ink(roles.panel_edge))
+                    .shadow(shadow(Depth::Modal, roles.dark))
+                    // A click leaves the keyboard with the card, so Return still goes on to the next step.
+                    .on_mouse_down(
+                        gpui::MouseButton::Left,
+                        cx.listener(|this, _, window, cx| {
+                            window.focus(&this.focus, cx);
+                            cx.stop_propagation();
+                        }),
+                    )
                     .child(body)
                     .with_animation(
                         gpui::ElementId::Name(key.into()),
@@ -624,7 +646,11 @@ impl Render for OnboardingView {
                     }
                 }),
                 move |d, t| {
-                    let opacity = if leaving { presence_from * (1. - t) } else { t };
+                    let opacity = if leaving {
+                        presence_from * (1. - t)
+                    } else {
+                        presence_enter + (1. - presence_enter) * t
+                    };
                     presence_progress.set(opacity);
                     bay_widgets::motion_probe::sample("onboarding-presence", opacity);
                     d.opacity(opacity)

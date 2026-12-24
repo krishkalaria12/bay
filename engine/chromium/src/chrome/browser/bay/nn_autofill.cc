@@ -216,7 +216,7 @@ void Settle(Write write,
     return reply.Send(std::move(result));
   }
   if (checks_left <= 1) {
-    return reply.Error("Chrome didn't save the change");
+    return reply.Error("Chrome didn’t save the change");
   }
   base::SequencedTaskRunner::GetCurrentDefault()->PostDelayedTask(
       FROM_HERE,

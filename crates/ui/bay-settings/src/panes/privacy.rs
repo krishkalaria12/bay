@@ -1,30 +1,27 @@
-//! Settings › Privacy (components/settings/panes/Privacy.tsx, OwnFilters.tsx, SecureDns.tsx, ShareDiagnostics.tsx):
-//! content blocking and its lists, sites without blocking, Secure DNS, site permissions, apps allowed to open links,
-//! zoom levels and diagnostics.
-
-use std::rc::Rc;
-
-use bay_runtime::settings_panes::privacy::{
-    self as model, AppAllowance, Blocker, CATEGORIES, SecureDns,
-};
-use bay_runtime::settings_panes::without_scheme;
-use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::MenuItem;
-use bay_widgets::text_input::{TextInput, TextSubmitted};
-use gpui::{
-    AnyElement, Context, Entity, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, div, prelude::FluentBuilder, px,
-};
-use serde_json::{Value, json};
+//! Settings › Privacy & Passwords, and the pages it opens for lists and filters, site permissions, and apps allowed to
+//! open links.
 
 use super::data::{self, Sheet, ask, blocker, fetch};
 use super::kit::{self, Kind};
 use super::site_icon;
-use crate::controls::{group, icon_row, row, section_header, switch_row, toggle};
-use crate::focus_ring::{Focus, toggled};
+use crate::controls::{
+    count_on, empty_row, group, icon_row, loading_row, page_row, row, row_with, section_header,
+    switch_row,
+};
 use crate::{Host, SettingsWindow};
 use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::privacy::{
+    self as model, AppAllowance, Blocker, CATEGORIES, SecureDns,
+};
+use bay_runtime::settings_panes::without_scheme;
+use bay_theme::design::{Roles, space};
+use bay_widgets::MenuItem;
+use bay_widgets::text_input::{TextInput, TextSubmitted};
+use bay_widgets::ui::{ButtonSize, Row, Select};
+use gpui::{AnyElement, Context, Entity, SharedString, div, prelude::*, px};
+use serde_json::{Value, json};
+use std::rc::Rc;
 
 /// A site's permissions (SiteSheet): its settings once read, and what Clear Site Data did.
 pub struct SiteSheet {
@@ -61,7 +58,7 @@ pub struct DnsSheet {
 use bay_telemetry::{
     DAILY_SUMMARY, DAILY_TITLE, SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure,
 };
-const WHATS_SENT: &str = "What's Sent";
+const WHATS_SENT: &str = "What’s sent";
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
     use gpui::Focusable;
@@ -74,13 +71,17 @@ pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &
     }
 }
 
-/// Reads what the pane shows that it hasn't yet.
-fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+/// Reads the content blocker's state, unless it's read already.
+fn load_blocker(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if view.data.blocker.want("") {
         blocker("state", json!({}), cx, |this, answer, _| {
             this.data.blocker.answer("", Blocker::parse(&answer));
         });
     }
+}
+
+/// Reads the engine's Secure DNS setting, unless it's read already.
+fn load_dns(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if view.data.dns.want("") {
         let (tx, rx) = futures::channel::oneshot::channel::<Value>();
         let (mode_tx, mode_rx) = futures::channel::oneshot::channel::<Value>();
@@ -118,6 +119,10 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         })
         .detach();
     }
+}
+
+/// Reads the sites with a permission and those with a zoom level, for the spaces shown.
+fn load_sites(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let sites = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
     let origins = "nn_site_settings_origins";
     fetch(
@@ -127,17 +132,6 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         &sites,
         json!({}),
         model::origins,
-        cx,
-    );
-    let apps = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
-    let allowances = "nn_external_apps_allowances";
-    fetch(
-        view,
-        |d| &mut d.apps,
-        allowances,
-        &apps,
-        json!({}),
-        AppAllowance::parse_list,
         cx,
     );
     let zoom = data::profile_of(view, &kit::shown_space(view, "privacy.zoom", cx), cx);
@@ -155,6 +149,21 @@ fn load(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     } else if view.data.zoom.want(&zoom) {
         view.data.zoom.answer(&zoom, Vec::new());
     }
+}
+
+/// Reads the apps that open without asking, for the space shown.
+fn load_apps(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let apps = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
+    let allowances = "nn_external_apps_allowances";
+    fetch(
+        view,
+        |d| &mut d.apps,
+        allowances,
+        &apps,
+        json!({}),
+        AppAllowance::parse_list,
+        cx,
+    );
 }
 
 /// Runs content blocker changes in order, stopping at one that fails, then reads the blocker again: a change that
@@ -199,8 +208,8 @@ fn toggle_category(
         return blocker_steps(steps, cx);
     }
     let options = ConfirmOptions::new(
-        "Turn Off Ad Blocker?",
-        "Bay's Ad Blocker hides ads so pages load faster and feel cleaner.",
+        "Turn off Ad Blocker?",
+        "Bay’s Ad Blocker hides ads so pages load faster and feel cleaner.",
         "Turn Off",
     );
     view.host
@@ -217,90 +226,189 @@ fn toggle_list(view: &SettingsWindow, id: &str, on: bool, cx: &mut Context<Setti
     blocker_steps(steps, cx);
 }
 
+/// Settings › Privacy & Passwords: what's saved, what's blocked, what sites may do, and what Bay sends.
 pub(super) fn pane(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    load(view, cx);
+    load_blocker(view, cx);
+    load_dns(view, cx);
     let state = view.data.blocker.value.clone().flatten();
-    let ready = state.is_some();
-    let mut out = vec![section_header(
-        theme,
-        "Content blocking",
-        Some(if cfg!(target_os = "macos") {
-            "Built on EasyList and EasyPrivacy. Blocking happens on this Mac."
-        } else {
-            "Built on EasyList and EasyPrivacy. Blocking happens on this device."
-        }),
-    )];
-    let mut rows: Vec<AnyElement> = CATEGORIES
+    let mut saved = vec![
+        page_row(
+            roles,
+            "passwords",
+            Some("Your saved logins, and which password manager fills them in."),
+            None,
+            cx,
+        ),
+        page_row(
+            roles,
+            "autofill",
+            Some("What Bay fills in forms and at checkout."),
+            None,
+            cx,
+        ),
+    ];
+    saved.extend(super::engines::passkeys(view, roles, cx));
+    let mut blocking: Vec<AnyElement> = CATEGORIES
         .iter()
         .filter_map(|c| {
-            let title = c.toggle?;
+            let setting = c.toggle?;
             let on = state.as_ref().is_some_and(|s| s.category_on(c.id));
             let id = c.id;
-            let switch = toggle(SharedString::from(format!("block-{id}")), on, !ready, theme)
-                .aria_label(title)
-                .when(ready, |t| {
-                    t.on_click(
-                        cx.listener(move |this, _, _, cx| toggle_category(this, id, !on, cx)),
-                    )
-                })
-                .into_any_element();
-            Some(row(theme, title, None, Some(switch)))
+            Some(switch_row(
+                roles,
+                SharedString::from(format!("block-{id}")),
+                setting,
+                None,
+                on,
+                state.is_some(),
+                cx.listener(move |this, _, _, cx| toggle_category(this, id, !on, cx)),
+            ))
         })
         .collect();
-    rows.push(row(
-        theme,
-        "Advanced Settings",
-        Some("Block common components found across the web by using additional rules and filters."),
-        Some(
-            kit::button("filter-lists", "Advanced…", Kind::Default, ready, theme)
-                .when(ready, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| {
-                        this.data.sheet = Some(Sheet::FilterLists);
-                        cx.notify();
-                    }))
-                })
-                .into_any_element(),
-        ),
+    blocking.push(page_row(
+        roles,
+        "filters",
+        Some("Cookie banners, annoyances and scams, your own rules, and sites left alone."),
+        state
+            .as_ref()
+            .map(|s| count_on(s.lists.iter().map(|list| s.enabled && list.enabled))),
+        cx,
     ));
-    out.push(group(theme, rows));
-    out.extend(own_filters(view, state.as_ref(), theme, cx));
-    if let Some(s) = state.as_ref() {
-        out.extend(host_section(
-            view,
-            theme,
-            "Sites without blocking",
-            "Turned off from a site's controls. Blocking applies to subdomains too.",
-            &s.allowed_hosts,
-            "setAllowed",
+    let mut sites = vec![
+        page_row(
+            roles,
+            "sitePermissions",
+            Some("Camera, location, pop-ups and zoom levels, site by site."),
+            None,
             cx,
-        ));
-        out.extend(host_section(
-            view,
-            theme,
-            "Blocked sites you allowed",
-            "You chose to visit these despite a filter list. Bay still blocks ads on them.",
-            &s.allowed_pages,
-            "setPageAllowed",
+        ),
+        page_row(
+            roles,
+            "appLinks",
+            Some("Sites that open another app without asking first."),
+            None,
             cx,
-        ));
+        ),
+    ];
+    sites.extend(secure_dns(view, roles, cx));
+    sites.extend(super::engines::fraud_warnings(view, roles, cx));
+    let mut out = vec![
+        section_header(roles, "Passwords and autofill", None),
+        group(roles, saved),
+        section_header(
+            roles,
+            "Blocking",
+            Some(if cfg!(target_os = "macos") {
+                "Built on EasyList and EasyPrivacy. Blocking happens on this Mac."
+            } else {
+                "Built on EasyList and EasyPrivacy. Blocking happens on this device."
+            }),
+        ),
+        group(roles, blocking),
+        section_header(roles, "Sites", None),
+        group(roles, sites),
+    ];
+    out.extend(diagnostics(&view.host, roles, cx));
+    out
+}
+
+/// Privacy & Passwords › Lists and filters: the person's own, the sites blocking leaves alone, and the built-in lists.
+pub(super) fn filters(
+    view: &mut SettingsWindow,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    load_blocker(view, cx);
+    let state = view.data.blocker.value.clone().flatten();
+    let mut out = own_filters(view, state.as_ref(), roles, cx);
+    let Some(state) = state else {
+        return out;
+    };
+    out.extend(host_section(
+        view,
+        roles,
+        "Sites without blocking",
+        "Turned off from a site’s controls. Blocking applies to subdomains too.",
+        &state.allowed_hosts,
+        "setAllowed",
+        cx,
+    ));
+    out.extend(host_section(
+        view,
+        roles,
+        "Blocked sites you allowed",
+        "You chose to visit these despite a filter list. Bay still blocks ads on them.",
+        &state.allowed_pages,
+        "setPageAllowed",
+        cx,
+    ));
+    out.extend(built_in_lists(&state, roles, cx));
+    let about = format!("{} {}", state.rules_loaded(), state.footnote());
+    out.push(
+        kit::note(about.trim_end(), roles.text_second)
+            .mt(px(space::ROW))
+            .px(px(space::ROW))
+            .into_any_element(),
+    );
+    out
+}
+
+/// A list's line: how many filters it has, once they're loaded, and whether it's one of Bay's own picks.
+fn list_detail(list: &model::FilterList) -> Option<SharedString> {
+    if list.filters > 0 {
+        return Some(model::list_description(list).into());
     }
-    out.extend(secure_dns(view, theme, cx));
-    out.extend(site_permissions(view, theme, cx));
-    out.extend(app_links(view, theme, cx));
-    out.extend(zoom_levels(view, theme, cx));
-    if let Some(s) = state.as_ref() {
+    list.default_on.then(|| "On by default".into())
+}
+
+/// Every built-in list, each with its checkbox, a group for each kind under its name.
+fn built_in_lists(
+    state: &Blocker,
+    roles: &Roles,
+    cx: &mut Context<SettingsWindow>,
+) -> Vec<AnyElement> {
+    let mut out = vec![section_header(
+        roles,
+        Setting::ContentBlockerFilters,
+        Some("The ones on by default suit most people. Turning on more can break sites."),
+    )];
+    for category in &CATEGORIES {
+        let rows: Vec<AnyElement> = state
+            .lists_in(category.id)
+            .map(|list| {
+                let (id, on) = (list.id.clone(), list.enabled);
+                Row::new(list.title.clone(), roles)
+                    .when_some(list_detail(list), Row::detail)
+                    .check(on)
+                    .on_click(
+                        SharedString::from(format!("list-{id}")),
+                        cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        if rows.is_empty() {
+            continue;
+        }
+        // The heading above has its own room under it.
+        let room = if out.len() == 1 {
+            space::SMALL
+        } else {
+            space::GROUP
+        };
         out.push(
-            kit::note(&s.rules_loaded(), 11.5, &theme.text_tertiary)
-                .line_height(px(13.))
-                .mt(px(14.))
+            kit::note(category.section, roles.text_second)
+                .mt(px(room))
+                .mb(px(space::TIGHT))
+                .px(px(space::ROW))
                 .into_any_element(),
         );
+        out.push(group(roles, rows));
     }
-    out.extend(diagnostics(&view.host, theme, cx));
     out
 }
 
@@ -308,20 +416,13 @@ pub(super) fn pane(
 fn own_filters(
     view: &SettingsWindow,
     state: Option<&Blocker>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let ready = state.is_some();
-    let add = crate::controls::button(
-        "add-list",
-        "Add List…",
-        crate::controls::ButtonKind::Default,
-        Some("plus"),
-        ready,
-        theme,
-    )
-    .when(ready, |b| {
-        b.on_click(cx.listener(|this, _, window, cx| {
+    let add = kit::button("add-list", "Add List…", kit::Kind::Normal, ready, roles)
+        .icon("plus")
+        .on_click(cx.listener(|this, _, window, cx| {
             let url = kit::text_field("https://example.com/filters.txt", "", cx);
             let title = kit::text_field("My list", "", cx);
             gpui::Focusable::focus_handle(url.read(cx), cx).focus(window, cx);
@@ -333,93 +434,77 @@ fn own_filters(
             }));
             cx.notify();
         }))
-    })
-    .into_any_element();
+        .into_any_element();
     let mut rows: Vec<AnyElement> = Vec::new();
     for l in state.into_iter().flat_map(|s| s.own_lists()) {
         let (id, on, url) = (l.id.clone(), l.enabled, l.url.clone().unwrap_or_default());
-        let check = {
-            let id = id.clone();
-            crate::controls::checkbox(SharedString::from(format!("own-{id}")), on, theme)
-                .aria_label(SharedString::from(l.title.clone()))
-                .on_click(cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)))
-        };
         let remove = {
             let id = id.clone();
-            kit::icon_button(
-                SharedString::from(format!("own-remove-{id}")),
-                "trash",
-                "Remove",
-                false,
-                theme,
+            kit::remove_button(
+                format!("own-remove-{id}"),
+                &format!("Remove {}", l.title),
+                roles,
+                cx.listener(move |_, _, _, cx| {
+                    // The row under it would turn the list on or off.
+                    cx.stop_propagation();
+                    blocker_steps(vec![("removeList", json!({ "id": id }))], cx)
+                }),
             )
-            .on_click(cx.listener(move |_, _, _, cx| {
-                blocker_steps(vec![("removeList", json!({ "id": id }))], cx)
-            }))
         };
         rows.push(
-            div()
-                .min_h(px(40.))
-                .px(px(12.))
-                .py(px(9.))
-                .flex()
-                .items_center()
-                .gap(px(12.))
-                .child(site_icon(&view.host, &url, theme, cx))
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(
-                            div().flex().items_center().gap(px(7.)).child(check).child(
-                                div()
-                                    .text_size(px(13.))
-                                    .child(SharedString::from(l.title.clone())),
-                            ),
-                        )
-                        .child(
-                            kit::note(
-                                &format!("{url} · {}", model::filters_text(l.filters)),
-                                11.5,
-                                &theme.text_secondary,
-                            )
-                            .mt(px(2.)),
-                        ),
+            Row::new(l.title.clone(), roles)
+                .icon(site_icon(&view.host, &url, roles, cx))
+                .detail(SharedString::from(if l.filters > 0 {
+                    format!(
+                        "{} · {}",
+                        without_scheme(&url),
+                        model::filters_text(l.filters)
+                    )
+                } else {
+                    without_scheme(&url).to_owned()
+                }))
+                .control(remove)
+                .check(on)
+                .on_click(
+                    SharedString::from(format!("own-{id}")),
+                    cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)),
                 )
-                .child(remove)
                 .into_any_element(),
         );
     }
-    let edit = kit::button("my-filters", "Edit…", Kind::Default, ready, theme)
-        .when(ready, |b| {
-            b.on_click(cx.listener(|this, _, window, cx| open_my_filters(this, window, cx)))
-        })
-        .into_any_element();
+    let edit = kit::action(
+        "my-filters",
+        "Edit…",
+        Kind::Normal,
+        ready,
+        roles,
+        cx.listener(|this, _, window, cx| open_my_filters(this, window, cx)),
+    );
     rows.push(row(
-        theme,
-        "My filters",
-        Some(&model::my_filters_description(
-            state.and_then(Blocker::my_filters),
-        )),
+        roles,
+        Setting::MyFilters,
+        Some(&if view.data.blocker.value.is_none() {
+            "Loading…".to_owned()
+        } else {
+            model::my_filters_description(state.and_then(Blocker::my_filters))
+        }),
         Some(edit),
     ));
     vec![
         kit::header(
-            theme,
-            "Your lists and filters",
+            roles,
+            Setting::OwnFilterLists,
             Some("Lists you add update with the built-in ones."),
             Some(add),
         ),
-        group(theme, rows),
+        group(roles, rows),
     ]
 }
 
 /// Sites the blocker leaves alone, each with Block Again.
 fn host_section(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     title: &str,
     description: &str,
     hosts: &[String],
@@ -436,17 +521,17 @@ fn host_section(
             let again = kit::action(
                 SharedString::from(format!("{command}-{host}")),
                 "Block Again",
-                Kind::Default,
+                Kind::Normal,
                 true,
-                theme,
+                roles,
                 cx.listener(move |_, _, _, cx| {
                     let args = json!({ "host": h, "allowed": false, "remember": false });
                     blocker_steps(vec![(command, args)], cx)
                 }),
             );
             icon_row(
-                theme,
-                site_icon(&view.host, &format!("https://{host}"), theme, cx),
+                roles,
+                site_icon(&view.host, &format!("https://{host}"), roles, cx),
                 host,
                 None,
                 Some(again),
@@ -454,8 +539,8 @@ fn host_section(
         })
         .collect();
     vec![
-        section_header(theme, title, Some(description)),
-        group(theme, rows),
+        section_header(roles, title, Some(description)),
+        group(roles, rows),
     ]
 }
 
@@ -485,27 +570,27 @@ fn apply_dns(view: &SettingsWindow, mode: &str, templates: &str, cx: &mut Contex
     );
 }
 
-/// Network › Secure DNS (SecureDnsSection): hidden until Chrome's setting is read.
+/// The Secure DNS row (SecureDnsSection): hidden until Chrome's setting is read.
 fn secure_dns(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
-) -> Vec<AnyElement> {
-    let Some(Some(dns)) = view.data.dns.value.clone() else {
-        return Vec::new();
-    };
+) -> Option<AnyElement> {
+    let dns = view.data.dns.value.clone().flatten()?;
     let choice = dns.choice();
-    let shown = model::dns_options()
-        .into_iter()
+    let options = model::dns_options();
+    let shown = options
+        .iter()
         .find(|(v, _, _)| *v == choice)
-        .map_or("", |(_, t, _)| t);
+        .map_or("", |(_, t, _)| *t);
     let this = cx.entity().downgrade();
     let current = dns.templates.clone();
-    let mut control = crate::controls::pop_up("secure-dns", shown, 190., true, theme);
-    if dns.managed {
-        control = control.opacity(0.45);
-    } else {
-        control = control.on_click(move |_, window, cx| {
+    // Its choices open a sheet in this window, so it can't be a plain pop_up_control.
+    let control = Select::new("secure-dns", Setting::SecureDns.title(), shown, roles)
+        .size(ButtonSize::Small)
+        .choices(options.iter().map(|(_, title, _)| (*title).into()))
+        .disabled(dns.managed)
+        .on_click(move |_, window, cx| {
             let items: Vec<MenuItem> = model::dns_options()
                 .into_iter()
                 .flat_map(|(v, t, sep)| {
@@ -536,66 +621,55 @@ fn secure_dns(
                 });
             });
         });
-    }
-    vec![
-        section_header(theme, "Network", None),
-        group(
-            theme,
-            vec![row(
-                theme,
-                "Secure DNS",
-                Some(&dns.description()),
-                Some(control.into_any_element()),
-            )],
-        ),
-    ]
+    Some(row(
+        roles,
+        Setting::SecureDns,
+        Some(&dns.description()),
+        Some(control.into_any_element()),
+    ))
 }
 
-/// Site permissions (SitePermissions): the sites with a setting, each opening its sheet.
-fn site_permissions(
+/// Privacy & Passwords › Site permissions: the sites with a setting, each opening its sheet, and the zoom levels.
+pub(super) fn sites(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let picker = kit::space_picker(view, "privacy.sites", theme, cx);
+    load_sites(view, cx);
+    let picker = kit::space_picker(view, "privacy.sites", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.sites", cx), cx);
     let rows: Vec<AnyElement> = match view.data.origins.value.clone() {
-        None => Vec::new(),
-        Some(list) if list.is_empty() => vec![row(
-            theme,
+        None => vec![loading_row(roles)],
+        Some(list) if list.is_empty() => vec![empty_row(
+            roles,
             "No sites yet",
-            Some("Sites appear here after you allow or block something for them."),
-            None,
+            Some("A site is listed here once you allow or block something for it."),
         )],
         Some(list) => list
             .iter()
             .map(|origin| {
                 let (o, p) = (origin.clone(), profile.clone());
-                kit::pressable_row(
-                    SharedString::from(format!("site-{origin}")),
-                    theme,
-                    icon_row(
-                        theme,
-                        site_icon(&view.host, origin, theme, cx),
-                        without_scheme(origin),
-                        None,
-                        None,
-                    ),
-                )
-                .on_click(cx.listener(move |this, _, _, cx| open_site(this, &p, &o, cx)))
-                .into_any_element()
+                let icon = site_icon(&view.host, origin, roles, cx);
+                row_with(roles, without_scheme(origin), |row| {
+                    row.icon(icon).opens().on_click(
+                        SharedString::from(format!("site-{origin}")),
+                        cx.listener(move |this, _, _, cx| open_site(this, &p, &o, cx)),
+                    )
+                })
             })
             .collect(),
     };
-    vec![
+    let mut out = vec![
         kit::header(
-            theme,
-            "Site permissions",
-            Some("Pop-ups, camera, location and other permissions you've set for sites."),
+            roles,
+            "Sites you allowed or blocked something for",
+            Some("Pop-ups, camera, location and other permissions."),
             picker,
         ),
-        group(theme, rows),
-    ]
+        group(roles, rows),
+    ];
+    out.extend(zoom_levels(view, roles, cx));
+    out
 }
 
 fn open_site(
@@ -647,21 +721,21 @@ fn site_changed(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     this.data.origins.reset();
 }
 
-/// Apps allowed to open links (AppLinks).
-fn app_links(
+/// Privacy & Passwords › Apps allowed to open links (AppLinks).
+pub(super) fn app_links(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let picker = kit::space_picker(view, "privacy.apps", theme, cx);
+    load_apps(view, cx);
+    let picker = kit::space_picker(view, "privacy.apps", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.apps", cx), cx);
     let rows: Vec<AnyElement> = match view.data.apps.value.clone() {
-        None => Vec::new(),
-        Some(list) if list.is_empty() => vec![row(
-            theme,
+        None => vec![loading_row(roles)],
+        Some(list) if list.is_empty() => vec![empty_row(
+            roles,
             "No apps yet",
-            Some("Check “Always allow” when a site opens an app, and it shows up here."),
-            None,
+            Some("Check “Always allow” when a site opens an app, and it’s listed here."),
         )],
         Some(list) => list
             .iter()
@@ -671,14 +745,12 @@ fn app_links(
                     .as_deref()
                     .and_then(|i| kit::data_image(&mut view.data.images, i))
                     .map(|img| gpui::img(img).size(px(20.)).into_any_element())
-                    .unwrap_or_else(|| site_icon(&view.host, &a.origin, theme, cx));
+                    .unwrap_or_else(|| site_icon(&view.host, &a.origin, roles, cx));
                 let (p, origin, scheme) = (profile.clone(), a.origin.clone(), a.scheme.clone());
-                let remove = kit::action(
-                    SharedString::from(format!("app-{}|{}", a.origin, a.scheme)),
-                    "Remove",
-                    Kind::Default,
-                    true,
-                    theme,
+                let remove = kit::remove_button(
+                    format!("app-{}|{}", a.origin, a.scheme),
+                    &format!("Remove {}", a.title()),
+                    roles,
                     cx.listener(move |this, _, _, cx| {
                         let args = json!({ "origin": origin, "scheme": scheme });
                         ask(
@@ -691,73 +763,78 @@ fn app_links(
                         );
                     }),
                 );
-                icon_row(theme, icon, a.title(), Some(&a.description()), Some(remove))
+                icon_row(roles, icon, a.title(), Some(&a.description()), Some(remove))
             })
             .collect(),
     };
     vec![
         kit::header(
-            theme,
-            "Apps allowed to open links",
-            Some("Sites that open another app without asking first."),
+            roles,
+            "Always allowed",
+            Some("These sites open another app without asking first."),
             picker,
         ),
-        group(theme, rows),
+        group(roles, rows),
     ]
 }
 
-/// Zoom levels (ZoomLevels): only when a site has one.
+/// Zoom levels (ZoomLevels).
 fn zoom_levels(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
-    let Some(levels) = view.data.zoom.value.clone().filter(|l| !l.is_empty()) else {
-        return Vec::new();
-    };
-    let picker = kit::space_picker(view, "privacy.zoom", theme, cx);
+    let picker = kit::space_picker(view, "privacy.zoom", roles, cx);
     let profile = data::profile_of(view, &kit::shown_space(view, "privacy.zoom", cx), cx);
-    let rows = levels
-        .iter()
-        .map(|(host, percent)| {
-            let (p, h) = (profile.clone(), host.clone());
-            let reset = kit::action(
-                SharedString::from(format!("zoom-{host}")),
-                "Reset",
-                Kind::Default,
-                true,
-                theme,
-                cx.listener(move |this, _, _, cx| {
-                    let args = json!({ "host": h.to_lowercase(), "level": 0 });
-                    ask(this, "nn_zoom_set", &p, args, cx, |this, _, _| {
-                        this.data.zoom.reset()
-                    });
-                }),
-            );
-            icon_row(
-                theme,
-                site_icon(&view.host, &format!("https://{host}"), theme, cx),
-                host,
-                Some(percent),
-                Some(reset),
-            )
-        })
-        .collect();
+    let rows: Vec<AnyElement> = match view.data.zoom.value.clone() {
+        None => vec![loading_row(roles)],
+        Some(levels) if levels.is_empty() => vec![empty_row(
+            roles,
+            "No zoom levels yet",
+            Some("Zoom in or out on a site, and it’s listed here."),
+        )],
+        Some(levels) => levels
+            .iter()
+            .map(|(host, percent)| {
+                let (p, h) = (profile.clone(), host.clone());
+                let reset = kit::action(
+                    SharedString::from(format!("zoom-{host}")),
+                    "Reset",
+                    Kind::Normal,
+                    true,
+                    roles,
+                    cx.listener(move |this, _, _, cx| {
+                        let args = json!({ "host": h.to_lowercase(), "level": 0 });
+                        ask(this, "nn_zoom_set", &p, args, cx, |this, _, _| {
+                            this.data.zoom.reset()
+                        });
+                    }),
+                );
+                icon_row(
+                    roles,
+                    site_icon(&view.host, &format!("https://{host}"), roles, cx),
+                    host,
+                    Some(percent),
+                    Some(reset),
+                )
+            })
+            .collect(),
+    };
     vec![
-        kit::header(theme, "Zoom levels", None, picker),
-        group(theme, rows),
+        kit::header(roles, Setting::ZoomLevels, None, picker),
+        group(roles, rows),
     ]
 }
 
 /// Crash reports and usage (ShareDiagnosticsSection): consent is local and opt-out stops delivery immediately.
-fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
+fn diagnostics(host: &Host, roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> {
     let mut sections = vec![
-        section_header(theme, "Crash reports and usage", None),
+        section_header(roles, Setting::Diagnostics, None),
         group(
-            theme,
+            roles,
             vec![
                 switch_row(
-                    theme,
+                    roles,
                     "share-diagnostics",
                     SHARING_TOGGLE,
                     Some(SHARING_SUMMARY),
@@ -769,7 +846,7 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                     },
                 ),
                 switch_row(
-                    theme,
+                    roles,
                     "daily-count",
                     DAILY_TITLE,
                     Some(DAILY_SUMMARY),
@@ -780,45 +857,54 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                         move |_, _, cx| host.set_daily_count(!host.daily_count(), cx)
                     },
                 ),
-                kit::pressable_row(
-                    "whats-sent",
-                    theme,
-                    row(
-                        theme,
-                        "What's sent and what's kept on this computer",
-                        Some("See what Bay collects, when it leaves this device and how long it’s kept."),
-                        None,
-                    ),
-                )
-                .aria_label(WHATS_SENT)
-                .on_click(cx.listener(|this, _, _, cx| {
-                    this.data.sheet = Some(Sheet::WhatsSent);
-                    cx.notify();
-                }))
-                .into_any_element(),
-                row(theme, "View My Data", Some("Save a ZIP of the local copy in Downloads."), Some(kit::action(
-                    "export-diagnostics", "Save ZIP", Kind::Default, true, theme,
-                    cx.listener(|this, _, _, cx| this.host.export_diagnostics(cx)),
-                ))),
+                row_with(roles, "What’s sent and kept", |row| {
+                    row.detail("What Bay collects, when it leaves this device, and for how long.")
+                        .opens()
+                        .on_click(
+                            "whats-sent",
+                            cx.listener(|this, _, _, cx| {
+                                this.data.sheet = Some(Sheet::WhatsSent);
+                                cx.notify();
+                            }),
+                        )
+                }),
+                row(
+                    roles,
+                    "View my data",
+                    Some("Save a ZIP of the local copy in Downloads."),
+                    Some(kit::action(
+                        "export-diagnostics",
+                        "Save ZIP",
+                        Kind::Normal,
+                        true,
+                        roles,
+                        cx.listener(|this, _, _, cx| this.host.export_diagnostics(cx)),
+                    )),
+                ),
                 if let Some(id) = host.diagnostic_id() {
-                    icon_row(theme, kit::diagnostic_avatar(&id), &disclosure::name(&id), Some("This name and picture are generated on this device from your anonymous ID."), Some(kit::action(
-                        "reset-diagnostic-id", "Reset my anonymous ID", Kind::Default, true, theme,
+                    icon_row(roles, kit::diagnostic_avatar(&id), disclosure::name(&id), Some("Your anonymous ID. This name and picture stand for it."), Some(kit::action(
+                        "reset-diagnostic-id", "Reset ID", Kind::Normal, true, roles,
                         cx.listener(|this, _, _, cx| {
                             let prompt = ConfirmOptions::new("Reset your anonymous ID?", "This deletes the local copy and pending events, and starts a new session. It does not delete previous reports from the server.", "Reset ID");
                             this.host.confirm_in(prompt, cx, |this,cx| { this.host.reset_diagnostic_id(cx); cx.notify(); });
                         }),
                     )))
                 } else {
-                    row(theme, "Anonymous ID", Some("No ID has been created on this computer."), None)
+                    row(
+                        roles,
+                        "Anonymous ID",
+                        Some("No ID has been created on this device."),
+                        None,
+                    )
                 },
-
             ],
         ),
     ];
     if let Some(error) = host.sharing_error() {
         sections.push(
-            kit::note(&error, 11.5, &theme.text_secondary)
-                .mt(px(8.))
+            kit::note(&error, roles.problem)
+                .mt(px(space::SMALL))
+                .px(px(space::ROW))
                 .into_any_element(),
         );
     }
@@ -829,16 +915,15 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
 
 pub(super) fn sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     Some(match view.data.sheet.as_ref()? {
-        Sheet::FilterLists => filter_lists_sheet(view, theme, cx),
-        Sheet::Site(_) => site_sheet(view, theme, cx),
-        Sheet::AddList(_) => add_list_sheet(view, theme, cx),
-        Sheet::MyFilters(_) => my_filters_sheet(view, theme, cx),
-        Sheet::DnsTemplate(_) => dns_sheet(view, theme, cx),
-        Sheet::WhatsSent => whats_sent_sheet(theme, cx),
+        Sheet::Site(_) => site_sheet(view, roles, cx),
+        Sheet::AddList(_) => add_list_sheet(view, roles, cx),
+        Sheet::MyFilters(_) => my_filters_sheet(view, roles, cx),
+        Sheet::DnsTemplate(_) => dns_sheet(view, roles, cx),
+        Sheet::WhatsSent => whats_sent_sheet(roles, cx),
         _ => return None,
     })
 }
@@ -911,7 +996,7 @@ fn open_my_filters(
                 answer
                     .get("error")
                     .and_then(Value::as_str)
-                    .unwrap_or("The filters couldn't be read. Close this sheet and try again.")
+                    .unwrap_or("The filters couldn’t be read. Close this sheet and try again.")
                     .to_owned(),
             );
             return;
@@ -1021,7 +1106,7 @@ fn export_my_filters(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
 /// My Filters (MyFiltersSheet): the rules in a monospaced multi-line field, with Import…, Export… and Save.
 fn my_filters_sheet(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() else {
@@ -1030,183 +1115,56 @@ fn my_filters_sheet(
     let (input, loaded, saving) = (sheet.input.clone(), sheet.loaded, sheet.saving);
     let status = sheet.status.clone().unwrap_or_default();
     let has_text = !input.read(cx).text().is_empty();
-    let placeholder = bay_widgets::color(&theme.text_tertiary).into();
-    input.update(cx, |field, cx| field.style(placeholder, 12., cx));
-    let form = form_colors(theme.dark);
     let body = vec![
         kit::sheet_title("My Filters"),
-        kit::note(MY_FILTERS_HELP, 12., &theme.text_secondary)
-            .mt(px(4.))
-            .line_height(px(16.))
+        kit::note(MY_FILTERS_HELP, roles.text_second)
+            .mt(px(space::TIGHT))
             .into_any_element(),
-        div()
-            .mt(px(12.))
-            .h(px(260.))
-            .rounded(px(7.))
-            .p(px(4.))
-            .bg(bay_widgets::color(form.field))
-            .border(px(1.))
-            .border_color(bay_widgets::color(form.field_border))
+        kit::text_area(&input, 260., false, roles)
+            .mt(px(space::ROW))
             .font_family(bay_widgets::tokens::mono_font())
-            .text_color(bay_widgets::color(&theme.text_primary))
-            .child(input)
             .into_any_element(),
-        div()
-            .mt(px(14.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(
-                kit::button("my-filters-import", "Import…", Kind::Default, loaded, theme)
-                    .when(loaded, |b| {
-                        b.on_click(cx.listener(|_, _, _, cx| import_my_filters(cx)))
-                    }),
-            )
-            .child(
-                kit::button(
+        kit::noted_buttons(
+            vec![
+                kit::sheet_action(
+                    "my-filters-import",
+                    "Import…",
+                    Kind::Normal,
+                    loaded,
+                    roles,
+                    cx.listener(|_, _, _, cx| import_my_filters(cx)),
+                ),
+                kit::sheet_action(
                     "my-filters-export",
                     "Export…",
-                    Kind::Default,
+                    Kind::Normal,
                     has_text,
-                    theme,
-                )
-                .when(has_text, |b| {
-                    b.on_click(cx.listener(|view, _, _, cx| export_my_filters(view, cx)))
-                }),
-            )
-            .child(
-                kit::note(&status, 11.5, &theme.text_tertiary)
-                    .flex_1()
-                    .min_w_0(),
-            )
-            .child(kit::close_button(
-                "my-filters-cancel",
-                "Cancel",
-                Kind::Default,
-                theme,
-                cx,
-            ))
-            .child(
-                kit::button(
+                    roles,
+                    cx.listener(|view, _, _, cx| export_my_filters(view, cx)),
+                ),
+            ],
+            kit::note(&status, roles.text_second),
+            vec![
+                kit::close_button("my-filters-cancel", "Cancel", Kind::Normal, roles, cx),
+                kit::sheet_action(
                     "my-filters-save",
                     if saving { "Saving…" } else { "Save" },
-                    Kind::Primary,
+                    Kind::Main,
                     loaded && !saving,
-                    theme,
-                )
-                .when(loaded && !saving, |b| {
-                    b.on_click(cx.listener(|view, _, _, cx| save_my_filters(view, cx)))
-                }),
-            )
-            .into_any_element(),
+                    roles,
+                    cx.listener(|view, _, _, cx| save_my_filters(view, cx)),
+                ),
+            ],
+        ),
     ];
-    kit::sheet_frame("my-filters", 560., theme, body, cx)
+    kit::sheet_frame("my-filters", 560., roles, body, cx)
 }
 
 const MY_FILTERS_HELP: &str = "One rule a line, in adblock syntax: ||ads.example.com^ blocks a host, example.com##.banner hides an element, @@||example.com^ allows one.";
 
-/// Advanced Ad Block Settings (FilterListsSheet): every list by category, each with its checkbox.
-fn filter_lists_sheet(
-    view: &SettingsWindow,
-    theme: &Theme,
-    cx: &mut Context<SettingsWindow>,
-) -> AnyElement {
-    let state = view
-        .data
-        .blocker
-        .value
-        .clone()
-        .flatten()
-        .unwrap_or_default();
-    let mut sections: Vec<AnyElement> = Vec::new();
-    for c in CATEGORIES {
-        let lists: Vec<_> = state.lists_in(c.id).cloned().collect();
-        if lists.is_empty() {
-            continue;
-        }
-        sections.push(section_header(theme, c.section, None));
-        sections.push(group(
-            theme,
-            lists
-                .iter()
-                .map(|l| {
-                    let (id, on) = (l.id.clone(), l.enabled);
-                    let check = div()
-                        .id(SharedString::from(format!("list-{id}")))
-                        .role(gpui::Role::CheckBox)
-                        .aria_label(SharedString::from(l.title.clone()))
-                        .aria_toggled(toggled(on))
-                        .focus_ring(theme.dark)
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .child(bay_widgets::controls::checkbox_mark(
-                            SharedString::from(format!("list-box-{id}")),
-                            on,
-                            theme,
-                        ))
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .child(SharedString::from(l.title.clone())),
-                        )
-                        .on_click(
-                            cx.listener(move |this, _, _, cx| toggle_list(this, &id, !on, cx)),
-                        );
-                    div()
-                        .px(px(12.))
-                        .py(px(9.))
-                        .flex()
-                        .flex_col()
-                        .child(check)
-                        .child(
-                            kit::note(&model::list_description(l), 11.5, &theme.text_secondary)
-                                .line_height(px(15.))
-                                .mt(px(2.)),
-                        )
-                        .into_any_element()
-                })
-                .collect(),
-        ));
-    }
-    let body =
-        vec![
-        kit::sheet_title("Advanced Ad Block Settings"),
-        kit::note(
-            "Block common components found across the web by using additional rules and filters.",
-            12.,
-            &theme.text_secondary,
-        )
-        .mt(px(4.))
-        .line_height(gpui::relative(1.23))
-        .into_any_element(),
-        div()
-            .id("filter-lists-scroll")
-            .mt(px(8.))
-            .max_h(px(420.))
-            .overflow_y_scroll()
-            .children(sections)
-            .into_any_element(),
-        div()
-            .mt(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                kit::note(&state.footnote(), 11.5, &theme.text_tertiary)
-                    .line_height(gpui::relative(1.23))
-                    .flex_1()
-                    .min_w_0(),
-            )
-            .child(kit::close_button("filter-lists-done", "Done", Kind::Primary, theme, cx))
-            .into_any_element(),
-    ];
-    kit::sheet_frame("filter-lists", 500., theme, body, cx)
-}
-
 fn site_sheet(
     view: &mut SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let Some(Sheet::Site(site)) = view.data.sheet.as_ref() else {
@@ -1218,62 +1176,67 @@ fn site_sheet(
         site.origin.clone(),
         site.status.clone(),
     );
-    let rows: Vec<AnyElement> = site
-        .rows
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|r| {
-            let (p, o) = (profile.clone(), origin.clone());
-            let kind = r.kind;
-            let options = model::SITE_VALUES
-                .iter()
-                .map(|(v, t)| kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
-                .collect();
-            let this = cx.entity().downgrade();
-            let control = kit::pop_up(
-                SharedString::from(format!("site-setting-{kind}")),
-                options,
-                &r.chosen,
-                100.,
-                false,
-                theme,
-                move |value, cx| {
-                    let args = json!({ "origin": o, "type": kind, "value": value });
-                    let p = p.clone();
-                    let _ = this.update(cx, |this, cx| {
-                        ask(this, "nn_site_settings_set", &p, args, cx, |this, _, cx| {
-                            site_changed(this, cx)
+    let rows: Vec<AnyElement> = match site.rows.clone() {
+        None => vec![loading_row(roles)],
+        Some(rows) => rows
+            .into_iter()
+            .map(|r| {
+                let (p, o) = (profile.clone(), origin.clone());
+                let kind = r.kind;
+                let options = model::SITE_VALUES
+                    .iter()
+                    .map(|(v, t)| kit::Choice::Option((*v).to_owned(), (*t).to_owned()))
+                    .collect();
+                let this = cx.entity().downgrade();
+                let control = kit::pop_up_control(
+                    SharedString::from(format!("site-setting-{kind}")),
+                    r.title,
+                    options,
+                    &r.chosen,
+                    roles,
+                    move |value, cx| {
+                        let args = json!({ "origin": o, "type": kind, "value": value });
+                        let p = p.clone();
+                        let _ = this.update(cx, |this, cx| {
+                            ask(this, "nn_site_settings_set", &p, args, cx, |this, _, cx| {
+                                site_changed(this, cx)
+                            });
                         });
-                    });
-                },
-            );
-            row(theme, r.title, r.description.as_deref(), Some(control))
-        })
-        .collect();
+                    },
+                )
+                .into_any_element();
+                row(roles, r.title, r.description.as_deref(), Some(control))
+            })
+            .collect(),
+    };
     let reset = {
         let (p, o) = (profile.clone(), origin.clone());
-        kit::button(
+        kit::sheet_action(
             "site-reset",
             "Reset Permissions",
-            Kind::Default,
+            Kind::Normal,
             true,
-            theme,
+            roles,
+            cx.listener(move |this, _, _, cx| {
+                ask(
+                    this,
+                    "nn_site_settings_reset",
+                    &p,
+                    json!({ "origin": o }),
+                    cx,
+                    |this, _, cx| site_changed(this, cx),
+                );
+            }),
         )
-        .on_click(cx.listener(move |this, _, _, cx| {
-            ask(
-                this,
-                "nn_site_settings_reset",
-                &p,
-                json!({ "origin": o }),
-                cx,
-                |this, _, cx| site_changed(this, cx),
-            );
-        }))
     };
     let clear = {
         let (p, o) = (profile.clone(), origin.clone());
-        kit::button("site-clear", "Clear Site Data", Kind::Default, true, theme).on_click(
+        kit::sheet_action(
+            "site-clear",
+            "Clear Site Data",
+            Kind::Normal,
+            true,
+            roles,
             cx.listener(move |this, _, _, cx| {
                 let request = request.clone();
                 ask(
@@ -1297,43 +1260,28 @@ fn site_sheet(
         div()
             .flex()
             .items_center()
-            .gap(px(10.))
-            .child(site_icon(&view.host, &origin, theme, cx))
+            .gap(px(space::ITEM))
+            .child(site_icon(&view.host, &origin, roles, cx))
             .child(
                 div()
                     .flex_1()
                     .child(kit::sheet_title(without_scheme(&origin))),
             )
             .into_any_element(),
-        div()
-            .id("site-scroll")
-            .mt(px(12.))
-            .max_h(px(380.))
-            .overflow_y_scroll()
-            .child(group(theme, rows))
-            .into_any_element(),
-        div()
-            .mt(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(8.))
-            .child(reset)
-            .child(clear)
-            .child(
-                kit::note(&status, 12., &theme.text_secondary)
-                    .flex_1()
-                    .min_w_0(),
-            )
-            .child(kit::close_button(
+        kit::scrolling("site-scroll", vec![group(roles, rows)]),
+        kit::noted_buttons(
+            vec![reset, clear],
+            kit::note(&status, roles.text_second),
+            vec![kit::close_button(
                 "site-done",
                 "Done",
-                Kind::Primary,
-                theme,
+                Kind::Main,
+                roles,
                 cx,
-            ))
-            .into_any_element(),
+            )],
+        ),
     ];
-    kit::sheet_frame("site", 460., theme, body, cx)
+    kit::sheet_frame("site", 460., roles, body, cx)
 }
 
 pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
@@ -1342,7 +1290,7 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
     };
     let url = sheet.url.read(cx).text().trim().to_owned();
     if !model::valid_list_url(&url) {
-        sheet.error = Some("Enter the list's address, starting with https://.".to_owned());
+        sheet.error = Some("Enter the list’s address, starting with https://.".to_owned());
         return cx.notify();
     }
     let title = sheet.title.read(cx).text().trim().to_owned();
@@ -1359,7 +1307,7 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
                     if let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() {
                         sheet.adding = false;
                         sheet.error = Some(if error.is_empty() {
-                            "Couldn't add the list.".to_owned()
+                            "Couldn’t add the list.".to_owned()
                         } else {
                             error.to_owned()
                         });
@@ -1374,49 +1322,43 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
 
 fn add_list_sheet(
     view: &SettingsWindow,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let Some(Sheet::AddList(sheet)) = view.data.sheet.as_ref() else {
         return div().into_any_element();
     };
-    let form = form_colors(theme.dark);
-    let (line, ink) = match &sheet.error {
-        Some(e) => (e.clone(), form.destructive.to_owned()),
+    let (line, color) = match &sheet.error {
+        Some(e) => (e.as_str(), roles.problem),
         None => (
-            "Lists in adblock (uBlock Origin, AdGuard) syntax. Only add lists you trust: a list decides what pages can load."
-                .to_owned(),
-            theme.text_tertiary.clone(),
+            "Lists in adblock (uBlock Origin, AdGuard) syntax. Only add lists you trust: a list decides what pages can load.",
+            roles.text_second,
         ),
     };
     let adding = sheet.adding;
     let body = vec![
-        kit::sheet_title("Add Filter List"),
-        kit::labelled_field(theme, "Address", &sheet.url),
-        kit::labelled_field(theme, "Name (optional)", &sheet.title),
-        kit::note(&line, 11.5, &ink)
-            .mt(px(10.))
-            .line_height(px(15.))
+        kit::sheet_title("Add filter list"),
+        kit::labelled_field(roles, "Address", &sheet.url),
+        kit::labelled_field(roles, "Name (optional)", &sheet.title),
+        kit::note(line, color)
+            .mt(px(space::ITEM))
             .into_any_element(),
         kit::buttons(
             Vec::new(),
             vec![
-                kit::close_button("add-list-cancel", "Cancel", Kind::Default, theme, cx),
-                kit::button(
+                kit::close_button("add-list-cancel", "Cancel", Kind::Normal, roles, cx),
+                kit::sheet_action(
                     "add-list-add",
                     if adding { "Adding…" } else { "Add" },
-                    Kind::Primary,
+                    Kind::Main,
                     !adding,
-                    theme,
-                )
-                .when(!adding, |b| {
-                    b.on_click(cx.listener(|this, _, _, cx| add_list(this, cx)))
-                })
-                .into_any_element(),
+                    roles,
+                    cx.listener(|this, _, _, cx| add_list(this, cx)),
+                ),
             ],
         ),
     ];
-    kit::sheet_frame("add-list", 460., theme, body, cx)
+    kit::sheet_frame("add-list", 460., roles, body, cx)
 }
 
 pub(super) fn use_dns(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
@@ -1433,19 +1375,18 @@ pub(super) fn use_dns(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow
     cx.notify();
 }
 
-fn dns_sheet(view: &SettingsWindow, theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
+fn dns_sheet(view: &SettingsWindow, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let Some(Sheet::DnsTemplate(sheet)) = view.data.sheet.as_ref() else {
         return div().into_any_element();
     };
-    let form = form_colors(theme.dark);
     let body = vec![
         kit::sheet_title(if sheet.nextdns {
             "NextDNS"
         } else {
-            "Custom DNS Provider"
+            "Custom DNS provider"
         }),
         kit::labelled_field(
-            theme,
+            roles,
             if sheet.nextdns {
                 "Configuration ID (from my.nextdns.io)"
             } else {
@@ -1455,28 +1396,28 @@ fn dns_sheet(view: &SettingsWindow, theme: &Theme, cx: &mut Context<SettingsWind
         ),
         div()
             .when_some(sheet.error.clone(), |d, e| {
-                d.child(kit::note(&e, 12., form.destructive).mt(px(10.)))
+                d.child(kit::note(&e, roles.problem).mt(px(space::ITEM)))
             })
             .into_any_element(),
         kit::buttons(
             Vec::new(),
             vec![
-                kit::close_button("dns-cancel", "Cancel", Kind::Default, theme, cx),
-                kit::action(
+                kit::close_button("dns-cancel", "Cancel", Kind::Normal, roles, cx),
+                kit::sheet_action(
                     "dns-use",
                     "Use",
-                    Kind::Primary,
+                    Kind::Main,
                     true,
-                    theme,
+                    roles,
                     cx.listener(|this, _, _, cx| use_dns(this, cx)),
                 ),
             ],
         ),
     ];
-    kit::sheet_frame("dns", 440., theme, body, cx)
+    kit::sheet_frame("dns", 440., roles, body, cx)
 }
 
-fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyElement {
+fn whats_sent_sheet(roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let sections: Vec<AnyElement> = disclosure::groups()
         .iter()
         .flat_map(
@@ -1485,18 +1426,13 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
                  lines: items,
              }| {
                 [
-                    section_header(theme, title, None),
+                    section_header(roles, *title, None),
                     group(
-                        theme,
+                        roles,
                         items
                             .iter()
                             .map(|item| {
-                                div()
-                                    .min_h(px(40.))
-                                    .px(px(12.))
-                                    .py(px(9.))
-                                    .child(kit::note(item, 12.5, &theme.text_primary))
-                                    .into_any_element()
+                                kit::rich_row(roles, kit::note(item, roles.text), None, Vec::new())
                             })
                             .collect(),
                     ),
@@ -1506,38 +1442,15 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
         .collect();
     let body = vec![
         kit::sheet_title(WHATS_SENT),
-        kit::note(
-            "Bay sends diagnostics to baybrowser.in while sharing is on, and one count a day while the daily count is on. With both off, it sends no usage data. Sending a problem report is always your choice.",
-            12.,
-            &theme.text_secondary,
-        )
-        .line_height(px(16.))
-        .mt(px(4.))
+        kit::note("Bay sends diagnostics to baybrowser.in while sharing is on, and one count a day while the daily count is on. With both off, it sends no usage data. Sending a problem report is always your choice.", roles.text_second)
+        .mt(px(space::TIGHT))
         .into_any_element(),
-        div()
-            .id("whats-sent-scroll")
-            .mt(px(4.))
-            .max_h(px(420.))
-            .overflow_y_scroll()
-            .children(sections)
-            .into_any_element(),
-        div()
-            .mt(px(16.))
-            .flex()
-            .items_center()
-            .gap(px(10.))
-            .child(
-                kit::note(
-                    "Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning either switch off clears what it hasn’t sent yet.",
-                    11.5,
-                    &theme.text_tertiary,
-                )
-                .line_height(px(15.))
-                .flex_1()
-                .min_w_0(),
-            )
-            .child(kit::close_button("whats-sent-done", "Done", Kind::Primary, theme, cx))
-            .into_any_element(),
+        kit::scrolling("whats-sent-scroll", sections),
+        kit::noted_buttons(
+            Vec::new(),
+            kit::note("Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning either switch off clears what it hasn’t sent yet.", roles.text_second),
+            vec![kit::close_button("whats-sent-done", "Done", Kind::Main, roles, cx)],
+        ),
     ];
-    kit::sheet_frame("whats-sent", 500., theme, body, cx)
+    kit::sheet_frame("whats-sent", 500., roles, body, cx)
 }

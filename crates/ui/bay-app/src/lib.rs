@@ -24,6 +24,8 @@ mod engine;
 mod extensions_host;
 mod feature_metrics;
 mod feedback;
+#[cfg(all(feature = "harness", debug_assertions))]
+mod gallery_pictures;
 mod host;
 mod host_hooks;
 mod icon_grid;

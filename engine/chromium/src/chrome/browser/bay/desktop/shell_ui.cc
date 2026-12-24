@@ -230,7 +230,7 @@ std::string WriteTextFile(const std::string& contents,
     base::SetPosixFilePermissions(path, mode);
 #endif
   return written ? SavedResult(true)
-                 : Failure("write_failed", "The file couldn't be saved");
+                 : Failure("write_failed", "The file couldn’t be saved");
 }
 // A Boost to import, up to a megabyte. Null when unreadable or not UTF-8.
 std::string ReadTextFile(const base::FilePath& path) {
@@ -252,7 +252,7 @@ std::string ReadTextFile(const base::FilePath& path) {
 struct ShellFilePickerRequest {
   ui::SelectFileDialog::Type type =
       ui::SelectFileDialog::SELECT_OPEN_MULTI_FILE;
-  std::u16string title = u"Open files";
+  std::u16string title = u"Open Files";
   base::FilePath default_path;
   std::optional<ui::SelectFileDialog::FileTypeInfo> file_types;
   int file_type_index = 0;
@@ -763,7 +763,7 @@ void ShellUI::ShowDialog(const HostContext& context,
   if (!window || !window->GetWindow() ||
       !window->GetWindow()->GetNativeWindow()) {
     std::move(callback).Run(
-        Failure("window_required", "The dialog's window is unavailable"));
+        Failure("window_required", "The dialog’s window is unavailable"));
     return;
   }
   if (context.is_window() && window != context.window()) {

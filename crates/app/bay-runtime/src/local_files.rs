@@ -1018,7 +1018,7 @@ mod tests {
         let row = with_pin.row(&row_id(&pin, "")).unwrap();
         let (top, bottom) = drop_zone(&b, &w, &with_pin).unwrap();
         assert!(top <= row.y && bottom >= row.y + row.height);
-        tree.set_drop_error(&w, Some("Could not pin a.pdf".into()));
+        tree.set_drop_error(&w, Some("Couldn’t pin a.pdf".into()));
         assert_eq!(layout(&b, &tree).rows.len(), with_pin.rows.len() + 1);
         tree.set_drop_error(&w, None);
         b.remove_local_file(&pin);

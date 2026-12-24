@@ -99,11 +99,20 @@ impl Favicons {
         if let Some(width) = self.lock().widths.get(host) {
             return *width;
         }
-        if !self.store.favicons().contains_key(host) {
+        if !self.store.has_favicon(host) {
             return 0;
         }
-        let width = fs::read(self.file(host)).ok().map_or(0, |bytes| {
-            icon_width(&bytes[..bytes.len().min(HEAD_BYTES)]).unwrap_or(SHARP_WIDTH)
+        let width = fs::File::open(self.file(host)).ok().map_or(0, |mut file| {
+            use std::io::Read;
+            let mut head = [0u8; HEAD_BYTES];
+            let mut n = 0usize;
+            while n < head.len() {
+                match file.read(&mut head[n..]) {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => n += read,
+                }
+            }
+            icon_width(&head[..n]).unwrap_or(SHARP_WIDTH)
         });
         self.lock().widths.insert(host.to_owned(), width);
         width

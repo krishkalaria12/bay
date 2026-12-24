@@ -1,61 +1,35 @@
-//! A Library section's contents, shared by its page and its sidebar (LibraryPage.tsx LibrarySectionBody, Downloads
-//! aside). Compact, for the sidebar: tighter margins and smaller cards.
+//! A Library section's contents, shared by its page and its sidebar, but for Downloads, which is its own list. Compact,
+//! for the sidebar: rows with no group round them, tighter margins and smaller cards.
 
 use std::rc::Rc;
 
-use bay_runtime::history_page::host_label;
+use bay_host::HostExt;
+use bay_parts::page::date_style;
+use bay_runtime::history_page::{DateStyle, edited_label, moment_label, site_beside};
 use bay_runtime::library::Section;
 use bay_runtime::library::lists::{
-    ArchiveEntry, archive_entries, easel_preview, easels_shown, grid_size, media_detail,
-    media_shown, space_entries, tab_title,
+    ArchiveEntry, Grid, archive_entries, easel_preview, easels_shown, grid_size, media_detail,
+    media_shown, space_entries, tab_count, tab_title,
 };
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
+use bay_theme::design::{Ground, Roles, TextRole, corner, space};
+use bay_widgets::ui::{
+    Button, ButtonSize, IconButton, IconButtonSize, ListRow, Notice, Row, Segmented, Switch,
+    gallery_margin, group, group_slice, ink, picture_button, text,
+};
 use bay_widgets::{Icon, color};
 use gpui::{
-    AnyElement, App, Entity, InteractiveElement, IntoElement, MouseButton, ObjectFit,
-    ParentElement, SharedString, StatefulInteractiveElement, Styled, StyledImage, div, img,
+    AnyElement, App, InteractiveElement, IntoElement, MouseButton, ObjectFit, ParentElement,
+    SharedString, Stateful, StatefulInteractiveElement, Styled, StyledImage, div, img,
     prelude::FluentBuilder, px,
 };
 
 use super::{LibraryState, state};
 use crate::Host;
-use bay_host::HostExt;
+use crate::artwork::INK;
 
-fn localized_date(now: f64, time: bool) -> String {
-    bay_platform::services::ask(
-        "pages.dateText",
-        &serde_json::json!({"now": now, "time": time}),
-    )
-    .as_str()
-    .map(str::to_owned)
-    .unwrap_or_else(|| {
-        if time {
-            bay_runtime::library::lists::date_time_label(now)
-        } else {
-            bay_runtime::library::lists::date_label(now)
-        }
-    })
-}
-
-/// A canvas over the element that keeps the view's `width` at the element's, for its grid.
-pub fn track_width<T: 'static>(view: Entity<T>, width: fn(&mut T) -> &mut f32) -> impl IntoElement {
-    gpui::canvas(
-        move |bounds, _, cx| {
-            let now = f32::from(bounds.size.width);
-            view.update(cx, |view, cx| {
-                let width = width(view);
-                if (*width - now).abs() > 0.5 {
-                    *width = now;
-                    cx.notify();
-                }
-            });
-        },
-        |_, _, _, _| {},
-    )
-    .absolute()
-    .size_full()
-}
+/// A row with its group's edge round it.
+const SLICE: f32 = ListRow::TALL + 2. * space::TIGHT;
 
 /// Something a click does.
 pub type Action = Rc<dyn Fn(&mut App)>;
@@ -69,9 +43,8 @@ pub struct Body {
     pub host: Host,
     pub window_id: String,
     pub theme: Rc<Theme>,
+    pub roles: Roles,
     pub query: String,
-    /// The room the section has, for its grid.
-    pub width: f32,
     pub compact: bool,
     /// Archived Tabs shows only Little Bay's pages.
     pub only_small: bool,
@@ -79,157 +52,173 @@ pub struct Body {
 }
 
 impl Body {
-    fn pad(&self) -> f32 {
-        if self.compact { 10. } else { 24. }
+    /// The room each side of its rows, in a section `width` wide.
+    fn margin(&self, width: f32) -> f32 {
+        if self.compact {
+            space::TIGHT
+        } else {
+            gallery_margin(width)
+        }
+    }
+
+    /// Rows one under another: in a group on the page, on their own in the sidebar.
+    fn rows(&self, rows: Vec<ListRow>) -> Vec<AnyElement> {
+        let last = rows.len().saturating_sub(1);
+        rows.into_iter()
+            .enumerate()
+            .map(|(at, row)| {
+                let place = div().flex_none();
+                if self.compact {
+                    return place.child(row).into_any_element();
+                }
+                place
+                    .h(px(SLICE))
+                    .child(group_slice(&self.roles, at == 0, at == last, row))
+                    .into_any_element()
+            })
+            .collect()
+    }
+
+    /// Nothing to list: the search found nothing, or there's nothing yet.
+    fn nothing(&self, icon: &'static str, title: &'static str, detail: &'static str) -> AnyElement {
+        self.scroll.clear();
+        let notice = if self.query.trim().is_empty() {
+            Notice::empty(icon, title, &self.roles).detail(detail)
+        } else {
+            Notice::no_matches(&self.roles)
+        };
+        div().flex_1().min_h_0().child(notice).into_any_element()
+    }
+
+    /// The rows' column, scrolling as one.
+    fn list(
+        &self,
+        id: &'static str,
+        width: f32,
+        keys: impl IntoIterator<Item = (usize, impl std::hash::Hash)>,
+    ) -> Stateful<gpui::Div> {
+        self.scroll
+            .children(id, keys)
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(self.margin(width)))
+            .pt(px(space::TIGHT))
+            .pb(px(space::PAGE))
+            .flex()
+            .flex_col()
     }
 }
 
-/// Nothing to list (PageLayout.tsx EmptyState, without an icon).
-pub fn empty(theme: &Theme, title: &str, subtitle: Option<&str>) -> AnyElement {
-    bay_pages::empty_lines(
-        div()
-            .flex_1()
-            .min_h(px(160.))
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .pb(px(80.))
-            .px(px(16.))
-            .gap(px(8.)),
-        theme,
-        title,
-        subtitle,
-    )
-    .into_any_element()
+/// The button at a row's or a card's end that opens its menu.
+fn more(id: impl Into<SharedString>, roles: &Roles, menu: Action) -> IconButton {
+    IconButton::new(id.into(), "ellipsis", "More Actions", roles)
+        .size(IconButtonSize::Small)
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            menu(cx);
+        })
 }
 
-/// A small icon button (ui/primitives IconButton).
-pub fn icon_button(
-    id: impl Into<SharedString>,
-    icon: &str,
-    size: f32,
-    boxed: f32,
-    tooltip: &'static str,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    bay_widgets::controls::icon_button(id, icon, size, boxed, 7., tooltip, theme)
-}
-
-/// A tab's or a site's icon (Favicon): the engine's, else the host's initial.
+/// A tab's or a site's icon: the engine's, else the site's first letter.
 pub fn favicon(
     host: &Host,
     space_id: &str,
     url: &str,
     icon: Option<&str>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut App,
 ) -> AnyElement {
     let profile = host.store(cx).engine_profile(space_id);
-    div()
-        .flex_none()
-        .size(px(16.))
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(bay_pages::page_favicon(
-            host.as_ref(),
-            &profile,
-            url,
-            icon,
-            theme,
-            cx,
-        ))
-        .into_any_element()
+    bay_parts::page::page_favicon(host.as_ref(), &profile, url, icon, roles, cx)
 }
 
-/// A row of the Spaces, Boosts and Archived Tabs lists (LibraryRow): its icon, title and detail, and what's at its end.
-#[allow(clippy::too_many_arguments)]
-fn library_row(
-    id: SharedString,
-    theme: &Theme,
-    title: &str,
-    detail: &str,
-    icon: AnyElement,
-    on_press: impl Fn(&mut App) + 'static,
-    on_menu: Option<Action>,
-    accessory: Option<AnyElement>,
-) -> AnyElement {
-    let hover = color(&theme.row_hover);
-    div()
-        .id(id.clone())
-        .flex()
-        .items_center()
-        .gap(px(10.))
-        .px(px(12.))
-        .rounded(px(7.))
-        .hover(move |d| d.bg(hover))
-        .when_some(on_menu, |d, menu| {
-            d.on_mouse_down(MouseButton::Right, move |_, _, cx| {
-                cx.stop_propagation();
-                menu(cx);
+/// What can be made or cleared in a section: the button at the end of its header.
+pub struct SectionAction {
+    pub id: &'static str,
+    pub icon: &'static str,
+    pub title: SharedString,
+    pub enabled: bool,
+    pub run: Action,
+}
+
+pub fn section_action(
+    host: &Host,
+    window_id: &str,
+    section: Section,
+    query: &str,
+    cx: &App,
+) -> Option<SectionAction> {
+    let (host, w) = (host.clone(), window_id.to_owned());
+    let readable = state(cx).is_some_and(|s| s.error.is_none());
+    match section {
+        Section::Media => Some(SectionAction {
+            id: "library-import",
+            icon: "plus",
+            title: "Import Images…".into(),
+            enabled: readable,
+            run: Rc::new(move |cx| super::import_media(&host, &w, cx)),
+        }),
+        Section::Easels => Some(SectionAction {
+            id: "library-new-easel",
+            icon: "plus",
+            title: "New Easel".into(),
+            enabled: readable,
+            run: Rc::new(move |cx| {
+                super::new_easel(&host, &w, "Untitled Easel", cx);
+            }),
+        }),
+        Section::Downloads => {
+            let found = bay_parts::downloads::clearable(host.as_ref(), &w, query, cx);
+            let query = query.to_owned();
+            Some(SectionAction {
+                id: "library-clear-downloads",
+                icon: "xmark.circle",
+                title: bay_runtime::downloads::clear_label(&query, found).into(),
+                enabled: found > 0,
+                run: Rc::new(move |cx| bay_parts::downloads::clear(&host, &w, &query, cx)),
             })
-        })
-        .child(
-            div()
-                .id(SharedString::from(format!("{id}-open")))
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .items_center()
-                .gap(px(10.))
-                .py(px(11.))
-                .role(gpui::Role::Button)
-                .on_click(move |_, _, cx| on_press(cx))
-                .child(icon)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(4.))
-                        .child(
-                            div()
-                                .truncate()
-                                .text_size(px(13.))
-                                .text_color(color(&theme.text_primary))
-                                .child(SharedString::from(title.to_owned())),
-                        )
-                        .child(
-                            div()
-                                .line_clamp(2)
-                                .text_size(px(11.5))
-                                .text_color(color(&theme.text_tertiary))
-                                .child(SharedString::from(detail.to_owned())),
-                        ),
-                ),
-        )
-        .children(accessory)
-        .into_any_element()
+        }
+        Section::Spaces | Section::Boosts | Section::Archive => None,
+    }
 }
 
-/// A section's contents: everything but Downloads and the sidebar's Spaces, which draw their own.
-pub fn body(b: &Body, section: Section, cx: &mut App) -> AnyElement {
+/// A section's contents, `width` wide: everything but Downloads and the sidebar's Spaces, which draw their own.
+pub fn body(b: &Body, section: Section, width: f32, cx: &mut App) -> AnyElement {
     super::start(cx);
     match section {
-        Section::Spaces => spaces(b, cx),
-        Section::Boosts => boosts(b, cx),
-        Section::Archive => archive(b, cx),
-        Section::Media => media(b, cx),
-        Section::Easels | Section::Downloads => easels(b, cx),
+        Section::Spaces => spaces(b, width, cx),
+        Section::Boosts => boosts(b, width, cx),
+        Section::Archive => archive(b, width, cx),
+        Section::Media => media(b, width, cx),
+        Section::Easels | Section::Downloads => easels(b, width, cx),
+    }
+}
+
+impl Body {
+    /// The cards' grid in a section `width` wide, and the room each side that keeps it in line with the page's
+    /// header.
+    fn grid(&self, width: f32) -> (Grid, f32) {
+        let beside = if self.compact {
+            0.
+        } else {
+            gallery_margin(width) - space::PAGE
+        };
+        let size = grid_size(f64::from(width - 2. * beside), self.compact);
+        (size, beside)
     }
 }
 
 /// Cards in rows of the grid's columns, in a list padded so its edges (with the cells') are the grid's margin.
 fn grid(
-    id: &str,
+    id: &'static str,
     b: &Body,
+    width: f32,
     cards: Vec<AnyElement>,
     keys: impl Iterator<Item = impl std::hash::Hash>,
 ) -> AnyElement {
-    let g = grid_size(f64::from(b.width), b.compact);
-    let (content_x, content_top, content_bottom) = g.content;
+    let (g, beside) = b.grid(width);
+    let (content_x, _, content_bottom) = g.content;
     let (cell_x, cell_bottom) = g.cell;
     let mut rows: Vec<AnyElement> = Vec::new();
     let mut cards = cards.into_iter().peekable();
@@ -249,65 +238,73 @@ fn grid(
         rows.push(div().flex().children(row).into_any_element());
     }
     b.scroll
-        .children(
-            SharedString::from(id.to_owned()),
-            keys.enumerate().map(|(i, key)| (i / g.columns, key)),
-        )
+        .children(id, keys.enumerate().map(|(i, key)| (i / g.columns, key)))
         .flex_1()
         .min_h_0()
         .overflow_y_scroll()
-        .px(px(content_x as f32))
-        .pt(px(content_top as f32))
+        .px(px(beside + content_x as f32))
+        .pt(px(space::TIGHT))
         .pb(px(content_bottom as f32))
         .children(rows)
         .into_any_element()
 }
 
-/// A card's name and detail line under it, with its actions button (MediaCard, EaselCard).
-fn card_caption(
-    id: SharedString,
-    theme: &Theme,
+/// A picture or a board over its name and a word about it, with its menu.
+fn card(
+    id: String,
+    roles: &Roles,
+    face: Stateful<gpui::Div>,
     title: &str,
-    detail: &str,
-    tooltip: &'static str,
+    detail: String,
     menu: Action,
 ) -> AnyElement {
+    let face = face.on_mouse_down(MouseButton::Right, {
+        let menu = menu.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            menu(cx);
+        }
+    });
     div()
         .flex()
-        .items_center()
-        .gap(px(8.))
+        .flex_col()
+        .gap(px(space::SMALL))
+        .child(face)
         .child(
             div()
-                .flex_1()
-                .min_w_0()
                 .flex()
-                .flex_col()
-                .gap(px(3.))
+                .items_center()
+                .gap(px(space::SMALL))
                 .child(
                     div()
-                        .truncate()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(color(&theme.text_primary))
-                        .child(SharedString::from(title.to_owned())),
+                        .flex_1()
+                        .min_w_0()
+                        .child(text(TextRole::Label, roles.text, title.to_owned()).truncate())
+                        .child(text(TextRole::Support, roles.text_second, detail).truncate()),
                 )
-                .child(
-                    div()
-                        .truncate()
-                        .text_size(px(11.5))
-                        .text_color(color(&theme.text_tertiary))
-                        .child(SharedString::from(detail.to_owned())),
-                ),
-        )
-        .child(
-            icon_button(id, "ellipsis", 12., 24., tooltip, theme)
-                .on_click(move |_, _, cx| menu(cx)),
+                .child(more(id, roles, menu)),
         )
         .into_any_element()
 }
 
-fn media(b: &Body, cx: &mut App) -> AnyElement {
-    let theme = &b.theme;
+/// A card's face, `height` high.
+fn face(id: String, height: f32, roles: &Roles) -> Stateful<gpui::Div> {
+    div()
+        .id(SharedString::from(id))
+        .relative()
+        .h(px(height))
+        .rounded(px(corner::CARD))
+        .overflow_hidden()
+        .bg(ink(roles.group))
+        .border(px(1.))
+        .border_color(ink(roles.group_edge))
+        .flex()
+        .items_center()
+        .justify_center()
+}
+
+fn media(b: &Body, width: f32, cx: &mut App) -> AnyElement {
+    let r = &b.roles;
     let shown: Vec<_> = state(cx)
         .map(|s| {
             media_shown(&s.data, &b.query)
@@ -317,19 +314,13 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
         })
         .unwrap_or_default();
     if shown.is_empty() {
-        b.scroll.clear();
-        let (title, subtitle) = if b.query.is_empty() {
-            (
-                "Your saved images appear here",
-                "Import images or save a capture to Library.",
-            )
-        } else {
-            ("No matching media", "Try a different name or source.")
-        };
-        return empty(theme, title, Some(subtitle));
+        return b.nothing(
+            "photo",
+            "No media yet",
+            "Import images, or save a capture to the Library.",
+        );
     }
-    let g = grid_size(f64::from(b.width), b.compact);
-    let form = form_colors(theme.dark);
+    let (g, _) = b.grid(width);
     let cards = shown
         .iter()
         .map(|m| {
@@ -338,71 +329,46 @@ fn media(b: &Body, cx: &mut App) -> AnyElement {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), m.id.clone());
                 Rc::new(move |cx| super::media_menu(&host, &w, &id, cx))
             };
-            let tertiary = color(&theme.text_tertiary);
-            let unavailable = move || {
+            let picture = face(format!("media-{}", m.id), g.card_height as f32, r);
+            let image = available
+                .then(|| super::images::get(&m.path, cx))
+                .flatten()
+                .map(|image| {
+                    img(image)
+                        .size_full()
+                        .rounded(px(corner::CARD - 1.))
+                        .object_fit(ObjectFit::Cover)
+                        .into_any_element()
+                });
+            let picture = picture.child(image.unwrap_or_else(|| {
                 div()
                     .flex()
                     .flex_col()
                     .items_center()
-                    .gap(px(8.))
-                    .child(Icon::new("photo").size(24.).color(tertiary))
-                    .child(div().text_size(px(12.)).child("Image unavailable"))
+                    .gap(px(space::SMALL))
+                    .child(Icon::new("photo").size(24.).color(ink(r.text_faint)))
+                    .child(text(TextRole::Support, r.text_second, "Image unavailable"))
                     .into_any_element()
+            }));
+            let picture = if available {
+                let (path, w) = (m.path.clone(), b.window_id.clone());
+                let open = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
+                    super::open_media_file(&path, &w, cx);
+                };
+                picture_button(picture, format!("Open {}", m.name), corner::CARD, r, open)
+            } else {
+                picture
             };
-            let picture = div()
-                .id(SharedString::from(format!("media-{}", m.id)))
-                .h(px(g.card_height as f32))
-                .rounded(px(10.))
-                .overflow_hidden()
-                .bg(color(form.group))
-                .border(px(0.5))
-                .border_color(color(form.group_border))
-                .flex()
-                .items_center()
-                .justify_center()
-                .text_color(color(&theme.text_secondary))
-                .role(gpui::Role::Button)
-                .aria_label(SharedString::from(format!("Open {}", m.name)))
-                .on_mouse_down(MouseButton::Right, {
-                    let menu = menu.clone();
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        menu(cx);
-                    }
-                })
-                .when(available, |d| {
-                    let (path, w) = (m.path.clone(), b.window_id.clone());
-                    d.on_click(move |_, _, cx| super::open_media_file(&path, &w, cx))
-                        .child(match super::images::get(&m.path, cx) {
-                            Some(image) => img(image)
-                                .size_full()
-                                .object_fit(ObjectFit::Contain)
-                                .into_any_element(),
-                            None => unavailable(),
-                        })
-                })
-                .when(!available, |d| d.child(unavailable()));
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(picture)
-                .child(card_caption(
-                    SharedString::from(format!("media-more-{}", m.id)),
-                    theme,
-                    &m.name,
-                    &media_detail(m, available),
-                    "Media actions",
-                    menu,
-                ))
-                .into_any_element()
+            let id = format!("media-more-{}", m.id);
+            card(id, r, picture, &m.name, media_detail(m, available), menu)
         })
         .collect();
-    grid("library-media", b, cards, shown.iter().map(|item| &item.id))
+    let keys = shown.iter().map(|item| &item.id);
+    grid("library-media", b, width, cards, keys)
 }
 
-fn easels(b: &Body, cx: &mut App) -> AnyElement {
-    let theme = &b.theme;
+fn easels(b: &Body, width: f32, cx: &mut App) -> AnyElement {
+    let r = &b.roles;
     let shown: Vec<_> = state(cx)
         .map(|s| {
             easels_shown(&s.data, &b.query)
@@ -412,19 +378,14 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
         })
         .unwrap_or_default();
     if shown.is_empty() {
-        b.scroll.clear();
-        let (title, subtitle) = if b.query.is_empty() {
-            (
-                "Make room for your ideas",
-                "Create an Easel to arrange images, links, and notes.",
-            )
-        } else {
-            ("No matching Easels", "Try a different Easel title.")
-        };
-        return empty(theme, title, Some(subtitle));
+        return b.nothing(
+            "square.on.circle",
+            "No Easels yet",
+            "Arrange images, links and notes on an Easel.",
+        );
     }
-    let g = grid_size(f64::from(b.width), b.compact);
-    let form = form_colors(theme.dark);
+    let (g, _) = b.grid(width);
+    let (now, style) = (b.host.store(cx).now(), date_style());
     let cards = shown
         .iter()
         .map(|e| {
@@ -432,6 +393,7 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                 let (host, w, id) = (b.host.clone(), b.window_id.clone(), e.id.clone());
                 Rc::new(move |cx| super::easel_menu(&host, &w, &id, cx))
             };
+            let on_paper = || b.theme.roles(Ground::Color(&e.background));
             let preview = easel_preview(e, g.card_width, g.card_height);
             let items: Vec<AnyElement> = preview
                 .iter()
@@ -448,14 +410,13 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                                 None => div().into_any_element(),
                             }
                         }
-                        ("image", _) => div()
-                            .text_size(px(9.))
-                            .text_color(gpui::rgb(0x777777))
-                            .child("Image unavailable")
-                            .into_any_element(),
+                        ("image", _) => {
+                            text(TextRole::Badge, on_paper().text_second, "Image unavailable")
+                                .into_any_element()
+                        }
                         _ => div()
                             .text_size(px(p.font_size as f32))
-                            .text_color(color(item.color.as_deref().unwrap_or("#222222")))
+                            .text_color(color(item.color.as_deref().unwrap_or(INK)))
                             .child(SharedString::from(
                                 item.text
                                     .clone()
@@ -476,226 +437,141 @@ fn easels(b: &Body, cx: &mut App) -> AnyElement {
                         .into_any_element()
                 })
                 .collect();
-            let board = div()
-                .id(SharedString::from(format!("easel-{}", e.id)))
-                .relative()
-                .h(px(g.card_height as f32))
-                .rounded(px(10.))
-                .overflow_hidden()
-                .border(px(0.5))
-                .border_color(color(form.group_border))
+            let board = face(format!("easel-{}", e.id), g.card_height as f32, r)
                 .bg(color(&e.background))
-                .role(gpui::Role::Button)
-                .aria_label(SharedString::from(format!("Open {}", e.title)))
-                .on_click({
-                    let (host, w, id) = (b.host.clone(), b.window_id.clone(), e.id.clone());
-                    move |_, _, cx| super::open_easel(&host, &w, &id, cx)
-                })
-                .on_mouse_down(MouseButton::Right, {
-                    let menu = menu.clone();
-                    move |_, _, cx| {
-                        cx.stop_propagation();
-                        menu(cx);
-                    }
-                })
                 .children(items)
                 .when(e.items.is_empty(), |d| {
-                    d.flex().items_center().justify_center().child(
-                        div()
-                            .text_size(px(12.))
-                            .text_color(gpui::rgb(0x777777))
-                            .child("Empty Easel"),
-                    )
+                    d.child(text(
+                        TextRole::Support,
+                        on_paper().text_second,
+                        "Empty Easel",
+                    ))
                 });
-            div()
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(board)
-                .child(card_caption(
-                    SharedString::from(format!("easel-more-{}", e.id)),
-                    theme,
-                    if e.title.is_empty() {
-                        "Untitled Easel"
-                    } else {
-                        &e.title
-                    },
-                    &format!("Edited {}", localized_date(e.updated_at.0, false)),
-                    "Easel actions",
-                    menu,
-                ))
-                .into_any_element()
+            let title = if e.title.is_empty() {
+                "Untitled Easel"
+            } else {
+                &e.title
+            };
+            let (host, w, id) = (b.host.clone(), b.window_id.clone(), e.id.clone());
+            let open = move |_: &gpui::ClickEvent, _: &mut gpui::Window, cx: &mut App| {
+                super::open_easel(&host, &w, &id, cx);
+            };
+            let board = picture_button(board, format!("Open {title}"), corner::CARD, r, open);
+            let edited = edited_label(e.updated_at.0, now, style);
+            card(
+                format!("easel-more-{}", e.id),
+                r,
+                board,
+                title,
+                edited,
+                menu,
+            )
         })
         .collect();
-    grid(
-        "library-easels",
-        b,
-        cards,
-        shown.iter().map(|item| &item.id),
-    )
+    let keys = shown.iter().map(|item| &item.id);
+    grid("library-easels", b, width, cards, keys)
 }
 
-/// The page's Spaces (SpacesSection): each space's card, its tabs that match below.
-fn spaces(b: &Body, cx: &mut App) -> AnyElement {
-    let theme = &b.theme;
-    let form = form_colors(theme.dark);
+/// A tab as a row that shows it.
+pub fn tab_row(
+    host: &Host,
+    window_id: &str,
+    tab: &bay_state::model::Tab,
+    roles: &Roles,
+    cx: &mut App,
+) -> ListRow {
+    let (w, t) = (window_id.to_owned(), tab.id.clone());
+    let menu: Action = {
+        let (host, w, t) = (host.clone(), w.clone(), t.clone());
+        Rc::new(move |cx| super::tab_menu(&host, &w, &t, cx))
+    };
+    let icon = tab.favicon.as_deref();
+    let icon = favicon(host, &tab.space_id, &tab.url, icon, roles, cx);
+    let host = host.clone();
+    ListRow::new(
+        SharedString::from(format!("library-tab-{}", tab.id)),
+        tab_title(tab),
+        roles,
+    )
+    .lead(icon)
+    .control(more(
+        format!("library-tab-more-{}", tab.id),
+        roles,
+        menu.clone(),
+    ))
+    .on_menu(move |_, cx| menu(cx))
+    .on_click(move |_, _, cx| {
+        host.edit(cx, |b| bay_runtime::library::actions::show_tab(b, &w, &t));
+    })
+}
+
+/// The page's Spaces: each space with its tabs under it.
+fn spaces(b: &Body, width: f32, cx: &mut App) -> AnyElement {
+    let r = &b.roles;
     let entries = space_entries(b.host.store(cx), &b.query);
     if entries.is_empty() {
-        b.scroll.clear();
-        return empty(
-            theme,
-            "No matching spaces or tabs",
-            Some("Try a space name, tab title, or website."),
-        );
+        return b.nothing("square.stack", "No spaces", "Your spaces appear here.");
     }
-    let pad = b.pad();
     let cards: Vec<AnyElement> = entries
         .iter()
         .map(|entry| {
-            let (icon, tabs) = {
-                let store = b.host.store(cx);
-                let icon = store
-                    .spaces
-                    .get(&entry.space_id)
-                    .and_then(|s| s.icon.clone());
-                let tabs: Vec<bay_state::model::Tab> = entry
-                    .tab_ids
-                    .iter()
-                    .filter_map(|id| store.tabs.get(id).cloned())
-                    .collect();
-                (icon, tabs)
-            };
-            let rows: Vec<AnyElement> = tabs
+            let store = b.host.store(cx);
+            let icon = store
+                .spaces
+                .get(&entry.space_id)
+                .and_then(|s| s.icon.clone());
+            let tabs: Vec<bay_state::model::Tab> = entry
+                .tab_ids
                 .iter()
-                .map(|tab| {
-                    let menu: Action = {
-                        let (host, w, t) = (b.host.clone(), b.window_id.clone(), tab.id.clone());
-                        Rc::new(move |cx| super::tab_menu(&host, &w, &t, cx))
-                    };
-                    let (host, w, t) = (b.host.clone(), b.window_id.clone(), tab.id.clone());
-                    library_row(
-                        SharedString::from(format!("library-tab-{}", tab.id)),
-                        theme,
-                        &tab_title(tab),
-                        &host_label(&tab.url),
-                        favicon(
-                            &b.host,
-                            &tab.space_id,
-                            &tab.url,
-                            tab.favicon.as_deref(),
-                            theme,
-                            cx,
-                        ),
-                        move |cx| {
-                            host.edit(cx, |s| bay_runtime::library::actions::show_tab(s, &w, &t))
-                        },
-                        Some(menu.clone()),
-                        Some(
-                            icon_button(
-                                format!("library-tab-more-{}", tab.id),
-                                "ellipsis",
-                                12.,
-                                24.,
-                                "Tab actions",
-                                theme,
-                            )
-                            .on_click(move |_, _, cx| menu(cx))
-                            .into_any_element(),
-                        ),
-                    )
-                })
+                .filter_map(|id| store.tabs.get(id).cloned())
                 .collect();
             let (host, w, space) = (b.host.clone(), b.window_id.clone(), entry.space_id.clone());
-            div()
+            let open = Button::new(
+                SharedString::from(format!("open-space-{}", entry.space_id)),
+                "Open Space",
+                r,
+            )
+            .size(ButtonSize::Small)
+            .on_click(move |_, _, cx| host.edit(cx, |s| s.switch_space(&w, &space)));
+            // As big as its tabs' icons, so the names under one another line up.
+            let glyph = div()
                 .flex_none()
-                .rounded(px(10.))
-                .overflow_hidden()
-                .bg(color(form.group))
-                .border(px(0.5))
-                .border_color(color(form.group_border))
-                .child(
-                    div()
-                        .p(px(14.))
-                        .flex()
-                        .items_center()
-                        .gap(px(10.))
-                        .child(bay_widgets::space_glyph(
-                            icon.as_deref(),
-                            &entry.name,
-                            20.,
-                            theme,
-                        ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .child(
-                                    div()
-                                        .truncate()
-                                        .text_size(px(14.))
-                                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                                        .text_color(color(&theme.text_primary))
-                                        .child(SharedString::from(entry.name.clone())),
-                                )
-                                .child(
-                                    div()
-                                        .text_size(px(11.5))
-                                        .text_color(color(&theme.text_tertiary))
-                                        .child(SharedString::from(format!(
-                                            "{} {}",
-                                            entry.tab_count,
-                                            if entry.tab_count == 1 { "tab" } else { "tabs" }
-                                        ))),
-                                ),
-                        )
-                        .child(
-                            bay_widgets::controls::button(
-                                SharedString::from(format!("open-space-{}", entry.space_id)),
-                                "Open Space",
-                                false,
-                                theme,
-                            )
-                            .on_click(move |_, _, cx| {
-                                host.edit(cx, |s| s.switch_space(&w, &space))
-                            }),
-                        ),
-                )
-                .children(rows)
-                .when(entry.tab_count == 0, |d| {
-                    d.child(
-                        div()
-                            .px(px(14.))
-                            .pb(px(14.))
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_tertiary))
-                            .child("No tabs in this space"),
-                    )
-                })
-                .into_any_element()
+                .size(px(space::BLOCK))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(bay_widgets::space_glyph(
+                    icon.as_deref(),
+                    &entry.name,
+                    space::BLOCK,
+                    &b.theme,
+                ));
+            let head = Row::new(entry.name.clone(), r)
+                .content(text(TextRole::Section, r.text, entry.name.clone()).truncate())
+                .icon(glyph)
+                .detail(tab_count(entry.tab_count))
+                .control(open)
+                .into_any_element();
+            let tabs = tabs.iter().map(|tab| {
+                let site = site_beside(&tab_title(tab), &tab.url);
+                let row =
+                    tab_row(&b.host, &b.window_id, tab, r, cx).when_some(site, ListRow::beside);
+                div().p(px(space::TIGHT)).child(row).into_any_element()
+            });
+            let rows: Vec<AnyElement> = std::iter::once(head).chain(tabs).collect();
+            group(r, rows).into_any_element()
         })
         .collect();
-    b.scroll
-        .children(
-            "library-spaces",
-            entries.iter().map(|entry| &entry.space_id).enumerate(),
-        )
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(pad))
-        .pb(px(40.))
-        .flex()
-        .flex_col()
-        .gap(px(if pad < 24. { 12. } else { 20. }))
+    let keys = entries.iter().map(|entry| &entry.space_id).enumerate();
+    b.list("library-spaces", width, keys)
+        .gap(px(space::BLOCK))
         .children(cards)
         .into_any_element()
 }
 
-/// Every site's Boosts, each switched on or off here, opened on its site or deleted (BoostsSection).
-fn boosts(b: &Body, cx: &mut App) -> AnyElement {
-    let theme = &b.theme;
-    let form = form_colors(theme.dark);
-    let pad = b.pad();
+/// Every site's Boosts, each switched on or off here, opened on its site or deleted.
+fn boosts(b: &Body, width: f32, cx: &mut App) -> AnyElement {
+    let r = &b.roles;
     let (on, sites, error) = state(cx).map_or((true, Vec::new(), None), |s: &LibraryState| {
         (
             s.boosts.on(),
@@ -703,341 +579,198 @@ fn boosts(b: &Body, cx: &mut App) -> AnyElement {
             s.boosts_error.clone(),
         )
     });
-    let header = div()
-        .flex_none()
-        .flex()
-        .items_center()
-        .gap(px(12.))
-        .pb(px(4.))
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .font_weight(gpui::FontWeight::SEMIBOLD)
-                        .text_color(color(&theme.text_primary))
-                        .child("Boosts"),
-                )
-                .child(
-                    div()
-                        .text_size(px(11.5))
-                        .text_color(color(&theme.text_tertiary))
-                        .child(error.unwrap_or_else(|| {
-                            if on {
-                                "Sites look the way you made them. Turn this off to see every site as it is.".into()
-                            } else {
-                                "Off: every site shows as it is.".into()
-                            }
-                        })),
-                ),
-        )
-        .child(
-            bay_widgets::popover::toggle("boosts-on", on, theme)
-                .on_click(move |_, _, cx| super::change_boosts(cx, |d| {
-                    d.set_on(!on);
-                    true
-                })),
-        );
-    if sites.is_empty() {
-        b.scroll.clear();
-        let (title, subtitle) = if b.query.is_empty() {
-            (
-                "No Boosts yet",
-                "Open a site, then choose Boost This Site in Site Controls or the command bar.",
-            )
-        } else {
-            ("No matching Boosts", "Try a Boost's name or website.")
-        };
-        return div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .child(div().p(px(pad)).pb_0().child(header))
-            .child(empty(theme, title, Some(subtitle)))
+    if let Some(error) = error {
+        return Notice::error("Couldn’t load Boosts", r)
+            .detail(error)
             .into_any_element();
     }
+    if sites.is_empty() {
+        return b.nothing(
+            "paintbrush",
+            "No Boosts yet",
+            "Open a site, then choose Boost This Site in Site Controls or the command bar.",
+        );
+    }
+    let all = Switch::new("boosts-on", "Boosts", on, r).on_click(move |_, _, cx| {
+        super::change_boosts(cx, |d| {
+            d.set_on(!on);
+            true
+        });
+    });
+    let head = Row::new("Boosts", r)
+        .detail(if on {
+            "Sites look the way you made them."
+        } else {
+            "Every site shows as it is."
+        })
+        .control(all)
+        .into_any_element();
     let now = b.host.store(cx).now();
-    let groups: Vec<AnyElement> = sites
+    let boosts: Vec<_> = sites
         .iter()
-        .map(|(domain, list)| {
-            let rows: Vec<AnyElement> = list
-                .iter()
-                .map(|boost| {
-                    let menu: Action = {
-                        let (host, w, id, site, name) = (
-                            b.host.clone(),
-                            b.window_id.clone(),
-                            boost.id.clone(),
-                            domain.clone(),
-                            boost.name.clone(),
-                        );
-                        Rc::new(move |cx| super::boost_menu(&host, &w, &id, &site, &name, cx))
-                    };
-                    let (host, w, h, edit_id) = (
-                        b.host.clone(),
-                        b.window_id.clone(),
-                        domain.clone(),
-                        boost.id.clone(),
-                    );
-                    let (id, enabled) = (boost.id.clone(), boost.enabled);
-                    let accessory = div()
-                        .flex()
-                        .items_center()
-                        .gap(px(8.))
-                        .child(
-                            bay_widgets::popover::toggle(
-                                SharedString::from(format!("boost-on-{}", boost.id)),
-                                enabled,
-                                theme,
-                            )
-                            .on_click(move |_, _, cx| {
-                                super::change_boosts(cx, |d| d.set_enabled(&id, !enabled, now))
-                            }),
-                        )
-                        .child(
-                            icon_button(
-                                format!("boost-more-{}", boost.id),
-                                "ellipsis",
-                                12.,
-                                24.,
-                                "Boost actions",
-                                theme,
-                            )
-                            .on_click({
-                                let menu = menu.clone();
-                                move |_, _, cx| menu(cx)
-                            }),
-                        )
-                        .into_any_element();
-                    let site = format!("https://{domain}/");
-                    library_row(
-                        SharedString::from(format!("boost-{}", boost.id)),
-                        theme,
-                        &boost.name,
-                        &format!("{domain} · {}", boost.summary),
-                        favicon(&b.host, "", &site, None, theme, cx),
-                        move |cx| super::edit_boost_on_site(&host, &w, &h, Some(&edit_id), cx),
-                        Some(menu),
-                        Some(accessory),
-                    )
-                })
-                .collect();
-            div()
-                .flex_none()
-                .rounded(px(10.))
-                .overflow_hidden()
-                .p(px(4.))
-                .bg(color(form.group))
-                .border(px(0.5))
-                .border_color(color(form.group_border))
-                .children(rows)
-                .into_any_element()
+        .flat_map(|(domain, list)| list.iter().map(move |boost| (domain, boost)))
+        .collect();
+    let rows: Vec<ListRow> = boosts
+        .iter()
+        .map(|(domain, boost)| {
+            let menu: Action = {
+                let (host, w, id) = (b.host.clone(), b.window_id.clone(), boost.id.clone());
+                let (site, name) = ((*domain).clone(), boost.name.clone());
+                Rc::new(move |cx| super::boost_menu(&host, &w, &id, &site, &name, cx))
+            };
+            let (id, enabled) = (boost.id.clone(), boost.enabled);
+            let switch = Switch::new(
+                SharedString::from(format!("boost-on-{}", boost.id)),
+                boost.name.clone(),
+                enabled,
+                r,
+            )
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                super::change_boosts(cx, |d| d.set_enabled(&id, !enabled, now));
+            });
+            let site = format!("https://{domain}/");
+            let icon = favicon(&b.host, "", &site, None, r, cx);
+            let (host, w) = (b.host.clone(), b.window_id.clone());
+            let (site, id) = ((*domain).clone(), boost.id.clone());
+            ListRow::new(
+                SharedString::from(format!("boost-{}", boost.id)),
+                boost.name.clone(),
+                r,
+            )
+            .lead(icon)
+            .under(format!("{domain} · {}", boost.summary))
+            .keep_controls(true)
+            .control(switch)
+            .control(more(format!("boost-more-{}", boost.id), r, menu.clone()))
+            .on_menu(move |_, cx| menu(cx))
+            .on_click(move |_, _, cx| {
+                super::edit_boost_on_site(&host, &w, &site, Some(&id), cx);
+            })
         })
         .collect();
-    b.scroll
-        .children(
-            "library-boosts",
-            sites
-                .iter()
-                .enumerate()
-                .map(|(i, (domain, _))| (i + 1, domain)),
-        )
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(pad))
-        .pb(px(40.))
-        .flex()
-        .flex_col()
-        .gap(px(if pad < 24. { 10. } else { 16. }))
-        .child(header)
-        .children(groups)
+    let keys = boosts
+        .iter()
+        .enumerate()
+        .map(|(i, (_, boost))| (i + 1, &boost.id));
+    b.list("library-boosts", width, keys)
+        .child(group(r, [head]).mb(px(space::BLOCK)))
+        .children(b.rows(rows))
         .into_any_element()
 }
 
-/// A section's filter button (SectionButton): its icon and title, the chosen one filled.
-pub fn section_button(
-    id: impl Into<SharedString>,
-    title: &str,
-    icon: &str,
-    selected: bool,
-    theme: &Theme,
-) -> gpui::Stateful<gpui::Div> {
-    let form = form_colors(theme.dark);
-    let ink = color(if selected {
-        &theme.text_primary
-    } else {
-        &theme.text_secondary
-    });
-    let hover = color(&theme.row_hover);
-    div()
-        .id(id.into())
-        .flex_none()
-        .h(px(28.))
-        .px(px(10.))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(7.))
-        .when(selected, |d| d.bg(color(form.selected)))
-        .when(!selected, |d| d.hover(move |d| d.bg(hover)))
-        .role(gpui::Role::Tab)
-        .aria_selected(selected)
-        .child(
-            div()
-                .w(px(15.))
-                .flex()
-                .justify_center()
-                .child(Icon::new(icon).size(12.).color(ink)),
-        )
-        .child(
-            div()
-                .text_size(px(12.5))
-                .when(selected, |d| d.font_weight(gpui::FontWeight::SEMIBOLD))
-                .text_color(ink)
-                .child(SharedString::from(title.to_owned())),
-        )
-}
-
-/// Closed and cleaned-up tabs, groups and windows to restore, newest first (ArchiveSection).
-fn archive(b: &Body, cx: &mut App) -> AnyElement {
-    let theme = &b.theme;
-    let pad = b.pad();
+/// Closed and cleaned-up tabs, groups and windows to restore, newest first.
+fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
     let (shown, any_small) = archive_entries(b.host.store(cx), &b.query, b.only_small);
-    let filters = (any_small || b.only_small).then(|| {
-        let (all, little) = (b.set_only_small.clone(), b.set_only_small.clone());
+    let filter = (any_small || b.only_small).then(|| {
+        let set = b.set_only_small.clone();
+        let chosen = usize::from(b.only_small);
+        let pick = Segmented::new(
+            "archive-filter",
+            "Tabs shown",
+            ["All", "Little Bay"],
+            chosen,
+            &b.roles,
+        )
+        .on_pick(move |at, _, cx| set(at == 1, cx));
         div()
+            .flex_none()
             .flex()
-            .gap(px(4.))
-            .pb(px(8.))
-            .child(
-                section_button("archive-all", "All", "archivebox", !b.only_small, theme)
-                    .on_click(move |_, _, cx| all(false, cx)),
-            )
-            .child(
-                section_button(
-                    "archive-little",
-                    "Little Bay",
-                    "macwindow",
-                    b.only_small,
-                    theme,
-                )
-                .on_click(move |_, _, cx| little(true, cx)),
-            )
+            .pb(px(space::ROW))
+            .child(pick)
             .into_any_element()
     });
     if shown.is_empty() {
-        b.scroll.clear();
-        let (title, subtitle) = if !b.query.is_empty() {
-            (
-                "No matching archived tabs",
-                "Try a tab title, website, or space name.",
-            )
-        } else if b.only_small {
+        let (title, detail) = if b.only_small {
             (
                 "No Little Bay pages",
-                "Pages from Little Bay windows you close, or that are put away, appear here.",
+                "Pages from Little Bay windows you close appear here.",
             )
         } else {
             (
                 "No archived tabs",
-                "Closed tabs and tabs cleaned up from your spaces appear here.",
+                "Tabs you close, and tabs Bay cleans up, appear here.",
             )
         };
         return div()
-            .flex_1()
+            .size_full()
             .flex()
             .flex_col()
-            .when_some(filters, |d, f| {
-                d.child(div().px(px(pad)).pt(px(pad)).child(f))
-            })
-            .child(empty(theme, title, Some(subtitle)))
+            .children(filter.map(|f| div().px(px(b.margin(width))).pt(px(space::TIGHT)).child(f)))
+            .child(b.nothing("archivebox", title, detail))
             .into_any_element();
     }
-    let rows: Vec<AnyElement> = shown
+    let before = usize::from(filter.is_some());
+    let style = date_style();
+    let rows = shown
         .iter()
-        .map(|entry| archive_row(b, entry, cx))
+        .map(|entry| archive_row(b, entry, style, cx))
         .collect();
-    b.scroll
-        .children(
-            "library-archive",
-            shown
-                .iter()
-                .enumerate()
-                .map(|(i, entry)| (i + usize::from(filters.is_some()), &entry.id)),
-        )
-        .flex_1()
-        .min_h_0()
-        .overflow_y_scroll()
-        .p(px(pad))
-        .pb(px(40.))
-        .children(filters)
-        .children(rows)
-        .into_any_element()
+    let keys = shown.iter().enumerate();
+    b.list(
+        "library-archive",
+        width,
+        keys.map(|(i, entry)| (i + before, &entry.id)),
+    )
+    .children(filter)
+    .children(b.rows(rows))
+    .into_any_element()
 }
 
-fn archive_row(b: &Body, entry: &ArchiveEntry, cx: &mut App) -> AnyElement {
-    let theme = &b.theme;
-    let restore = {
-        let (host, w, id, cleaned) = (
-            b.host.clone(),
-            b.window_id.clone(),
-            entry.id.clone(),
-            entry.cleaned,
-        );
-        Rc::new(move |cx: &mut App| {
+fn archive_row(b: &Body, entry: &ArchiveEntry, style: DateStyle, cx: &mut App) -> ListRow {
+    let r = &b.roles;
+    let restore: Action = {
+        let (host, w) = (b.host.clone(), b.window_id.clone());
+        let (id, cleaned) = (entry.id.clone(), entry.cleaned);
+        Rc::new(move |cx| {
             host.edit(cx, |s| {
                 if cleaned {
                     s.restore_cleaned(Some(&id), Some(&w));
                 } else {
                     s.restore_closed(&id, Some(&w));
                 }
-            })
+            });
         })
     };
     let icon = match &entry.tab {
-        Some(tab) => favicon(
-            &b.host,
-            &tab.space_id,
-            &tab.url,
-            tab.favicon.as_deref(),
-            theme,
-            cx,
-        ),
+        Some(tab) => {
+            let icon = tab.favicon.as_deref();
+            favicon(&b.host, &tab.space_id, &tab.url, icon, r, cx)
+        }
         None => div()
             .flex_none()
-            .size(px(18.))
+            .size(px(space::BLOCK))
             .flex()
             .items_center()
             .justify_center()
             .child(
                 Icon::new(entry.icon)
-                    .size(15.)
-                    .color(color(&theme.text_secondary)),
+                    .size(TextRole::Body.size())
+                    .color(ink(r.icon)),
             )
             .into_any_element(),
     };
-    let button = {
-        let restore = restore.clone();
-        bay_widgets::controls::button(
-            SharedString::from(format!("restore-{}", entry.key())),
-            "Restore",
-            false,
-            theme,
-        )
-        .on_click(move |_, _, cx| restore(cx))
-        .into_any_element()
-    };
-    library_row(
-        SharedString::from(format!("archive-{}", entry.key())),
-        theme,
-        &entry.title,
-        &format!("{} · {}", localized_date(entry.at, true), entry.detail),
-        icon,
-        move |cx| restore(cx),
-        None,
-        Some(button),
+    let button = Button::new(
+        SharedString::from(format!("restore-{}", entry.key())),
+        "Restore",
+        r,
     )
+    .size(ButtonSize::Small)
+    .on_click({
+        let restore = restore.clone();
+        move |_, _, cx| {
+            cx.stop_propagation();
+            restore(cx);
+        }
+    });
+    let when = moment_label(entry.at, b.host.store(cx).now(), style);
+    ListRow::new(
+        SharedString::from(format!("archive-{}", entry.key())),
+        entry.title.clone(),
+        r,
+    )
+    .lead(icon)
+    .under(format!("{when} · {}", entry.detail))
+    .control(button)
+    .on_click(move |_, _, cx| restore(cx))
 }

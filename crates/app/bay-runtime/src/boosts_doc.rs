@@ -1,4 +1,4 @@
-//! The Boosts document, boosts.json (lib/boosts.ts parseBoostDocument): what Settings › Advanced's Boosts row reads
+//! The Boosts document, boosts.json (lib/boosts.ts parseBoostDocument): what Settings › Extensions & Apps' Boosts row reads
 //! (whether Boosts are on, how many there are) and its switch. The rest of the document is kept as it is.
 
 use serde_json::{Map, Value};

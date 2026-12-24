@@ -1,16 +1,22 @@
 //! The card beside a hovered row (sidebar/HoverCard.tsx, hover.ts): a tab's title, site and state under its page's
 //! last picture (tab_pictures.rs), a calendar favorite's agenda (calendar/preview.rs), a pinned Gmail or GitHub tab's
-//! preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, at
-//! and stays while the pointer moves onto it. Clicks, drags and scrolling end it.
+//! preview (site_preview.rs), or a closed folder's or group's tabs. It shows once the pointer has rested on a row, and
+//! stays while the pointer moves onto it. Clicks, drags and scrolling end it, and so does its row, the sidebar or the
+//! window going elsewhere. Where it goes is bay_runtime::site::hover_card's.
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
+use bay_runtime::site::address::own_page;
+use bay_runtime::site::hover_card::{self, Tab as Beside};
 use bay_theme::Theme;
-use bay_widgets::{Icon, color};
+use bay_theme::design::{Depth, Ground, TextRole, corner, motion, space};
+use bay_widgets::Icon;
+use bay_widgets::ui::{ListRow, ink, shadow, text, typed};
 use gpui::AnimationExt as _;
 use gpui::{
-    AnyElement, Context, Global, InteractiveElement, IntoElement, ParentElement, SharedString,
-    StatefulInteractiveElement, Styled, deferred, div, prelude::FluentBuilder, px,
+    AnyElement, App, AvailableSpace, Context, Global, InteractiveElement, IntoElement,
+    ParentElement, SharedString, StatefulInteractiveElement, Styled, deferred, div, point,
+    prelude::FluentBuilder, px,
 };
 
 use super::tab_title;
@@ -33,7 +39,12 @@ impl bay_calendar::CalendarWindow for BrowserWindow {
 const SHOW_DELAY: Duration = Duration::from_millis(650);
 const HIDE_DELAY: Duration = Duration::from_millis(160);
 const CARD_WIDTH: f32 = 264.;
-const CARD_PAD: f32 = 10.;
+const CARD_PAD: f32 = space::ROW;
+/// How far a card that comes out of the sidebar travels.
+const SLIDE: f32 = 4.;
+/// How big a tab's icon is on a card, and how faint a sleeping one's.
+const ICON: f32 = 14.;
+const ASLEEP: f32 = 0.45;
 const PEEK_ROWS: usize = 8;
 /// The page picture's tallest (HOVER_CARD_PREVIEW_HEIGHT).
 const PREVIEW_HEIGHT: f32 = 140.;
@@ -107,6 +118,10 @@ pub struct HoverCard {
     pub target: HoverTarget,
     pub top: f32,
     anchor: Option<Anchor>,
+    /// Where its row was among the others when the pointer came onto it.
+    spot: Option<f32>,
+    /// The sidebar's left edge and width as the card is first drawn.
+    sidebar: Cell<Option<(f32, f32)>>,
 }
 
 impl BrowserWindow {
@@ -166,6 +181,8 @@ impl BrowserWindow {
         let mine = self.sidebar.hover_ticket;
         let scroll = &self.sidebar.scroll;
         let card = HoverCard {
+            spot: self.hover_spot(&target, cx),
+            sidebar: Cell::new(None),
             target,
             top: anchor.map_or_else(
                 || f32::from(scroll.bounds().origin.y + scroll.offset().y) + row_y,
@@ -180,7 +197,7 @@ impl BrowserWindow {
         cx.spawn(async move |view, cx| {
             cx.background_executor().timer(SHOW_DELAY).await;
             let _ = view.update(cx, |this, cx| {
-                if this.sidebar.hover_ticket == mine {
+                if this.sidebar.hover_ticket == mine && !this.panel_is_open(cx) {
                     this.sidebar.hover = Some(card);
                     cx.notify();
                 }
@@ -203,11 +220,43 @@ impl BrowserWindow {
         .detach();
     }
 
+    /// Where a card's tab is: its row's top in the window, or its place along the top.
+    fn hover_spot(&self, target: &HoverTarget, cx: &Context<Self>) -> Option<f32> {
+        let key = match target {
+            HoverTarget::Strip(id) => {
+                let tabs = self.shell.read(cx).store.view_tab_ids(&self.id, None);
+                return tabs.iter().position(|tab| tab == id).map(|at| at as f32);
+            }
+            HoverTarget::Tab(id) => format!("t:{id}"),
+            HoverTarget::Folder(id) => format!("f:{id}"),
+            HoverTarget::Group(id) => format!("g:{id}"),
+            HoverTarget::Live(key) => format!("l:{key}"),
+        };
+        self.row_top(&key, cx)
+    }
+
     /// A sidebar row's top in the window, by its key.
     pub fn row_top(&self, key: &str, cx: &Context<Self>) -> Option<f32> {
         let scroll = &self.sidebar.scroll;
         let y = self.list_row_y(key, cx)?;
         Some(f32::from(scroll.bounds().origin.y + scroll.offset().y) + y)
+    }
+
+    /// The bottom left of a row or a favorite's tile in the window: where the keyboard opens its menu.
+    pub(super) fn under_row(
+        &self,
+        key: &str,
+        cx: &Context<Self>,
+    ) -> Option<gpui::Point<gpui::Pixels>> {
+        let tile = key
+            .strip_prefix("t:")
+            .and_then(|id| self.tile_anchor(id, cx));
+        if let Some((left, top, _, height)) = tile {
+            return Some(point(px(left), px(top + height)));
+        }
+        let left = self.sidebar.scroll.bounds().left() + px(super::layout::SIDEBAR_INSET);
+        let bottom = self.row_top(key, cx)? + bay_runtime::sidebar::ROW_HEIGHT as f32;
+        Some(point(left, px(bottom)))
     }
 
     /// A sidebar row's top in its list.
@@ -255,6 +304,29 @@ impl BrowserWindow {
         }
     }
 
+    /// Whether a panel, prompt or dialog is open in the window: a hover card never shows beside or over one.
+    pub fn panel_is_open(&self, cx: &App) -> bool {
+        if self.bookmark_dialog.is_some()
+            || self.live_icon.is_some()
+            || self.space_panel.is_some()
+            || self.sidebar.overview.is_open()
+            || super::new_menu::is_open(&self.id, cx)
+            || crate::prompts::is_asking(&self.id, cx)
+        {
+            return true;
+        }
+        let shell = self.shell.read(cx);
+        let shown = shell.shown_tabs(&self.id);
+        let ui = shell.store.window_ui.get(&self.id);
+        ui.is_some_and(|ui| ui.panel.open || ui.downloads_open)
+            || crate::media::popover_open(&shell.media.state, &self.id, &shown)
+            || shown.iter().any(|tab| {
+                crate::prompts::is_prompting(tab, cx)
+                    || crate::site::tab(tab, cx).popover.is_some()
+                    || crate::ask::is_open(tab)
+            })
+    }
+
     /// The card, beside the sidebar (`sidebar_left`: its left edge in the window) on the page's side.
     pub fn render_hover_card(
         &self,
@@ -262,11 +334,35 @@ impl BrowserWindow {
         sidebar_left: f32,
         sidebar_width: f32,
         right: bool,
-        viewport_width: f32,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let card = self.sidebar.hover.clone()?;
-        let inset = crate::window::layout::SIDEBAR_INSET;
+        let card = self.sidebar.hover.as_ref()?;
+        let sidebar = (sidebar_left, sidebar_width);
+        let drawn = card.sidebar.replace(Some(sidebar));
+        let stays = drawn.is_none_or(|drawn| drawn == sidebar)
+            && self.hover_spot(&card.target, cx) == card.spot;
+        let card = card.clone();
+        let shown = stays
+            .then(|| self.hover_card(&card, theme, sidebar, right, cx))
+            .flatten();
+        if shown.is_none() {
+            // Its tab went, or it isn't where the card is any more.
+            let view = cx.entity().downgrade();
+            cx.defer(move |cx| {
+                let _ = view.update(cx, |view, cx| view.dismiss_hover(cx));
+            });
+        }
+        shown
+    }
+
+    fn hover_card(
+        &self,
+        card: &HoverCard,
+        theme: &Theme,
+        (sidebar_left, sidebar_width): (f32, f32),
+        right: bool,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
         let mut width = CARD_WIDTH;
         let mut pad = CARD_PAD;
         // CalendarPreview and LiveItemCard's HoverSurface: its own shadow, and it comes out of the sidebar.
@@ -275,7 +371,6 @@ impl BrowserWindow {
             HoverTarget::Tab(id) => crate::media::hover_player(self, theme, id, cx),
             _ => None,
         };
-        let media = player.is_some();
         let body = match &card.target {
             _ if let Some(player) = player => {
                 (width, pad) = (crate::media::HOVER_SIZE.0, 0.);
@@ -301,7 +396,6 @@ impl BrowserWindow {
             HoverTarget::Live(key) => {
                 let (body, w) = crate::live::card::card(self, theme, key, cx)?;
                 width = w;
-                pad = 12.;
                 surface = true;
                 body
             }
@@ -332,56 +426,39 @@ impl BrowserWindow {
                 self.peek_card(theme, &label, &ids, cx)
             }
         };
-        let edge = if right {
-            (sidebar_left + inset - 8. - width).max(8.)
-        } else {
-            sidebar_left + sidebar_width - inset + 8.
-        };
-        let left = card.anchor.map_or(edge, |(x, _, w, _)| {
-            if right {
-                let beside = (x - 8. - width).max(8.);
-                if media { beside.min(edge) } else { beside }
-            } else {
-                let beside = x + w + 8.;
-                if media { beside.max(edge) } else { beside }
+        let beside = if let (HoverTarget::Strip(_), Some((left, top, width, height))) =
+            (&card.target, card.anchor)
+        {
+            Beside::Top {
+                left,
+                top,
+                width,
+                height,
             }
-        });
-        let (left, top) =
-            if let (HoverTarget::Strip(_), Some((x, y, w, h))) = (&card.target, card.anchor) {
-                (
-                    (x + (w - width) / 2.).clamp(8., (viewport_width - width - 8.).max(8.)),
-                    y + h + 5.,
-                )
-            } else {
-                (left, (card.top - 6.).max(8.))
-            };
-        let tokens = bay_runtime::media::media_tokens(theme.dark);
+        } else {
+            let inset = crate::window::layout::SIDEBAR_INSET;
+            Beside::Row {
+                left: sidebar_left + inset,
+                right: sidebar_left + sidebar_width - inset,
+                top: card.top,
+                height: card.anchor.map_or_else(
+                    || bay_runtime::sidebar::metrics(&self.shell.read(cx).store).row as f32,
+                    |(_, _, _, height)| height,
+                ),
+                sidebar_right: right,
+            }
+        };
+        let r = theme.roles(Ground::Panel);
         let panel = div()
             .id("hover-card")
-            .absolute()
-            .left(px(left))
-            .top(px(top))
+            .relative()
             .w(px(width))
             .p(px(pad))
-            .rounded(px(12.))
-            .bg(color(if media {
-                tokens.background
-            } else {
-                &theme.panel
-            }))
-            .border(px(0.5))
-            .border_color(color(if media {
-                tokens.border
-            } else {
-                &theme.panel_border
-            }))
-            .shadow(vec![gpui::BoxShadow {
-                color: gpui::hsla(0., 0., 0., theme.panel_shadow_opacity as f32 * 0.8),
-                offset: gpui::point(px(0.), px(6.)),
-                blur_radius: px(16.),
-                spread_radius: px(0.),
-                inset: false,
-            }])
+            .rounded(px(corner::CARD))
+            .bg(ink(r.panel))
+            .border(px(if r.contrast { 1. } else { 0.5 }))
+            .border_color(ink(r.panel_edge))
+            .shadow(shadow(Depth::Raised, r.dark))
             .occlude()
             .on_hover(cx.listener(|this, hovered: &bool, _, cx| {
                 if *hovered {
@@ -392,25 +469,42 @@ impl BrowserWindow {
                 }
             }))
             .child(body);
-        let panel = if surface {
-            let from = if right { 4. } else { -4. };
-            let reduced = crate::new_tab::motion::reduced(cx);
+        let panel = if surface && !bay_widgets::motion::reduced(cx) {
+            let from = if right { SLIDE } else { -SLIDE };
             panel
                 .with_animation(
                     SharedString::from(format!("hover-surface-{:?}", card.target)),
-                    gpui::Animation::new(Duration::from_millis(if reduced { 1 } else { 140 }))
+                    gpui::Animation::new(Duration::from_secs_f64(motion::SWITCH))
                         .with_easing(|t| 1. - (1. - t).powi(3)),
-                    move |d, t| d.opacity(t).ml(px(from * (1. - t))),
+                    move |d, t| d.opacity(t).left(px(from * (1. - t))),
                 )
                 .into_any_element()
         } else {
             panel.into_any_element()
         };
-        Some(deferred(panel).with_priority(2).into_any_element())
+        // Laid out on its own first: where it goes depends on how tall it is.
+        let placed = gpui::canvas(
+            move |_, window, cx| {
+                let mut panel = panel;
+                let size = panel.layout_as_root(AvailableSpace::min_size(), window, cx);
+                let room = window.viewport_size();
+                let (left, top) = hover_card::place(
+                    beside,
+                    (size.width.into(), size.height.into()),
+                    (room.width.into(), room.height.into()),
+                );
+                panel.prepaint_at(point(px(left), px(top)), window, cx);
+                panel
+            },
+            |_, mut panel, window, cx| panel.paint(window, cx),
+        )
+        .absolute()
+        .inset_0();
+        Some(deferred(placed).with_priority(2).into_any_element())
     }
 
     fn tab_card(&self, theme: &Theme, tab_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (tab, on_screen, asleep, profile) = {
+        let (tab, on_screen, asleep, profile, unread, namesake) = {
             let shell = self.shell.read(cx);
             let b = &shell.store;
             let tab = b.tabs.get(tab_id)?.clone();
@@ -421,17 +515,11 @@ impl BrowserWindow {
                     .and_then(|a| b.split_of(a))
                     .is_some_and(|s| s.tab_ids.iter().any(|t| t == tab_id));
             let profile = b.engine_profile(&tab.space_id);
-            (tab, on_screen, shell.is_asleep(tab_id), profile)
+            let unread = super::rows::unread_of(b, &tab);
+            let namesake = super::rows::has_namesake(b, &tab);
+            let asleep = shell.is_asleep(tab_id);
+            (tab, on_screen, asleep, profile, unread, namesake)
         };
-        let unread = self
-            .shell
-            .read(cx)
-            .store
-            .settings
-            .value("unreadBadges")
-            .is_none_or(|v| v.as_bool() != Some(false))
-            .then(|| bay_runtime::unread::unread_from_title(&tab.url, &tab.title))
-            .flatten();
         let away = !on_screen && bay_state::store::away_from_pin(&tab);
         let icon = self.shell.update(cx, |shell, _| {
             shell
@@ -439,42 +527,30 @@ impl BrowserWindow {
                 .favicon(&profile, &tab.url, tab.favicon.as_deref())
         });
         let host = bay_core::input::url::host_of(&tab.url);
-        let site = if host.is_empty() {
+        // Another tab with the same name differs by its page's address.
+        let site = if namesake || own_page(&tab.url).is_some() || host.is_empty() {
             bay_core::input::suggest::display_url(&tab.url)
         } else {
             host
         };
-        let note = |text: String, symbol: Option<&'static str>| {
-            div()
-                .mt(px(if symbol.is_some() { 4. } else { 2. }))
+        let r = &theme.roles(Ground::Panel);
+        let note = |words: String, symbol: Option<&'static str>| {
+            typed(div(), TextRole::Support)
+                .text_color(ink(r.text_faint))
+                .mt(px(space::TIGHT))
                 .flex()
                 .items_center()
-                .gap(px(4.))
-                .text_size(px(11.5))
-                .line_height(px(14.))
-                .text_color(color(&theme.text_tertiary))
-                .when_some(symbol, |d, symbol| {
-                    d.child(
-                        div()
-                            .size(px(14.))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .justify_center()
-                            .child(
-                                Icon::new(symbol)
-                                    .size(10.)
-                                    .color(color(&theme.text_tertiary)),
-                            ),
-                    )
-                })
-                .child(
+                .gap(px(space::LABEL))
+                .children(symbol.map(|symbol| {
                     div()
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .text_ellipsis()
-                        .child(SharedString::from(text)),
-                )
+                        .size(px(ICON))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(Icon::new(symbol).size(10.).color(ink(r.text_faint)))
+                }))
+                .child(div().min_w_0().truncate().child(SharedString::from(words)))
         };
         // What's on a background tab's page: its last picture, never a private window's (PagePreview).
         let picture = (!on_screen
@@ -494,9 +570,9 @@ impl BrowserWindow {
                 .m(px(-CARD_PAD))
                 .mb(px(CARD_PAD))
                 .overflow_hidden()
-                .rounded_t(px(12.))
+                .rounded_t(px(corner::CARD))
                 .border_b(px(0.5))
-                .border_color(color(&theme.panel_border))
+                .border_color(ink(r.separator))
                 .child(gpui::img(p.image).w(px(CARD_WIDTH)).h(px(shown)))
         });
         Some(
@@ -504,53 +580,39 @@ impl BrowserWindow {
                 .flex()
                 .flex_col()
                 .children(picture)
-                .child(
-                    div()
-                        .text_size(px(13.))
-                        .line_height(px(17.))
-                        .font_weight(gpui::FontWeight::MEDIUM)
-                        .text_color(color(&theme.text_primary))
-                        .line_clamp(2)
-                        .child(SharedString::from(tab_title(&tab))),
-                )
+                .child(text(TextRole::Label, r.text, tab_title(&tab)).line_clamp(2))
                 .when(!tab.url.is_empty(), |d| {
                     d.child(
                         div()
-                            .mt(px(5.))
+                            .mt(px(space::TIGHT))
                             .flex()
                             .items_center()
-                            .gap(px(6.))
+                            .gap(px(space::LABEL))
                             .child(
                                 div()
                                     .relative()
-                                    .size(px(14.))
+                                    .size(px(ICON))
                                     .flex_none()
-                                    .when(asleep, |d| d.opacity(0.45))
+                                    .when(asleep, |d| d.opacity(ASLEEP))
                                     .child(crate::command_bar::tab_icon(
                                         tab.custom_icon.as_deref(),
                                         icon,
                                         &tab.url,
-                                        14.,
-                                        theme,
+                                        ICON,
+                                        r,
                                     ))
                                     .children(crate::page_engines::view::mark(
                                         self.shell.read(cx),
                                         theme,
                                         tab_id,
-                                        14.,
+                                        ICON,
                                     )),
                             )
                             .child(
-                                div()
+                                text(TextRole::Support, r.text_second, site)
                                     .flex_1()
                                     .min_w_0()
-                                    .overflow_hidden()
-                                    .whitespace_nowrap()
-                                    .text_ellipsis()
-                                    .text_size(px(12.))
-                                    .line_height(px(15.))
-                                    .text_color(color(&theme.text_secondary))
-                                    .child(SharedString::from(site)),
+                                    .truncate(),
                             ),
                     )
                 })
@@ -587,11 +649,8 @@ impl BrowserWindow {
         ids: &[String],
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let count = if ids.len() == 1 {
-            "1 tab".to_owned()
-        } else {
-            format!("{} tabs", ids.len())
-        };
+        let count = bay_runtime::library::lists::tab_count(ids.len());
+        let r = &theme.roles(Ground::Panel);
         let rows: Vec<AnyElement> = ids
             .iter()
             .take(PEEK_ROWS)
@@ -613,31 +672,14 @@ impl BrowserWindow {
                 });
                 let (shell, w, tab) = (self.shell.clone(), self.id.clone(), id.clone());
                 Some(
-                    div()
-                        .id(("peek-row", i))
-                        .h(px(28.))
-                        .px(px(5.))
-                        .flex()
-                        .items_center()
-                        .gap(px(7.))
-                        .rounded(px(7.))
-                        .hover(|d| d.bg(color(&theme.row_hover)))
-                        .child(crate::command_bar::tab_icon(
+                    ListRow::new(("peek-row", i), title, r)
+                        .lead(crate::command_bar::tab_icon(
                             custom.as_deref(),
                             icon,
                             &url,
-                            14.,
-                            theme,
+                            ICON,
+                            r,
                         ))
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(17.))
-                                .text_size(px(12.5))
-                                .text_color(color(&theme.text_tab))
-                                .child(crate::site::fade_text(title)),
-                        )
                         .on_click(cx.listener(move |this, _, _, cx| {
                             cx.stop_propagation();
                             this.dismiss_hover(cx);
@@ -658,25 +700,20 @@ impl BrowserWindow {
             .flex()
             .flex_col()
             .child(
-                div()
-                    .mb(px(4.))
-                    .ml(px(4.))
-                    .text_size(px(12.))
-                    .line_height(px(15.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(format!("{label} · {count}"))),
+                text(
+                    TextRole::Section,
+                    r.text_second,
+                    format!("{label} · {count}"),
+                )
+                .mb(px(space::TIGHT))
+                .truncate(),
             )
-            .children(rows)
+            // The rows' fill stands out of the text by their own padding.
+            .child(div().mx(px(-space::SMALL)).children(rows))
             .when(more > 0, |d| {
                 d.child(
-                    div()
-                        .mt(px(4.))
-                        .ml(px(4.))
-                        .text_size(px(11.5))
-                        .line_height(px(14.))
-                        .text_color(color(&theme.text_tertiary))
-                        .child(SharedString::from(format!("and {more} more"))),
+                    text(TextRole::Support, r.text_faint, format!("and {more} more"))
+                        .mt(px(space::TIGHT)),
                 )
             })
             .into_any_element()

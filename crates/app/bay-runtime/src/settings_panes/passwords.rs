@@ -59,10 +59,10 @@ impl Refusal {
     pub fn save_line(self) -> &'static str {
         match self {
             Self::Cancelled => {
-                "Nothing was changed because the password wasn't unlocked. Click Save to try again."
+                "Nothing was changed because the password wasn’t unlocked. Click Save to try again."
             }
             Self::Gone => "This login is no longer saved, so nothing was changed.",
-            Self::Failed => "Couldn't save your changes. Nothing was changed.",
+            Self::Failed => "Couldn’t save your changes. Nothing was changed.",
         }
     }
 }
@@ -77,16 +77,16 @@ pub fn changed(answer: &Value) -> Result<(), Refusal> {
 }
 
 /// What the sheet says when its login wasn't deleted.
-pub const DELETE_FAILED: &str = "Couldn't delete this password. Nothing was changed.";
+pub const DELETE_FAILED: &str = "Couldn’t delete this password. Nothing was changed.";
 
 /// What the sheet says when the passwords locked before the person agreed to delete one.
 pub const DELETE_LOCKED: &str = "Passwords are locked again, so nothing was deleted.";
 
 /// What “Never saved” says when a site couldn't be taken off it.
-pub const ALLOW_FAILED: &str = "Couldn't remove that site. Nothing was changed.";
+pub const ALLOW_FAILED: &str = "Couldn’t remove that site. Nothing was changed.";
 
 /// The list's row when the engine couldn't read the logins.
-pub const LIST_FAILED: &str = "Couldn't read your saved passwords";
+pub const LIST_FAILED: &str = "Couldn’t read your saved passwords";
 
 /// What a password is being asked for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -222,17 +222,17 @@ impl<P: From<String> + Deref<Target = String>> Secret<P> {
         };
         Some(match why {
             Hidden::Refused(Refusal::Cancelled) => {
-                "This password stays hidden because it wasn't unlocked. Click the eye to try again."
+                "This password stays hidden because it wasn’t unlocked. Click the eye to try again."
             }
             Hidden::Refused(Refusal::Gone) => "This login is no longer saved.",
             Hidden::Refused(Refusal::Failed) => {
-                "Couldn't read this password. Click the eye to try again."
+                "Couldn’t read this password. Click the eye to try again."
             }
             Hidden::Locked => {
                 "Passwords lock again after 5 minutes. Click the eye to unlock this one."
             }
             Hidden::LockedWhileEditing => {
-                "Passwords lock again after 5 minutes, so your changes weren't saved."
+                "Passwords lock again after 5 minutes, so your changes weren’t saved."
             }
         })
     }
@@ -277,8 +277,8 @@ pub fn matching<'a>(list: &'a [Login], query: &str) -> Vec<&'a Login> {
 /// The list's header: how many, once known.
 pub fn list_title(count: Option<usize>) -> String {
     count.map_or_else(
-        || "Saved Passwords".to_owned(),
-        |n| plural(n, "Saved Password"),
+        || "Saved passwords".to_owned(),
+        |n| plural(n, "saved password"),
     )
 }
 
@@ -309,7 +309,7 @@ pub fn shared_note(names: &[String]) -> Option<String> {
         [first, rest @ ..] => format!("{first} and {} others", rest.len()),
     };
     Some(format!(
-        "Also applies to {others}, which {} this space's website data.",
+        "Also applies to {others}, which {} this space’s website data.",
         if names.len() == 1 { "shares" } else { "share" }
     ))
 }
@@ -386,7 +386,7 @@ pub fn manager_description(autofill: bool, shared: Option<&str>) -> String {
     let what = if autofill {
         "Bay offers to save a login after you sign in, and suggests saved ones when you click a login field."
     } else {
-        "Bay doesn't offer to save or fill logins here, so your password manager extension's own prompts are the only ones."
+        "Bay doesn’t offer to save or fill logins here, so your password manager extension’s own prompts are the only ones."
     };
     match shared {
         Some(note) => format!("{what} {note}"),
@@ -421,9 +421,9 @@ pub fn export_status(answer: &Value, path: Option<&str>) -> String {
     let folder = path.and_then(|p| p.rsplit('/').nth(1)).unwrap_or_default();
     match answer.get("status").and_then(Value::as_str) {
         Some("succeeded") => {
-            format!("Saved to “{folder}”. Delete the file once you're done with it.")
+            format!("Saved to “{folder}”. Delete the file once you’re done with it.")
         }
-        Some("writeFailed") => "Couldn't write the file. Try another folder.".to_owned(),
+        Some("writeFailed") => "Couldn’t write the file. Try another folder.".to_owned(),
         Some("inProgress") => "An export is already running.".to_owned(),
         _ => String::new(),
     }
@@ -434,7 +434,7 @@ pub const IMPORTING: &str = "Importing…";
 
 /// What an import says about a file it couldn't open or that isn't text.
 pub const IMPORT_UNREADABLE: &str =
-    "Couldn't read that file. Choose a CSV file exported from a browser or a password manager.";
+    "Couldn’t read that file. Choose a CSV file exported from a browser or a password manager.";
 
 /// An import's logins, counted as the engine answers for each. The engine refuses an invalid login and one it already
 /// has in the same words, so the logins saved before the import, and each one it saves, tell the two apart.
@@ -479,7 +479,7 @@ impl Import {
             n => said += &format!(" {} were already saved.", grouped(n as u64)),
         }
         if self.not_saved > 0 {
-            said += &format!(" {} couldn't be saved.", grouped(self.not_saved as u64));
+            said += &format!(" {} couldn’t be saved.", grouped(self.not_saved as u64));
         }
         if self.saved + self.already_saved + self.not_saved == 0 {
             said += " That file has no logins with both a website and a password.";
@@ -603,8 +603,8 @@ mod tests {
         assert_eq!(matching(&list, "octo hub").len(), 1);
         assert!(logins(&json!({"error": "x"})).is_none());
         assert_eq!(username_label(""), "(no username)");
-        assert_eq!(list_title(None), "Saved Passwords");
-        assert_eq!(list_title(Some(1)), "1 Saved Password");
+        assert_eq!(list_title(None), "Saved passwords");
+        assert_eq!(list_title(Some(1)), "1 saved password");
         assert_eq!(empty_title("x"), "No passwords match");
         assert_eq!(
             never_saved(&json!({"origins": ["https://a.test"]})),
@@ -619,10 +619,10 @@ mod tests {
                 &json!({"status": "succeeded"}),
                 Some("/Users/a/Desktop/Bay Passwords.csv")
             ),
-            "Saved to “Desktop”. Delete the file once you're done with it."
+            "Saved to “Desktop”. Delete the file once you’re done with it."
         );
         assert_eq!(export_status(&json!({"status": "cancelled"}), None), "");
-        assert!(export_status(&json!({"status": "writeFailed"}), None).starts_with("Couldn't"));
+        assert!(export_status(&json!({"status": "writeFailed"}), None).starts_with("Couldn’t"));
         assert_eq!(
             origin_of("https://a.test:8443/login?x"),
             "https://a.test:8443"
@@ -665,7 +665,7 @@ mod tests {
         assert_eq!(secret, Secret::Hidden(Hidden::Refused(Refusal::Cancelled)));
         assert_eq!(secret.password(), None);
         assert_eq!(secret.label(), "Hidden");
-        assert!(secret.note().unwrap().contains("wasn't unlocked"));
+        assert!(secret.note().unwrap().contains("wasn’t unlocked"));
 
         let (secret, _) = asked(Purpose::Show, json!({"password": ""}));
         assert_eq!(secret, known("", true));
@@ -679,7 +679,7 @@ mod tests {
         ] {
             let (secret, _) = asked(Purpose::Hold, answer);
             assert_eq!(secret, Secret::Hidden(Hidden::Refused(Refusal::Failed)));
-            assert!(secret.note().unwrap().starts_with("Couldn't read"));
+            assert!(secret.note().unwrap().starts_with("Couldn’t read"));
         }
         let (secret, _) = asked(Purpose::Hold, json!({"error": "No such password"}));
         assert_eq!(secret.note(), Some("This login is no longer saved."));
@@ -731,7 +731,7 @@ mod tests {
             ("Not authenticated", Refusal::Cancelled),
             ("No such password", Refusal::Gone),
             ("Could not change the password", Refusal::Failed),
-            ("The password store didn't take the change", Refusal::Failed),
+            ("The password store didn’t take the change", Refusal::Failed),
             ("closed", Refusal::Failed),
         ] {
             assert_eq!(changed(&json!({"error": error})), Err(refusal));
@@ -773,7 +773,7 @@ mod tests {
         import.count(login(11), &json!({"error": "no answer"}));
         assert_eq!(
             import.text(),
-            "Imported 8 passwords. 3 were already saved. 2 couldn't be saved."
+            "Imported 8 passwords. 3 were already saved. 2 couldn’t be saved."
         );
 
         // Without the list, a refusal can only be counted as not saved.
@@ -796,7 +796,7 @@ mod tests {
         assert_eq!(said(1, 0, 0), "Imported 1 password.");
         assert_eq!(
             said(1, 1, 1),
-            "Imported 1 password. 1 was already saved. 1 couldn't be saved."
+            "Imported 1 password. 1 was already saved. 1 couldn’t be saved."
         );
         assert_eq!(
             said(0, 2, 0),
@@ -822,7 +822,7 @@ mod tests {
 
         let mut secret = known("abc", true);
         secret.lock(true);
-        assert!(secret.note().unwrap().contains("changes weren't saved"));
+        assert!(secret.note().unwrap().contains("changes weren’t saved"));
 
         // One being asked for waits for its answer.
         let mut secret: Secret<Held> = Secret::Loading(Purpose::Show);

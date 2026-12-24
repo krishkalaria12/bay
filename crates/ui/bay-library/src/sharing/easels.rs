@@ -67,7 +67,7 @@ impl ShareHost for Host {
         self.secrets
             .set_account(&account(id), None)
             .then_some(())
-            .ok_or_else(|| "Couldn't remove the sharing key.".into())
+            .ok_or_else(|| "Couldn’t remove the sharing key.".into())
     }
 
     fn save_records(&mut self, json: &str) -> Result<(), String> {
@@ -100,13 +100,13 @@ impl ShareHost for Host {
             .recv_timeout(Duration::from_secs(35))
             .ok()
             .flatten()
-            .ok_or("The website didn't answer. Try again.")?;
+            .ok_or("The website didn’t answer. Try again.")?;
         let reply: Value =
-            serde_json::from_str(&reply).map_err(|_| "The website didn't answer.")?;
+            serde_json::from_str(&reply).map_err(|_| "The website didn’t answer.")?;
         reply["status"]
             .as_u64()
             .and_then(|s| u16::try_from(s).ok())
-            .ok_or_else(|| "The website didn't answer. Try again.".into())
+            .ok_or_else(|| "The website didn’t answer. Try again.".into())
     }
 
     fn now(&mut self) -> f64 {
@@ -132,7 +132,7 @@ fn run(
         crate::show(
             cx,
             &window,
-            bay_host::Toast::plain("Couldn't Share Easel").message(message),
+            bay_host::Toast::plain("Couldn’t share the Easel").message(message),
         );
         return done(false, cx);
     }
@@ -169,12 +169,12 @@ fn run(
             }
             let toast = match &result {
                 Ok(_) => bay_host::Toast::plain(if publishing {
-                    "Share Link Copied"
+                    "Share link copied"
                 } else {
-                    "Stopped Sharing Easel"
+                    "Stopped sharing the Easel"
                 }),
                 Err(message) => {
-                    bay_host::Toast::plain("Couldn't Share Easel").message(message.clone())
+                    bay_host::Toast::plain("Couldn’t share the Easel").message(message.clone())
                 }
             };
             crate::show(cx, &window, toast);
@@ -216,7 +216,7 @@ pub fn before_delete(
             crate::show(
                 cx,
                 window,
-                bay_host::Toast::plain("Couldn't Delete Easel").message(message),
+                bay_host::Toast::plain("Couldn’t delete the Easel").message(message),
             );
             done(false, cx);
         }

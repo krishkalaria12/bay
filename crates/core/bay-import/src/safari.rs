@@ -63,7 +63,7 @@ pub fn load(home: &Path, cancel: Cancel<'_>) -> Result<(Value, Sensitive)> {
     if !has_access(home) {
         return Err(Failure::new(
             "locked",
-            "Bay needs Full Disk Access to read Safari's data.",
+            "Bay needs Full Disk Access to read Safari’s data.",
         ));
     }
     let dir = library(home);
@@ -108,7 +108,7 @@ fn bookmarks(path: &Path) -> Result<Value> {
     let top = plist(path).ok_or_else(|| {
         Failure::new(
             "unreadable",
-            "Bookmarks.plist isn't a Safari bookmarks file",
+            "Bookmarks.plist isn’t a Safari bookmarks file",
         )
     })?;
     let children: Vec<Value> = top
@@ -194,7 +194,7 @@ fn history(path: &Path, cancel: Cancel<'_>) -> Result<Value> {
     if !db.table("history_items")? || !db.table("history_visits")? {
         return Err(Failure::new(
             "unreadable",
-            "History.db isn't a Safari history database",
+            "History.db isn’t a Safari history database",
         ));
     }
     let sql = "SELECT i.url, i.visit_count, MAX(v.visit_time),
@@ -283,7 +283,7 @@ fn cookies(home: &Path, now: f64, cancel: Cancel<'_>) -> Result<(Vec<Value>, usi
         .unwrap_or_default()
         .to_string_lossy()
         .into_owned();
-    let unreadable = || Failure::new("unreadable", format!("Couldn't read {name}"));
+    let unreadable = || Failure::new("unreadable", format!("Couldn’t read {name}"));
     let size = std::fs::metadata(&file).map_err(|_| unreadable())?.len();
     if size > MAX_COOKIE_FILE {
         return Err(Failure::new("unreadable", format!("{name} is too large")));
@@ -301,7 +301,7 @@ fn cookies(home: &Path, now: f64, cancel: Cancel<'_>) -> Result<(Vec<Value>, usi
 /// httpOnly), whether it has a port, the offsets of its domain, name, path and value, its expiry and creation (seconds
 /// since 2001), a port, and NUL-terminated strings.
 pub fn parse_cookies(p: &[u8], now: f64, cancel: Cancel<'_>) -> Result<(Vec<Value>, usize)> {
-    let damaged = || Failure::new("unreadable", "Safari's cookie file is damaged");
+    let damaged = || Failure::new("unreadable", "Safari’s cookie file is damaged");
     let be32 = |at: usize| -> Result<usize> {
         let b = p.get(at..at + 4).ok_or_else(damaged)?;
         Ok(u32::from_be_bytes([b[0], b[1], b[2], b[3]]) as usize)
@@ -473,7 +473,7 @@ fn load_export_with_limits(
         .to_string_lossy()
         .into_owned();
     if !path.exists() {
-        return Err(Failure::new("notFound", format!("{name} doesn't exist")));
+        return Err(Failure::new("notFound", format!("{name} doesn’t exist")));
     }
     let archive;
     let total = &Cell::new(0);
@@ -513,17 +513,17 @@ fn load_export_with_limits(
         }
     } else {
         let file = std::fs::File::open(path)
-            .map_err(|_| Failure::new("unreadable", format!("Couldn't read {name}")))?;
+            .map_err(|_| Failure::new("unreadable", format!("Couldn’t read {name}")))?;
         let size = file
             .metadata()
-            .map_err(|_| Failure::new("unreadable", format!("Couldn't read {name}")))?
+            .map_err(|_| Failure::new("unreadable", format!("Couldn’t read {name}")))?
             .len();
         if size > limits.archive {
             return Err(export_too_large());
         }
         archive = std::cell::RefCell::new(
             zip::ZipArchive::new(file)
-                .map_err(|_| Failure::new("unreadable", "The archive isn't a zip file"))?,
+                .map_err(|_| Failure::new("unreadable", "The archive isn’t a zip file"))?,
         );
         let count = archive.borrow().len();
         if count > limits.entries {
@@ -605,7 +605,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                 "csv" => {
                     let parsed = std::str::from_utf8(&data)
                         .map_err(|_| {
-                            Failure::new("unreadable", "The passwords CSV isn't valid UTF-8")
+                            Failure::new("unreadable", "The passwords CSV isn’t valid UTF-8")
                         })
                         .and_then(crate::parse_passwords_csv);
                     data.zeroize();
@@ -625,7 +625,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                 }
                 _ => {
                     let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(&data) else {
-                        return Err(Failure::new("unreadable", "The file isn't valid JSON"));
+                        return Err(Failure::new("unreadable", "The file isn’t valid JSON"));
                     };
                     let kind = top
                         .get("metadata")
@@ -682,7 +682,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
             Err(e) => warn(
                 &mut out,
                 "unreadableFile",
-                &format!("Couldn't read {name}: {}", e.message),
+                &format!("Couldn’t read {name}: {}", e.message),
             ),
             Ok(()) => {}
         }
@@ -690,7 +690,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
     if !recognised {
         return Err(Failure::new(
             "unreadable",
-            "This doesn't look like a Safari export. Choose the .zip file Safari saved.",
+            "This doesn’t look like a Safari export. Choose the .zip file Safari saved.",
         ));
     }
     let out = counted(out, &sensitive);

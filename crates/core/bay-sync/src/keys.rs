@@ -4,8 +4,8 @@
 //! (HMAC-SHA256 of a label, the first 16 bytes in base32). The relay secret proves to the relay that a device holds
 //! the key; the relay keeps only its SHA-256. Checked against the Mac's golden vector (`packages/sync/fixtures`).
 
-use aes_gcm::aead::{Aead, KeyInit, Payload};
-use aes_gcm::{Aes256Gcm, Nonce};
+use aes_gcm::aead::{Aead, AeadInOut, KeyInit, Payload};
+use aes_gcm::{Aes256Gcm, Nonce, Tag};
 use hkdf::Hkdf;
 use hmac::{Hmac, Mac};
 use sha2::Sha256;
@@ -66,7 +66,7 @@ pub fn open_gcm(key: &[u8; 32], nonce: &[u8], aad: &[u8], sealed: &[u8]) -> Opti
 
 pub struct SyncKeys {
     entropy: Zeroizing<[u8; 32]>,
-    file_key: Zeroizing<[u8; 32]>,
+    file_cipher: Aes256Gcm,
     name_key: Zeroizing<[u8; 32]>,
     /// The bearer secret a relay knows this chain by.
     pub relay_secret: Zeroizing<String>,
@@ -76,13 +76,14 @@ pub struct SyncKeys {
 impl SyncKeys {
     pub fn new(entropy: [u8; 32]) -> Self {
         let file_key = Zeroizing::new(hkdf32(&entropy, Some(SALT), b"file-key"));
+        let file_cipher = Aes256Gcm::new((&*file_key).into());
         let name_key = Zeroizing::new(hkdf32(&entropy, Some(SALT), b"name-key"));
         let relay_key = Zeroizing::new(hkdf32(&entropy, Some(SALT), b"relay-auth"));
         let relay_secret = Zeroizing::new(base64url(&*relay_key));
         let chain_tag = base32(&hmac_sha256(&*name_key, b"chain")[..16]);
         Self {
             entropy: Zeroizing::new(entropy),
-            file_key,
+            file_cipher,
             name_key,
             relay_secret,
             chain_tag,
@@ -125,37 +126,46 @@ impl SyncKeys {
         nonce: &[u8; NONCE],
     ) -> Vec<u8> {
         let length = 4 + payload.len();
-        let mut plain = Vec::with_capacity(length + PADDING);
-        plain.extend_from_slice(&(payload.len() as u32).to_be_bytes());
-        plain.extend_from_slice(payload);
-        plain.resize(length + (PADDING - length % PADDING) % PADDING, 0);
-        let sealed = seal_gcm(
-            &self.file_key,
-            nonce,
-            &self.associated_data(scope_tag, file_id),
-            &plain,
-        );
-        [MAGIC, nonce, &sealed].concat()
+        let padded = length + (PADDING - length % PADDING) % PADDING;
+        let mut out = Vec::with_capacity(MAGIC.len() + NONCE + padded + TAG);
+        out.extend_from_slice(MAGIC);
+        out.extend_from_slice(nonce);
+        let body_start = out.len();
+        out.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        out.extend_from_slice(payload);
+        out.resize(body_start + padded, 0);
+        let aad = self.associated_data(scope_tag, file_id);
+        let nonce = Nonce::try_from(nonce.as_slice()).expect("a 12-byte nonce");
+        let tag = self
+            .file_cipher
+            .encrypt_inout_detached(&nonce, &aad, (&mut out[body_start..]).into())
+            .expect("AES-GCM seals any length this code gives it");
+        out.extend_from_slice(tag.as_slice());
+        out
     }
 
     pub fn open(&self, file: &[u8], scope_tag: &str, file_id: &str) -> Result<Vec<u8>, SealError> {
         if file.len() < MAGIC.len() + NONCE + TAG + 4 || !file.starts_with(MAGIC) {
             return Err(SealError::Format);
         }
-        let nonce = &file[MAGIC.len()..MAGIC.len() + NONCE];
-        let plain = open_gcm(
-            &self.file_key,
-            nonce,
-            &self.associated_data(scope_tag, file_id),
-            &file[MAGIC.len() + NONCE..],
-        )
-        .ok_or(SealError::Authentication)?;
+        let nonce = Nonce::try_from(&file[MAGIC.len()..MAGIC.len() + NONCE])
+            .map_err(|_| SealError::Format)?;
+        let body = &file[MAGIC.len() + NONCE..];
+        let (ciphertext, tag_bytes) = body.split_at(body.len() - TAG);
+        let tag = Tag::try_from(tag_bytes).map_err(|_| SealError::Format)?;
+        let mut plain = ciphertext.to_vec();
+        let aad = self.associated_data(scope_tag, file_id);
+        self.file_cipher
+            .decrypt_inout_detached(&nonce, &aad, (&mut plain[..]).into(), &tag)
+            .map_err(|_| SealError::Authentication)?;
         let length =
             u32::from_be_bytes(plain[..4].try_into().map_err(|_| SealError::Format)?) as usize;
         if length > plain.len() - 4 {
             return Err(SealError::Format);
         }
-        Ok(plain[4..4 + length].to_vec())
+        plain.copy_within(4..4 + length, 0);
+        plain.truncate(length);
+        Ok(plain)
     }
 }
 
