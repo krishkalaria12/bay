@@ -383,10 +383,15 @@ fn main() {
     // 8b-8d. history_page::list_items search (5000 entries)
     let hist_for_search = b.history.get(&s1).unwrap().clone();
     bench("8b. history_page::list_items search (5000)", 30, || {
-        black_box(list_items(&hist_for_search, "rust gpui", now));
+        black_box(list_items(
+            &hist_for_search,
+            "rust gpui",
+            now,
+            Default::default(),
+        ));
     });
     bench("8c. history_page::list_items empty (5000)", 30, || {
-        black_box(list_items(&hist_for_search, "", now));
+        black_box(list_items(&hist_for_search, "", now, Default::default()));
     });
     bench("8d. matches_query x5000", 30, || {
         let mut hits = 0usize;

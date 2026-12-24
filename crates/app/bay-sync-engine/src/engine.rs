@@ -43,9 +43,9 @@ pub const KEYRING_UNAVAILABLE: &str =
     "Your secret store is unavailable. Existing sync files have been preserved.";
 pub const RESET: &str = "This device is out of sync. Sync may have been reset from another device.";
 const METADATA: &str =
-    "Couldn't read the saved sync metadata. Existing sync files have been preserved.";
+    "Couldn’t read the saved sync metadata. Existing sync files have been preserved.";
 const SAVED_DATA: &str = "Invalid saved sync data. Existing sync files have been preserved.";
-const NOT_SET_UP: &str = "Sync isn't set up on this Mac.";
+const NOT_SET_UP: &str = "Sync isn’t set up on this Mac.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum SyncStatus {
@@ -339,7 +339,7 @@ impl Engine {
         };
         let keys = self.keys.as_ref().ok_or(NOT_SET_UP)?;
         let json = open_local(keys, &sealed).ok_or_else(|| {
-            format!("Couldn't open {name}. Existing sync files have been preserved.")
+            format!("Couldn’t open {name}. Existing sync files have been preserved.")
         })?;
         match serde_json::from_str(&json) {
             Ok(Value::Object(map)) => Ok(Some(Value::Object(map))),
@@ -552,7 +552,7 @@ impl Engine {
             let keys = self
                 .keys
                 .clone()
-                .ok_or("Couldn't encrypt the sync state before quitting")?;
+                .ok_or("Couldn’t encrypt the sync state before quitting")?;
             sealed_state = seal_local(&keys, &state);
             if !remaining.is_empty() {
                 let text = serde_json::to_string(&serde_json::json!({ "journal": &remaining }))
@@ -564,7 +564,7 @@ impl Engine {
             self.setup
                 .dir
                 .write(name, text)
-                .map_err(|e| format!("Couldn't save {name}: {e}"))
+                .map_err(|e| format!("Couldn’t save {name}: {e}"))
         };
         // The state must be on disk before the journal entries it covers can go.
         write(STATE_FILE, &sealed_state)?;
@@ -816,7 +816,7 @@ impl Engine {
     fn vault(&self, folder: &str) -> Result<Vault, String> {
         let keys = self.keys.clone().ok_or(NOT_SET_UP)?;
         if !self.setup.folders.allows(Path::new(folder)) {
-            return Err("This copy of Bay can't use that folder.".into());
+            return Err("This copy of Bay can’t use that folder.".into());
         }
         Ok(Vault::new(folder, keys))
     }
@@ -1113,7 +1113,7 @@ impl Engine {
             return Err("Sync is paused while Bay is quitting. Cancel quit to try again.".into());
         }
         if !self.setup.folders.allows(Path::new(folder)) {
-            return Err("Couldn’t use that folder: this copy of Bay can't use it.".into());
+            return Err("Couldn’t use that folder: this copy of Bay can’t use it.".into());
         }
         let device = SyncKeys::new_file_id();
         let entropy = random_bytes::<32>();

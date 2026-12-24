@@ -7,24 +7,37 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::Arc;
+use std::time::Duration;
 
 use clap::ValueEnum;
 use serde_json::{Map, Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
+use crate::browse::client::{BrowseClientOptions, send_command as send_browse_command};
+use crate::browse::script_runner::run_script_capture;
 use crate::browser::{Session, Tab};
+use crate::control_client::ControlClient;
 use crate::util::home_dir;
 
 pub const PROTOCOL_VERSION: &str = "2025-06-18";
 
-pub const MCP_DESCRIPTION: &str = "Bay as an MCP server for coding agents: list, open and read tabs, click, type and take screenshots.
+pub const MCP_DESCRIPTION: &str = "Bay as a high-leverage MCP server for coding agents backed by the warm browse daemon and native control socket.
 
-  bay mcp serve [--agent AGENT]     speak MCP on stdin and stdout (what an agent runs)
-  bay mcp install --agent AGENT     add Bay to an agent's MCP servers, changing nothing else there
+  bay mcp serve [--agent AGENT]              speak MCP on stdin and stdout (what an agent runs)
+  bay mcp install --agent AGENT [--dry-run]  add Bay to an agent's MCP servers, changing nothing else there
+  bay mcp uninstall --agent AGENT            remove Bay from an agent's MCP servers
+  bay mcp status                             show which agents have Bay MCP installed
 
-Agents: claude-code, codex, cursor, vscode. Needs Settings › Advanced › Let the bay command control Bay, as bay exec does,
-and reaches only web page tabs, never private windows. With --agent (what install writes), Bay asks you the
-first time whether the agent may use it and in which spaces; Settings › Advanced changes or takes that back.";
+Agents: claude-code, codex, cursor, vscode, opencode. Needs Settings › Extensions & Apps › Let the bay command control Bay,
+and reaches only non-private windows and web pages.";
+
+#[derive(Clone, Debug, Default)]
+pub struct McpRuntimeContext {
+    pub data_dir: Option<String>,
+    pub ws: Option<String>,
+    pub port: Option<i64>,
+    pub session: Option<String>,
+}
 
 pub fn tools_list() -> Value {
     let tab_arg = json!({
@@ -33,6 +46,43 @@ pub fn tools_list() -> Value {
     });
 
     json!([
+        {
+            "name": "browser_act",
+            "description": "Fast persistent-session page automation backed by Bay's warm browse daemon. Supports snapshot (-i auto-diff, @eN refs, --with-screenshot), here, open, goto, click, fill, select, check, uncheck, fill-otp, edit-cell, drag, batch (coalesced forms & parallel reads), read (--fast/--scroll/--data), read-urls, query, form, links, vitals, perf, a11y, console, errors, issues, network, diff, pdf, flow.run, tools, tool.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "cmd": { "type": "string", "description": "Browse daemon command (e.g. snapshot, here, click, fill, batch, read, read-urls, query, form, links, open, goto, close)." },
+                    "params": { "type": "object", "description": "Command parameters object (e.g. { interactive: true } for snapshot, { selector: \"@e1\", value: \"hi\" } for fill, { steps: [...] } for batch)." },
+                    "session": { "type": "string", "description": "Optional session name (defaults to 'mcp')." }
+                },
+                "required": ["cmd"]
+            }
+        },
+        {
+            "name": "browser_repl",
+            "description": "Run TypeScript/JavaScript in a fast QuickJS runtime directly against Bay's warm browse daemon (`page.goto`, `page.snapshot`, `page.click`, `page.fill`, `page.read`, `page.readUrls`, `page.query`, `withTab`, `withTabs`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "code": { "type": "string", "description": "TypeScript or JavaScript snippet to execute; the value of the last expression is returned." },
+                    "session": { "type": "string", "description": "Optional session name (defaults to 'mcp')." }
+                },
+                "required": ["code"]
+            }
+        },
+        {
+            "name": "browser_control",
+            "description": "Call any native Bay desktop control socket method in <2ms (`methods`, `workspace.get`, `apply`, `tabs.*`, `groups.*`, `spaces.*`, `windows.*`, `commands.list`, `commands.run`, `bookmarks.*`, `history.*`, `downloads.*`, `settings.*`, `shields.*`, `extensions.*`, `media.*`, `boosts.*`, `easels.*`, `live.*`, `sync.*`, `events.list`).",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "method": { "type": "string", "description": "Control RPC method name (call with 'methods' to discover the full catalog)." },
+                    "params": { "type": "object", "description": "Optional JSON parameters object." }
+                },
+                "required": ["method"]
+            }
+        },
         {
             "name": "list_tabs",
             "description": "List Bay's open web page tabs: id, title, address, and which one the person is looking at.",
@@ -322,15 +372,23 @@ pub async fn call_tool(
             let tabs = browser.page_tabs(active.clone()).await?;
             let current = browser.current_tab(tabs.clone(), active).await;
             let current_id = current.as_ref().map(|tab| tab.target_id().to_owned());
-            let mut rows = Vec::with_capacity(tabs.len());
 
-            for tab in tabs {
-                rows.push(json!({
-                    "id": tab.target_id(),
-                    "title": tab.title().await?,
-                    "url": tab.url().await?,
-                    "current": current_id.as_deref() == Some(tab.target_id()),
-                }));
+            // Fetch title + url concurrently across all tabs instead of O(2N) sequentially.
+            let fetches = tabs.into_iter().map(|tab| {
+                let is_current = current_id.as_deref() == Some(tab.target_id());
+                async move {
+                    let (title, url) = futures_util::future::join(tab.title(), tab.url()).await;
+                    Ok::<Value, String>(json!({
+                        "id": tab.target_id(),
+                        "title": title?,
+                        "url": url?,
+                        "current": is_current,
+                    }))
+                }
+            });
+            let mut rows = Vec::new();
+            for row in futures_util::future::join_all(fetches).await {
+                rows.push(row?);
             }
 
             Ok(text_content(
@@ -431,8 +489,118 @@ fn valid_id(value: &Value) -> bool {
     value.is_string() || value.is_number()
 }
 
+/// Executes one of the 3 daemon/socket-backed composite MCP tools (`browser_act`,
+/// `browser_repl`, `browser_control`). Returns `Some(...)` if handled.
+pub async fn call_composite_tool(
+    ctx: &McpRuntimeContext,
+    name: &str,
+    args: &Map<String, Value>,
+) -> Option<Result<Vec<Value>, String>> {
+    match name {
+        "browser_act" => Some(
+            async move {
+                let cmd = string_arg(args, "cmd")?;
+                let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+                let session = args
+                    .get("session")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| ctx.session.clone())
+                    .unwrap_or_else(|| "mcp".to_owned());
+                let opts = BrowseClientOptions {
+                    session: Some(session),
+                    data_dir: ctx.data_dir.clone(),
+                    ws: ctx.ws.clone(),
+                    port: ctx.port,
+                    idle_cdp_drop_secs: None,
+                    idle_exit_secs: None,
+                };
+                let reply = send_browse_command(&opts, cmd, params, Duration::from_secs(30), true)
+                    .await
+                    .map_err(|e| e.to_string())?;
+                if matches!(cmd, "snapshot" | "here" | "find")
+                    && let Some(text) = reply.value.get("text").and_then(Value::as_str)
+                {
+                    return Ok(text_content(text.to_owned()));
+                }
+                if cmd == "read"
+                    && let Some(content) = reply.value.get("content").and_then(Value::as_str)
+                {
+                    return Ok(text_content(content.to_owned()));
+                }
+                Ok(text_content(
+                    serde_json::to_string_pretty(&reply.value)
+                        .unwrap_or_else(|_| "null".to_owned()),
+                ))
+            }
+            .await,
+        ),
+        "browser_repl" => Some(
+            async move {
+                let code = string_arg(args, "code")?.to_owned();
+                let session = args
+                    .get("session")
+                    .and_then(Value::as_str)
+                    .map(str::to_owned)
+                    .or_else(|| ctx.session.clone())
+                    .unwrap_or_else(|| "mcp".to_owned());
+                let opts = BrowseClientOptions {
+                    session: Some(session),
+                    data_dir: ctx.data_dir.clone(),
+                    ws: ctx.ws.clone(),
+                    port: ctx.port,
+                    idle_cdp_drop_secs: None,
+                    idle_exit_secs: None,
+                };
+                let outcome = tokio::task::spawn_blocking(move || {
+                    run_script_capture(&code, &opts, Duration::from_secs(30))
+                })
+                .await
+                .map_err(|e| format!("script worker failed: {e}"))??;
+                Ok(text_content(
+                    serde_json::to_string_pretty(&outcome).unwrap_or_else(|_| "null".to_owned()),
+                ))
+            }
+            .await,
+        ),
+        "browser_control" => Some(
+            async move {
+                let method = string_arg(args, "method")?;
+                let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
+                let mut client =
+                    ControlClient::connect(ctx.data_dir.as_deref(), Duration::from_secs(10))
+                        .await
+                        .map_err(|e| e.to_string())?;
+                let result = client
+                    .call(method, params, Duration::from_secs(30))
+                    .await
+                    .map_err(|e| e.to_string())?;
+                Ok(text_content(
+                    serde_json::to_string_pretty(&result).unwrap_or_else(|_| "null".to_owned()),
+                ))
+            }
+            .await,
+        ),
+        _ => None,
+    }
+}
+
 /// The reply to one JSON-RPC line, or `None` for a notification. `connect` makes the browser on first use.
 pub async fn handle_message<F, Fut>(line: &str, connect: F, version: &str) -> Option<Value>
+where
+    F: FnOnce() -> Fut,
+    Fut: Future<Output = Result<Arc<dyn McpBrowser>, String>>,
+{
+    handle_message_with_context(line, connect, &McpRuntimeContext::default(), version).await
+}
+
+/// Same as `handle_message`, with runtime context for `browser_act`, `browser_repl`, and `browser_control`.
+pub async fn handle_message_with_context<F, Fut>(
+    line: &str,
+    connect: F,
+    ctx: &McpRuntimeContext,
+    version: &str,
+) -> Option<Value>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<Arc<dyn McpBrowser>, String>>,
@@ -501,6 +669,16 @@ where
                 .and_then(Value::as_object)
                 .unwrap_or(&empty);
 
+            if let Some(outcome) = call_composite_tool(ctx, name, args).await {
+                return match outcome {
+                    Ok(content) => Some(reply(json!({ "content": content }))),
+                    Err(error) => Some(reply(json!({
+                        "content": text_content(error),
+                        "isError": true
+                    }))),
+                };
+            }
+
             match connect().await {
                 Ok(browser) => match call_tool(browser.as_ref(), name, args).await {
                     Ok(content) => Some(reply(json!({ "content": content }))),
@@ -524,7 +702,19 @@ where
 }
 
 /// Serves MCP on stdin and stdout until stdin closes. Bay is reached on the first tool call, and again if it goes.
-pub async fn serve_mcp<F, Fut>(mut connect_session: F, version: &str) -> i32
+pub async fn serve_mcp<F, Fut>(connect_session: F, version: &str) -> i32
+where
+    F: FnMut() -> Fut,
+    Fut: Future<Output = Result<Arc<Session>, String>>,
+{
+    serve_mcp_with_context(connect_session, McpRuntimeContext::default(), version).await
+}
+
+pub async fn serve_mcp_with_context<F, Fut>(
+    mut connect_session: F,
+    ctx: McpRuntimeContext,
+    version: &str,
+) -> i32
 where
     F: FnMut() -> Fut,
     Fut: Future<Output = Result<Arc<Session>, String>>,
@@ -541,7 +731,7 @@ where
             continue;
         }
 
-        let reply = handle_message(
+        let reply = handle_message_with_context(
             trimmed,
             || async {
                 let mut guard = session.lock().await;
@@ -563,6 +753,7 @@ where
                 *guard = Some(Arc::clone(&connected));
                 Ok(Arc::new(SessionBrowser(connected)) as Arc<dyn McpBrowser>)
             },
+            &ctx,
             version,
         )
         .await;
@@ -594,15 +785,25 @@ pub enum McpAgent {
     Codex,
     Cursor,
     Vscode,
+    Opencode,
 }
 
 impl McpAgent {
+    pub const ALL: [Self; 5] = [
+        Self::ClaudeCode,
+        Self::Codex,
+        Self::Cursor,
+        Self::Vscode,
+        Self::Opencode,
+    ];
+
     pub fn as_str(self) -> &'static str {
         match self {
             Self::ClaudeCode => "claude-code",
             Self::Codex => "codex",
             Self::Cursor => "cursor",
             Self::Vscode => "vscode",
+            Self::Opencode => "opencode",
         }
     }
 }
@@ -645,6 +846,7 @@ pub fn mcp_config_path(agent: McpAgent, home: &Path) -> PathBuf {
         McpAgent::Codex => home.join(".codex/config.toml"),
         McpAgent::Cursor => home.join(".cursor/mcp.json"),
         McpAgent::Vscode => vscode_config(home),
+        McpAgent::Opencode => home.join(".config/opencode/opencode.json"),
     }
 }
 
@@ -711,6 +913,15 @@ pub fn with_toml_entry(existing: &str, agent: McpAgent) -> Result<String, String
 
 /// Adds Bay to an agent's MCP servers; returns the file's path.
 pub fn install_mcp(agent: McpAgent, home: Option<&Path>) -> Result<PathBuf, String> {
+    install_mcp_options(agent, home, false).map(|(path, _)| path)
+}
+
+/// Adds Bay to an agent's MCP servers (or previews the updated config when `dry_run` is true).
+pub fn install_mcp_options(
+    agent: McpAgent,
+    home: Option<&Path>,
+    dry_run: bool,
+) -> Result<(PathBuf, String), String> {
     let home_owned;
     let home = match home {
         Some(home) => home,
@@ -739,15 +950,126 @@ pub fn install_mcp(agent: McpAgent, home: Option<&Path>) -> Result<PathBuf, Stri
             with_json_entry(&existing, "mcpServers", value)?
         }
         McpAgent::Cursor => with_json_entry(&existing, "mcpServers", entry(agent))?,
+        McpAgent::Opencode => {
+            let mut value = Map::new();
+            value.insert("type".to_owned(), json!("local"));
+            value.insert(
+                "command".to_owned(),
+                json!(["bay", "mcp", "serve", "--agent", agent.as_str()]),
+            );
+            with_json_entry(&existing, "mcp", value)?
+        }
     };
 
-    if let Some(parent) = path.parent() {
-        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    if !dry_run {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+        }
+        std::fs::write(&path, &next).map_err(|error| error.to_string())?;
     }
 
-    std::fs::write(&path, next).map_err(|error| error.to_string())?;
+    Ok((path, next))
+}
 
-    Ok(path)
+/// Removes Bay from an agent's MCP servers while preserving every other entry.
+pub fn uninstall_mcp(
+    agent: McpAgent,
+    home: Option<&Path>,
+    dry_run: bool,
+) -> Result<(PathBuf, bool), String> {
+    let home_owned;
+    let home = match home {
+        Some(home) => home,
+        None => {
+            home_owned = home_dir();
+            &home_owned
+        }
+    };
+    let path = mcp_config_path(agent, home);
+    if !path.exists() {
+        return Ok((path, false));
+    }
+    let existing = std::fs::read_to_string(&path).map_err(|e| e.to_string())?;
+    let (next, removed) = match agent {
+        McpAgent::Codex => {
+            let mut doc = existing
+                .parse::<toml_edit::DocumentMut>()
+                .map_err(|e| e.to_string())?;
+            let removed = doc
+                .get_mut("mcp_servers")
+                .and_then(|item| item.as_table_like_mut())
+                .and_then(|tbl| tbl.remove("bay"))
+                .is_some();
+            (doc.to_string(), removed)
+        }
+        _ => {
+            let key = match agent {
+                McpAgent::Vscode => "servers",
+                McpAgent::Opencode => "mcp",
+                _ => "mcpServers",
+            };
+            let mut parsed: Value = serde_json::from_str(&existing).map_err(|e| e.to_string())?;
+            let removed = parsed
+                .as_object_mut()
+                .and_then(|o| o.get_mut(key))
+                .and_then(Value::as_object_mut)
+                .and_then(|s| s.remove("bay"))
+                .is_some();
+            let formatted = serde_json::to_string_pretty(&parsed).map_err(|e| e.to_string())?;
+            (format!("{formatted}\n"), removed)
+        }
+    };
+    if removed && !dry_run {
+        std::fs::write(&path, next).map_err(|e| e.to_string())?;
+    }
+    Ok((path, removed))
+}
+
+/// Reports whether Bay MCP is currently installed in each supported coding agent's config.
+pub fn status_mcp(home: Option<&Path>) -> Value {
+    let home_owned;
+    let home = match home {
+        Some(home) => home,
+        None => {
+            home_owned = home_dir();
+            &home_owned
+        }
+    };
+    let mut rows = Vec::new();
+    for agent in McpAgent::ALL {
+        let path = mcp_config_path(agent, home);
+        let installed = std::fs::read_to_string(&path)
+            .ok()
+            .is_some_and(|text| match agent {
+                McpAgent::Codex => text
+                    .parse::<toml_edit::DocumentMut>()
+                    .ok()
+                    .and_then(|d| {
+                        d.get("mcp_servers")?
+                            .as_table_like()?
+                            .get("bay")
+                            .map(|_| true)
+                    })
+                    .unwrap_or(false),
+                _ => {
+                    let key = match agent {
+                        McpAgent::Vscode => "servers",
+                        McpAgent::Opencode => "mcp",
+                        _ => "mcpServers",
+                    };
+                    serde_json::from_str::<Value>(&text)
+                        .ok()
+                        .and_then(|v| v.get(key)?.get("bay").map(|_| true))
+                        .unwrap_or(false)
+                }
+            });
+        rows.push(json!({
+            "agent": agent.as_str(),
+            "installed": installed,
+            "path": path.to_string_lossy(),
+        }));
+    }
+    json!({ "agents": rows })
 }
 
 #[cfg(test)]
@@ -1178,6 +1500,45 @@ mod tests {
             std::fs::read_to_string(home.path().join(".codex/config.toml"))
                 .unwrap()
                 .contains("[mcp_servers.bay]")
+        );
+
+        // OpenCode install, status, dry-run, and uninstall.
+        let (oc_path, preview) =
+            install_mcp_options(McpAgent::Opencode, Some(home.path()), true).unwrap();
+        assert!(!oc_path.exists(), "dry-run must not write config");
+        assert!(preview.contains("\"bay\""));
+        install_mcp(McpAgent::Opencode, Some(home.path())).unwrap();
+        let st = status_mcp(Some(home.path()));
+        let oc_row = st["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["agent"] == "opencode")
+            .unwrap();
+        assert_eq!(oc_row["installed"], json!(true));
+
+        let (_, removed) = uninstall_mcp(McpAgent::Opencode, Some(home.path()), false).unwrap();
+        assert!(removed);
+        let st_after = status_mcp(Some(home.path()));
+        let oc_after = st_after["agents"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|r| r["agent"] == "opencode")
+            .unwrap();
+        assert_eq!(oc_after["installed"], json!(false));
+
+        // Composite tools are present at the front of tools_list().
+        let tools = tools_list();
+        let names: Vec<&str> = tools
+            .as_array()
+            .unwrap()
+            .iter()
+            .filter_map(|t| t["name"].as_str())
+            .collect();
+        assert_eq!(
+            &names[..3],
+            &["browser_act", "browser_repl", "browser_control"]
         );
     }
 }

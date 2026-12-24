@@ -3,12 +3,14 @@
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
+mod design;
 mod headers;
 mod layers;
 
 const USAGE: &str = "usage: cargo xtask <command>
 
 commands:
+  design    find design values typed into the desktop app's screens (--update shortens the list of old ones)
   headers   check the C headers in crates/*/*/include against the Rust FFI they declare
   layers    check that each crate depends only on its own layer and the ones below (ARCHITECTURE.md)
   plugin-contract  check generated plugin declarations for drift
@@ -17,11 +19,16 @@ commands:
 fn main() -> ExitCode {
     let command = std::env::args().nth(1);
     let result = match command.as_deref() {
+        Some("design") => match std::env::args().nth(2).as_deref() {
+            Some("--update") => design::update(&repo()),
+            _ => design::check(&repo()),
+        },
         Some("headers") => headers::check(&repo()),
         Some("layers") => layers::check(&repo()),
         Some("plugin-contract") => plugin_contract(),
         Some("check") => layers::check(&repo())
             .and_then(|()| headers::check(&repo()))
+            .and_then(|()| design::check(&repo()))
             .and_then(|()| plugin_contract()),
         _ => {
             eprintln!("{USAGE}");

@@ -407,7 +407,7 @@ pub fn firefox_logins(profile: &Path, primary_password: &str, cancel: Cancel<'_>
     }
     let key = firefox_master_key(&key4, primary_password)?;
     let json = std::fs::read_to_string(&logins)
-        .map_err(|_| Failure::new("unreadable", "Could not read logins.json"))?;
+        .map_err(|_| Failure::new("unreadable", "Couldn’t read logins.json"))?;
     firefox_logins_from_json(&json, &key, cancel)
 }
 

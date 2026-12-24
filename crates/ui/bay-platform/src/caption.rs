@@ -13,7 +13,8 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use bay_theme::Theme;
-use bay_widgets::{Icon, color, layout};
+use bay_theme::design::Ground;
+use bay_widgets::{Icon, layout, ui::ink};
 use gpui::{
     AnyElement, App, InteractiveElement, IntoElement, MouseButton, MouseDownEvent, ParentElement,
     Role, SharedString, StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder,
@@ -27,9 +28,9 @@ pub const LIGHTS_WIDTH: f32 = 70.75;
 /// Windows 11 caption button width in logical points.
 pub const CAPTION_BUTTON_WIDTH: f32 = 46.;
 
-const CLOSE_HOVER: &str = "#C42B1C";
-const CLOSE_PRESSED: &str = "#C42B1CE6";
-const CLOSE_HOVER_GLYPH: &str = "#FFFFFF";
+/// The red of Windows' own Close button, under the pointer and pressed (0xRRGGBBAA).
+const CLOSE_HOVER: u32 = 0xC42B_1CFF;
+const CLOSE_PRESSED: u32 = 0xC42B_1CE6;
 const GLYPH: f32 = 10.;
 
 static BUTTON_OBSERVER: OnceLock<fn(WindowButton)> = OnceLock::new();
@@ -400,6 +401,7 @@ pub fn render_buttons(
     if buttons.is_empty() || window.is_fullscreen() || hidden {
         return None;
     }
+    let roles = theme.roles(Ground::Window);
     let maximized = window.is_maximized();
     let glyph_top = (glyph_center - GLYPH / 2.).max(0.);
     let mut groups: Vec<AnyElement> = Vec::new();
@@ -442,18 +444,12 @@ pub fn render_buttons(
                 ),
                 WindowButton::Close => ("close", "window.close", "Close", true, true),
             };
-            let hover_bg = color(if is_close {
-                CLOSE_HOVER
+            let (hover_bg, active_bg) = if is_close {
+                (gpui::rgba(CLOSE_HOVER), gpui::rgba(CLOSE_PRESSED))
             } else {
-                &theme.toolbar_hover
-            });
-            let active_bg = color(if is_close {
-                CLOSE_PRESSED
-            } else {
-                &theme.toolbar_pressed
-            });
-            let icon_color = color(&theme.icon);
-            let close_hover_icon = color(CLOSE_HOVER_GLYPH);
+                (ink(roles.control), ink(roles.control_pressed))
+            };
+            let icon_color = ink(roles.icon);
             let close_group = SharedString::from(format!("caption-close-{window_id}"));
             let close_cb = on_close.clone();
             let mut el = div()
@@ -512,7 +508,7 @@ pub fn render_buttons(
                                 Icon::new(icon_name)
                                     .size(GLYPH)
                                     .weight(300)
-                                    .color(close_hover_icon),
+                                    .color(gpui::white().into()),
                             ),
                     )
                 });

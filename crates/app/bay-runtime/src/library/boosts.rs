@@ -69,9 +69,9 @@ fn row(raw: &Value, script_on: bool) -> Option<BoostRow> {
     let parts: Vec<String> = [
         color.map(|c| {
             if c.get("theme") == Some(&Value::Bool(true)) {
-                "Space colours".to_owned()
+                "Space colors".to_owned()
             } else {
-                "Colours".to_owned()
+                "Colors".to_owned()
             }
         }),
         (b.get("invert") == Some(&Value::Bool(true))).then(|| "Inverted".to_owned()),
@@ -113,7 +113,7 @@ impl BoostsDoc {
         };
         match serde_json::from_str::<Value>(json).map_err(|e| e.to_string())? {
             Value::Object(map) => Ok(Self(map)),
-            _ => Err("Boosts file isn't a JSON object".into()),
+            _ => Err("Boosts file isn’t a JSON object".into()),
         }
     }
 
@@ -268,7 +268,7 @@ mod tests {
         );
         assert_eq!(
             sites[1].1[1].summary,
-            "Space colours · 125% · 1 zapped · CSS"
+            "Space colors · 125% · 1 zapped · CSS"
         );
         assert_eq!(sites[1].1[0].summary, "No changes yet");
         assert!(!sites[1].1[0].enabled);

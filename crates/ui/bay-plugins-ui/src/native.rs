@@ -3,12 +3,15 @@
 mod markdown;
 mod media;
 
+use crate::artwork;
 use bay_runtime::plugin_views::{Mount, RenderTimes};
 use bay_theme::Theme;
-use bay_widgets::{Icon, ListLayout, color, controls, popover, text_input::TextInput};
+use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
+use bay_widgets::ui::{Field, Ring, Switch, focus_ring, ink, picture_button, style_field, typed};
+use bay_widgets::{Icon, ListLayout, color, text_input::TextInput};
 use gpui::{
-    Animation, AnimationExt as _, AnyElement, App, Entity, Focusable, FontWeight, Role,
-    ScrollHandle, SharedString, Window, div, prelude::*, px,
+    Animation, AnimationExt as _, AnyElement, App, Entity, FontWeight, Role, ScrollHandle,
+    SharedString, Window, div, prelude::*, px,
 };
 use serde_json::Value;
 use std::{
@@ -16,6 +19,11 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
+
+/// A line of a plugin's text, as `height` counts it.
+const LINE: f32 = 18.;
+/// How long one pulse takes.
+const PULSE: Duration = Duration::from_millis(1400);
 
 pub type Emit = Rc<dyn Fn(String, Value, &mut App)>;
 pub type Viewport = Rc<dyn Fn(&Value, &mut App) -> AnyElement>;
@@ -34,7 +42,7 @@ pub fn render(
             root: mount.slot == "root",
             emit,
             viewport: viewport.unwrap_or_else(|| Rc::new(|_, _| div().into_any_element())),
-            theme: theme.clone(),
+            roles: theme.roles(Ground::Window),
             reduced: cx.reduce_motion(),
         }),
         node: mount.view.clone(),
@@ -48,7 +56,8 @@ struct View {
     key: String,
     emit: Emit,
     viewport: Viewport,
-    theme: Theme,
+    /// What it's drawn with: every slot is on the window's frame.
+    roles: Roles,
     reduced: bool,
 }
 
@@ -68,9 +77,9 @@ impl RenderOnce for Native {
             .min_w_0()
             .min_h_0()
             .when(self.view.root, |d| d.size_full().overflow_hidden())
-            .text_size(px(13.))
-            .line_height(px(18.))
-            .text_color(color(&self.view.theme.text_primary))
+            .text_size(px(TextRole::Body.size()))
+            .line_height(px(LINE))
+            .text_color(ink(self.view.roles.text))
             .child(self.view.node(&self.node, "0", window, cx));
         self.times.record(start.elapsed());
         element
@@ -175,7 +184,7 @@ fn height(node: &Value) -> f32 {
     }
     let padding = number(style, "padding").unwrap_or(0.);
     let gap = number(style, "gap").unwrap_or(6.);
-    let line = number(style, "fontSize").map_or(18., line_height);
+    let line = number(style, "fontSize").map_or(LINE, line_height);
     let content = match text(node, "type") {
         "input" => 52.,
         "canvas" | "image" => node["height"].as_f64().unwrap_or_default() as f32,
@@ -195,26 +204,42 @@ fn height(node: &Value) -> f32 {
 
 impl View {
     fn ink(&self, node: &Value) -> gpui::Rgba {
+        let r = &self.roles;
         match text(node, "color") {
-            "muted" => color(&self.theme.text_secondary),
-            "accent" => color(&self.theme.accent),
-            "success" => color(if self.theme.dark {
-                "#62d696"
-            } else {
-                "#147444"
-            }),
-            "warning" => color(if self.theme.dark {
-                "#ffce65"
-            } else {
-                "#905400"
-            }),
-            "danger" => color(if self.theme.dark {
-                "#ff8c88"
-            } else {
-                "#bd2429"
-            }),
-            _ => color(&self.theme.text_primary),
+            "muted" => ink(r.text_second),
+            "accent" => ink(r.link),
+            "success" => artwork::success(r.dark),
+            "warning" => artwork::warning(r.dark),
+            "danger" => ink(r.problem),
+            _ => ink(r.text),
         }
+    }
+
+    /// A button's box. One with a color of the plugin's own keeps it, and only fades under the pointer.
+    fn button(&self, node: &Value, id: SharedString) -> gpui::Stateful<gpui::Div> {
+        let r = &self.roles;
+        let frame = typed(div().id(id), TextRole::Label)
+            .flex_none()
+            .flex()
+            .items_center()
+            .justify_center()
+            .px(px(space::ROW))
+            .rounded(px(corner::CONTROL));
+        let frame = if node["style"]["background"].is_string() {
+            frame.hover(|h| h.opacity(0.85)).active(|h| h.opacity(0.7))
+        } else {
+            let (rest, hover, pressed, words) = if node["active"] == true {
+                (r.action, r.action_hover, r.action_pressed, r.on_action)
+            } else {
+                (r.control, r.control_hover, r.control_pressed, r.text)
+            };
+            frame
+                .bg(ink(rest))
+                .text_color(ink(words))
+                .hover(move |d| d.bg(ink(hover)))
+                .active(move |d| d.bg(ink(pressed)))
+        };
+        frame.child(text(node, "label").to_owned())
     }
 
     fn node(
@@ -262,41 +287,26 @@ impl View {
                 div().when(node["color"].is_string(), |d| d.text_color(self.ink(node))),
                 node,
             )
-            .child(markdown::styled(text(node, "text"), &self.theme))
+            .child(markdown::styled(text(node, "text"), &self.roles))
             .into_any_element(),
-            "button" => styled(
-                if node["style"]["background"].is_string() {
-                    div()
-                        .id(id.clone())
-                        .role(Role::Button)
-                        .aria_label(SharedString::from(label.to_owned()))
-                        .focusable()
-                        .tab_stop(true)
-                        .keyboard_click_on_key_down()
-                        .on_focus_visible_paint(controls::focus_ring(self.theme.dark))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .px(px(10.))
-                        .rounded(px(5.5))
-                        .hover(|h| h.opacity(0.85))
-                        .active(|h| h.opacity(0.7))
-                        .child(label.to_owned())
-                } else {
-                    controls::button(id.clone(), label, node["active"] == true, &self.theme)
-                }
-                .h(px(height(node))),
-                node,
-            )
-            .max_w_full()
-            .overflow_hidden()
-            .when_some(node["detail"].as_str(), |d, s| {
-                d.aria_description(SharedString::from(s.to_owned()))
-                    .tooltip(bay_widgets::tooltip(s.to_owned()))
-            })
-            .on_click(move |_, _, cx| emit(action.clone(), Value::Null, cx))
-            .into_any_element(),
+            "button" => {
+                let frame = styled(self.button(node, id.clone()).h(px(height(node))), node)
+                    .max_w_full()
+                    .overflow_hidden()
+                    .when_some(node["detail"].as_str(), |d, s| {
+                        d.aria_description(SharedString::from(s.to_owned()))
+                            .tooltip(bay_widgets::tooltip(s.to_owned()))
+                    });
+                let radius = number(&node["style"], "radius").unwrap_or(corner::CONTROL);
+                picture_button(
+                    frame,
+                    label.to_owned(),
+                    radius,
+                    &self.roles,
+                    move |_, _, cx| emit(action.clone(), Value::Null, cx),
+                )
+                .into_any_element()
+            }
             "input" => self.input(node, id.clone(), window, cx),
             "toggle" => {
                 let checked = node["checked"] == true;
@@ -307,11 +317,9 @@ impl View {
                     .justify_between()
                     .child(div().truncate().child(label.to_owned()))
                     .child(
-                        popover::toggle(id.clone(), checked, &self.theme)
-                            .aria_label(SharedString::from(label.to_owned()))
-                            .on_click(move |_, _, cx| {
-                                emit(action.clone(), Value::Bool(!checked), cx)
-                            }),
+                        Switch::new(id.clone(), label.to_owned(), checked, &self.roles).on_click(
+                            move |_, _, cx| emit(action.clone(), Value::Bool(!checked), cx),
+                        ),
                     )
                     .into_any_element()
             }
@@ -329,17 +337,17 @@ impl View {
         match text(node, "animate") {
             "fade" => wrapper
                 .child(content)
-                .with_animation(id, Animation::new(Duration::from_millis(180)), |d, t| {
-                    d.opacity(t)
-                })
+                .with_animation(
+                    id,
+                    Animation::new(Duration::from_secs_f64(motion::SWITCH)),
+                    |d, t| d.opacity(t),
+                )
                 .into_any_element(),
             "pulse" => wrapper
                 .child(content)
                 .with_animation(
                     id,
-                    Animation::new(Duration::from_millis(1400))
-                        .repeat()
-                        .with_max_fps(30.),
+                    Animation::new(PULSE).repeat().with_max_fps(30.),
                     |d, t| d.opacity(0.75 + 0.25 * (t * std::f32::consts::TAU).cos()),
                 )
                 .into_any_element(),
@@ -361,7 +369,7 @@ impl View {
             });
         let handle = scroll.read(cx).clone();
         let rows = children(node).to_vec();
-        let layout = ListLayout::from_heights(rows.iter().map(|n| height(n).max(18.) + 4.));
+        let layout = ListLayout::from_heights(rows.iter().map(|n| height(n).max(LINE) + 4.));
         let view = self.clone();
         let path = path.to_owned();
         div()
@@ -371,7 +379,7 @@ impl View {
             .role(Role::List)
             .focusable()
             .tab_stop(true)
-            .on_focus_visible_paint(controls::focus_ring(self.theme.dark))
+            .on_focus_visible_paint(focus_ring(Ring::Within(corner::SMALL), &self.roles))
             .on_key_down(move |event, window, cx| {
                 if event.keystroke.modifiers.modified() {
                     return;
@@ -423,12 +431,13 @@ impl View {
             "group" => "square.stack",
             _ => "globe",
         };
-        let theme = &self.theme;
+        let r = &self.roles;
+        let radius = number(&node["style"], "radius").unwrap_or(corner::CONTROL);
         let custom = node["style"]["foreground"].as_str().map(color);
         let fg = if let Some(fg) = custom {
             fg
         } else if active {
-            color(&theme.tab_selected_text)
+            ink(self.roles.text)
         } else {
             self.ink(node)
         };
@@ -438,32 +447,28 @@ impl View {
             .items_center()
             .min_w_0()
             .overflow_hidden()
-            .gap(px(7.))
-            .px(px(8.))
+            .gap(px(space::LABEL))
+            .px(px(space::SMALL))
             .h(px(height(node)))
-            .rounded(px(7.))
+            .rounded(px(radius))
             .text_color(fg)
             .aria_label(SharedString::from(label.to_owned()))
             .when(tile, |d| {
                 d.flex_col()
                     .gap(px(3.))
                     .justify_center()
-                    .bg(color(&theme.pinned_resting))
+                    .bg(ink(r.control))
                     .border_1()
-                    .border_color(color(&theme.pinned_resting_stroke))
+                    .border_color(ink(r.control_edge))
             })
             .when(kind == "hover", |d| {
-                d.bg(color(&theme.card))
+                d.bg(ink(r.group))
                     .border_1()
-                    .border_color(color(&theme.card_edge))
+                    .border_color(ink(r.group_edge))
             })
             .when(active, |d| {
-                if tile {
-                    d.bg(color(&theme.pinned_selected_fill))
-                        .border_color(color(&theme.pinned_selected_outline))
-                } else {
-                    d.bg(color(&theme.tab_selected))
-                }
+                d.bg(ink(r.selected))
+                    .when(tile, |d| d.border_color(ink(r.accent)))
             })
             .child(Icon::new(icon).size(if tile { 18. } else { 14. }).color(fg))
             .child(
@@ -475,10 +480,9 @@ impl View {
                     .child(div().truncate().child(label.to_owned()))
                     .when_some(node["detail"].as_str().filter(|_| !tile), |d, s| {
                         d.child(
-                            div()
+                            typed(div(), TextRole::Support)
                                 .truncate()
-                                .text_size(px(11.))
-                                .text_color(custom.unwrap_or_else(|| color(&theme.text_secondary)))
+                                .text_color(custom.unwrap_or(ink(self.roles.text_second)))
                                 .child(s.to_owned()),
                         )
                     }),
@@ -490,14 +494,14 @@ impl View {
         if let Some(action) = node["action"].as_str() {
             let action = action.to_owned();
             let emit = self.emit.clone();
-            let hover = color(&theme.tab_hover);
-            let pressed = color(&theme.tab_pressed);
+            let hover = ink(r.hovered);
+            let pressed = ink(r.selected);
             row = row
                 .role(Role::Button)
                 .focusable()
                 .tab_stop(true)
                 .keyboard_click_on_key_down()
-                .on_focus_visible_paint(controls::focus_ring(theme.dark))
+                .on_focus_visible_paint(focus_ring(Ring::Within(radius), &self.roles))
                 .when(matches!(kind, "tab" | "tile"), |d| {
                     d.role(Role::Tab).aria_selected(active)
                 })
@@ -531,6 +535,8 @@ impl View {
         struct Draft {
             field: Entity<TextInput>,
             last_value: Option<String>,
+            /// The colors it's drawn in.
+            styled: Option<Roles>,
             invalid: bool,
             _edit: gpui::Subscription,
         }
@@ -540,11 +546,7 @@ impl View {
         let value = text(node, "value");
         let action = text(node, "action").to_owned();
         let draft = window.use_keyed_state(id, cx, |_, cx| {
-            let field = cx.new(|cx| {
-                let mut field = TextInput::new(placeholder.to_owned(), cx);
-                field.set_tab_navigation(true, cx);
-                field
-            });
+            let field = cx.new(|cx| TextInput::new(placeholder.to_owned(), cx));
             let edit = cx.subscribe(
                 &field,
                 |draft: &mut Draft, field, _: &bay_widgets::text_input::TextChanged, cx| {
@@ -558,15 +560,19 @@ impl View {
             Draft {
                 field,
                 last_value: None,
+                styled: None,
                 invalid: false,
                 _edit: edit,
             }
         });
         let field = draft.update(cx, |draft, cx| {
+            if draft.styled != Some(self.roles) {
+                draft.styled = Some(self.roles);
+                style_field(&draft.field, &self.roles, cx);
+            }
             draft.field.update(cx, |input, cx| {
                 input.set_placeholder(placeholder.to_owned(), cx);
                 input.set_accessibility_label(label.to_owned(), cx);
-                input.style(color(&self.theme.placeholder).into(), 13., cx);
                 if draft.last_value.as_deref() != Some(value) && !input.is_composing() {
                     input.set_text(value.to_owned(), cx);
                     input.move_to_end(cx);
@@ -578,19 +584,16 @@ impl View {
         });
         let emit = self.emit.clone();
         let invalid = draft.read(cx).invalid;
-        let error = color(bay_theme::form::form_colors(self.theme.dark).destructive);
-        let focused = field.focus_handle(cx).is_focused(window);
+        let r = &self.roles;
         div()
             .flex()
             .flex_col()
             .min_w_0()
-            .gap(px(3.))
+            .gap(px(space::TIGHT))
             .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(color(&self.theme.text_secondary))
+                typed(div(), TextRole::Support)
+                    .text_color(ink(if invalid { r.problem } else { r.text_second }))
                     .truncate()
-                    .when(invalid, |d| d.text_color(error))
                     .child(if invalid {
                         format!(
                             "{label} · Use one line, up to {} bytes",
@@ -600,11 +603,7 @@ impl View {
                         label.to_owned()
                     }),
             )
-            .child(
-                controls::field_box(&self.theme, &field, None)
-                    .when(focused, |d| d.border_color(color(&self.theme.accent)))
-                    .when(invalid, |d| d.border_color(error)),
-            )
+            .child(Field::new(&field, r))
             .on_key_down(move |event, _, cx| {
                 let input = field.read(cx);
                 if event.keystroke.key == "enter"

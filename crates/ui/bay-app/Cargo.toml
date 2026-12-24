@@ -40,6 +40,7 @@ bay-media.workspace = true
 bay-new-tab.workspace = true
 bay-onboarding.workspace = true
 bay-pages.workspace = true
+bay-parts.workspace = true
 bay-platform.workspace = true
 bay-plugins-ui.workspace = true
 bay-plugins.workspace = true

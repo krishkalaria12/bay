@@ -34,7 +34,7 @@ pub async fn run_in_plugin(
     personal: bool,
     cx: &mut AsyncApp,
 ) -> Answer {
-    let not_running = || "The plugin isn't running".to_owned();
+    let not_running = || "The plugin isn’t running".to_owned();
     let (generation, wait) = MODEL
         .with_borrow_mut(|m| {
             let live = m.running.get_mut(id)?;
@@ -86,7 +86,7 @@ pub async fn run_in_plugin(
     let answer = match select(rx, timer).await {
         Either::Left((answer, _)) => answer.unwrap_or_else(|_| Err("The plugin stopped".into())),
         Either::Right(_) => Err(format!(
-            "The plugin didn't answer in {} seconds",
+            "The plugin didn’t answer in {} seconds",
             (timeout_ms as f64 / 1000.).round()
         )),
     };

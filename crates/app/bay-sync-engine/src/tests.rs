@@ -397,7 +397,7 @@ fn a_broken_sync_json_locks_sync_and_writes_nothing() {
         a.ui()
             .error
             .unwrap()
-            .starts_with("Couldn't read the saved sync metadata")
+            .starts_with("Couldn’t read the saved sync metadata")
     );
     assert_eq!(a.file(SYNC_DOC), "{broken");
 }

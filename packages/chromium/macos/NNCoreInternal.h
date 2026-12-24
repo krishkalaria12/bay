@@ -88,6 +88,7 @@ NSUInteger PopupWindowCount();
 + (BOOL)userSees:(nullable NSWindow *)window;
 // Keep this tab's presentation while automatic Picture in Picture temporarily exits element full screen.
 - (nullable dispatch_group_t)beginFullScreenReturn:(NNCoreTab *)tab;
+- (void)pageCoversFullScreenReturn:(NNCoreTab *)tab;
 - (BOOL)needsFullScreenRestore:(NNCoreTab *)tab;
 - (void)endFullScreenReturn:(NNCoreTab *)tab;
 @end
@@ -145,6 +146,8 @@ bool EngineHasTabModel();
 @interface NNCoreFavicons (Tabs)
 // A tab of `profile` showed this favicon: fetch() for its URL in that profile uses it instead of downloading it again.
 + (void)noteImage:(nullable NSImage *)image forURL:(nullable NSString *)url profile:(nullable NSString *)profile;
+// The image as a PNG data: URL at the size the app draws icons, kept nowhere.
++ (nullable NSString *)dataURLForImage:(nullable NSImage *)image;
 @end
 
 NS_ASSUME_NONNULL_END

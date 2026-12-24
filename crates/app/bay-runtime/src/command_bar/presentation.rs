@@ -85,8 +85,8 @@ pub fn highlights(text: &str, typed: &str, search: bool) -> Vec<Range<usize>> {
     merged
 }
 
-/// Animate the lower edge only. The deadline belongs to the last list change,
-/// so a string of fast edits does not make the footer bounce.
+/// How far down the bar reaches. Only its lower edge moves, turning back from where it stands. The rows' last change is
+/// remembered so that a string of fast edits doesn't make the edge bounce.
 #[derive(Default)]
 pub struct BarHeight {
     from: f32,
@@ -96,26 +96,35 @@ pub struct BarHeight {
 }
 
 impl BarHeight {
-    fn value(&self, now: f64) -> f32 {
-        let t = ((now - self.start) / 0.140).clamp(0., 1.) as f32;
+    fn value(&self, seconds: f64, now: f64) -> f32 {
+        let t = ((now - self.start) / seconds).clamp(0., 1.) as f32;
         self.to + (self.from - self.to) * (1. - t).powi(3)
     }
 
-    pub fn frame(&mut self, height: f32, pending: bool, now: f64, reduced: bool) -> (f32, bool) {
+    /// The height to draw on the way to `height`, and whether another frame is needed. The edge takes `seconds` to get
+    /// there, and while more rows may come (`pending`) it waits as long after the last change before going up.
+    pub fn frame(
+        &mut self,
+        height: f32,
+        pending: bool,
+        seconds: f64,
+        now: f64,
+        reduced: bool,
+    ) -> (f32, bool) {
         if reduced || self.to == 0. {
             self.from = height;
             self.to = height;
             return (height, false);
         }
-        let wait = pending && height < self.to && now - self.changed < 0.120;
+        let wait = pending && height < self.to && now - self.changed < seconds;
         if !wait && height != self.to {
-            self.from = self.value(now);
+            self.from = self.value(seconds, now);
             self.start = now;
             self.to = height;
         }
         (
-            self.value(now),
-            wait || (self.from != self.to && now - self.start < 0.140),
+            self.value(seconds, now),
+            wait || (self.from != self.to && now - self.start < seconds),
         )
     }
 }
@@ -141,14 +150,46 @@ mod tests {
         assert_eq!(age(0., 259200000., true), "3d");
     }
 
+    /// How long the edge takes in these tests, in seconds.
+    const TIME: f64 = 0.150;
+
     #[test]
     fn only_pending_shrinks_wait_and_reduced_motion_snaps() {
         let mut height = BarHeight::default();
-        assert_eq!(height.frame(300., false, 0., false), (300., false));
-        assert_eq!(height.frame(100., true, 0.1, false), (300., true));
-        assert_eq!(height.frame(100., true, 0.121, false), (300., true));
-        assert_eq!(height.frame(100., true, 0.27, false), (100., false));
-        assert_eq!(height.frame(400., true, 0.28, false), (100., true));
-        assert_eq!(height.frame(200., true, 0.29, true), (200., false));
+        assert_eq!(height.frame(300., false, TIME, 0., false), (300., false));
+        assert_eq!(height.frame(100., true, TIME, 0.1, false), (300., true));
+        assert_eq!(height.frame(100., true, TIME, 0.151, false), (300., true));
+        assert_eq!(height.frame(100., true, TIME, 0.31, false), (100., false));
+        assert_eq!(height.frame(400., true, TIME, 0.32, false), (100., true));
+        assert_eq!(height.frame(200., true, TIME, 0.33, true), (200., false));
+    }
+
+    #[test]
+    fn the_lower_edge_follows_the_rows_and_fast_typing_doesnt_bounce_it() {
+        let mut height = BarHeight::default();
+        height.frame(300., false, TIME, 0., false);
+        // Each letter leaves fewer rows until its predictions come: the edge stays.
+        for letter in 1..=5 {
+            let at = f64::from(letter) * 0.1;
+            height.changed = at;
+            assert_eq!(height.frame(140., true, TIME, at, false), (300., true));
+            assert_eq!(
+                height.frame(140., true, TIME, at + 0.05, false),
+                (300., true)
+            );
+            assert_eq!(
+                height.frame(300., false, TIME, at + 0.06, false),
+                (300., false)
+            );
+        }
+        // Fewer rows for good: it goes up at once, and turns back from where it is.
+        assert_eq!(height.frame(140., false, TIME, 1., false), (300., true));
+        let (up, moving) = height.frame(140., false, TIME, 1.05, false);
+        assert!(moving && up > 140. && up < 300.);
+        let (turned, _) = height.frame(260., false, TIME, 1.05, false);
+        assert!((turned - up).abs() < 0.01);
+        let (back, _) = height.frame(260., false, TIME, 1.1, false);
+        assert!(back > up && back < 260.);
+        assert_eq!(height.frame(260., false, TIME, 1.3, false), (260., false));
     }
 }

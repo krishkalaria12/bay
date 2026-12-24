@@ -182,6 +182,33 @@ fn sleep_queue_serializes_discards_and_ignores_late_answers() {
 }
 
 #[test]
+fn wake_cancels_a_probe_or_reloads_once_when_a_submitted_discard_arrives() {
+    let mut q = bay_runtime::lifecycle::SleepQueue::default();
+    q.push("a", false);
+    let (_, _, probe) = q.next(0.).unwrap();
+    q.wake("a");
+    assert!(
+        !q.current("a", probe),
+        "a late idle answer cannot discard the page"
+    );
+    q.push("a", false);
+    let (_, _, ticket) = q.next(1.).unwrap();
+    q.discard_sent("a", ticket);
+    q.wake("a");
+    q.wake("a");
+    assert!(!q.discarded("b"));
+    assert!(q.discarded("a"));
+    assert!(!q.discarded("a"), "duplicate reports must not reload again");
+
+    q.push("a", false);
+    let (_, _, ticket) = q.next(2.).unwrap();
+    q.discard_sent("a", ticket);
+    q.wake("a");
+    q.push("a", false);
+    assert!(!q.discarded("a"), "the latest explicit sleep wins");
+}
+
+#[test]
 fn renderer_retry_requires_safe_state_and_an_actual_frame_of_the_same_document() {
     let mut r = bay_runtime::renderer::Recovery::default();
     let url = "https://example.com/";

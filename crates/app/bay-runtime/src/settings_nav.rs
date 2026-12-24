@@ -1,184 +1,11 @@
-//! The settings window's panes and its way between them (components/settings/SettingsWindow.tsx, windows.ts
-//! useSettingsNav): the sidebar's sections, the search over them, and Back and Forward.
+//! The settings window's pages and its way between them: the sidebar's sections and the pages they open, the search
+//! over them and their settings, and Back and Forward.
 
-/// A pane in the sidebar: its id, title, symbol, colour and the words a search finds it by.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct PaneItem {
-    pub id: &'static str,
-    pub title: &'static str,
-    pub icon: &'static str,
-    pub color: &'static str,
-    pub words: &'static str,
-}
+mod entries;
+mod pages;
 
-const fn item(
-    id: &'static str,
-    title: &'static str,
-    icon: &'static str,
-    color: &'static str,
-    words: &'static str,
-) -> PaneItem {
-    PaneItem {
-        id,
-        title,
-        icon,
-        color,
-        words,
-    }
-}
-
-/// The sidebar's two sections (SECTIONS).
-pub const SECTIONS: [&[PaneItem]; 2] = [
-    &[
-        item(
-            "general",
-            "General",
-            "gearshape.fill",
-            "#8E8E93",
-            "default browser updates downloads quit login import",
-        ),
-        item(
-            "search",
-            "Search",
-            "magnifyingglass",
-            "#0A84FF",
-            "engine google suggestions",
-        ),
-        item(
-            "appearance",
-            "Appearance",
-            "circle.lefthalf.filled",
-            "#5E5CE6",
-            "theme dark light icon sidebar toolbar",
-        ),
-        item(
-            "tabs",
-            "Tabs",
-            "sidebar.left",
-            "#30B0C7",
-            "clean up archive new tab",
-        ),
-        item(
-            "sync",
-            "Sync",
-            "arrow.triangle.2.circlepath",
-            "#34C759",
-            "icloud devices recovery",
-        ),
-        item(
-            "shortcuts",
-            "Shortcuts",
-            "command",
-            "#8E8E93",
-            "keyboard keys",
-        ),
-    ],
-    &[
-        item(
-            "spaces",
-            "Spaces",
-            "square.stack.fill",
-            "#AF52DE",
-            "profiles theme color pins",
-        ),
-        item(
-            "liveFolders",
-            "Live Folders",
-            "dot.radiowaves.left.and.right",
-            "#FF9F0A",
-            "github pull requests notion documents",
-        ),
-        item(
-            "links",
-            "Links",
-            "macwindow.on.rectangle",
-            "#64D2FF",
-            "little bay small window other apps",
-        ),
-        item(
-            "engines",
-            "Engines",
-            "safari.fill",
-            "#0A84FF",
-            "engine webkit chromium safari netflix streaming drm protected video protected media",
-        ),
-        item(
-            "passwords",
-            "Passwords",
-            "key.fill",
-            "#8E8E93",
-            "passkeys logins",
-        ),
-        item(
-            "autofill",
-            "Autofill",
-            "creditcard.fill",
-            "#30D158",
-            "addresses cards payment",
-        ),
-        item(
-            "privacy",
-            "Privacy",
-            "hand.raised.fill",
-            "#0A84FF",
-            "security cookies tracking permissions clear data ads",
-        ),
-        item(
-            "extensions",
-            "Extensions",
-            "puzzlepiece.extension.fill",
-            "#BF5AF2",
-            "chrome web store",
-        ),
-        item(
-            "plugins",
-            "Plugins",
-            "puzzlepiece.fill",
-            "#FF9F0A",
-            "plugin script manifest commands toolbar sidebar themes",
-        ),
-        item(
-            "calendar",
-            "Calendar",
-            "calendar",
-            "#FF453A",
-            "meetings events",
-        ),
-        item(
-            "advanced",
-            "Advanced",
-            "slider.horizontal.3",
-            "#636366",
-            "developer diagnostics",
-        ),
-    ],
-];
-
-/// The pane's item; General for one the sidebar doesn't have.
-pub fn item_of(pane: &str) -> PaneItem {
-    SECTIONS
-        .iter()
-        .flat_map(|s| s.iter())
-        .find(|i| i.id == pane)
-        .copied()
-        .unwrap_or(SECTIONS[0][0])
-}
-
-/// The panes a search names (by title or words), in the sidebar's order; every section without one.
-pub fn search(query: &str) -> Vec<Vec<PaneItem>> {
-    let q = query.trim().to_lowercase();
-    if q.is_empty() {
-        return SECTIONS.iter().map(|s| s.to_vec()).collect();
-    }
-    vec![
-        SECTIONS
-            .iter()
-            .flat_map(|s| s.iter())
-            .filter(|i| i.title.to_lowercase().contains(&q) || i.words.contains(q.as_str()))
-            .copied()
-            .collect(),
-    ]
-}
+pub use entries::{Need, Only, Setting};
+pub use pages::{Look, PAGES, Page, SECTIONS, moved};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Place {
@@ -186,7 +13,7 @@ struct Place {
     space_id: Option<String>,
 }
 
-/// Where the window is, and the panes before and after it (useSettingsNav).
+/// Where the window is, and the pages before and after it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Nav {
     pub pane: String,
@@ -209,9 +36,9 @@ impl Default for Nav {
 const MAX_BACK: usize = 30;
 
 impl Nav {
-    /// To a pane (a space's, for Spaces, Passwords and Autofill): the one left goes on Back, Forward empties.
+    /// To a page (a space's, for Spaces, Passwords and Addresses and cards): the one left goes on Back, Forward empties.
     pub fn go(&mut self, pane: &str, space_id: Option<&str>) {
-        let pane = item_of(pane).id;
+        let pane = Page::of(pane).id;
         if self.pane == pane && self.space_id.as_deref() == space_id {
             return;
         }
@@ -223,6 +50,10 @@ impl Nav {
             self.back.remove(0);
         }
         self.forward.clear();
+    }
+
+    pub fn page(&self) -> Page {
+        Page::of(&self.pane)
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -255,31 +86,54 @@ impl Nav {
     }
 }
 
-/// A setting the sidebar's search can find (definitions.ts SETTINGS): its id, pane, title and the words it's found
-/// by (settings_index.json).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct SettingEntry {
-    pub id: String,
-    pub pane: String,
-    pub title: String,
-    #[serde(default)]
-    pub words: String,
-    #[serde(default)]
-    pub top_tabs_title: Option<String>,
+/// What a search leads to: one setting, or a whole page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Found {
+    Setting(Setting),
+    Page(Page),
 }
 
-/// Every setting the search knows.
-pub fn settings() -> &'static [SettingEntry] {
-    static SETTINGS: std::sync::OnceLock<Vec<SettingEntry>> = std::sync::OnceLock::new();
-    SETTINGS.get_or_init(|| {
-        serde_json::from_str::<Vec<SettingEntry>>(include_str!("settings_index.json"))
-            .unwrap_or_default()
-    })
+impl Found {
+    pub const fn title(self) -> &'static str {
+        match self {
+            Self::Setting(setting) => setting.title(),
+            Self::Page(page) => page.title,
+        }
+    }
+
+    /// The page to show for it.
+    pub fn page(self) -> Page {
+        match self {
+            Self::Setting(setting) => setting.page(),
+            Self::Page(page) => page,
+        }
+    }
+
+    const fn need(self) -> Option<Need> {
+        match self {
+            Self::Setting(setting) => setting.need(),
+            Self::Page(page) => page.need,
+        }
+    }
+
+    /// The need that keeps it from doing anything with these settings, and sync on or off.
+    pub fn unmet(self, settings: &bay_state::store::Settings, syncing: bool) -> Option<Need> {
+        self.need().filter(|need| !need.met(settings, syncing))
+    }
+
+    /// Which of several equally good results comes first: a setting, then a page, then a section.
+    const fn breadth(self) -> u8 {
+        match self {
+            Self::Setting(_) => 0,
+            Self::Page(page) if page.is_section() => 2,
+            Self::Page(_) => 1,
+        }
+    }
 }
 
 /// A handful at most: typing much of the alphabet shouldn't list half the settings.
-const MAX_RESULTS: usize = 6;
+const MAX_SETTINGS: usize = 6;
+const MAX_FOUND: usize = 9;
 
 fn words_of(text: &str) -> Vec<String> {
     text.to_lowercase()
@@ -289,47 +143,74 @@ fn words_of(text: &str) -> Vec<String> {
         .collect()
 }
 
-/// The settings whose words start with each of the query's (findSettings): titles that start with it first, then
-/// titles that have it, then the rest.
-pub fn find_settings(query: &str) -> Vec<&'static SettingEntry> {
-    if query.trim().chars().count() < 2 {
-        return Vec::new();
+/// How well something named `title`, also found by `words`, answers `terms`, best first; none when it doesn't have each
+/// of them at the start of a word.
+fn rank(terms: &[String], title: &str, words: &str) -> Option<Rank> {
+    let has = |words: &[String]| {
+        terms
+            .iter()
+            .all(|term| words.iter().any(|word| word.starts_with(term.as_str())))
+    };
+    let mut all = words_of(title);
+    if all == terms {
+        return Some(Rank::Is);
     }
+    if has(&all) {
+        let first = all.first().is_some_and(|word| word.starts_with(&terms[0]));
+        return Some(if first { Rank::Starts } else { Rank::Named });
+    }
+    all.extend(words_of(words));
+    has(&all).then_some(Rank::About)
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    /// It's its title.
+    Is,
+    /// Its title starts with it.
+    Starts,
+    /// Its title has it.
+    Named,
+    /// It's about it.
+    About,
+}
+
+impl Rank {
+    /// Which of the three runs of results it's in: exactly that, named so, about it.
+    const fn run(self) -> u8 {
+        match self {
+            Self::Is => 0,
+            Self::Starts | Self::Named => 1,
+            Self::About => 2,
+        }
+    }
+}
+
+/// What `query` finds, best first: what's called exactly that, then what it's in the name of, then what's about it, each
+/// time settings before pages before sections. Only what `offered` lets through, as one that isn't there can't be gone
+/// to. One letter finds pages alone.
+pub fn find(query: &str, offered: impl Fn(Found) -> bool) -> Vec<Found> {
     let terms = words_of(query);
     if terms.is_empty() {
         return Vec::new();
     }
-    let has = |words: &[String]| {
-        terms
-            .iter()
-            .all(|t| words.iter().any(|w| w.starts_with(t.as_str())))
+    let ranked = |found: Found, words: &str| {
+        let rank = rank(&terms, found.title(), words)?;
+        offered(found).then_some((rank, found))
     };
-    let mut scored: Vec<(u8, &'static SettingEntry)> = settings()
-        .iter()
-        .filter_map(|entry| {
-            let title = words_of(&entry.title);
-            let mut all = title.clone();
-            all.extend(words_of(&entry.words));
-            if !has(&all) {
-                return None;
-            }
-            let score = if title
-                .first()
-                .is_some_and(|w| w.starts_with(terms[0].as_str()))
-            {
-                0
-            } else if has(&title) {
-                1
-            } else {
-                2
-            };
-            Some((score, entry))
-        })
-        .collect();
-    scored.sort_by_key(|(score, _)| *score);
-    scored
-        .into_iter()
-        .take(MAX_RESULTS)
-        .map(|(_, e)| e)
-        .collect()
+    let mut settings: Vec<(Rank, Found)> = if query.trim().chars().count() < 2 {
+        Vec::new()
+    } else {
+        Setting::ALL
+            .iter()
+            .filter_map(|&setting| ranked(Found::Setting(setting), setting.words()))
+            .collect()
+    };
+    settings.sort_by_key(|(rank, _)| *rank);
+    settings.truncate(MAX_SETTINGS);
+    let pages = Page::all().filter_map(|page| ranked(Found::Page(page), page.words));
+    let mut found: Vec<(Rank, Found)> = settings.into_iter().chain(pages).collect();
+    found.sort_by_key(|(rank, found)| (rank.run(), found.breadth(), *rank));
+    found.truncate(MAX_FOUND);
+    found.into_iter().map(|(_, found)| found).collect()
 }

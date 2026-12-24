@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -295,11 +295,13 @@ impl Tab {
             .map_err(Into::into)
     }
 
-    /// Focus emulation renders background tabs as shown while this connection lasts so input isn't dropped.
+    /// Enables focus emulation once per attached session. Background tab visibility is kept live
+    /// natively by Chromium's `VisibleTabKeeper` upon `Target.attachToTarget`, so no polling loop
+    /// is needed before delivering input.
     async fn prepare_input(&self, session: &str) {
         self.input_ready
             .get_or_init(|| async {
-                let ok = self
+                let _ = self
                     .session
                     .cdp
                     .call(
@@ -308,43 +310,7 @@ impl Tab {
                         Some(session),
                         15_000,
                     )
-                    .await
-                    .is_ok();
-
-                if !ok {
-                    return;
-                }
-
-                let deadline = Instant::now() + Duration::from_secs(2);
-
-                while Instant::now() < deadline {
-                    let reply = self
-                        .session
-                        .cdp
-                        .call(
-                            "Runtime.evaluate",
-                            &json!({"expression": "document.visibilityState", "returnByValue": true}),
-                            Some(session),
-                            15_000,
-                        )
-                        .await;
-
-                    match reply {
-                        Ok(reply) => {
-                            let state = reply
-                                .get("result")
-                                .and_then(|result| result.get("value"))
-                                .and_then(Value::as_str);
-
-                            if state == Some("visible") {
-                                return;
-                            }
-                        }
-                        Err(_) => return,
-                    }
-
-                    tokio::time::sleep(Duration::from_millis(25)).await;
-                }
+                    .await;
             })
             .await;
     }

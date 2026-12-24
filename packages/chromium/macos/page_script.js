@@ -1221,19 +1221,34 @@
         ids.push(id);
       }
 
-      // Reading classList creates a DOMTokenList even on elements without classes.
-      const list = el.getAttribute("class") ? el.classList : null;
-
-      for (let i = 0; list && i < list.length && !full(); i++) {
-        const name = list[i];
-
-        if (seenClasses.has(name)) continue;
-        seenClasses.add(name);
-        classes.push(name);
+      // Scan the raw class attribute directly instead of allocating a DOMTokenList per element.
+      const cls = el.getAttribute("class");
+      if (cls) {
+        let start = 0;
+        const len = cls.length;
+        while (start < len && !full()) {
+          while (start < len) {
+            const c = cls.charCodeAt(start);
+            if (c !== 32 && c !== 9 && c !== 10 && c !== 13 && c !== 12) break;
+            start++;
+          }
+          if (start >= len) break;
+          let end = start + 1;
+          while (end < len) {
+            const c = cls.charCodeAt(end);
+            if (c === 32 || c === 9 || c === 10 || c === 13 || c === 12) break;
+            end++;
+          }
+          const name = start === 0 && end === len ? cls : cls.slice(start, end);
+          if (!seenClasses.has(name)) {
+            seenClasses.add(name);
+            classes.push(name);
+          }
+          start = end;
+        }
       }
 
       if (full()) observer.disconnect();
-      scheduleFlush();
     };
 
     const noteTree = (node) => {
@@ -1263,12 +1278,16 @@
             }
           }
         }
+        scheduleFlush();
       }),
     );
 
     observer.observe(document, { childList: true, subtree: true, attributes: true, attributeFilter: ["class", "id"] });
 
-    if (document.documentElement) noteTree(document.documentElement);
+    if (document.documentElement) {
+      noteTree(document.documentElement);
+      scheduleFlush();
+    }
   };
 
   // Site rules that require DOM inspection or actions, in adblock-rust's procedural AST format.
@@ -1636,17 +1655,20 @@
 
     // Only absolute literals are reusable. Variables, currentColor, system colours and
     // expressions such as light-dark() must resolve against the page on every sample.
-    const namedColors = new Set(
-      (
-        "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood " +
-        "cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet " +
-        "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon " +
-        "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin " +
-        "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen"
-      ).split(" "),
-    );
+    // Built lazily because most theme-color values are hex/rgb/hsl and never need the 148-entry table.
+    let namedColors = null;
+    const getNamedColors = () =>
+      (namedColors ??= new Set(
+        (
+          "aliceblue antiquewhite aqua aquamarine azure beige bisque black blanchedalmond blue blueviolet brown burlywood " +
+          "cadetblue chartreuse chocolate coral cornflowerblue cornsilk crimson cyan darkblue darkcyan darkgoldenrod darkgray darkgreen darkgrey darkkhaki darkmagenta darkolivegreen darkorange darkorchid darkred darksalmon darkseagreen darkslateblue darkslategray darkslategrey darkturquoise darkviolet " +
+          "deeppink deepskyblue dimgray dimgrey dodgerblue firebrick floralwhite forestgreen fuchsia gainsboro ghostwhite gold goldenrod gray green greenyellow grey honeydew hotpink indianred indigo ivory khaki lavender lavenderblush lawngreen lemonchiffon " +
+          "lightblue lightcoral lightcyan lightgoldenrodyellow lightgray lightgreen lightgrey lightpink lightsalmon lightseagreen lightskyblue lightslategray lightslategrey lightsteelblue lightyellow lime limegreen linen magenta maroon mediumaquamarine mediumblue mediumorchid mediumpurple mediumseagreen mediumslateblue mediumspringgreen mediumturquoise mediumvioletred midnightblue mintcream mistyrose moccasin " +
+          "navajowhite navy oldlace olive olivedrab orange orangered orchid palegoldenrod palegreen paleturquoise palevioletred papayawhip peachpuff peru pink plum powderblue purple rebeccapurple red rosybrown royalblue saddlebrown salmon sandybrown seagreen seashell sienna silver skyblue slateblue slategray slategrey snow springgreen steelblue tan teal thistle tomato transparent turquoise violet wheat white whitesmoke yellow yellowgreen"
+        ).split(" "),
+      ));
 
-    const staticColor = (value) => namedColors.has(value.toLowerCase()) || /^(?:#[\da-f]{3,8}|(?:rgba?|hsla?)\([\d\s.,%+/-]+\))$/i.test(value);
+    const staticColor = (value) => /^(?:#[\da-f]{3,8}|(?:rgba?|hsla?)\([\d\s.,%+/-]+\))$/i.test(value) || getNamedColors().has(value.toLowerCase());
     let normalizedMetaColors = new WeakMap();
     const themeMedia = new Map();
 
@@ -1738,10 +1760,15 @@
 
     let lastTheme;
     let lastThemeSample = -Infinity;
+    let scrollThemeTimer;
 
     const reportTheme = guard(() => {
       if (!document.documentElement) return;
       lastThemeSample = performance.now();
+      if (scrollThemeTimer) {
+        clearTimeout(scrollThemeTimer);
+        scrollThemeTimer = undefined;
+      }
       let color = metaColor();
       let source = color ? "meta" : null;
 
@@ -1775,14 +1802,13 @@
       scheduleTheme();
     };
 
+    // One pending sample covers the whole burst. Later events must not postpone it indefinitely.
     const SCROLL_THEME_INTERVAL = 100;
-    let scrollThemeTimer;
-
     const scheduleScrollTheme = () => {
-      if (performance.now() - lastThemeSample >= SCROLL_THEME_INTERVAL) scheduleTheme();
-      clearTimeout(scrollThemeTimer);
-      // Keep a trailing sample even when the last scroll fell inside the interval.
-      scrollThemeTimer = setTimeout(scheduleTheme, SCROLL_THEME_INTERVAL);
+      if (themeQueued || scrollThemeTimer) return;
+      const remaining = SCROLL_THEME_INTERVAL - (performance.now() - lastThemeSample);
+      if (remaining <= 0) scheduleTheme();
+      else scrollThemeTimer = setTimeout(scheduleTheme, remaining);
     };
 
     const startTheme = () => {
@@ -1979,6 +2005,7 @@
     document.addEventListener(
       "mouseout",
       (e) => {
+        if (!linkPreviewTarget) return;
         const a = linkUnder(e.target);
 
         if (a && a === linkPreviewTarget && !a.contains(e.relatedTarget)) clearLinkPreview();
@@ -2014,9 +2041,13 @@
       (e) => {
         lastMouseX = e.clientX;
         lastMouseY = e.clientY;
-        hoveredLink = linkUnder(e.target);
 
-        if (!e.shiftKey) clearLinkPreview();
+        if (e.shiftKey) {
+          hoveredLink = linkUnder(e.target);
+        } else {
+          hoveredLink = null;
+          if (linkPreviewTarget || linkPreviewTimer) clearLinkPreview();
+        }
       },
       true,
     );

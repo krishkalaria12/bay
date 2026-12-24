@@ -299,7 +299,7 @@ class EngineServices::PasswordExportPicker final
     types_.include_all_files = false;
     default_path_ = directory.AppendASCII("Bay Passwords.csv");
     dialog_->SelectFile(ui::SelectFileDialog::SELECT_SAVEAS_FILE,
-                        u"Export unencrypted passwords", default_path_, &types_,
+                        u"Export Unencrypted Passwords", default_path_, &types_,
                         1, FILE_PATH_LITERAL("csv"), parent, nullptr);
   }
   void FileSelected(const ui::SelectedFileInfo& file, int) override {

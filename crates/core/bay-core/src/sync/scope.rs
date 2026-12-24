@@ -196,7 +196,7 @@ pub enum ScopeError {
     Relay(RelayError),
     #[error("{0}")]
     Folder(String),
-    #[error("Couldn't save sync's progress: {0}")]
+    #[error("Couldn’t save sync’s progress: {0}")]
     Persist(String),
 }
 
@@ -313,18 +313,14 @@ pub fn ingest_snapshot(
             changed.insert(key.clone());
         }
     }
-    let gone: Vec<String> = state
-        .records
-        .iter()
-        .filter(|(key, record)| {
-            !file.records.contains_key(*key) && covered(&file.vv, (&record.o.0, record.o.1))
-        })
-        .map(|(key, _)| key.clone())
-        .collect();
-    for key in gone {
-        state.records.shift_remove(&key);
-        changed.insert(key);
-    }
+    state.records.retain(|key, record| {
+        if !file.records.contains_key(key) && covered(&file.vv, (&record.o.0, record.o.1)) {
+            changed.insert(key.clone());
+            false
+        } else {
+            true
+        }
+    });
     for (device, seq) in &file.vv {
         if *seq > state.vv.get(device).copied().unwrap_or(0) {
             state.vv.insert(device.clone(), *seq);
@@ -379,8 +375,7 @@ pub fn publish_adapter(
     if adapter.adopt_remote_on_join() && !state.joined {
         return published;
     }
-    let base = state.base.clone();
-    let Some(extraction) = adapter.extract(&|key| parse_base(base.get(key))) else {
+    let Some(extraction) = adapter.extract(&|key| parse_base(state.base.get(key))) else {
         return published;
     };
 
@@ -424,21 +419,20 @@ pub fn publish_adapter(
         put(state, key, Some(value.clone()), &*adapter);
     }
     let prefix = adapter.prefix().to_owned();
-    let stale: Vec<String> = state
-        .base
-        .keys()
-        .filter(|key| {
-            key.starts_with(&prefix)
-                && !extraction.values.contains_key(*key)
-                && !extraction
-                    .ignore
-                    .as_ref()
-                    .is_some_and(|ignore| ignore(key, parse_base(state.base.get(*key)).as_ref()))
-        })
-        .cloned()
-        .collect();
+    let mut stale: Vec<String> = Vec::new();
+    let ignore = extraction.ignore.as_ref();
+    state.base.retain(|key, raw| {
+        if key.starts_with(&prefix)
+            && !extraction.values.contains_key(key)
+            && !ignore.is_some_and(|ignore| ignore(key, parse_base(Some(raw)).as_ref()))
+        {
+            stale.push(key.clone());
+            false
+        } else {
+            true
+        }
+    });
     for key in stale {
-        state.base.shift_remove(&key);
         put(state, &key, None, &*adapter);
     }
     published
@@ -671,19 +665,22 @@ pub fn apply_adapter(
         return true;
     }
     let view = visible(state, adapter.prefix());
-    let base = state.base.clone();
-    if !adapter.apply(&view, &mine, &|key| parse_base(base.get(key))) {
+    if !adapter.apply(&view, &mine, &|key| parse_base(state.base.get(key))) {
         return false;
     }
+    let mut remove_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
     for key in mine {
         match view.get(&key) {
             Some(value) => {
                 state.base.insert(key, canonical(value));
             }
             None => {
-                state.base.shift_remove(&key);
+                remove_keys.insert(key);
             }
         }
+    }
+    if !remove_keys.is_empty() {
+        state.base.retain(|k, _| !remove_keys.contains(k));
     }
     true
 }
@@ -712,8 +709,7 @@ pub async fn compact(
     }
     flush(state, transport, scope, device, now, options).await?;
     let mut records = IndexMap::new();
-    let mut dropped = Vec::new();
-    for (key, record) in &state.records {
+    state.records.retain(|key, record| {
         let drop = match &record.v {
             None => now - hlc_wall(&record.h) > options.tombstone_ttl,
             Some(value) => options
@@ -721,15 +717,11 @@ pub async fn compact(
                 .as_ref()
                 .is_some_and(|expired| expired(key, value, now)),
         };
-        if drop {
-            dropped.push(key.clone());
-        } else {
+        if !drop {
             records.insert(key.clone(), record.clone());
         }
-    }
-    for key in dropped {
-        state.records.shift_remove(&key);
-    }
+        !drop
+    });
     let vv = state.vv.clone();
     let file = SnapshotFile {
         v: 1,
@@ -779,9 +771,8 @@ pub async fn compact(
         .collect();
     if !prune.is_empty() {
         transport.remove(scope, &prune).await?;
-        for file_id in &prune {
-            state.files.shift_remove(file_id);
-        }
+        let prune_set: std::collections::HashSet<&str> = prune.iter().map(String::as_str).collect();
+        state.files.retain(|id, _| !prune_set.contains(id.as_str()));
     }
     Ok(true)
 }
@@ -813,8 +804,8 @@ pub async fn sync_scope(
     for adapter in adapters.iter_mut() {
         let late = publish_adapter(state, adapter.as_mut(), clock, device);
         published += late.len();
-        for key in &late {
-            keys.shift_remove(key);
+        if !late.is_empty() {
+            keys.retain(|key| !late.contains(key));
         }
         if !apply_adapter(state, adapter.as_mut(), &keys) {
             unapplied.extend(

@@ -1,4 +1,4 @@
-//! bay://easel/<id> (components/library/EaselPage.tsx): the Easel's title and actions, the tools, colours and line
+//! bay://easel/<id> (components/library/EaselPage.tsx): the Easel's title and actions, the tools, colors and line
 //! width, and the canvas (EaselCanvasView in ios/Easel.swift) with its zoom controls and a capture's source. Editing
 //! is bay-runtime's EaselEditor; every edit is saved back to library.json, and an edit from elsewhere (another window,
 //! a rename) comes back in.
@@ -6,26 +6,31 @@
 mod files;
 mod live;
 mod paint;
-pub use paint::decode as decode_image;
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::rc::Rc;
 
+use crate::artwork::{BACKGROUNDS, COLORS};
 use bay_runtime::easel::editor::{EaselEditor, EditKey, EditorEvent, Modifiers, Press, Tool};
 use bay_runtime::easel::geometry::{Point, is_live, item_rect};
 use bay_runtime::easel::library::EaselPatch;
 use bay_runtime::library::doc::{Easel, easel_id_of, web_link};
 use bay_theme::Theme;
+use bay_theme::design::{Ground, Roles, TextRole, space};
+use bay_theme::surface::{SurfaceLook, SurfaceRole};
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{Icon, MenuItem, color};
+use bay_widgets::ui::{
+    Button, ColorDot, IconButton, IconButtonSize, Notice, Surface, ink, solid_look, text, typed,
+};
+use bay_widgets::{MenuItem, color};
 use gpui::{
-    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClipboardEntry, ClipboardItem, Context,
-    CursorStyle, DispatchPhase, Entity, ExternalItems, ExternalPaths, FocusHandle, Focusable,
-    InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render, SharedString,
-    Stateful, StatefulInteractiveElement, Styled, WeakEntity, Window, actions, canvas, div,
+    AnyElement, AnyWindowHandle, App, AppContext, Bounds, ClickEvent, ClipboardEntry,
+    ClipboardItem, Context, CursorStyle, DispatchPhase, Entity, ExternalItems, ExternalPaths,
+    FocusHandle, Focusable, InteractiveElement, IntoElement, KeyBinding, KeyDownEvent, KeyUpEvent,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, Render,
+    SharedString, StatefulInteractiveElement, Styled, WeakEntity, Window, actions, canvas, div,
     prelude::FluentBuilder, px,
 };
 
@@ -33,8 +38,8 @@ use crate::Host;
 use crate::show;
 use bay_host::HostExt;
 use bay_host::Toast;
-use bay_pages::page_theme;
-use bay_widgets::controls::{button, icon_button};
+use bay_parts::drawing::{LINE_NAMES, choices, divider, line_width, tool};
+use bay_parts::page::page_theme;
 
 actions!(
     easel,
@@ -54,17 +59,8 @@ const TOOLS: [(Tool, &str, &str); 7] = [
     (Tool::Arrow, "arrow.up.right", "Arrow (A)"),
 ];
 
-const COLORS: [&str; 8] = [
-    "#242424", "#E5484D", "#E98C2B", "#EBCB43", "#42A372", "#3684D6", "#9163CB", "#FFFFFF",
-];
-
-/// The Canvas Color menu's choices.
-const BACKGROUNDS: [(&str, &str); 4] = [
-    ("#FFFFFF", "White"),
-    ("#F2F0EB", "Paper"),
-    ("#EAF1F7", "Blue"),
-    ("#252628", "Charcoal"),
-];
+/// The line widths, in the canvas's points.
+const WIDTHS: [f64; 3] = [3., 6., 10.];
 
 const CONTEXT: &str = "EaselCanvas";
 
@@ -183,7 +179,12 @@ impl EaselPage {
         })
         .detach();
         bind_keys(cx);
-        let title = cx.new(|cx| TextInput::new("Untitled Easel", cx));
+        let title = cx.new(|cx| {
+            let mut title = TextInput::new("Untitled Easel", cx);
+            title.set_accessibility_label("Easel title", cx);
+            title.set_tab_navigation(true, cx);
+            title
+        });
         cx.subscribe_in(&title, window, |this, field, _: &TextChanged, _, cx| {
             let text = field.read(cx).text().to_owned();
             this.rename(text, cx);
@@ -221,8 +222,9 @@ impl EaselPage {
         host.observe_in(window, cx, |this, _, cx| this.reload(cx))
             .detach();
         let mut editor = EaselEditor::new(Box::new(fresh_id), Box::new(now_ms));
-        editor.ink = COLORS[0].to_owned();
-        editor.stroke_width = 3.;
+        let ((color, _), width) = (COLORS[0], WIDTHS[0]);
+        editor.ink = color.to_owned();
+        editor.stroke_width = width;
         let mut page = Self {
             host,
             window_id: window_id.to_owned(),
@@ -230,8 +232,8 @@ impl EaselPage {
             editor,
             title,
             field,
-            color: COLORS[0],
-            width: 3.,
+            color,
+            width,
             focus: cx.focus_handle(),
             bounds: Rc::new(Cell::new(Bounds::default())),
             saved: 0,
@@ -349,7 +351,7 @@ impl EaselPage {
     /// A link from the canvas opens in a new tab (onOpenLink): web ones only.
     fn open_link(&self, url: &str, cx: &mut App) {
         if web_link(url) {
-            bay_pages::open_from_page(
+            bay_parts::page::open_from_page(
                 &self.host.pages(),
                 &self.window_id,
                 url,
@@ -378,11 +380,35 @@ impl EaselPage {
         })
     }
 
-    fn modifiers(m: gpui::Modifiers) -> Modifiers {
+    /// Undo or Redo, from its button. The canvas takes the keyboard after a click, and from a button with nothing left
+    /// to do, which goes off.
+    fn step(
+        run: fn(&mut EaselEditor),
+        more: fn(&EaselEditor) -> bool,
+        cx: &Context<Self>,
+    ) -> impl Fn(&ClickEvent, &mut Window, &mut App) + 'static {
+        cx.listener(move |this, event: &ClickEvent, window, cx| {
+            run(&mut this.editor);
+            if !more(&this.editor) {
+                window.focus(&this.focus, cx);
+            }
+            this.focus_after(event, window, cx);
+            this.sync(window, cx);
+        })
+    }
+
+    /// The mouse leaves the keyboard on the canvas when it clicks a tool; the keyboard stays on the tool it pressed.
+    fn focus_after(&self, event: &ClickEvent, window: &mut Window, cx: &mut App) {
+        if !event.is_keyboard() {
+            window.focus(&self.focus, cx);
+        }
+    }
+
+    fn modifiers(m: gpui::Modifiers, cx: &App) -> Modifiers {
         Modifiers {
             shift: m.shift,
             option: m.alt,
-            command: m.platform,
+            command: m.secondary(cx),
         }
     }
 
@@ -400,7 +426,7 @@ impl EaselPage {
         self.editor.pointer_down(
             at,
             Press {
-                modifiers: Self::modifiers(event.modifiers),
+                modifiers: Self::modifiers(event.modifiers, cx),
                 button,
                 click_count: event.click_count,
             },
@@ -584,6 +610,10 @@ impl EaselPage {
             return;
         }
         let k = &event.keystroke;
+        // Return and Space on a button over the canvas are that button's.
+        if matches!(k.key.as_str(), "enter" | "space") && !self.focus.is_focused(window) {
+            return;
+        }
         let key = match k.key.as_str() {
             "space" => " ".to_owned(),
             "backspace" => "Backspace".into(),
@@ -596,7 +626,7 @@ impl EaselPage {
             "down" => "ArrowDown".into(),
             other => other.to_owned(),
         };
-        if self.editor.key_down(&key, Self::modifiers(k.modifiers)) {
+        if self.editor.key_down(&key, Self::modifiers(k.modifiers, cx)) {
             cx.stop_propagation();
         }
         self.sync(window, cx);
@@ -612,7 +642,7 @@ impl EaselPage {
     fn scrolled(&mut self, event: &gpui::ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
         let delta = event.delta.pixel_delta(px(16.));
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
-        if event.modifiers.platform || event.modifiers.alt {
+        if event.modifiers.secondary(cx) || event.modifiers.alt {
             let at = self.local(event.position);
             self.editor.zoom_by((dy * 0.01).exp(), Some(at));
         } else {
@@ -635,15 +665,9 @@ impl EaselPage {
         cx.notify();
     }
 
-    fn cycle_width(&mut self, cx: &mut Context<Self>) {
-        self.width = if self.width == 3. {
-            6.
-        } else if self.width == 6. {
-            10.
-        } else {
-            3.
-        };
-        self.editor.stroke_width = self.width;
+    fn set_width(&mut self, width: f64, cx: &mut Context<Self>) {
+        self.width = width;
+        self.editor.stroke_width = width;
         cx.notify();
     }
 
@@ -660,7 +684,7 @@ impl EaselPage {
             return show(
                 cx,
                 &self.window_id,
-                Toast::plain("Enter a Web Address")
+                Toast::plain("Enter a web address")
                     .message("Links must start with https:// or http://."),
             );
         }
@@ -671,10 +695,10 @@ impl EaselPage {
     /// An export's outcome, in a toast (export.ts exported, EaselPage fail).
     fn exported(&self, done: Result<PathBuf, String>, message: &str, cx: &mut App) {
         let toast = match done {
-            Ok(path) => Toast::new("arrow.down.circle", "Exported Easel")
+            Ok(path) => Toast::new("arrow.down.circle", "Exported the Easel")
                 .message(message)
                 .reveal(path.to_string_lossy().into_owned()),
-            Err(e) => Toast::new("scribble.variable", "Couldn't Export Easel").message(e),
+            Err(e) => Toast::new("scribble.variable", "Couldn’t export the Easel").message(e),
         };
         show(cx, &self.window_id, toast);
     }
@@ -700,7 +724,7 @@ impl EaselPage {
         match files::share_png(&self.editor.document, window) {
             Ok(path) => {
                 let title = self.editor.document.title.clone();
-                crate::sharing::sheet::share_file(
+                bay_parts::share::share_file(
                     &path.to_string_lossy(),
                     &title,
                     None,
@@ -717,7 +741,7 @@ impl EaselPage {
             self.editor.document.created_at,
         );
         let (view, handle, window) = (cx.weak_entity(), self.handle, self.window_id.clone());
-        bay_host::host(cx).when_confirmed(bay_runtime::prompts::dialog::ConfirmOptions::new("Share Easel?", "Publish a snapshot anyone with the link can view. Local file paths and live sessions stay on this Mac.", "Publish and Copy Link").within(&window), cx, Box::new(move |cx| {
+        bay_host::host(cx).when_confirmed(bay_runtime::prompts::dialog::ConfirmOptions::new("Share this Easel?", "Publish a snapshot anyone with the link can view. Local file paths and live sessions stay on this device.", "Publish and Copy Link").within(&window), cx, Box::new(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = view.update(cx, |page, cx| {
                     let current = crate::library::state(cx).and_then(|s| s.data.easels.get(&id));
@@ -726,14 +750,14 @@ impl EaselPage {
                     let snapshot = files::embedded_png(doc, window).and_then(|png| bay_runtime::easel::export::share_snapshot(doc, &doc.title, png.as_ref()));
                     match snapshot {
                         Ok(snapshot) => crate::sharing::easels::publish(&id, snapshot, &page.window_id, cx),
-                        Err(message) => crate::show(cx, &page.window_id, bay_host::Toast::plain("Couldn't Share Easel").message(message)),
+                        Err(message) => crate::show(cx, &page.window_id, bay_host::Toast::plain("Couldn’t share the Easel").message(message)),
                     }
                 });
             });
         }));
     }
 
-    /// The Easel actions menu (more): rename, the canvas's colour, the selection's commands, export, delete.
+    /// The Easel actions menu (more): rename, the canvas's color, the selection's commands, export, delete.
     fn more(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let Some(doc) = self.document() else {
             return;
@@ -786,7 +810,7 @@ impl EaselPage {
                 let window = self.window_id.clone();
                 bay_host::host(cx).when_confirmed(
                     bay_runtime::prompts::dialog::ConfirmOptions::new(
-                        "Stop Sharing Easel?",
+                        "Stop sharing this Easel?",
                         "Anyone with the link will no longer be able to view it.",
                         "Stop Sharing",
                     )
@@ -840,410 +864,273 @@ impl EaselPage {
 
 // MARK: Drawing
 
-/// Undo or Redo: its click while there's something to take back or bring again, else off.
-fn history_button(
-    id: &'static str,
-    icon: &str,
-    tip: &'static str,
-    press: Option<impl Fn(&gpui::ClickEvent, &mut Window, &mut App) + 'static>,
-    theme: &Theme,
-) -> Stateful<gpui::Div> {
-    match press {
-        Some(press) => icon_button(id, icon, 14., 30., 7., tip, theme).on_click(press),
-        // Off: the disabled ink, no fills.
-        None => div()
-            .id(id)
-            .tooltip(bay_widgets::tooltip(tip))
-            .flex_none()
-            .size(px(30.))
-            .flex()
-            .items_center()
-            .justify_center()
-            .role(gpui::Role::Button)
-            .aria_label(tip)
-            .child(Icon::new(icon).size(14.).color(color(&theme.icon_disabled))),
-    }
-}
-
-fn hairline(theme: &Theme) -> gpui::Rgba {
-    color(&theme.panel_border)
-}
-
-fn divider(theme: &Theme) -> AnyElement {
-    div()
-        .w(px(1.))
-        .h(px(20.))
-        .mx(px(6.))
-        .bg(hairline(theme))
-        .into_any_element()
-}
-
 impl EaselPage {
-    fn unavailable(&self, theme: &Theme, private: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn unavailable(&self, r: &Roles, private: bool, cx: &mut Context<Self>) -> AnyElement {
+        const ICON: &str = "scribble.variable";
         let error = crate::library::state(cx).and_then(|s| s.error.clone());
-        let title = if private {
-            "Easels live in regular windows"
-        } else if error.is_some() {
-            "Couldn't Open Easel"
+        let notice = if private {
+            Notice::empty(ICON, "Easels are in regular windows", r)
+                .detail("Open a regular window to see this Easel.")
         } else {
-            "This Easel is no longer in Library"
+            let notice = match error {
+                Some(error) => Notice::error("Couldn’t open this Easel", r).detail(error),
+                None => Notice::empty(ICON, "This Easel is no longer in the Library", r),
+            };
+            notice.action(
+                Button::new("easel-open-library", "Open Library", r)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_library(cx))),
+            )
         };
         div()
             .size_full()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .gap(px(14.))
-            .p(px(28.))
-            .bg(color(&theme.panel))
-            .child(
-                Icon::new("scribble.variable")
-                    .size(32.)
-                    .color(color(&theme.text_tertiary)),
-            )
-            .child(
-                div()
-                    .text_size(px(18.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
-                    .child(title),
-            )
-            .when_some(error, |d, e| {
-                d.child(
-                    div()
-                        .text_color(color(&theme.text_secondary))
-                        .child(SharedString::from(e)),
-                )
-            })
-            .when(!private, |d| {
-                d.child(
-                    button("easel-open-library", "Open Library", false, theme).on_click(
-                        cx.listener(|this, _, _, cx| {
-                            crate::library::open_library(
-                                &this.host,
-                                Some(&this.window_id),
-                                Some("easels"),
-                                cx,
-                            );
-                        }),
-                    ),
-                )
-            })
+            .bg(ink(r.ground[0]))
+            .child(notice)
             .into_any_element()
     }
 
-    fn header(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn open_library(&self, cx: &mut App) {
+        crate::library::open_library(&self.host, Some(&self.window_id), Some("easels"), cx);
+    }
+
+    fn header(&self, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
         div()
-            .min_h(px(58.))
             .flex_none()
-            .px(px(16.))
+            .px(px(space::BLOCK))
+            .py(px(space::ROW))
             .flex()
             .items_center()
-            .gap(px(10.))
-            .border_b(px(0.5))
-            .border_color(hairline(theme))
+            .gap(px(space::ITEM))
+            .border_b(px(1.))
+            .border_color(ink(r.separator))
             .child(
-                icon_button(
-                    "easel-library",
-                    "books.vertical",
-                    17.,
-                    30.,
-                    8.,
-                    "Library",
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, _, cx| {
-                    crate::library::open_library(
-                        &this.host,
-                        Some(&this.window_id),
-                        Some("easels"),
-                        cx,
-                    );
-                })),
+                IconButton::new("easel-library", "books.vertical", "Library", r)
+                    .on_click(cx.listener(|this, _, _, cx| this.open_library(cx))),
             )
             .child(
-                div()
+                typed(div(), TextRole::Title)
                     .flex_1()
                     .min_w(px(60.))
-                    .p(px(4.))
-                    .text_size(px(19.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
+                    .text_color(ink(r.text))
                     .child(self.title.clone()),
             )
             .child(
-                div()
-                    .text_size(px(11.))
-                    .text_color(color(&theme.text_tertiary))
-                    .child("Saved on this Mac"),
+                text(TextRole::Support, r.text_faint, "Saved on this device").whitespace_nowrap(),
             )
             .child(
-                button("easel-export-png", "Export PNG", false, theme)
+                Button::new("easel-export-png", "Export PNG", r)
                     .on_click(cx.listener(|this, _, window, cx| this.export_png(window, cx))),
             )
             .child(
-                icon_button(
-                    "easel-more",
-                    "ellipsis",
-                    16.,
-                    30.,
-                    8.,
-                    "Easel actions",
-                    theme,
-                )
-                .on_click(cx.listener(|this, _, window, cx| this.more(window, cx))),
+                IconButton::new("easel-more", "ellipsis", "Easel Actions", r)
+                    .on_click(cx.listener(|this, _, window, cx| this.more(window, cx))),
             )
             .into_any_element()
     }
 
-    fn toolbar(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
-        let tools = TOOLS.iter().map(|&(tool, icon, tip)| {
-            icon_button(
-                SharedString::from(format!("easel-tool-{}", tool.kind())),
-                icon,
-                15.,
-                30.,
-                7.,
-                tip,
-                theme,
-            )
-            .when(self.editor.tool == tool, |d| {
-                d.bg(color(&theme.toolbar_hover))
-            })
-            .on_click(cx.listener(move |this, _, window, cx| this.set_tool(tool, window, cx)))
-            .into_any_element()
+    /// Add Images: asks for the files.
+    fn pick_images(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let parent = bay_platform::services::ServiceParent::from_window(window);
+        let (easel, handle) = (cx.weak_entity(), window.window_handle());
+        bay_platform::answer(
+            cx,
+            |done| bay_platform::files::choose_files(parent, done),
+            move |picked, cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    easel.update(cx, |easel, cx| easel.add_images(&picked, window, cx))
+                });
+            },
+        );
+    }
+
+    /// Add Link: asks for the address.
+    fn ask_link(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let options = bay_runtime::prompts::dialog::PromptOptions::new("Add link", "Add")
+            .message("Paste the address of a webpage.")
+            .placeholder("https://")
+            .within(&self.window_id);
+        let (easel, handle) = (cx.weak_entity(), window.window_handle());
+        bay_host::host(cx).prompt(
+            options,
+            cx,
+            Box::new(move |url, cx| {
+                if url.is_empty() {
+                    return;
+                }
+                let _ = handle.update(cx, |_, window, cx| {
+                    easel.update(cx, |easel, cx| easel.add_link(&url, window, cx))
+                });
+            }),
+        );
+    }
+
+    fn toolbar(&self, r: &Roles, cx: &mut Context<Self>) -> AnyElement {
+        let tools = TOOLS.map(|(kind, icon, name)| {
+            let id = format!("easel-tool-{}", kind.kind());
+            let pick = cx.listener(move |this, _, window, cx| this.set_tool(kind, window, cx));
+            tool(id, icon, name, self.editor.tool == kind, r, pick)
         });
-        let swatches = COLORS.iter().map(|c| {
-            let c = *c;
-            let chosen = self.color == c;
-            div()
-                .id(SharedString::from(format!("easel-color-{c}")))
-                .tooltip(bay_widgets::tooltip(c))
-                .size(px(22.))
-                .rounded(px(11.))
-                .p(px(3.))
-                .border(px(if chosen { 1.5 } else { 0.5 }))
-                .border_color(if chosen {
-                    color(&theme.accent)
-                } else {
-                    hairline(theme)
-                })
-                .role(gpui::Role::Button)
-                .aria_label(SharedString::from(format!("Use {c}")))
-                .child(div().size_full().rounded(px(8.)).bg(color(c)))
-                .on_click(cx.listener(move |this, _, _, cx| this.set_color(c, cx)))
-                .into_any_element()
+        let colors = COLORS.map(|(c, name)| {
+            let id = SharedString::from(format!("easel-color-{c}"));
+            ColorDot::new(id, name, [c], self.color == c, r).on_click(cx.listener(
+                move |this, event: &ClickEvent, window, cx| {
+                    this.focus_after(event, window, cx);
+                    this.set_color(c, cx);
+                },
+            ))
         });
-        let undo = self.editor.can_undo();
-        let redo = self.editor.can_redo();
+        let widths = WIDTHS.into_iter().zip(LINE_NAMES).map(|(w, name)| {
+            let id = format!("easel-line-width-{w}");
+            let pick = cx.listener(move |this, event: &ClickEvent, window, cx| {
+                this.focus_after(event, window, cx);
+                this.set_width(w, cx);
+            });
+            line_width(id, name, w, self.width == w, r, pick)
+        });
+        let undo = IconButton::new(
+            "easel-undo",
+            "arrow.uturn.backward",
+            bay_widgets::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
+            r,
+        )
+        .disabled(!self.editor.can_undo())
+        .on_click(Self::step(|e| e.undo(), |e| e.can_undo(), cx));
+        let redo = IconButton::new(
+            "easel-redo",
+            "arrow.uturn.forward",
+            bay_widgets::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
+            r,
+        )
+        .disabled(!self.editor.can_redo())
+        .on_click(Self::step(|e| e.redo(), |e| e.can_redo(), cx));
         div()
-            .min_h(px(46.))
+            .id("easel-toolbar")
+            .role(gpui::Role::Toolbar)
+            .aria_label("Easel tools")
             .flex_none()
             .flex()
             .flex_wrap()
             // Wrapped lines keep to the top.
             .content_start()
             .items_center()
-            .px(px(12.))
-            .gap(px(3.))
-            .border_b(px(0.5))
-            .border_color(hairline(theme))
-            .children(tools)
-            .child(divider(theme))
+            .px(px(space::ROW))
+            .py(px(space::SMALL))
+            .gap(px(space::HAIR))
+            .border_b(px(1.))
+            .border_color(ink(r.separator))
+            .child(choices("easel-tools", "Tools").children(tools))
+            .child(divider(r))
             .child(
-                icon_button(
-                    "easel-add-images",
-                    "photo",
-                    15.,
-                    30.,
-                    7.,
-                    "Add Images",
-                    theme,
-                )
-                .on_click(cx.listener(|_, _, window, cx| {
-                    let parent = bay_platform::services::ServiceParent::from_window(window);
-                    let (easel, handle) = (cx.weak_entity(), window.window_handle());
-                    bay_platform::answer(
-                        cx,
-                        |done| bay_platform::files::choose_files(parent, done),
-                        move |picked, cx| {
-                            let _ = handle.update(cx, |_, window, cx| {
-                                easel.update(cx, |easel, cx| easel.add_images(&picked, window, cx))
-                            });
-                        },
-                    );
-                })),
+                IconButton::new("easel-add-images", "photo", "Add Images", r)
+                    .on_click(cx.listener(|this, _, window, cx| this.pick_images(window, cx))),
             )
             .child(
-                icon_button("easel-add-link", "link", 15., 30., 7., "Add Link", theme).on_click(
-                    cx.listener(|this, _, window, cx| {
-                        let options =
-                            bay_runtime::prompts::dialog::PromptOptions::new("Add Link", "Add")
-                                .message("Paste the address of a webpage.")
-                                .placeholder("https://")
-                                .within(&this.window_id);
-                        let (easel, handle) = (cx.weak_entity(), window.window_handle());
-                        bay_host::host(cx).prompt(
-                            options,
-                            cx,
-                            Box::new(move |url, cx| {
-                                if url.is_empty() {
-                                    return;
-                                }
-                                let _ = handle.update(cx, |_, window, cx| {
-                                    easel.update(cx, |easel, cx| easel.add_link(&url, window, cx))
-                                });
-                            }),
-                        );
-                    }),
-                ),
+                IconButton::new("easel-add-link", "link", "Add Link", r)
+                    .on_click(cx.listener(|this, _, window, cx| this.ask_link(window, cx))),
             )
-            .child(divider(theme))
-            .children(swatches)
-            .child({
-                let tip = SharedString::from(format!("Line Width: {}", self.width));
-                div()
-                    .id("easel-line-width")
-                    .tooltip(bay_widgets::tooltip(tip.clone()))
-                    .size(px(30.))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .rounded(px(7.))
-                    .hover(|d| d.bg(color(&theme.toolbar_hover)))
-                    .active(|d| d.bg(color(&theme.toolbar_pressed)))
-                    .role(gpui::Role::Button)
-                    .aria_label(tip)
-                    .child(
-                        Icon::new(if self.width == 3. {
-                            "line.3.horizontal"
-                        } else {
-                            "line.3.horizontal.decrease"
-                        })
-                        .size(14.)
-                        .color(color(&theme.icon)),
-                    )
-                    .on_click(cx.listener(|this, _, _, cx| this.cycle_width(cx)))
-            })
+            .child(divider(r))
+            .child(choices("easel-colors", "Color").children(colors))
+            .child(divider(r))
+            .child(choices("easel-widths", "Line width").children(widths))
             .child(div().flex_1())
-            .child(history_button(
-                "easel-undo",
-                "arrow.uturn.backward",
-                bay_widgets::tokens::hint("Undo (⌘Z)", "Undo (Ctrl+Z)"),
-                undo.then(|| Self::edit(|e| e.undo(), cx)),
-                theme,
-            ))
-            .child(history_button(
-                "easel-redo",
-                "arrow.uturn.forward",
-                bay_widgets::tokens::hint("Redo (⇧⌘Z)", "Redo (Ctrl+Shift+Z)"),
-                redo.then(|| Self::edit(|e| e.redo(), cx)),
-                theme,
-            ))
+            .child(undo)
+            .child(redo)
             .into_any_element()
     }
 
     /// The zoom controls at the canvas's bottom-left.
-    fn zoom_controls(&self, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+    fn zoom_controls(&self, look: &SurfaceLook, cx: &mut Context<Self>) -> AnyElement {
+        let r = &look.roles;
         let zoom = format!("{}%", (self.editor.zoom * 100.).round());
-        div()
-            .absolute()
-            .bottom(px(14.))
-            .left(px(14.))
+        let step = |id: &'static str, icon: &'static str, name: &'static str| {
+            IconButton::new(id, icon, name, r).size(IconButtonSize::Small)
+        };
+        let controls = div()
+            .id("easel-zoom")
+            .role(gpui::Role::Toolbar)
+            .aria_label("Zoom")
+            .p(px(space::TIGHT))
             .flex()
             .items_center()
-            .p(px(3.))
-            .gap(px(3.))
-            .rounded(px(10.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(hairline(theme))
+            .gap(px(space::HAIR))
             .child(
-                icon_button("easel-zoom-out", "minus", 12., 28., 6., "Zoom Out", theme)
+                step("easel-zoom-out", "minus", "Zoom Out")
                     .on_click(Self::edit(|e| e.zoom_by(1. / 1.2, None), cx)),
             )
             .child(
-                div()
-                    .min_w(px(36.))
-                    .flex()
-                    .justify_center()
-                    .text_size(px(11.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(zoom)),
+                text(TextRole::Support, r.text_second, zoom)
+                    .min_w(px(40.))
+                    .text_center(),
             )
             .child(
-                icon_button("easel-zoom-in", "plus", 12., 28., 6., "Zoom In", theme)
+                step("easel-zoom-in", "plus", "Zoom In")
                     .on_click(Self::edit(|e| e.zoom_by(1.2, None), cx)),
             )
             .child(
-                icon_button(
+                step(
                     "easel-fit",
                     "arrow.up.left.and.arrow.down.right",
-                    12.,
-                    28.,
-                    6.,
                     "Fit Canvas",
-                    theme,
                 )
                 .on_click(Self::edit(|e| e.fit(), cx)),
-            )
+            );
+        div()
+            .absolute()
+            .bottom(px(space::ROW))
+            .left(px(space::ROW))
+            .child(Surface::new("easel-zoom-surface", look).child(controls))
             .into_any_element()
     }
 
     /// Open Source and Make Live for a selected capture, at the canvas's bottom-right.
-    fn source_bar(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    fn source_bar(&self, look: &SurfaceLook, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let r = &look.roles;
         let item = self.single_selected()?;
         let source = item.source.as_ref()?;
         let url = source.url.clone();
-        let clip = source.clip.is_some();
-        let live = is_live(item);
+        let live = source.clip.is_some().then(|| {
+            let title = if is_live(item) {
+                "Pause Live Clip"
+            } else {
+                "Make Live"
+            };
+            Button::new("easel-live", title, r)
+                .on_click(cx.listener(|this, _, _, cx| this.toggle_live(cx)))
+        });
+        let buttons = div()
+            .p(px(space::TIGHT))
+            .flex()
+            .gap(px(space::LABEL))
+            .child(
+                Button::new("easel-open-source", "Open Source", r)
+                    .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx))),
+            )
+            .children(live);
         Some(
             div()
                 .absolute()
-                .bottom(px(14.))
-                .right(px(14.))
-                .flex()
-                .gap(px(6.))
-                .p(px(5.))
-                .rounded(px(10.))
-                .bg(color(&theme.panel))
-                .border(px(0.5))
-                .border_color(hairline(theme))
-                .child(
-                    button("easel-open-source", "Open Source", false, theme)
-                        .on_click(cx.listener(move |this, _, _, cx| this.open_link(&url, cx))),
-                )
-                .when(clip, |d| {
-                    d.child(
-                        button(
-                            "easel-live",
-                            if live { "Pause Live Clip" } else { "Make Live" },
-                            false,
-                            theme,
-                        )
-                        .on_click(cx.listener(|this, _, _, cx| this.toggle_live(cx))),
-                    )
-                })
+                .bottom(px(space::ROW))
+                .right(px(space::ROW))
+                .child(Surface::new("easel-source-surface", look).child(buttons))
                 .into_any_element(),
         )
     }
 
     /// The text field over the item being edited (beginEditing).
-    fn item_field(&self, theme: &Theme, cx: &mut Context<Self>) -> Option<AnyElement> {
+    /// `on` are the canvas's roles.
+    fn item_field(&self, theme: &Theme, on: &Roles, cx: &mut Context<Self>) -> Option<AnyElement> {
         let (id, _) = self.editor.editing()?;
         let item = self.editor.items().iter().find(|i| i.id == id)?;
         let r = item_rect(item);
         let at = self.editor.screen(Point::new(r.x, r.y));
         let zoom = self.editor.zoom;
         let size = (item.font_size.map_or(24., |f| f.0) * zoom).max(10.) as f32;
-        let ink = item
+        let words = item
             .color
             .clone()
             .unwrap_or_else(|| self.editor.ink.clone());
         self.field.update(cx, |field, cx| {
-            field.style(color(&theme.placeholder).into(), size, cx);
-            field.set_ink(color(&ink).into(), color(&theme.selection).into(), cx);
+            field.style(ink(on.text_faint).into(), size, cx);
+            field.set_ink(color(&words).into(), color(&theme.selection).into(), cx);
         });
         Some(
             div()
@@ -1252,17 +1139,12 @@ impl EaselPage {
                 .top(px(at.y as f32))
                 .w(px((r.width * zoom).max(100.) as f32))
                 .min_h(px((r.height * zoom).max(32.) as f32))
-                .px(px(4.))
-                // The canvas's own colour, so the ink reads as it will once it's set.
-                .bg(
-                    bay_theme::parse_color(&self.editor.document.background).map_or_else(
-                        || gpui::white().into(),
-                        |_| color(&self.editor.document.background),
-                    ),
-                )
+                .px(px(space::TIGHT))
+                // The canvas's own color, so the text reads as it will once it's set.
+                .bg(ink(on.ground[0]))
                 .border(px(1.))
-                .border_color(hairline(theme))
-                .text_color(color(&ink))
+                .border_color(ink(on.field_edge))
+                .text_color(color(&words))
                 // A press in the field is the field's, not the canvas's.
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .on_key_down(cx.listener(|this, event: &KeyDownEvent, window, cx| {
@@ -1286,9 +1168,10 @@ impl EaselPage {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let look = &solid_look(SurfaceRole::Popover, theme);
         let live = self
             .live
-            .render(&self.editor, &self.host, &self.window_id, window, cx);
+            .render(&self.editor, &self.host, &self.window_id, look, window, cx);
         let me = cx.entity();
         let painted = cx.entity();
         let bounds = self.bounds.clone();
@@ -1300,15 +1183,8 @@ impl EaselPage {
             "crosshair" => CursorStyle::Crosshair,
             _ => CursorStyle::Arrow,
         };
-        let dark = theme.dark;
-        // The empty canvas's words in greys that read on its colour.
-        let light = bay_theme::parse_color(&self.editor.document.background)
-            .map_or(!dark, |c| 0.299 * c.r + 0.587 * c.g + 0.114 * c.b > 0.5);
-        let (muted, faint) = if light {
-            ("#6E6E73", "#AEAEB2")
-        } else {
-            ("#FFFFFF99", "#FFFFFF59")
-        };
+        // What the canvas itself holds reads on its color, whatever the appearance.
+        let on = theme.roles(Ground::Color(&self.editor.document.background));
         let snapshot = paint::Snapshot::of(&self.editor);
         let surface = canvas(
             move |b, _, cx| {
@@ -1325,7 +1201,7 @@ impl EaselPage {
                 });
             },
             move |b, _, window, cx| {
-                paint::paint(&snapshot, b, dark, window, cx);
+                paint::paint(&snapshot, b, &on, window, cx);
                 // A drag goes on past the canvas's edge, and ends wherever the button comes up.
                 let moving = painted.clone();
                 window.on_mouse_event(move |e: &MouseMoveEvent, phase, _, cx| {
@@ -1368,9 +1244,9 @@ impl EaselPage {
                     this.context_menu(e, window, cx)
                 }),
             )
-            .on_scroll(cx.listener(|this, e: &gpui::ScrollEvent, window, cx| {
-                this.scrolled(e, window, cx)
-            }))
+            .on_scroll(
+                cx.listener(|this, e: &gpui::ScrollEvent, window, cx| this.scrolled(e, window, cx)),
+            )
             .on_pinch(cx.listener(|this, e: &gpui::PinchEvent, window, cx| {
                 let at = this.local(e.position);
                 this.editor
@@ -1396,15 +1272,17 @@ impl EaselPage {
             .on_action(Self::edit::<Undo>(|e| e.undo(), cx))
             .on_action(Self::edit::<Redo>(|e| e.redo(), cx))
             .on_action(Self::edit::<SelectAll>(|e| e.select_all(), cx))
-            .on_action(cx.listener(|this, _: &Copy, window, cx| {
-                this.run_canvas_menu("copy", window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Cut, window, cx| {
-                this.run_canvas_menu("cut", window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &Paste, window, cx| {
-                this.run_canvas_menu("paste", window, cx)
-            }))
+            .on_action(
+                cx.listener(|this, _: &Copy, window, cx| this.run_canvas_menu("copy", window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &Cut, window, cx| this.run_canvas_menu("cut", window, cx)),
+            )
+            .on_action(
+                cx.listener(|this, _: &Paste, window, cx| {
+                    this.run_canvas_menu("paste", window, cx)
+                }),
+            )
             .on_action(Self::edit::<Duplicate>(|e| e.duplicate_selection(), cx))
             .on_action(Self::edit::<ZoomIn>(|e| e.zoom_by(1.2, None), cx))
             .on_action(Self::edit::<ZoomOut>(|e| e.zoom_by(1. / 1.2, None), cx))
@@ -1414,39 +1292,15 @@ impl EaselPage {
             .child(surface)
             .children(live)
             .when(empty, |d| {
-                d.child(
-                    div()
-                        .absolute()
-                        .size_full()
-                        .flex()
-                        .flex_col()
-                        .items_center()
-                        .justify_center()
-                        .gap(px(10.))
-                        .pb(px(80.))
-                        .child(
-                            Icon::new("scribble.variable")
-                                .size(40.)
-                                .color(color(faint)),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(21.))
-                                .font_weight(gpui::FontWeight::SEMIBOLD)
-                                .text_color(color(muted))
-                                .child("A place for your ideas"),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .text_color(color(faint))
-                                .child("Drop images or links, add text, or draw. Capture any page to add it here."),
-                        ),
-                )
+                d.child(div().absolute().size_full().child(
+                    Notice::empty("scribble.variable", "A place for your ideas", &on).detail(
+                        "Drop images or links, add text, or draw. Capture any page to add it here.",
+                    ),
+                ))
             })
-            .children(self.item_field(theme, cx))
-            .child(self.zoom_controls(theme, cx))
-            .children(self.source_bar(theme, cx))
+            .children(self.item_field(theme, &on, cx))
+            .child(self.zoom_controls(look, cx))
+            .children(self.source_bar(look, cx))
             .into_any_element()
     }
 }
@@ -1454,14 +1308,11 @@ impl EaselPage {
 impl Render for EaselPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = page_theme(self.host.store(cx), &self.window_id, window);
+        let r = &theme.roles(Ground::Page);
         self.title.update(cx, |field, cx| {
-            field.style(color(&theme.placeholder).into(), 19., cx);
-            field.set_metrics(23., 0., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
+            field.style(ink(r.text_faint).into(), TextRole::Title.size(), cx);
+            field.set_metrics(TextRole::Title.line(), 0., cx);
+            field.set_ink(ink(r.text).into(), color(&theme.selection).into(), cx);
         });
         self.focused = if self.field.read(cx).focus_handle(cx).is_focused(window) {
             "field"
@@ -1478,16 +1329,16 @@ impl Render for EaselPage {
             && crate::library::state(cx)
                 .is_some_and(|s| s.data.easels.contains_key(&self.editor.document.id));
         if private || error || !shown {
-            return self.unavailable(&theme, private, cx);
+            return self.unavailable(r, private, cx);
         }
         div()
             .size_full()
             .flex()
             .flex_col()
             .line_height(gpui::relative(1.2))
-            .bg(color(&theme.panel))
-            .child(self.header(&theme, cx))
-            .child(self.toolbar(&theme, cx))
+            .bg(ink(r.ground[0]))
+            .child(self.header(r, cx))
+            .child(self.toolbar(r, cx))
             .child(self.canvas_area(&theme, window, cx))
             .into_any_element()
     }
@@ -1573,14 +1424,17 @@ fn run_dev(
             }
         }
         "color" => {
-            if let Some(c) = COLORS
+            if let Some((c, _)) = COLORS
                 .iter()
-                .find(|c| c.eq_ignore_ascii_case(&text("color")))
+                .find(|(c, _)| c.eq_ignore_ascii_case(&text("color")))
             {
                 page.set_color(c, cx);
             }
         }
-        "width" => page.cycle_width(cx),
+        "width" => {
+            let next = WIDTHS.iter().position(|w| *w == page.width).unwrap_or(0) + 1;
+            page.set_width(WIDTHS[next % WIDTHS.len()], cx);
+        }
         "menu" => page.run_more(&text("id"), window, cx),
         "canvasMenu" => page.run_canvas_menu(&text("id"), window, cx),
         "addLink" => page.add_link(&text("url"), window, cx),

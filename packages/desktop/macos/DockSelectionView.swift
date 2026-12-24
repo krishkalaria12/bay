@@ -151,47 +151,6 @@ private final class BlurredIcon {
   }
 }
 
-private enum GlassGlow {
-  private static let cache = NSCache<NSString, CGImage>()
-
-  static func of(_ source: IconSource, blurred: CGImage) -> CGImage? {
-    if let cached = cache.object(forKey: source.key as NSString) { return cached }
-    let scale = min(1, 64 / Double(max(blurred.width, blurred.height, 1)))
-    let w = max(1, Int(Double(blurred.width) * scale)), h = max(1, Int(Double(blurred.height) * scale))
-    guard let context = CGContext(
-      data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: w * 4,
-      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue),
-      let data = context.data
-    else { return nil }
-    context.draw(blurred, in: CGRect(x: 0, y: 0, width: w, height: h))
-    let bytes = data.bindMemory(to: UInt8.self, capacity: w * h * 4)
-    for i in stride(from: 0, to: w * h * 4, by: 4) {
-      let a = Double(bytes[i + 3]) / 255
-      guard a > 0 else { continue }
-      let (rgb, strength) = glow(SIMD3(Double(bytes[i]), Double(bytes[i + 1]), Double(bytes[i + 2])) / 255 / a)
-      let alpha = a * strength
-      for k in 0..<3 { bytes[i + k] = UInt8((rgb[k] * alpha * 255).rounded()) }
-      bytes[i + 3] = UInt8((alpha * 255).rounded())
-    }
-    guard let image = context.makeImage() else { return nil }
-    cache.setObject(image, forKey: source.key as NSString)
-    return image
-  }
-
-  static func of(_ color: NSColor) -> CGColor? {
-    guard let c = color.usingColorSpace(.sRGB) else { return nil }
-    let (rgb, strength) = glow(SIMD3(Double(c.redComponent), Double(c.greenComponent), Double(c.blueComponent)))
-    return strength > 0 ? CGColor(srgbRed: rgb.x, green: rgb.y, blue: rgb.z, alpha: strength) : nil
-  }
-
-  private static func glow(_ rgb: SIMD3<Double>) -> (SIMD3<Double>, Double) {
-    let top = rgb.max(), chroma = top - rgb.min()
-    guard top > 0 else { return (.zero, 0) }
-    let bright = rgb / top
-    return (bright + (SIMD3(repeating: 1) - bright) * 0.35, min(1, chroma * 1.5))
-  }
-}
-
 private enum TemplateIcon {
   private static let cache = NSCache<NSString, CGImage>()
 
@@ -219,20 +178,17 @@ final class DockSelectionView: NSView {
   var fill: NSColor? { didSet { if !batching { apply() } } }
   var stroke: NSColor? { didSet { if !batching { apply() } } }
   var cornerRadius: Double = 10 { didSet { if !batching { apply() } } }
-  var strokeWidth: Double = 3 { didSet { if !batching { apply() } } }
+  var strokeWidth: Double = 2 { didSet { if !batching { apply() } } }
   var dark = true { didSet { if !batching { apply() } } }
   var iconSize: Double = 16 { didSet { if !batching { apply() } } }
-  var glass = false { didSet { if !batching && glass != oldValue { apply() } } }
   private var batching = false
 
-  /// Runs image decoding, theme classification, and Core Image blur/glow precomputation off the main thread.
-  static func prepare(source: IconSource, glass: Bool) -> IconTheme? {
+  /// Runs image decoding, theme classification, and Core Image blur precomputation off the main thread.
+  static func prepare(source: IconSource) -> IconTheme? {
     guard let image = source.load(), let theme = IconTheme.generate(image) else { return nil }
     switch theme {
     case .blur:
-      if let blurred = BlurredIcon.of(source), glass {
-        _ = GlassGlow.of(source, blurred: blurred.plain)
-      }
+      _ = BlurredIcon.of(source)
     case .template:
       _ = TemplateIcon.of(source)
     }
@@ -240,12 +196,10 @@ final class DockSelectionView: NSView {
   }
 
   /// Applies all tile properties in one layout pass instead of rebuilding Core Animation layers per setter.
-  func configure(source: IconSource, dark: Bool, glass: Bool, theme: IconTheme) {
+  func configure(source: IconSource, dark: Bool, theme: IconTheme) {
     batching = true
     self.source = source
     self.dark = dark
-    self.glass = glass
-    self.strokeWidth = glass ? 1 : 3
     switch theme {
     case .blur:
       self.kind = "blur"
@@ -267,13 +221,6 @@ final class DockSelectionView: NSView {
   private let ringImage = CALayer()
   private let ringMask = CALayer()
   private let icon = CALayer()
-  private let lift = CALayer()
-  private let liftMask = CAShapeLayer()
-  private let hue = CALayer()
-  private let hueImage = CALayer()
-  private let sheen = CAGradientLayer()
-  private let rim = CAGradientLayer()
-  private let rimMask = CALayer()
 
   override var isFlipped: Bool { true }
 
@@ -293,16 +240,6 @@ final class DockSelectionView: NSView {
     }
     ring.addSublayer(ringImage)
     ringMask.borderColor = NSColor.white.cgColor
-    liftMask.fillRule = .evenOdd
-    lift.mask = liftMask
-    lift.shadowColor = NSColor.black.cgColor
-    lift.shadowRadius = 3
-    hue.masksToBounds = true
-    hue.addSublayer(hueImage)
-    hueImage.contentsGravity = .resizeAspectFill
-    sheen.masksToBounds = true
-    rimMask.borderColor = NSColor.white.cgColor
-    rim.mask = rimMask
   }
 
   override func hitTest(_ point: NSPoint) -> NSView? { nil }
@@ -337,18 +274,11 @@ final class DockSelectionView: NSView {
       layer.insertSublayer(tile, at: 0)
       layer.insertSublayer(ring, above: tile)
       layer.insertSublayer(icon, above: ring)
-      layer.insertSublayer(lift, below: tile)
-      layer.insertSublayer(hue, above: icon)
-      layer.insertSublayer(sheen, above: hue)
-      layer.insertSublayer(rim, above: sheen)
     }
-    for dia in [tile, ring, icon] { dia.isHidden = glass }
-    for glassLayer in [lift, hue, sheen, rim] { glassLayer.isHidden = !glass }
     let radius = min(cornerRadius, bounds.width / 2)
     let scale = window?.backingScaleFactor ?? 2
     let width = (strokeWidth * scale).rounded() / scale
     let big = bounds.insetBy(dx: -bounds.width * 0.75, dy: -bounds.height * 0.75)
-    if glass { return applyGlass(radius: radius, rimWidth: width, big: big) }
     for shape in [tile, ring, ringMask] {
       shape.frame = bounds
       shape.cornerRadius = radius
@@ -363,7 +293,7 @@ final class DockSelectionView: NSView {
 
     let blurred = kind == "blur" ? source.flatMap(BlurredIcon.of) : nil
     if let blurred {
-      background.backgroundColor = glass ? nil : NSColor.white.withAlphaComponent(dark ? 0.2 : 1).cgColor
+      background.backgroundColor = NSColor.white.withAlphaComponent(dark ? 0.2 : 1).cgColor
       tint.contents = blurred.plain
       tint.isHidden = false
       ring.mask = ringMask
@@ -374,7 +304,7 @@ final class DockSelectionView: NSView {
       ringImage.opacity = dark ? 0.75 : 1
       ringImage.isHidden = false
     } else {
-      background.backgroundColor = glass ? nil : fill?.cgColor
+      background.backgroundColor = fill?.cgColor
       tint.contents = nil
       tint.isHidden = true
       ring.mask = nil
@@ -385,49 +315,5 @@ final class DockSelectionView: NSView {
       ringImage.contents = nil
       ringImage.isHidden = true
     }
-  }
-
-  private func applyGlass(radius: CGFloat, rimWidth: CGFloat, big: CGRect) {
-    // Flipped views: y = 0 is the top.
-    let flipped = layer?.isGeometryFlipped == true || isFlipped
-    let top = CGPoint(x: 0.5, y: flipped ? 0 : 1)
-    let bottom = CGPoint(x: 0.5, y: flipped ? 1 : 0)
-    for shape in [hue, sheen, rim, rimMask] {
-      shape.frame = bounds
-      shape.cornerRadius = radius
-      shape.cornerCurve = .continuous
-    }
-
-    let shape = CGPath(roundedRect: bounds, cornerWidth: radius, cornerHeight: radius, transform: nil)
-    lift.frame = bounds
-    lift.shadowPath = shape
-    lift.shadowOpacity = dark ? 0.5 : 0.2
-    lift.shadowOffset = CGSize(width: 0, height: flipped ? 1 : -1)
-    let outside = CGMutablePath()
-    outside.addRect(bounds.insetBy(dx: -12, dy: -12))
-    outside.addPath(shape)
-    liftMask.frame = bounds
-    liftMask.path = outside
-
-    let glow = kind == "blur" ? source.flatMap { source in BlurredIcon.of(source).flatMap { GlassGlow.of(source, blurred: $0.plain) } } : nil
-    let color = kind == "template" ? fill.flatMap(GlassGlow.of) : nil
-    hueImage.frame = big.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
-    hueImage.contents = glow
-    hue.backgroundColor = color
-    hue.isHidden = glow == nil && color == nil
-    hue.opacity = dark ? 0.35 : 0.3
-
-    sheen.colors = [NSColor.white.withAlphaComponent(dark ? 0.12 : 0.4).cgColor, NSColor.white.withAlphaComponent(0).cgColor]
-    sheen.locations = [0, 0.6]
-    sheen.startPoint = top
-    sheen.endPoint = bottom
-
-    rimMask.borderWidth = rimWidth
-    rim.colors = [
-      NSColor.white.withAlphaComponent(dark ? 0.5 : 1).cgColor,
-      NSColor.white.withAlphaComponent(dark ? 0.14 : 0.55).cgColor,
-    ]
-    rim.startPoint = top
-    rim.endPoint = bottom
   }
 }

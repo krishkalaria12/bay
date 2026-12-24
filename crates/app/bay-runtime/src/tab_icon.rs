@@ -2,8 +2,11 @@
 
 use bay_core::input::idn::display_host;
 
-/// The first letter of the page's host, as the sidebar shows it on a tile (no "www.", Unicode for punycode); empty
-/// for an address with no host or an IP address, which get a globe instead.
+/// The parts before a site's name that say nothing about it.
+const PLAIN_PARTS: [&str; 5] = ["www.", "web.", "app.", "open.", "m."];
+
+/// The letter that stands for a site with no icon, everywhere: the first of its name ("web.telegram.org" is T, Unicode
+/// for punycode). Empty for an address with no host or an IP address, which get a globe instead.
 pub fn host_initial(url: &str) -> String {
     let Some(host) = page_host(url) else {
         return String::new();
@@ -12,7 +15,10 @@ pub fn host_initial(url: &str) -> String {
         return String::new();
     }
     let shown = display_host(&host.to_lowercase());
-    let shown = shown.strip_prefix("www.").unwrap_or(&shown);
+    let shown = PLAIN_PARTS
+        .iter()
+        .find_map(|part| shown.strip_prefix(part).filter(|rest| rest.contains('.')))
+        .unwrap_or(&shown);
     shown
         .chars()
         .next()

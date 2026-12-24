@@ -364,6 +364,63 @@ impl CosmeticFilterCache {
             generichide,
         }
     }
+
+    /// Computes only the injected scriptlet source for `hostname`, skipping generic/specific hiding
+    /// selectors, procedural actions, and exceptions.
+    pub fn hostname_scriptlets(&self, resources: &ResourceStorage, hostname: &str) -> String {
+        let domain_str = {
+            let (start, end) = crate::url_parser::get_host_domain(hostname);
+            &hostname[start..end]
+        };
+
+        let (request_entities, request_hostnames) = hostname_domain_hashes(hostname, domain_str);
+
+        let cosmetic_filters = self.filter_data_context.memory.root().cosmetic_filters();
+        let hostname_inject_script_view = FlatMultiMapView::new(
+            fb_vector_to_slice(cosmetic_filters.hostname_inject_script_index()),
+            cosmetic_filters.hostname_inject_script_values(),
+        );
+
+        let mut script_injections = HashMap::<&str, PermissionMask>::new();
+        for hash in request_entities.iter().chain(request_hostnames.iter()) {
+            if let Some(script_iterator) = hostname_inject_script_view.get(*hash) {
+                for encoded_script in script_iterator {
+                    let (permission, script) = decode_script_with_permission(encoded_script);
+                    script_injections
+                        .entry(script)
+                        .and_modify(|entry| *entry |= permission)
+                        .or_insert(permission);
+                }
+            }
+        }
+
+        if script_injections.is_empty() {
+            return String::new();
+        }
+
+        let hostname_rules_view = FlatMapView::new(
+            fb_vector_to_slice(cosmetic_filters.hostname_index()),
+            cosmetic_filters.hostname_values(),
+        );
+        for hash in request_entities.iter().chain(request_hostnames.iter()) {
+            if let Some(hostname_rules) = hostname_rules_view.get(*hash)
+                && let Some(uninject_scripts) = hostname_rules.uninject_script()
+            {
+                for script in uninject_scripts.iter() {
+                    if script.is_empty() {
+                        return String::new();
+                    }
+                    script_injections.remove(script);
+                }
+            }
+        }
+
+        if script_injections.is_empty() {
+            return String::new();
+        }
+
+        resources.get_scriptlet_resources(script_injections)
+    }
 }
 
 #[cfg(test)]

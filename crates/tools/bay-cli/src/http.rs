@@ -14,7 +14,8 @@ pub async fn get_json(url: &str) -> Result<serde_json::Value, String> {
     serde_json::from_slice(&body).map_err(|error| error.to_string())
 }
 
-/// A whole response: its status code and body.
+/// A whole response: its status code and body. Stops at the end the headers announce: Bay's DevTools server keeps the
+/// connection open even when asked to close it.
 pub async fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
@@ -52,54 +53,102 @@ pub async fn get(url: &str) -> Result<(u16, Vec<u8>), String> {
         .map_err(|error| error.to_string())?;
 
     let mut raw = Vec::new();
-    stream
-        .read_to_end(&mut raw)
-        .await
-        .map_err(|error| error.to_string())?;
+
+    while !is_complete(&raw) {
+        let read = stream
+            .read_buf(&mut raw)
+            .await
+            .map_err(|error| error.to_string())?;
+
+        if read == 0 {
+            break;
+        }
+    }
 
     parse_response(&raw)
 }
 
-fn parse_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
-    let split = raw
-        .windows(4)
-        .position(|window| window == b"\r\n\r\n")
-        .ok_or_else(|| "the response has no headers".to_owned())?;
+/// Where the headers say the body ends.
+enum BodyEnd {
+    Chunked,
+    Length(usize),
+    Close,
+}
+
+struct Head {
+    status: u16,
+    body_start: usize,
+    body_end: BodyEnd,
+}
+
+/// Reads the status line and headers, or `None` until all of them are in.
+fn parse_head(raw: &[u8]) -> Option<Result<Head, String>> {
+    let split = raw.windows(4).position(|window| window == b"\r\n\r\n")?;
     let head = String::from_utf8_lossy(&raw[..split]);
-    let body = &raw[split + 4..];
     let mut lines = head.lines();
-    let status = lines
+    let Some(status) = lines
         .next()
         .and_then(|line| line.split_whitespace().nth(1))
         .and_then(|code| code.parse::<u16>().ok())
-        .ok_or_else(|| "the response has no status".to_owned())?;
-    let mut chunked = false;
-    let mut length = None;
+    else {
+        return Some(Err("the response has no status".to_owned()));
+    };
+    let mut body_end = BodyEnd::Close;
 
     for line in lines {
         if let Some((name, value)) = line.split_once(':') {
-            let name = name.trim().to_ascii_lowercase();
+            let name = name.trim();
             let value = value.trim();
 
-            if name == "transfer-encoding" && value.eq_ignore_ascii_case("chunked") {
-                chunked = true;
-            }
-
-            if name == "content-length" {
-                length = value.parse::<usize>().ok();
+            if name.eq_ignore_ascii_case("transfer-encoding")
+                && value.eq_ignore_ascii_case("chunked")
+            {
+                body_end = BodyEnd::Chunked;
+            } else if name.eq_ignore_ascii_case("content-length")
+                && !matches!(body_end, BodyEnd::Chunked)
+                && let Ok(length) = value.parse()
+            {
+                body_end = BodyEnd::Length(length);
             }
         }
     }
 
-    let body = if chunked {
-        decode_chunked(body)?
-    } else if let Some(length) = length {
-        body.get(..length).unwrap_or(body).to_vec()
-    } else {
-        body.to_vec()
+    Some(Ok(Head {
+        status,
+        body_start: split + 4,
+        body_end,
+    }))
+}
+
+fn is_complete(raw: &[u8]) -> bool {
+    match parse_head(raw) {
+        None => false,
+        Some(Err(_)) => true,
+        Some(Ok(head)) => {
+            let body = &raw[head.body_start..];
+
+            match head.body_end {
+                BodyEnd::Chunked => decode_chunked(body).is_ok(),
+                BodyEnd::Length(length) => body.len() >= length,
+                BodyEnd::Close => false,
+            }
+        }
+    }
+}
+
+fn parse_response(raw: &[u8]) -> Result<(u16, Vec<u8>), String> {
+    let head = parse_head(raw).ok_or_else(|| "the response has no headers".to_owned())??;
+    let body = &raw[head.body_start..];
+    let body = match head.body_end {
+        BodyEnd::Chunked => decode_chunked(body)?,
+        BodyEnd::Length(length) => body
+            .get(..length)
+            .ok_or_else(|| "the response was cut short".to_owned())?
+            .to_vec(),
+        BodyEnd::Close => body.to_vec(),
     };
 
-    Ok((status, body))
+    Ok((head.status, body))
 }
 
 fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, String> {
@@ -125,5 +174,65 @@ fn decode_chunked(mut body: &[u8]) -> Result<Vec<u8>, String> {
 
         out.extend_from_slice(chunk);
         body = body.get(size + 2..).unwrap_or_default();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    use super::*;
+
+    /// Serves `parts` one after another and then holds the connection open, as Bay's DevTools server does.
+    async fn get_from_open_server(
+        parts: &'static [&'static str],
+    ) -> Result<(u16, Vec<u8>), String> {
+        let listener = tokio::net::TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let mut request = [0; 1024];
+            let _ = stream.read(&mut request).await.unwrap();
+            for part in parts {
+                stream.write_all(part.as_bytes()).await.unwrap();
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            std::future::pending::<()>().await;
+        });
+        let answer = tokio::time::timeout(
+            Duration::from_secs(5),
+            get(&format!("http://127.0.0.1:{port}/bay/active")),
+        )
+        .await
+        .expect("the answer is complete before the server closes");
+        server.abort();
+        answer
+    }
+
+    #[tokio::test]
+    async fn returns_once_the_announced_length_is_in() {
+        let answer = get_from_open_server(&[
+            "HTTP/1.1 200 OK\r\nContent-Length: 11\r\n",
+            "\r\n{\"a\":",
+            " true}",
+        ])
+        .await;
+
+        assert_eq!(answer, Ok((200, b"{\"a\": true}".to_vec())));
+    }
+
+    #[tokio::test]
+    async fn returns_once_the_last_chunk_is_in() {
+        let answer = get_from_open_server(&[
+            "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n4\r\nab",
+            "cd\r\n0\r\n\r\n",
+        ])
+        .await;
+
+        assert_eq!(answer, Ok((200, b"abcd".to_vec())));
     }
 }

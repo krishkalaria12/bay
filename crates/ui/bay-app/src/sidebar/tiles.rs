@@ -13,7 +13,7 @@ use serde_json::{Value, json};
 
 use crate::window::BrowserWindow;
 
-type Key = (String, u64, bool, bool, u32, u32);
+type Key = (String, u64, bool, u32, u32);
 type Tile = (Arc<Image>, bool);
 /// How many sizes of one tile are kept: a resized sidebar doesn't keep a tile for every width it went through.
 const SIZES_KEPT: usize = 4;
@@ -28,7 +28,7 @@ thread_local! {
 }
 
 fn same_icon(a: &Key, b: &Key) -> bool {
-    a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.3 == b.3
+    a.0 == b.0 && a.1 == b.1 && a.2 == b.2
 }
 
 /// Keeps the most recent sizes of the tile `key` names, letting the older ones go.
@@ -88,7 +88,6 @@ pub fn selected(
     width: f32,
     height: f32,
     theme: &Theme,
-    glass: bool,
 ) -> Option<Tile> {
     if emoji.is_none() && image.is_none() {
         return None;
@@ -97,7 +96,6 @@ pub fn selected(
         emoji.unwrap_or_default().to_owned(),
         image.as_ref().map_or(0, |image| image.id),
         theme.dark,
-        glass,
         (width * 2.).round() as u32,
         (height * 2.).round() as u32,
     );
@@ -127,7 +125,6 @@ pub fn selected(
             "width": width,
             "height": height,
             "dark": theme.dark,
-            "glass": glass,
         });
         let pending_key = key.clone();
         crate::platform::services::call("pinnedTile.render", &args, move |result| {
@@ -177,13 +174,10 @@ mod tests {
             false,
         );
         let newer = (Arc::new(Image::from_bytes(ImageFormat::Png, vec![2])), true);
-        images.insert(("🚀".into(), 0, true, false, 100, 82), (Some(older), 1));
+        images.insert(("🚀".into(), 0, true, 100, 82), (Some(older), 1));
+        images.insert(("🚀".into(), 0, true, 110, 82), (Some(newer.clone()), 5));
         images.insert(
-            ("🚀".into(), 0, true, false, 110, 82),
-            (Some(newer.clone()), 5),
-        );
-        images.insert(
-            ("🚀".into(), 0, false, false, 120, 82),
+            ("🚀".into(), 0, false, 120, 82),
             (
                 Some((
                     Arc::new(Image::from_bytes(ImageFormat::Png, vec![3])),
@@ -193,7 +187,7 @@ mod tests {
             ),
         );
 
-        let missing = ("🚀".into(), 0, true, false, 120, 82);
+        let missing = ("🚀".into(), 0, true, 120, 82);
         let found = fallback_size(&images, &missing).expect("reuses prior size");
         assert_eq!(found.0.id, newer.0.id);
         assert!(found.1);
@@ -201,7 +195,7 @@ mod tests {
 
     #[test]
     fn finish_render_stores_decoded_tile_and_clears_pending() {
-        let key: Key = ("⭐".into(), 42, true, false, 100, 82);
+        let key: Key = ("⭐".into(), 42, true, 100, 82);
         PENDING.with_borrow_mut(|p| p.insert(key.clone()));
         let ready = finish_render(
             key.clone(),

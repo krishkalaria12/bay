@@ -1,47 +1,58 @@
-// macOS, after scripts/gpui/build-app.sh: node scripts/gpui/test-fullscreen.mjs
+// macOS, after scripts/gpui/build-app.sh: node scripts/gpui/test-fullscreen.mjs [app]
+// With a checkout in a folder macOS guards (Desktop, Documents), pass a copy of the app from elsewhere: a new build's
+// engine otherwise waits there for the permission prompt.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
+import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
 import { gpuiRequest } from "./desktop-platform.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
-const binary = join(root, "target/gpui/Bay GPUI.app/Contents/MacOS/bay");
+const binary = join(resolve(process.argv[2] ?? join(root, "target/gpui/Bay GPUI.app")), "Contents/MacOS/bay");
 assert.ok(existsSync(binary), "Build the development app first");
-const data = mkdtempSync(join(root, "target/fullscreen-"));
+const data = mkdtempSync(join(tmpdir(), "bay-fullscreen-"));
 const file = (name) => join(data, name);
 const player = `<!doctype html><title>Loading</title>
 <style>body{background:magenta}video{width:40vw}video:fullscreen{width:100vw;height:100vh}</style>
 <video id="movie"></video><script>
 const canvas = document.createElement("canvas"), ctx = canvas.getContext("2d");
 canvas.width = 640; canvas.height = 360;
-setInterval(() => { ctx.fillStyle = "lime"; ctx.fillRect(0,0,640,360); }, 50);
+// Lime until the video leaves for Picture in Picture, then two blues in turn, as a video that plays on.
+let color = "lime", tick = 0, back = 0;
+const playOn = () => { clearTimeout(back); color = "blue"; };
+setInterval(() => { ctx.fillStyle = color === "blue" && ++tick % 2 ? "#0000b0" : color; ctx.fillRect(0,0,640,360); }, 50);
 movie.srcObject = canvas.captureStream(15);
 movie.onloadedmetadata = () => document.title = "Player";
-movie.addEventListener("enterpictureinpicture", () => document.title = "PiP");
+movie.addEventListener("enterpictureinpicture", () => { playOn(); document.title = "PiP"; });
 movie.addEventListener("leavepictureinpicture", () => {
   document.title = "Inline";
   // On the second departure the page opens its own window through Media Session.
   navigator.mediaSession.setActionHandler("enterpictureinpicture", async () => {
     const pip = await documentPictureInPicture.requestWindow();
     pip.document.body.append("Playing");
+    playOn();
     navigator.mediaSession.setActionHandler("enterpictureinpicture", null);
     document.title = "Document PiP";
   });
 });
-document.onfullscreenchange = () => {
-  if (document.fullscreenElement) requestAnimationFrame(() => requestAnimationFrame(() => {
-    if (document.fullscreenElement && !documentPictureInPicture.window) document.title = "Full";
-  }));
+const settled = () => {
+  if (!document.fullscreenElement) return;
+  // The page's own window can take a moment to close.
+  if (documentPictureInPicture.window) return requestAnimationFrame(settled);
+  document.title = "Full";
+  back = setTimeout(() => color = "lime", 2000);
 };
+document.onfullscreenchange = () => requestAnimationFrame(() => requestAnimationFrame(settled));
 </script>`;
 const server = createServer((req, res) => {
   res.setHeader("Content-Type", "text/html");
   res.end(req.url === "/" ? player : "<title>Incoming</title>");
 });
-let child;
+let child, watcher;
 async function until(name, condition, timeout = 10000) {
   for (const end = Date.now() + timeout; Date.now() < end; await delay(40)) {
     assert.equal(child.exitCode, null, "Bay exited");
@@ -56,6 +67,57 @@ async function action(name) {
   renameSync(file("next"), file("action"));
   await until(name, () => existsSync(file("answer")));
   return readFileSync(file("answer"), "utf8");
+}
+// What the window showed, each frame of it: the video as it is ("now") or was before leaving it ("before"), the inline
+// page, or Chrome's black placeholder; in the middle and where the inline player would be.
+const frames = [];
+let moves = 0;
+let lastBlue;
+function named(color) {
+  const [r, g, b] = color.split(",").map(Number);
+  if (g > Math.max(r, b) + 60) return "before";
+  if (b > Math.max(r, g) + 60) return "now";
+  if (Math.min(r, b) > g + 60) return "page";
+  return "placeholder";
+}
+function look(line) {
+  const colors = line.split(" ").slice(1);
+  const blue = Number(colors[0].split(",")[2]);
+  if (Math.abs(blue - lastBlue) > 30) moves++;
+  lastBlue = blue;
+  return [...new Set(colors.map(named))].join("/");
+}
+async function watch(window) {
+  const helper = file("window-frames");
+  execFileSync(
+    "clang",
+    [
+      "-fobjc-arc",
+      ...["AppKit", "ScreenCaptureKit", "CoreMedia", "CoreVideo"].flatMap((f) => ["-framework", f]),
+      "packages/chromium/tests/window-frames.m",
+      "-o",
+      helper,
+    ],
+    { cwd: root },
+  );
+  watcher = spawn(helper, [window, "0.5,0.5", "0.2,0.3"], { stdio: ["pipe", "pipe", "inherit"] });
+  let ready = false;
+  createInterface({ input: watcher.stdout }).on("line", (line) => (line === "ready" ? (ready = true) : frames.push(look(line))));
+  await until("window frames", () => ready);
+}
+function onlyShowed(allowed, when) {
+  const runs = [];
+  for (const frame of frames) {
+    if (runs.at(-1)?.[0] === frame) runs.at(-1)[1]++;
+    else runs.push([frame, 1]);
+  }
+  const list = runs.map(([name, count]) => `${name} ×${count}`).join(", ");
+  console.log(`${when}: ${list}`);
+  assert.ok(runs.length, `${when}: no frames`);
+  assert.ok(
+    runs.every(([name]) => allowed.includes(name)),
+    `${when}: ${list}`,
+  );
 }
 const state = async () => JSON.parse(await action("state")).pageFullScreen;
 async function title(name) {
@@ -73,8 +135,15 @@ try {
   await new Promise((resolve) => server.listen(0, "127.0.0.1", resolve));
   const url = "http://127.0.0.1:" + server.address().port + "/";
   writeFileSync(file("onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
-  child = spawn(binary, ["--mute-audio", "--disable-features=MacWebContentsOcclusion"], {
-    env: { ...process.env, BAY_DATA_DIR: data, BAY_BACKGROUND: "1", BAY_DEV_RENDER_HIDDEN: "1", DYLD_INSERT_LIBRARIES: shim },
+  child = spawn(binary, [], {
+    env: {
+      ...process.env,
+      BAY_CHROMIUM_SWITCHES: "--mute-audio --disable-features=MacWebContentsOcclusion --disable-backgrounding-occluded-windows",
+      BAY_DATA_DIR: data,
+      BAY_BACKGROUND: "1",
+      BAY_DEV_RENDER_HIDDEN: "1",
+      DYLD_INSERT_LIBRARIES: shim,
+    },
     stdio: "ignore",
   });
   await until(
@@ -94,12 +163,13 @@ try {
   await until("video page", () => title("Player"));
   await action("play");
   await until("full screen", () => title("Full"));
+  await watch(await action("window"));
   for (const scenario of ["video", "document", "incoming link"]) {
     const incoming = scenario === "incoming link";
     const pipTitle = scenario === "document" ? "Document PiP" : "PiP";
     await until("full-screen player", async () => {
       const s = await state();
-      return s.page && s.entered && !s.covered && !s.returning;
+      return s.page && s.entered && !s.covered && !s.returning && frames.at(-1) === "before";
     });
     await action("leave");
     await until(pipTitle, () => title(pipTitle));
@@ -107,20 +177,38 @@ try {
       await ask({ app: "openUrls", urls: [url + "link"], sourceApp: "com.apple.Terminal" });
       await until("incoming tab", () => title("Incoming"));
     }
+    // Away long enough for the video to have played on.
+    if (!incoming) await until("live video over the page", async () => (await state()).live);
+    await delay(1500);
+    const away = frames.at(-1);
+    frames.length = moves = 0;
     await action("fakeOcclusion:visible");
     assert.equal(await action("frame"), "video");
+    await delay(700);
     const swiping = await state();
-    assert.equal(swiping.covered, true);
+    if (!incoming) {
+      // An unchanged window has no new frame to report.
+      frames.unshift(away);
+      onlyShowed(["now"], `${scenario}, swiping back (${moves} moves)`);
+      assert.ok(moves >= 4, "the video stands still during the swipe");
+    }
+    assert.equal(swiping.covered, incoming);
     assert.equal(swiping.hasFrame, true);
     assert.equal(swiping.returning, !incoming);
     if (!incoming) assert.ok(await title(pipTitle), "PiP should keep playing until the window gets focus");
+    frames.length = 0;
     await action("return");
-    if (!incoming) await until("restored video", () => title("Full"));
-    else await until("native fullscreen exit without waiting for the video", async () => !(await state()).fullScreen, 900);
+    if (!incoming) {
+      await until("restored video", () => title("Full"));
+      // Past the fade of Chrome's placeholder.
+      await delay(900);
+      onlyShowed(["now"], scenario + ", back in full screen");
+    } else await until("native fullscreen exit without waiting for the video", async () => !(await state()).fullScreen, 900);
   }
   assert.equal((await state()).covered, false);
   console.log("Passed fullscreen return from video PiP, document PiP and an incoming link");
 } finally {
+  watcher?.kill();
   if (child && child.exitCode === null) {
     child.kill();
     await new Promise((resolve) => child.once("exit", resolve));

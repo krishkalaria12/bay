@@ -14,7 +14,8 @@ private enum AccessibilityPreferences {
   static func read() -> [String: Bool] {
     let workspace = NSWorkspace.shared
     return ["reduceMotion": workspace.accessibilityDisplayShouldReduceMotion,
-            "increaseContrast": workspace.accessibilityDisplayShouldIncreaseContrast]
+            "increaseContrast": workspace.accessibilityDisplayShouldIncreaseContrast,
+            "reduceTransparency": workspace.accessibilityDisplayShouldReduceTransparency]
   }
 
   static func watch() {

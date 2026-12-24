@@ -17,7 +17,7 @@ pub struct Permission {
 pub const PERMISSIONS: [Permission; 6] = [
     Permission {
         kind: "popups",
-        title: "Pop-ups and Redirects",
+        title: "Pop-ups and redirects",
         icon: "macwindow.on.rectangle",
         choices: &["allow", "block"],
     },
@@ -113,13 +113,16 @@ pub struct Blocker {
 }
 
 /// The ad blocker row's detail (Block ads and trackers).
-pub fn blocker_detail(blocker: Option<Blocker>, blocked: u32) -> String {
+pub fn blocker_detail(blocker: Option<Blocker>, blocked: Option<u32>) -> String {
     match blocker {
         None => "Loading…".into(),
         Some(b) if !b.enabled => "Off in Settings".into(),
-        Some(b) if b.allowed => "Off".into(),
-        Some(_) if blocked > 0 => format!("On · {blocked} blocked"),
-        Some(_) => "On".into(),
+        Some(b) if b.allowed => "Off for this site".into(),
+        Some(_) => match blocked {
+            None => "On for this site".into(),
+            Some(0) => "Nothing blocked on this page".into(),
+            Some(count) => format!("{count} blocked on this page"),
+        },
     }
 }
 
@@ -224,12 +227,8 @@ impl SecurityInfo {
 pub fn security_badge(security: Option<&SecurityInfo>) -> (&'static str, &'static str, bool) {
     match security.map(|s| s.level) {
         Some(Level::Secure) => ("lock", "Secure", false),
-        None | Some(Level::None | Level::Local) => ("info.circle", "Local Page", false),
-        _ => (
-            "lock.open.trianglebadge.exclamationmark",
-            "Not Secure",
-            true,
-        ),
+        None | Some(Level::None | Level::Local) => ("info.circle", "Local page", false),
+        _ => ("exclamationmark.triangle", "Not secure", true),
     }
 }
 
@@ -262,10 +261,10 @@ pub fn connection(security: Option<&SecurityInfo>) -> Connection {
     let local = matches!(level, Level::Local | Level::None);
     let detail = match level {
         Level::CertificateError => Some(
-            "The site's certificate isn't valid. Don't enter passwords or payment details.".into(),
+            "The site’s certificate isn’t valid. Don’t enter passwords or payment details.".into(),
         ),
-        Level::Mixed => Some("Parts of this page aren't secure (such as images).".into()),
-        Level::Insecure => Some("Don't enter sensitive information on this site.".into()),
+        Level::Mixed => Some("Parts of this page aren’t secure (such as images).".into()),
+        Level::Insecure => Some("Don’t enter sensitive information on this site.".into()),
         Level::Secure => security.and_then(|s| s.certificate.as_ref()).map(|c| {
             let by = c
                 .issuer
@@ -283,7 +282,7 @@ pub fn connection(security: Option<&SecurityInfo>) -> Connection {
         } else if local {
             "info.circle"
         } else {
-            "lock.open.trianglebadge.exclamationmark.fill"
+            "exclamationmark.triangle.fill"
         },
         tone: match level {
             Level::CertificateError | Level::Insecure => Tone::Danger,
@@ -353,7 +352,7 @@ pub fn cleared_text(answer: &Value) -> String {
     if answer.get("error").is_some()
         || answer.get("storage").and_then(Value::as_bool) == Some(false)
     {
-        return "Couldn't clear site data".into();
+        return "Couldn’t clear site data".into();
     }
     match answer
         .get("cookies")
@@ -375,7 +374,7 @@ pub fn cleared_text(answer: &Value) -> String {
 pub fn clear_question(host: &str) -> (String, &'static str) {
     (
         format!("Clear cookies and site data for {host}?"),
-        "You'll be signed out of this site, and its offline data will be deleted.",
+        "You’ll be signed out of this site, and its offline data will be deleted.",
     )
 }
 
@@ -383,7 +382,7 @@ pub fn clear_question(host: &str) -> (String, &'static str) {
 pub fn clear_cache_question(host: &str) -> (String, &'static str) {
     (
         format!("Clear cookies and cache for {host}?"),
-        "You'll be signed out of this site, and its offline data will be deleted. Cached files are cleared for the whole space.",
+        "You’ll be signed out of this site, and its offline data will be deleted. Cached files are cleared for the whole space.",
     )
 }
 
@@ -394,7 +393,7 @@ pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, Str
     {
         return (
             false,
-            "Couldn't Clear Site Data",
+            "Couldn’t clear site data",
             format!("Cookies for {host} may still be there. Try again."),
         );
     }
@@ -407,7 +406,7 @@ pub fn clear_cache_toast(host: &str, answer: &Value) -> (bool, &'static str, Str
     } else {
         format!("Removed site data for {host}.")
     };
-    (true, "Cookies and Cache Cleared", message)
+    (true, "Cookies and cache cleared", message)
 }
 
 /// An item in the More menu.
@@ -448,7 +447,7 @@ pub fn more_items(host: Option<&str>, details_open: bool) -> Vec<MoreItem> {
         ));
     }
     items.extend([
-        item("markdown", "Copy Markdown Link", Some("link")),
+        item("markdown", "Copy URL as Markdown", Some("link")),
         item("captureFullPage", "Capture Full Page", Some("camera")),
         item(
             "capturePortrait",
@@ -491,45 +490,65 @@ pub fn site_boosts(mut rows: Vec<BoostRow>, host: &str) -> Vec<BoostRow> {
     rows
 }
 
-/// The width of an extension tile: five to a row in the panel's width.
+/// Between Site Controls' edge and what's on it, and between two of its tiles.
+pub const GAP: f32 = 6.;
+/// How many tiles are in a line.
+const TILES: f32 = 5.;
+
+/// An extension tile's width in a panel that wide.
 pub fn tile_width(width: f32) -> f32 {
-    ((width - 49.) / 5.).floor()
+    let edges = 2. * (GAP + 1.);
+    ((width - edges - GAP * (TILES - 1.)) / TILES).floor()
 }
 
-/// Where the panel opens under the sidebar's address field, centred on its controls button
-/// (sidebarSiteControlsGeometry): (left, top, width, arrow_left, max_height).
+/// Where the panel opens under the sidebar's address field, from its start and kept in the window: (left, top, width,
+/// the most it can be high).
 pub fn sidebar_geometry(
     field_left: f32,
-    field_top: f32,
-    field_width: f32,
-    field_height: f32,
-    window_width: f32,
-    window_height: f32,
-) -> (f32, f32, f32, f32, f32) {
-    let width = (window_width - 16.).clamp(0., 306.);
-    let button_center = field_left + field_width - 17.;
-    let left = (button_center - width / 2.)
-        .min(window_width - width - 8.)
-        .max(8.);
-    let top = field_top + field_height + 9.;
-    (
-        left,
-        top,
-        width,
-        button_center - left,
-        (window_height - top - 8.).max(0.),
-    )
-}
-
-/// Where the arrow over the panel sits, kept off its corners.
-pub fn arrow_left(width: f32, arrow: f32) -> f32 {
-    (arrow - 6.).min(width - 28.).max(16.)
+    field_bottom: f32,
+    width: f32,
+    window: (f32, f32),
+) -> (f32, f32, f32, f32) {
+    const EDGE: f32 = 8.;
+    let width = width.min(window.0 - 2. * EDGE).max(0.);
+    let left = field_left.min(window.0 - width - EDGE).max(EDGE);
+    let top = field_bottom + GAP;
+    (left, top, width, (window.1 - top - EDGE).max(0.))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_line_of_tiles_fits_the_panel() {
+        let line = tile_width(306.) * TILES + GAP * (TILES - 1.);
+        assert!(line <= 306. - 2. * GAP);
+        assert!(line > 306. - 2. * GAP - TILES - 2.);
+    }
+
+    #[test]
+    fn the_sidebars_panel_stays_in_the_window() {
+        let (left, top, width, height) = sidebar_geometry(10., 90., 306., (1200., 800.));
+        assert_eq!((left, top, width, height), (10., 96., 306., 696.));
+        // The sidebar on the right: the panel ends at the window's edge.
+        assert_eq!(sidebar_geometry(970., 90., 306., (1200., 800.)).0, 886.);
+        // A window narrower than the panel.
+        let (left, _, width, _) = sidebar_geometry(10., 90., 306., (240., 800.));
+        assert_eq!((left, width), (8., 224.));
+    }
+
+    #[test]
+    fn the_ad_blocker_says_what_it_did_here() {
+        let detail =
+            |enabled, allowed, blocked| blocker_detail(Some(Blocker { enabled, allowed }), blocked);
+        assert_eq!(detail(true, false, Some(3)), "3 blocked on this page");
+        assert_eq!(detail(true, false, Some(0)), "Nothing blocked on this page");
+        assert_eq!(detail(true, false, None), "On for this site");
+        assert_eq!(detail(true, true, Some(3)), "Off for this site");
+        assert_eq!(detail(false, false, Some(0)), "Off in Settings");
+    }
 
     #[test]
     fn a_failed_profile_cache_is_not_reported_as_cleared() {
@@ -595,7 +614,7 @@ mod tests {
         assert_eq!(security_badge(Some(&s)), ("lock", "Secure", false));
         let local = connection(None);
         assert_eq!(local.title, "This is a local or internal page");
-        assert_eq!(security_badge(None), ("info.circle", "Local Page", false));
+        assert_eq!(security_badge(None), ("info.circle", "Local page", false));
         let bad = SecurityInfo::parse(&json!({"level": "certificateError"})).unwrap();
         let c = connection(Some(&bad));
         assert_eq!(c.tone, Tone::Danger);

@@ -208,15 +208,15 @@ pub fn model_note(status: ModelStatus, available: &str, fallback: &str) -> (Stri
         ModelStatus::Available => return (available.to_owned(), false),
         ModelStatus::Off => "Turn on Apple Intelligence for better results.",
         ModelStatus::Preparing => {
-            "Apple Intelligence is still downloading; results improve once it's ready."
+            "Apple Intelligence is still downloading; results improve once it’s ready."
         }
         ModelStatus::Ineligible => {
-            "Better results need Apple Intelligence, which this Mac doesn't support."
+            "Better results need Apple Intelligence, which this Mac doesn’t support."
         }
         ModelStatus::NeedsNewerMacOs => {
             "Better results need Apple Intelligence, which needs macOS 26 or later."
         }
-        ModelStatus::Unavailable => "Apple Intelligence isn't available right now.",
+        ModelStatus::Unavailable => "Apple Intelligence isn’t available right now.",
     };
     (
         format!("{fallback} {why}"),
@@ -389,7 +389,7 @@ impl Run {
 pub fn outcome_text(outcome: &Outcome) -> Option<(&'static str, String)> {
     match outcome {
         Outcome::Tidied { groups, moved, .. } => Some((
-            "Tabs Tidied",
+            "Tabs tidied",
             format!(
                 "{} sorted into {}.",
                 plural(*moved, "tab"),
@@ -397,7 +397,7 @@ pub fn outcome_text(outcome: &Outcome) -> Option<(&'static str, String)> {
             ),
         )),
         Outcome::Nothing => Some((
-            "Nothing to Tidy",
+            "Nothing to tidy",
             "These tabs have too little in common to group.".to_owned(),
         )),
         Outcome::Gone => None,

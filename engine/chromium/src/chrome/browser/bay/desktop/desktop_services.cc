@@ -460,7 +460,7 @@ void DesktopServices::LocalFilesCall(const std::string& method,
                 if (file)
                   granted.Append(std::move(*file));
                 else
-                  errors.Append("Couldn't access a dropped file");
+                  errors.Append("Couldn’t access a dropped file");
               }
               return base::Value(base::DictValue()
                                      .Set("files", std::move(granted))

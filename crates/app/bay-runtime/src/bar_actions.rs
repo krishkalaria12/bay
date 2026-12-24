@@ -428,7 +428,7 @@ const DEFS: &[Def] = &[
     .keywords(&["import bookmarks", "import passwords"]),
     def("keyboardShortcuts", "Keyboard Shortcuts", "keyboard").keywords(&["shortcuts", "hotkeys"]),
     def("sendFeedback", "Report a Problem", "text.bubble").keywords(&["feedback", "bug report"]),
-    def("showOnboarding", "Set up Bay", "checklist").keywords(&["onboarding", "welcome"]),
+    def("showOnboarding", "Set Up Bay", "checklist").keywords(&["onboarding", "welcome"]),
     def("changelog", "Changelog", "doc.text").keywords(&["release notes", "what's new"]),
     def("mergeAllWindows", "Merge All Windows", "rectangle.stack").needs(Needs::Spaces),
     def("newSpace", "New Space", "plus.square.on.square")

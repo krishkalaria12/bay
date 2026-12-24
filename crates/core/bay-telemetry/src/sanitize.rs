@@ -112,6 +112,8 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
         "app_launched" => &["previous_session"],
         "app_session_ended" => &["duration_minutes"],
         "settings_section_opened" => &["section"],
+        "settings_search_ended" => &["result"],
+        "page_prompt_answered" => &["prompt", "answer"],
         "log" => &["level", "message"],
         _ => &[],
     };

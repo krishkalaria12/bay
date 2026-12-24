@@ -279,7 +279,7 @@ void CheckReplacement(base::WeakPtr<Profile> profile,
           cookie.PartitionKey() == imported.cookie->PartitionKey()) {
         return reply.Send(base::DictValue()
                               .Set("error",
-                                   "The browser could not replace the site's cookies")
+                                   "The browser couldn’t replace the site’s cookies")
                               .Set("imported", counts.imported)
                               .Set("rejected", counts.rejected)
                               .Set("replaced", counts.replaced));
