@@ -8,6 +8,9 @@
 //! handling, then supply that exact root with no further override. On macOS, `BAY_DATA_DIR` names
 //! the document folder directly. Rust must not derive a new Windows/Linux profile path.
 
+use futures_core as _;
+use futures_util as _;
+
 // GPUI offers bindings for this action to the host before a focused native page.
 // The app decides which chords are active in each window.
 gpui::actions!(plugin_keys, [PluginHostKey]);
