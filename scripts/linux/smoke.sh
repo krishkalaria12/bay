@@ -10,6 +10,7 @@ set -uo pipefail
 
 app=$(readlink -f "$1")
 startup=${2:-30}
+here=$(dirname "$(readlink -f "$0")")
 data=$(mktemp -d -t bay-smoke-XXXXXX)
 log="$data/chrome_debug.log"
 [[ -x "$app" ]] || { echo "not executable: $app" >&2; exit 2; }
@@ -48,12 +49,12 @@ exited() {
   return 1
 }
 
-# Asks the running Bay's test harness.
-ask() {
+# The first window's id, from the running Bay's test harness.
+first_window() {
   node --input-type=module -e '
     const { gpuiRequest } = await import(process.argv[1]);
-    console.log(JSON.stringify(await gpuiRequest(process.argv[2], JSON.parse(process.argv[3]))));
-  ' "$(dirname "$(readlink -f "$0")")/../gpui/desktop-platform.mjs" "$data" "$1"
+    console.log((await gpuiRequest(process.argv[2], { get: "windows" }))[0]?.id ?? "");
+  ' "$here/../gpui/desktop-platform.mjs" "$data"
 }
 
 launch startup
@@ -73,7 +74,7 @@ if [[ -z "$failure" ]]; then
       failure="Expected one native Bay window after startup, found ${#windows[@]}"
     elif [[ $(xdotool search --onlyvisible --class '^Bay$') != "${windows[0]}" ]]; then
       failure="The Bay window is no longer visible"
-    elif ! node "$(dirname "$0")/smoke-input.mjs" "$data" "${windows[0]}"; then
+    elif ! node "$here/smoke-input.mjs" "$data" "${windows[0]}"; then
       failure="Bay failed the startup and click checks"
     fi
   fi
@@ -103,9 +104,9 @@ fi
 # Bay has no icon left to reopen it from once its last window closes, so it must quit, and the next launch must bring
 # the same window back. The same goes for a launch after a crash.
 if [[ -z "$failure" ]]; then
-  before=$(ask '{"get":"windows"}' | jq -r '.[0].id')
-  ask '{"run":"closeWindow"}' >/dev/null 2>&1 || true
-  if ! exited; then
+  if ! before=$(node "$here/smoke-windows.mjs" "$data"); then
+    failure="Bay failed the window checks"
+  elif ! exited; then
     failure="Bay kept running with no window after its last window closed"
   else
     wait "$pid"
@@ -118,7 +119,7 @@ if [[ -z "$failure" ]]; then
 fi
 if [[ -z "$failure" ]]; then
   sleep 5
-  after=$(ask '{"get":"windows"}' | jq -r '.[0].id')
+  after=$(first_window)
   [[ -n "$before" && "$after" == "$before" ]] || failure="Bay didn't restore the window it closed with"
 fi
 if [[ -z "$failure" ]]; then

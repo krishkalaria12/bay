@@ -1,0 +1,45 @@
+// What the Linux smoke checks share: Bay's test harness, and real X11 clicks on its controls.
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
+import { gpuiRequest } from "../gpui/desktop-platform.mjs";
+
+export const xdotool = (...args) => execFileSync("xdotool", args, { encoding: "utf8" });
+
+export async function waitFor(name, check) {
+  for (const end = Date.now() + 10000; Date.now() < end; await delay(100)) {
+    const value = await check();
+    if (value) return value;
+  }
+  throw new Error("Timed out waiting for " + name);
+}
+
+/** The Bay running on `data`; it must be the front window the `button` point is read from. */
+export function harness(data) {
+  const ask = (command) => gpuiRequest(data, command);
+  const accessibilityTree = async () => (await ask({ app: "a11y" })).windows[0].tree;
+
+  /** Where the labelled button's centre is in the native `window`. */
+  async function button(label, window) {
+    const { frame, bounds } = await waitFor(`the ${label} button`, async () => {
+      const tree = await accessibilityTree();
+      const node = Object.values(tree?.nodes ?? {}).find((n) => n.aria.role === "Button" && n.aria.label === label);
+      if (node?.bounds) return { frame: tree.frame, bounds: node.bounds };
+    });
+
+    // AccessKit bounds are physical pixels relative to GPUI. Only the symmetric resize border
+    // should separate the GPUI viewport from the X window on the test display.
+    const geometry = Object.fromEntries(
+      xdotool("getwindowgeometry", "--shell", window)
+        .trim()
+        .split("\n")
+        .map((line) => line.split("=")),
+    );
+    const dx = geometry.WIDTH - frame.viewport_size.width * frame.scale_factor;
+    const dy = geometry.HEIGHT - frame.viewport_size.height * frame.scale_factor;
+    assert.ok(Math.abs(dx - dy) <= 2, `Unexpected top bar or frame insets (extra width ${dx}, height ${dy})`);
+    return [String(Math.round(bounds.x + (bounds.width + dx) / 2)), String(Math.round(bounds.y + (bounds.height + dy) / 2))];
+  }
+
+  return { ask, accessibilityTree, button };
+}
