@@ -27,7 +27,7 @@ impl PagesHost for ShellHost {
     ) -> Option<AnyView> {
         let host = crate::library_host::host(&self.0);
         Some(match page {
-            "library" => cx
+            "library" | "downloads" => cx
                 .new(|cx| crate::library::LibraryPage::new(host, window_id, tab_id, window, cx))
                 .into(),
             "easel" => cx
@@ -70,10 +70,6 @@ impl PagesHost for ShellHost {
                 .take_if(|r| r == window_id)
                 .is_some()
         })
-    }
-    fn download_command(&self, command: &str, id: &str, cx: &mut App) {
-        let shell = self.0.read(cx);
-        shell.engine.download_command(&shell.store, command, id);
     }
     fn open_when_done(&self, id: &str, cx: &App) -> bool {
         self.0.read(cx).engine.open_when_done.contains(id)

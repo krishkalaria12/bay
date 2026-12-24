@@ -10,7 +10,7 @@ use super::{ButtonSize, DISABLED, ink, text};
 use crate::Icon;
 use crate::text_input::TextInput;
 
-/// Gives a field its text size and colours. Call it when the field is made and when its colours change.
+/// Gives a field its text size and colours, and a place in Tab's order. Call it when the field is made and when its colours change.
 pub fn style_field(field: &Entity<TextInput>, roles: &Roles, cx: &mut App) {
     let r = *roles;
     field.update(cx, |field, cx| {
@@ -18,6 +18,7 @@ pub fn style_field(field: &Entity<TextInput>, roles: &Roles, cx: &mut App) {
         // A field of several lines sets its own height and padding.
         if !field.is_multiline() {
             field.set_metrics(TextRole::Body.line(), 0., cx);
+            field.set_tab_navigation(true, cx);
         }
         let selection = bay_theme::Rgba { a: 0.3, ..r.accent };
         field.set_ink(ink(r.text).into(), ink(selection).into(), cx);

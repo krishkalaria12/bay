@@ -781,6 +781,7 @@ fn footer(
         &view.id,
         theme,
         bounce,
+        window,
         cx,
     )
     .absolute()

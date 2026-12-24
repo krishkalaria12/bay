@@ -1,19 +1,31 @@
-//! The downloads palette's menus drawn in the palette (commandBar/CommandBarActionMenu.tsx PaletteActionMenu): ⌘K's
-//! rises from the footer, ⌘P's drops from the filter button; each has its title, its actions with their keycaps and
-//! checks, and a search field at its foot that keeps the keyboard.
+//! The downloads panel's menus: ⌘K's rises from its foot, ⌘P's drops from its filter. Each has its title, its actions
+//! with their shortcuts and ticks, and a search field at its foot that keeps the keyboard.
 
 use bay_runtime::downloads::FILTERS;
 use bay_runtime::palette_menu::PaletteAction;
+use bay_theme::Theme;
+use bay_theme::design::{TextRole, corner, space};
+use bay_theme::surface::SurfaceRole;
+use bay_widgets::Icon;
+use bay_widgets::palette::MenuList;
 use bay_widgets::text_input::{TextChanged, TextInput};
-use bay_widgets::{GlassPanel, color};
+use bay_widgets::tokens::hint;
+use bay_widgets::ui::{
+    MenuRow, Surface, ink, separator, solid_look, style_field, surface_presence, text,
+};
 use gpui::{
     AnyElement, App, AppContext, Context, Focusable, InteractiveElement, IntoElement, KeyBinding,
     ParentElement, SharedString, StatefulInteractiveElement, Styled, Window, actions, div,
     prelude::FluentBuilder, px,
 };
+use serde_json::json;
 
-use super::{DownloadsPanel, FIELD};
-use bay_widgets::palette::{MenuList, menu_rows};
+use super::{ASK_PREF, DownloadsPanel, HEAD};
+use crate::downloads::actions::{self as download, Done, Place};
+
+/// How far from the panel's edge, and how far it slides as it opens.
+const INSET: f32 = space::SMALL;
+const SLIDE: f32 = 4.;
 
 actions!(
     palette_menu,
@@ -55,34 +67,46 @@ pub fn bind_keys(cx: &mut App) {
     ]);
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum MenuKind {
-    Actions,
+/// A shortcut as this system writes it.
+pub(super) fn system_hint(mac: String) -> String {
+    match mac.as_str() {
+        "⌘↩" => hint("⌘↩", "Ctrl+Enter").to_owned(),
+        "⇧⌘C" => hint("⇧⌘C", "Ctrl+Shift+C").to_owned(),
+        "⇧⌫" => hint("⇧⌫", "Shift+Backspace").to_owned(),
+        _ => mac,
+    }
+}
+
+/// What a menu's choices are about.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MenuFor {
+    /// The download it was opened for, whatever row that is by now, and the panel.
+    Actions(Option<String>),
     Filter,
 }
 
-/// A menu open in the palette.
+/// A menu open in the panel.
 pub struct PaletteMenu {
-    kind: MenuKind,
+    on: MenuFor,
     pub(super) closing: bool,
     title: SharedString,
-    pub(super) list: MenuList,
-    pub(super) error: Option<String>,
-    pub(super) busy: bool,
+    list: MenuList,
+    error: Option<String>,
+    busy: bool,
 }
 
 impl DownloadsPanel {
     pub(super) fn open_menu(
         &mut self,
-        kind: MenuKind,
+        on: MenuFor,
         title: String,
         actions: Vec<PaletteAction>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let placeholder = match kind {
-            MenuKind::Filter => "Search filters…",
-            MenuKind::Actions => "Search for actions…",
+        let placeholder = match on {
+            MenuFor::Filter => "Search kinds",
+            MenuFor::Actions(_) => "Search actions",
         };
         let field = cx.new(|cx| TextInput::new(placeholder, cx));
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
@@ -94,7 +118,7 @@ impl DownloadsPanel {
         .detach();
         window.focus(&field.focus_handle(cx), cx);
         self.menu = Some(PaletteMenu {
-            kind,
+            on,
             closing: false,
             title: title.into(),
             list: MenuList::new(actions, field),
@@ -104,7 +128,7 @@ impl DownloadsPanel {
         cx.notify();
     }
 
-    /// Closed: the keyboard goes back to the palette's search.
+    /// Closed: the keyboard goes back to the panel's search.
     pub(super) fn close_menu(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(menu) = &mut self.menu {
             menu.closing = true;
@@ -120,256 +144,279 @@ impl DownloadsPanel {
         }
     }
 
-    /// Runs `action` and closes the menu.
-    fn choose(&mut self, action: PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(kind) = self.menu.as_ref().map(|m| m.kind) else {
+    fn choose(&mut self, action: &PaletteAction, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(menu) = self.menu.as_ref().filter(|m| !m.busy && !m.closing) else {
             return;
         };
-        if self.menu.as_ref().is_some_and(|menu| menu.busy) {
-            return;
-        }
-        if kind == MenuKind::Actions && !self.run_action(&action.id, window, cx) {
-            return;
-        }
-        self.close_menu(window, cx);
-        match kind {
-            MenuKind::Filter => {
-                if let Some((f, _, _)) =
-                    action.id.parse::<usize>().ok().and_then(|i| FILTERS.get(i))
-                {
-                    self.filter = *f;
+        match menu.on.clone() {
+            MenuFor::Filter => {
+                let picked = action.id.parse::<usize>().ok().and_then(|i| FILTERS.get(i));
+                if let Some((filter, ..)) = picked {
+                    self.filter = *filter;
                     self.selected = 0;
                 }
+                self.close_menu(window, cx);
             }
-            MenuKind::Actions => {}
+            MenuFor::Actions(id) => self.act(id.as_deref(), &action.id, window, cx),
         }
+    }
+
+    /// Starts an action. The menu waits for its answer: it closes when that's done, or says what went wrong.
+    fn act(&mut self, id: Option<&str>, choice: &str, window: &Window, cx: &mut Context<Self>) {
+        let done = self.answers(window, cx);
+        let host = self.host.clone();
+        match choice {
+            "folder" => download::open_folder(cx, done),
+            "all" => {
+                self.menu = None;
+                self.show_all(cx);
+            }
+            "ask" => {
+                let ask = !self.ask_where.unwrap_or(false);
+                let panel = cx.weak_entity();
+                let set: Done = Box::new(move |result, cx| {
+                    if result.is_ok() {
+                        let _ = panel.update(cx, |this, _| this.ask_where = Some(ask));
+                    }
+                    done(result, cx);
+                });
+                let args = json!({ "name": ASK_PREF, "value": ask });
+                download::engine(&host, "nn_prefs_set", &self.profile(cx), args, cx, set);
+            }
+            "clear" => {
+                crate::downloads::clear(&host, &self.window_id, "", cx);
+                done(Ok(()), cx);
+            }
+            _ => {
+                let all = host.store(cx).downloads_in(&self.window_id);
+                let d = all.into_iter().find(|d| Some(d.id.as_str()) == id).cloned();
+                match d {
+                    Some(d) => {
+                        let place = Place::Panel;
+                        download::run(&host, &self.window_id, &d, choice, place, cx, done);
+                    }
+                    None => done(Err("This download is no longer in the list.".into()), cx),
+                }
+            }
+        }
+    }
+
+    /// Tells the menu that's open how its action went. A late answer leaves another menu alone.
+    fn answers(&mut self, window: &Window, cx: &mut Context<Self>) -> Done {
+        let field = self.menu.as_mut().map(|menu| {
+            menu.busy = true;
+            menu.error = None;
+            menu.list.field.clone()
+        });
+        cx.notify();
+        let (panel, handle) = (cx.weak_entity(), window.window_handle());
+        Box::new(move |result, cx| {
+            // It may answer while the panel is still asking.
+            cx.defer(move |cx| {
+                let _ = handle.update(cx, |_, window, cx| {
+                    let _ = panel.update(cx, |this, cx| {
+                        let waiting = |m: &&mut PaletteMenu| {
+                            Some(&m.list.field) == field.as_ref() && !m.closing
+                        };
+                        let Some(menu) = this.menu.as_mut().filter(waiting) else {
+                            return;
+                        };
+                        menu.busy = false;
+                        match result {
+                            Ok(()) => this.close_menu(window, cx),
+                            Err(message) => {
+                                menu.error = Some(message);
+                                cx.notify();
+                            }
+                        }
+                    });
+                });
+            });
+        })
     }
 
     fn menu_run(&mut self, _: &MenuRun, window: &mut Window, cx: &mut Context<Self>) {
         if let Some(action) = self.menu.as_ref().and_then(|m| m.list.current(cx)) {
-            self.choose(action, window, cx);
+            self.choose(&action, window, cx);
         }
     }
 
-    /// A ⌘ key (or ⇧⌫ with the search empty) runs the action its keycap names.
-    fn menu_hint(&mut self, hint: &str, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((action, empty)) = self.menu.as_ref().map(|m| m.list.hinted(hint, cx)) else {
+    /// A shortcut runs the action it's written on. ⇧⌫ edits the search when there's one.
+    fn menu_hint(&mut self, keys: &str, window: &mut Window, cx: &mut Context<Self>) {
+        let Some((action, empty)) = self.menu.as_ref().map(|m| m.list.hinted(keys, cx)) else {
             return;
         };
-        if hint == bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace") && !empty {
+        if keys == hint("⇧⌫", "Shift+Backspace") && !empty {
             return;
         }
         if let Some(action) = action {
-            self.choose(action, window, cx);
+            self.choose(&action, window, cx);
         }
     }
 
     pub(super) fn render_menu(
         &mut self,
-        theme: &bay_theme::Theme,
-        palette_width: f32,
-        palette_height: f32,
+        theme: &Theme,
+        (panel_width, panel_height): (f32, f32),
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let closing = self.menu.as_ref()?.closing;
-        let progress = bay_new_tab::motion::timing(
-            &self.window_id,
-            "downloads-menu",
-            0.,
-            if closing { 0. } else { 1. },
-            if closing {
-                (0.11, 0., bay_new_tab::motion::QUAD_IN)
-            } else {
-                (0.17, 0., [1. / 3., 1., 2. / 3., 1.])
-            },
-            cx,
-        );
-        if closing && progress == 0. {
+        let open = self.menu.as_ref().is_some_and(|menu| !menu.closing);
+        let role = SurfaceRole::Popover;
+        let key = SharedString::from(format!("downloads-menu-shown:{}", self.window_id));
+        let Some(shown) = surface_presence(key, role, open, window, cx) else {
             self.menu = None;
-            bay_new_tab::motion::reset(&self.window_id, "downloads-menu", cx);
             return None;
-        }
+        };
         let menu = self.menu.as_ref()?;
-        menu.list.field.update(cx, |field, cx| {
-            field.style(color(&theme.text_tertiary).into(), 13., cx);
-            field.set_ink(
-                color(&theme.text_primary).into(),
-                color(&theme.selection).into(),
-                cx,
-            );
-        });
-        let kind = menu.kind;
-        let filter = kind == MenuKind::Filter;
-        let width = (if filter { 280f32 } else { 320. }).min(palette_width - 16.);
-        let max_height = palette_height - 16. - if filter { FIELD } else { 0. };
-        let list_height = (max_height - 84. - if menu.error.is_some() { 48. } else { 0. }).max(36.);
-        let shown = menu.list.shown(cx);
-        let selected = menu.list.selected.min(shown.len().saturating_sub(1));
-        let rows = menu_rows(
-            theme,
-            &shown,
-            selected,
-            "palette-menu",
-            false,
-            34.,
-            keycaps,
-            |this: &mut Self| this.menu.as_mut().map(|m| &mut m.list),
-            Self::choose,
-            cx,
-        );
-        let empty = shown.is_empty().then(|| {
+        // What's on the panel is solid, whatever the panel is made of.
+        let look = solid_look(role, theme);
+        let r = look.roles;
+        style_field(&menu.list.field, &r, cx);
+        let filter = menu.on == MenuFor::Filter;
+        let width = (if filter { 240f32 } else { 320. }).min(panel_width - 2. * INSET);
+        let most = panel_height - 2. * INSET - if filter { HEAD } else { 0. };
+        let actions = menu.list.shown(cx);
+        let selected = menu.list.selected.min(actions.len().saturating_sub(1));
+        let rows = actions.iter().enumerate().map(|(index, action)| {
+            let chosen = action.clone();
+            let mut row = MenuRow::new(
+                SharedString::from(format!("downloads-menu-{}", action.id)),
+                action.title.clone(),
+                &r,
+            )
+            .icon(action.icon.clone())
+            .selected(index == selected)
+            .disabled(menu.busy)
+            .on_click(cx.listener(move |this, _, window, cx| {
+                cx.stop_propagation();
+                this.choose(&chosen, window, cx);
+            }));
+            if let Some(keys) = &action.hint {
+                row = row.keys(keys.clone());
+            }
+            if action.checked {
+                let tick = Icon::new("checkmark")
+                    .size(TextRole::Support.size())
+                    .color(ink(r.accent));
+                row = row.control(tick);
+            }
             div()
-                .px(px(9.))
-                .py(px(10.))
-                .text_size(px(13.))
-                .text_color(color(&theme.text_secondary))
-                .child("No matching actions")
+                .id(SharedString::from(format!(
+                    "downloads-choice-{}",
+                    action.id
+                )))
+                .when(action.separator && index > 0, |d| d.child(separator(&r)))
+                .on_hover(cx.listener(move |this, hovered: &bool, _, cx| {
+                    let menu = this.menu.as_mut().filter(|m| m.list.selected != index);
+                    if let Some(menu) = menu.filter(|_| *hovered) {
+                        menu.list.selected = index;
+                        cx.notify();
+                    }
+                }))
+                .child(row)
         });
-        let surface = GlassPanel::new(theme).radius(18.).child(
-            div()
-                .flex()
-                .flex_col()
-                .child(
-                    div()
-                        .px(px(15.))
-                        .pt(px(11.))
-                        .pb(px(4.))
-                        .truncate()
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(menu.title.clone()),
-                )
-                .child(
-                    div()
-                        .id("palette-menu-rows")
-                        .max_h(px(list_height))
-                        .overflow_y_scroll()
-                        .px(px(6.))
-                        .pb(px(5.))
-                        .opacity(if menu.busy { 0.6 } else { 1. })
-                        .children(rows)
-                        .children(empty),
-                )
-                .when_some(menu.error.as_ref(), |d, error| {
-                    d.child(
-                        div()
-                            .px(px(15.))
-                            .py(px(7.))
-                            .text_size(px(12.))
-                            .text_color(color(&theme.text_secondary))
-                            .child(SharedString::from(error.clone())),
+        let words = |color, words: SharedString| {
+            text(TextRole::Support, color, words)
+                .flex_none()
+                .px(px(space::SMALL))
+                .py(px(space::LABEL))
+        };
+        let list = div()
+            .id("downloads-menu-rows")
+            .role(gpui::Role::Menu)
+            .aria_label(menu.title.clone())
+            .flex_1()
+            .min_h_0()
+            .overflow_y_scroll()
+            .px(px(space::LABEL))
+            .pb(px(space::LABEL))
+            .children(rows)
+            .when(actions.is_empty(), |d| {
+                d.child(words(r.text_second, "No matches".into()))
+            });
+        let surface = Surface::new("downloads-menu-surface", &look)
+            .shown(shown)
+            .child(
+                div()
+                    .max_h(px(most))
+                    .flex()
+                    .flex_col()
+                    .child(
+                        words(r.text_second, menu.title.clone())
+                            .mx(px(space::LABEL))
+                            .truncate(),
                     )
-                })
-                .child(
-                    div()
-                        .min_h(px(42.))
-                        .px(px(15.))
-                        .flex()
-                        .items_center()
-                        .border_t(px(1.))
-                        .border_color(color(&theme.divider))
-                        .text_size(px(13.))
-                        .child(div().flex_1().child(menu.list.field.clone())),
-                ),
-        );
+                    .child(list)
+                    .children(menu.error.clone().map(|error| {
+                        words(r.problem, error.into())
+                            .id("downloads-menu-error")
+                            .role(gpui::Role::Alert)
+                            .mx(px(space::LABEL))
+                    }))
+                    .child(
+                        div()
+                            .flex_none()
+                            .h(px(40.))
+                            .px(px(space::SMALL + space::LABEL))
+                            .flex()
+                            .items_center()
+                            .border_t(px(1.))
+                            .border_color(ink(r.separator))
+                            .child(div().flex_1().child(menu.list.field.clone())),
+                    ),
+            );
+        let slide = INSET - SLIDE * (1. - shown);
         let placed = div()
-            .id("palette-menu")
+            .id("downloads-menu")
             .absolute()
-            .right(px(8.))
+            .right(px(INSET))
             .w(px(width))
             .map(|d| {
                 if filter {
-                    d.top(px(FIELD - 8.))
+                    d.top(px(HEAD - space::LABEL + slide - INSET))
                 } else {
-                    d.bottom(px(8.))
+                    d.bottom(px(slide))
                 }
             })
-            .key_context("PaletteMenu")
-            .on_action(cx.listener(|this, _: &MenuUp, _, cx| this.menu_step(-1, cx)))
-            .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.menu_step(1, cx)))
-            .on_action(cx.listener(Self::menu_run))
-            .on_action(cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)))
-            .on_action(cx.listener(|this, _: &MenuReveal, window, cx| {
-                this.menu_hint(bay_widgets::tokens::hint("⌘↩", "Ctrl+Enter"), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &MenuCopy, window, cx| {
-                this.menu_hint(bay_widgets::tokens::hint("⇧⌘C", "Ctrl+Shift+C"), window, cx)
-            }))
-            .on_action(cx.listener(|this, _: &MenuRemove, window, cx| {
-                this.menu_hint(
-                    bay_widgets::tokens::hint("⇧⌫", "Shift+Backspace"),
-                    window,
-                    cx,
-                )
-            }))
+            .when(open, |d| {
+                d.key_context("PaletteMenu")
+                    .on_action(cx.listener(|this, _: &MenuUp, _, cx| this.menu_step(-1, cx)))
+                    .on_action(cx.listener(|this, _: &MenuDown, _, cx| this.menu_step(1, cx)))
+                    .on_action(cx.listener(Self::menu_run))
+                    .on_action(
+                        cx.listener(|this, _: &MenuClose, window, cx| this.close_menu(window, cx)),
+                    )
+                    .on_action(cx.listener(|this, _: &MenuReveal, window, cx| {
+                        this.menu_hint(hint("⌘↩", "Ctrl+Enter"), window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &MenuCopy, window, cx| {
+                        this.menu_hint(hint("⇧⌘C", "Ctrl+Shift+C"), window, cx);
+                    }))
+                    .on_action(cx.listener(|this, _: &MenuRemove, window, cx| {
+                        this.menu_hint(hint("⇧⌫", "Shift+Backspace"), window, cx);
+                    }))
+            })
             .on_click(|_, _, cx| cx.stop_propagation())
-            .child(surface)
-            // useMenuPresence retains the menu through its 110 ms exit and reverses from the current frame.
-            .transform_origin(gpui::point(1., if filter { 0. } else { 1. }))
-            .opacity(progress)
-            .scale(0.94 + 0.06 * progress)
-            .mt(px((1. - progress) * if filter { -4. } else { 4. }))
-            .when(closing, |d| d.pointer_events_none());
-        // A click elsewhere in the palette closes it.
+            .child(surface);
+        // A click elsewhere in the panel closes it.
+        let away = div()
+            .id("downloads-menu-away")
+            .absolute()
+            .inset_0()
+            .rounded(px(corner::PALETTE))
+            .on_click(cx.listener(|this, _, window, cx| {
+                cx.stop_propagation();
+                this.close_menu(window, cx);
+            }));
         Some(
             div()
                 .absolute()
                 .inset_0()
-                .when(closing, |d| d.pointer_events_none())
-                .child(
-                    div()
-                        .id("palette-menu-scrim")
-                        .absolute()
-                        .inset_0()
-                        .rounded(px(22.))
-                        .on_click(cx.listener(|this, _, window, cx| {
-                            cx.stop_propagation();
-                            this.close_menu(window, cx);
-                        })),
-                )
+                .when(!open, |d| d.pointer_events_none())
+                .when(open, |d| d.child(away))
                 .child(placed)
                 .into_any_element(),
         )
     }
-}
-
-/// A key hint as keycaps (Keycaps.tsx): one cap per key.
-pub(super) fn keycaps(theme: &bay_theme::Theme, hint: &str) -> AnyElement {
-    let fill = color(if theme.dark { "#FFFFFF12" } else { "#00000009" });
-    let keys: Vec<String> = if cfg!(target_os = "macos") {
-        hint.chars()
-            .filter(|c| !c.is_whitespace())
-            .map(|c| c.to_string())
-            .collect()
-    } else if let Some(prefix) = hint.strip_suffix("++") {
-        prefix
-            .split('+')
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .chain(std::iter::once("+".to_owned()))
-            .collect()
-    } else {
-        hint.split('+')
-            .filter(|part| !part.is_empty())
-            .map(str::to_owned)
-            .collect()
-    };
-    div()
-        .flex()
-        .gap(px(3.))
-        .children(keys.into_iter().map(|key| {
-            div()
-                .h(px(20.))
-                .min_w(px(19.))
-                .px(px(4.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .rounded(px(5.))
-                .bg(fill)
-                .text_size(px(12.))
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(key))
-        }))
-        .into_any_element()
 }

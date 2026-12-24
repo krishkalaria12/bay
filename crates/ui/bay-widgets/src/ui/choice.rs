@@ -114,6 +114,7 @@ pub struct Checkbox {
     id: ElementId,
     title: SharedString,
     check: Check,
+    mark_only: bool,
     roles: Roles,
     disabled: bool,
     click: Option<Click>,
@@ -132,10 +133,17 @@ impl Checkbox {
             id: id.into(),
             title: title.into(),
             check: check.into(),
+            mark_only: false,
             roles: *roles,
             disabled: false,
             click: None,
         }
+    }
+
+    /// The box alone, in a row that says what it's for. Its title is what a screen reader says.
+    pub fn mark_only(mut self) -> Self {
+        self.mark_only = true;
+        self
     }
 
     press_builders!();
@@ -172,9 +180,10 @@ impl RenderOnce for Checkbox {
             .id(self.id)
             .flex()
             .items_center()
-            .gap(px(space::SMALL))
-            .pr(px(space::HAIR))
             .rounded(px(corner::MARK))
+            .when(!self.mark_only, |d| {
+                d.gap(px(space::SMALL)).pr(px(space::HAIR))
+            })
             .aria_toggled(match self.check {
                 Check::Off => Toggled::False,
                 Check::Some => Toggled::Mixed,
@@ -190,7 +199,9 @@ impl RenderOnce for Checkbox {
             self.click,
         )
         .child(square)
-        .child(text(TextRole::Body, r.text, self.title).min_w_0())
+        .when(!self.mark_only, |d| {
+            d.child(text(TextRole::Body, r.text, self.title).min_w_0())
+        })
     }
 }
 

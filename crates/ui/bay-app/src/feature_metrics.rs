@@ -50,7 +50,7 @@ pub fn sync_changed(period: Option<u64>, enabled: bool) {
 }
 
 pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
-    use bay_host::FeatureOutcome::*;
+    use bay_host::{DownloadPlace, FeatureOutcome::*};
     if period.is_none() || telemetry::epoch() != period {
         return;
     }
@@ -85,6 +85,9 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         DownloadsRestored => {
             telemetry::record("browser_action", json!({"action":"downloads_restored"}))
         }
+        DownloadAction(DownloadPlace::Panel) => hit("download_actions_panel"),
+        DownloadAction(DownloadPlace::Sidebar) => hit("download_actions_sidebar"),
+        DownloadAction(DownloadPlace::Library) => hit("download_actions_library"),
         PasskeyAccessRequested(authorized) => telemetry::record(
             "passkey_access_requested",
             json!({"authorized": authorized}),

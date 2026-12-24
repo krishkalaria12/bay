@@ -546,7 +546,13 @@ fn pane(
         .flex()
         .flex_col()
         .when(!fullscreen, |p| {
-            p.rounded(px(layout::CARD_RADIUS)).bg(color(&theme.card))
+            // Bay's own pages are opaque, whatever the window is made of.
+            let fill = if internal.is_some() && !elsewhere {
+                theme.page_color()
+            } else {
+                &theme.card
+            };
+            p.rounded(px(layout::CARD_RADIUS)).bg(color(fill))
         })
         .overflow_hidden()
         .role(Role::Group)
@@ -1182,8 +1188,8 @@ fn split_empty(view: &BrowserWindow, theme: &Theme, tab_id: &str) -> AnyElement 
 
 /// One of the app's own pages (Library, History…); those not drawn yet say so.
 fn internal_page(view: &BrowserWindow, theme: &Theme, tab_id: &str, page: &str) -> AnyElement {
-    if let Some(page) = view.pages.get(tab_id, page) {
-        return div().size_full().child(page).into_any_element();
+    if let Some(page) = view.pages.element(tab_id, page) {
+        return page;
     }
     let title = bay_state::model::INTERNAL_PAGES
         .iter()

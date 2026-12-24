@@ -1,16 +1,21 @@
-//! Clear Browsing Data (components/pages/ClearDataDialog.tsx): a space's history, cookies, site data and cache, for
+//! Clear Browsing Data: a space's history, cookies, site data and cache, for
 //! a time range. History shows it (and ⇧⌘⌫), as does a space's details in Settings; it says when it's done.
 
 use bay_runtime::history_page::{CLEAR_RANGES, clear_failed, clear_plan};
-use bay_widgets::{MenuItem, color};
-use gpui::{
-    Context, EventEmitter, InteractiveElement, IntoElement, ParentElement, Render, SharedString,
-    StatefulInteractiveElement, Styled, Window, div, prelude::FluentBuilder, px,
+use bay_theme::design::{TextRole, space};
+use bay_widgets::MenuItem;
+use bay_widgets::ui::{
+    Button, ButtonKind, Checkbox, Modal, Question, Select, SurfaceRole, solid_look, text,
 };
+use gpui::{Context, EventEmitter, IntoElement, ParentElement, Render, Styled, Window, div, px};
 
 use crate::Host;
 use bay_host::HostExt;
-use bay_widgets::controls::{button, pop_up};
+
+const TITLE: &str = "Clear Browsing Data";
+const WIDTH: f32 = 440.;
+/// Where a checkbox's words start.
+const CHECK_INSET: f32 = 24.;
 
 /// The dialog closed: cleared, or cancelled.
 pub struct ClearDataDone;
@@ -48,7 +53,7 @@ impl ClearData {
         cx.emit(ClearDataDone);
     }
 
-    /// Clears what was picked (clearData): the app's history at once, then the engine's data.
+    /// Clears what was picked: the app's history at once, then the engine's data.
     fn run(&mut self, cx: &mut Context<Self>) {
         if self.busy || !(self.history || self.site_data) {
             return;
@@ -109,187 +114,94 @@ impl ClearData {
 impl Render for ClearData {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = super::window_theme(self.host.store(cx), self.window_id.as_deref(), window);
-        let space_name = self
+        let look = solid_look(SurfaceRole::Dialog, &theme);
+        let r = &look.roles;
+        let space = self
             .host
             .store(cx)
             .spaces
             .get(&self.space_id)
             .map_or_else(|| "Incognito".to_owned(), |s| s.name.clone());
-        let range_title = CLEAR_RANGES
+        let range = CLEAR_RANGES
             .iter()
             .find(|(id, _, _)| *id == self.range)
             .map_or("", |(_, title, _)| *title);
-        let theme_ref = &theme;
-        let option =
-            |id: &'static str, on: bool, title: &str, subtitle: &str, cx: &mut Context<Self>| {
-                div()
-                    .flex()
-                    .flex_col()
-                    .child(
-                        div()
-                            .id(id)
-                            .role(gpui::Role::CheckBox)
-                            .aria_label(SharedString::from(title.to_owned()))
-                            .aria_toggled(if on {
-                                gpui::Toggled::True
-                            } else {
-                                gpui::Toggled::False
-                            })
-                            .focusable()
-                            .tab_stop(true)
-                            .keyboard_click_on_key_down()
-                            .on_focus_visible_paint(bay_widgets::controls::focus_ring(
-                                theme_ref.dark,
-                            ))
-                            .flex()
-                            .items_center()
-                            .gap(px(7.))
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                if id == "clear-history" {
-                                    this.history = !this.history;
-                                } else {
-                                    this.site_data = !this.site_data;
-                                }
-                                cx.notify();
-                            }))
-                            .child(bay_widgets::controls::checkbox_mark(
-                                SharedString::from(format!("{id}-box")),
-                                on,
-                                theme_ref,
-                            ))
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(color(&theme_ref.text_primary))
-                                    .child(SharedString::from(title.to_owned())),
-                            ),
-                    )
-                    .child(
-                        div()
-                            .ml(px(21.))
-                            .mt(px(2.))
-                            .text_size(px(11.5))
-                            .text_color(color(&theme_ref.text_secondary))
-                            .child(SharedString::from(subtitle.to_owned())),
-                    )
-            };
-        let can_clear = !self.busy && (self.history || self.site_data);
-        let panel = div()
-            .id("clear-data")
-            .w(px(440.))
-            .p(px(20.))
+        let ranges = Select::new("clear-range", "Time range", range, r)
+            .choices(CLEAR_RANGES.iter().map(|(_, title, _)| (*title).into()))
+            .disabled(self.busy)
+            .on_click(cx.listener(Self::pick_range));
+        let range = div()
             .flex()
-            .flex_col()
-            .rounded(px(14.))
-            .bg(color(&theme.panel))
-            .border(px(0.5))
-            .border_color(color(&theme.panel_border))
-            .shadow_lg()
-            .on_click(|_, _, cx| cx.stop_propagation())
+            .items_center()
+            .gap(px(space::ITEM))
+            .child(text(TextRole::Body, r.text, "Time range"))
+            .child(ranges);
+        let about = |words: &'static str| {
+            div()
+                .pl(px(CHECK_INSET))
+                .child(text(TextRole::Support, r.text_second, words))
+        };
+        let history = div()
             .child(
-                div()
-                    .text_size(px(15.))
-                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                    .text_color(color(&theme.text_primary))
-                    .child("Clear Browsing Data"),
-            )
-            .child(
-                div()
-                    .mt(px(4.))
-                    .text_size(px(12.))
-                    .text_color(color(&theme.text_secondary))
-                    .child(SharedString::from(format!("From your {space_name} space"))),
-            )
-            .child(
-                div()
-                    .mt(px(16.))
-                    .flex()
-                    .items_center()
-                    .gap(px(10.))
-                    .child(
-                        div()
-                            .text_size(px(13.))
-                            .text_color(color(&theme.text_primary))
-                            .child("Time range"),
-                    )
-                    .child(
-                        pop_up("clear-range", range_title, 150., &theme)
-                            .on_click(cx.listener(Self::pick_range)),
-                    ),
-            )
-            .child(
-                div()
-                    .mt(px(16.))
-                    .flex()
-                    .flex_col()
-                    .gap(px(12.))
-                    .child(option(
-                        "clear-history",
-                        self.history,
-                        "Browsing history",
-                        "Clears the pages you visited from History and the command bar.",
-                        cx,
-                    ))
-                    .child(option(
-                        "clear-site-data",
-                        self.site_data,
-                        "Cookies, site data and cached files",
-                        "Signs you out of most sites.",
-                        cx,
-                    )),
-            )
-            .when(self.failed, |d| {
-                d.child(
-                    div()
-                        .mt(px(14.))
-                        .text_size(px(12.))
-                        .text_color(color(&theme.text_secondary))
-                        .child(clear_failed(self.history, self.site_data)),
-                )
-            })
-            .child(
-                div()
-                    .mt(px(22.))
-                    .flex()
-                    .justify_end()
-                    .gap(px(8.))
-                    .child(
-                        button("clear-cancel", "Cancel", false, &theme)
-                            .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
-                    )
-                    .child(
-                        button("clear-run", "Clear Data", true, &theme)
-                            .when(!can_clear, |b| b.opacity(0.5))
-                            .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
-                    ),
-            );
-        div()
-            .absolute()
-            .inset_0()
-            .child(
-                div()
-                    .id("clear-data-backdrop")
-                    .absolute()
-                    .inset_0()
-                    .bg(color(if theme.dark {
-                        "rgba(0,0,0,0.35)"
-                    } else {
-                        "rgba(0,0,0,0.15)"
-                    }))
+                Checkbox::new("clear-history", "Browsing history", self.history, r)
+                    .disabled(self.busy)
                     .on_click(cx.listener(|this, _, _, cx| {
-                        if !this.busy {
-                            this.close(cx);
-                        }
+                        this.history = !this.history;
+                        cx.notify();
                     })),
             )
+            .child(about(
+                "Clears the pages you visited from History and the command bar.",
+            ));
+        let site_data = div()
             .child(
-                div()
-                    .absolute()
-                    .inset_0()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(panel),
+                Checkbox::new(
+                    "clear-site-data",
+                    "Cookies, site data and cached files",
+                    self.site_data,
+                    r,
+                )
+                .disabled(self.busy)
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.site_data = !this.site_data;
+                    cx.notify();
+                })),
             )
+            .child(about("Signs you out of most sites."));
+        let mut question = Question::new(TITLE, &look)
+            .message(format!("From your {space} space"))
+            .detail(range)
+            .detail(history)
+            .detail(site_data);
+        if self.failed {
+            question = question.detail(text(
+                TextRole::Support,
+                r.problem,
+                clear_failed(self.history, self.site_data),
+            ));
+        }
+        let question = question
+            .answer(
+                Button::new("clear-cancel", "Cancel", r)
+                    .disabled(self.busy)
+                    .on_click(cx.listener(|this, _, _, cx| this.close(cx))),
+            )
+            .answer(
+                Button::new("clear-run", "Clear Data", r)
+                    .kind(ButtonKind::Destructive)
+                    .busy(self.busy)
+                    .disabled(!(self.history || self.site_data))
+                    .on_click(cx.listener(|this, _, _, cx| this.run(cx))),
+            );
+        let view = cx.entity();
+        Modal::new("clear-data", TITLE, &look, WIDTH)
+            .on_dismiss(move |_, cx| {
+                view.update(cx, |this, cx| {
+                    if !this.busy {
+                        this.close(cx);
+                    }
+                });
+            })
+            .child(question)
     }
 }

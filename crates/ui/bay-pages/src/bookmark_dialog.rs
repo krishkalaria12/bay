@@ -10,19 +10,18 @@ use bay_runtime::bookmark_dialog::{
 use bay_runtime::bookmarks_page::{expanded_for, folder_rows};
 use bay_state::store::BookmarkNode;
 use bay_theme::Theme;
-use bay_theme::design::{Roles, TextRole, space};
-use bay_widgets::Icon;
+use bay_theme::design::{Roles, space};
 use bay_widgets::text_input::{TextChanged, TextInput};
 use bay_widgets::ui::{
-    Button, ButtonKind, Field, IconButton, IconButtonSize, MenuRow, Modal, Popover, Question, Side,
-    SurfaceRole, ink, labelled, solid_look, style_field, well,
+    Button, ButtonKind, Field, ListRow, Modal, Popover, Question, Side, SurfaceRole, labelled,
+    solid_look, style_field, well,
 };
 use gpui::{
     AnyElement, App, AppContext, Context, Entity, Focusable, InteractiveElement, IntoElement,
-    KeyBinding, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    actions, div, prelude::FluentBuilder, px,
+    KeyBinding, ParentElement, Render, SharedString, Styled, Window, actions, div, px,
 };
 
+use super::folder_tree::{FolderState, FolderTree};
 use super::page_theme;
 use crate::Host;
 use bay_host::HostExt;
@@ -84,6 +83,7 @@ pub struct BookmarkDialogView {
     space_id: Option<String>,
     folder: Option<String>,
     expanded: HashSet<String>,
+    tree_scroll: gpui::ScrollHandle,
     pub anchor: Anchor,
 }
 
@@ -187,6 +187,7 @@ impl BookmarkDialogView {
             space_id,
             folder,
             expanded,
+            tree_scroll: gpui::ScrollHandle::new(),
             anchor: Anchor::default(),
         }
     }
@@ -289,64 +290,31 @@ impl BookmarkDialogView {
             .and_then(|s| b.bookmarks.roots.get(s))
             .map(|roots| folder_rows(&b.bookmarks, roots, &self.expanded))
             .unwrap_or_default();
-        let nested = rows.iter().any(|row| row.has_children);
-        let rows = rows.into_iter().map(|row| {
-            let (choose, toggle) = (row.id.clone(), row.id.clone());
-            let open = self.expanded.contains(&row.id);
-            let side = IconButtonSize::Small.side();
-            let chevron = row.has_children.then(|| {
-                let (icon, name) = if open {
-                    ("chevron.down", "Hide Folders")
-                } else {
-                    ("chevron.right", "Show Folders")
-                };
-                IconButton::new(
-                    SharedString::from(format!("open-{}", row.id)),
-                    icon,
-                    name,
-                    r,
-                )
-                .size(IconButtonSize::Small)
-                .on_click(cx.listener(move |this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.toggle_folder(&toggle, cx);
-                }))
-            });
-            let lead = div()
-                .pl(px(row.depth as f32 * space::BLOCK))
-                .flex()
-                .items_center()
-                .gap(px(space::TIGHT))
-                .when(nested, |d| d.child(div().size(px(side)).children(chevron)))
-                .child(
-                    Icon::new("folder")
-                        .size(TextRole::Body.size())
-                        .color(ink(r.icon)),
-                );
-            MenuRow::new(
-                SharedString::from(format!("folder-{}", row.id)),
-                row.title,
-                r,
-            )
-            .role(gpui::Role::TreeItem)
-            .lead(lead)
-            .selected(self.folder.as_ref() == Some(&row.id))
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.folder = Some(choose.clone());
-                cx.notify();
-            }))
+        let (choose, toggle) = (cx.entity(), cx.entity());
+        let tree = FolderTree::new(
+            "dialog-tree",
+            r,
+            rows,
+            |id| FolderState {
+                chosen: self.folder.as_deref() == Some(id),
+                open: self.expanded.contains(id),
+                aimed: false,
+            },
+            &self.tree_scroll,
+            move |id, cx| {
+                choose.update(cx, |this, cx| {
+                    this.folder = Some(id.to_owned());
+                    cx.notify();
+                });
+            },
+            move |id, cx| toggle.update(cx, |this, cx| this.toggle_folder(id, cx)),
+        );
+        let tree = tree.dress(|d| {
+            d.min_h(px(ListRow::HEIGHT * 3.))
+                .max_h(px(TREE_HEIGHT))
+                .p(px(space::TIGHT))
         });
-        well(r)
-            .child(
-                div()
-                    .id("dialog-tree")
-                    .min_h(px(MenuRow::HEIGHT * 3.))
-                    .max_h(px(TREE_HEIGHT))
-                    .overflow_y_scroll()
-                    .p(px(space::TIGHT))
-                    .children(rows),
-            )
-            .into_any_element()
+        well(r).child(tree).into_any_element()
     }
 
     /// Adds, edits or renames a bookmark or a folder, in the middle of the window.

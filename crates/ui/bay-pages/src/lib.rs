@@ -1,4 +1,4 @@
-//! History, Bookmarks and Downloads share a per-window registry with app-contributed pages.
+//! History and Bookmarks share a per-window registry with app-contributed pages; downloads are the Library's.
 //! Each tab keeps its own search and selection until it closes or changes page.
 
 pub mod bookmark_dialog;
@@ -6,71 +6,86 @@ mod bookmarks;
 pub mod clear_data;
 pub mod downloads;
 pub mod downloads_panel;
+mod folder_tree;
 mod history;
 pub mod tidy_name;
 
 use std::collections::HashMap;
 
 use bay_theme::Theme;
-use bay_theme::form::form_colors;
-use bay_widgets::text_input::TextInput;
-use bay_widgets::{Icon, MenuItem, color};
+use bay_theme::design::{Roles, corner, space};
+use bay_widgets::MenuItem;
+use bay_widgets::ui::letter_tile;
 use gpui::{
-    AnyElement, AnyView, App, AppContext, Div, Entity, IntoElement, ParentElement, SharedString,
-    Styled, Window, div, prelude::FluentBuilder, px,
+    AnyElement, AnyView, App, AppContext, FocusHandle, InteractiveElement, IntoElement,
+    ParentElement, Styled, Window, px,
 };
 
 mod host;
 use bay_host::HostExt;
 pub use host::{Host, PagesHost};
 
-/// The pages a window's tabs show, by tab, and which page each is.
+/// The pages a window's tabs show, by tab.
 #[derive(Default)]
-pub struct Pages(HashMap<String, (&'static str, AnyView)>);
+pub struct Pages(HashMap<String, Page>);
+
+struct Page {
+    name: &'static str,
+    view: AnyView,
+    /// Holds the keyboard until something in the page takes it, so that Tab starts at the page's first control.
+    focus: FocusHandle,
+}
 
 impl Pages {
-    /// The view for the tab's page, made the first time it shows.
-    pub fn view(
+    /// Makes the tab's page the first time it shows.
+    pub fn open(
         &mut self,
         host: &Host,
         window_id: &str,
         tab_id: &str,
-        page: &'static str,
+        name: &'static str,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<AnyView> {
-        if let Some((shown, view)) = self.0.get(tab_id)
-            && *shown == page
-        {
-            return Some(view.clone());
+    ) {
+        if self.0.get(tab_id).is_some_and(|page| page.name == name) {
+            return;
         }
-        let view: AnyView = match page {
+        let view: AnyView = match name {
             "history" => cx
                 .new(|cx| history::HistoryPage::new(host.clone(), window_id, tab_id, window, cx))
                 .into(),
             "bookmarks" => cx
                 .new(|cx| bookmarks::BookmarksPage::new(host.clone(), window_id, window, cx))
                 .into(),
-            "downloads" => cx
-                .new(|cx| downloads::DownloadsPage::new(host.clone(), window_id, window, cx))
-                .into(),
-            _ => host.extra_page(page, window_id, tab_id, window, cx)?,
+            _ => match host.extra_page(name, window_id, tab_id, window, cx) {
+                Some(view) => view,
+                None => return,
+            },
         };
-        self.0.insert(tab_id.to_owned(), (page, view.clone()));
-        Some(view)
+        let focus = cx.focus_handle();
+        self.0.insert(tab_id.to_owned(), Page { name, view, focus });
     }
 
-    /// The view made for the tab's page, if that page has one.
-    pub fn get(&self, tab_id: &str, page: &str) -> Option<AnyView> {
-        self.0
-            .get(tab_id)
-            .filter(|(shown, _)| *shown == page)
-            .map(|(_, view)| view.clone())
+    /// The tab's page as drawn, if it has one.
+    pub fn element(&self, tab_id: &str, name: &str) -> Option<AnyElement> {
+        let page = self.0.get(tab_id).filter(|page| page.name == name)?;
+        Some(
+            gpui::div()
+                .size_full()
+                .track_focus(&page.focus)
+                .child(page.view.clone())
+                .into_any_element(),
+        )
+    }
+
+    /// What takes the keyboard when the tab comes to the front, if it shows one of these pages.
+    pub fn focus_handle(&self, tab_id: &str) -> Option<FocusHandle> {
+        self.0.get(tab_id).map(|page| page.focus.clone())
     }
 
     /// Pages whose tab went or shows something else are let go.
     pub fn keep(&mut self, still: impl Fn(&str, &str) -> bool) {
-        self.0.retain(|tab, (page, _)| still(tab, page));
+        self.0.retain(|tab, page| still(tab, page.name));
     }
 }
 
@@ -100,212 +115,31 @@ fn window_theme(
     bay_theme::theme_for_rc(&bay_theme::theme_key(browser, window_id, None, &look))
 }
 
-/// A page's header (PageLayout.tsx PageHeader): its title, the search field in the middle, its actions at the end.
-pub fn page_header(
-    theme: &Theme,
-    title: &str,
-    search: AnyElement,
-    actions: Vec<AnyElement>,
-) -> Div {
-    div()
-        .h(px(64.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .px(px(24.))
-        .gap(px(16.))
-        .child(
-            div()
-                .w(px(200.))
-                .text_size(px(22.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_primary))
-                .child(SharedString::from(title.to_owned())),
-        )
-        .child(
-            div()
-                .flex_1()
-                .flex()
-                .justify_center()
-                .child(div().w_full().max_w(px(480.)).child(search)),
-        )
-        .child(
-            div()
-                .w(px(200.))
-                .flex()
-                .justify_end()
-                .items_center()
-                .gap(px(8.))
-                .children(actions),
-        )
-}
-
-/// A page's icon from the engine (Favicon), else its host's initial tile.
+/// A page's icon from the engine, else its site's first letter.
 pub fn page_favicon(
     host: &dyn bay_host::AppHost,
     profile: &str,
     url: &str,
     icon: Option<&str>,
-    theme: &Theme,
+    roles: &Roles,
     cx: &mut App,
 ) -> AnyElement {
-    match host.profile_icon(profile, url, icon, cx) {
-        Some(image) => gpui::img(image)
-            .size(px(16.))
-            .rounded(px(3.))
-            .into_any_element(),
-        None => host.bundled_icon(url, theme.dark).map_or_else(
-            || favicon_fallback(url, theme),
-            |image| gpui::img(image).size(px(16.)).into_any_element(),
-        ),
-    }
-}
-
-/// "N selected", beside a page's actions while rows are picked.
-pub fn selected_count(theme: &Theme, count: usize) -> AnyElement {
-    div()
-        .text_size(px(12.))
-        .text_color(color(&theme.text_secondary))
-        .child(SharedString::from(format!("{count} selected")))
-        .into_any_element()
-}
-
-/// FaviconFallback's host initial tile, while the engine has no icon for the page.
-pub fn favicon_fallback(url: &str, theme: &Theme) -> AnyElement {
-    let initial = bay_runtime::history_page::favicon_initial(url);
-    if initial.is_empty() {
-        return Icon::new("globe")
-            .size(13.)
-            .color(color(&theme.text_secondary))
-            .into_any_element();
-    }
-    div()
-        .size(px(16.))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .child(
-            div()
-                .size(px(14.))
-                .rounded(px(4.48))
-                .flex()
-                .items_center()
-                .justify_center()
-                .bg(color(if theme.dark { "#F7F5FF33" } else { "#00000021" }))
-                .text_size(px(9.))
-                .line_height(px(14.))
-                .font_weight(gpui::FontWeight::SEMIBOLD)
-                .text_color(color(&theme.text_secondary))
-                .child(SharedString::from(initial)),
+    let framed = |image| {
+        gpui::img(image)
+            .flex_none()
+            .size(px(space::BLOCK))
+            .rounded(px(corner::MARK))
+            .into_any_element()
+    };
+    host.profile_icon(profile, url, icon, cx)
+        .or_else(|| host.bundled_icon(url, roles.dark))
+        .map_or_else(
+            || {
+                let letter = bay_runtime::history_page::favicon_initial(url);
+                letter_tile(roles, &letter, space::BLOCK).into_any_element()
+            },
+            framed,
         )
-        .into_any_element()
-}
-
-/// A page's search field in the window's colours (SearchField).
-pub fn style_search(field: &Entity<TextInput>, theme: &Theme, cx: &mut App) {
-    field.update(cx, |field, cx| {
-        field.style(color(&theme.text_tertiary).into(), 13., cx);
-        field.set_metrics(16., 0., cx);
-        field.set_ink(
-            color(&theme.text_primary).into(),
-            color(&theme.selection).into(),
-            cx,
-        );
-    });
-}
-
-/// The search field's frame (SearchField): a magnifier and the field in a rounded box.
-pub fn search_box(theme: &Theme, field: AnyElement) -> AnyElement {
-    let form = form_colors(theme.dark);
-    div()
-        .h(px(bay_theme::form::SEARCH_HEIGHT))
-        .px(px(bay_theme::form::FIELD_PADDING))
-        .flex()
-        .items_center()
-        .gap(px(6.))
-        .rounded(px(bay_theme::form::SEARCH_RADIUS))
-        .bg(color(form.field))
-        .border(px(1.))
-        .border_color(color(form.field_border))
-        .child(
-            div()
-                .size(px(14.))
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    Icon::new("magnifyingglass")
-                        .size(12.)
-                        .color(color(&theme.text_secondary)),
-                ),
-        )
-        .child(div().flex_1().min_w_0().text_size(px(13.)).child(field))
-        .into_any_element()
-}
-
-/// Nothing to list (PageLayout.tsx EmptyState).
-pub fn empty_state(theme: &Theme, icon: &str, title: &str, subtitle: Option<&str>) -> AnyElement {
-    empty_state_sized(theme, icon, 30., 40., title, subtitle)
-}
-
-/// EmptyState with its symbol's size and the box it sits in (History and Downloads 30 in 40, Bookmarks 26 in 36).
-pub fn empty_state_sized(
-    theme: &Theme,
-    icon: &str,
-    size: f32,
-    frame: f32,
-    title: &str,
-    subtitle: Option<&str>,
-) -> AnyElement {
-    empty_lines(
-        div()
-            .flex_1()
-            .flex()
-            .flex_col()
-            .items_center()
-            .justify_center()
-            .pb(px(80.))
-            .gap(px(8.))
-            .line_height(gpui::relative(1.2))
-            .child(
-                div()
-                    .size(px(frame))
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        Icon::new(icon)
-                            .size(size)
-                            .color(color(&theme.text_tertiary)),
-                    ),
-            ),
-        theme,
-        title,
-        subtitle,
-    )
-    .into_any_element()
-}
-
-/// EmptyState's title, and its subtitle under it.
-pub fn empty_lines(d: Div, theme: &Theme, title: &str, subtitle: Option<&str>) -> Div {
-    d.child(
-        div()
-            .text_size(px(15.))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            .text_color(color(&theme.text_secondary))
-            .child(SharedString::from(title.to_owned())),
-    )
-    .when_some(subtitle, |d, subtitle| {
-        d.child(
-            div()
-                .max_w(px(360.))
-                .text_center()
-                .text_size(px(13.))
-                .text_color(color(&theme.text_tertiary))
-                .child(SharedString::from(subtitle.to_owned())),
-        )
-    })
 }
 
 /// Shows a menu in the window; its choice comes back while the host and the window are still there.

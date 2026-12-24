@@ -328,28 +328,6 @@ impl EngineLink {
         }
     }
 
-    /// Pauses, resumes or cancels a download (nn_downloads_pause, _resume, _cancel), in the profile that has it.
-    pub fn download_command(&self, b: &Browser, command: &str, id: &str) {
-        let profile = b
-            .downloads
-            .iter()
-            .find(|d| d.id == id)
-            .and_then(|d| {
-                d.extra
-                    .get("engineProfile")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| d.profile.clone())
-            })
-            .unwrap_or_default();
-        self.send(
-            &format!("nn_downloads_{command}"),
-            &profile,
-            json!({ "id": id }),
-            |_| {},
-        );
-    }
-
     fn read_history(&self, profile: &str) {
         let to = self.sender.clone();
         let owner = profile.to_owned();

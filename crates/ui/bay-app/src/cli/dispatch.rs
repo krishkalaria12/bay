@@ -17,6 +17,7 @@ use bay_runtime::control::{
 };
 use bay_runtime::library::doc::easel_url;
 use bay_runtime::prompts::dialog::ConfirmOptions;
+use bay_state::model::Download;
 use gpui::{App, Entity};
 use serde_json::{Map, Value, json};
 
@@ -707,21 +708,9 @@ fn dispatch_download_action(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mu
         return;
     };
     match ctx.method.as_str() {
-        "downloads.pause" => {
-            let sh = shell.read(cx);
-            sh.engine.download_command(&sh.store, "pause", &id);
-            ctx.ok(json!({ "ok": true, "id": id }));
-        }
-        "downloads.resume" => {
-            let sh = shell.read(cx);
-            sh.engine.download_command(&sh.store, "resume", &id);
-            ctx.ok(json!({ "ok": true, "id": id }));
-        }
-        "downloads.cancel" => {
-            let sh = shell.read(cx);
-            sh.engine.download_command(&sh.store, "cancel", &id);
-            ctx.ok(json!({ "ok": true, "id": id }));
-        }
+        "downloads.pause" => download_command(ctx, shell, &dl, "pause", cx),
+        "downloads.resume" => download_command(ctx, shell, &dl, "resume", cx),
+        "downloads.cancel" => download_command(ctx, shell, &dl, "cancel", cx),
         "downloads.reveal" => {
             if dl.path.is_empty() {
                 ctx.err(ControlError::failed("Download has no saved file path."));
@@ -732,6 +721,25 @@ fn dispatch_download_action(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mu
         }
         _ => ctx.err(ControlError::unknown_method(&ctx.method)),
     }
+}
+
+/// Answers once the engine has paused, resumed or canceled the download.
+fn download_command(
+    ctx: DispatchContext,
+    shell: &Entity<Shell>,
+    dl: &Download,
+    command: &str,
+    cx: &mut App,
+) {
+    let host = crate::pages_host::host(shell);
+    let id = dl.id.clone();
+    let done = Box::new(
+        move |result: Result<(), String>, _: &mut App| match result {
+            Ok(()) => ctx.ok(json!({ "ok": true, "id": id })),
+            Err(message) => ctx.err(ControlError::failed(message)),
+        },
+    );
+    bay_pages::downloads::actions::command(&host, dl, command, cx, done);
 }
 
 fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {

@@ -1245,6 +1245,9 @@ pub fn open_from_page(b: &mut Browser, tab_id: &str, request: OpenRequest) {
     }
 }
 
+/// Where `bay://downloads` goes: the Library's Downloads.
+const DOWNLOADS_PAGE: &str = "bay://library?q=downloads";
+
 /// A tab going to one of the app's pages takes its address and title, with nothing loading and no Back or Forward
 /// (tabCommands.ts syncInternalPage). False when it already had them, or isn't going to one. An Easel keeps the page's
 /// own title until the Library comes.
@@ -1256,6 +1259,10 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
     let Some(page) = bay_state::model::internal_page_of(url) else {
         return false;
     };
+    if page == "downloads" {
+        b.navigate(tab_id, DOWNLOADS_PAGE, false);
+        return sync_internal_page(b, tab_id);
+    }
     let title = bay_state::model::INTERNAL_PAGES
         .iter()
         .find(|(id, _)| *id == page)
@@ -1287,6 +1294,9 @@ pub fn sync_internal_page(b: &mut Browser, tab_id: &str) -> bool {
 
 /// One of the app's own pages in the window: the tab already showing it, else a new one (pages/pageUrls.ts).
 pub fn open_internal_page(b: &mut Browser, window_id: &str, page: &str) {
+    if page == "downloads" {
+        return crate::library::actions::open_library_page(b, window_id, Some("downloads"));
+    }
     let existing = b.view_tab_ids(window_id, None).into_iter().find(|id| {
         b.tabs
             .get(id)

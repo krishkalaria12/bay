@@ -62,7 +62,7 @@ pub fn start(cx: &mut App) {
         what: &str,
     ) -> (T, Option<String>) {
         match read {
-            Some(Err(e)) => (T::default(), Some(format!("Couldn't read {what}: {e}"))),
+            Some(Err(e)) => (T::default(), Some(format!("Couldn’t read {what}: {e}"))),
             Some(Ok(doc)) => (doc, None),
             None => (T::default(), None),
         }
@@ -93,7 +93,7 @@ pub fn change(cx: &mut App, edit: impl FnOnce(&mut LibraryData) -> bool) -> bool
     if let Some(dir) = data_dir()
         && let Err(e) = state.data.save(&dir)
     {
-        eprintln!("bay: library.json couldn't be written: {e}");
+        eprintln!("bay: library.json couldn’t be written: {e}");
     }
     cx.refresh_windows();
     true
@@ -109,7 +109,7 @@ pub fn change_boosts(cx: &mut App, edit: impl FnOnce(&mut BoostsDoc) -> bool) {
     if let Some(dir) = data_dir()
         && let Err(e) = state.boosts.save(&dir)
     {
-        eprintln!("bay: boosts.json couldn't be written: {e}");
+        eprintln!("bay: boosts.json couldn’t be written: {e}");
     }
     bay_platform::boosts::set_boosts(&bay_runtime::boosts::engine_boosts(&state.boosts.0));
     cx.refresh_windows();
@@ -358,7 +358,7 @@ pub fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
 
 /// A copy of the image in Downloads (saveCaptureImage).
 fn save_to_downloads(media: &LibraryMedia) -> Result<(), String> {
-    let dir = downloads_dir().ok_or("The image couldn't be saved to Downloads.")?;
+    let dir = downloads_dir().ok_or("The image couldn’t be saved to Downloads.")?;
     let ext = Path::new(&media.path)
         .extension()
         .and_then(|e| e.to_str())
@@ -369,7 +369,7 @@ fn save_to_downloads(media: &LibraryMedia) -> Result<(), String> {
         .unwrap_or(&media.name);
     std::fs::copy(&media.path, free_path(&dir, name, ext))
         .map(|_| ())
-        .map_err(|_| "The image couldn't be saved to Downloads.".into())
+        .map_err(|_| "The image couldn’t be saved to Downloads.".into())
 }
 
 /// Copies an image into the Library's own folder as a PNG (EaselFiles.retain): its path and size.
@@ -404,15 +404,10 @@ fn rand_id() -> u64 {
     h.finish()
 }
 
-/// Import Images…: the chosen files kept in the Library; how many couldn't be (importMediaFiles).
-pub(crate) fn import_media(
-    host: &Host,
-    window_id: &str,
-    cx: &mut App,
-    done: impl FnOnce(usize, &mut App) + 'static,
-) {
+/// Import Images…: the chosen files kept in the Library; a toast says how many couldn't be.
+pub(crate) fn import_media(host: &Host, window_id: &str, cx: &mut App) {
     if library_window(host, Some(window_id), cx).is_none() {
-        return done(0, cx);
+        return;
     }
     let parent = bay_platform::services::ServiceParent::capture(cx, Some(window_id));
     let (host, window_id) = (host.clone(), window_id.to_owned());
@@ -421,7 +416,18 @@ pub(crate) fn import_media(
         |done| bay_platform::files::choose_files(parent, done),
         move |files, cx| {
             let failed = import_media_files(&host, &window_id, files, cx);
-            done(failed, cx);
+            if failed == 0 {
+                return;
+            }
+            let files = if failed == 1 {
+                "One file".to_owned()
+            } else {
+                format!("{failed} files")
+            };
+            let toast = bay_host::Toast::plain("Couldn’t Import Images").message(format!(
+                "{files} couldn’t be imported. Choose image files that are on this computer."
+            ));
+            crate::show(cx, &window_id, toast);
         },
     );
 }
@@ -462,7 +468,7 @@ fn import_media_files(host: &Host, window_id: &str, files: Vec<String>, cx: &mut
 
 /// Opens a media file in its app (openMediaFile); a toast says when it can't.
 pub(crate) fn open_media_file(path: &str, window_id: &str, cx: &mut App) {
-    bay_platform::files::open_with_feedback(path, window_id, "Couldn't Open Image", cx);
+    bay_platform::files::open_with_feedback(path, window_id, "Couldn’t Open Image", cx);
 }
 
 /// A media card's menu (mediaMenu); what goes wrong is said in a toast.
@@ -512,7 +518,7 @@ fn run_media_menu(host: &Host, window_id: &str, media: &LibraryMedia, cx: &mut A
                                     crate::show(
                                         cx,
                                         &window,
-                                        bay_host::Toast::plain("Couldn't Copy Image")
+                                        bay_host::Toast::plain("Couldn’t Copy Image")
                                             .message("The image is unavailable."),
                                     );
                                 }
@@ -560,7 +566,7 @@ fn run_media_menu(host: &Host, window_id: &str, media: &LibraryMedia, cx: &mut A
                 crate::show(
                     cx,
                     window_id,
-                    bay_host::Toast::plain("Couldn't Complete Media Action").message(message),
+                    bay_host::Toast::plain("Couldn’t Complete Media Action").message(message),
                 );
             }
         },
@@ -855,7 +861,7 @@ pub fn export_pinned(host: &Host, window: &str, space: &str, choice: &str, cx: &
                 bay_host::Toast::plain(if done == true {
                     "Pinned Tabs Exported"
                 } else {
-                    "Couldn't Export Pinned Tabs"
+                    "Couldn’t Export Pinned Tabs"
                 }),
             )
         });
