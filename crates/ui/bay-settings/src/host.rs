@@ -81,6 +81,9 @@ pub trait SettingsHost: bay_host::AppHost {
     /// Settings showed a pane.
     fn pane_shown(&self, pane: &str);
     fn sharing_error(&self) -> Option<String>;
+    /// Whether this copy is counted once a day; a choice apart from sharing.
+    fn daily_count(&self) -> bool;
+    fn set_daily_count(&self, on: bool, cx: &mut App);
     fn diagnostic_id(&self) -> Option<String>;
     fn reset_diagnostic_id(&self, cx: &mut App);
     fn export_diagnostics(&self, cx: &mut App);

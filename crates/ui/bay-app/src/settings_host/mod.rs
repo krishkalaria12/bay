@@ -211,6 +211,12 @@ impl SettingsHost for ShellHost {
     fn sharing_error(&self) -> Option<String> {
         crate::telemetry::error()
     }
+    fn daily_count(&self) -> bool {
+        crate::telemetry::daily_count()
+    }
+    fn set_daily_count(&self, on: bool, cx: &mut App) {
+        crate::telemetry::set_daily_count(on, cx);
+    }
 
     fn extensions(&self, profile: &str, cx: &App) -> Option<Vec<Extension>> {
         crate::extensions::list(cx, profile)

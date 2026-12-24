@@ -2091,9 +2091,12 @@ impl Shell {
                 }
                 let payload = serde_json::from_str(&json).unwrap_or_default();
                 let event = PageEvent::parse(&name, &payload);
-                crate::diagnostics::page_event(token, &event, &payload, || {
-                    bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
-                });
+                let counted = self.nonprivate_tab(&tab_id).is_some();
+                if counted {
+                    crate::diagnostics::page_event(token, &event, &payload, || {
+                        bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
+                    });
+                }
                 if let PageEvent::Navigation(report) = &event
                     && let Some(live) = self.live.get_mut(&tab_id)
                 {
@@ -2170,7 +2173,8 @@ impl Shell {
                     crate::capture::page_message(self, &tab_id, &payload, cx);
                     crate::boosts::page_message(self, &tab_id, &payload, cx);
                 }
-                if name == "pictureInPicture"
+                if counted
+                    && name == "pictureInPicture"
                     && payload["active"] == true
                     && !self.media.state.pip_open.contains_key(&tab_id)
                 {

@@ -370,6 +370,14 @@ struct Env {
     resolve: ResolveInput,
 }
 
+/// A number of regular tabs, windows and spaces, for usage counts: never private ones or peeks.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Tally {
+    pub tabs: usize,
+    pub windows: usize,
+    pub spaces: usize,
+}
+
 /// The browser's state: spaces, windows, tabs and what was closed, as the TypeScript `BrowserState` holds them.
 pub struct Browser {
     pub spaces: IndexMap<String, Space>,
@@ -433,6 +441,8 @@ pub struct Browser {
     pub app_dark: bool,
     /// The session's fields this build doesn't model.
     pub extra: Extra,
+    /// Opened by use since launch; only grows. Never saved.
+    opened: Tally,
     env: Env,
 }
 
@@ -496,6 +506,7 @@ impl Browser {
             removed_downloads: Vec::new(),
             app_dark: true,
             extra: Extra::new(),
+            opened: Tally::default(),
             env: Env {
                 clock,
                 launch,
@@ -507,6 +518,33 @@ impl Browser {
         };
         browser.hydrate(Session::default(), false);
         browser
+    }
+
+    /// The tabs, windows and spaces opened by use since launch. A restored session, synced and imported tabs, moves
+    /// and the blank tab Bay puts in an emptied window aren't in it.
+    pub fn opened(&self) -> Tally {
+        self.opened
+    }
+
+    /// The tabs, windows and spaces there are now.
+    pub fn regular_counts(&self) -> Tally {
+        Tally {
+            tabs: self
+                .tabs
+                .values()
+                .filter(|t| t.peek_of.is_none() && !is_incognito_space(&t.space_id))
+                .count(),
+            windows: self.windows.values().filter(|w| !w.incognito).count(),
+            spaces: self.spaces.len(),
+        }
+    }
+
+    /// Makes a change whose new tabs, windows and spaces aren't in `opened`.
+    pub fn uncounted<R>(&mut self, change: impl FnOnce(&mut Self) -> R) -> R {
+        let opened = self.opened;
+        let result = change(self);
+        self.opened = opened;
+        result
     }
 
     /// The time, in milliseconds since 1970.

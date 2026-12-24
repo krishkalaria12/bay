@@ -396,7 +396,7 @@ impl Browser {
             match shown {
                 Some(tab) => self.activate_in(&tab, Some(&id)),
                 None => {
-                    self.with_new_tab(&id, &NewTab::default());
+                    self.with_blank_tab(&id, &NewTab::default());
                 }
             }
         }

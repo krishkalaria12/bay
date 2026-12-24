@@ -51,6 +51,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
 
     var visible by mutableStateOf(false)
     private var telemetrySharing by mutableStateOf(app.telemetry.sharing())
+    private var dailyCount by mutableStateOf(app.telemetry.dailyCount())
 
     /** The saved sign-ins Settings › Passwords lists, read when Settings opens and after one is forgotten. */
     private var logins by mutableStateOf<List<bay.core.LoginSummary>>(emptyList())
@@ -117,6 +118,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
                 builtInEngines().map { EngineChoice(it.id, it.name) },
                 blockerDetail,
                 telemetrySharing,
+                dailyCount,
                 strings.t("settings.wallpapers.${prefs.wallpaper.name.lowercase()}"),
                 strings.t(appIcon.label),
                 LanguageState(strings.saved, strings.locale, strings.device),
@@ -171,6 +173,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
             is SettingsAction.ChooseEngine -> app.dispatch(Action.SearchEngine(action.id, null))
             is SettingsAction.SetArchiveAfterDays -> app.dispatch(Action.ArchiveDays(action.days))
             is SettingsAction.SetTelemetry -> telemetrySharing = app.telemetry.setSharing(action.on, AppModel.now())
+            is SettingsAction.SetDailyCount -> dailyCount = app.telemetry.setDailyCount(action.on, AppModel.now())
             is SettingsAction.SetBlockContent -> app.dispatch(Action.BlockContent(action.on))
             is SettingsAction.ResumeBlocking -> app.dispatch(Action.PauseBlocking(action.host, false))
             is SettingsAction.SetLockPrivateTabs -> app.dispatch(Action.LockPrivateTabs(action.on))

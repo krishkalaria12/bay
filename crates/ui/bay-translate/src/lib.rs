@@ -425,7 +425,13 @@ fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
         s.tabs.revert(tab);
         s.progress.start(tab, &window, generation);
     });
-    let period = host.sharing_period();
+    let private = host
+        .store(cx)
+        .windows
+        .get(&window)
+        .is_none_or(|w| w.incognito);
+    // A private window's translations aren't counted.
+    let period = host.sharing_period().filter(|_| !private);
     let (host, tab, target) = (host.clone(), tab.to_owned(), target.to_owned());
     cx.spawn(async move |cx| {
         let outcome = run(&host, &tab, &target, generation, period, cx).await;

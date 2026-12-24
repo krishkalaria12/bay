@@ -1,7 +1,7 @@
 //! Successful UI transitions and asynchronous feature outcomes. Callers keep
 //! profile, page and extension identifiers local to the feature that owns them.
 use crate::{
-    diagnostics::{add, hit},
+    diagnostics::{self, hit},
     telemetry,
 };
 use bay_state::{
@@ -10,6 +10,11 @@ use bay_state::{
 };
 use serde_json::json;
 
+/// Whether what happens in the window may be counted: never in a private one.
+pub fn counted(b: &Browser, window: &str) -> bool {
+    b.windows.get(window).is_some_and(|w| !w.incognito)
+}
+
 pub fn split(
     b: &mut Browser,
     source: &'static str,
@@ -17,10 +22,10 @@ pub fn split(
     pane: OpenPane,
 ) -> Result<(String, String), PaneRefused> {
     let result = b.open_split_pane(window, pane)?;
-    if source != "command" {
-        hit("splits_opened");
-    }
-    if b.windows.get(window).is_some_and(|w| !w.incognito) {
+    if counted(b, window) {
+        if source != "command" {
+            hit("splits_opened");
+        }
         telemetry::record("split_view_opened", json!({"source":source}));
     }
     Ok(result)
@@ -108,7 +113,7 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         }
         LibrarySave { saved: false } => hit("library_saves_failed"),
         LibrarySave { saved: true } => hit("library_saves_recovered"),
-        PasswordsNotImported(count) => add("passwords_not_imported", count as u64),
+        PasswordsNotImported(count) => diagnostics::add("passwords_not_imported", count as u64),
         PasswordChangeFailed => hit("password_changes_failed"),
     }
 }
@@ -123,6 +128,8 @@ pub fn new_folder(
     before: Option<&str>,
 ) -> Option<String> {
     let id = b.new_pinned_folder(window, tabs, name, parent, space, before)?;
-    hit("folders_created");
+    if counted(b, window) {
+        hit("folders_created");
+    }
     Some(id)
 }

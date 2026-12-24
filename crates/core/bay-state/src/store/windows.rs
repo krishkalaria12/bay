@@ -127,6 +127,7 @@ impl Browser {
 
     pub(crate) fn with_window(&mut self, w: BrowserWindow) {
         let id = w.id.clone();
+        self.opened.windows += usize::from(!w.incognito);
         self.windows.insert(id.clone(), w);
         self.window_order.push(id.clone());
         self.ui.focus_order.insert(0, id.clone());
@@ -409,7 +410,7 @@ impl Browser {
                     background: true,
                     ..Default::default()
                 };
-                let Some(id) = self.with_new_tab(window_id, &options) else {
+                let Some(id) = self.with_blank_tab(window_id, &options) else {
                     return;
                 };
                 id

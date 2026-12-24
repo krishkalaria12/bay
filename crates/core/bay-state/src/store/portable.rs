@@ -191,13 +191,15 @@ impl Browser {
             grain: JsNumber(t.grain),
             extra: Default::default(),
         });
-        let space_id = self.create_space(
-            &name,
-            Some(&file.color),
-            Some(theme),
-            file.icon.as_deref(),
-            None,
-        );
+        let space_id = self.uncounted(|b| {
+            b.create_space(
+                &name,
+                Some(&file.color),
+                Some(theme),
+                file.icon.as_deref(),
+                None,
+            )
+        });
         let created_at = JsNumber(self.now());
         let folders: Vec<_> = file.folders.iter().map(|_| self.new_id("f")).collect();
         let mut pages = Vec::new();

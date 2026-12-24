@@ -1367,6 +1367,14 @@ fn privacy(ctx: &SettingsContext, words: &Words) -> Vec<SettingsSection> {
                     |on| SettingsAction::SetTelemetry { on },
                 )
                 .icon("shield"),
+                toggle(
+                    "dailyCount",
+                    "settings-daily-count",
+                    t("settings.dailyCount"),
+                    ctx.daily_count,
+                    |on| SettingsAction::SetDailyCount { on },
+                )
+                .detail(Some(t("settings.dailyCount.detail"))),
             ],
         )
         .title(Some(t("settings.telemetry.sent")))

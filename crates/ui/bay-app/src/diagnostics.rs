@@ -66,8 +66,9 @@ fn elapsed() -> u64 {
 pub fn context(b: &bay_state::Browser, system: System) {
     STATE.with_borrow_mut(|s| {
         s.system = system;
-        s.tabs = b.tabs.len();
-        s.windows = b.windows.len();
+        let there = b.regular_counts();
+        s.tabs = there.tabs;
+        s.windows = there.windows;
     });
 }
 fn pressure(system: System) -> &'static str {

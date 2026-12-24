@@ -5,9 +5,9 @@ use crate::{
     platform::{about, net},
 };
 use bay_runtime::telemetry::{
-    self as runtime, Client, DAILY_DOC, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids,
-    keys,
+    self as runtime, Client, Delivery, QUEUE_DOC, STATE_DOC, Worker, daily::Daily, ids, keys,
 };
+use bay_state::store::Tally;
 use gpui::App;
 use serde_json::{Value, json};
 use std::{cell::RefCell, path::PathBuf, time::Instant};
@@ -30,7 +30,8 @@ struct Telemetry {
     watch_clock: Instant,
     summary_at: Instant,
     last_pane: Option<String>,
-    observed: Option<[usize; 3]>,
+    /// The browser's opened counts when last read; what opened since is in `opened`.
+    observed: Option<Tally>,
     opened: [usize; 3],
     request: Option<(u64, net::RequestToken)>,
     daily_request: Option<net::RequestToken>,
@@ -123,8 +124,16 @@ impl Telemetry {
             return;
         }
         if result.is_err() {
+            let shared = self.client.saved.sharing;
             self.client.set_sharing(false, String::new(), now());
-            self.error=Some("Sharing stopped because the choice could not be saved. Check your data folder and free disk space.".to_owned());
+            self.error = Some(format!(
+                "{} could not be saved. Check your data folder and free disk space.",
+                if shared {
+                    "Sharing stopped because the choice"
+                } else {
+                    "The choice"
+                }
+            ));
             let _ = self.worker.save(
                 &mut self.client,
                 &self.daily,
@@ -147,15 +156,16 @@ impl Telemetry {
         self.launch = None;
     }
     fn observe(&mut self, b: &bay_state::Browser) {
-        let sizes = [b.tabs.len(), b.windows.len(), b.spaces.len()];
-        if let Some(previous) = self.observed.replace(sizes) {
-            for (i, n) in sizes.into_iter().enumerate() {
-                self.opened[i] += n.saturating_sub(previous[i]);
-            }
+        let now_opened = b.opened();
+        if let Some(previous) = self.observed.replace(now_opened) {
+            self.opened[0] += now_opened.tabs.saturating_sub(previous.tabs);
+            self.opened[1] += now_opened.windows.saturating_sub(previous.windows);
+            self.opened[2] += now_opened.spaces.saturating_sub(previous.spaces);
         }
         let today = ids::day(now());
         if self.client.saved.settings_day.as_ref() != Some(&today) {
-            self.record("settings_snapshot",json!({"setting_tabs":sizes[0],"setting_windows":sizes[1],"setting_spaces":sizes[2]}));
+            let there = b.regular_counts();
+            self.record("settings_snapshot",json!({"setting_tabs":there.tabs,"setting_windows":there.windows,"setting_spaces":there.spaces}));
             self.client.saved.settings_day = Some(today);
         }
     }
@@ -218,7 +228,7 @@ pub fn start() {
     });
     client.saved.last_version = resource["$app_version"].as_str().map(str::to_owned);
     client.saved.last_build = resource["$app_build"].as_str().map(str::to_owned);
-    let daily = Daily::read(read(DAILY_DOC).as_deref(), now, random_jitter());
+    let daily = Daily::read(runtime::read_daily(&dir).as_deref(), now, random_jitter());
     let Ok(worker) = Worker::start(dir) else {
         return;
     };
@@ -295,6 +305,9 @@ pub fn choice_epoch() -> u64 {
 pub fn sharing() -> bool {
     epoch().is_some()
 }
+pub fn daily_count() -> bool {
+    CLIENT.with_borrow(|c| c.as_ref().is_some_and(|c| c.daily.on()))
+}
 pub fn error() -> Option<String> {
     CLIENT.with_borrow(|c| c.as_ref()?.error.clone())
 }
@@ -355,6 +368,29 @@ pub fn set_sharing_from(on: bool, source: &str, cx: &mut App) {
     });
     notify_period();
     cx.refresh_windows();
+}
+
+pub fn set_daily_count(on: bool, cx: &mut App) {
+    start();
+    choose_daily(on);
+    cx.refresh_windows();
+}
+
+fn choose_daily(on: bool) {
+    if !on {
+        cancel_daily();
+    }
+    change(|c| {
+        if c.client.sealed() {
+            return;
+        }
+        c.daily.set_on(on, now());
+        c.save(true, false);
+        // A choice that couldn't be saved stays off, as sharing does.
+        if on && c.error.is_some() {
+            c.daily.set_on(false, now());
+        }
+    });
 }
 
 pub fn reset_id(cx: &mut App) {
@@ -460,6 +496,12 @@ fn cancel_request() {
     }
 }
 
+fn cancel_daily() {
+    if let Some(token) = CLIENT.with_borrow_mut(|c| c.as_mut()?.daily_request.take()) {
+        net::cancel_request(token);
+    }
+}
+
 fn post(body: &Value, done: impl FnOnce(u16) + 'static) -> Option<net::RequestToken> {
     let Some(url) = endpoint() else {
         change(|c| c.dry_runs += 1);
@@ -495,19 +537,17 @@ fn deliver() {
         if !c.daily.due(now) {
             return None;
         }
-        let body = c.daily.prepare(now, runtime::identity(now), &c.resource)?;
+        let sending = c.daily.prepare(now, runtime::identity(now), &c.resource)?;
         c.save(false, false);
-        Some(body)
+        Some(sending)
     });
-    if let Some(body) = daily {
-        let token = post(&body, |status| {
+    if let Some((ticket, body)) = daily {
+        let token = post(&body, move |status| {
             change(|c| {
-                if c.client.sealed() {
-                    return;
+                if !c.client.sealed() && c.daily.completed(ticket, status, now()) {
+                    c.daily_request = None;
+                    c.dirty();
                 }
-                c.daily_request = None;
-                c.daily.completed(status, now());
-                c.dirty();
             })
         });
         change(|c| c.daily_request = token);
@@ -599,12 +639,9 @@ pub fn prepare_quit() {
     expire_watch();
     diagnostics::flush();
     cancel_request();
-    let daily = CLIENT.with_borrow_mut(|c| c.as_mut()?.daily_request.take());
-    if let Some(token) = daily {
-        net::cancel_request(token);
-    }
+    cancel_daily();
     change(|c| {
-        c.daily.completed(0, now());
+        c.daily.interrupted(now());
         c.summarize(false);
         c.record(
             "app_session_ended",
@@ -631,7 +668,7 @@ pub fn resume_after_quit() {
 }
 
 pub fn describe() -> Value {
-    let mut state = json!({"sharing":sharing(),"askDone":ask_done(),"title":runtime::SHARING_TITLE,"summary":runtime::SHARING_SUMMARY,"error":error()});
+    let mut state = json!({"sharing":sharing(),"dailyCount":daily_count(),"askDone":ask_done(),"title":runtime::SHARING_TITLE,"summary":runtime::SHARING_SUMMARY,"error":error()});
     CLIENT.with_borrow(|c| {
         if let Some(c) = c {
             state["queued"] = json!(c.client.queued());
@@ -651,6 +688,7 @@ pub fn dev(request: &Value, cx: &mut App) {
         Some("share") => set_sharing_from(request["on"].as_bool().unwrap_or(false), "settings", cx),
         Some("dismiss") => dismiss_ask(cx),
         Some("freeze") => diagnostics::force_freeze(),
+        Some("daily") => set_daily_count(request["on"].as_bool().unwrap_or(false), cx),
         Some("flush") => {
             change(|c| {
                 c.summarize(true);
@@ -660,5 +698,118 @@ pub fn dev(request: &Value, cx: &mut App) {
             deliver();
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_state::{
+        Browser, DataDir,
+        store::{CreateWindow, NewTab},
+    };
+
+    struct Folder(PathBuf);
+    impl Folder {
+        fn new() -> Self {
+            let path = std::env::temp_dir().join(format!("bay-telemetry-{}", identity()));
+            std::fs::create_dir(&path).unwrap();
+            Self(path)
+        }
+    }
+    impl Drop for Folder {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// A client on its own folder, with sharing off. A debug build has no collector, so what would be posted
+    /// is a dry run.
+    fn client(dir: &Folder) -> Telemetry {
+        assert!(endpoint().is_none());
+        let at = Instant::now();
+        let dir = DataDir::new(&dir.0);
+        Telemetry {
+            client: Client::read(None, None),
+            daily: Daily::read(runtime::read_daily(&dir).as_deref(), now() - 60_000., 0),
+            worker: Worker::start(dir).unwrap(),
+            resource: json!({}),
+            launch: None,
+            launched_at: at,
+            watch_clock: at,
+            summary_at: at,
+            last_pane: None,
+            observed: None,
+            opened: [0; 3],
+            request: None,
+            daily_request: None,
+            dirty_since: None,
+            last_save: at,
+            error: None,
+            requests: 0,
+            dry_runs: 0,
+        }
+    }
+
+    fn sent() -> u64 {
+        CLIENT.with_borrow(|c| c.as_ref().map_or(0, |c| c.requests + c.dry_runs))
+    }
+
+    #[test]
+    fn with_sharing_off_only_the_daily_count_goes_and_with_both_off_nothing_does() {
+        let dir = Folder::new();
+        CLIENT.set(Some(client(&dir)));
+        assert!(daily_count() && !sharing());
+        change(|c| c.record("app_launched", json!({"previous_session":"none"})));
+        deliver();
+        assert_eq!(sent(), 1);
+
+        let dir = Folder::new();
+        CLIENT.set(Some(client(&dir)));
+        choose_daily(false);
+        change(|c| c.record("app_launched", json!({"previous_session":"none"})));
+        deliver();
+        assert_eq!(sent(), 0);
+        // The next launch and a new anonymous ID leave it off.
+        CLIENT.set(Some(client(&dir)));
+        change(|c| {
+            c.client.reset_id(identity(), identity(), now());
+            c.save(true, true);
+        });
+        deliver();
+        assert_eq!((daily_count(), sent()), (false, 0));
+        CLIENT.set(Some(client(&dir)));
+        assert!(!daily_count());
+        CLIENT.set(None);
+    }
+
+    #[test]
+    fn private_windows_and_peeks_change_no_count_and_a_quick_tab_counts_once() {
+        let dir = Folder::new();
+        let mut c = client(&dir);
+        let mut b = Browser::new(|raw, _| raw.to_owned());
+        let page = |url: &str| NewTab {
+            url: Some(url.into()),
+            ..Default::default()
+        };
+        let w = b.create_window(CreateWindow::default());
+        let tab = b.new_tab(&w, page("https://a.com")).unwrap();
+        c.observe(&b);
+        assert_eq!(c.opened, [0; 3]);
+
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        b.new_tab(&private, page("https://b.com"));
+        b.open_peek(&tab, "https://a.com/story", None, None)
+            .unwrap();
+        c.observe(&b);
+        assert_eq!(c.opened, [0; 3]);
+
+        let quick = b.new_tab(&w, page("https://c.com")).unwrap();
+        b.close_tab(&quick);
+        c.observe(&b);
+        assert_eq!(c.opened, [1, 0, 0]);
     }
 }

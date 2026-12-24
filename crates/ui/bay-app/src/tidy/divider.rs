@@ -207,7 +207,9 @@ pub fn divider(
 /// Clear (clearTabs.ts): every tab but the one shown is put away, as Clean Up does, and Recently Cleaned has them.
 /// Their rows break into pixels as they go.
 fn clear_tabs(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &mut App) {
-    crate::diagnostics::hit("tabs_cleared");
+    if crate::feature_metrics::counted(&shell.read(cx).store, window_id) {
+        crate::diagnostics::hit("tabs_cleared");
+    }
     // From the window itself: its handle can't be read while it runs this click.
     if let Some(view) = window.root::<BrowserWindow>().flatten() {
         view.update(cx, |view, cx| {

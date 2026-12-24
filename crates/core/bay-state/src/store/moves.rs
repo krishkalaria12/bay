@@ -695,7 +695,7 @@ impl Browser {
         match self.tab_to_show(&id, &space) {
             Some(shown) => self.activate_in(&shown, Some(&id)),
             None => {
-                self.with_new_tab(&id, &NewTab::default());
+                self.with_blank_tab(&id, &NewTab::default());
             }
         }
     }

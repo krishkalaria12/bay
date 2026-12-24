@@ -220,6 +220,10 @@ pub enum SettingsAction {
     SetTelemetry {
         on: bool,
     },
+    /// The daily count, a choice apart from sharing.
+    SetDailyCount {
+        on: bool,
+    },
     SetBlockContent {
         on: bool,
     },
@@ -379,6 +383,8 @@ pub struct SettingsContext {
     pub blocker_detail: String,
     #[serde(default)]
     pub telemetry_sharing: bool,
+    #[serde(default)]
+    pub daily_count: bool,
     /// The wallpaper's name, said on its row.
     pub wallpaper_name: String,
     /// The home screen icon's name, said on its row; none where the phone can't change it.

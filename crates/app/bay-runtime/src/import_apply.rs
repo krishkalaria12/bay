@@ -214,10 +214,12 @@ pub fn regular_window_id(b: &Browser) -> Option<String> {
 
 fn window_for(b: &mut Browser, space_id: &str) -> String {
     regular_window_id(b).unwrap_or_else(|| {
-        b.create_window(bay_state::store::CreateWindow {
-            space_id: Some(space_id.to_owned()),
-            background: true,
-            ..Default::default()
+        b.uncounted(|b| {
+            b.create_window(bay_state::store::CreateWindow {
+                space_id: Some(space_id.to_owned()),
+                background: true,
+                ..Default::default()
+            })
         })
     })
 }
@@ -270,18 +272,16 @@ fn open_tabs(b: &mut Browser, space_id: &str, tabs: &[TabDraft]) -> Vec<Option<S
                 "spaceId": space_id,
             }))
             .ok();
-            let id = b.new_tab(
-                &window_id,
-                NewTab {
-                    url: Some(t.url.clone()),
-                    background: true,
-                    space_id: Some(space_id.to_owned()),
-                    pinned: Some(t.pinned),
-                    snapshot,
-                    index,
-                    ..Default::default()
-                },
-            );
+            let options = NewTab {
+                url: Some(t.url.clone()),
+                background: true,
+                space_id: Some(space_id.to_owned()),
+                pinned: Some(t.pinned),
+                snapshot,
+                index,
+                ..Default::default()
+            };
+            let id = b.uncounted(|b| b.new_tab(&window_id, options));
             if let Some(tab) = id.as_ref().and_then(|id| b.tabs.get_mut(id)) {
                 tab.navigation = None;
                 if let Some(at) = t.last_active {
@@ -642,7 +642,7 @@ pub fn new_space(
     emoji: Option<&str>,
     share_with: Option<&str>,
 ) -> String {
-    b.create_space(name, profile_color_for(color), None, emoji, share_with)
+    b.uncounted(|b| b.create_space(name, profile_color_for(color), None, emoji, share_with))
 }
 
 /// Arc's rules for links from other apps, after the person's own, so theirs still win. `spaces` names the space each

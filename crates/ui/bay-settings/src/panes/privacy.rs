@@ -58,7 +58,9 @@ pub struct DnsSheet {
     error: Option<String>,
 }
 
-use bay_telemetry::{SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure};
+use bay_telemetry::{
+    DAILY_SUMMARY, DAILY_TITLE, SHARING_SUMMARY, SHARING_TITLE as SHARING_TOGGLE, disclosure,
+};
 const WHATS_SENT: &str = "What's Sent";
 
 pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &gpui::App) -> bool {
@@ -764,6 +766,18 @@ fn diagnostics(host: &Host, theme: &Theme, cx: &mut Context<SettingsWindow>) -> 
                     {
                         let host = host.clone();
                         move |_, _, cx| host.set_sharing(!host.sharing(), "settings", cx)
+                    },
+                ),
+                switch_row(
+                    theme,
+                    "daily-count",
+                    DAILY_TITLE,
+                    Some(DAILY_SUMMARY),
+                    host.daily_count(),
+                    true,
+                    {
+                        let host = host.clone();
+                        move |_, _, cx| host.set_daily_count(!host.daily_count(), cx)
                     },
                 ),
                 kit::pressable_row(
@@ -1493,7 +1507,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
     let body = vec![
         kit::sheet_title(WHATS_SENT),
         kit::note(
-            "Bay sends diagnostics to baybrowser.in while sharing is on. A separate daily count uses no install ID. Sending a problem report is always your choice.",
+            "Bay sends diagnostics to baybrowser.in while sharing is on, and one count a day while the daily count is on. With both off, it sends no usage data. Sending a problem report is always your choice.",
             12.,
             &theme.text_secondary,
         )
@@ -1514,7 +1528,7 @@ fn whats_sent_sheet(theme: &Theme, cx: &mut Context<SettingsWindow>) -> AnyEleme
             .gap(px(10.))
             .child(
                 kit::note(
-                    "Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning off sharing clears the pending diagnostics queue.",
+                    "Bay keeps events for 14 days, crashes, freezes and errors for 90 days, and report attachments for 180 days. Daily totals and reports are kept indefinitely. Turning either switch off clears what it hasn’t sent yet.",
                     11.5,
                     &theme.text_tertiary,
                 )

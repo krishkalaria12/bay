@@ -709,7 +709,9 @@ fn boosts(
                 ))
                 .build(theme)
                 .on_click(move |_, _, cx| {
-                    crate::diagnostics::hit("boosts_opened");
+                    if crate::feature_metrics::counted(&edit_shell.read(cx).store, &edit_window) {
+                        crate::diagnostics::hit("boosts_opened");
+                    }
                     crate::boosts::open(
                         &crate::library_host::host(&edit_shell),
                         &edit_window,
@@ -734,7 +736,9 @@ fn boosts(
         .icon("plus")
         .build(theme)
         .on_click(move |_, _, cx| {
-            crate::diagnostics::hit("boosts_opened");
+            if crate::feature_metrics::counted(&shell.read(cx).store, &window_id) {
+                crate::diagnostics::hit("boosts_opened");
+            }
             crate::boosts::open(
                 &crate::library_host::host(&shell),
                 &window_id,
@@ -1242,7 +1246,9 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
     };
     match id {
         "translate" => {
-            crate::diagnostics::hit("translate_opened");
+            if shell.read(cx).nonprivate_tab(tab_id).is_some() {
+                crate::diagnostics::hit("translate_opened");
+            }
             crate::translate::toggle(&crate::translate_host::host(shell), tab_id, cx)
         }
         "clear" => super::clear_data(shell, tab_id, false, cx),

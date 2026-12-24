@@ -696,7 +696,9 @@ fn list(
         ))
         .on_drop::<SidebarDrag>(cx.listener(move |this, drag: &SidebarDrag, _, cx| {
             if let Some(target) = this.sidebar.target.take() {
-                if !matches!(target.drop, bay_runtime::sidebar::Drop::None) {
+                if !matches!(target.drop, bay_runtime::sidebar::Drop::None)
+                    && crate::feature_metrics::counted(&shell.read(cx).store, &window_id)
+                {
                     crate::diagnostics::hit("sidebar_drops");
                 }
                 let (w, source) = (window_id.clone(), drag.source.clone());

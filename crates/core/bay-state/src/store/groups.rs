@@ -560,7 +560,7 @@ impl Browser {
         for w in windows {
             let view = self.view_tab_ids(&w, None);
             if !view.is_empty() && view.iter().all(|id| ids.contains(id)) {
-                self.with_new_tab(&w, &NewTab::default());
+                self.with_blank_tab(&w, &NewTab::default());
             }
         }
         self.remove_tabs(ids, false);

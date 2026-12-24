@@ -329,7 +329,7 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
             )
     } else {
         let host = view.host.clone();
-        let body = "Share anonymous crash reports and usage stats. A daily count is sent either way. What's Sent";
+        let body = "Share anonymous crash reports and usage stats. You can turn off the separate daily count in Settings. What's Sent";
         let link = body.len() - "What's Sent".len()..body.len();
         let text = gpui::StyledText::new(body).with_highlights([(
             link.clone(),
