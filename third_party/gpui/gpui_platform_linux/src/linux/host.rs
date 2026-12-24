@@ -9,7 +9,10 @@ use std::{
 
 use anyhow::Context as _;
 use calloop::{LoopHandle, channel};
-use gpui::{Platform, RunnableVariant};
+use futures::channel::oneshot;
+use gpui::{
+    ClipboardItem, ClipboardReadError, ForegroundExecutor, Platform, RunnableVariant, Task,
+};
 
 pub use super::host_schedule::LinuxHostStatus;
 use super::{
@@ -39,6 +42,15 @@ pub struct LinuxHostRegistration<'a> {
     pub status: LinuxHostStatus,
 }
 
+/// The clipboard of the process that embeds GPUI, whose display connection owns the selection.
+/// Called on the host UI thread, possibly while the application is borrowed: don't reenter it.
+pub trait LinuxHostClipboard {
+    /// Replaces the clipboard's contents with `text`.
+    fn write_text(&self, text: &str);
+    /// Reads the clipboard's text, answering `done` once the app that owns it has.
+    fn read_text(&self, done: Box<dyn FnOnce(Option<String>)>);
+}
+
 /// Drives an explicitly headless Linux GPUI platform from Chromium's UI scheduler.
 ///
 /// Create, launch, inspect, dispatch, shut down and drop on the same UI thread. This type
@@ -64,6 +76,13 @@ impl LinuxHostDriver {
             platform,
             readiness,
         })
+    }
+
+    /// Serves the clipboard through the host. Without one, copies go nowhere and pastes are empty.
+    /// Only text crosses; applications read it with `App::read_from_clipboard_async`.
+    pub fn set_clipboard(&self, clipboard: Rc<dyn LinuxHostClipboard>) {
+        let attached = self.platform.attached.as_ref().expect("attached platform");
+        attached.clipboard.replace(Some(clipboard));
     }
 
     /// Use with `Application::with_platform`, then retain its `run_embedded` handle.
@@ -116,6 +135,9 @@ pub(super) struct AttachedLoop {
     pub(super) deadlines: Rc<RefCell<HostDeadlines<RunnableVariant>>>,
     dispatching: HostDispatch,
     pub(super) sources: RefCell<Vec<calloop::RegistrationToken>>,
+    clipboard: RefCell<Option<Rc<dyn LinuxHostClipboard>>>,
+    /// The last item copied here: the host keeps only its text, not its metadata.
+    copied: RefCell<Option<ClipboardItem>>,
 }
 
 impl AttachedLoop {
@@ -142,6 +164,8 @@ impl AttachedLoop {
                 deadlines,
                 dispatching: HostDispatch::new(),
                 sources: RefCell::new(vec![timer_token]),
+                clipboard: RefCell::new(None),
+                copied: RefCell::new(None),
             },
             sender,
         ))
@@ -153,6 +177,37 @@ impl AttachedLoop {
             .context("attached Linux loop reentry")
     }
 
+    pub(super) fn write_to_clipboard(&self, item: ClipboardItem) {
+        let clipboard = self.clipboard.borrow().clone();
+        if let (Some(clipboard), Some(text)) = (clipboard, item.text()) {
+            self.copied.replace(Some(item));
+            clipboard.write_text(&text);
+        }
+    }
+
+    pub(super) fn read_from_clipboard(
+        &self,
+        executor: &ForegroundExecutor,
+    ) -> Task<Result<Option<ClipboardItem>, ClipboardReadError>> {
+        let Some(clipboard) = self.clipboard.borrow().clone() else {
+            return Task::ready(Ok(None));
+        };
+        let copied = self.copied.borrow().clone();
+        let (sender, receiver) = oneshot::channel();
+        clipboard.read_text(Box::new(move |text| {
+            let _ = sender.send(text);
+        }));
+        executor.spawn(async move {
+            // The host answers "" when what's copied has no text: a paste must not clear the selection then.
+            let text = receiver
+                .await
+                .ok()
+                .flatten()
+                .filter(|text| !text.is_empty());
+            Ok(text.map(|text| pasted(text, copied)))
+        })
+    }
+
     pub(super) fn remove_sources(&self, handle: &LoopHandle<'static, ()>) {
         let sources = std::mem::take(&mut *self.sources.borrow_mut());
         for token in sources {
@@ -161,5 +216,47 @@ impl AttachedLoop {
         // Drop scheduled work outside the RefCell borrow in case destruction schedules work.
         let deadlines = std::mem::replace(&mut *self.deadlines.borrow_mut(), HostDeadlines::new());
         drop(deadlines);
+    }
+}
+
+/// What a paste of `text` gives: the item copied here while its text is still on the clipboard.
+fn pasted(text: String, copied: Option<ClipboardItem>) -> ClipboardItem {
+    copied
+        .filter(|item| item.text().as_deref() == Some(text.as_str()))
+        .unwrap_or_else(|| ClipboardItem::new_string(text))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Clipboard(RefCell<String>);
+    impl LinuxHostClipboard for Clipboard {
+        fn write_text(&self, text: &str) {
+            self.0.replace(text.to_owned());
+        }
+        fn read_text(&self, done: Box<dyn FnOnce(Option<String>)>) {
+            done(Some(self.0.borrow().clone()));
+        }
+    }
+
+    #[test]
+    fn copies_reach_the_host_and_keep_their_metadata_until_replaced() {
+        let driver = LinuxHostDriver::new().unwrap();
+        let attached = driver.platform.attached.as_ref().unwrap();
+        let clipboard = Rc::new(Clipboard::default());
+        driver.set_clipboard(clipboard.clone());
+
+        let item = ClipboardItem::new_string_with_json_metadata("copied".into(), 7);
+        driver.platform().write_to_clipboard(item.clone());
+        assert_eq!(*clipboard.0.borrow(), "copied");
+
+        let copied = attached.copied.borrow().clone();
+        assert_eq!(pasted("copied".into(), copied.clone()), item);
+        assert_eq!(
+            pasted("from another app".into(), copied),
+            ClipboardItem::new_string("from another app".into())
+        );
     }
 }

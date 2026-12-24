@@ -17,6 +17,8 @@ inline constexpr Method methods[] = {
   {"BayHttp", "cancel", true, 1, 1},
   {"BayShell", "showMenu", true, 1, 2},
   {"BayShell", "copyImage", true, 1, 2},
+  {"BayShell", "writeText", true, 1, 1},
+  {"BayShell", "readText", true, 0, 0},
   {"BayShell", "pickFiles", true, 0, 0},
   {"BayShell", "saveTextFile", true, 2, 2},
   {"BayShell", "openTextFile", true, 1, 1},

@@ -338,16 +338,38 @@ fn toggle_bookmark(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
 
 /// Copy URL and the clipboard's Paste and Go/Search action (commandBar/paste.ts showUrlBarMenu).
 pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, window: &gpui::Window, cx: &mut App) {
-    use bay_core::input::url::{PasteAction, classify_paste};
-    let text = match std::env::var_os("BAY_DEV_CLIPBOARD") {
-        Some(path) => std::fs::read_to_string(path).ok().and_then(|s| {
-            s.lines()
-                .last()
-                .and_then(|l| l.strip_prefix("text\t"))
-                .map(str::to_owned)
-        }),
-        None => cx.read_from_clipboard().and_then(|item| item.text()),
+    // Parent on the clicked window; the stale check stays the tab's owner and URL.
+    let origin = crate::platform::menus::MenuParent::capture(window);
+    let (weak, tab_id) = (shell.downgrade(), tab_id.to_owned());
+    let show = move |text: Option<String>, cx: &mut App| {
+        if let Some(shell) = weak.upgrade() {
+            show_url_menu(&shell, &tab_id, origin, text, cx);
+        }
     };
+    match std::env::var_os("BAY_DEV_CLIPBOARD") {
+        Some(path) => {
+            let text = std::fs::read_to_string(path).ok().and_then(|s| {
+                s.lines()
+                    .last()
+                    .and_then(|l| l.strip_prefix("text\t"))
+                    .map(str::to_owned)
+            });
+            show(text, cx);
+        }
+        None => bay_widgets::read_clipboard(cx, move |item, cx| {
+            show(item.and_then(|item| item.text()), cx);
+        }),
+    }
+}
+
+fn show_url_menu(
+    shell: &Entity<Shell>,
+    tab_id: &str,
+    origin: crate::platform::menus::MenuParent,
+    text: Option<String>,
+    cx: &mut App,
+) {
+    use bay_core::input::url::{PasteAction, classify_paste};
     let paste = text.as_deref().and_then(classify_paste);
     let mut items = Vec::new();
     if let Some(action) = &paste {
@@ -362,9 +384,7 @@ pub(crate) fn url_menu(shell: &Entity<Shell>, tab_id: &str, window: &gpui::Windo
     let Some(tab_state) = shell.read(cx).store.tabs.get(tab_id) else {
         return;
     };
-    // Parent on the clicked window; the stale check stays the tab's owner and URL.
     let (window_id, original_url) = (tab_state.window_id.clone(), tab_state.url.clone());
-    let origin = crate::platform::menus::MenuParent::capture(window);
     let (weak, tab_id) = (shell.downgrade(), tab_id.to_owned());
     origin.show(items, cx, move |answer, cx| {
         let Ok(choice) = answer else { return };

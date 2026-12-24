@@ -1,16 +1,19 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/shell_clipboard.h"
 
+#include <optional>
 #include <utility>
 #include <vector>
 
 #include "base/base64.h"
 #include "base/containers/span.h"
+#include "base/functional/bind.h"
 #include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
 #include "third_party/skia/include/core/SkBitmap.h"
+#include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_format_type.h"
 #include "ui/base/clipboard/clipboard_url_info.h"
 #include "ui/base/clipboard/file_info.h"
@@ -41,7 +44,10 @@ std::string InvalidArguments() {
 
 // static
 base::ListValue ShellClipboard::SupportedMethods() {
-  return base::ListValue().Append("BayShell.copyImage");
+  return base::ListValue()
+      .Append("BayShell.copyImage")
+      .Append("BayShell.writeText")
+      .Append("BayShell.readText");
 }
 
 // static
@@ -49,7 +55,33 @@ bool ShellClipboard::Dispatch(const std::string& module,
                               const std::string& method,
                               const base::ListValue& args,
                               Response& callback) {
-  if (module != "BayShell" || method != "copyImage")
+  if (module != "BayShell")
+    return false;
+  if (method == "readText") {
+    // Another app may own the clipboard, so the answer can come later.
+    ui::Clipboard::GetForCurrentThread()->ReadText(
+        ui::ClipboardBuffer::kCopyPaste, std::nullopt,
+        base::BindOnce(
+            [](Response response, std::u16string text) {
+              std::move(response).Run(
+                  Success(base::Value(base::UTF16ToUTF8(text))));
+            },
+            std::move(callback)));
+    return true;
+  }
+  if (method == "writeText") {
+    if (args.empty() || !args[0].is_string()) {
+      std::move(callback).Run(InvalidArguments());
+      return true;
+    }
+    {
+      ui::ScopedClipboardWriter writer(ui::ClipboardBuffer::kCopyPaste);
+      writer.WriteText(base::UTF8ToUTF16(args[0].GetString()));
+    }
+    std::move(callback).Run(Success(base::Value(true)));
+    return true;
+  }
+  if (method != "copyImage")
     return false;
   if (args.empty() || !args[0].is_string()) {
     std::move(callback).Run(InvalidArguments());

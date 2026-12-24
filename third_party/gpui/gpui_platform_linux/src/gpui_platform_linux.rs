@@ -2,5 +2,6 @@
 mod linux;
 
 pub use linux::{
-    LinuxHostDriver, LinuxHostRegistration, LinuxHostStatus, current_platform, linux_platform,
+    LinuxHostClipboard, LinuxHostDriver, LinuxHostRegistration, LinuxHostStatus, current_platform,
+    linux_platform,
 };

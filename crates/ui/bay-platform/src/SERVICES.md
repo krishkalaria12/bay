@@ -175,6 +175,13 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | open_blocked_popup / make_active | PageView.call openBlockedPopup [id, always] / PageView::activate() (`page_activate`) | wired |
 | dev_bluetooth_chooser / dev_records | none | unsupported (macOS test hooks) |
 
+## Clipboard (GPUI's own)
+
+| Item | macOS | Windows | Linux | Status |
+| --- | --- | --- | --- | --- |
+| App::write_to_clipboard | AppKit | Win32 | BayShell.writeText [text] (`chromium/entry.rs` HostClipboard) | wired; Linux carries text only |
+| App::read_from_clipboard_async | AppKit | Win32 | BayShell.readText [] | wired; the sync read answers nothing on Linux, so pastes go through `bay_widgets::{read_clipboard, paste_into}` |
+
 ## Capture (`platform::capture`)
 
 | Item | Windows / Linux | Status |

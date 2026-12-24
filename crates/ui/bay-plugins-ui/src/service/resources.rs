@@ -52,13 +52,18 @@ pub(super) async fn dispatch(
     let turn_id = turn.id;
     let check = move || host.is_current(&turn) && plugin_install::still_approved(&grants, &package);
     let result = match method {
-        "clipboard.read" => cx.update(|cx| {
-            let text = cx.read_from_clipboard().and_then(|item| item.text());
+        "clipboard.read" => {
+            let read = cx.update(|cx| cx.read_from_clipboard_async());
+            let text = read.await.ok().flatten().and_then(|item| item.text());
+            // Reading can take a while on Linux: the plugin may have stopped or lost its approval meanwhile.
+            if !check() {
+                return Err("Stale request".into());
+            }
             if text.as_ref().is_some_and(|s| s.len() > 65536) {
                 return Err("Clipboard text exceeds limit".into());
             }
             Ok(json!(text))
-        }),
+        }
         "clipboard.write" => {
             let text = args["text"]
                 .as_str()

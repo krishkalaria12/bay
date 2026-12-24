@@ -24,12 +24,37 @@ struct Driver {
 #[cfg(target_os = "linux")]
 thread_local! { static DRIVER: RefCell<Option<Driver>> = const { RefCell::new(None) }; }
 
+/// Chromium's clipboard: GPUI has no display connection of its own here.
+#[cfg(target_os = "linux")]
+struct HostClipboard;
+#[cfg(target_os = "linux")]
+impl gpui_platform_linux::LinuxHostClipboard for HostClipboard {
+    fn write_text(&self, text: &str) {
+        engine::services::call("BayShell", "writeText", &serde_json::json!([text]), |_| ());
+    }
+    fn read_text(&self, done: Box<dyn FnOnce(Option<String>)>) {
+        engine::services::call(
+            "BayShell",
+            "readText",
+            &serde_json::json!([]),
+            move |answer| {
+                done(
+                    answer
+                        .ok()
+                        .and_then(|text| text.as_str().map(str::to_owned)),
+                );
+            },
+        );
+    }
+}
+
 #[cfg(target_os = "linux")]
 pub(super) fn application() -> gpui::Application {
     use std::{os::fd::AsRawFd, rc::Rc};
     let driver = Rc::new(
         gpui_platform::attached_linux_driver().expect("Chromium's attached Linux GPUI driver"),
     );
+    driver.set_clipboard(Rc::new(HostClipboard));
     let refresh: Rc<dyn Fn()> = Rc::new({
         let driver = driver.clone();
         move || {
