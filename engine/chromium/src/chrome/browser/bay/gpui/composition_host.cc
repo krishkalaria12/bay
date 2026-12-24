@@ -384,7 +384,9 @@ SubmitResult CompositionHost::SubmitWithLease(
     if (!contents || contents->IsBeingDestroyed() ||
         !contents->GetNativeView() ||
         !used_contents.insert(contents).second) {
-      return SubmitResult::kPageUnavailable;
+      // Chrome can close a page before GPUI hears of it. Draw the frame
+      // without it: rejecting the frame would take the whole window.
+      continue;
     }
     planned.push_back({placement.id, contents, *geometry});
   }
