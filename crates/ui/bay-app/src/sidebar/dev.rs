@@ -45,6 +45,13 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) {
                 );
                 let modifiers = gpui::Modifiers::default();
                 if command["event"] == "wheel" {
+                    let gesture_phase = match command["phase"].as_str() {
+                        Some("began") => gpui::ScrollPhase::Began,
+                        Some("changed") => gpui::ScrollPhase::Changed,
+                        Some("ended") => gpui::ScrollPhase::Ended,
+                        Some("cancelled") => gpui::ScrollPhase::Cancelled,
+                        _ => gpui::ScrollPhase::None,
+                    };
                     let dx = command["dx"].as_f64().unwrap_or(0.) as f32;
                     let dy = command["dy"].as_f64().unwrap_or(0.) as f32;
                     let delta = if command["lines"].as_bool().unwrap_or(false) {
@@ -58,6 +65,7 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) {
                                 position,
                                 modifiers,
                                 delta,
+                                gesture_phase,
                                 ..Default::default()
                             }),
                             cx,

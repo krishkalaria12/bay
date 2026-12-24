@@ -99,6 +99,8 @@ pub mod symbol_colors;
 pub mod tab_icon;
 pub mod tab_strip;
 pub mod tab_switcher;
+#[cfg(unix)]
+pub mod termination;
 pub mod theme_controls;
 pub mod tidy;
 pub mod tidy_tabs;

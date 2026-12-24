@@ -9,7 +9,10 @@ fn main() {
     client.start_session(id(1), now);
     client.set_sharing(true, id(2), now);
     let cases = [
-        ("app_launched", json!({"previous_session":"none"})),
+        (
+            "app_launched",
+            json!({"previous_session":"none","link_only_startup":true}),
+        ),
         (
             "usage_counts",
             json!({"tabs_opened":3,"url":"https://private.invalid"}),
@@ -23,7 +26,10 @@ fn main() {
             ),
         ),
         ("app_freeze", json!({"freeze_ms":600,"activity":"forced"})),
-        ("app_session_ended", json!({"duration_minutes":7})),
+        (
+            "app_session_ended",
+            json!({"duration_minutes":7,"terminated":true}),
+        ),
     ];
     for (index, (event, props)) in cases.into_iter().enumerate() {
         assert!(client.record(event, props, id(10 + index as u8), now));

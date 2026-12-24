@@ -263,6 +263,20 @@ impl CaptureLayer {
             .occlude()
             .role(Role::Image)
             .aria_label(SharedString::from(session.name.clone()))
+            .when_some(
+                super::draggable_capture(&self.host, &self.tab_id, cx),
+                |picture, state| {
+                    bay_parts::image_drag::draggable_image(
+                        picture,
+                        bay_parts::image_drag::ImageDrag::Capture {
+                            tab: self.tab_id.clone(),
+                            generation: state.captures.generation(&self.tab_id),
+                            path: image.path.clone(),
+                        },
+                        PathBuf::from(&image.path),
+                    )
+                },
+            )
             .child(img(PathBuf::from(&image.path)).size_full())
             .with_spring(key, lift(), move |p, t| {
                 bay_widgets::motion_probe::sample("capture-picture", t);
