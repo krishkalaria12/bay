@@ -120,26 +120,26 @@ impl Vault {
             }
         }
         names.sort();
-        let known: HashSet<&String> = known.iter().collect();
+        let known: HashSet<&str> = known.iter().map(String::as_str).collect();
+        let mut seen_present: HashSet<&str> = HashSet::with_capacity(names.len());
         let scope_tag = self.keys.scope_tag(scope);
-        for name in names {
+        for name in &names {
             let placeholder = name
                 .strip_prefix('.')
                 .and_then(|name| name.strip_suffix(PLACEHOLDER));
             let Some(id) = placeholder
                 .or_else(|| name.strip_suffix(SUFFIX))
                 .filter(|id| is_tag(id))
-                .map(str::to_owned)
             else {
                 continue;
             };
             let path = directory.join(format!("{id}{SUFFIX}"));
             if placeholder.is_some() {
-                if !listing.present.contains(&id) {
-                    listing.present.push(id.clone());
-                    if !known.contains(&id) {
+                if seen_present.insert(id) {
+                    listing.present.push(id.to_owned());
+                    if !known.contains(id) {
                         files::download(&path);
-                        listing.pending.push(id);
+                        listing.pending.push(id.to_owned());
                     }
                 }
                 continue;
@@ -151,31 +151,31 @@ impl Vault {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error),
             };
-            if !listing.present.contains(&id) {
-                listing.present.push(id.clone());
+            if seen_present.insert(id) {
+                listing.present.push(id.to_owned());
             }
-            if known.contains(&id) {
+            if known.contains(id) {
                 continue;
             }
             if files::needs_download(&path) {
                 files::download(&path);
-                listing.pending.push(id);
+                listing.pending.push(id.to_owned());
                 continue;
             }
             let opened = files::read(&path)
                 .ok()
-                .and_then(|data| self.keys.open(&data, &scope_tag, &id).ok());
+                .and_then(|data| self.keys.open(&data, &scope_tag, id).ok());
             match opened {
                 Some(plain) => listing
                     .files
-                    .push((id, String::from_utf8_lossy(&plain).into_owned())),
+                    .push((id.to_owned(), String::from_utf8_lossy(&plain).into_owned())),
                 None => {
                     let age = meta
                         .modified()
                         .ok()
                         .and_then(|at| SystemTime::now().duration_since(at).ok())
                         .map_or(0, |age| age.as_millis() as i64);
-                    listing.damaged.push((id, age));
+                    listing.damaged.push((id.to_owned(), age));
                 }
             }
         }
@@ -490,5 +490,17 @@ mod tests {
             (listing.pending, listing.present),
             (vec![id.clone()], vec![id])
         );
+    }
+
+    #[test]
+    fn read_deduplicates_placeholder_and_regular_file_without_quadratic_scans() {
+        let dir = tempfile::tempdir().unwrap();
+        let vault = vault(dir.path(), 2);
+        let id = vault.write("app", "both-exist").unwrap();
+        let scope = vault.scope("app");
+        fs::write(scope.join(format!(".{id}.nns.icloud")), "").unwrap();
+        let listing = vault.read("app", &[]).unwrap();
+        assert_eq!(listing.present, vec![id.clone()]);
+        assert_eq!(listing.files, vec![(id, "both-exist".to_owned())]);
     }
 }
