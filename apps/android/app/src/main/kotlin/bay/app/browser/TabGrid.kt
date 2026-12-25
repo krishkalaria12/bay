@@ -140,12 +140,14 @@ internal fun TabGrid(
             }
         }
         // Until they have been laid out, the cards are taken to be all there is.
-        val blank by remember(cells, columns, heads.size, cardHeight, room) {
+        val blankCells by remember(cells, columns, heads.size, cardHeight, room) {
             derivedStateOf {
                 val seen = if (last == null) null else grid.cards(heads.size + last)
                 if (seen == null) blanks(0f, cardHeight, room) else blanks(seen.above, seen.height, seen.room)
             }
         }
+        // Read here and not by the grid as it measures: it comes from the last measure, so that would never end.
+        val blank = blankCells
         // Nothing slides into place as the tab view opens.
         var settled by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
