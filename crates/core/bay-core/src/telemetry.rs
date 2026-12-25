@@ -84,6 +84,11 @@ pub enum BrowserAction {
     SpaceHold,
     MenuMore,
     CardUndo,
+    SettingsFound,
+    DataCleared,
+    StartRecent,
+    EssentialAdded,
+    ListUndo,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
@@ -513,7 +518,7 @@ mod tests {
     }
 
     #[test]
-    fn the_bar_search_and_tab_view_counts_are_registered() {
+    fn the_phone_counts_are_registered() {
         let registered = &bay_telemetry::sanitize::REGISTRY["events"]["browser_action"]["fields"];
         let registered = registered["action"].as_array().unwrap();
         for action in [
@@ -528,6 +533,11 @@ mod tests {
             BrowserAction::SpaceHold,
             BrowserAction::MenuMore,
             BrowserAction::CardUndo,
+            BrowserAction::SettingsFound,
+            BrowserAction::DataCleared,
+            BrowserAction::StartRecent,
+            BrowserAction::EssentialAdded,
+            BrowserAction::ListUndo,
         ] {
             let name = serde_json::to_value(action).unwrap();
             assert!(registered.contains(&name), "{name}");
