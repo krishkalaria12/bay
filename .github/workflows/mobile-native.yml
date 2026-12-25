@@ -164,10 +164,10 @@ jobs:
       # Bay's Chromium (bay-engine.aar), the version apps/android/engine-pin.json pins.
       - uses: actions/cache@v6
         with:
-          path: apps/android/app/libs/bay-engine.aar
-          key: android-engine-${{ hashFiles('apps/android/engine-pin.json') }}
+          path: apps/android/.engine-download
+          key: android-engine-download-${{ hashFiles('apps/android/engine-pin.json') }}
       - name: Install the engine
-        run: node apps/android/scripts/fetch-engine.mjs
+        run: node apps/android/scripts/fetch-engine.mjs --cache-download
       - name: Build
         working-directory: apps/android
         run: ./gradlew :app:assembleDebug --no-daemon

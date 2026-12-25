@@ -3,6 +3,7 @@
 // build finds it: a local Maven repository in apps/android/.engine, described by engine.properties.
 //
 //   node apps/android/scripts/fetch-engine.mjs               the engine engine-pin.json pins, from its release
+//   node apps/android/scripts/fetch-engine.mjs --cache-download   retain and verify the release files between CI runs
 //   node apps/android/scripts/fetch-engine.mjs --from DIR    a built engine: DIR holds bay-engine.aar and engine.json
 //
 // The AAR is checked against its sha256 before anything is installed, and an engine is only installed when it offers
@@ -21,6 +22,7 @@ export const ENGINE_API = 1;
 const app = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const defaultTarget = path.join(app, ".engine");
 const pinFile = path.join(app, "engine-pin.json");
+const downloadDir = path.join(app, ".engine-download");
 
 /** The Maven version of a built engine: its Chromium and its engine id, from engine.json's `id`. */
 export function engineVersion(manifest) {
@@ -88,9 +90,7 @@ export function pom(version) {
 }
 
 /** Downloads the pinned engine's release files into a temporary directory and returns it. */
-async function download(pin) {
-  const directory = path.join(app, ".engine-download");
-
+async function download(pin, directory) {
   await rm(directory, { recursive: true, force: true });
   await mkdir(directory, { recursive: true });
 
@@ -103,6 +103,24 @@ async function download(pin) {
   }
 
   return directory;
+}
+
+/** A restored download goes through the same API and checksum checks as a fresh one. */
+export async function installCached(pin, source, target = defaultTarget) {
+  try {
+    const manifest = JSON.parse(await readFile(path.join(source, "engine.json"), "utf8"));
+
+    if (manifest.id !== pin.id) return false;
+
+    await install(source, target);
+
+    return true;
+  } catch (error) {
+    if (error.code && error.code !== "ENOENT") throw error;
+    if (error.code !== "ENOENT") console.warn("android engine: ignoring unusable cache", error.message);
+
+    return false;
+  }
 }
 
 async function main(args) {
@@ -131,14 +149,22 @@ async function main(args) {
     return;
   }
 
-  const source = await download(pin);
+  const cache = args.includes("--cache-download");
+
+  if (cache && (await installCached(pin, downloadDir))) {
+    console.log("android engine: installed from cache");
+
+    return;
+  }
+
+  const source = await download(pin, downloadDir);
   const manifest = JSON.parse(await readFile(path.join(source, "engine.json"), "utf8"));
 
   // The pin names the engine; a release whose engine is another one is refused before it's installed.
   if (manifest.id !== pin.id) throw new Error(`the release holds ${manifest.id}, and engine-pin.json pins ${pin.id}`);
 
   console.log(`android engine: installed ${await install(source)}`);
-  await rm(source, { recursive: true, force: true });
+  if (!cache) await rm(source, { recursive: true, force: true });
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

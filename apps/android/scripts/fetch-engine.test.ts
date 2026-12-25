@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
-import { ENGINE_API, engineVersion, install } from "./fetch-engine.mjs";
+import { ENGINE_API, engineVersion, install, installCached } from "./fetch-engine.mjs";
 
 const id = "bay-android-engine-154.0.8037.58-arm64-5be51182f8fb98ba";
 
@@ -65,4 +65,17 @@ test("an engine whose file doesn't match its checksum, or that offers another AP
   await assert.rejects(install(other, path.join(other, "installed")), /API/);
   await rm(corrupt, { recursive: true, force: true });
   await rm(other, { recursive: true, force: true });
+});
+
+test("a cached download must match the pin and pass installation checks", async (t) => {
+  const source = await builtEngine();
+  const target = path.join(source, "installed");
+
+  t.after(() => rm(source, { recursive: true, force: true }));
+  assert.equal(await installCached({ id: "other" }, source, target), false);
+  assert.equal(await installCached({ id }, source, target), true);
+  await writeFile(path.join(source, "bay-engine.aar"), "changed");
+  assert.equal(await installCached({ id }, source, target), false);
+  await rm(path.join(source, "bay-engine.aar"));
+  assert.equal(await installCached({ id }, source, target), false);
 });
