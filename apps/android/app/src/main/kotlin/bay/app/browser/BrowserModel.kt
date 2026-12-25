@@ -146,7 +146,7 @@ data class ToastMessage(val id: Long, val text: String, val actionLabel: String?
 data class TabMedia(val report: MediaReport, val at: Long)
 
 /** A page that failed to load, while its tab shows. */
-data class PageFailure(val tabId: String, val url: String, val message: String, val code: String)
+data class PageFailure(val tabId: String, val url: String, val message: String, val code: String, val at: Long = System.currentTimeMillis())
 
 /**
  * The browser screen's state over the store: which pages are loaded, what each reports, and what is over them. Every

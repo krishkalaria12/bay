@@ -16,8 +16,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -55,21 +53,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import bay.app.AppModel
 import bay.app.Strings
-import bay.core.PageErrorId
-import bay.core.PageErrorKind
 import bay.core.WallpaperColor
 import bay.core.WallpaperId
-import bay.core.describePageError
-import bay.core.pageErrorId
 import bay.core.wallpaperGrainScale
 import bay.core.wallpaperWash
-import bay.design.BayIcon
-import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.PillButton
 import bay.design.Radius
 import bay.design.Space
-import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.WallpaperPalette
@@ -280,33 +271,5 @@ internal fun RendererCover(browser: BrowserModel, strings: Strings, renderer: ba
             BayText(strings.t(if (stopped) "tabLife.stopped" else "tabLife.recovering"), textAlign = TextAlign.Center)
             if (stopped) PillButton(strings.t("tabLife.reload"), Modifier.testTag("tab-life-reload"), onClick = browser::reload)
         }
-    }
-}
-
-/** A page that failed to load, in plain words, and a way to try again. */
-@Composable
-fun PageError(failure: PageFailure, strings: Strings, retry: () -> Unit, modifier: Modifier, signIn: () -> Unit) {
-    val message = failure.message
-    val portal = needsNetworkSignIn(failure)
-    val id = pageErrorId(message)
-    val key = if (portal) "portal" else when (id) {
-        PageErrorId.OFFLINE -> "offline"
-        PageErrorId.NOT_FOUND -> "notFound"
-        PageErrorId.TIMEOUT -> "timeout"
-        PageErrorId.REFUSED -> "refused"
-        PageErrorId.CERTIFICATE -> "certificate"
-        PageErrorId.UNKNOWN -> "unknown"
-    }
-    Column(
-        modifier.fillMaxSize().background(Theme.colors.background).testTag("page-error")
-            .verticalScroll(rememberScrollState()).padding(Space.xl),
-        verticalArrangement = Arrangement.spacedBy(Space.md, Alignment.CenterVertically),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        BayIconView(if (describePageError(message).kind == PageErrorKind.OFFLINE) BayIcon.OFFLINE else BayIcon.ERROR, size = 40.dp, color = Theme.colors.muted)
-        BayText(strings.t("pageError.$key.title"), variant = TextVariant.HEADLINE, textAlign = TextAlign.Center)
-        BayText(if (!portal && id == PageErrorId.UNKNOWN) message else strings.t("pageError.$key.detail"), variant = TextVariant.CALLOUT, tone = TextTone.MUTED, textAlign = TextAlign.Center)
-        if (portal) PillButton(strings.t("pageError.portal.settings"), Modifier.testTag("page-error-sign-in"), onClick = signIn)
-        PillButton(strings.t("pageError.tryAgain"), Modifier.testTag("page-error-retry"), onClick = retry)
     }
 }
