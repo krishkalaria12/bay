@@ -61,4 +61,20 @@ final class SettingsTests: XCTestCase {
     navigator.navigationController(nav, didShow: index, animated: true)
     XCTAssertEqual(popped, [1])
   }
+
+  /// A large title can't wrap: one too long for the screen is set smaller, and a short one is left alone.
+  @MainActor func testALongTitleIsSetSmallerRatherThanCut() throws {
+    let nav = UINavigationController()
+    nav.view.frame = CGRect(x: 0, y: 0, width: 390, height: 800)
+    let navigator = SettingsNavigator()
+    let size = { (title: String) throws -> CGFloat in
+      let controller = UIViewController()
+      controller.title = title
+      navigator.fitTitle(of: controller, in: nav)
+      let font = try XCTUnwrap(controller.navigationItem.scrollEdgeAppearance?.largeTitleTextAttributes[.font] as? UIFont)
+      XCTAssertLessThanOrEqual((title as NSString).size(withAttributes: [.font: font]).width, 390 - 32)
+      return font.pointSize
+    }
+    XCTAssertLessThan(try size("Clear every kind of browsing data"), try size("Search"))
+  }
 }

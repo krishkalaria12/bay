@@ -22,6 +22,8 @@ struct SettingsNavigation: UIViewControllerRepresentable {
   /// The swipe left only this many screens.
   let onPopped: (Int) -> Void
   let screen: (SettingsPlace) -> AnyView
+  /// Read so that the titles are fitted again when the text size changes.
+  @Environment(\.dynamicTypeSize) private var textSize
 
   func makeCoordinator() -> SettingsNavigator { SettingsNavigator() }
 
@@ -51,6 +53,7 @@ struct SettingsNavigation: UIViewControllerRepresentable {
     for (index, controller) in nav.viewControllers.enumerated() where index < titles.count {
       controller.title = titles[index]
       controller.navigationItem.leftBarButtonItem = button(at: index, controller, nav)
+      navigator.fitTitle(of: controller, in: nav)
     }
   }
 
@@ -98,6 +101,23 @@ final class SettingsNavigator: NSObject, UINavigationControllerDelegate, UIGestu
     let steps = kept > 0
     shown = places
     nav.setViewControllers(Array(controllers), animated: steps && nav.viewIfLoaded?.window != nil && !UIAccessibility.isReduceMotionEnabled)
+  }
+
+  /// A large title stays on one line and would lose its end: one too long for the screen is set smaller instead.
+  func fitTitle(of controller: UIViewController, in nav: UINavigationController) {
+    let room = nav.view.bounds.width - 2 * Space.xl
+    guard room > 0, let title = controller.title else { return }
+    let style = UIFontDescriptor.preferredFontDescriptor(withTextStyle: .largeTitle)
+    let font = UIFont(descriptor: style.withSymbolicTraits(.traitBold) ?? style, size: 0)
+    let width = (title as NSString).size(withAttributes: [.font: font]).width
+    let resting = UINavigationBarAppearance()
+    resting.configureWithTransparentBackground()
+    resting.largeTitleTextAttributes = [.font: font.withSize(font.pointSize * min(1, room / width))]
+    controller.navigationItem.scrollEdgeAppearance = resting
+  }
+
+  func navigationController(_ nav: UINavigationController, willShow controller: UIViewController, animated: Bool) {
+    fitTitle(of: controller, in: nav)
   }
 
   func navigationController(_ nav: UINavigationController, didShow controller: UIViewController, animated: Bool) {
