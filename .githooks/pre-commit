@@ -12,20 +12,27 @@ while IFS= read -r -d '' f; do files+=("$f"); done < <(
 )
 ((${#files[@]})) || exit 0
 
-unformatted=()
-for f in "${files[@]}"; do
-  git diff --quiet -- "$f" && continue
-  "$oxfmt" --check --no-error-on-unmatched-pattern "$f" >/dev/null 2>&1 || unformatted+=("$f")
-done
-if ((${#unformatted[@]})); then
-  echo "pre-commit: these have unstaged changes and need formatting; run pnpm fmt, then stage them:" >&2
-  printf '  %s\n' "${unformatted[@]}" >&2
-  exit 1
+# Usually every selected file is fully staged. Check the batch first to avoid spawning Git per path.
+whole=()
+if git --literal-pathspecs diff --quiet -- "${files[@]}"; then
+  whole=("${files[@]}")
+else
+  unformatted=()
+  for f in "${files[@]}"; do
+    if git --literal-pathspecs diff --quiet -- "$f"; then
+      whole+=("$f")
+    else
+      "$oxfmt" --check --no-error-on-unmatched-pattern "$f" >/dev/null 2>&1 || unformatted+=("$f")
+    fi
+  done
+  if ((${#unformatted[@]})); then
+    echo "pre-commit: these have unstaged changes and need formatting; run pnpm fmt, then stage them:" >&2
+    printf '  %s\n' "${unformatted[@]}" >&2
+    exit 1
+  fi
 fi
 
-whole=()
-for f in "${files[@]}"; do git diff --quiet -- "$f" && whole+=("$f"); done
 if ((${#whole[@]})); then
   "$oxfmt" --no-error-on-unmatched-pattern "${whole[@]}" >/dev/null
-  git add -- "${whole[@]}"
+  git --literal-pathspecs add -- "${whole[@]}"
 fi
