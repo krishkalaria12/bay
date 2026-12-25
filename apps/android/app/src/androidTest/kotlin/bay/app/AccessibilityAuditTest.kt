@@ -581,8 +581,8 @@ class AccessibilityAuditTest {
 
     private fun openSearchCard() {
         tag("welcome-skip").takeIf { exists("welcome-skip") }?.performClick()
-        // Bay opens ready to type; else the bar's field opens the card.
-        if (!exists("address-input")) tag("bar-search").performClick()
+        // Bay opens ready to type; else the bar's address opens the card, or the tab view's +.
+        if (!exists("address-input")) tag(if (exists("bar-search")) "bar-search" else "bar-new-tab").performClick()
         await("address-input")
     }
 
