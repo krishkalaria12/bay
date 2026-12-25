@@ -2,10 +2,10 @@ import BayCore
 import BayDesign
 import SwiftUI
 
-/// A tab's sheet, from holding its card, in the page menu's look: the tab's site and address on top; Share, Copy
-/// link, Duplicate and Close as tiles; the space it's in (another chip moves it there); and how it's pinned, Off,
-/// Essential or Pinned, with the space's folders under Pinned and a new one made there. Choices here keep the sheet
-/// open, so the change shows; the tiles and moving the tab close it.
+/// A tab's sheet, from holding its card: how it's pinned (Off, Favorite or Pinned, with the space's folders under Pinned
+/// and a new one made there), its group and pair, the space it's in, its link, closing it, and last whether it's
+/// awake. The rest is behind the button at the top. Choices that change the tab here keep the sheet open, so the
+/// change shows.
 struct PinPanel: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
@@ -14,47 +14,14 @@ struct PinPanel: View {
   @State private var naming = false
 
   var body: some View {
-    let title = tab.title.isEmpty ? displayUrl(url: tab.url) : tab.title
+    let title = pageTitle(title: tab.title, url: tab.url)
     let pin = browser.pinForTab(tab)
     PanelSheet(
       title: title, testID: "pin-menu", words: strings.sheetWords(title), onClose: close,
-      header: AnyView(TabHeader(tab: tab, title: title))
+      header: AnyView(TabHeader(tab: tab, title: title)), accessory: { more }
     ) {
-      HStack(spacing: Space.sm) {
-        MenuTile(id: "tab-sheet-share", icon: .share, label: strings.t("pageMenu.share")) {
-          close()
-          browser.share(tab.url)
-        }
-        MenuTile(id: "tab-sheet-copy", icon: .link, label: strings.t("pageMenu.copyLink")) {
-          close()
-          browser.copy(tab.url)
-        }
-        MenuTile(id: "tab-sheet-duplicate", icon: .copy, label: strings.t("tabSheet.duplicate")) {
-          close()
-          browser.duplicate(tab)
-        }
-        MenuTile(id: "pin-menu-close-tab", icon: .close, label: strings.t("tabSheet.close"), accessibilityLabel: strings.t("pin.close")) {
-          close()
-          browser.archive(tab.id)
-        }
-      }
-      if browser.overlay == .tabs && pin == nil {
-        RowGroup {
-          ActionRow(strings.t("tabGroup.select"), testID: "tab-select-card", icon: .check) {
-            close()
-            browser.tabSelection = [tab.id]
-          }
-          if browser.group(for: tab.id) != nil {
-            RowDivider()
-            ActionRow(strings.t("tabGroup.remove"), testID: "tab-group-remove", icon: .minus) {
-              close()
-              browser.ungroup([tab.id])
-            }
-          }
-        }
-        .padding(.top, Space.lg)
-      }
-      if !tab.url.isEmpty { lifecycle }
+      pinning(pin)
+      if browser.overlay == .tabs && pin == nil { joining }
       if app.spaces.count > 1 {
         section(strings.t("pin.spaces")) {
           SpaceChips(spaces: app.spaces, chosen: tab.spaceId) { id in
@@ -63,77 +30,141 @@ struct PinPanel: View {
           }
         }
       }
-      section(strings.t("pin.pinAs")) {
-        PinKindPicker(kind: pin?.kind) { kind in
-          browser.setPin(tab, kind: kind, folderId: kind == .row ? pin?.folderId : nil)
+      RowGroup {
+        ActionRow(strings.t("pageMenu.copyLink"), testID: "tab-sheet-copy", icon: .link) {
+          close()
+          browser.copy(tab.url)
         }
-        if pin?.kind == .row {
-          BayText(strings.t("pin.folder"), variant: .footnote, weight: .medium, tone: .muted).padding(.top, Space.sm)
-          if naming {
-            // A folder named here takes the tab straight in.
-            FolderNameField(name: "", placeholder: strings.t("tabs.folderName")) { name in
-              naming = false
-              guard let name else { return }
-              browser.setPin(tab, kind: .row, folderId: browser.newFolder(name))
-            }
-          } else {
-            folderChips(chosen: pin?.folderId)
-          }
+        RowDivider()
+        ActionRow(strings.t("pin.close"), testID: "pin-menu-close-tab", icon: .close) {
+          close()
+          browser.discard(tab.id)
         }
       }
+      .padding(.top, Space.lg)
       if let toast = browser.toast, toast.editor == .pin {
-        ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
+        ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id).padding(.top, Space.lg)
       }
-      let tabs = browser.switcherTabs
-      if tabs.count > 1, let index = tabs.firstIndex(where: { $0.id == tab.id }) {
-        RowGroup(strings.t("pin.position")) {
-          ActionRow(strings.t("pin.earlier"), testID: "tab-earlier", icon: .back, disabled: index == 0) {
-            guard index > 0 else { return }
-            close()
-            browser.reorderTab(tab.id, beside: tabs[index - 1].id, after: false)
-          }
-          RowDivider()
-          ActionRow(strings.t("pin.later"), testID: "tab-later", icon: .forward, disabled: index + 1 == tabs.count) {
-            guard index + 1 < tabs.count else { return }
-            close()
-            browser.reorderTab(tab.id, beside: tabs[index + 1].id, after: true)
-          }
-        }
-        .padding(.top, Space.lg)
-      }
+      awake
     }
     .modifier(TabMoveConfirmation(browser: browser, inPanel: true))
   }
 
-  private var lifecycle: some View {
-    let reason = browser.reason(for: tab)
-    let kept = browser.keptAwake.contains(tab.id)
-    let protected = ["draft", "transfer", "call", "pip", "media", "kept"].contains(reason)
-    return VStack(alignment: .leading, spacing: Space.sm) {
-      HStack {
-        BayText(strings.t("tabLife.\(reason)"), variant: .footnote, weight: .medium, tone: .muted)
-          .accessibilityIdentifier("tab-life-status")
-        Spacer()
-        if protected {
-          BayText(strings.t("tabLife.protected"), variant: .footnote, tone: .muted)
+  private func pinning(_ pin: PinnedSite?) -> some View {
+    VStack(alignment: .leading, spacing: Space.sm) {
+      BayText(strings.t("pin.pinAs"), variant: .footnote, weight: .medium, tone: .muted)
+      PinKindPicker(kind: pin?.kind) { kind in
+        browser.setPin(tab, kind: kind, folderId: kind == .row ? pin?.folderId : nil)
+      }
+      if pin?.kind == .row {
+        BayText(strings.t("pin.folder"), variant: .footnote, weight: .medium, tone: .muted).padding(.top, Space.sm)
+        if naming {
+          // A folder named here takes the tab straight in.
+          FolderNameField(name: "", placeholder: strings.t("tabs.folderName")) { name in
+            naming = false
+            guard let name else { return }
+            browser.setPin(tab, kind: .row, folderId: browser.newFolder(name))
+          }
+        } else {
+          folderChips(chosen: pin?.folderId)
         }
       }
-      RowGroup {
-        if reason == "sleeping" {
-          ActionRow(strings.t("tabLife.wake"), testID: "tab-life-wake", icon: .play) { browser.wake(tab) }
-          RowDivider()
-        } else if reason == "warm" {
-          ActionRow(strings.t("tabLife.sleep"), testID: "tab-life-sleep", icon: .dark) { browser.sleep(tab) }
-          RowDivider()
+    }
+    .frame(maxWidth: .infinity, alignment: .leading)
+  }
+
+  /// The tab's group, and the pair it could make with the page showing. A new group is made from cards picked together.
+  private var joining: some View {
+    let own = browser.group(for: tab.id)
+    return RowGroup {
+      if let own {
+        ActionRow(strings.t("tabGroup.remove"), testID: "tab-group-remove", icon: .minus, detail: own.title) {
+          close()
+          browser.ungroup([tab.id])
         }
-        ActionRow(strings.t(kept ? "tabLife.allowSleep" : "tabLife.keep"), testID: "tab-life-keep", icon: .shield) {
+      } else {
+        ActionRow(strings.t("tabGroup.group"), testID: "tab-select-card", icon: .tabs) {
+          close()
+          browser.tabSelection = [tab.id]
+        }
+      }
+      if browser.widePairs, browser.canPair(app.activeTabId, tab.id) {
+        RowDivider()
+        ActionRow(strings.t("tabPair.create"), testID: "tab-pair-create", icon: .desktop) {
+          close()
+          browser.pairTabs(app.activeTabId, tab.id)
+        }
+      }
+    }
+    .padding(.top, Space.lg)
+  }
+
+  /// What a tab is held for less often: sharing it, another one like it, its place, and whether it may sleep.
+  private var more: some View {
+    let tabs = browser.switcherTabs
+    let index = tabs.firstIndex { $0.id == tab.id }
+    let reason = browser.reason(for: tab)
+    return Menu {
+      Section {
+        item("pageMenu.share", .share, id: "tab-sheet-share") {
+          close()
+          browser.share(tab.url)
+        }
+        item("tabSheet.duplicate", .copy, id: "tab-sheet-duplicate") {
+          close()
+          browser.duplicate(tab)
+        }
+      }
+      if tabs.count > 1, let index {
+        Section {
+          item("pin.earlier", .back, id: "tab-earlier") {
+            close()
+            browser.reorderTab(tab.id, beside: tabs[index - 1].id, after: false)
+          }
+          .disabled(index == 0)
+          item("pin.later", .forward, id: "tab-later") {
+            close()
+            browser.reorderTab(tab.id, beside: tabs[index + 1].id, after: true)
+          }
+          .disabled(index + 1 == tabs.count)
+        }
+      }
+      Section {
+        if reason == "sleeping" {
+          item("tabLife.wake", .play, id: "tab-life-wake") { browser.wake(tab) }
+        } else if reason == "warm" {
+          item("tabLife.sleep", .dark, id: "tab-life-sleep") { browser.sleep(tab) }
+        }
+        item(browser.keptAwake.contains(tab.id) ? "tabLife.allowSleep" : "tabLife.keep", .shield, id: "tab-life-keep") {
           browser.toggleKeepAwake(tab)
         }
       }
-      if kept || protected {
+    } label: {
+      BayIconView(.more, size: IconSize.small).frame(width: 36, height: 36).background(BayColor.fill, in: Circle())
+        .frame(width: 44, height: 44)
+        .contentShape(Rectangle())
+    }
+    .accessibilityLabel(Text(verbatim: strings.t("bar.more")))
+    .accessibilityIdentifier("tab-sheet-more")
+  }
+
+  private func item(_ words: String, _ icon: BayIcon, id: String, action: @escaping () -> Void) -> some View {
+    Button(action: action) { Label(strings.t(words), systemImage: icon.symbol) }
+      .accessibilityIdentifier(id)
+  }
+
+  /// Whether the tab is asleep, and what keeps it from it.
+  private var awake: some View {
+    let reason = browser.reason(for: tab)
+    let protected = ["draft", "transfer", "call", "pip", "media", "kept"].contains(reason)
+    return VStack(alignment: .leading, spacing: Space.xs) {
+      BayText(strings.t("tabLife.\(reason)"), variant: .footnote, weight: .medium, tone: .muted)
+        .accessibilityIdentifier("tab-life-status")
+      if protected {
         BayText(strings.t("tabLife.help"), variant: .footnote, tone: .muted).fixedSize(horizontal: false, vertical: true)
       }
     }
+    .frame(maxWidth: .infinity, alignment: .leading)
     .padding(.top, Space.lg)
   }
 
