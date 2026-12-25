@@ -172,6 +172,33 @@ class BuildAppTests(unittest.TestCase):
 RELEASE = HERE / "release.sh"
 
 
+class SnapInvocationTests(unittest.TestCase):
+    def test_snap_uses_the_existing_release_tarball(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            output = root / "packages"
+            output.mkdir()
+            tarball = output / "bay-1.3.0-linux-x64.tar.xz"
+            tarball.write_bytes(b"existing release")
+            tool = root / "snapcraft"
+            tool.write_text("""#!/bin/sh
+set -eu
+test "$1" = pack
+test "$2" = --output
+test -x snap/local/bay
+test -s snap/gui/bay.png
+grep -q 'version: "1.3.0"' snap/snapcraft.yaml
+cp bay-1.3.0-linux-x64.tar.xz "$3"
+""")
+            tool.chmod(0o755)
+            env = {**os.environ, "SNAPCRAFT": str(tool), "BAY_SNAPCRAFT_ARGS": ""}
+            command = [HERE / "pack-snap.sh", "1.3.0", "packages"]
+            subprocess.run(command, cwd=root, env=env, check=True)
+            self.assertEqual((output / "bay-browser_1.3.0_amd64.snap").read_bytes(), tarball.read_bytes())
+            tarball.unlink()
+            self.assertNotEqual(subprocess.run(command, cwd=root, env=env, capture_output=True).returncode, 0)
+
+
 class AppImageInvocationTests(unittest.TestCase):
     """Check the real release script's paths and payload with an argument-checking tool, not a real AppImage build."""
 
@@ -439,6 +466,12 @@ class PublishTests(unittest.TestCase):
         checked = subprocess.run(["rpmkeys", "--dbpath", database, "--checksig", release / "bay-browser-1.3.0-1.x86_64.rpm"],
                                  check=True, capture_output=True, text=True).stdout
         self.assertIn("signatures OK", checked)
+
+    def test_index_pools_share_the_final_packages_after_signing(self):
+        for pool, name in (("apt", "bay-browser_1.3.0_amd64.deb"), ("rpm", "bay-browser-1.3.0-1.x86_64.rpm")):
+            package = self.out / "release" / name
+            self.assertTrue(package.samefile(self.out / pool / "pool/linux-v1.3.0" / name))
+            self.assertFalse(package.samefile(self.packages / name))
 
     def test_apt_repository_is_signed_and_names_the_release_asset(self):
         repo = self.out / "repo"

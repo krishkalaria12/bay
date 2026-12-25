@@ -101,11 +101,15 @@ gpg --export --export-options export-minimal "$BAY_GPG_KEY" >"$out/repo/bay.gpg"
 gpg --armor --export --export-options export-minimal "$BAY_GPG_KEY" >"$out/repo/bay.asc"
 [[ -s "$out/repo/bay.gpg" ]] || die "gpg has no public key for $BAY_GPG_KEY"
 
+# Metadata generators only read the finished packages. Share those bytes with the temporary pools
+# after signing, keeping the original unsigned RPM separate. Fall back on filesystems without hard links.
+pool_file() { ln "$out/release/$1" "$2/$1" || cp "$out/release/$1" "$2/$1"; }
+
 # APT, as a flat repository: deb [signed-by=/usr/share/keyrings/bay.gpg] https://baybrowser.in/linux/apt ./
 # Its Filename is pool/linux-v<version>/<deb>, which the site redirects to the release's asset.
 apt="$out/apt"
 mkdir -p "$apt/pool/$tag"
-cp "$out/release/$deb" "$apt/pool/$tag/"
+pool_file "$deb" "$apt/pool/$tag"
 (
   cd "$apt"
   apt-ftparchive packages pool >Packages
@@ -124,7 +128,7 @@ cp "$apt"/{Packages,Packages.gz,Release,InRelease,Release.gpg} "$out/repo/"
 # RPM, for dnf and zypper: baseurl https://baybrowser.in/linux/rpm, packages at pool/linux-v<version>/<rpm> as above.
 rpmrepo="$out/rpm"
 mkdir -p "$rpmrepo/pool/$tag"
-cp "$out/release/$rpm" "$rpmrepo/pool/$tag/"
+pool_file "$rpm" "$rpmrepo/pool/$tag"
 createrepo_c --quiet --no-database --general-compress-type=gz "$rpmrepo" >/dev/null
 sign --armor --detach-sign --output "$rpmrepo/repodata/repomd.xml.asc" "$rpmrepo/repodata/repomd.xml"
 # zypper offers to import the key it finds beside the metadata.
