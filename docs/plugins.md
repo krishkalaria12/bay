@@ -97,8 +97,12 @@ A handler that takes longer than 30 seconds is stopped. Uncaught errors show as 
 
 ## Limits
 
-A plugin's folder holds at most 500 files and 25 MB, each file at most 10 MB, and no links. Hidden files (`.git`) are
-left out when it's added. Bay can turn plugins off for a release with a kill switch (the feature `plugins`, signed by
+A plugin folder can hold up to 500 files and 25 MB in total, with a 10 MB limit per file.
+Name the manifest exactly `manifest.json` and use UTF-8 filenames. Use regular copies of files.
+Bay rejects symbolic links and files with multiple hard links. It skips hidden files and folders
+such as `.git` during installation.
+
+Bay can turn plugins off for a release with a kill switch (the feature `plugins`, signed by
 `scripts/release/sign-switches.mjs`).
 
 ## Static checking and v2 declarations
