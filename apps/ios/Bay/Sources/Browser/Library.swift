@@ -140,8 +140,7 @@ private struct LibraryPanel: View {
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: Space.xs) {
         if app.spaces.count > 1 {
-          SpaceChips(spaces: app.spaces, chosen: app.activeSpaceId) { browser.switchSpace($0, announce: false) }
-            .padding(.leading, Space.lg)
+          SpaceChips(spaces: app.spaces, chosen: app.activeSpaceId, inset: Space.lg) { browser.switchSpace($0, announce: false) }
         }
         LibraryHead(browser: browser, library: library)
       }

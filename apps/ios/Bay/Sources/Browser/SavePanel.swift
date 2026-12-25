@@ -9,6 +9,8 @@ struct SpaceChips: View {
   @EnvironmentObject private var strings: Strings
   let spaces: [BrowserSpace]
   let chosen: String
+  /// The room at both ends, inside what scrolls: the chips run to the edges and rest clear of them.
+  var inset: CGFloat = 0
   let onChoose: (String) -> Void
   var onAdd: (() -> Void)?
 
@@ -19,18 +21,21 @@ struct SpaceChips: View {
           ForEach(spaces, id: \.id) { space in
             let name = spaceName(space, strings)
             let selected = space.id == chosen
+            let color = spaceColor(space.color)
             Button {
               onChoose(space.id)
             } label: {
               HStack(spacing: Space.xs) {
                 SpaceGlyph(space: space, name: name, size: 22)
                 if selected {
-                  BayText(name, variant: .subhead, weight: .semibold, color: .white).lineLimit(1)
+                  BayText(name, variant: .subhead, weight: .semibold).lineLimit(1)
                 }
               }
               .padding(.horizontal, selected ? Space.md : Space.sm)
-              .frame(height: 40)
-              .background(selected ? spaceColor(space.color) : spaceColor(space.color).opacity(0.2), in: Capsule())
+              .frame(height: BarSize.target)
+              // Tinted, not filled: neither black nor white can be read on every space's color.
+              .background(color.opacity(selected ? 0.3 : 0.16), in: Capsule())
+              .overlay { if selected { Capsule().strokeBorder(color, lineWidth: 2) } }
             }
             .buttonStyle(.pressFeedback)
             .id(space.id)
@@ -41,7 +46,7 @@ struct SpaceChips: View {
           if let onAdd {
             Button(action: onAdd) {
               BayIconView(.add, size: IconSize.small, color: BayColor.muted)
-                .frame(width: 40, height: 40)
+                .frame(width: BarSize.target, height: BarSize.target)
                 .background(BayColor.fill, in: Circle())
             }
             .buttonStyle(.pressFeedback)
@@ -49,6 +54,7 @@ struct SpaceChips: View {
             .accessibilityIdentifier("space-chip-add")
           }
         }
+        .padding(.horizontal, inset)
         .animation(Motion.settle.animation, value: chosen)
       }
       .onAppear { reader.scrollTo(chosen, anchor: .center) }
