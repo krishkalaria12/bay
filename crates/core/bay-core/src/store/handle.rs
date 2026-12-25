@@ -1349,6 +1349,29 @@ mod tests {
     }
 
     #[test]
+    fn the_start_pages_parts_are_kept_and_can_go_back_to_how_they_came() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 5);
+        let came = StartPageParts::default();
+        let mine = StartPageParts {
+            recent: false,
+            bookmarks: true,
+            ..came
+        };
+        for parts in [mine, came] {
+            let store = open();
+            assert!(store.dispatch(Action::Preferences {
+                update: PreferencesUpdate {
+                    start_page: Some(parts),
+                    ..Default::default()
+                },
+            }));
+            store.flush().unwrap();
+            assert_eq!(open().preferences().start_page, parts);
+        }
+    }
+
+    #[test]
     fn a_wallpaper_colour_and_its_grain_are_kept() {
         let dir = temp_dir("wheel");
         let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);

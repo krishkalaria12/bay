@@ -381,30 +381,45 @@ impl<'de> Deserialize<'de> for StartPageAfter {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct PreferencesUpdate {
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeChoice>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub text_size: Option<f64>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub search_suggestions: Option<bool>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub skip_amp: Option<bool>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pull_to_refresh: Option<bool>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_page_after_hours: Option<StartPageAfter>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub youtube: Option<YouTubeCleanup>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub welcomed: Option<bool>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub open_search_on_launch: Option<bool>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub swipe_to_navigate: Option<SwipeMode>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub app_links: Option<AppLinks>,
+    #[uniffi(default = None)]
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub site_font: Option<SiteFont>,
+    #[uniffi(default = None)]
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_page: Option<StartPageParts>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
@@ -1834,9 +1849,11 @@ fn reduce_spaces(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
             let mut updated = current;
             for key in changes.keys() {
-                if let Some(value) = parsed.get(key) {
-                    updated.insert(key.clone(), value.clone());
-                }
+                match parsed.get(key) {
+                    Some(value) => updated.insert(key.clone(), value.clone()),
+                    // Left out of the document at its default.
+                    None => updated.remove(key),
+                };
             }
             next.preferences = serde_json::from_value(serde_json::Value::Object(updated)).ok()?;
         }

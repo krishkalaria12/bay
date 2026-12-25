@@ -256,6 +256,18 @@ pub fn parse_preferences(saved: &Map<String, Value>) -> BrowserPreferences {
             AppLinks::App
         },
         site_font: enum_value(get("siteFont")).unwrap_or(defaults.site_font),
+        start_page: {
+            let saved = record(get("startPage"));
+            let part = |key: &str, default: bool| {
+                saved.get(key).and_then(Value::as_bool).unwrap_or(default)
+            };
+            StartPageParts {
+                essentials: part("essentials", defaults.start_page.essentials),
+                recent: part("recent", defaults.start_page.recent),
+                bookmarks: part("bookmarks", defaults.start_page.bookmarks),
+                devices: part("devices", defaults.start_page.devices),
+            }
+        },
     }
 }
 
