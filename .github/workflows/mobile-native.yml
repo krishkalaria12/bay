@@ -1,5 +1,5 @@
 # The native mobile apps: the shared Rust core's checks, the Android app's debug build
-# and the iOS app's simulator build, only when they change. Each job is path-filtered so Android PRs don't boot macOS.
+# and the iOS app's simulator build, only when they change. Each job is path-filtered so Android-only changes don't boot macOS.
 name: Mobile native
 
 on:
@@ -8,6 +8,10 @@ on:
     paths:
       - "Cargo.*"
       - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/ci-base.sh"
+      - "crates/core/bay-live/**"
+      - "crates/core/bay-telemetry/**"
       - "crates/core/bay-core/**"
       - "crates/core/bay-sync/**"
       - "crates/core/bay-sync-protocol/**"
@@ -24,6 +28,10 @@ on:
     paths:
       - "Cargo.*"
       - "rust-toolchain.toml"
+      - ".cargo/**"
+      - ".github/ci-base.sh"
+      - "crates/core/bay-live/**"
+      - "crates/core/bay-telemetry/**"
       - "crates/core/bay-core/**"
       - "crates/core/bay-sync/**"
       - "crates/core/bay-sync-protocol/**"
@@ -50,6 +58,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     name: Detect changed mobile targets
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -59,13 +68,28 @@ jobs:
       ios: ${{ steps.filter.outputs.ios }}
     steps:
       - uses: actions/checkout@v7
+      - name: Find the last successful push
+        id: base
+        if: github.event_name == 'push' && !github.event.forced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/ci-base.sh mobile-native.yml
+      # Only an explicit false skips a job. Run everything on manual or forced runs and missing push history.
       - uses: dorny/paths-filter@v3
         id: filter
+        if: github.event_name == 'pull_request' || steps.base.outputs.sha != ''
+        continue-on-error: ${{ github.event_name == 'push' }}
         with:
+          base: ${{ steps.base.outputs.sha }}
+          ref: ${{ steps.base.outputs.sha && github.sha || '' }}
           filters: |
             core:
               - "Cargo.*"
               - "rust-toolchain.toml"
+              - ".cargo/**"
+              - ".github/ci-base.sh"
+              - "crates/core/bay-live/**"
+              - "crates/core/bay-telemetry/**"
               - "crates/core/bay-core/**"
               - "crates/core/bay-sync/**"
               - "crates/core/bay-sync-protocol/**"
@@ -73,11 +97,17 @@ jobs:
               - "crates/core/bay-url/**"
               - "crates/tools/uniffi-bindgen/**"
               - "third_party/adblock/**"
+              - "apps/ios/BayDesign/Sources/BayTokens.swift"
+              - "apps/android/core/designsystem/src/main/kotlin/bay/design/BayTokens.kt"
               - "packages/design/**"
               - ".github/workflows/mobile-native.yml"
             android:
               - "Cargo.*"
               - "rust-toolchain.toml"
+              - ".cargo/**"
+              - ".github/ci-base.sh"
+              - "crates/core/bay-live/**"
+              - "crates/core/bay-telemetry/**"
               - "crates/core/bay-core/**"
               - "crates/core/bay-sync/**"
               - "crates/core/bay-sync-protocol/**"
@@ -92,6 +122,10 @@ jobs:
             ios:
               - "Cargo.*"
               - "rust-toolchain.toml"
+              - ".cargo/**"
+              - ".github/ci-base.sh"
+              - "crates/core/bay-live/**"
+              - "crates/core/bay-telemetry/**"
               - "crates/core/bay-core/**"
               - "crates/core/bay-sync/**"
               - "crates/core/bay-sync-protocol/**"
@@ -107,7 +141,7 @@ jobs:
   core:
     name: Rust core
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.core == 'true'
+    if: needs.changes.outputs.core != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
@@ -137,7 +171,7 @@ jobs:
   android:
     name: Android app
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.android == 'true'
+    if: needs.changes.outputs.android != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 40
     env:
@@ -175,7 +209,7 @@ jobs:
   ios:
     name: iOS app
     needs: changes
-    if: github.event_name != 'pull_request' || needs.changes.outputs.ios == 'true'
+    if: needs.changes.outputs.ios != 'false'
     runs-on: macos-26
     timeout-minutes: 30
     env:
