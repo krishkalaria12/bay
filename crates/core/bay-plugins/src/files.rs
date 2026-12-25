@@ -2,6 +2,11 @@
 //! copy of a folder the person picked, so changing or deleting the original changes nothing; its sandbox reads only
 //! from its own folder ([`read`]), and only plain files: no links out of it, nothing hidden.
 
+use cap_fs_ext::DirExt as _;
+use cap_tempfile::{
+    ambient_authority,
+    cap_std::fs::{Dir, Metadata, OpenOptions},
+};
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
 use std::fs;
@@ -9,8 +14,8 @@ use std::io::Read as _;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::lock;
 use crate::manifest::{self, Manifest, Refusal, valid_id, valid_path};
+use crate::{disk, lock};
 
 /// A plugin's limits: what its folder may hold.
 pub const MAX_FILES: usize = 500;
@@ -33,25 +38,76 @@ fn refuse<T>(message: impl Into<String>) -> Result<T, Refusal> {
     Err(Refusal(message.into()))
 }
 
-fn read_limited(path: &Path, max: u64) -> Option<Vec<u8>> {
-    let file = fs::File::open(path).ok()?;
+// The host chooses the parent. Open the package itself without following a link.
+// A working directory or volume root has no final name to resolve.
+fn package_dir(folder: &Path) -> Result<Dir, Refusal> {
+    let opened = match (folder.parent(), folder.file_name()) {
+        (Some(parent), Some(name)) => {
+            let parent = if parent.as_os_str().is_empty() {
+                Path::new(".")
+            } else {
+                parent
+            };
+            Dir::open_ambient_dir(parent, ambient_authority())
+                .and_then(|dir| dir.open_dir_nofollow(name))
+        }
+        _ => Dir::open_ambient_dir(folder, ambient_authority()),
+    };
+    opened.map_err(|_| Refusal("The plugin folder must be a real directory, not a link".into()))
+}
+
+// The digest visits sorted paths. Keep at most one nested directory open between
+// adjacent files and release it at the end of this operation.
+struct Reader<'a> {
+    root: &'a Dir,
+    last: Option<(String, Dir)>,
+}
+
+impl<'a> Reader<'a> {
+    fn new(root: &'a Dir) -> Self {
+        Self { root, last: None }
+    }
+
+    fn open(&mut self, path: &str) -> Option<fs::File> {
+        if !valid_path(path) {
+            return None;
+        }
+        let (parent, name) = match path.rsplit_once('/') {
+            None => (self.root, path),
+            Some((prefix, name)) => {
+                if self.last.as_ref().is_none_or(|(p, _)| p != prefix) {
+                    let mut parts = prefix.split('/');
+                    let mut dir = self.root.open_dir_nofollow(parts.next()?).ok()?;
+                    for part in parts {
+                        dir = dir.open_dir_nofollow(part).ok()?;
+                    }
+                    self.last = Some((prefix.to_owned(), dir));
+                }
+                (&self.last.as_ref()?.1, name)
+            }
+        };
+        // The same handle checks as private storage, including the link count.
+        disk::plain(parent, name).ok()?.map(|file| file.into_std())
+    }
+}
+
+fn read_limited(file: fs::File, max: u64) -> Option<Vec<u8>> {
     let mut bytes = Vec::new();
     file.take(max + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= max).then_some(bytes)
 }
 
-/// The manifest in `folder`, checked.
+/// The manifest in the given folder, checked.
 pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
-    if !fs::symlink_metadata(folder).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
-        return refuse("The plugin folder must be a real directory, not a link");
-    }
-    let path = folder.join("manifest.json");
-    match fs::symlink_metadata(&path) {
-        Ok(meta) if meta.is_file() => {}
-        _ => return refuse("The folder has no manifest.json"),
-    }
-    let bytes = read_limited(&path, MAX_MANIFEST_BYTES)
-        .map_or_else(|| refuse("manifest.json is too big to read"), Ok)?;
+    read_manifest(&package_dir(folder)?)
+}
+
+fn read_manifest(folder: &Dir) -> Result<Manifest, Refusal> {
+    let file = Reader::new(folder)
+        .open("manifest.json")
+        .ok_or_else(|| Refusal("The folder has no manifest.json".into()))?;
+    let bytes = read_limited(file, MAX_MANIFEST_BYTES)
+        .ok_or_else(|| Refusal("manifest.json is too big to read".into()))?;
     let text = String::from_utf8(bytes).map_err(|_| Refusal("manifest.json isn’t UTF-8".into()))?;
     manifest::check(&text)
 }
@@ -60,28 +116,36 @@ pub fn manifest_in(folder: &Path) -> Result<Manifest, Refusal> {
 pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
     let mut plugins = Vec::new();
     let mut problems = Vec::new();
-    let mut entries: Vec<_> = fs::read_dir(root)
+    let Ok(root) = Dir::open_ambient_dir(root, ambient_authority()) else {
+        return (plugins, problems);
+    };
+    let mut entries: Vec<_> = root
+        .entries()
         .map(|dir| dir.filter_map(Result::ok).collect())
         .unwrap_or_default();
-    entries.sort_by_key(fs::DirEntry::file_name);
+    entries.sort_by_key(|entry| entry.file_name());
 
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name.starts_with('.') || !entry.file_type().is_ok_and(|t| t.is_dir()) {
             continue;
         }
-        let checked = manifest_in(&entry.path()).and_then(|m| {
-            if m.id != name {
-                return refuse(format!(
-                    "The folder is named “{name}”, but its plugin’s id is “{}”",
-                    m.id
-                ));
-            }
-            match fs::symlink_metadata(entry.path().join(&m.main)) {
-                Ok(meta) if meta.is_file() => Ok(m),
-                _ => refuse(format!("The plugin’s script {} is missing", m.main)),
-            }
-        });
+        let checked = root
+            .open_dir_nofollow(entry.file_name())
+            .map_err(|e| Refusal(e.to_string()))
+            .and_then(|dir| {
+                let m = read_manifest(&dir)?;
+                if m.id != name {
+                    return refuse(format!(
+                        "The folder is named “{name}”, but its plugin’s id is “{}”",
+                        m.id
+                    ));
+                }
+                if Reader::new(&dir).open(&m.main).is_none() {
+                    return refuse(format!("The plugin’s script {} is missing", m.main));
+                }
+                Ok(m)
+            });
         match checked {
             Ok(m) => plugins.push(m),
             Err(error) => problems.push((name, error.0)),
@@ -91,29 +155,33 @@ pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
     (plugins, problems)
 }
 
-/// The files to copy from `source`: relative paths, checked against the limits.
-fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
-    let mut out = Vec::new();
-    let mut total = 0u64;
-    let mut stack = vec![(source.to_path_buf(), String::new(), 0usize)];
-
-    while let Some((dir, prefix, depth)) = stack.pop() {
-        let entries =
-            fs::read_dir(&dir).map_err(|e| Refusal(format!("Couldn’t read the folder: {e}")))?;
+/// Sorted relative names determine the digest order. Only development polling
+/// uses the cached metadata after the walk.
+fn files_in(source: &Dir) -> Result<BTreeMap<String, Metadata>, Refusal> {
+    fn visit(
+        dir: &Dir,
+        prefix: &str,
+        depth: usize,
+        out: &mut BTreeMap<String, Metadata>,
+        total: &mut u64,
+    ) -> Result<(), Refusal> {
+        let entries = dir
+            .entries()
+            .map_err(|e| Refusal(format!("Couldn’t read the folder: {e}")))?;
         for entry in entries {
             let entry =
                 entry.map_err(|e| Refusal(format!("Couldn’t list the plugin’s files: {e}")))?;
-            let name = entry.file_name().to_string_lossy().into_owned();
+            let name = entry.file_name();
             // Hidden files (.git, .DS_Store) stay behind.
-            if name.starts_with('.') {
+            if name.as_encoded_bytes().starts_with(b".") {
                 continue;
             }
-            let relative = if prefix.is_empty() {
-                name.clone()
-            } else {
-                format!("{prefix}/{name}")
-            };
-            let meta = fs::symlink_metadata(entry.path())
+            let name = name
+                .to_str()
+                .ok_or_else(|| Refusal("A plugin filename isn’t UTF-8".into()))?;
+            let relative = format!("{prefix}{name}");
+            let meta = entry
+                .metadata()
                 .map_err(|e| Refusal(format!("Couldn’t read {relative}: {e}")))?;
 
             if meta.file_type().is_symlink() {
@@ -128,7 +196,10 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
                 if depth + 1 >= MAX_DEPTH {
                     return refuse("The plugin’s folders are nested too deeply");
                 }
-                stack.push((entry.path(), relative, depth + 1));
+                let child = dir
+                    .open_dir_nofollow(name)
+                    .map_err(|e| Refusal(format!("Couldn’t open {relative}: {e}")))?;
+                visit(&child, &format!("{relative}/"), depth + 1, out, total)?;
             } else if meta.is_file() {
                 if meta.len() > MAX_FILE_BYTES {
                     return refuse(format!(
@@ -136,9 +207,9 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
                         MAX_FILE_BYTES / 1024 / 1024
                     ));
                 }
-                total += meta.len();
-                out.push(relative);
-                if out.len() > MAX_FILES || total > MAX_TOTAL_BYTES {
+                *total += meta.len();
+                out.insert(relative, meta);
+                if out.len() > MAX_FILES || *total > MAX_TOTAL_BYTES {
                     return refuse(format!(
                         "The plugin has more than {MAX_FILES} files or {} MB",
                         MAX_TOTAL_BYTES / 1024 / 1024
@@ -148,9 +219,11 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
                 return refuse(format!("{relative} is not a plain file or directory"));
             }
         }
+        Ok(())
     }
-
-    out.sort();
+    let mut out = BTreeMap::new();
+    let mut total = 0;
+    visit(source, "", 0, &mut out, &mut total)?;
     Ok(out)
 }
 
@@ -158,16 +231,15 @@ fn files_in(source: &Path) -> Result<Vec<String>, Refusal> {
 /// timestamps can be preserved across edits, so callers periodically rehash the package.
 pub fn package_stamp(source: &Path) -> Result<u64, Refusal> {
     use std::hash::{DefaultHasher, Hash, Hasher};
-    if !fs::symlink_metadata(source).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
-        return refuse("The plugin folder must be a real directory, not a link");
-    }
     let mut stamp = DefaultHasher::new();
-    for path in files_in(source)? {
-        let metadata =
-            fs::symlink_metadata(source.join(&path)).map_err(|e| Refusal(e.to_string()))?;
+    for (path, metadata) in files_in(&package_dir(source)?)? {
         path.hash(&mut stamp);
         metadata.len().hash(&mut stamp);
-        metadata.modified().ok().hash(&mut stamp);
+        metadata
+            .modified()
+            .ok()
+            .map(|time| time.into_std())
+            .hash(&mut stamp);
     }
     Ok(stamp.finish())
 }
@@ -191,16 +263,13 @@ pub fn check_package(source: &Path) -> Result<Package, Refusal> {
 
 /// Capture the exact entry bytes included in the digest, without reopening a mutable path.
 pub fn checked_entry(source: &Path, limit: usize) -> Result<(Package, Vec<u8>), Refusal> {
-    let main = manifest_in(source)?.main;
+    let source = Source::open(source)?;
     let mut entry = None;
-    let package = inspect_package(source, |path, bytes| {
-        if path == main && bytes.len() <= limit {
+    let package = source.inspect(|path, bytes| {
+        if path == source.manifest.main && bytes.len() <= limit {
             entry = Some(bytes.to_vec());
         }
     })?;
-    if package.manifest.main != main {
-        return refuse("Plugin entry changed during inspection");
-    }
     let entry = entry.ok_or_else(|| Refusal(format!("Plugin entry exceeds {limit} bytes")))?;
     Ok((package, entry))
 }
@@ -225,34 +294,91 @@ pub fn checked_assets(
 
 pub(crate) fn inspect_package(
     source: &Path,
-    mut inspect: impl FnMut(&str, &[u8]),
+    inspect: impl FnMut(&str, &[u8]),
 ) -> Result<Package, Refusal> {
-    let manifest = manifest_in(source)?;
-    let files = files_in(source)?;
-    if !files.contains(&manifest.main) {
-        return refuse(format!("The plugin’s script {} is missing", manifest.main));
+    Source::open(source)?.inspect(inspect)
+}
+
+fn file_limit(path: &str) -> u64 {
+    if path == "manifest.json" {
+        MAX_MANIFEST_BYTES
+    } else {
+        MAX_FILE_BYTES
     }
-    let mut digest = Sha256::new();
-    for file in files {
-        let bytes = read_limited(&source.join(&file), MAX_FILE_BYTES)
-            .ok_or_else(|| Refusal(format!("Couldn’t read {file}")))?;
-        if file == "manifest.json" {
-            let text = std::str::from_utf8(&bytes)
-                .map_err(|_| Refusal("manifest.json isn’t UTF-8".into()))?;
-            if manifest::check(text)? != manifest {
-                return refuse("manifest.json changed during validation; check the package again");
-            }
+}
+
+struct Source {
+    dir: Dir,
+    manifest: Manifest,
+    files: BTreeMap<String, Metadata>,
+}
+
+impl Source {
+    fn open(source: &Path) -> Result<Self, Refusal> {
+        let dir = package_dir(source)?;
+        let manifest = read_manifest(&dir)?;
+        let files = files_in(&dir)?;
+        if !files.contains_key("manifest.json") {
+            return refuse("manifest.json changed during validation; check the package again");
         }
-        digest.update((file.len() as u64).to_le_bytes());
-        digest.update(file.as_bytes());
-        digest.update((bytes.len() as u64).to_le_bytes());
-        digest.update(&bytes);
-        inspect(&file, &bytes);
+        if !files.contains_key(&manifest.main) {
+            return refuse(format!("The plugin’s script {} is missing", manifest.main));
+        }
+        Ok(Self {
+            dir,
+            manifest,
+            files,
+        })
     }
-    Ok(Package {
-        manifest,
-        digest: hex::encode(digest.finalize()),
-    })
+
+    fn copy_to(&self, destination: &Dir) -> Result<(), Refusal> {
+        let mut remaining = MAX_TOTAL_BYTES;
+        let mut reader = Reader::new(&self.dir);
+        for path in self.files.keys() {
+            let input = reader
+                .open(path)
+                .ok_or_else(|| Refusal(format!("Couldn’t open {path}")))?;
+            let copied = copy_file(destination, path, input, file_limit(path).min(remaining))
+                .map_err(|e| Refusal(format!("Couldn’t copy the plugin: {e}")))?;
+            remaining -= copied;
+        }
+        Ok(())
+    }
+
+    fn inspect(&self, mut inspect: impl FnMut(&str, &[u8])) -> Result<Package, Refusal> {
+        let mut digest = Sha256::new();
+        let mut remaining = MAX_TOTAL_BYTES;
+        let mut reader = Reader::new(&self.dir);
+        for file in self.files.keys() {
+            let bytes = reader
+                .open(file)
+                .and_then(|input| read_limited(input, file_limit(file).min(remaining)))
+                .ok_or_else(|| {
+                    Refusal(format!(
+                        "Couldn’t read {file} as a plain file within the package limits"
+                    ))
+                })?;
+            remaining -= bytes.len() as u64;
+            if file == "manifest.json" {
+                let text = std::str::from_utf8(&bytes)
+                    .map_err(|_| Refusal("manifest.json isn’t UTF-8".into()))?;
+                if manifest::check(text)? != self.manifest {
+                    return refuse(
+                        "manifest.json changed during validation; check the package again",
+                    );
+                }
+            }
+            digest.update((file.len() as u64).to_le_bytes());
+            digest.update(file.as_bytes());
+            digest.update((bytes.len() as u64).to_le_bytes());
+            digest.update(&bytes);
+            inspect(file, &bytes);
+        }
+        Ok(Package {
+            manifest: self.manifest.clone(),
+            digest: hex::encode(digest.finalize()),
+        })
+    }
 }
 
 struct ApprovedFiles {
@@ -272,6 +398,7 @@ fn file_approvals() -> &'static Mutex<FileApprovals> {
 /// Bind native file requests to this verified package until it stops or restarts.
 pub fn approve_files(root: &Path, expected: &Package) -> Result<(), Refusal> {
     expected.manifest.legacy_runtime().map_err(Refusal)?;
+    let root = root.canonicalize().map_err(|e| Refusal(e.to_string()))?;
     let mut hashes = BTreeMap::new();
     let package = inspect_package(&root.join(&expected.manifest.id), |path, bytes| {
         hashes.insert(path.to_owned(), Sha256::digest(bytes).into());
@@ -279,10 +406,7 @@ pub fn approve_files(root: &Path, expected: &Package) -> Result<(), Refusal> {
     if package != *expected {
         return refuse("The plugin changed before native loading; review the package again");
     }
-    let key = (
-        root.canonicalize().map_err(|e| Refusal(e.to_string()))?,
-        expected.manifest.id.clone(),
-    );
+    let key = (root, expected.manifest.id.clone());
     lock(file_approvals()).insert(
         key,
         Some(Arc::new(ApprovedFiles {
@@ -366,9 +490,59 @@ pub fn sync_directory(path: &Path) -> std::io::Result<()> {
     }
 }
 
+// Each folder is opened relative to the last, even when it already existed.
+fn copy_file(destination: &Dir, path: &str, input: fs::File, max: u64) -> std::io::Result<u64> {
+    let mut parts = path.split('/');
+    let name = parts.next_back().expect("validated relative path");
+    let mut parent = destination;
+    let mut opened;
+    for part in parts {
+        match parent.create_dir(part) {
+            Err(e) if e.kind() != std::io::ErrorKind::AlreadyExists => return Err(e),
+            _ => {}
+        }
+        opened = parent.open_dir_nofollow(part)?;
+        parent = &opened;
+    }
+    let permissions = input.metadata()?.permissions();
+    // Keep the writable creation handle for FlushFileBuffers on Windows, including
+    // when the source's read-only permissions are restored on the staged copy.
+    let mut output = parent
+        .open_with(name, OpenOptions::new().write(true).create_new(true))?
+        .into_std();
+    let copied = std::io::copy(&mut input.take(max + 1), &mut output)?;
+    if copied > max {
+        return Err(std::io::Error::other(
+            "A plugin file grew beyond its size limit during staging",
+        ));
+    }
+    output.set_permissions(permissions)?;
+    output.sync_all()?;
+    Ok(copied)
+}
+
+// Flush children before their parent. On Linux a directory handle can be
+// O_PATH, so open the directory for reading before syncing it.
+#[cfg(unix)]
+fn sync_staged(dir: &Dir, depth: usize) -> std::io::Result<()> {
+    for entry in dir.entries()? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            if depth + 1 >= MAX_DEPTH {
+                return Err(std::io::Error::other(
+                    "The plugin’s folders are nested too deeply",
+                ));
+            }
+            sync_staged(&dir.open_dir_nofollow(entry.file_name())?, depth + 1)?;
+        }
+    }
+    dir.open(".")?.sync_all()
+}
+
 /// Copy and validate before exposing any executable candidate at its installed path.
 pub fn stage(root: &Path, source: &Path) -> Result<Staged, Refusal> {
-    let package = check_package(source)?;
+    let source = Source::open(source)?;
+    let package = source.inspect(|_, _| {})?;
     fs::create_dir_all(root)
         .map_err(|e| Refusal(format!("Couldn’t make the plugins folder: {e}")))?;
     let staging = root.join(format!(".adding-{}-{}", package.manifest.id, copy_number()));
@@ -377,46 +551,11 @@ pub fn stage(root: &Path, source: &Path) -> Result<Staged, Refusal> {
         folder: staging,
         package,
     };
-    for file in files_in(source)? {
-        let to = staged.folder.join(&file);
-        if let Some(parent) = to.parent() {
-            fs::create_dir_all(parent).map_err(|e| Refusal(e.to_string()))?;
-        }
-        let copy = || -> std::io::Result<u64> {
-            let input = fs::File::open(source.join(file))?;
-            let permissions = input.metadata()?.permissions();
-            // Keep the writable creation handle for FlushFileBuffers on Windows, including
-            // when the source's read-only permissions are restored on the staged copy.
-            let mut output = fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(to)?;
-            let copied = std::io::copy(&mut input.take(MAX_FILE_BYTES + 1), &mut output)?;
-            output.set_permissions(permissions)?;
-            output.sync_all()?;
-            Ok(copied)
-        };
-        if copy().map_err(|e| Refusal(format!("Couldn’t copy the plugin: {e}")))? > MAX_FILE_BYTES
-        {
-            return refuse("A plugin file grew beyond its size limit during staging");
-        }
-    }
+    let destination = package_dir(&staged.folder)?;
+    source.copy_to(&destination)?;
     staged.verify()?;
-    // Flush nested directory entries as well as the root before durable approval.
-    let mut dirs = vec![staged.folder.clone()];
-    let mut index = 0;
-    while index < dirs.len() {
-        for entry in fs::read_dir(&dirs[index]).map_err(|e| Refusal(e.to_string()))? {
-            let entry = entry.map_err(|e| Refusal(e.to_string()))?;
-            if entry.file_type().is_ok_and(|t| t.is_dir()) {
-                dirs.push(entry.path());
-            }
-        }
-        index += 1;
-    }
-    for dir in dirs.iter().rev() {
-        sync_directory(dir).map_err(|e| Refusal(e.to_string()))?;
-    }
+    #[cfg(unix)]
+    sync_staged(&destination, 0).map_err(|e| Refusal(e.to_string()))?;
     sync_directory(root).map_err(|e| Refusal(e.to_string()))?;
     if let Some(parent) = root.parent() {
         sync_directory(parent).map_err(|e| Refusal(e.to_string()))?;
@@ -497,26 +636,25 @@ pub fn host_page(manifest: &Manifest) -> String {
     )
 }
 
-fn plugin_folder(root: &Path, id: &str) -> Option<PathBuf> {
-    valid_id(id).then(|| root.join(id))
-}
-
 /// A file of plugin `id` for its sandbox, and its type: `__bay/host.html` and `__bay/runtime.js` are Bay's, anything
 /// else a plain file in the plugin's own folder. None for anything else.
 pub fn read(root: &Path, id: &str, path: &str) -> Option<(Vec<u8>, &'static str)> {
-    let folder = plugin_folder(root, id)?;
-    let approval = lock(file_approvals())
-        .get(&(root.canonicalize().ok()?, id.to_owned()))
-        .cloned();
+    if !valid_id(id) {
+        return None;
+    }
+    let root = root.canonicalize().ok()?;
+    let path_on_disk = root.join(id);
+    let approval = lock(file_approvals()).get(&(root, id.to_owned())).cloned();
     let approved = match approval {
         Some(None) => return None,
         Some(Some(approved)) => Some(approved),
         None => None, // Legacy native hosts retain their existing file API.
     };
+    let folder = package_dir(&path_on_disk).ok()?;
     // Defense in depth for native/FFI consumers that bypass the GPUI start gate.
     let manifest = match &approved {
         Some(approved) => approved.manifest.clone(),
-        None => manifest_in(&folder).ok()?,
+        None => read_manifest(&folder).ok()?,
     };
     manifest.legacy_runtime().ok()?;
     let path = path.split(['?', '#']).next().unwrap_or_default();
@@ -528,24 +666,7 @@ pub fn read(root: &Path, id: &str, path: &str) -> Option<(Vec<u8>, &'static str)
         "__bay/runtime.js" => return Some((RUNTIME.as_bytes().to_vec(), "text/javascript")),
         _ => {}
     }
-    if !valid_path(path) {
-        return None;
-    }
-
-    // Each step a real folder or file, never a link, and the whole path still inside the plugin's folder.
-    let mut at = folder.clone();
-    for part in path.split('/') {
-        at.push(part);
-        if fs::symlink_metadata(&at).ok()?.file_type().is_symlink() {
-            return None;
-        }
-    }
-    let real_folder = folder.canonicalize().ok()?;
-    let real = at.canonicalize().ok()?;
-    if !real.starts_with(&real_folder) || !fs::metadata(&real).ok()?.is_file() {
-        return None;
-    }
-    let bytes = read_limited(&real, MAX_FILE_BYTES)?;
+    let bytes = read_limited(Reader::new(&folder).open(path)?, MAX_FILE_BYTES)?;
     if let Some(approved) = approved
         && approved.hashes.get(path)? != &<[u8; 32]>::from(Sha256::digest(&bytes))
     {
@@ -573,6 +694,102 @@ mod tests {
         write(dir, "main.js", "bay.commands.on('hi', () => {});");
         write(dir, "lib/util.js", "export {};");
         write(dir, ".git/config", "secret");
+    }
+
+    #[test]
+    fn hard_links_are_refused_even_when_the_approved_bytes_match() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("hello");
+        plugin(&folder, "hello");
+        let package = check_package(&folder).unwrap();
+        approve_files(root.path(), &package).unwrap();
+        let alias = root.path().join("other.js");
+        fs::hard_link(folder.join("lib/util.js"), &alias).unwrap();
+        assert!(check_package(&folder).is_err());
+        assert!(read(root.path(), "hello", "lib/util.js").is_none());
+        assert!(stage(root.path(), &folder).is_err());
+        assert_eq!(fs::read_dir(root.path()).unwrap().count(), 2);
+        fs::remove_file(alias).unwrap();
+        assert_eq!(check_package(&folder).unwrap(), package);
+
+        fs::hard_link(folder.join("manifest.json"), root.path().join("other.json")).unwrap();
+        assert!(manifest_in(&folder).is_err());
+        assert!(manifests(root.path()).0.is_empty());
+    }
+
+    #[test]
+    fn relative_package_roots_and_nested_entries_keep_their_digest() {
+        let folder = tempfile::tempdir_in(".").unwrap();
+        plugin(folder.path(), "hello");
+        let relative = Path::new(folder.path().file_name().unwrap());
+        let expected = check_package(folder.path()).unwrap();
+        assert_eq!(check_package(relative).unwrap(), expected);
+        let (checked, entry) = checked_entry(&relative.join("."), 1024).unwrap();
+        assert_eq!(checked, expected);
+        assert_eq!(entry, fs::read(folder.path().join("main.js")).unwrap());
+        assert!(checked_entry(relative, 1).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn inspection_keeps_the_open_package_when_the_folder_is_renamed() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("hello");
+        plugin(&folder, "hello");
+        let expected = check_package(&folder).unwrap();
+        let source = Source::open(&folder).unwrap();
+        fs::rename(&folder, root.path().join("original")).unwrap();
+        plugin(&folder, "hello");
+        write(&folder, "main.js", "// edited");
+        assert_eq!(source.inspect(|_, _| {}).unwrap(), expected);
+        assert_ne!(check_package(&folder).unwrap(), expected);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_linked_directory_cannot_supply_a_script_or_an_approved_asset() {
+        use std::os::unix::fs::symlink;
+
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("hello");
+        plugin(&folder, "hello");
+        write(
+            &folder,
+            "manifest.json",
+            r#"{"manifestVersion":1,"id":"hello","name":"Hi","version":"1","main":"lib/util.js"}"#,
+        );
+        let package = check_package(&folder).unwrap();
+        approve_files(root.path(), &package).unwrap();
+        let moved = root.path().join(".original");
+        fs::rename(folder.join("lib"), &moved).unwrap();
+        symlink(&moved, folder.join("lib")).unwrap();
+        assert!(check_package(&folder).is_err());
+        assert!(package_stamp(&folder).is_err());
+        assert!(manifests(root.path()).0.is_empty());
+        assert!(read(root.path(), "hello", "lib/util.js").is_none());
+        fs::remove_file(folder.join("lib")).unwrap();
+        fs::rename(&moved, folder.join("lib")).unwrap();
+        fs::rename(&folder, &moved).unwrap();
+        symlink(&moved, &folder).unwrap();
+        assert!(read(root.path(), "hello", "main.js").is_none());
+    }
+
+    #[test]
+    fn actual_bytes_still_have_to_fit_after_listing() {
+        let folder = tempfile::tempdir().unwrap();
+        plugin(folder.path(), "hello");
+        let source = Source::open(folder.path()).unwrap();
+        let manifest = folder.path().join("manifest.json");
+        let mut text = fs::read_to_string(&manifest).unwrap();
+        text.push_str(&" ".repeat(MAX_MANIFEST_BYTES as usize));
+        fs::write(manifest, text).unwrap();
+        assert!(source.inspect(|_, _| {}).is_err());
+        let target = tempfile::tempdir().unwrap();
+        assert!(
+            source
+                .copy_to(&package_dir(target.path()).unwrap())
+                .is_err()
+        );
     }
 
     #[test]

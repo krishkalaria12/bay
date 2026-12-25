@@ -147,7 +147,8 @@ fn child(parent: &Dir, name: &str) -> Result<Dir> {
         .map_err(|_| IO_ERROR.to_owned())
 }
 
-fn plain(dir: &Dir, name: &str) -> Result<Option<File>> {
+/// The caller supplies a single filename in a directory it has already opened.
+pub(crate) fn plain(dir: &Dir, name: &str) -> Result<Option<File>> {
     match dir.symlink_metadata(name) {
         Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
         Ok(m) if m.is_file() => (),
