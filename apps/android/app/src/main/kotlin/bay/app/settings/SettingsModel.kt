@@ -14,6 +14,7 @@ import bay.app.BlockerStatus
 import bay.app.Strings
 import bay.app.browser.BrowserModel
 import bay.app.browser.Panel
+import bay.app.browser.inPrivate
 import bay.app.welcome.DefaultBrowserStatus
 import bay.core.Action
 import bay.core.BrowserAction
@@ -315,7 +316,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
 
     /** Counts what was used, never while a private tab is behind Settings. */
     fun count(action: BrowserAction) {
-        if (browser.activeTab?.private != true) app.telemetry.browserAction(action, AppModel.now())
+        if (!browser.inPrivate) app.telemetry.browserAction(action, AppModel.now())
     }
 
     private fun openLink(url: String) {
