@@ -73,6 +73,17 @@ pub enum BrowserAction {
     ElementLayout,
     WallpaperColor,
     WallpaperGrain,
+    AddressEdit,
+    NewTabSearch,
+    AddressDismissed,
+    TabsLift,
+    TabsTap,
+    SearchPinOpened,
+    SpaceTap,
+    SpaceSwipe,
+    SpaceHold,
+    MenuMore,
+    CardUndo,
 }
 
 #[derive(Debug, Clone, Copy, uniffi::Enum)]
@@ -499,6 +510,28 @@ mod tests {
         assert!(!phone.set_sharing(false, START + 4));
         phone.browser_action(BrowserAction::RepairDisplay, START + 5);
         assert_eq!(phone.lock().client.queued(), 0);
+    }
+
+    #[test]
+    fn the_bar_search_and_tab_view_counts_are_registered() {
+        let registered = &bay_telemetry::sanitize::REGISTRY["events"]["browser_action"]["fields"];
+        let registered = registered["action"].as_array().unwrap();
+        for action in [
+            BrowserAction::AddressEdit,
+            BrowserAction::NewTabSearch,
+            BrowserAction::AddressDismissed,
+            BrowserAction::TabsLift,
+            BrowserAction::TabsTap,
+            BrowserAction::SearchPinOpened,
+            BrowserAction::SpaceTap,
+            BrowserAction::SpaceSwipe,
+            BrowserAction::SpaceHold,
+            BrowserAction::MenuMore,
+            BrowserAction::CardUndo,
+        ] {
+            let name = serde_json::to_value(action).unwrap();
+            assert!(registered.contains(&name), "{name}");
+        }
     }
 
     #[test]
