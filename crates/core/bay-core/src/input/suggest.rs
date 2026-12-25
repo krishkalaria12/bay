@@ -672,7 +672,8 @@ impl<'a> Output<'a> {
     }
 }
 
-fn dedupe_suggestions(remote: &[String], query: &str) -> Vec<String> {
+/// The engine's suggestions once each, without the typed words.
+pub(super) fn dedupe_suggestions(remote: &[String], query: &str) -> Vec<String> {
     let mut seen: HashSet<String> = HashSet::from([js::trim(query).to_lowercase()]);
     remote
         .iter()
