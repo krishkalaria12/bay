@@ -159,13 +159,13 @@ fun ActionRow(
 
 /** A row that does its usual thing when tapped and has the other ways to do it behind its two arrows, a button of their own. */
 @Composable
-fun ChoicesRow(label: String, testID: String, icon: BayIcon, onChoices: () -> Unit, choicesLabel: String = label, onClick: () -> Unit) {
+fun ChoicesRow(label: String, testID: String, icon: BayIcon, onChoices: () -> Unit, choicesLabel: String = label, enabled: Boolean = true, onClick: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-        Box(Modifier.weight(1f)) { ActionRow(label, testID, icon = icon, onClick = onClick) }
+        Box(Modifier.weight(1f)) { ActionRow(label, testID, icon = icon, enabled = enabled, onClick = onClick) }
         Box(
-            Modifier.size(52.dp, BayRow.height).testTag("$testID-choices")
+            Modifier.size(52.dp, BayRow.height).alpha(if (enabled) 1f else 0.4f).testTag("$testID-choices")
                 .clearAndSetSemantics { contentDescription = choicesLabel; role = Role.DropdownList }
-                .pressFeedback(onClick = onChoices),
+                .pressFeedback(enabled = enabled, onClick = onChoices),
             contentAlignment = Alignment.Center,
         ) { BayIconView(BayIcon.UNFOLD, size = IconSize.small, color = Theme.colors.muted) }
     }

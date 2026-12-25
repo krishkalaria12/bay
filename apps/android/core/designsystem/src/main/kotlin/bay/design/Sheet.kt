@@ -109,10 +109,12 @@ class SheetPage(
     /** Takes the title's place on the first page (the page menu's site, say). */
     val header: (@Composable RowScope.() -> Unit)? = null,
     val accessory: (@Composable RowScope.() -> Unit)? = null,
+    /** A row of the page's own at the foot, in place of its title: the bar's, for the menu that grows out of it. */
+    val foot: (@Composable () -> Unit)? = null,
     val content: @Composable ColumnScope.() -> Unit,
 )
 
-/** A sheet of one page. See [BaySheet]. */
+/** A sheet of one page. See [BaySheet]. [rest] is given for one that leaves more of what is behind it in sight. */
 @Composable
 fun PanelSheet(
     visible: Boolean,
@@ -128,9 +130,10 @@ fun PanelSheet(
     header: (@Composable RowScope.() -> Unit)? = null,
     accessory: (@Composable RowScope.() -> Unit)? = null,
     onLift: (() -> Unit)? = null,
+    rest: Float = REST_FRACTION,
     content: @Composable ColumnScope.() -> Unit,
 ) = BaySheet(
-    visible, SheetPage(title, testID, words, onBack, level, key, scrollModifier, header, accessory, content), onClose, tall, onLift,
+    visible, SheetPage(title, testID, words, onBack, level, key, scrollModifier, header, accessory, content = content), onClose, tall, onLift, rest,
 )
 
 /**
@@ -140,10 +143,13 @@ fun PanelSheet(
  * tap on the backdrop, a drag down or Back closes it.
  *
  * [tall]: it opens at its full height, for one that holds a picture of a page. [onLift]: what a pull up on it does
- * instead of making it taller.
+ * instead of making it taller. [rest]: how much of the screen it covers at first, at most. [grows]: it grows up out of
+ * the bar, its foot standing still where the bar's row is, and is wide enough for that.
  */
 @Composable
-fun BaySheet(visible: Boolean, wanted: SheetPage, onClose: () -> Unit, tall: Boolean = false, onLift: (() -> Unit)? = null) {
+fun BaySheet(
+    visible: Boolean, wanted: SheetPage, onClose: () -> Unit, tall: Boolean = false, onLift: (() -> Unit)? = null, rest: Float = REST_FRACTION, grows: Boolean = false,
+) {
     val reduced = reducedMotion()
     val sheet = remember { SheetMotion(reduced = reduced) }
     if (!visible && !sheet.present) return
@@ -177,6 +183,11 @@ fun BaySheet(visible: Boolean, wanted: SheetPage, onClose: () -> Unit, tall: Boo
     val status = WindowInsets.statusBars
     // Only a sheet pulled above its first height is laid out again; one sliding in or out just moves.
     val lifted by remember { derivedStateOf { max(0f, -sheet.offset) } }
+    // How far it moves down. One that grows out of the bar goes only until its foot is all that's left.
+    val sunk = {
+        val down = max(0f, sheet.offset)
+        if (grows) min(down, max(0f, sheet.height - pages.size(page.key).foot - nav.getBottom(density))) else down
+    }
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.BottomCenter) {
         // TalkBack reads the backdrop as the sheet's other close button, as the system's own sheets do.
         Box(
@@ -186,11 +197,15 @@ fun BaySheet(visible: Boolean, wanted: SheetPage, onClose: () -> Unit, tall: Boo
         )
         val shape = RoundedCornerShape(topStart = Radius.sheet, topEnd = Radius.sheet)
         Layout(
-            modifier = Modifier.widthIn(max = MAX_WIDTH).fillMaxWidth()
+            modifier = Modifier.widthIn(max = if (grows) BarSize.maxWidth + BarSize.margin * 2 else MAX_WIDTH).fillMaxWidth()
                 .graphicsLayer {
-                    translationY = max(0f, sheet.offset)
+                    val down = sunk()
+                    translationY = down
+                    // What is left of the way once only the foot stands there: it gives way to the bar in its place.
+                    val rest = max(0f, sheet.offset) - down
+                    val shown = if (grows && rest > 0f) 1f - (rest / max(1f, sheet.height - down)).coerceIn(0f, 1f) else 1f
                     // Measured but not yet at its starting place, below the screen.
-                    alpha = if (sheet.present) sheet.opacity else 0f
+                    alpha = if (sheet.present) sheet.opacity * shown else 0f
                 }
                 .clip(shape).background(colors.surface)
                 .nestedScroll(pulls)
@@ -200,7 +215,7 @@ fun BaySheet(visible: Boolean, wanted: SheetPage, onClose: () -> Unit, tall: Boo
                     key(shown.key) {
                         states.SaveableStateProvider(shown.key) {
                             val leaving = shown.key != page.key
-                            SheetPageView(shown, pages.size(shown.key), if (leaving) Modifier.clearAndSetSemantics {} else Modifier)
+                            SheetPageView(shown, pages.size(shown.key), if (leaving) Modifier.clearAndSetSemantics {} else Modifier) { if (grows) sunk() else 0f }
                         }
                     }
                 }
@@ -215,7 +230,7 @@ fun BaySheet(visible: Boolean, wanted: SheetPage, onClose: () -> Unit, tall: Boo
             val keyboard = ime.getBottom(this) > nav.getBottom(this)
             val foot = max(ime.getBottom(this), nav.getBottom(this))
             val full = constraints.maxHeight - status.getTop(this) - TOP_GAP.roundToPx() - foot
-            val first = if (tall || keyboard) full else min(full, (constraints.maxHeight * REST_FRACTION).roundToInt() - foot)
+            val first = if (tall || keyboard) full else min(full, (constraints.maxHeight * rest).roundToInt() - foot)
             val opens = onLift != null
             val limit = if (opens) first else min(full, first + lifted.roundToInt())
             val placed = measurables.dropLast(1).map { it.measure(Constraints.fixedWidth(constraints.maxWidth).copy(minHeight = 0, maxHeight = max(0, limit))) }
@@ -326,16 +341,21 @@ private class SheetPages(first: SheetPage, private val reduced: Boolean) {
 private class PageSize {
     var chrome = 0
     var rows = 0
+    var foot = 0
     val whole get() = chrome + rows
 }
 
-/** A page's parts: its title or header, the rows, which scroll when they're taller than what's left, and its foot. */
+/**
+ * A page's parts: its title or header, the rows, which scroll when they're taller than what's left, and its foot, which
+ * stands still over the rows while the sheet moves down by [sunk].
+ */
 @Composable
-private fun SheetPageView(page: SheetPage, size: PageSize, modifier: Modifier) {
+private fun SheetPageView(page: SheetPage, size: PageSize, modifier: Modifier, sunk: () -> Float) {
+    val surface = Theme.colors.surface
     Layout(
         modifier = modifier.testTag(page.testID),
         content = {
-            Box(Modifier.fillMaxWidth()) { if (page.onBack == null) SheetTop(page) }
+            Box(Modifier.fillMaxWidth()) { if (page.onBack == null && page.foot == null) SheetTop(page) }
             Column(
                 (page.scroll ?: Modifier.verticalScroll(rememberScrollState()))
                     .layout { measurable, constraints ->
@@ -343,10 +363,10 @@ private fun SheetPageView(page: SheetPage, size: PageSize, modifier: Modifier) {
                         size.rows = rows.height
                         layout(rows.width, rows.height) { rows.place(0, 0) }
                     }
-                    .fillMaxWidth().padding(horizontal = Space.gutter).padding(bottom = if (page.onBack == null) Space.gutter + Space.md else Space.sm),
+                    .fillMaxWidth().padding(horizontal = Space.gutter).padding(bottom = if (page.onBack == null && page.foot == null) Space.gutter + Space.md else Space.sm),
                 content = page.content,
             )
-            Box(Modifier.fillMaxWidth()) { page.onBack?.let { SheetFoot(page, it) } }
+            Box(Modifier.fillMaxWidth().background(surface)) { page.foot?.invoke() ?: page.onBack?.let { SheetFoot(page, it) } }
         },
     ) { (top, rows, foot), constraints ->
         val loose = constraints.copy(minHeight = 0)
@@ -354,11 +374,12 @@ private fun SheetPageView(page: SheetPage, size: PageSize, modifier: Modifier) {
         val below = foot.measure(loose)
         val grabber = GRABBER_HEIGHT.roundToPx()
         size.chrome = grabber + above.height + below.height
+        size.foot = below.height
         val list = rows.measure(loose.copy(maxHeight = max(0, constraints.maxHeight - size.chrome)))
         layout(constraints.maxWidth, size.chrome + list.height) {
             above.place(0, grabber)
             list.place(0, grabber + above.height)
-            below.place(0, grabber + above.height + list.height)
+            below.placeWithLayer(0, grabber + above.height + list.height) { translationY = -sunk() }
         }
     }
 }

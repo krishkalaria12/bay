@@ -24,13 +24,13 @@ import bay.design.TextVariant
 
 /** The link menu offers a one-off destination. Site settings edits the rule without opening a page. */
 @Composable
-internal fun spaceRoutesPage(app: AppModel, strings: Strings, domain: String, back: () -> Unit, open: ((String) -> Unit)? = null): SheetPage {
+internal fun spaceRoutesPage(app: AppModel, strings: Strings, domain: String, back: () -> Unit, level: Int = 1, open: ((String) -> Unit)? = null): SheetPage {
     val title = strings.t(if (open == null) "routes.title" else "routes.once")
     var persist by remember(domain) { mutableStateOf(false) }
     var saved by remember(domain) { mutableStateOf(app.store.spaceRoutes()) }
     val exact = saved.firstOrNull { it.domain == domain }
     val inherited = saved.filter { domain.endsWith("." + it.domain) }.maxByOrNull { it.domain.length }
-    return SheetPage(title, "space-routes", strings.sheetWords(title), back) {
+    return SheetPage(title, "space-routes", strings.sheetWords(title), back, level) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
             BayText(
                 strings.t(if (open == null) "routes.hint" else "routes.reload", mapOf("domain" to domain)),

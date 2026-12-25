@@ -5,6 +5,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -31,12 +32,15 @@ private const val HELD_DIM = 0.12f
 
 /**
  * Bay's press feedback for tiles and rows, with no ripple: the control shrinks a little and dims while held, then
- * eases back. With reduced motion only the dim stays.
+ * eases back. With reduced motion only the dim stays. [onHold] is what holding it does, called [onHoldLabel] by a
+ * screen reader.
  */
 fun Modifier.pressFeedback(
     enabled: Boolean = true,
     role: Role = Role.Button,
     onClickLabel: String? = null,
+    onHoldLabel: String? = null,
+    onHold: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -50,7 +54,13 @@ fun Modifier.pressFeedback(
             scaleY = scale
             alpha = 1f - HELD_DIM * progress
         }
-        .clickable(interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role, onClick = onClick)
+        .then(
+            if (onHold == null) Modifier.clickable(interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role, onClick = onClick)
+            else Modifier.combinedClickable(
+                interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role,
+                onLongClickLabel = onHoldLabel, onLongClick = onHold, onClick = onClick,
+            ),
+        )
 }
 
 /** A short text action ("Open", "Cancel"): a flat translucent capsule. `danger`: its words in red, for one that loses something. */

@@ -238,11 +238,11 @@ internal fun AddressIcon(app: AppModel, address: BarAddress, url: String, paint:
 }
 
 /** What a screen reader says for the address: what a tap edits, then private and not secure when they are so. */
-private fun Strings.spoken(address: BarAddress): String {
+internal fun Strings.spoken(address: BarAddress, site: String = address.text): String {
     val what = when {
         address.text.isEmpty() -> t("search.placeholder")
         address.searched -> t("bar.editSearch", mapOf("words" to address.text))
-        else -> t("bar.editAddress", mapOf("site" to address.text))
+        else -> t("bar.editAddress", mapOf("site" to site))
     }
     return listOfNotNull(what, t("tabs.private").takeIf { address.privately }, t("pageMenu.notSecure").takeIf { address.notSecure }).joinToString(", ")
 }

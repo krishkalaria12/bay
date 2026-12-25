@@ -32,16 +32,19 @@ steps:
   - await: { text: { in: { id: page-menu-url }, contains: "/.argent/pages/start.html" }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # Pin it from the page menu's row; the row turns into Unpin. Archive is in Tools.
+  # Pin it from the page menu's More; the row turns into Unpin. Archive is there too.
+  - tap: { id: page-more-tools }
   - await: { visible: { id: page-pin }, timeout: 10000 }
   - tap: { id: page-pin }
   - await: { text: { in: { id: toast }, contains: "Pinned" }, timeout: 10000 }
   - await: { hidden: { id: page-menu-url }, timeout: 10000 }
   - tap: { id: bar-more }
-  - await: { text: { in: { id: page-pin }, contains: "Unpin" }, timeout: 10000 }
+  - await: { visible: { id: page-more-tools }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - scroll-to: { target: { id: page-more-tools }, direction: down }
   - tap: { id: page-more-tools }
+  - await: { text: { in: { id: page-pin }, contains: "Unpin" }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
   - await: { visible: { id: page-close-tab }, timeout: 10000 }
   - tap: { id: page-close-tab }
 

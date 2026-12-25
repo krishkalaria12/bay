@@ -343,8 +343,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
         SpaceEditPanel(browser, strings, browser.activeSpace, browser.panel == Panel.SPACE_EDIT)
         SpaceNewPanel(browser, strings, browser.panel == Panel.SPACE_NEW)
         browser.translations[app.activeTabId]?.let { TranslationPanel(browser, strings, it) }
-        PageMenu(browser, strings, browser.panel == Panel.PAGE, onSettings)
-        SiteSettingsPanel(browser, strings, browser.panel == Panel.SITE_SETTINGS, onSettings)
+        PageMenu(browser, strings, onSettings)
         LinkMenu(browser, strings, browser.panel == Panel.LINK)
         PinPanel(browser, strings, browser.panel == Panel.PIN)
         TabToolsPanel(browser, strings)
