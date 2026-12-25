@@ -38,25 +38,39 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
         with:
-          node-version: 24
-          package-manager-cache: false
-      - name: Dia tabs
+          sparse-checkout: |
+            crates/platform/bay-engine
+            packages/chromium/macos
+            packages/import/fixtures/dia
+      - name: Build and run standalone tests in parallel
         run: |
-          swiftc -parse-as-library crates/platform/bay-engine/swift/Dia.swift crates/platform/bay-engine/tests/dia_tabs.swift -o "$RUNNER_TEMP/bay-dia-tabs"
-          "$RUNNER_TEMP/bay-dia-tabs" packages/import/fixtures/dia/applescript-windows.json
-      - name: Shared folder watcher recovery
-        run: |
-          swiftc -parse-as-library crates/platform/bay-engine/swift/SharedFolderWatch.swift crates/platform/bay-engine/tests/shared_folder_watch.swift -o "$RUNNER_TEMP/bay-shared-folder-watch"
-          "$RUNNER_TEMP/bay-shared-folder-watch"
-      - name: WebKit profile cleanup on launch
-        run: |
-          swiftc -parse-as-library crates/platform/bay-engine/swift/WebKitProfileStore.swift crates/platform/bay-engine/tests/webkit_profile_store.swift -o "$RUNNER_TEMP/bay-webkit-profile-store"
-          id=$(uuidgen)
-          "$RUNNER_TEMP/bay-webkit-profile-store" create "$id"
-          "$RUNNER_TEMP/bay-webkit-profile-store" remove "$id"
-      - name: Markup preview compositor
-        run: |
-          clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/macos -I crates/platform/bay-engine/include crates/platform/bay-engine/tests/markup_preview.mm crates/platform/bay-engine/src/macos/capture.mm -o "$RUNNER_TEMP/bay-markup-preview"
-          "$RUNNER_TEMP/bay-markup-preview"
+          engine=crates/platform/bay-engine
+          (
+            swiftc -parse-as-library "$engine/swift/SharedFolderWatch.swift" "$engine/tests/shared_folder_watch.swift" -o "$RUNNER_TEMP/bay-shared-folder-watch"
+            "$RUNNER_TEMP/bay-shared-folder-watch"
+          ) &
+          watcher=$!
+          (
+            swiftc -parse-as-library "$engine/swift/Dia.swift" "$engine/tests/dia_tabs.swift" -o "$RUNNER_TEMP/bay-dia-tabs"
+            "$RUNNER_TEMP/bay-dia-tabs" packages/import/fixtures/dia/applescript-windows.json
+          ) &
+          dia=$!
+          (
+            swiftc -parse-as-library "$engine/swift/WebKitProfileStore.swift" "$engine/tests/webkit_profile_store.swift" -o "$RUNNER_TEMP/bay-webkit-profile-store"
+            id=$(uuidgen)
+            "$RUNNER_TEMP/bay-webkit-profile-store" create "$id"
+            "$RUNNER_TEMP/bay-webkit-profile-store" remove "$id"
+          ) &
+          webkit=$!
+          (
+            clang++ -O1 -std=c++17 -fobjc-arc -framework AppKit -I packages/chromium/macos -I "$engine/include" "$engine/tests/markup_preview.mm" "$engine/src/macos/capture.mm" -o "$RUNNER_TEMP/bay-markup-preview"
+            "$RUNNER_TEMP/bay-markup-preview"
+          ) &
+          markup=$!
+          # A bare wait loses failed compiler or test exit codes.
+          status=0
+          for pid in "$watcher" "$dia" "$webkit" "$markup"; do
+            wait "$pid" || status=$?
+          done
+          exit "$status"
