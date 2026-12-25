@@ -44,7 +44,12 @@ export async function gpuiRequest(data, command, { timeout = 15000, alive = () =
   writeFileSync(next, `// ${id}\n${JSON.stringify(command)}\n`);
   renameSync(next, join(data, "dev-eval.js"));
 
-  for (const end = Date.now() + timeout; Date.now() < end; await sleep(50)) {
+  // A local reply often arrives in a few milliseconds. Check twice before
+  // the first 50 ms tick, then keep the original cadence for slow commands.
+  const end = Date.now() + timeout;
+  const delays = [3, 10, 37];
+
+  for (let poll = 0; Date.now() < end; await sleep(delays[poll++] ?? 50)) {
     if (!alive()) throw new Error("GPUI exited while waiting for its harness");
 
     try {
