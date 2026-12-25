@@ -1,0 +1,51 @@
+package bay.app.browser
+
+import bay.core.BrowserTab
+import bay.core.SpaceColor
+import bay.core.TabGroup
+import bay.core.TabPair
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertNull
+import org.junit.Test
+
+class TabCellsTest {
+    private fun tab(id: String) = BrowserTab(id, "https://$id.com", "", null, 0, 0, null, false, "personal", null)
+
+    private fun group(vararg ids: String, collapsed: Boolean = false) = TabGroup("g", "personal", "", SpaceColor.GRAY, collapsed, ids.toList())
+
+    private fun pair(left: String, right: String) = TabPair("personal", left, right, false, 0.5)
+
+    private val tabs = listOf("a", "b", "c", "d").map(::tab)
+
+    private fun keys(groups: List<TabGroup> = emptyList(), pairs: List<TabPair> = emptyList(), selecting: Boolean = false) =
+        tabCells(tabs, groups, pairs, selecting).map { it.key }
+
+    @Test
+    fun everyTabHasACardInOrder() {
+        assertEquals(listOf("tab:a", "tab:b", "tab:c", "tab:d"), keys())
+        assertEquals(0, lastCards(tabCells(tabs, emptyList(), emptyList(), false)))
+        assertEquals(0, lastCards(emptyList()))
+    }
+
+    @Test
+    fun aFoldedGroupHidesItsCardsAndHoldsThem() {
+        val open = tabCells(tabs, listOf(group("a", "b")), emptyList(), false)
+        assertEquals(listOf("group:g", "tab:a", "tab:b", "tab:c", "tab:d"), open.map { it.key })
+        assertNull(lastCards(open))
+        assertEquals(1, open.indexOfFirst { it.holds("a") })
+
+        val folded = tabCells(tabs, listOf(group("a", "b", collapsed = true)), emptyList(), false)
+        assertEquals(listOf("group:g", "tab:c", "tab:d"), folded.map { it.key })
+        assertEquals(1, lastCards(folded))
+        assertEquals(0, folded.indexOfFirst { it.holds("b") })
+        assertEquals(listOf(2, 3), folded.filterIsInstance<TabCell.Card>().map { it.index })
+    }
+
+    @Test
+    fun aPairIsOneCellUntilCardsArePicked() {
+        val pair = listOf(pair("b", "c"))
+        assertEquals(listOf("tab:a", "pair:b", "tab:d"), keys(pairs = pair))
+        assertEquals(listOf("tab:a", "tab:b", "tab:c", "tab:d"), keys(pairs = pair, selecting = true))
+        assertEquals(listOf("tab:a", "group:g", "tab:b", "tab:c", "tab:d"), keys(groups = listOf(group("b")), pairs = pair))
+    }
+}

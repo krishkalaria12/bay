@@ -139,7 +139,7 @@ private class Capture(private val activity: MainActivity) {
         while (stable < 4) {
             val now = frame()
             val current = card.boundsInWindow
-            stable = if (browser.opening == null && !current.isEmpty && current == last &&
+            stable = if (!browser.lift.moving && !current.isEmpty && current == last &&
                 now - prior < 65_000_000 && current.height + dp >= card.rect().height
             ) stable + 1 else 0
             check(now - start < 12_000_000_000L) { "Grid still moving or clipped at $current" }

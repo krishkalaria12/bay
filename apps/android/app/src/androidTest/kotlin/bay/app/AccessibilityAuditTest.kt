@@ -18,8 +18,11 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
+import androidx.compose.ui.test.performScrollToIndex
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.performSemanticsAction
 import androidx.compose.ui.test.performTextReplacement
 import androidx.compose.ui.test.performTouchInput
@@ -136,7 +139,7 @@ class AccessibilityAuditTest {
             assertEquals(500.0, scroll.toDouble(), 2.0)
             // Park A and open a second preview on B. Neither child may be recreated or stay active offscreen.
             tag("link-show-tabs").performClick()
-            await("tab-switcher-settings")
+            await("tab-view-menu")
             rule.runOnIdle { assertEquals(true, child.isSuspended) }
             tag("bar-new-tab").performClick()
             await("address-input")
@@ -147,12 +150,10 @@ class AccessibilityAuditTest {
             rule.waitUntil(10_000) { draws(other) }
             peek(other)
             val sibling = checkNotNull(active())
-            for ((action, expected) in listOf("tab-trail-back" to child, "tab-trail-forward" to sibling, "tab-trail-back" to child)) {
+            for ((forward, expected) in listOf(false to child, true to sibling, false to child)) {
                 tag("link-show-tabs").performClick()
-                await("recent-tabs")
-                tag("recent-tabs").performSemanticsAction(SemanticsActions.OnClick)
-                await(action)
-                tag(action).performClick()
+                await("tab-view-menu")
+                rule.runOnIdle { rule.activity.browser.jumpTab(forward) }
                 rule.waitUntil(10_000) { exists("link-preview") && active() === expected }
                 rule.waitUntil(10_000) { draws(expected) }
                 rule.runOnIdle {
@@ -299,25 +300,22 @@ class AccessibilityAuditTest {
     }
 
     @Test
-    fun recentTabsMenuWalksBothWaysWithoutNavigatingThePage() {
+    fun tabsButtonWalksBothWaysWithoutNavigatingThePage() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
         tag("address-input").performImeAction()
         await("bar-more")
         tag("bar-tabs").performClick()
-        await("tab-switcher-settings")
+        await("tab-view-menu")
         tag("bar-new-tab").performClick()
         await("address-input")
         tag("address-input").performTextReplacement("https://example.org")
         tag("address-input").performImeAction()
         await("bar-more")
-        for ((action, host) in listOf("tab-trail-back" to "example.com", "tab-trail-forward" to "example.org")) {
-            tag("bar-tabs").performClick()
-            await("recent-tabs")
-            tag("recent-tabs").performSemanticsAction(SemanticsActions.OnClick)
-            await(action)
-            tag(action).performClick()
-            await("bar-more")
+        for ((action, host) in listOf("Back through tabs" to "example.com", "Forward through tabs" to "example.org")) {
+            // The action TalkBack offers; a hold and slide does the same.
+            tag("bar-tabs").performCustomAccessibilityActionWithLabel(action)
+            rule.waitForIdle()
             val label = tag("bar-search").fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
             org.junit.Assert.assertTrue(label.any { host in it })
         }
@@ -330,7 +328,7 @@ class AccessibilityAuditTest {
         tag("address-input").performImeAction()
         await("bar-tabs")
         tag("bar-tabs").performClick()
-        await("tab-switcher-settings")
+        await("tab-view-menu")
         val selected = rule.onAllNodes(isSelected(), useUnmergedTree = true).fetchSemanticsNodes()
             .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
             .single { it.startsWith("tab-card-") }
@@ -370,10 +368,10 @@ class AccessibilityAuditTest {
     // The floating bar can overlap a scrolled card's center. Exercise the TalkBack
     // actions as the grid reflows and pinned rows disappear during selection.
     private fun selectCards(vararg cards: String) {
-        tag("tab-select").performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+        tapTabMenu("tab-select")
         await("tab-select-cancel")
         for (card in cards) {
-            tag(card).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
+            showCard(card).performSemanticsAction(SemanticsActions.OnClick)
             tag(card).assertIsSelected()
         }
     }
@@ -389,10 +387,12 @@ class AccessibilityAuditTest {
         val identities = rule.runOnIdle { pages.map { checkNotNull(it.stateKey) } }
         assertEquals(3, identities.distinct().size)
         val existing = tagsStartingWith("bar-space-")
-        tag("bar-new-space").performClick()
+        tapTabMenu("bar-new-space")
+        rule.waitUntil(10_000) { (tagsStartingWith("bar-space-") - existing).size == 1 }
         val added = (tagsStartingWith("bar-space-") - existing).single()
         val destination = added.removePrefix("bar-space-")
-        val destinationCount = tagsStartingWith("tab-card-").size
+        // A new space has a blank tab, which has no card while it's the only one.
+        await("tabs-empty")
         tag("bar-space-$source").performSemanticsAction(SemanticsActions.OnClick)
         await(third)
         selectCards(first, third)
@@ -412,7 +412,7 @@ class AccessibilityAuditTest {
         tag("tab-selection-confirm").performScrollTo().performClick()
         await("toast-action")
         tag(added).assertIsSelected()
-        assertEquals(destinationCount + 2, tagsStartingWith("tab-card-").size)
+        assertEquals(3, tagsStartingWith("tab-card-").size)
         assertProfiles(listOf(destination, source, destination))
         tag("toast-action").performClick()
         await(third)
@@ -432,7 +432,7 @@ class AccessibilityAuditTest {
         val before = tagsStartingWith("tab-group-menu-")
         selectCards(first)
         tag("tab-select-cancel").performClick()
-        await("tab-select")
+        await("tab-view-menu")
         tag(third).assertIsSelected()
         selectCards(first, third)
         tag(middle).assertIsNotSelected()
@@ -469,10 +469,10 @@ class AccessibilityAuditTest {
     fun pinDropAndHome() {
         val marker = java.util.UUID.randomUUID()
         val card = addRegularCard("https://example.com/?home=$marker")
+        // The pins are at the top of the grid, which opens at the current tab's card.
+        tag("tab-grid").performScrollToIndex(0)
         val before = tagsStartingWith("tab-pinned-") + "tab-pinned-new-folder"
-        // The count strip becomes a drop zone during the hold. Use the measured window positions.
-        tag("tab-switcher-count").performScrollTo()
-        val source = tag(card).performScrollTo()
+        val source = showCard(card)
         val root = rule.onRoot(useUnmergedTree = true)
         val cardCenter = source.fetchSemanticsNode().boundsInRoot.center
         root.performTouchInput {
@@ -481,11 +481,14 @@ class AccessibilityAuditTest {
             moveTo(cardCenter - androidx.compose.ui.geometry.Offset(0f, centerY * 0.1f))
         }
         await("tab-pin-drop")
-        val slot = tag("tab-pin-drop").performScrollTo().fetchSemanticsNode().boundsInRoot
+        // The header shows a drop place during the hold.
+        val slot = tag("tab-pin-drop").fetchSemanticsNode().boundsInRoot
         root.performTouchInput {
             moveTo(slot.center)
             up()
         }
+        await("tab-view-menu")
+        tag("tab-grid").performScrollToIndex(0)
         rule.waitUntil(10_000) { (tagsStartingWith("tab-pinned-") - before).size == 1 }
         val pinned = (tagsStartingWith("tab-pinned-") - before).single()
         tag(pinned).performScrollTo().performClick()
@@ -521,9 +524,9 @@ class AccessibilityAuditTest {
     @Test
     fun spaceOverviewCancelsMoveAndOpensOriginalTab() {
         addRegularCard("https://example.com/?overview=" + java.util.UUID.randomUUID())
-        tag("bar-new-space").performClick()
-        await("space-overview-open")
-        tag("space-overview-open").performScrollTo().performClick()
+        tapTabMenu("bar-new-space")
+        await("tabs-empty")
+        tapTabMenu("space-overview-open")
         await("space-overview")
         val move = tagsStartingWith("overview-move-").first()
         val id = move.replace("overview-move-", "overview-tab-")
@@ -555,10 +558,13 @@ class AccessibilityAuditTest {
         androidx.test.espresso.Espresso.pressBack()
         await("bar-tabs")
         tag("bar-tabs").performClick()
-        await("tab-switcher-settings")
+        await("tab-view-menu")
         check("tab switcher")
 
-        tag("tab-switcher-settings").performClick()
+        tag("tab-view-menu").performClick()
+        await("tab-switcher-settings")
+        check("tab view menu")
+        tag("tab-switcher-settings").performScrollTo().performClick()
         await("settings-general")
         check("Settings")
 
@@ -577,8 +583,9 @@ class AccessibilityAuditTest {
         tag("settings-screen-close").performClick()
         await("tab-close-0")
         tag("tab-close-0").performClick()
-        await("tab-card-0")
-        tag("tab-card-0").performClick()
+        // With its only page closed, the tab view has no cards; leaving it goes to the start page.
+        await("tabs-empty")
+        androidx.test.espresso.Espresso.pressBack()
         await("start-screen")
         check("start page")
     }
@@ -591,6 +598,20 @@ class AccessibilityAuditTest {
     }
 
     private fun tag(tag: String): SemanticsNodeInteraction = rule.onNode(hasTestTag(tag), useUnmergedTree = true)
+
+    /** A row of the tab view's menu. */
+    private fun tapTabMenu(row: String) {
+        await("tab-view-menu")
+        tag("tab-view-menu").performClick()
+        await(row)
+        tag(row).performScrollTo().performClick()
+    }
+
+    /** The grid is built as it scrolls, so a card may not be there until it's scrolled to. */
+    private fun showCard(card: String): SemanticsNodeInteraction {
+        tag("tab-grid").performScrollToNode(hasTestTag(card))
+        return tag(card)
+    }
 
     private fun exists(tag: String) = rule.onAllNodes(hasTestTag(tag), useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
 
