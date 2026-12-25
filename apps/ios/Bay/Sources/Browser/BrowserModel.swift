@@ -199,6 +199,8 @@ final class BrowserModel: ObservableObject {
   /// Private tabs' hidden elements, by tab and host: kept in memory only, and gone with the tab.
   var privateRules: [String: [String: [String]]] = [:]
   var youtubeWatch: AnyCancellable?
+  /// Entering and leaving Private, which its dark window would else show in the pages.
+  private var privateWatch: AnyCancellable?
   /// The download the toast above the bar shows: the latest one, until six seconds after it settles.
   @Published var downloadToastId: String?
   var downloadToastTimer: Task<Void, Never>?
@@ -275,6 +277,7 @@ final class BrowserModel: ObservableObject {
     // Published before it changes: the pages hear it once the new value is in.
     youtubeWatch = app.$preferences.map(\.youtube).removeDuplicates().dropFirst().receive(on: RunLoop.main)
       .sink { [weak self] _ in self?.applyHiddenToOpenPages() }
+    privateWatch = app.$showingPrivate.removeDuplicates().dropFirst().sink { [weak self] in self?.dressPages(inPrivate: $0) }
   }
 
   /// A nil selection keeps ordinary gestures active. An empty selection is still selecting.

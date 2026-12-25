@@ -1,6 +1,5 @@
 import BayCore
 import SwiftUI
-import UIKit
 
 /// Private: a place of its own beside the spaces, not one of them.
 extension BrowserModel {
@@ -58,13 +57,5 @@ extension BrowserModel {
   /// than white.
   func coverPage() {
     if overlay == .none, let tab = activeTab, !tab.url.isEmpty { tabSwipe.cover(tab) }
-  }
-
-  /// A private page's own look. Its window is dark for Private's sake, so the page is told the theme the others have.
-  var privatePageStyle: UIUserInterfaceStyle {
-    let chosen = app.preferences.theme.interfaceStyle
-    guard chosen == .unspecified else { return chosen }
-    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
-    return scene?.traitCollection.userInterfaceStyle ?? .unspecified
   }
 }

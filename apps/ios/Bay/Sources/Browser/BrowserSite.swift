@@ -1,6 +1,6 @@
 import BayCore
 import BayEngine
-import Foundation
+import UIKit
 
 /// A site's own settings and whether Bay blocks ads on it.
 extension BrowserModel {
@@ -36,23 +36,40 @@ extension BrowserModel {
   /// A changed preference or site setting reaches the open pages at once.
   func preferencesChanged() {
     for (id, view) in views {
-      let url = navigation[id]?.url ?? app.tabs.first { $0.id == id }?.url ?? ""
+      let url = shownAddress(id)
       configure(view, url: url)
       applyTweaks(id, url: url)
     }
     applyBlockingPauses()
   }
 
+  private func shownAddress(_ id: String) -> String { navigation[id]?.url ?? app.allTabs.first { $0.id == id }?.url ?? "" }
+
   /// The page view's settings for the page it shows: its site's desktop mode, swipe and dark look, and Bay's own choices.
   func configure(_ view: EngineView, url: String) {
     let preferences = app.preferences
     let setting = app.store.siteSetting(url: url)
     view.desktopMode = setting.desktopMode
-    // Forced dark asks the page for its own dark look first; the page script darkens a page that has none.
-    view.overrideUserInterfaceStyle = setting.forceDark ? .dark : view.isPrivate ? privatePageStyle : .unspecified
+    view.overrideUserInterfaceStyle = pageStyle(url, inPrivate: inPrivate)
     view.swipeMode = setting.swipe ?? preferences.swipeToNavigate
     view.pullToRefreshEnabled = preferences.pullToRefresh
     view.appLinks = preferences.appLinks
+  }
+
+  /// Private's window is dark, which is no page's business: its own keep the look the others have, and the others the
+  /// look their pictures show.
+  func dressPages(inPrivate: Bool) {
+    for (id, view) in views { view.overrideUserInterfaceStyle = pageStyle(shownAddress(id), inPrivate: inPrivate) }
+  }
+
+  private func pageStyle(_ url: String, inPrivate: Bool) -> UIUserInterfaceStyle {
+    // Forced dark asks the page for its own dark look first; the page script darkens a page that has none.
+    if app.store.siteSetting(url: url).forceDark { return .dark }
+    guard inPrivate else { return .unspecified }
+    let chosen = app.preferences.theme.interfaceStyle
+    guard chosen == .unspecified else { return chosen }
+    let scene = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }.first
+    return scene?.traitCollection.userInterfaceStyle ?? .unspecified
   }
 
   /// Bay's page zoom (the site's own first), the AMP swap, the font and forced dark, on the page a tab shows.
