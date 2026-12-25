@@ -18,7 +18,6 @@ import androidx.compose.ui.test.junit4.createAndroidComposeRule
 import androidx.compose.ui.test.longClick
 import androidx.compose.ui.test.onRoot
 import androidx.compose.ui.test.performClick
-import androidx.compose.ui.test.performCustomAccessibilityActionWithLabel
 import androidx.compose.ui.test.performImeAction
 import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performScrollToIndex
@@ -98,7 +97,7 @@ class AccessibilityAuditTest {
             }
             openSearchCard()
             tag("address-input").performTextReplacement("$host/parent")
-            tag("address-input").performImeAction()
+            go()
             await("bar-more")
             fun active() = rule.runOnIdle { rule.activity.window.decorView.pages().singleOrNull { it.isActive } }
             fun read(view: BayEngineView, script: String) = runBlocking {
@@ -144,7 +143,7 @@ class AccessibilityAuditTest {
             tag("bar-new-tab").performClick()
             await("address-input")
             tag("address-input").performTextReplacement("$host/second")
-            tag("address-input").performImeAction()
+            go()
             rule.waitUntil(15_000) { loaded("second") }
             val other = checkNotNull(active())
             rule.waitUntil(10_000) { draws(other) }
@@ -184,7 +183,7 @@ class AccessibilityAuditTest {
             tag("private-toggle").performClick()
             await("private-notice")
             tag("address-input").performTextReplacement("$host/private")
-            tag("address-input").performImeAction()
+            go()
             rule.waitUntil(15_000) { loaded("private") }
             val privateParent = checkNotNull(active())
             rule.waitUntil(10_000) { draws(privateParent) }
@@ -222,7 +221,7 @@ class AccessibilityAuditTest {
         openSearchCard()
         val marker = java.util.UUID.randomUUID().toString()
         tag("address-input").performTextReplacement("https://example.com/?$marker")
-        tag("address-input").performImeAction()
+        go()
         await("bar-new-tab")
         tag("bar-new-tab").performClick()
         await("address-input")
@@ -245,7 +244,7 @@ class AccessibilityAuditTest {
     fun siteLinkRoute() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
-        tag("address-input").performImeAction()
+        go()
         await("bar-more")
         tag("bar-more").performClick()
         for (id in listOf("page-site-settings", "site-routes", "route-space-personal", "site-routes", "route-remove-example.com")) {
@@ -260,7 +259,7 @@ class AccessibilityAuditTest {
     fun untouchedAddressOffersItsPage() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
-        tag("address-input").performImeAction()
+        go()
         await("bar-more")
         tag("bar-more").performClick()
         await("page-menu-url")
@@ -281,7 +280,7 @@ class AccessibilityAuditTest {
     fun findOptionsKeepQuery() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
-        tag("address-input").performImeAction()
+        go()
         await("bar-more")
         tag("bar-more").performClick()
         await("page-find")
@@ -303,18 +302,19 @@ class AccessibilityAuditTest {
     fun tabsButtonWalksBothWaysWithoutNavigatingThePage() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
-        tag("address-input").performImeAction()
+        go()
         await("bar-more")
         tag("bar-tabs").performClick()
         await("tab-view-menu")
         tag("bar-new-tab").performClick()
         await("address-input")
         tag("address-input").performTextReplacement("https://example.org")
-        tag("address-input").performImeAction()
+        go()
         await("bar-more")
         for ((action, host) in listOf("Back through tabs" to "example.com", "Forward through tabs" to "example.org")) {
             // The action TalkBack offers; a hold and slide does the same.
-            tag("bar-tabs").performCustomAccessibilityActionWithLabel(action)
+            val offered = tag("bar-tabs").fetchSemanticsNode().config[SemanticsActions.CustomActions].single { it.label == action }
+            rule.runOnUiThread { offered.action() }
             rule.waitForIdle()
             val label = tag("bar-search").fetchSemanticsNode().config[SemanticsProperties.ContentDescription]
             org.junit.Assert.assertTrue(label.any { host in it })
@@ -325,7 +325,7 @@ class AccessibilityAuditTest {
     fun dismissTabAndUndo() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
-        tag("address-input").performImeAction()
+        go()
         await("bar-tabs")
         tag("bar-tabs").performClick()
         await("tab-view-menu")
@@ -350,7 +350,7 @@ class AccessibilityAuditTest {
         openSearchCard()
         if (exists("private-notice")) tag("private-toggle").performClick()
         tag("address-input").performTextReplacement(url)
-        tag("address-input").performImeAction()
+        go()
         await("bar-tabs")
         if (opened != null) rule.runOnIdle { opened(rule.activity.window.decorView.pages().single { it.isActive }) }
         tag("bar-tabs").performClick()
@@ -498,7 +498,7 @@ class AccessibilityAuditTest {
         tag("page-menu-url").performClick()
         await("address-input")
         tag("address-input").performTextReplacement("https://example.com/?deep=$marker")
-        tag("address-input").performImeAction()
+        go()
         await("bar-tabs")
         tag("bar-tabs").performClick()
         await(pinned)
@@ -548,7 +548,7 @@ class AccessibilityAuditTest {
         check("search card")
 
         tag("address-input").performTextReplacement("https://example.com")
-        tag("address-input").performImeAction()
+        go()
         await("bar-more")
         tag("bar-more").performClick()
         await("page-menu")
@@ -581,13 +581,62 @@ class AccessibilityAuditTest {
         await("settings-general")
 
         tag("settings-screen-close").performClick()
-        await("tab-close-0")
-        tag("tab-close-0").performClick()
-        // With its only page closed, the tab view has no cards; leaving it goes to the start page.
+        // Other tests leave their tabs behind. With every page gone the tab view has no cards; leaving it goes to the start page.
+        tapTabMenu("tab-switcher-archive-all")
         await("tabs-empty")
         androidx.test.espresso.Espresso.pressBack()
         await("start-screen")
         check("start page")
+    }
+
+    /** What search, the tab view and Settings lie over is out of a screen reader's way. */
+    @Test
+    fun coveredScreensAreOutOfReach() {
+        openSearchCard()
+        tag("address-input").performTextReplacement("https://example.com")
+        go()
+        await("bar-more")
+        rule.waitUntil(20_000) { pageInReach() }
+
+        tag("bar-search").performClick()
+        await("search-site-copy")
+        assertOnly("search", "address-input", "bar-tabs", "bar-more", "bar-new-tab")
+        closeSearch()
+        rule.waitUntil(10_000) { pageInReach() }
+
+        tag("bar-tabs").performClick()
+        await("tab-view-menu")
+        assertOnly("the tab view", "tab-view-menu", "bar-search", "bar-more")
+        tag("bar-new-tab").performClick()
+        await("address-input")
+        assertOnly("search over the tab view", "address-input", "tab-view-menu", "tab-card-0", "bar-new-tab")
+        closeSearch()
+
+        tapTabMenu("tab-switcher-settings")
+        await("settings-general")
+        assertOnly("Settings", "settings-general", "tab-view-menu", "tab-card-0", "bar-new-tab")
+    }
+
+    /** Waits until a screen reader can reach [shown], and neither the page nor anything in [covered]. */
+    private fun assertOnly(screen: String, shown: String, vararg covered: String) {
+        await(shown)
+        // The merged tree, as TalkBack gets it: the other one keeps what a cleared parent hides.
+        fun left() = covered.filter { rule.onAllNodes(hasTestTag(it)).fetchSemanticsNodes().isNotEmpty() } + if (pageInReach()) listOf("the page") else emptyList()
+        runCatching { rule.waitUntil(10_000) { left().isEmpty() } }.onFailure { throw AssertionError("$screen leaves ${left()} in reach", it) }
+    }
+
+    private fun pageInReach() = rule.runOnIdle {
+        rule.activity.window.decorView.pages().any { page ->
+            generateSequence<View>(page) { it.parent as? View }
+                .none { it.importantForAccessibility == View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS }
+        }
+    }
+
+    private fun closeSearch() {
+        rule.waitUntil(10_000) {
+            if (exists("address-input")) androidx.test.espresso.Espresso.pressBack()
+            !exists("address-input")
+        }
     }
 
     private fun openSearchCard() {
@@ -595,6 +644,12 @@ class AccessibilityAuditTest {
         // Bay opens ready to type; else the bar's address opens the card, or the tab view's +.
         if (!exists("address-input")) tag(if (exists("bar-search")) "bar-search" else "bar-new-tab").performClick()
         await("address-input")
+    }
+
+    /** Opens what's typed and waits for search to have left the bar, which is under it all along. */
+    private fun go() {
+        tag("address-input").performImeAction()
+        rule.waitUntil(15_000) { !exists("address-input") }
     }
 
     private fun tag(tag: String): SemanticsNodeInteraction = rule.onNode(hasTestTag(tag), useUnmergedTree = true)
