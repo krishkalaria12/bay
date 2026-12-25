@@ -52,7 +52,7 @@ object BarSize {
     /** How far text in the bar follows the phone's text size. */
     const val TEXT_MAX_SCALE = 1.35f
     val height = 56.dp
-    val maxWidth = 600.dp
+    val maxWidth = 560.dp
     val margin = 16.dp
     val bottom = 8.dp
     val minBottom = 8.dp

@@ -42,7 +42,7 @@ public enum BarSize {
   /// How far text in the bar follows the phone's text size.
   public static let textMaxScale: CGFloat = 1.35
   public static let height: CGFloat = 48
-  public static let maxWidth: CGFloat = 600
+  public static let maxWidth: CGFloat = 560
   public static let margin: CGFloat = 16
   public static let bottom: CGFloat = 4
   public static let minBottom: CGFloat = 12
