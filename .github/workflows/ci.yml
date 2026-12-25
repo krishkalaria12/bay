@@ -144,6 +144,9 @@ jobs:
     if: needs.changes.outputs.telemetry == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: pnpm/action-setup@v6
@@ -153,11 +156,22 @@ jobs:
         with:
           node-version: 24
           package-manager-cache: false
-      - working-directory: apps/telemetry
+      - name: Build the contract fixture alongside Worker checks
         run: |
+          # The contract only runs once. Skip dependency optimization in this
+          # checkout and let contract.mjs reuse the same Cargo profile below.
+          cat >> .cargo/config.toml <<'TOML'
+
+          [profile.dev.package."*"]
+          opt-level = 0
+          TOML
+          cargo build --locked -p bay-telemetry --example contract &
+          fixture=$!
+          cd apps/telemetry
           pnpm install --frozen-lockfile
           pnpm typecheck
           pnpm test
+          wait "$fixture"
       - run: node --test scripts/telemetry/feature-counts.test.mjs scripts/telemetry-sql.test.mjs
       - run: node scripts/telemetry/contract.mjs
 
