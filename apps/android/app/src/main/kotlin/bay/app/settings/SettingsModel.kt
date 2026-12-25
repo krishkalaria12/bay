@@ -20,11 +20,13 @@ import bay.core.IndexAction
 import bay.core.IndexCounts
 import bay.core.IndexEntry
 import bay.core.LanguageState
+import bay.core.RowKind
 import bay.core.SettingsAction
 import bay.core.SettingsContext
 import bay.core.SettingsMatch
 import bay.core.SettingsPage
 import bay.core.SettingsPlatform
+import bay.core.SettingsRow
 import bay.core.builtInEngines
 import bay.core.cleanUrl
 import bay.core.settingsPath
@@ -90,6 +92,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
 
     fun close() {
         visible = false
+        confirming = null
         browser.covered = false
     }
 
@@ -166,6 +169,35 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
         }
     }
 
+    /** The row whose action waits for a yes, in the sheet that asks. */
+    var confirming by mutableStateOf<SettingsRow?>(null)
+        private set
+
+    /** A row was tapped. One that can't be taken back asks first. */
+    fun tap(row: SettingsRow) {
+        if (row.confirm != null) confirming = row else run(row)
+    }
+
+    fun confirm() {
+        val row = confirming ?: return
+        confirming = null
+        run(row)
+    }
+
+    fun cancelConfirm() {
+        confirming = null
+    }
+
+    private fun run(row: SettingsRow) {
+        when (val kind = row.kind) {
+            is RowKind.Page -> push(listOf(kind.page))
+            is RowKind.Choice -> perform(kind.action)
+            is RowKind.Action -> perform(kind.action)
+            is RowKind.Toggle -> perform(if (kind.on) kind.whenOff else kind.whenOn)
+            RowKind.Info -> {}
+        }
+    }
+
     /** Does what a row asks. */
     fun perform(action: SettingsAction) {
         when (action) {
@@ -185,9 +217,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
                 app.logins.forget(action.login.origin, action.login.username)
                 logins = app.logins.summaries()
             }
-            SettingsAction.AskToClear -> clearStage = ClearStage.CONFIRMING
-            SettingsAction.KeepData -> clearStage = ClearStage.IDLE
-            SettingsAction.ConfirmClear -> clear()
+            SettingsAction.ClearData -> clear()
             SettingsAction.ShowWelcome -> app.dispatch(Action.WelcomeAgain)
             is SettingsAction.OpenLink -> openLink(action.url)
             is SettingsAction.OpenSyncedTab -> openLink(action.url)

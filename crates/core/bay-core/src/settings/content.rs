@@ -8,8 +8,8 @@ use serde::Serialize;
 
 use super::{
     ClearStage, DefaultBrowser, INDEX, IndexAction, IndexCounts, IndexEntry, LoginSummary, RowKind,
-    SearchEntry, SearchRow, SettingsAction, SettingsContext, SettingsPage, SettingsPlatform,
-    SettingsRow, SettingsSection, SettingsTile, Words,
+    SearchEntry, SearchRow, SettingsAction, SettingsConfirm, SettingsContext, SettingsPage,
+    SettingsPlatform, SettingsRow, SettingsSection, SettingsTile, Words,
 };
 use crate::i18n::locale_name;
 use crate::js::number_string;
@@ -488,6 +488,7 @@ fn row(
         kind,
         danger: false,
         disabled: false,
+        confirm: None,
     }
 }
 
@@ -509,6 +510,11 @@ impl SettingsRow {
 
     fn danger(mut self) -> Self {
         self.danger = true;
+        self
+    }
+
+    fn confirm(mut self, confirm: SettingsConfirm) -> Self {
+        self.confirm = Some(confirm);
         self
     }
 
@@ -928,7 +934,19 @@ pub(super) fn sections_in(
                         .icon("key")
                         .detail(Some(login.origin.clone()))
                         .value(Some(t("settings.passwords.delete")))
-                        .danger()
+                        .confirm(SettingsConfirm {
+                            id: "forget-login".into(),
+                            title: t("settings.passwords.confirm"),
+                            detail: words.with(
+                                "settings.passwords.confirm.detail",
+                                &[
+                                    ("username", login.username.clone()),
+                                    ("site", login.origin.clone()),
+                                ],
+                            ),
+                            action: t("settings.passwords.confirm.action"),
+                            cancel: t("settings.confirm.cancel"),
+                        })
                     })
                     .collect()
             };
@@ -1276,41 +1294,28 @@ fn privacy(ctx: &SettingsContext, words: &Words) -> Vec<SettingsSection> {
         );
     }
 
-    let clear_rows = if ctx.clear_stage == ClearStage::Idle {
-        vec![
-            act(
-                "clearData",
-                "settings-clear-data",
-                t("settings.clearData"),
-                SettingsAction::AskToClear,
-            )
-            .icon("delete")
-            .danger(),
-        ]
-    } else {
-        vec![
-            act(
-                "clearData",
-                "clear-data-confirm",
-                t(if busy {
-                    "settings.clearingData"
-                } else {
-                    "settings.clearAllData"
-                }),
-                SettingsAction::ConfirmClear,
-            )
-            .icon("delete")
-            .danger()
-            .disabled(busy),
-            act(
-                "keepData",
-                "clear-data-cancel",
-                t("settings.keepData"),
-                SettingsAction::KeepData,
-            )
-            .disabled(busy),
-        ]
-    };
+    let clear_rows = vec![
+        act(
+            "clearData",
+            "settings-clear-data",
+            t(if busy {
+                "settings.clearingData"
+            } else {
+                "settings.clearData"
+            }),
+            SettingsAction::ClearData,
+        )
+        .icon("delete")
+        .danger()
+        .disabled(busy)
+        .confirm(SettingsConfirm {
+            id: "clear-data".into(),
+            title: t("settings.clearData.confirm"),
+            detail: t("settings.clearAllData.detail"),
+            action: t("settings.clearAllData"),
+            cancel: t("settings.keepData"),
+        }),
+    ];
     // What clearing says under its rows: what it clears, that it is running, or that it failed.
     let clear = match ctx.clear_stage {
         ClearStage::Busy => section("data", clear_rows)
@@ -1578,7 +1583,14 @@ fn sync(ctx: &SettingsContext, words: &Words) -> Vec<SettingsSection> {
                     t("sync.leave"),
                     SettingsAction::LeaveSync,
                 )
-                .danger(),
+                .danger()
+                .confirm(SettingsConfirm {
+                    id: "sync-leave".into(),
+                    title: t("sync.leave.confirm"),
+                    detail: t("sync.leave.note"),
+                    action: t("sync.leave.action"),
+                    cancel: t("settings.confirm.cancel"),
+                }),
             ],
         )
         .footer(t("sync.leave.note")),

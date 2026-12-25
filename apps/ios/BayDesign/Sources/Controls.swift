@@ -104,6 +104,72 @@ public struct GlassIconButton: View {
   }
 }
 
+/// A full-width action at the foot of a sheet: filled with the danger colour when it ends something.
+public struct SheetButton: View {
+  public enum Tone: Sendable { case `default`, danger }
+  private let label: String
+  private let tone: Tone
+  private let action: () -> Void
+
+  public init(_ label: String, tone: Tone = .default, action: @escaping () -> Void) {
+    self.label = label
+    self.tone = tone
+    self.action = action
+  }
+
+  public var body: some View {
+    Button(action: action) {
+      BayText(label, weight: .semibold, color: tone == .danger ? BayColor.accentForeground : BayColor.foreground)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
+        .frame(maxWidth: .infinity, minHeight: Row.height)
+        .background(Color.black.opacity(tone == .danger ? Self.deepening : 0), in: shape)
+        .background(tone == .danger ? BayColor.danger : BayColor.fill, in: shape)
+    }
+    .buttonStyle(.pressFeedback)
+  }
+
+  private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
+
+  /// How much black goes over the danger colour, which is made to be read on a plain surface: white text on it as it is
+  /// stays under 4.5 to 1.
+  private static let deepening = 0.15
+}
+
+/// How VoiceOver says a switch's state, in the app's language (the design system has no catalog of its own).
+public struct SwitchWords: Sendable {
+  public let on: String
+  public let off: String
+
+  public init(on: String, off: String) {
+    self.on = on
+    self.off = off
+  }
+}
+
+private struct SwitchWordsKey: EnvironmentKey {
+  static let defaultValue = SwitchWords(on: "", off: "")
+}
+
+extension EnvironmentValues {
+  public var switchWords: SwitchWords {
+    get { self[SwitchWordsKey.self] }
+    set { self[SwitchWordsKey.self] = newValue }
+  }
+}
+
+extension View {
+  /// Tells VoiceOver a control is a switch, from iOS 17; before it, only the control's value says so.
+  @ViewBuilder func switchTrait(_ isSwitch: Bool) -> some View {
+    if #available(iOS 17, *) {
+      accessibilityAddTraits(isSwitch ? .isToggle : [])
+    } else {
+      self
+    }
+  }
+}
+
 /// The system switch, tinted with Bay's accent rather than green. The row around it handles the tap and tells
 /// VoiceOver it is a switch, so the switch itself stays out of the reader.
 public struct BayToggle: View {

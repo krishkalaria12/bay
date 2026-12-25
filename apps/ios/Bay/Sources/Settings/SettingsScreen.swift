@@ -27,6 +27,12 @@ struct SettingsScreen: View {
     .animation(.easeOut(duration: 0.3), value: settings.stack.count)
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("settings-screen")
+    .baySheet(isPresented: Binding(get: { settings.asking != nil }, set: { if !$0 { settings.answer(false) } })) {
+      if let confirm = settings.asking?.confirm {
+        ConfirmSheet(confirm: confirm, onConfirm: { settings.answer(true) }, onCancel: { settings.answer(false) })
+          .environmentObject(strings)
+      }
+    }
   }
 
   private var head: some View {
@@ -213,7 +219,7 @@ private struct SettingsPageView: View {
           .padding(.top, Space.xs)
           .panelRow("page-header")
           ForEach(view.sections, id: \.id) { section in
-            SettingsSectionView(section: section, lit: settings.focus) { row in tap(row) }
+            SettingsSectionView(section: section, lit: settings.focus, tap: settings.tap)
           }
           if view.page == .general {
             PreferenceTransfer().id("preferences").panelRow("preferences")
@@ -235,15 +241,6 @@ private struct SettingsPageView: View {
     }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("settings-page-\(view.page)")
-  }
-
-  private func tap(_ row: SettingsRow) {
-    switch row.kind {
-    case .page(let page, _): settings.push([page])
-    case .choice(_, let action), .action(let action): settings.perform(action)
-    case .toggle(let on, let whenOn, let whenOff): settings.perform(on ? whenOff : whenOn)
-    case .info: break
-    }
   }
 }
 

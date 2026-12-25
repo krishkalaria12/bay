@@ -242,10 +242,8 @@ pub enum SettingsAction {
     ForgetLogin {
         login: LoginSummary,
     },
-    /// Clearing all browsing data: ask, go ahead, or keep it.
-    AskToClear,
-    ConfirmClear,
-    KeepData,
+    /// Clears all browsing data (its row's [`SettingsConfirm`] has been answered).
+    ClearData,
     ShowWelcome,
     OpenLink {
         url: String,
@@ -284,6 +282,20 @@ pub enum RowKind {
     Info,
 }
 
+/// What a row asks before its action runs, for one that can't be taken back. The app shows it as a sheet of its own, so
+/// a second tap where the row was does nothing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SettingsConfirm {
+    /// The start of the sheet's test ids: `<id>-confirm` goes ahead, `<id>-cancel` keeps things as they are.
+    pub id: String,
+    pub title: String,
+    /// What is lost and what stays.
+    pub detail: String,
+    /// The button that goes ahead, naming what it does.
+    pub action: String,
+    pub cancel: String,
+}
+
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
 pub struct SettingsRow {
     /// Unique on its page: the search's target, and what the page scrolls to.
@@ -300,6 +312,8 @@ pub struct SettingsRow {
     /// The label in red: an action that ends something.
     pub danger: bool,
     pub disabled: bool,
+    /// Asked before the row's action runs.
+    pub confirm: Option<SettingsConfirm>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -327,12 +341,11 @@ pub struct LoginSummary {
     pub username: String,
 }
 
-/// Where clearing all browsing data is: not asked, asked, running, or failed.
+/// Where clearing all browsing data is: not running, running, or failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum ClearStage {
     Idle,
-    Confirming,
     Busy,
     Failed,
 }

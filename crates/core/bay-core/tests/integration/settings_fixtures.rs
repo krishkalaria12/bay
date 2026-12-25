@@ -2,7 +2,9 @@
 //! unique row ids and test ids, a row that opens a page opens one below it, and the index and a page come whole for the
 //! apps.
 
-use bay_core::settings::{IndexCounts, RowKind, SettingsContext, SettingsPage, sections};
+use bay_core::settings::{
+    IndexCounts, RowKind, SettingsAction, SettingsContext, SettingsPage, sections,
+};
 use serde_json::Value;
 
 fn every_context() -> Vec<SettingsContext> {
@@ -67,4 +69,31 @@ fn the_index_and_a_page_come_whole_for_the_apps() {
         bay_core::settings::settings_path(SettingsPage::Language),
         [SettingsPage::General, SettingsPage::Language]
     );
+}
+
+/// Rows whose action can't be taken back ask first, in words of their own.
+#[test]
+fn rows_that_lose_something_ask_first() {
+    for ctx in every_context() {
+        for page in bay_core::settings::SETTINGS_PAGES {
+            for row in sections(page, &ctx)
+                .into_iter()
+                .flat_map(|section| section.rows)
+            {
+                let RowKind::Action { action } = &row.kind else {
+                    continue;
+                };
+                let loses = matches!(
+                    action,
+                    SettingsAction::ClearData
+                        | SettingsAction::ForgetLogin { .. }
+                        | SettingsAction::LeaveSync
+                );
+                assert_eq!(row.confirm.is_some(), loses, "{page:?}: {}", row.id);
+                if let Some(confirm) = row.confirm {
+                    assert!(!confirm.detail.contains('{'), "{}", confirm.detail);
+                }
+            }
+        }
+    }
 }

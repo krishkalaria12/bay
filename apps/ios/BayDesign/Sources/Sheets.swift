@@ -247,6 +247,7 @@ public struct ActionRow: View {
   private let gap: CGFloat
   private let action: () -> Void
   @Environment(\.dynamicTypeSize) private var sizeCategory
+  @Environment(\.switchWords) private var switchWords
 
   public init(
     _ label: String, testID: String, icon: BayIcon? = nil, tint: Color? = nil, detail: String? = nil, badge: String? = nil, value: String? = nil,
@@ -311,8 +312,9 @@ public struct ActionRow: View {
     .disabled(disabled)
     .opacity(disabled ? 0.4 : 1)
     .accessibilityLabel(Text(verbatim: [label, badge].compactMap { $0 }.joined(separator: ", ")))
-    .accessibilityValue(Text(verbatim: [value, detail].compactMap { $0 }.joined(separator: ", ")))
-    .accessibilityAddTraits(selected || toggle == true ? .isSelected : [])
+    .accessibilityValue(Text(verbatim: [toggle.map { $0 ? switchWords.on : switchWords.off }, value, detail].compactMap { $0 }.joined(separator: ", ")))
+    .accessibilityAddTraits(selected ? .isSelected : [])
+    .switchTrait(toggle != nil)
     .accessibilityIdentifier(testID)
     .overlay(alignment: .trailing) {
       // A button reads as one element, so the value it shows is its own element here, with its own identifier.

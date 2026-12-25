@@ -18,6 +18,8 @@ final class SettingsModel: ObservableObject {
   /// The pages over the index, the one in front last.
   @Published var stack: [SettingsPage] = []
   @Published private(set) var clearStage: ClearStage = .idle
+  /// The row whose question is on screen; its action runs once that is answered.
+  @Published private(set) var asking: SettingsRow?
   /// The row a search opened a page at, lit for a moment.
   @Published var focus: String?
   /// The home screen icon, or nil where the phone can't change it.
@@ -49,6 +51,7 @@ final class SettingsModel: ObservableObject {
   }
 
   func close() {
+    asking = nil
     visible = false
   }
 
@@ -126,6 +129,31 @@ final class SettingsModel: ObservableObject {
     }
   }
 
+  /// A tapped row: opens its page, or does what it says, once its question is answered if it has one.
+  func tap(_ row: SettingsRow) {
+    if row.confirm != nil {
+      asking = row
+    } else {
+      act(row)
+    }
+  }
+
+  /// The answer to the question on screen.
+  func answer(_ goAhead: Bool) {
+    guard let row = asking else { return }
+    asking = nil
+    if goAhead { act(row) }
+  }
+
+  private func act(_ row: SettingsRow) {
+    switch row.kind {
+    case .page(let page, _): push([page])
+    case .choice(_, let action), .action(let action): perform(action)
+    case .toggle(let on, let whenOn, let whenOff): perform(on ? whenOff : whenOn)
+    case .info: break
+    }
+  }
+
   /// Does what a row asks.
   func perform(_ action: SettingsAction) {
     switch action {
@@ -143,9 +171,7 @@ final class SettingsModel: ObservableObject {
     case .forgetLogin(let login):
       app.logins.forget(origin: login.origin, username: login.username)
       logins = app.logins.summaries()
-    case .askToClear: clearStage = .confirming
-    case .keepData: clearStage = .idle
-    case .confirmClear: clear()
+    case .clearData: clear()
     case .showWelcome: app.dispatch(.welcomeAgain)
     case .openLink(let url), .openSyncedTab(let url):
       close()

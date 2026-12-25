@@ -129,6 +129,7 @@ fun SettingsScreen(settings: SettingsModel) {
                 }
             }
         }
+        ConfirmSheet(settings.confirming?.confirm, strings, onConfirm = settings::confirm, onCancel = settings::cancelConfirm)
     }
 }
 
@@ -252,21 +253,11 @@ private fun PageView(settings: SettingsModel, view: SettingsPageView) {
             BayText(view.title, Modifier.testTag("settings-page-title").semantics { heading() }, variant = TextVariant.TITLE, textAlign = TextAlign.Center)
             view.blurb?.let { BayText(it, Modifier.padding(horizontal = Space.xl), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, textAlign = TextAlign.Center) }
         }
-        view.sections.forEach { section -> SettingsSectionView(section, settings.focus, position) { row -> tap(settings, row) } }
+        view.sections.forEach { section -> SettingsSectionView(section, settings.focus, position, settings::tap) }
         if (view.page == bay.core.SettingsPage.GENERAL) {
             Box(position.row("preferences")) { PreferenceTransfer(settings) }
         }
         if (view.drawn) DrawnBody(settings, view.page)
-    }
-}
-
-private fun tap(settings: SettingsModel, row: SettingsRow) {
-    when (val kind = row.kind) {
-        is RowKind.Page -> settings.push(listOf(kind.page))
-        is RowKind.Choice -> settings.perform(kind.action)
-        is RowKind.Action -> settings.perform(kind.action)
-        is RowKind.Toggle -> settings.perform(if (kind.on) kind.whenOff else kind.whenOn)
-        RowKind.Info -> {}
     }
 }
 
