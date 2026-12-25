@@ -67,6 +67,8 @@ fun ListPanels(browser: BrowserModel, strings: Strings) = bay.design.BayTheme(pr
     SpaceOverview(browser, strings)
     SavePanel(browser, strings, browser.panel == Panel.SAVE)
     ImportPanel(browser, strings, browser.panel == Panel.IMPORT)
+    StartCustomize(browser, strings, browser.panel == Panel.START_CUSTOMIZE)
+    StartAdd(browser, strings, browser.panel == Panel.START_ADD)
 }
 
 /**

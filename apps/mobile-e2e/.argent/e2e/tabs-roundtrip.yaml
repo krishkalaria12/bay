@@ -2,7 +2,7 @@
 # Needs network access to example.com and example.org.
 steps:
   - run: ../flows/fresh-start
-  - tap: { id: start-screen }
+  - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.com" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }

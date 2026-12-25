@@ -23,7 +23,6 @@ import bay.core.BrowserTab
 import bay.core.CrashLog
 import bay.core.DownloadEvent
 import bay.core.DownloadItem
-import bay.core.HistoryEntry
 import bay.core.Pairing
 import bay.core.PhoneSync
 import bay.core.PinnedSite
@@ -124,10 +123,6 @@ class AppModel(context: Context, barTitle: String) {
 
     /** The space's folders of pinned rows. */
     var folders by mutableStateOf(emptyList<BrowserFolder>())
-        private set
-
-    /** The space's latest history, newest first, for the start page. */
-    var recentHistory by mutableStateOf(emptyList<HistoryEntry>())
         private set
 
     /** Saved site icons (local file addresses) by host. */
@@ -391,7 +386,6 @@ class AppModel(context: Context, barTitle: String) {
         tabGroups = space?.let(store::tabGroups).orEmpty()
         pinBadges = if (space == null || pins.isEmpty()) emptyMap() else store.pinBadges(space)
         folders = space?.let(store::folders).orEmpty()
-        recentHistory = space?.let { store.history(it, "", 0u, 24u) }.orEmpty()
         val icons = store.favicons()
         // Clearing history or browsing data drops icons: their files go too.
         if (icons.size < favicons.size) iconFetcher.forgetDropped()

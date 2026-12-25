@@ -50,7 +50,7 @@ steps:
   - await: { visible: { id: settings-screen-close }, timeout: 10000 }
   - tap: { id: settings-screen-close }
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
-  - await: { visible: { id: start-screen }, timeout: 10000 }
+  - await: { visible: { id: start-page }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - run: ../flows/open-settings
   - tap: { id: settings-page-appearance }

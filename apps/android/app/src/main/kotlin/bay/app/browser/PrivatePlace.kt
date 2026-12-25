@@ -9,12 +9,15 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
@@ -31,6 +34,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
+import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -71,12 +75,13 @@ internal fun PrivateTabs(browser: BrowserModel, strings: Strings, onSettings: ()
     }
 }
 
-/** The start page of a private tab says what Private keeps from the phone, and what it doesn't. */
+/** The start page of a private tab says what Private keeps from the phone, and what it doesn't, over the bar. */
 @Composable
 internal fun PrivateStart(strings: Strings) {
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = Space.xxl).testTag("private-start"),
-        verticalArrangement = Arrangement.spacedBy(Space.md), horizontalAlignment = Alignment.CenterHorizontally,
+        Modifier.fillMaxSize().testTag("private-start").verticalScroll(rememberScrollState(), reverseScrolling = true)
+            .statusBarsPadding().navigationBarsPadding().padding(horizontal = Space.xxl).padding(top = Space.lg, bottom = BarSize.height + Space.xxl),
+        verticalArrangement = Arrangement.spacedBy(Space.md, Alignment.Bottom), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BayIconView(BayIcon.PRIVATE, size = 40.dp)
         BayText(strings.t("tabs.private"), Modifier.semantics { heading() }, variant = TextVariant.DISPLAY)

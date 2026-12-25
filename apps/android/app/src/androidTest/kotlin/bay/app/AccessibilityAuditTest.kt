@@ -619,7 +619,7 @@ class AccessibilityAuditTest {
         tapTabMenu("tab-switcher-archive-all")
         await("tabs-empty")
         androidx.test.espresso.Espresso.pressBack()
-        await("start-screen")
+        await("start-page")
         check("start page")
     }
 
@@ -701,7 +701,7 @@ class AccessibilityAuditTest {
         tapTabMenu("bar-new-space")
         await("space-new-create")
         tag("space-new-create").performScrollTo().performClick()
-        await("start-screen")
+        await("start-page")
         tag("bar-tabs").performClick()
         // Its blank tab has no card while it's the only one.
         await("tabs-empty")

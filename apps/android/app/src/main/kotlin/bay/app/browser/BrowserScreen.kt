@@ -8,11 +8,8 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
@@ -49,24 +46,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.design.BarSize
-import bay.design.BayIcon
-import bay.design.BayIconView
-import bay.design.BayText
-import bay.design.IconSize
 import bay.design.Motion
 import bay.design.Space
-import bay.design.TextVariant
 import bay.design.Theme
-import bay.design.overWallpaper
 import bay.design.reducedMotion
 import bay.engine.BayEngineView
 
@@ -303,7 +289,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
             if (!browser.hasPage) {
                 // The start page only fades as the tab view comes over it.
                 val fades = Modifier.graphicsLayer { alpha = if (lift.moving) 1f - lift.shown else 1f }
-                SideTheme(browser, wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { StartScreen(browser, strings) } }
+                SideTheme(browser, wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { if (browser.inPrivate) PrivateStart(strings) else StartPage(browser, strings) } }
             } else if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
                 PageRecovery(browser, strings, Modifier.statusBarsPadding())
             }
@@ -376,29 +362,6 @@ private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, mo
         SideTheme(browser, dark) { TabSwitcher(browser, strings, onSettings) { browser.folderPreview = it } }
     }
     if (!reduced) lift.tab?.let { TabMorph(browser, it, browser.cardPlaces[it.id], 1f - lift.shown) }
-}
-
-/** The start page: the whole screen opens search, with the pins and recent pages beside it. */
-@Composable
-private fun StartScreen(browser: BrowserModel, strings: Strings) {
-    Box(
-        Modifier.fillMaxSize()
-            .testTag("start-screen")
-            .semantics { contentDescription = strings.t("start.tapToSearch"); role = Role.Button }
-            .clickable(remember { MutableInteractionSource() }, null) { browser.search(inNewTab = false) },
-    )
-    Column(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = BarSize.height + Space.xxl),
-        verticalArrangement = Arrangement.spacedBy(Space.xl, Alignment.Bottom),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        if (browser.inPrivate) PrivateStart(strings)
-        else StartPage(browser, strings, onOpen = { browser.open(OpenTarget.Url(it), privately = false) })
-        Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            BayText(strings.t("start.tapToSearch"), variant = TextVariant.SUBHEAD, weight = FontWeight.Medium, color = Theme.colors.overWallpaper)
-            BayIconView(BayIcon.DOWN, size = IconSize.small, color = Theme.colors.overWallpaper)
-        }
-    }
 }
 
 /** Hides the status and navigation bars while a site set to Always fullscreen shows; a swipe from the edge brings them. */

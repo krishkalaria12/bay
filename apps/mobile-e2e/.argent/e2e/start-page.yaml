@@ -7,7 +7,7 @@ steps:
   - run: ../flows/fresh-start
 
   # Visit the page, then archive its tab: the start page lists it under the recent pages.
-  - tap: { id: start-screen }
+  - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "127.0.0.1:8099/.argent/pages/start.html" }
   - await: { visible: { id: bar-more }, timeout: 30000 }
@@ -68,7 +68,7 @@ steps:
   - await: { visible: { id: start-pin-0 }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # A long press opens its menu; Unpin takes it away, and the toast's Undo puts the pin back.
+  # Unpin is in the menu a long press opens, and the toast's Undo puts the pin back.
   - long-press: { id: start-pin-0 }
   - await: { visible: { text: "Unpin" }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
@@ -85,6 +85,25 @@ steps:
   - tap: { text: "Unpin" }
   - await: { hidden: { id: start-pin-0 }, timeout: 10000 }
   - await: { text: { in: { id: start-recent-0 }, contains: "Bay start page test" }, timeout: 10000 }
+
+  # Customize switches a part off and on again, with the page in sight above its sheet.
+  - tap: { id: start-customize }
+  - await: { visible: { id: start-show-recent }, timeout: 10000 }
+  - await: { idle: true, timeout: 10000 }
+  - tap: { id: start-show-recent }
+  - await: { idle: true, timeout: 10000 }
+  - tap: { id: start-show-recent }
+  - run: ../flows/close-sheet
+  - await: { visible: { id: start-recent-0 }, timeout: 10000 }
+
+  # Add puts a page back among the pins by its name.
+  - tap: { id: start-add }
+  - await: { visible: { id: start-add-field }, timeout: 10000 }
+  - await: { idle: true, timeout: 10000 }
+  - tap: { id: start-add-0 }
+  - await: { visible: { id: start-pin-0 }, timeout: 10000 }
+  - tap: { id: toast-action }
+  - await: { hidden: { id: start-pin-0 }, timeout: 10000 }
 
   # When the start page comes back: never, after an hour, four or twelve hours away. The row says which.
   - await: { hidden: { id: toast }, timeout: 15000 }
@@ -113,7 +132,7 @@ steps:
   - await: { visible: { id: settings-screen-close }, timeout: 10000 }
   - tap: { id: settings-screen-close }
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
-  - await: { visible: { id: start-screen }, timeout: 10000 }
+  - await: { visible: { id: start-page }, timeout: 10000 }
   - run: ../flows/open-settings
   - tap: { id: settings-page-tabs }
   - await: { text: { in: { id: settings-start-page-value }, equals: "After 4 hours away" }, timeout: 10000 }

@@ -111,7 +111,7 @@ sealed interface OpenTarget {
 enum class Overlay { NONE, SEARCH, TABS }
 
 /** The sheet open over the browser. */
-enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, SPACE_NEW, SAVE, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
+enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, SPACE_NEW, SAVE, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT, START_CUSTOMIZE, START_ADD }
 
 /** What the element picker does with a tap on the page: hide the element, or describe it. */
 enum class PickMode { HIDE, INSPECT }

@@ -42,7 +42,7 @@ steps:
   # The theme holds across the app: close the sheet and open it again, and the same theme is on.
   - tap: { id: settings-screen-close }
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
-  - await: { visible: { id: start-screen }, timeout: 10000 }
+  - await: { visible: { id: start-page }, timeout: 10000 }
   - run: ../flows/open-settings
   - await: { text: { in: { id: settings-page-appearance-value }, equals: "Light" }, timeout: 10000 }
 
