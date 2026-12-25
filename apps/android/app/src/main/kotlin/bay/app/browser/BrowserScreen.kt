@@ -265,7 +265,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 slide.animateTo(0f, Motion.settle.spec())
             }
             PairPages(
-                browser, strings, shown && !behind && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
+                browser, strings, shown && !behind && browser.overlay == Overlay.NONE && !browser.drawerOpen && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
                 Modifier.fillMaxSize()
                     .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = BarSize.height + BarSize.bottom * 2) else Modifier)
                     .graphicsLayer { translationX = slide.value }.givesWay(browser.tabSwipe),
