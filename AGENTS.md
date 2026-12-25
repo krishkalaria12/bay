@@ -28,6 +28,12 @@ Write logic once for macOS, Windows and Linux (the layers are in ARCHITECTURE.md
 - If the checks the pre-push hook runs (`.githooks/pre-push`) have already passed on the exact code being pushed, don't run the
   hook again: push with `git push --no-verify`. If any of them hasn't, run it first.
 
+# Waiting for local work
+
+- Use the completion notification for a background command. If a local file or log signals readiness earlier,
+  use a bounded probe such as `scripts/agent/await --timeout 60 --pid "$pid" -- test -s "$result"` in place of a
+  fixed sleep. Check the file belongs to this run. Use `--every` for expensive probes.
+
 # Telemetry
 
 - For features and fixes, add consent-gated counters, timings, enums or flags where they measure the behavior. Register fields and their What's Sent disclosure in `crates/core/bay-telemetry/events.json`. Name the metric to watch in the PR. Keep URLs, user text, paths and secrets out of diagnostics.

@@ -8,6 +8,7 @@
 # watches has exited (the build or app you're waiting on died, so it will never succeed), and 124 at
 # the deadline (default 300 s, keep it under the Bash tool's 600 s limit), which also bounds a probe that hangs. Either way it prints why,
 # so the caller can look at the log rather than wait again.
+# By default retry after 50 ms and back off to 2 s. Use --every for a fixed interval, especially for network probes.
 #
 #   scripts/agent/await --pid "$(cat pid)" -- test -s "$DATA/dev-eval-result.json"
 #   scripts/agent/await --timeout 500 -- grep -q '\*\* BUILD' build.log
@@ -18,7 +19,7 @@ help() {
   exit 0
 }
 
-timeout=300 every=2 quiet="" pids=()
+timeout=300 every="" quiet="" pids=()
 while [[ $# -gt 0 && "$1" != "--" ]]; do
   case "$1" in -h | --help) help ;; esac
   [[ "$1" == --quiet || $# -ge 2 ]] || { echo "await: $1 needs a value" >&2; exit 64; }
@@ -33,6 +34,8 @@ done
 [[ "${1:-}" == "--" ]] && shift
 [[ $# -gt 0 ]] || { echo "usage: $0 [--timeout S] [--every S] [--pid PID]… [--quiet] -- <test command…> (--help for more)" >&2; exit 64; }
 
+delays=(0.05 0.1 0.2 0.5 1 2)
+at=0
 start=$(date +%s)
 # Each probe gets what's left of the deadline (at least 1 s), so a probe that hangs can't outlast it.
 probe() { timeout -k 2 "$((timeout - ($(date +%s) - start) > 0 ? timeout - ($(date +%s) - start) : 1))" "$@" >/dev/null 2>&1; }
@@ -52,5 +55,6 @@ while true; do
     echo "await: timed out after ${timeout}s waiting for: $*" >&2
     exit 124
   fi
-  sleep "$every"
+  sleep "${every:-${delays[at]}}" || exit 64
+  if ((at + 1 < ${#delays[@]})); then ((at += 1)); fi
 done
