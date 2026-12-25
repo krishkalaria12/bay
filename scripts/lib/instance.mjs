@@ -310,14 +310,23 @@ export async function devtools(target, { name = target.url } = {}) {
   const send = async (method, params = {}, { timeout = 10000 } = {}) => {
     if (closed) throw new Error(`DevTools: ${name} closed (${method})`);
     const id = ++seq;
-    const reply = new Promise((r) => pending.set(id, r));
-    ws.send(JSON.stringify({ id, method, params }));
-    const msg = await Promise.race([reply, sleep(timeout).then(() => ({ error: "cdp timeout" }))]);
-    pending.delete(id);
+    let timer;
+    const reply = new Promise((resolve) => {
+      pending.set(id, resolve);
+      timer = setTimeout(resolve, timeout, { error: "cdp timeout" });
+    });
 
-    if (msg.error) throw new Error(`${method}: ${JSON.stringify(msg.error)}`);
+    try {
+      ws.send(JSON.stringify({ id, method, params }));
+      const msg = await reply;
 
-    return msg.result;
+      if (msg.error) throw new Error(`${method}: ${JSON.stringify(msg.error)}`);
+
+      return msg.result;
+    } finally {
+      clearTimeout(timer);
+      pending.delete(id);
+    }
   };
 
   return {
