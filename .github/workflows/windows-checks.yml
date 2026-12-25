@@ -48,8 +48,41 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Detect Windows checks
+    if: github.event_name == 'pull_request' && github.event.pull_request.changed_files > 0 && github.event.pull_request.changed_files < 3000
+    permissions:
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      skip_rust: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.rust == 'false' && steps.filter.outputs.tooling == 'true' }}
+      skip_tooling: ${{ steps.filter.outcome == 'success' && steps.filter.outputs.tooling == 'false' && steps.filter.outputs.rust == 'true' }}
+    steps:
+      # Skip a job only when every changed path belongs to the other suite.
+      # Mixed changes, unknown inputs, pushes and unavailable file lists run both.
+      - uses: dorny/paths-filter@v3
+        id: filter
+        continue-on-error: true
+        with:
+          predicate-quantifier: every
+          filters: |
+            rust:
+              - "!engine/**"
+              - "!packaging/windows/**"
+              - "!scripts/windows/**"
+              - "!scripts/lib/**"
+              - "!scripts/engine.py"
+            tooling:
+              - "!Cargo.toml"
+              - "!Cargo.lock"
+              - "!crates/**"
+              - "!third_party/**"
+
   rust:
     name: Windows Rust lint and tests
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.skip_rust != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 45
     env:
@@ -80,22 +113,15 @@ jobs:
 
   windows-tooling:
     name: Windows native services, scripts and packaging
+    needs: changes
+    if: ${{ !cancelled() && needs.changes.outputs.skip_tooling != 'true' }}
     runs-on: windows-latest
     timeout-minutes: 30
-    env:
-      CARGO_TERM_COLOR: always
-      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: Rust toolchain for bay-desktop
-        run: rustup show active-toolchain
-      - uses: Swatinem/rust-cache@v2
-        with:
-          shared-key: windows-bay-desktop-crt-static
-          cache-on-failure: true
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
