@@ -56,4 +56,22 @@ class BarPartsTest {
         assertNull(holdRow(rows, Offset(200f, 101f)))
         assertNull(holdRow(rows, Offset(20f, 50f)))
     }
+
+    @Test
+    fun aFingerOnATileMeansThatTileNotTheOneBefore() {
+        val rows = linkedMapOf("left" to Rect(0f, 0f, 100f, 50f), "right" to Rect(110f, 0f, 210f, 50f))
+        assertEquals("left", holdRow(rows, Offset(90f, 20f)))
+        assertEquals("right", holdRow(rows, Offset(120f, 20f)))
+    }
+
+    @Test
+    fun theSpacesSlideWhileAFingerRestsAtTheRowsEnd() {
+        val row = Rect(100f, 1000f, 500f, 1056f)
+        assertEquals(1, rowEdge(row, Offset(490f, 1020f), 28f, rtl = false))
+        assertEquals(-1, rowEdge(row, Offset(110f, 1020f), 28f, rtl = false))
+        assertEquals(-1, rowEdge(row, Offset(490f, 1020f), 28f, rtl = true))
+        assertEquals(0, rowEdge(row, Offset(300f, 1020f), 28f, rtl = false))
+        assertEquals(0, rowEdge(row, Offset(490f, 600f), 28f, rtl = false))
+        assertEquals(0, rowEdge(row, null, 28f, rtl = false))
+    }
 }

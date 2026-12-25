@@ -387,12 +387,10 @@ class AccessibilityAuditTest {
         val identities = rule.runOnIdle { pages.map { checkNotNull(it.stateKey) } }
         assertEquals(3, identities.distinct().size)
         val existing = tagsStartingWith("bar-space-")
-        tapTabMenu("bar-new-space")
+        newSpace()
         rule.waitUntil(10_000) { (tagsStartingWith("bar-space-") - existing).size == 1 }
         val added = (tagsStartingWith("bar-space-") - existing).single()
         val destination = added.removePrefix("bar-space-")
-        // A new space has a blank tab, which has no card while it's the only one.
-        await("tabs-empty")
         tag("bar-space-$source").performSemanticsAction(SemanticsActions.OnClick)
         await(third)
         selectCards(first, third)
@@ -524,10 +522,10 @@ class AccessibilityAuditTest {
     @Test
     fun spaceOverviewCancelsMoveAndOpensOriginalTab() {
         addRegularCard("https://example.com/?overview=" + java.util.UUID.randomUUID())
-        tapTabMenu("bar-new-space")
-        await("tabs-empty")
+        newSpace()
         tapTabMenu("space-overview-open")
         await("space-overview")
+        for (space in tagsStartingWith("overview-open-")) tag(space).performScrollTo().performClick()
         val move = tagsStartingWith("overview-move-").first()
         val id = move.replace("overview-move-", "overview-tab-")
         tag(move).performScrollTo().performClick()
@@ -539,6 +537,19 @@ class AccessibilityAuditTest {
         await(id)
         tag(id).performScrollTo().performClick()
         await("bar-more")
+    }
+
+    @Test
+    fun privateHasNoCardOfTheSpacesAndLeadsBack() {
+        val card = addRegularCard("https://example.com/?beside=" + java.util.UUID.randomUUID())
+        tag("bar-private").performClick()
+        await("tab-switcher-private")
+        assertEquals(emptySet<String>(), tagsStartingWith("tab-card-"))
+        tag("bar-spaces").assertDoesNotExist()
+        tag("private-back").performClick()
+        await(card)
+        tag(card).assertIsSelected()
+        assertEquals(emptySet<String>(), tagsStartingWith("tab-private-"))
     }
 
     @Test
@@ -660,6 +671,17 @@ class AccessibilityAuditTest {
         tag("tab-view-menu").performClick()
         await(row)
         tag(row).performScrollTo().performClick()
+    }
+
+    /** Makes a space with the look it's offered, and goes back to the tab view. */
+    private fun newSpace() {
+        tapTabMenu("bar-new-space")
+        await("space-new-create")
+        tag("space-new-create").performScrollTo().performClick()
+        await("start-screen")
+        tag("bar-tabs").performClick()
+        // Its blank tab has no card while it's the only one.
+        await("tabs-empty")
     }
 
     /** The grid is built as it scrolls, so a card may not be there until it's scrolled to. */
