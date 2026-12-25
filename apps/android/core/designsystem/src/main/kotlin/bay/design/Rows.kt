@@ -44,8 +44,8 @@ fun SheetIconButton(icon: BayIcon, label: String, modifier: Modifier = Modifier,
     val colors = Theme.colors
     Box(
         modifier.size(36.dp).alpha(if (enabled) 1f else 0.4f)
-            .clearAndSetSemantics { contentDescription = label; role = Role.Button }
             .pressFeedback(enabled = enabled, onClick = onClick)
+            .clearAndSetSemantics { contentDescription = label; role = Role.Button }
             .background(colors.fill, CircleShape),
         contentAlignment = Alignment.Center,
     ) { BayIconView(icon, size = IconSize.small, color = if (muted) colors.muted else colors.foreground) }
@@ -176,8 +176,8 @@ fun ChoicesRow(label: String, testID: String, icon: BayIcon, onChoices: () -> Un
         Box(Modifier.weight(1f)) { ActionRow(label, testID, icon = icon, enabled = enabled, onClick = onClick) }
         Box(
             Modifier.size(52.dp, BayRow.height).alpha(if (enabled) 1f else 0.4f).testTag("$testID-choices")
-                .clearAndSetSemantics { contentDescription = choicesLabel; role = Role.DropdownList }
-                .pressFeedback(enabled = enabled, onClick = onChoices),
+                .pressFeedback(role = Role.DropdownList, enabled = enabled, onClick = onChoices)
+                .clearAndSetSemantics { contentDescription = choicesLabel },
             contentAlignment = Alignment.Center,
         ) { BayIconView(BayIcon.UNFOLD, size = IconSize.small, color = Theme.colors.muted) }
     }
@@ -227,8 +227,8 @@ fun ZoomRow(words: ZoomWords, testID: String, smallerID: String, largerID: Strin
 private fun ZoomStep(glyph: String, testID: String, label: String, onClick: (() -> Unit)?) {
     Box(
         Modifier.size(BarSize.target).alpha(if (onClick != null) 1f else 0.35f).testTag(testID)
-            .clearAndSetSemantics { contentDescription = label; role = Role.Button }
-            .pressFeedback(enabled = onClick != null) { onClick?.invoke() },
+            .pressFeedback(enabled = onClick != null) { onClick?.invoke() }
+            .clearAndSetSemantics { contentDescription = label; role = Role.Button },
         contentAlignment = Alignment.Center,
     ) { BayText(glyph, variant = TextVariant.HEADLINE) }
 }

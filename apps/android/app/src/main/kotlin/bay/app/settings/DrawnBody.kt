@@ -94,15 +94,15 @@ private fun WallpaperPicker(settings: SettingsModel) {
                 val name = if (empty) strings.t("settings.wallpaper.choose") else strings.t("settings.wallpapers.${id.name.lowercase()}")
                 Column(
                     Modifier.width(width).testTag("settings-wallpaper-${id.name.lowercase()}")
-                        .clearAndSetSemantics { contentDescription = if (empty) strings.t("settings.wallpaper.chooseLabel") else name; role = Role.RadioButton; this.selected = selected }
-                        .pressFeedback(enabled = !app.savingWallpaper) {
+                        .pressFeedback(role = Role.RadioButton, enabled = !app.savingWallpaper) {
                             failed = false
                             if (id == WallpaperId.PHOTO && (selected || empty)) {
                                 picker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
                             } else {
                                 app.dispatch(Action.Wallpaper(id, null))
                             }
-                        },
+                        }
+                        .clearAndSetSemantics { contentDescription = if (empty) strings.t("settings.wallpaper.chooseLabel") else name; this.selected = selected },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {
@@ -136,8 +136,8 @@ private fun AppIconPicker(settings: SettingsModel) {
                 val name = strings.t(icon.label)
                 Column(
                     Modifier.width(width).testTag(icon.testID)
-                        .clearAndSetSemantics { contentDescription = name; role = Role.RadioButton; this.selected = selected }
-                        .pressFeedback { settings.chooseAppIcon(icon) },
+                        .pressFeedback(role = Role.RadioButton) { settings.chooseAppIcon(icon) }
+                        .clearAndSetSemantics { contentDescription = name; this.selected = selected },
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(Space.sm),
                 ) {

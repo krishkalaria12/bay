@@ -9,13 +9,11 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.key
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.semantics.isTraversalGroup
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.semantics.traversalIndex
 import androidx.compose.ui.unit.Dp
 import bay.core.BrowserTab
 import bay.core.Suggestion
 import bay.design.BayIcon
+import bay.design.readAt
 
 /**
  * One line of the search sheet. Lines are kept best first: the first stands nearest the field and is read first.
@@ -75,10 +73,4 @@ internal fun SearchLineStack(
             }
         }
     }
-}
-
-/** Where a screen reader comes to this part of the sheet: the field is before 0, then the lines by their number. */
-internal fun Modifier.readAt(place: Float): Modifier = semantics {
-    isTraversalGroup = true
-    traversalIndex = place
 }

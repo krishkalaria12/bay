@@ -14,7 +14,10 @@ import bay.app.BlockerStatus
 import bay.app.Strings
 import bay.app.browser.BrowserModel
 import bay.app.browser.Panel
+import bay.app.browser.closeAllPages
 import bay.app.browser.inPrivate
+import bay.app.browser.openTab
+import bay.app.browser.refreshMounted
 import bay.app.welcome.DefaultBrowserStatus
 import bay.core.Action
 import bay.core.BrowserAction
@@ -25,6 +28,7 @@ import bay.core.EngineChoice
 import bay.core.EngineClears
 import bay.core.LanguageState
 import bay.core.LoginSummary
+import bay.core.PreferencePlan
 import bay.core.RowKind
 import bay.core.RowReport
 import bay.core.RowStatus
@@ -47,9 +51,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import bay.app.browser.closeAllPages
-import bay.app.browser.openTab
-import bay.app.browser.refreshMounted
 
 /** How long a row says it's done: long enough to read the line that comes with the tick. */
 private const val DONE_MS = 4_000L
@@ -89,6 +90,9 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
     /** The row a search went to, lit for a moment. */
     var focus by mutableStateOf<String?>(null)
     var sheet by mutableStateOf<SettingsSheet?>(null)
+
+    /** The preferences about to be brought in or kept as a file, in the sheet that shows what each changes. */
+    internal var transfer by mutableStateOf<PreferencePlan?>(null)
 
     /** The question that waits for a yes, in the sheet that asks. */
     var asking by mutableStateOf<SettingsQuestion?>(null)

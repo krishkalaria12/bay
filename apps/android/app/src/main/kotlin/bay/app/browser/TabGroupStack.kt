@@ -106,10 +106,9 @@ internal fun GroupStack(browser: BrowserModel, strings: Strings, group: TabGroup
         }
         if (organizer.selecting) {
             Box(
-                Modifier.size(48.dp).testTag("tab-group-select-${group.id}").pressFeedback { organizer.toggle(group.tabIds) }
+                Modifier.size(48.dp).testTag("tab-group-select-${group.id}").pressFeedback(role = Role.Checkbox) { organizer.toggle(group.tabIds) }
                     .clearAndSetSemantics {
                         contentDescription = strings.t(if (allSelected) "tabGroup.none" else "tabGroup.all") + ", " + group.title
-                        role = Role.Checkbox
                         toggleableState = if (partial) ToggleableState.Indeterminate else ToggleableState(allSelected)
                         stateDescription = strings.t("tabGroup.selected", mapOf("count" to "$marked"))
                     },

@@ -173,8 +173,8 @@ private fun SpaceColors(strings: Strings, chosen: SpaceColor, onChoose: (SpaceCo
             val on = color == chosen
             Box(
                 Modifier.size(BarSize.target).testTag("space-edit-color-${color.name.lowercase()}")
-                    .pressFeedback { onChoose(color) }
-                    .clearAndSetSemantics { contentDescription = strings.t("space.color.${color.name.lowercase()}"); role = Role.RadioButton; selected = on }
+                    .pressFeedback(role = Role.RadioButton) { onChoose(color) }
+                    .clearAndSetSemantics { contentDescription = strings.t("space.color.${color.name.lowercase()}"); selected = on }
                     .padding(Space.xs).border(2.dp, if (on) spaceColor(color) else Color.Transparent, CircleShape),
                 contentAlignment = Alignment.Center,
             ) { Box(Modifier.size(28.dp).background(spaceColor(color), CircleShape)) }
@@ -193,8 +193,8 @@ private fun SpaceIcons(strings: Strings, chosen: String?, onChoose: (String) -> 
                 val on = emoji == chosen
                 Box(
                     Modifier.width(cell).aspectRatio(1f).testTag("space-icon-$at")
-                        .pressFeedback { onChoose(emoji) }
-                        .clearAndSetSemantics { contentDescription = emoji; role = Role.RadioButton; selected = on }
+                        .pressFeedback(role = Role.RadioButton) { onChoose(emoji) }
+                        .clearAndSetSemantics { contentDescription = emoji; selected = on }
                         .background(if (on) Theme.colors.accent.copy(alpha = 0.2f) else Theme.colors.fill, RoundedCornerShape(Radius.control)),
                     contentAlignment = Alignment.Center,
                 ) { BayText(emoji, variant = TextVariant.TITLE) }

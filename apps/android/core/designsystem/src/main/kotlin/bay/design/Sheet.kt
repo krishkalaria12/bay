@@ -212,7 +212,8 @@ fun BaySheet(
                 }
                 .clip(shape).background(colors.surface)
                 .nestedScroll(pulls)
-                .pointerInput(finger, visible) { if (visible) sheetDrag(finger) },
+                .pointerInput(finger, visible) { if (visible) sheetDrag(finger) }
+                .pane(page.title),
             content = {
                 pages.shown.forEach { shown ->
                     key(shown.key) {
@@ -371,7 +372,8 @@ private fun SheetPageView(page: SheetPage, size: PageSize, modifier: Modifier, s
                     .fillMaxWidth().padding(horizontal = Space.gutter).padding(bottom = if (page.onBack == null && page.foot == null) Space.gutter + Space.md else Space.sm),
                 content = page.content,
             )
-            Box(Modifier.fillMaxWidth().background(surface)) { page.foot?.invoke() ?: page.onBack?.let { SheetFoot(page, it) } }
+            // Where the thumb is, and so where a screen reader starts.
+            Box(Modifier.fillMaxWidth().background(surface).readAt(-1f)) { page.foot?.invoke() ?: page.onBack?.let { SheetFoot(page, it) } }
         },
     ) { (top, rows, foot), constraints ->
         val loose = constraints.copy(minHeight = 0)
@@ -415,8 +417,8 @@ private fun SheetFoot(page: SheetPage, onBack: () -> Unit) {
         SheetTitle(page.title, BarSize.button + Space.sm)
         Box(
             Modifier.size(BarSize.button).testTag("${page.testID}-back")
-                .clearAndSetSemantics { contentDescription = page.words.back; role = Role.Button }
-                .pressFeedback(onClick = onBack).background(colors.fill, CircleShape),
+                .pressFeedback(onClick = onBack)
+                .clearAndSetSemantics { contentDescription = page.words.back; role = Role.Button }.background(colors.fill, CircleShape),
             contentAlignment = Alignment.Center,
         ) { BayIconView(BayIcon.BACK, size = IconSize.control) }
         page.accessory?.let { Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(Space.sm), content = it) }

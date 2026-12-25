@@ -82,12 +82,12 @@ fun ReaderPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 val chosen = settings.theme == theme.id
                 Box(
                     Modifier.size(44.dp).testTag("reader-theme-$name")
+                        .pressFeedback { change(settings.copy(theme = theme.id)) }
                         .clearAndSetSemantics {
                             contentDescription = strings.t("reader.theme${name.replaceFirstChar { it.uppercase() }}")
                             role = Role.Button
                             selected = chosen
                         }
-                        .pressFeedback { change(settings.copy(theme = theme.id)) }
                         .border(2.dp, if (chosen) Theme.colors.accent else Color.Transparent, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -107,13 +107,13 @@ private fun RowScope.Choice(id: String, label: String, selected: Boolean = false
     val shape = RoundedCornerShape(Radius.tile)
     Box(
         Modifier.weight(1f).heightIn(min = 44.dp).alpha(if (enabled) 1f else 0.4f).testTag(id)
+            .pressFeedback(enabled = enabled, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
                 if (selected) this.selected = true
                 if (!enabled) disabled()
             }
-            .pressFeedback(enabled = enabled, onClick = onClick)
             .background(Theme.colors.fill, shape)
             .border(2.dp, if (selected) Theme.colors.accent else Color.Transparent, shape)
             .padding(horizontal = Space.md),

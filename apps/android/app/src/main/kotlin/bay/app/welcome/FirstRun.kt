@@ -12,10 +12,10 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +31,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -67,9 +68,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -84,6 +82,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -104,6 +103,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -138,6 +138,7 @@ import bay.design.IconSize
 import bay.design.Motion
 import bay.design.Space
 import bay.design.TextVariant
+import bay.design.pane
 import bay.design.pressFeedback
 import bay.design.style
 import kotlin.math.PI
@@ -607,7 +608,7 @@ private fun Bottom(parts: Run, app: AppModel, actions: WelcomeActions, maxWords:
         AnimatedContent(keys, transitionSpec = { fadeIn(tween(300, 80)) togetherWith fadeOut(tween(140)) }, label = "words") { words ->
             if (words != null) {
                 Column(
-                    Modifier.padding(horizontal = 6.dp).heightIn(max = maxWords).verticalScroll(rememberScrollState()),
+                    Modifier.pane(strings.t(words.first)).padding(horizontal = 6.dp).heightIn(max = maxWords).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(Space.sm + 2.dp),
                 ) {
                     BayText(
@@ -639,12 +640,7 @@ private fun SettingRow(parts: Run, app: AppModel) {
         Row(
             Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 64.dp).plate(colors, 30.dp)
                 .testTag(if (keyboard) "welcome-keyboard" else "welcome-lock")
-                .clearAndSetSemantics {
-                    contentDescription = "$label. $detail"
-                    role = Role.Switch
-                    toggleableState = ToggleableState(on)
-                }
-                .pressFeedback {
+                .pressFeedback(role = Role.Switch) {
                     if (keyboard) {
                         app.dispatch(Action.Preferences(PreferencesUpdate(openSearchOnLaunch = !on)))
                     } else if (on) {
@@ -653,6 +649,10 @@ private fun SettingRow(parts: Run, app: AppModel) {
                         // Turning the lock on proves the fingerprint, face or screen lock works before relying on it.
                         (context as? Activity)?.let { askPhoneLock(it, strings.t("lock.prompt")) { app.dispatch(Action.LockPrivateTabs(true)) } }
                     }
+                }
+                .clearAndSetSemantics {
+                    contentDescription = "$label. $detail"
+                    toggleableState = ToggleableState(on)
                 }
                 .padding(start = Space.section, end = Space.lg, top = Space.sm + 2.dp, bottom = Space.sm + 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -939,12 +939,12 @@ private fun DesktopLink(parts: Run) {
         val label = strings.t(if (copied) "welcome.copied" else "welcome.copy")
         Row(
             Modifier.height(36.dp).background(Color(0xE6FFFFFF), CircleShape).testTag("welcome-copy-link")
-                .clearAndSetSemantics { contentDescription = label; role = Role.Button }
                 .pressFeedback {
                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                         .setPrimaryClip(android.content.ClipData.newPlainText("Bay", BAY_SITE))
                     copied = true
                 }
+                .clearAndSetSemantics { contentDescription = label; role = Role.Button }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -967,10 +967,10 @@ private fun TypingField(parts: Run) {
     val placeholder = parts.strings.t("search.placeholder")
     Row(
         Modifier.fillMaxSize().testTag("welcome-demo-field")
-            .clearAndSetSemantics { contentDescription = placeholder; role = Role.Button }
             .pressFeedback {
                 run.tapField()
             }
+            .clearAndSetSemantics { contentDescription = placeholder; role = Role.Button }
             .padding(horizontal = INSET),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.md),
@@ -1054,12 +1054,12 @@ private fun PrivateField(parts: Run) {
         BayText(strings.t("search.placeholder"), Modifier.weight(1f), color = if (night) Color(0x80FFFFFF) else colors.faint, maxLines = 1)
         Row(
             Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).testTag("welcome-glasses")
+                .pressFeedback {
+                    run.togglePrivate()
+                }
                 .clearAndSetSemantics {
                     contentDescription = strings.t(if (night) "welcome.private.off" else "welcome.private.onLabel")
                     role = Role.Button
-                }
-                .pressFeedback {
-                    run.togglePrivate()
                 },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End),

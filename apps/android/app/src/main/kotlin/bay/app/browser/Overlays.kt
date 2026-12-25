@@ -98,11 +98,11 @@ fun MiniPlayer(browser: BrowserModel, strings: Strings, tab: BrowserTab, media: 
     ) {
         Column(
             Modifier.weight(1f).testTag("mini-player")
+                .pressFeedback { browser.activate(tab.id) }
                 .clearAndSetSemantics {
                     contentDescription = "$title, ${if (playing) strings.t("player.playing") else strings.t("player.paused")}. ${strings.t("player.goToTab")}"
                     role = Role.Button
                 }
-                .pressFeedback { browser.activate(tab.id) }
                 .padding(vertical = 4.dp),
         ) {
             BayText(title, variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 1)
@@ -122,7 +122,7 @@ fun MiniPlayer(browser: BrowserModel, strings: Strings, tab: BrowserTab, media: 
 private fun OverlayButton(id: String, label: String, icon: BayIcon, strong: Boolean = false, onClick: () -> Unit) {
     val size: Dp = if (strong) 22.dp else 20.dp
     Box(
-        Modifier.size(44.dp).testTag(id).clearAndSetSemantics { contentDescription = label; role = Role.Button }.pressFeedback(onClick = onClick),
+        Modifier.size(44.dp).testTag(id).pressFeedback(onClick = onClick).clearAndSetSemantics { contentDescription = label; role = Role.Button },
         contentAlignment = Alignment.Center,
     ) { BayIconView(icon, size = size, color = if (strong) Theme.colors.foreground else Theme.colors.muted) }
 }
@@ -148,8 +148,8 @@ fun PrivateLock(strings: Strings, onUnlock: () -> Unit) {
         BayText(strings.t("lock.title"), Modifier.semantics { heading() }, variant = TextVariant.HEADLINE, color = ink)
         Box(
             Modifier.heightIn(min = 48.dp).testTag("private-unlock")
-                .clearAndSetSemantics { contentDescription = strings.t("lock.unlock"); role = Role.Button }
                 .pressFeedback(onClick = onUnlock)
+                .clearAndSetSemantics { contentDescription = strings.t("lock.unlock"); role = Role.Button }
                 .background(Color.White.copy(alpha = 0.15f), CircleShape)
                 .padding(horizontal = Space.xl),
             contentAlignment = Alignment.Center,
@@ -167,8 +167,8 @@ fun TipCard(title: String, body: String, gotIt: String, onDone: () -> Unit) {
         BayText(body, variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
         Box(
             Modifier.align(Alignment.End).padding(top = Space.sm).testTag("tip-done")
-                .clearAndSetSemantics { contentDescription = gotIt; role = Role.Button }
                 .pressFeedback(onClick = onDone)
+                .clearAndSetSemantics { contentDescription = gotIt; role = Role.Button }
                 .background(Theme.colors.accentFill, CircleShape)
                 .padding(horizontal = Space.lg, vertical = Space.sm),
         ) { BayText(gotIt, variant = TextVariant.SUBHEAD, weight = FontWeight.SemiBold, color = Theme.colors.accentForeground) }

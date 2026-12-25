@@ -154,12 +154,12 @@ private fun RowScope.ToolButton(id: String, label: String, icon: BayIcon? = null
     val content = if (primary) colors.accentForeground else colors.foreground
     Row(
         Modifier.weight(1f).heightIn(min = 44.dp).alpha(if (enabled) 1f else 0.4f).testTag(id)
+            .pressFeedback(enabled = enabled, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
                 if (!enabled) disabled()
             }
-            .pressFeedback(enabled = enabled, onClick = onClick)
             .background(if (primary) colors.accentFill else colors.fill, CircleShape)
             .padding(horizontal = Space.md),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),

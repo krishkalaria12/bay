@@ -51,8 +51,8 @@ internal fun ThemeChoices(options: List<SettingsOption>, onChoose: (SettingsActi
         options.forEach { option ->
             Column(
                 Modifier.weight(1f).testTag(option.testId)
-                    .clearAndSetSemantics { contentDescription = option.label; role = Role.RadioButton; selected = option.selected }
-                    .pressFeedback { onChoose(option.action) },
+                    .pressFeedback(role = Role.RadioButton) { onChoose(option.action) }
+                    .clearAndSetSemantics { contentDescription = option.label; selected = option.selected },
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(Space.sm),
             ) {

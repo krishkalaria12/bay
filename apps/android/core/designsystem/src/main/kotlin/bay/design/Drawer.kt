@@ -57,7 +57,10 @@ private const val PEEK = 0.2f
  * finger and its slide out ([SheetMotion]), so each goes on from where the last one left it.
  */
 @Composable
-fun BayDrawer(visible: Boolean, testID: String, closeID: String, close: String, onClose: () -> Unit, modifier: Modifier = Modifier, content: @Composable BoxScope.() -> Unit) {
+fun BayDrawer(
+    visible: Boolean, title: String, testID: String, closeID: String, close: String, onClose: () -> Unit, modifier: Modifier = Modifier,
+    content: @Composable BoxScope.() -> Unit,
+) {
     val reduced = reducedMotion()
     val drawer = remember { SheetMotion(reduced = reduced) }
     if (!visible && !drawer.present) return
@@ -91,7 +94,8 @@ fun BayDrawer(visible: Boolean, testID: String, closeID: String, close: String, 
                     alpha = if (drawer.present) drawer.opacity else 0f
                 }
                 .clip(RoundedCornerShape(topStart = Radius.panel)).background(Theme.colors.surface)
-                .pointerInput(finger, visible) { if (visible) drawerDrag(finger) },
+                .pointerInput(finger, visible) { if (visible) drawerDrag(finger) }
+                .pane(title),
             content = content,
         )
     }

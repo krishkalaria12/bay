@@ -76,12 +76,12 @@ fun SpaceChips(spaces: List<BrowserSpace>, chosen: String, strings: Strings, onC
             val color = spaceColor(space.color)
             Row(
                 Modifier.heightIn(min = BarSize.target).testTag("space-chip-${space.id}")
+                    .pressFeedback { onChoose(space.id) }
                     .clearAndSetSemantics {
                         contentDescription = name
                         role = Role.Button
                         selected = picked
                     }
-                    .pressFeedback { onChoose(space.id) }
                     .background(if (picked) color else color.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
                     .padding(horizontal = if (picked) Space.md else Space.sm),
                 horizontalArrangement = Arrangement.spacedBy(Space.xs),
@@ -94,8 +94,8 @@ fun SpaceChips(spaces: List<BrowserSpace>, chosen: String, strings: Strings, onC
         if (onAdd != null) {
             Box(
                 Modifier.size(BarSize.target).testTag("space-chip-add")
-                    .clearAndSetSemantics { contentDescription = strings.t("save.newSpace"); role = Role.Button }
                     .pressFeedback(onClick = onAdd)
+                    .clearAndSetSemantics { contentDescription = strings.t("save.newSpace"); role = Role.Button }
                     .background(Theme.colors.fill, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center,
             ) { BayIconView(BayIcon.ADD, size = IconSize.small, color = Theme.colors.muted) }
@@ -172,8 +172,8 @@ fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 BayText(heading, Modifier.weight(1f).semantics { heading() }, variant = TextVariant.HEADLINE, weight = FontWeight.SemiBold, maxLines = 1, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Box(
                     Modifier.size(36.dp).testTag("save-done")
-                        .clearAndSetSemantics { contentDescription = strings.t("save.done"); role = Role.Button }
                         .pressFeedback(onClick = ::save)
+                        .clearAndSetSemantics { contentDescription = strings.t("save.done"); role = Role.Button }
                         .background(Theme.colors.accentFill, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) { BayIconView(BayIcon.TICK, size = IconSize.small, color = Theme.colors.accentForeground) }

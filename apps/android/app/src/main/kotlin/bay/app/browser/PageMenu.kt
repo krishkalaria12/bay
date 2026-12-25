@@ -21,9 +21,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.Hyphens
 import androidx.compose.ui.text.style.LineBreak
@@ -74,12 +72,11 @@ fun RowScope.MenuTile(id: String, icon: BayIcon, label: String, description: Str
     val colors = Theme.colors
     Column(
         Modifier.weight(1f).heightIn(min = TILE_HEIGHT).testTag(id)
+            .pressFeedback(onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = description
-                role = androidx.compose.ui.semantics.Role.Button
                 if (active) selected = true
             }
-            .pressFeedback(onClick = onClick)
             .background(if (active) colors.accent.copy(alpha = 0.15f) else colors.fill, RoundedCornerShape(Radius.tile)),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.xs, Alignment.CenterVertically),

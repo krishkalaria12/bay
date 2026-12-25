@@ -125,8 +125,8 @@ internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<P
             BayText(strings.t("tabs.pinned"), Modifier.weight(1f), variant = TextVariant.FOOTNOTE, weight = FontWeight.Medium, color = colors.overWallpaper)
             Box(
                 Modifier.size(48.dp, 36.dp).testTag("tab-pinned-new-folder")
-                    .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button }
-                    .pressFeedback { onNaming(FolderNaming.New) },
+                    .pressFeedback { onNaming(FolderNaming.New) }
+                    .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button },
                 contentAlignment = Alignment.Center,
             ) { BayIconView(BayIcon.ADD, size = IconSize.inline, color = colors.muted) }
         }

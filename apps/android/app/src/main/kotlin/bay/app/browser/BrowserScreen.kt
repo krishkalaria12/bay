@@ -55,6 +55,8 @@ import bay.design.Motion
 import bay.design.Space
 import bay.design.Theme
 import bay.design.clearOfSides
+import bay.design.outOfReach
+import bay.design.pane
 import bay.design.reducedMotion
 import bay.engine.BayEngineView
 
@@ -180,7 +182,6 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
             Column(
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .graphicsLayer { translationY = away * size.height; alpha = shown }
-                    .then(if (inSearch) Modifier.clearAndSetSemantics {} else Modifier)
                     .clearOfSides().navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
                     .wrapContentWidth().widthIn(max = BarSize.maxWidth),
             ) {
@@ -212,7 +213,10 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
                 }
             }
         }
-        Box(Modifier.fillMaxSize().then(if (behind) Modifier.clearAndSetSemantics {} else Modifier)) {
+        Box(Modifier.fillMaxSize().outOfReach(behind)) {
+        // Search and a held button's menu stand over the browser in here.
+        val underLayer = browser.overlay == Overlay.SEARCH || browser.holdMenu.open
+        Box(Modifier.fillMaxSize().outOfReach(underLayer)) {
         SideBackground(browser)
         // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
         if (browser.hasPage || browser.mounted.isNotEmpty()) {
@@ -260,7 +264,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
                 slide.animateTo(0f, Motion.settle.spec())
             }
             PairPages(
-                browser, strings, shown && !behind && browser.overlay == Overlay.NONE && !browser.drawerOpen && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
+                browser, strings, shown && !behind && !underLayer && !browser.tabsUp && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
                 Modifier.fillMaxSize()
                     // In landscape a page stands beside the camera and the buttons, except a video that fills the screen.
                     .then(if (browser.fullscreen) Modifier else Modifier.clearOfSides())
@@ -286,19 +290,17 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
                 )
             }
         }
-        // What search is over is out of a screen reader's way, as its card is all there is to use.
-        val underSearch = if (browser.overlay == Overlay.SEARCH) Modifier.clearAndSetSemantics {} else Modifier
         val lift = browser.lift
         if (!browser.tabsUp || lift.moving) {
             if (!browser.hasPage) {
                 // The start page only fades as the tab view comes over it.
                 val fades = Modifier.graphicsLayer { alpha = if (lift.moving) 1f - lift.shown else 1f }
-                SideTheme(browser, wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { if (browser.inPrivate) PrivateStart(strings) else StartPage(browser, strings) } }
+                SideTheme(browser, wallpaperDark) { Box(Modifier.givesWay(browser.tabSwipe).then(fades)) { if (browser.inPrivate) PrivateStart(strings) else StartPage(browser, strings) } }
             } else if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
                 PageRecovery(browser, strings, Modifier.statusBarsPadding().clearOfSides())
             }
         }
-        if (browser.tabsUp || lift.moving) TabsLayer(browser, strings, wallpaperDark, underSearch, onSettings)
+        if (browser.tabsUp || lift.moving) TabsLayer(browser, strings, wallpaperDark, onSettings)
         if (browser.overlay == Overlay.NONE && browser.preview == null) TabSwipeLayer(browser, strings)
         // The start page a new tab would open on, under the search that came with it.
         if (browser.overlay == Overlay.SEARCH && browser.searching?.swipedIn == true) SideBackground(browser)
@@ -308,6 +310,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
         }
         browser.zoom?.let { zoom -> TabZoom(browser, zoom, browser::zoomFinished) }
         if (!pickerOnTop) bottom()
+        }
         HoldMenuLayer(app, browser.holdMenu, strings)
         // The card stays a moment after search is left, whichever way, to go back into the bar.
         LaunchedEffect(browser.overlay) {
@@ -346,7 +349,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
  * the tab view falls away ([TabZoom]). With reduced motion the tab view only fades.
  */
 @Composable
-private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, modifier: Modifier, onSettings: () -> Unit) {
+private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, onSettings: () -> Unit) {
     val lift = browser.lift
     val reduced = reducedMotion()
     val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, Motion.open.spec(), label = "switcher-leave")
@@ -355,8 +358,9 @@ private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, mo
         val locked = browser.tabChoicesLocked
         Box(Modifier.graphicsLayer { alpha = if (lift.moving && !locked) (lift.shown * COVER_SPEED).coerceAtMost(1f) else 1f }) { SideBackground(browser) }
     }
+    val title = strings.t(if (browser.inPrivate) "tabs.private" else "bar.tabs")
     Box(
-        modifier.fillMaxSize().graphicsLayer {
+        Modifier.fillMaxSize().pane(title).graphicsLayer {
             val shown = (if (lift.moving) lift.shown else 1f) * (1 - leave)
             alpha = shown
             scaleX = if (reduced) 1f else SWITCHER_FROM + (1 - SWITCHER_FROM) * shown

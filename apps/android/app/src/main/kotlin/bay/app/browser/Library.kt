@@ -69,6 +69,7 @@ import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.besideScreen
+import bay.design.outOfReach
 import bay.design.pressFeedback
 import bay.design.style
 
@@ -83,9 +84,11 @@ private const val WASH = 0.16f
 @Composable
 internal fun Library(browser: BrowserModel, strings: Strings) {
     LaunchedEffect(browser.downloadsShow) { if (browser.downloadsShow) browser.downloadsSeen() }
-    // Under one of its own sheets it steps out of TalkBack's way.
-    val reachable = if (browser.sheetOpen) Modifier.clearAndSetSemantics {} else Modifier
-    BayDrawer(browser.drawerOpen, "library", "drawer-close", strings.t("library.close"), browser::closeDrawer, reachable) {
+    BayDrawer(
+        browser.drawerOpen, strings.t("library.title"), "library", "drawer-close", strings.t("library.close"), browser::closeDrawer,
+        // Under one of its own sheets.
+        Modifier.outOfReach(browser.sheetOpen),
+    ) {
         LibraryPanel(browser, strings)
     }
     LibraryEdits(browser, strings)
@@ -237,8 +240,8 @@ private fun wholeListClear(browser: BrowserModel): Pair<String, () -> Unit>? {
 @Composable
 private fun TextAction(id: String, label: String, spoken: String = label, onClick: () -> Unit) {
     Box(
-        Modifier.heightIn(min = BarSize.target).testTag(id).clearAndSetSemantics { contentDescription = spoken; role = Role.Button }
-            .pressFeedback(onClick = onClick).padding(horizontal = Space.md),
+        Modifier.heightIn(min = BarSize.target).testTag(id).pressFeedback(onClick = onClick)
+            .clearAndSetSemantics { contentDescription = spoken; role = Role.Button }.padding(horizontal = Space.md),
         contentAlignment = Alignment.Center,
     ) { BayText(label, variant = TextVariant.CALLOUT, weight = FontWeight.Medium, tone = TextTone.ACCENT, maxLines = 1) }
 }
@@ -260,12 +263,11 @@ private fun RowScope.FootItem(id: String, label: String, icon: BayIcon, current:
     }
     Column(
         Modifier.weight(1f).heightIn(min = BarSize.height).alpha(if (enabled) 1f else 0.4f).testTag(id)
+            .pressFeedback(role = if (current == null) Role.Button else Role.Tab, enabled = enabled, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = label
-                role = if (current == null) Role.Button else Role.Tab
                 if (current != null) selected = current
-            }
-            .pressFeedback(enabled = enabled, onClick = onClick).padding(horizontal = Space.xxs, vertical = Space.xs),
+            }.padding(horizontal = Space.xxs, vertical = Space.xs),
         verticalArrangement = Arrangement.spacedBy(Space.xxs, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

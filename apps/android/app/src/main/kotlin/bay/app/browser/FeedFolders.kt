@@ -145,8 +145,8 @@ internal fun FeedFolders(browser: BrowserModel, strings: Strings, feeds: FeedLis
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(
             Modifier.fillMaxWidth().heightIn(min = BarSize.target).testTag("feeds-add-here")
-                .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (feeds.adding) "tabs.cancel" else "feeds.subscribe") }
                 .pressFeedback { feeds.adding = !feeds.adding }
+                .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (feeds.adding) "tabs.cancel" else "feeds.subscribe") }
                 .padding(horizontal = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -215,10 +215,11 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).heightIn(min = 44.dp).testTag("feed-$id")
+                .pressFeedback { expanded = !expanded }
                 .clearAndSetSemantics {
                     role = Role.Button
                     contentDescription = strings.t("pin.count", mapOf("name" to folder.name, "count" to unread.toString()))
-                }.pressFeedback { expanded = !expanded },
+                },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             BayIconView(BayIcon.FOLDER, size = IconSize.small)
@@ -227,8 +228,8 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
             BayIconView(BayIcon.CHEVRON, Modifier.graphicsLayer { rotationZ = if (expanded) 90f else 0f }, size = IconSize.inline)
         }
         Box(
-            Modifier.size(44.dp).testTag("feed-menu-$id").clearAndSetSemantics { role = Role.Button; contentDescription = strings.t("bar.more") }
-                .pressFeedback { menu = true },
+            Modifier.size(44.dp).testTag("feed-menu-$id").pressFeedback { menu = true }
+                .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t("bar.more") },
             contentAlignment = Alignment.Center,
         ) {
             BayIconView(BayIcon.MORE, size = IconSize.small)
@@ -270,8 +271,8 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
             )
             Box(
                 Modifier.size(44.dp).testTag("feed-save-$id-${entry.id}")
-                    .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (saved) "pin.pinned" else "pin.pinAs") }
-                    .pressFeedback(enabled = !saved) { app.store.pinFeedEntry(id, entry.id) },
+                    .pressFeedback(enabled = !saved) { app.store.pinFeedEntry(id, entry.id) }
+                    .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (saved) "pin.pinned" else "pin.pinAs") },
                 contentAlignment = Alignment.Center,
             ) { BayIconView(if (saved) BayIcon.CHECK else BayIcon.PIN, size = IconSize.small) }
         }

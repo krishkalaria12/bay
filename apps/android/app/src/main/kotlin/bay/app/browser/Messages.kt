@@ -34,12 +34,10 @@ import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.dismiss
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -168,7 +166,7 @@ fun Toast(toast: ToastMessage, onDone: () -> Unit) {
         verticalAlignment = Alignment.CenterVertically,
     ) {
         BayText(
-            toast.text, Modifier.weight(1f).padding(vertical = Space.sm).testTag(if (toast.notice) "reading-notice" else "toast").semantics { liveRegion = LiveRegionMode.Polite },
+            toast.text, Modifier.weight(1f).padding(vertical = Space.sm).testTag(if (toast.notice) "reading-notice" else "toast"),
             variant = TextVariant.CALLOUT, color = colors.background, maxLines = 2,
         )
         if (label != null && action != null) {

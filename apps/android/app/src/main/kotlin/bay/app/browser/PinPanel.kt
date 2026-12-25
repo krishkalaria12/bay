@@ -183,8 +183,8 @@ private fun pinPage(browser: BrowserModel, strings: Strings, tab: BrowserTab, ba
                         }
                         Box(
                             Modifier.size(TOUCH).testTag("pin-menu-new-folder").background(Theme.colors.fill, CircleShape)
-                                .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button }
-                                .pressFeedback { naming = true },
+                                .pressFeedback { naming = true }
+                                .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button },
                             contentAlignment = Alignment.Center,
                         ) { BayIconView(BayIcon.ADD, size = IconSize.small, color = Theme.colors.muted) }
                     }
@@ -300,8 +300,8 @@ private fun PinKindPicker(strings: Strings, kind: PinKind?, choose: (PinKind?) -
                 Box(
                     Modifier.weight(1f).heightIn(min = TOUCH).testTag(id)
                         .then(if (chosen) Modifier.shadow(2.dp, CircleShape).background(colors.surface, CircleShape) else Modifier)
-                        .clearAndSetSemantics { contentDescription = label; role = Role.Tab; selected = chosen }
-                        .pressFeedback { choose(value) },
+                        .pressFeedback(role = Role.Tab) { choose(value) }
+                        .clearAndSetSemantics { contentDescription = label; selected = chosen },
                     contentAlignment = Alignment.Center,
                 ) { BayText(label, variant = TextVariant.SUBHEAD, weight = if (chosen) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1) }
             }
@@ -315,8 +315,8 @@ private fun FolderChip(label: String, icon: BayIcon?, chosen: Boolean, id: Strin
     val ink = if (chosen) colors.accentForeground else colors.foreground
     Row(
         Modifier.heightIn(min = TOUCH).testTag(id).background(if (chosen) colors.accentFill else colors.fill, CircleShape)
-            .clearAndSetSemantics { contentDescription = label; role = Role.Button; selected = chosen }
-            .pressFeedback(onClick = onClick).padding(horizontal = Space.md),
+            .pressFeedback(onClick = onClick)
+            .clearAndSetSemantics { contentDescription = label; role = Role.Button; selected = chosen }.padding(horizontal = Space.md),
         horizontalArrangement = Arrangement.spacedBy(Space.xs),
         verticalAlignment = Alignment.CenterVertically,
     ) {

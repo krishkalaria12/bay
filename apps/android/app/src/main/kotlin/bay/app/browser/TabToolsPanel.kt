@@ -237,8 +237,8 @@ private fun GroupEditor(organizer: TabOrganizer, strings: Strings, ids: List<Str
             val tint = spaceColor(choice)
             Box(
                 Modifier.size(48.dp).testTag("tab-group-color-$id")
-                    .clearAndSetSemantics { contentDescription = strings.t("space.color.$id"); role = Role.RadioButton; selected = color == choice }
-                    .pressFeedback { color = choice }
+                    .pressFeedback(role = Role.RadioButton) { color = choice }
+                    .clearAndSetSemantics { contentDescription = strings.t("space.color.$id"); selected = color == choice }
                     .then(if (choice == color) Modifier.border(2.dp, tint, CircleShape) else Modifier),
                 contentAlignment = Alignment.Center,
             ) {

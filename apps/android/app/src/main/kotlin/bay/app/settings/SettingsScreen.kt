@@ -86,6 +86,8 @@ import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.clearOfSides
+import bay.design.outOfReach
+import bay.design.pane
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -147,7 +149,9 @@ private fun Settings(settings: SettingsModel) {
             }
         }
         BackHandler(settings.query.isNotEmpty() && (wide || settings.stack.pages.isEmpty())) { settings.query = "" }
-        Row(Modifier.fillMaxSize().clearOfSides()) {
+        // Its own sheets, and the browser's that Settings opens (importing, a space).
+        val under = settings.sheet != null || settings.asking != null || settings.transfer != null || settings.browser.sheetOpen
+        Row(Modifier.fillMaxSize().outOfReach(under).clearOfSides()) {
             if (wide) {
                 Box(Modifier.width(INDEX_WIDTH).fillMaxHeight()) { Index(settings, index, chosen = settings.stack.shown.firstOrNull()) }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.colors.hairline))
@@ -328,7 +332,7 @@ private fun Frame(
     fun passed() = (position.offset.toFloat() / height).coerceIn(0f, 1f)
     // The header takes the name over once most of the large one is gone.
     fun taken() = ((passed() - 0.6f) / 0.4f).coerceIn(0f, 1f)
-    Box(Modifier.fillMaxSize().background(colors.background)) {
+    Box(Modifier.fillMaxSize().background(colors.background).pane(title)) {
         Column(Modifier.fillMaxSize().imePadding().then(position.modifier).testTag(testID), horizontalAlignment = Alignment.CenterHorizontally) {
             Column(
                 Modifier.widthIn(max = PAGE_WIDTH).fillMaxWidth().statusBarsPadding().navigationBarsPadding()

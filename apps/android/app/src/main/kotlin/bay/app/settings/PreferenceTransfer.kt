@@ -65,7 +65,6 @@ internal fun PreferenceTransfer(settings: SettingsModel) {
     val app = settings.app
     val strings = settings.strings
     val scope = rememberCoroutineScope()
-    var plan by remember { mutableStateOf<PreferencePlan?>(null) }
     var importing by remember { mutableStateOf(false) }
     // Kept while the picker is in front, which can end this activity.
     var pending by rememberSaveable { mutableStateOf<ByteArray?>(null) }
@@ -78,8 +77,8 @@ internal fun PreferenceTransfer(settings: SettingsModel) {
         scope.launch {
             val bytes = withContext(Dispatchers.IO) { runCatching { readPreferences(resolver, uri) }.getOrNull() }
             importing = true
-            plan = bytes?.let { app.store.preferencePreview(it) }
-            if (plan == null) failed(IMPORT, "preferences.invalid") else settings.forgetReport(IMPORT)
+            settings.transfer = bytes?.let { app.store.preferencePreview(it) }
+            if (settings.transfer == null) failed(IMPORT, "preferences.invalid") else settings.forgetReport(IMPORT)
         }
     }
     val save = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
@@ -107,16 +106,16 @@ internal fun PreferenceTransfer(settings: SettingsModel) {
         settings.exportPreferences = {
             settings.forgetReport(EXPORT)
             importing = false
-            plan = app.store.preferenceExport()
+            settings.transfer = app.store.preferenceExport()
         }
         onDispose {
             settings.importPreferences = null
             settings.exportPreferences = null
         }
     }
-    ReviewSheet(plan, importing, strings, onClose = { plan = null }) { chosen ->
-        val picked = plan ?: return@ReviewSheet
-        plan = null
+    ReviewSheet(settings.transfer, importing, strings, onClose = { settings.transfer = null }) { chosen ->
+        val picked = settings.transfer ?: return@ReviewSheet
+        settings.transfer = null
         if (importing) {
             if (app.store.applyPreferences(picked, chosen)) {
                 settings.count(BrowserAction.PREFERENCES_IMPORTED)

@@ -124,8 +124,8 @@ private fun RowScope.AddTile(browser: BrowserModel, strings: Strings) {
     val edge = Theme.colors.overWallpaper
     Column(
         Modifier.weight(1f).testTag("start-add")
-            .clearAndSetSemantics { contentDescription = strings.t("start.addTitle"); role = Role.Button }
-            .pressFeedback { browser.panel = Panel.START_ADD },
+            .pressFeedback { browser.panel = Panel.START_ADD }
+            .clearAndSetSemantics { contentDescription = strings.t("start.addTitle"); role = Role.Button },
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
@@ -157,8 +157,8 @@ internal fun StartList(title: String, testID: String? = null, open: (() -> Unit)
                     name(Modifier.semantics { heading() })
                 } else {
                     Row(
-                        Modifier.testTag(testID.orEmpty()).clearAndSetSemantics { contentDescription = title; role = Role.Button; heading() }
-                            .pressFeedback(onClick = open).heightIn(min = BarSize.target),
+                        Modifier.testTag(testID.orEmpty()).pressFeedback(onClick = open)
+                            .clearAndSetSemantics { contentDescription = title; role = Role.Button; heading() }.heightIn(min = BarSize.target),
                         horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically,
                     ) {
                         name(Modifier.weight(1f, fill = false))

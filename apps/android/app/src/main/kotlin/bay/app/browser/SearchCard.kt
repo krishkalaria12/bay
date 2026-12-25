@@ -62,7 +62,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -80,6 +79,9 @@ import bay.design.Space
 import bay.design.Theme
 import bay.design.clearOfSides
 import bay.design.fade
+import bay.design.outOfReach
+import bay.design.pane
+import bay.design.readAt
 import bay.design.reducedMotion
 import bay.design.steadily
 import kotlinx.coroutines.launch
@@ -149,11 +151,14 @@ internal fun SearchCard(browser: BrowserModel, strings: Strings, session: Search
     BayTheme(privately = session.privately) {
         BoxWithConstraints(
             Modifier.fillMaxSize()
-                .then(if (showing) Modifier.testTag("search-card").semantics { isTraversalGroup = true } else Modifier.clearAndSetSemantics {}),
+                .then(if (showing) Modifier.testTag("search-card").pane(strings.t("bar.search")) else Modifier.clearAndSetSemantics {}),
             contentAlignment = Alignment.BottomCenter,
         ) {
-            Around(strings, motion, showing) { browser.dismissSearch() }
-            Sheet(state, strings, motion, menu, showing, maxHeight)
+            val height = maxHeight
+            Box(Modifier.fillMaxSize().outOfReach(menu.open), contentAlignment = Alignment.BottomCenter) {
+                Around(strings, motion, showing) { browser.dismissSearch() }
+                Sheet(state, strings, motion, menu, showing, height)
+            }
             HoldMenuLayer(browser.app, menu, strings)
         }
     }
@@ -244,7 +249,7 @@ private fun Sheet(state: SearchState, strings: Strings, motion: SearchMotion, me
     }
 }
 
-/** The pinned tabs are read right after the best match. */
+/** A screen reader starts at the field, before 0, and goes on with the lines by their number: the pinned tabs come right after the best match. */
 private const val AFTER_BEST = 0.5f
 
 /** The keyboard's height, or what it was before it went; no less than the navigation buttons it covers. Keys of the device's own take no room. */
