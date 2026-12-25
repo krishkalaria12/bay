@@ -267,16 +267,27 @@ final class AccessibilityAuditTests: XCTestCase {
     try openPage()
     app.open(URL(string: "bay://new-tab")!)
     XCTAssertTrue(app.buttons["start-screen"].waitForExistence(timeout: 5))
-    // A stationary hold must dismiss both selectors without firing the underlying tap.
-    app.buttons["bar-tabs"].press(forDuration: 0.7)
-    XCTAssertFalse(app.buttons["tab-view-menu"].waitForExistence(timeout: 1))
+    // A stationary hold leaves the menu up without firing the underlying tap.
+    let tabs = app.buttons["bar-tabs"]
+    tabs.press(forDuration: 0.8)
+    XCTAssertTrue(app.buttons["hold-private"].waitForExistence(timeout: 3))
+    XCTAssertTrue(app.buttons["hold-new-space"].exists)
+    XCTAssertFalse(app.buttons["tab-view-menu"].exists)
+    let recent = app.buttons["hold-recent-0"].frame
+    app.buttons["hold-menu-close"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.1)).tap()
+    XCTAssertTrue(app.buttons["hold-private"].waitForNonExistence(timeout: 3))
     XCTAssertTrue(app.buttons["start-screen"].isHittable)
 
-    // The recent tabs stand right of the column of spaces, with back and forward at their foot.
-    for (forward, destination) in [(false, "bar-more"), (true, "start-screen")] {
-      let tabs = app.buttons["bar-tabs"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
-      let row = tabs.withOffset(CGVector(dx: forward ? 196 : 94, dy: -42))
-      tabs.withOffset(CGVector(dx: 0, dy: 24)).press(forDuration: 0.7, thenDragTo: row, withVelocity: .slow, thenHoldForDuration: 0.2)
+    // Slid to and let go in one movement.
+    let start = tabs.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    let over = start.withOffset(CGVector(dx: recent.midX - tabs.frame.midX, dy: recent.midY - tabs.frame.midY))
+    start.press(forDuration: 0.8, thenDragTo: over, withVelocity: .slow, thenHoldForDuration: 0.2)
+    XCTAssertTrue(app.buttons["bar-new-tab"].waitForExistence(timeout: 5))
+    // The menu's rows take a tap too: forward through the tabs, to the start page.
+    for (step, destination) in [("hold-trail-back", "start-screen"), ("hold-trail-forward", "bar-new-tab")] {
+      tabs.press(forDuration: 0.8)
+      XCTAssertTrue(app.buttons[step].waitForExistence(timeout: 3))
+      app.buttons[step].tap()
       XCTAssertTrue(app.buttons[destination].waitForExistence(timeout: 5))
     }
   }
@@ -576,6 +587,12 @@ extension AccessibilityAuditTests {
     try startPage()
     app.buttons["bar-tabs"].tap()
     chooseFromTabViewMenu("bar-new-space")
+    let create = app.buttons["space-new-create"]
+    XCTAssertTrue(create.waitForExistence(timeout: 5))
+    create.tap()
+    // A new space opens on its start page.
+    XCTAssertTrue(app.buttons["start-screen"].waitForExistence(timeout: 5))
+    app.buttons["bar-tabs"].tap()
     XCTAssertTrue(app.staticTexts["tabs-empty"].waitForExistence(timeout: 5))
     let field = app.textFields["address-input"]
     for index in 0..<count {
@@ -723,6 +740,10 @@ extension AccessibilityAuditTests {
   func testSpaceOverviewCancelsMoveAndOpensOriginalTab() throws {
     try openGrid(1)
     chooseFromTabViewMenu("space-overview-open")
+    // Its pages wait folded under each space; the one showing has the tick.
+    let showing = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-space-' AND selected == true")).firstMatch
+    XCTAssertTrue(showing.waitForExistence(timeout: 8))
+    app.buttons[showing.identifier.replacingOccurrences(of: "overview-space-", with: "overview-open-")].tap()
     let move = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-move-'")).firstMatch
     XCTAssertTrue(move.waitForExistence(timeout: 8))
     let id = move.identifier.replacingOccurrences(of: "overview-move-", with: "overview-tab-")
@@ -741,6 +762,45 @@ extension AccessibilityAuditTests {
 }
 
 extension AccessibilityAuditTests {
+  func testPrivateHasItsOwnPlace() throws {
+    app.launchArguments += ["-AppleLanguages", "(en)"]
+    try openPage()
+    app.buttons["bar-tabs"].tap()
+    let glasses = app.buttons["bar-private"]
+    XCTAssertTrue(glasses.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["tab-private-0"].exists)
+    glasses.tap()
+    XCTAssertTrue(app.staticTexts["tab-switcher-private"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.otherElements["private-empty"].exists)
+    XCTAssertFalse(app.buttons["tab-card-0"].exists)
+    try audit("empty private")
+
+    // + searches privately here, and the page opens in Private.
+    app.buttons["bar-new-tab"].tap()
+    let field = app.textFields["address-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.staticTexts["private-notice"].waitForExistence(timeout: 5))
+    field.typeText("https://example.com\n")
+    XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 10))
+    app.buttons["bar-tabs"].tap()
+    XCTAssertTrue(app.buttons["tab-private-0"].waitForExistence(timeout: 5))
+    XCTAssertEqual(glasses.label, "Private tabs, 1 open")
+    try audit("private tabs")
+
+    // Back in the space none of it shows.
+    app.buttons["private-back"].tap()
+    XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["tab-private-0"].exists)
+
+    // Closing the last one leaves Private, with nothing to undo.
+    glasses.tap()
+    chooseFromTabViewMenu("private-close-all")
+    XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["toast"].label, "1 tab closed")
+    XCTAssertFalse(app.buttons["toast-action"].exists)
+    XCTAssertEqual(glasses.label, "Private tabs")
+  }
+
   func testHeldBarButtonsOpenTheirMenus() throws {
     try openPage()
     app.buttons["bar-search"].press(forDuration: 0.8)
