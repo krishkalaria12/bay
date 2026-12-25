@@ -146,6 +146,10 @@ mod tests {
                 .map(|_| (next() % 80) as f32 - 8.0)
                 .collect();
             let layout = rows(&heights);
+            let rendered = ListLayout::from_heights(heights.iter().copied());
+            assert_eq!(rendered.tops, layout.tops);
+            assert_eq!(rendered.bottoms, layout.bottoms);
+            assert_eq!(rendered.total_height(), layout.total_height());
             let scroll = (next() % 3000) as f32;
             let viewport = (next() % 600 + 1) as f32;
             let overscan = (next() % 100) as f32;

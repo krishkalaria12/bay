@@ -32,7 +32,9 @@ pub fn virtual_list(
     scroll: &ScrollHandle,
     rows: impl FnOnce(Range<usize>, &mut Window, &mut App) -> Vec<AnyElement> + 'static,
 ) -> VirtualList {
-    virtual_list_laid_out(id, ListLayout::new(items), scroll, rows)
+    // Scroll anchoring uses the original items. Rendering only needs the row bands.
+    let layout = ListLayout::from_heights(items.iter().map(|item| item.height));
+    virtual_list_laid_out(id, layout, scroll, rows)
 }
 
 /// `virtual_list` on a layout already made (to ask `visible_range` first and build only those rows).
