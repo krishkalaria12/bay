@@ -1,117 +1,274 @@
-//! The search that finds a page or a row by what it says, and the way back from a page.
+//! The search over Settings: the rows a query finds, with their values, under the pages they are on. It also reads what
+//! is inside a row: a choice's options, so an engine's name finds the engine row, and another device's open tabs.
 
-use std::cmp::Ordering;
 use std::sync::LazyLock;
 
-use icu_collator::options::CollatorOptions;
-use icu_collator::{Collator, CollatorBorrowed};
 use regex::Regex;
+use unicode_normalization::UnicodeNormalization;
 
-use super::{SearchEntry, SettingsMatch, SettingsPage};
-use crate::js::trim;
+use super::rows::{act, opens};
+use super::{
+    INDEX, RowKind, SETTINGS_PAGES, SettingsAction, SettingsContext, SettingsPage, SettingsRow,
+    Words, content,
+};
+
+/// At most this many of one device's tabs.
+const TABS_SHOWN: usize = 8;
 
 static NOT_A_WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[^\p{L}\p{N}\p{M}]+").unwrap());
+static LATIN_MARK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[\x{300}-\x{36f}]+").unwrap());
+/// Scripts written without spaces: a word can start anywhere.
+static NO_SPACES: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\p{Han}\p{Hiragana}\p{Katakana}]").unwrap());
 
-/// JavaScript's `localeCompare` as Node answers it: ICU's root collation.
-static COLLATOR: LazyLock<CollatorBorrowed<'static>> =
-    LazyLock::new(|| Collator::try_new(Default::default(), CollatorOptions::default()).unwrap());
+/// The results on one page of Settings, or one device's tabs.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingsResultGroup {
+    /// The page's name, "index" for pages of the index, or `device.<id>`.
+    pub id: String,
+    /// The way to the page: "Privacy › What's sent".
+    pub title: String,
+    /// The pages to open when the title is tapped, outermost first; empty when it opens none.
+    pub pages: Vec<SettingsPage>,
+    pub results: Vec<SettingsFound>,
+}
 
-/// Words of a query or a text, lowercased, in any script.
-pub fn words(text: &str) -> Vec<String> {
-    NOT_A_WORD
-        .split(&text.to_lowercase())
-        .filter(|word| !word.is_empty())
-        .map(str::to_owned)
+/// A row that was found, as its page draws it.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingsFound {
+    pub row: SettingsRow,
+    /// The option inside the row that was found, when the row itself says nothing of it.
+    pub option: Option<String>,
+}
+
+/// How well something matched; less is better.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Rank {
+    Exact,
+    Label,
+    Option,
+    Detail,
+    Keywords,
+}
+
+/// A text without what a phone keyboard leaves out: capitals and the marks on Latin letters.
+fn fold(text: &str) -> String {
+    let marked: String = text.to_lowercase().nfd().collect();
+    LATIN_MARK.replace_all(&marked, "").nfc().collect()
+}
+
+struct Query {
+    whole: String,
+    tokens: Vec<String>,
+}
+
+impl Query {
+    fn new(typed: &str) -> Self {
+        let whole = fold(typed.trim());
+        let tokens = NOT_A_WORD
+            .split(&whole)
+            .filter(|word| !word.is_empty())
+            .map(str::to_owned)
+            .collect();
+        Self { whole, tokens }
+    }
+
+    /// Whether every word typed starts a word of the text.
+    fn finds(&self, text: &str) -> bool {
+        let text = fold(text);
+        self.tokens.iter().all(|token| {
+            if NO_SPACES.is_match(token) {
+                text.contains(token.as_str())
+            } else {
+                NOT_A_WORD
+                    .split(&text)
+                    .any(|word| word.starts_with(token.as_str()))
+            }
+        })
+    }
+
+    fn name(&self, label: &str) -> Option<Rank> {
+        if fold(label) == self.whole {
+            Some(Rank::Exact)
+        } else {
+            self.finds(label).then_some(Rank::Label)
+        }
+    }
+
+    /// How the row matches, with the option that did.
+    fn row(&self, row: &SettingsRow, section: Option<&str>) -> Option<(Rank, Option<String>)> {
+        if let Some(rank) = self.name(&row.label) {
+            return Some((rank, None));
+        }
+        if let Some(option) = inside(row).find(|label| self.finds(label)) {
+            return Some((Rank::Option, Some(option.to_owned())));
+        }
+        let mut texts = vec![row.label.as_str()];
+        texts.extend(row.detail.as_deref());
+        texts.extend(row.value.as_deref());
+        texts.extend(section);
+        self.finds(&texts.join(" ")).then_some((Rank::Detail, None))
+    }
+}
+
+/// The names of what a row's sheet holds.
+fn inside(row: &SettingsRow) -> Box<dyn Iterator<Item = &str> + '_> {
+    match &row.kind {
+        RowKind::Choices {
+            options, custom, ..
+        } => Box::new(
+            options
+                .iter()
+                .map(|option| option.label.as_str())
+                .chain(custom.iter().map(|custom| custom.label.as_str())),
+        ),
+        RowKind::Sheet { actions } => Box::new(actions.iter().map(|action| action.label.as_str())),
+        _ => Box::new(std::iter::empty()),
+    }
+}
+
+type Ranked = Vec<(Rank, SettingsFound)>;
+
+/// The group with its best results first, and how good the best is.
+fn group(
+    id: String,
+    title: String,
+    pages: Vec<SettingsPage>,
+    mut found: Ranked,
+) -> Option<(Rank, SettingsResultGroup)> {
+    found.sort_by_key(|(rank, _)| *rank);
+    let best = found.first()?.0;
+    let results = found.into_iter().map(|(_, found)| found).collect();
+    Some((
+        best,
+        SettingsResultGroup {
+            id,
+            title,
+            pages,
+            results,
+        },
+    ))
+}
+
+/// The index's own rows, by name or by the words a page is known by.
+fn pages(query: &Query, ctx: &SettingsContext, words: &Words) -> Ranked {
+    INDEX
+        .into_iter()
+        .flatten()
+        .filter_map(|page| {
+            let title = words.t(content::page_title(*page));
+            let rank = query.name(&title).or_else(|| {
+                let known = format!("{title} {}", content::keywords(*page, words));
+                query.finds(&known).then_some(Rank::Keywords)
+            })?;
+            let icon = content::page_tile(*page)?.icon;
+            let id = format!("page.{}", page.name());
+            let test_id = format!("settings-page-{}", page.name());
+            let row = opens(&id, &test_id, &icon, title, *page)
+                .value(content::index_value(*page, ctx, words));
+            Some((rank, SettingsFound { row, option: None }))
+        })
         .collect()
 }
 
-/// What a query finds: every word of it starts a word of what it searches. An entry's name first, then a row on it (so
-/// "dark" opens the Dark choice, not just Appearance), then the words it is known by. An exact name comes first, then
-/// whole entries before rows, then by name.
-pub fn match_settings(query: &str, entries: &[SearchEntry]) -> Vec<SettingsMatch> {
-    let tokens = words(query);
-    if tokens.is_empty() {
+fn rows(query: &Query, page: SettingsPage, ctx: &SettingsContext, words: &Words) -> Ranked {
+    content::sections(page, ctx, words)
+        .into_iter()
+        .flat_map(|section| {
+            let title = section.title;
+            section
+                .rows
+                .into_iter()
+                .map(move |row| (title.clone(), row))
+        })
+        .filter_map(|(section, row)| {
+            let (rank, option) = query.row(&row, section.as_deref())?;
+            Some((rank, SettingsFound { row, option }))
+        })
+        .collect()
+}
+
+/// What is open on the other computers of the sync chain, one group a computer.
+fn devices(
+    query: &Query,
+    ctx: &SettingsContext,
+    words: &Words,
+) -> Vec<(Rank, SettingsResultGroup)> {
+    ctx.sync
+        .remote_tabs
+        .iter()
+        .filter_map(|device| {
+            let title = words.with("sync.tabsOn", &[("device", device.name.clone())]);
+            let found = device
+                .tabs
+                .iter()
+                .enumerate()
+                .filter_map(|(at, tab)| {
+                    let site = content::host_of(&tab.url);
+                    let label = if tab.title.is_empty() {
+                        site.clone()
+                    } else {
+                        tab.title.clone()
+                    };
+                    let id = format!("tab.{}.{at}", device.device_id);
+                    let row = act(
+                        id.clone(),
+                        format!("settings-{id}"),
+                        "globe",
+                        label,
+                        SettingsAction::OpenSyncedTab {
+                            url: tab.url.clone(),
+                        },
+                    )
+                    .detail(Some(site));
+                    let (rank, option) = query.row(&row, Some(&title))?;
+                    Some((rank, SettingsFound { row, option }))
+                })
+                .take(TABS_SHOWN)
+                .collect();
+            group(
+                format!("device.{}", device.device_id),
+                title.clone(),
+                Vec::new(),
+                found,
+            )
+        })
+        .collect()
+}
+
+/// What a query finds, the groups with the closest matches first.
+pub(super) fn search(
+    typed: &str,
+    ctx: &SettingsContext,
+    words: &Words,
+) -> Vec<SettingsResultGroup> {
+    let query = Query::new(typed);
+    if query.tokens.is_empty() {
         return Vec::new();
     }
-    let finds = |text: &str| {
-        let candidates = words(text);
-        tokens.iter().all(|token| {
-            candidates
+    let index = group(
+        "index".into(),
+        words.t("settings.title"),
+        Vec::new(),
+        pages(&query, ctx, words),
+    );
+    let mut groups: Vec<_> = index
+        .into_iter()
+        .chain(SETTINGS_PAGES.into_iter().filter_map(|page| {
+            let path = page.path();
+            let names: Vec<String> = path
                 .iter()
-                .any(|candidate| candidate.starts_with(token.as_str()))
-        })
-    };
-
-    let mut matches: Vec<(SettingsMatch, &str)> = Vec::new();
-    for entry in entries {
-        let id = entry.entry.id();
-        if finds(&entry.title) {
-            matches.push((
-                SettingsMatch {
-                    entry: entry.entry,
-                    row: None,
-                    page: None,
-                    detail: None,
-                    id: id.into(),
-                },
-                &entry.title,
-            ));
-            continue;
-        }
-        let row = entry.rows.iter().find(|row| {
-            finds(&format!(
-                "{} {} {}",
-                row.label,
-                row.detail.as_deref().unwrap_or_default(),
-                row.value.as_deref().unwrap_or_default()
-            ))
-        });
-        if let Some(row) = row {
-            let on = row.page.map_or(id, SettingsPage::name);
-            matches.push((
-                SettingsMatch {
-                    entry: entry.entry,
-                    row: Some(row.id.clone()),
-                    page: row.page,
-                    detail: Some(row.label.clone()),
-                    id: format!("{id}.{on}.{}", row.id),
-                },
-                &entry.title,
-            ));
-        } else if finds(&entry.keywords) {
-            matches.push((
-                SettingsMatch {
-                    entry: entry.entry,
-                    row: None,
-                    page: None,
-                    detail: None,
-                    id: id.into(),
-                },
-                &entry.title,
-            ));
-        }
-    }
-
-    let typed = trim(query).to_lowercase();
-    let exact = |title: &str| title.to_lowercase() == typed;
-    matches.sort_by(|(a, a_title), (b, b_title)| {
-        exact(b_title)
-            .cmp(&exact(a_title))
-            .then_with(|| a.row.is_some().cmp(&b.row.is_some()))
-            .then_with(|| collate(a_title, b_title))
-    });
-    matches.into_iter().map(|(found, _)| found).collect()
-}
-
-fn collate(a: &str, b: &str) -> Ordering {
-    COLLATOR.compare(a, b)
-}
-
-/// The pages to open for a page: its parents first, so ‹ goes where it would have.
-pub fn path_to(target: SettingsPage) -> Vec<SettingsPage> {
-    let mut path = vec![target];
-    while let Some(parent) = path[0].parent() {
-        path.insert(0, parent);
-    }
-    path
+                .map(|page| words.t(content::page_title(*page)))
+                .collect();
+            group(
+                page.name().into(),
+                names.join(" › "),
+                path,
+                rows(&query, page, ctx, words),
+            )
+        }))
+        .chain(devices(&query, ctx, words))
+        .collect();
+    groups.sort_by_key(|(best, _)| *best);
+    groups.into_iter().map(|(_, group)| group).collect()
 }
