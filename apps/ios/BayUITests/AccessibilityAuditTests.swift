@@ -158,7 +158,7 @@ final class AccessibilityAuditTests: XCTestCase {
   func testTabSwitcher() throws {
     try openPage()
     app.buttons["bar-tabs"].tap()
-    XCTAssertTrue(app.buttons["tab-switcher-settings"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["tab-view-menu"].waitForExistence(timeout: 5))
     try audit("tab switcher")
   }
 
@@ -197,20 +197,23 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(saved.waitForExistence(timeout: 5))
     // Keep two children in the same Space. The second preview has an empty form.
     app.buttons["link-show-tabs"].tap()
-    XCTAssertTrue(app.buttons["tab-switcher-settings"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["tab-view-menu"].waitForExistence(timeout: 5))
     app.buttons["bar-new-tab"].tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("http://127.0.0.1:\(port.rawValue)/second\n")
     XCTAssertTrue(link.waitForExistence(timeout: 15))
     link.press(forDuration: 0.9)
     XCTAssertTrue(fill.waitForExistence(timeout: 10))
-    for action in ["tab-trail-back", "tab-trail-forward", "tab-trail-back"] {
-      app.buttons["link-show-tabs"].tap()
-      XCTAssertTrue(app.buttons["recent-tabs"].waitForExistence(timeout: 5))
-      app.buttons["recent-tabs"].tap()
-      XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 5))
-      app.buttons[action].tap()
-      let expected = action == "tab-trail-forward" ? fill : saved
+    app.buttons["link-show-tabs"].tap()
+    let current = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-card-' AND selected == true")).firstMatch
+    XCTAssertTrue(current.waitForExistence(timeout: 5))
+    let second = current.identifier
+    let first = "tab-card-\(try XCTUnwrap(Int(second.dropFirst("tab-card-".count))) - 1)"
+    for (step, card) in [first, second, first].enumerated() {
+      if step > 0 { app.buttons["link-show-tabs"].tap() }
+      XCTAssertTrue(app.buttons[card].waitForExistence(timeout: 5))
+      app.buttons[card].tap()
+      let expected = card == second ? fill : saved
       XCTAssertTrue(expected.waitForExistence(timeout: 10))
       XCTAssertTrue(expected.isHittable)
       XCTAssertEqual(fixture.requestCount, 3)
@@ -266,15 +269,14 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(app.buttons["start-screen"].waitForExistence(timeout: 5))
     // A stationary hold must dismiss both selectors without firing the underlying tap.
     app.buttons["bar-tabs"].press(forDuration: 0.7)
-    XCTAssertFalse(app.buttons["tab-switcher-settings"].waitForExistence(timeout: 1))
+    XCTAssertFalse(app.buttons["tab-view-menu"].waitForExistence(timeout: 1))
     XCTAssertTrue(app.buttons["start-screen"].isHittable)
 
-    for (action, destination) in [("tab-trail-back", "bar-more"), ("tab-trail-forward", "start-screen")] {
-      app.buttons["bar-tabs"].tap()
-      XCTAssertTrue(app.buttons["recent-tabs"].waitForExistence(timeout: 5))
-      app.buttons["recent-tabs"].tap()
-      XCTAssertTrue(app.buttons[action].waitForExistence(timeout: 3))
-      app.buttons[action].tap()
+    // The recent tabs stand right of the column of spaces, with back and forward at their foot.
+    for (forward, destination) in [(false, "bar-more"), (true, "start-screen")] {
+      let tabs = app.buttons["bar-tabs"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0))
+      let row = tabs.withOffset(CGVector(dx: forward ? 196 : 94, dy: -42))
+      tabs.withOffset(CGVector(dx: 0, dy: 24)).press(forDuration: 0.7, thenDragTo: row, withVelocity: .slow, thenHoldForDuration: 0.2)
       XCTAssertTrue(app.buttons[destination].waitForExistence(timeout: 5))
     }
   }
@@ -558,13 +560,21 @@ final class PreviewFixture: @unchecked Sendable {
 }
 
 extension AccessibilityAuditTests {
+  private func chooseFromTabViewMenu(_ row: String) {
+    let menu = app.buttons["tab-view-menu"]
+    XCTAssertTrue(menu.waitForExistence(timeout: 5))
+    menu.tap()
+    XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 5))
+    app.buttons[row].tap()
+  }
+
   /// A fresh Space gives stable grid positions even with existing tabs, pins or groups in Personal.
   private func openGrid(_ count: Int) throws {
     app.launchArguments += ["-AppleLanguages", "(en)"]
     try startPage()
     app.buttons["bar-tabs"].tap()
-    XCTAssertTrue(app.buttons["bar-new-space"].waitForExistence(timeout: 5))
-    app.buttons["bar-new-space"].tap()
+    chooseFromTabViewMenu("bar-new-space")
+    XCTAssertTrue(app.staticTexts["tabs-empty"].waitForExistence(timeout: 5))
     let field = app.textFields["address-input"]
     for index in 0..<count {
       app.buttons["bar-new-tab"].tap()
@@ -580,11 +590,11 @@ extension AccessibilityAuditTests {
     try openGrid(3)
     let first = app.buttons["tab-card-0"]
     let third = app.buttons["tab-card-2"]
-    app.buttons["tab-select"].tap()
+    chooseFromTabViewMenu("tab-select")
     first.tap()
     app.buttons["tab-select-cancel"].tap()
     XCTAssertTrue(third.isSelected)
-    app.buttons["tab-select"].tap()
+    chooseFromTabViewMenu("tab-select")
     third.tap()
     first.tap()
     XCTAssertTrue(first.isSelected && third.isSelected)
@@ -621,7 +631,7 @@ extension AccessibilityAuditTests {
     let heading = app.buttons["tab-switcher-icon"]
     let source = heading.label
     let third = app.buttons["tab-card-2"]
-    app.buttons["tab-select"].tap()
+    chooseFromTabViewMenu("tab-select")
     third.tap()
     app.buttons["tab-card-0"].tap()
     app.buttons["tab-select-actions"].tap()
@@ -665,7 +675,7 @@ extension AccessibilityAuditTests {
 extension AccessibilityAuditTests {
   func testPinResumesDeepPageUntilHomeConfirmed() throws {
     try openGrid(1)
-    app.buttons["tab-select"].tap()
+    chooseFromTabViewMenu("tab-select")
     app.buttons["tab-card-0"].tap()
     app.buttons["tab-select-actions"].tap()
     app.buttons["tab-selection-pin"].tap()
@@ -710,7 +720,7 @@ extension AccessibilityAuditTests {
 extension AccessibilityAuditTests {
   func testSpaceOverviewCancelsMoveAndOpensOriginalTab() throws {
     try openGrid(1)
-    app.buttons["space-overview-open"].tap()
+    chooseFromTabViewMenu("space-overview-open")
     let move = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'overview-move-'")).firstMatch
     XCTAssertTrue(move.waitForExistence(timeout: 8))
     let id = move.identifier.replacingOccurrences(of: "overview-move-", with: "overview-tab-")
