@@ -160,35 +160,18 @@ private fun LinkActions(
         tone = TextTone.MUTED,
         maxLines = 3,
     )
+    destination?.let { DestinationAnswer(strings, it) }
+    // The likeliest is last, nearest the thumb.
     RowGroup {
         if (link.image) {
-            ActionRow(strings.t("linkMenu.openImage"), "link-open-tab", icon = BayIcon.ADD, onClick = act { browser.openTab(link.url, privately) })
-            RowDivider()
-            ActionRow(strings.t("linkMenu.copyImage"), "link-image-copy", icon = BayIcon.COPY, onClick = act { browser.copyAddress(link.url) })
+            ActionRow(strings.t("linkMenu.saveImage"), "link-image-save", icon = BayIcon.DOWNLOAD, onClick = act { browser.saveImage(link.url) })
             RowDivider()
             ActionRow(strings.t("linkMenu.shareImage"), "link-image-share", icon = BayIcon.SHARE, onClick = act { browser.share(link.url) })
             RowDivider()
-            ActionRow(strings.t("linkMenu.saveImage"), "link-image-save", icon = BayIcon.DOWNLOAD, onClick = act { browser.saveImage(link.url) })
+            ActionRow(strings.t("linkMenu.copyImage"), "link-image-copy", icon = BayIcon.COPY, onClick = act { browser.copyAddress(link.url) })
+            RowDivider()
+            ActionRow(strings.t("linkMenu.openImage"), "link-open-tab", icon = BayIcon.ADD, onClick = act { browser.openTab(link.url, privately) })
         } else {
-            ActionRow(
-                name?.let { strings.t("routes.open", mapOf("name" to it)) } ?: strings.t("linkMenu.openTab"),
-                "link-open-tab", icon = BayIcon.ADD, detail = if (routed == null) null else strings.t("routes.reload"),
-                onClick = { openLink(browser, link, false, routed?.id) },
-            )
-            RowDivider()
-            ActionRow(
-                name?.let { strings.t("routes.background", mapOf("name" to it)) } ?: strings.t("linkMenu.openBackground"),
-                "link-open-background", icon = BayIcon.TABS, onClick = { openLink(browser, link, true, routed?.id) },
-            )
-            if (domain != null && app.spaces.size > 1) {
-                RowDivider()
-                ActionRow(strings.t("routes.choose"), "link-choose-space", icon = BayIcon.GLOBE, chevron = true, onClick = choose)
-            }
-            RowDivider()
-            ActionRow(strings.t("linkMenu.copyLink"), "link-copy", icon = BayIcon.LINK, onClick = act { browser.copyAddress(link.url) })
-            RowDivider()
-            ActionRow(strings.t("linkMenu.share"), "link-share", icon = BayIcon.SHARE, onClick = act { browser.share(link.url) })
-            RowDivider()
             val checking = destination == Destination.Checking
             ActionRow(
                 if (checking) strings.t("linkMenu.checking") else strings.t("linkMenu.where"), "link-destination",
@@ -198,27 +181,49 @@ private fun LinkActions(
                 // Resolving belongs to the menu: closing it (or opening it on another link) drops the answer.
                 scope.launch { destination = Destination.Found(resolveLink(app.http, link.url)) }
             }
-        }
-    }
-    when (val answer = destination) {
-        is Destination.Found -> if (answer.url != null) {
-            Column(
-                Modifier.fillMaxWidth().padding(top = Space.md).background(Theme.colors.fill, RoundedCornerShape(Radius.card)).padding(Space.lg)
-                    .semantics { liveRegion = LiveRegionMode.Polite },
-                verticalArrangement = Arrangement.spacedBy(Space.xs),
-            ) {
-                BayText(strings.t("linkMenu.destination"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
-                SelectionContainer { BayText(answer.url, Modifier.testTag("link-destination-result")) }
+            RowDivider()
+            ActionRow(strings.t("linkMenu.share"), "link-share", icon = BayIcon.SHARE, onClick = act { browser.share(link.url) })
+            RowDivider()
+            ActionRow(strings.t("linkMenu.copyLink"), "link-copy", icon = BayIcon.LINK, onClick = act { browser.copyAddress(link.url) })
+            if (domain != null && app.spaces.size > 1) {
+                RowDivider()
+                ActionRow(strings.t("routes.choose"), "link-choose-space", icon = BayIcon.GLOBE, chevron = true, onClick = choose)
             }
-        } else {
-            BayText(
-                strings.t("linkMenu.unreachable"),
-                Modifier.padding(top = Space.md).testTag("link-destination-error").semantics { liveRegion = LiveRegionMode.Assertive },
-                variant = TextVariant.SUBHEAD,
-                tone = TextTone.DANGER,
+            RowDivider()
+            ActionRow(
+                name?.let { strings.t("routes.background", mapOf("name" to it)) } ?: strings.t("linkMenu.openBackground"),
+                "link-open-background", icon = BayIcon.TABS, onClick = { openLink(browser, link, true, routed?.id) },
+            )
+            RowDivider()
+            ActionRow(
+                name?.let { strings.t("routes.open", mapOf("name" to it)) } ?: strings.t("linkMenu.openTab"),
+                "link-open-tab", icon = BayIcon.ADD, detail = if (routed == null) null else strings.t("routes.reload"),
+                onClick = { openLink(browser, link, false, routed?.id) },
             )
         }
-        else -> {}
+    }
+}
+
+/** Where the link ends, over the rows so that they stay under the finger that asked. */
+@Composable
+private fun DestinationAnswer(strings: Strings, answer: Destination) {
+    if (answer !is Destination.Found) return
+    if (answer.url == null) {
+        BayText(
+            strings.t("linkMenu.unreachable"),
+            Modifier.padding(horizontal = Space.xs).padding(bottom = Space.md).testTag("link-destination-error").semantics { liveRegion = LiveRegionMode.Assertive },
+            variant = TextVariant.SUBHEAD,
+            tone = TextTone.DANGER,
+        )
+        return
+    }
+    Column(
+        Modifier.padding(bottom = Space.md).fillMaxWidth().background(Theme.colors.fill, RoundedCornerShape(Radius.card)).padding(Space.lg)
+            .semantics { liveRegion = LiveRegionMode.Polite },
+        verticalArrangement = Arrangement.spacedBy(Space.xs),
+    ) {
+        BayText(strings.t("linkMenu.destination"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
+        SelectionContainer { BayText(answer.url, Modifier.testTag("link-destination-result")) }
     }
 }
 
