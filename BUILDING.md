@@ -20,6 +20,20 @@ pnpm install
 
 `pnpm install` also turns on the repo's git hooks (`.githooks`).
 
+### Sharing a Mac across worktrees
+
+Cargo already queues builds that share a target directory. Independent worktrees can each start a full set of
+compilers. On a busy Mac, run expensive Rust commands through the shared lock, one at a time per user.
+
+```bash
+scripts/agent/locked cargo -- cargo test --locked -p bay-url -p bay-live
+scripts/agent/locked cargo --wait 1800 -- .githooks/pre-push
+```
+
+The wrapper defaults to four Cargo build jobs and a 500-second wait. Set `CARGO_BUILD_JOBS` to change the build
+limit. A timeout exits with code 75 and reports the holder. Run the workspace checks once for the final changes.
+Leave long-running app sessions outside the lock so other worktrees can build.
+
 ## 1. Download the engine sources
 
 To keep an older engine build, first run `export CB="$HOME/chromium-build-158"` and keep that

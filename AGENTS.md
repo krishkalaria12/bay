@@ -23,6 +23,14 @@ Write logic once for macOS, Windows and Linux (the layers are in ARCHITECTURE.md
   keeps each crate to its layer; the C headers in `crates/*/*/include` are hand-written and `cargo xtask headers`
   checks them against the Rust FFI with cbindgen.
 
+# Parallel validation
+
+- Assign one owner to the final workspace checks per worktree. Group focused Rust tests in one Cargo invocation
+  with repeated `-p` flags. Reuse the worktree's target directory so parallel tasks share compiled dependencies.
+- When running concurrent tasks on one Mac, use `scripts/agent/locked cargo -- cargo test --locked -p <crate>`
+  for expensive Rust commands and `scripts/agent/locked cargo -- .githooks/pre-push` for the final checks.
+  Keep searches and formatting independent. See BUILDING.md for the job limit and timeout.
+
 # Rules
 - Before committing, run linting and type checking commands and if any error, fix it before moving forward
 - If the checks the pre-push hook runs (`.githooks/pre-push`) have already passed on the exact code being pushed, don't run the
