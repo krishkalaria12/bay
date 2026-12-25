@@ -24,9 +24,9 @@ struct StartPage: View {
   @Environment(\.dynamicTypeSize) private var textSize
   @Environment(\.accessibilityReduceMotion) private var reduced
 
-  private static let recentCount = 3
+  private static let recentCount: UInt32 = 3
   private static let bookmarkCount = 5
-  private static let deviceCount = 3
+  private static let deviceCount: UInt32 = 3
   private static let pinTile: CGFloat = 60
   private static let pinIcon: CGFloat = 32
 
@@ -83,37 +83,24 @@ struct StartPage: View {
 
   private func lists(_ shown: StartPageParts) -> some View {
     let pins = app.pins.filter { $0.kind == .essential }
-    let recent = shown.recent ? recentPages(pins: shown.essentials ? pins : []) : []
+    let recent = shown.recent
+      ? app.store.recentPages(spaceId: app.activeSpaceId, limit: Self.recentCount, besideEssentials: shown.essentials) : []
     let bookmarks = shown.bookmarks ? Array(app.store.bookmarkTreeRows(spaceId: app.activeSpaceId, open: []).prefix(Self.bookmarkCount)) : []
-    let devices = shown.devices ? browser.devicePages(limit: Self.deviceCount) : []
+    // The device used last: where its owner most likely stopped.
+    let device = shown.devices ? devicePages(sync: app.syncView, now: AppModel.now(), limit: Self.deviceCount).first : nil
     // Customize stands beside the first list's name, or alone when there's no list.
-    let first: StartPart? = !recent.isEmpty ? .recent : !bookmarks.isEmpty ? .bookmarks : !devices.isEmpty ? .devices : nil
+    let first: StartPart? = !recent.isEmpty ? .recent : !bookmarks.isEmpty ? .bookmarks : device != nil ? .devices : nil
     return VStack(alignment: .leading, spacing: Space.section) {
       if shown.essentials { essentials(pins).id(StartPart.essentials) }
       if !recent.isEmpty { recentList(recent, customize: first == .recent).id(StartPart.recent) }
       if !bookmarks.isEmpty { bookmarkList(bookmarks, customize: first == .bookmarks).id(StartPart.bookmarks) }
-      if !devices.isEmpty {
-        VStack(alignment: .leading, spacing: Space.section) {
-          ForEach(Array(devices.enumerated()), id: \.element.deviceId) { index, device in
-            deviceList(device, from: devices.prefix(index).reduce(0) { $0 + $1.pages.count }, customize: first == .devices && index == 0)
-          }
-        }
-        .id(StartPart.devices)
-        .accessibilityElement(children: .contain)
-        .accessibilityIdentifier("start-devices")
+      if let device {
+        deviceList(device, customize: first == .devices).id(StartPart.devices)
+          .accessibilityElement(children: .contain)
+          .accessibilityIdentifier("start-devices")
       }
       if first == nil { customizeButton.frame(maxWidth: .infinity, alignment: .trailing) }
     }
-  }
-
-  /// The latest page of each site that isn't an Essential, newest first.
-  private func recentPages(pins: [PinnedSite]) -> [HistoryEntry] {
-    var seen = Set(pins.map { siteName(url: $0.url) })
-    var recent: [HistoryEntry] = []
-    for entry in app.recentHistory where recent.count < Self.recentCount {
-      if seen.insert(siteName(url: entry.url)).inserted { recent.append(entry) }
-    }
-    return recent
   }
 
   private func essentials(_ pins: [PinnedSite]) -> some View {
@@ -200,12 +187,12 @@ struct StartPage: View {
     }
   }
 
-  private func deviceList(_ device: DevicePages, from start: Int, customize: Bool) -> some View {
+  private func deviceList(_ device: DevicePages, customize: Bool) -> some View {
     StartList(title: strings.t("sync.tabsOn", ["device": device.name])) {
       if customize { customizeButton }
     } rows: {
       ForEach(Array(device.pages.enumerated()), id: \.element.url) { index, page in
-        StartRow(url: page.url, title: pageTitle(title: page.title, url: page.url), divided: index > 0, testID: "start-device-\(start + index)") {
+        StartRow(url: page.url, title: pageTitle(title: page.title, url: page.url), divided: index > 0, testID: "start-device-\(index)") {
           browser.openDevicePage(page.url, from: device)
         }
       }

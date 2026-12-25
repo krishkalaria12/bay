@@ -54,8 +54,6 @@ final class AppModel: ObservableObject {
   private(set) var pinTabs: [String: String] = [:]
   /// The space's folders of pinned rows.
   @Published private(set) var folders: [BrowserFolder] = []
-  /// The space's latest history, newest first, for the start page.
-  @Published private(set) var recentHistory: [HistoryEntry] = []
   /// Saved site icons (local file addresses) by host.
   @Published private(set) var favicons: [String: String] = [:]
   /// What the content blocker is doing, for Settings.
@@ -323,7 +321,6 @@ final class AppModel: ObservableObject {
     pinTabs = pins.isEmpty ? [:] : store.pinTabs(spaceId: activeSpaceId)
     pinBadges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)
     folders = space.map(store.folders) ?? []
-    recentHistory = space.map { store.history(spaceId: $0, query: "", offset: 0, limit: 24) } ?? []
     let icons = store.favicons()
     // Clearing history or browsing data drops icons: their files go too.
     if icons.count < favicons.count { iconFetcher.forgetDropped() }

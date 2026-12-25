@@ -27,7 +27,8 @@ extension BrowserModel {
       for item in app.downloads where item.state == .downloading && ids.contains(item.id) { cancelDownload(item) }
     }
     guard let removal = app.store.removeListed(kind: part.listed, spaceId: app.activeSpaceId, ids: ids) else { return }
-    let text = ids.count == 1 ? strings.t("library.removedOne") : strings.t("library.removed", ["count": "\(ids.count)"])
+    let count = removal.count()
+    let text = count == 1 ? strings.t("library.removedOne") : strings.t("library.removed", ["count": "\(count)"])
     showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
       guard let self, self.app.store.undoRemoval(removal: removal) else { return }
       self.count(.listUndo)
