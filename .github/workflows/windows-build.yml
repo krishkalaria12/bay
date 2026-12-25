@@ -135,7 +135,8 @@ jobs:
           python-version: "3.12"
       - name: Reuse an engine built from these sources
         id: reuse
-        if: env.DONE != 'true'
+        # This run already searched for matching engines before it saved its first stage.
+        if: env.DONE != 'true' && steps.state.outputs.run != github.run_id
         run: |
           # The engine's id hashes every source it is built from, so an earlier run's engine with
           # this id is this engine: republish it instead of restoring and compiling the tree. A
@@ -218,6 +219,8 @@ jobs:
       - name: Compile
         id: compile
         if: env.DONE != 'true'
+        env:
+          BAY_RUST_STAGE_KEY: ${{ github.run_id }}-${{ github.run_attempt }}-${{ github.sha }}
         run: |
           # Multithreaded zstd saves the tree in minutes, leaving ~65 min for archive + upload.
           $minutes = [Math]::Max(10, [int](290 - ((Get-Date) - [datetime]$env:JOB_STARTED).TotalMinutes))

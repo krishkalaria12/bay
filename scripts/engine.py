@@ -624,6 +624,29 @@ def check_web_features(src, env):
     run([sys.executable, str(REPO / "scripts/web-features.py"), "check", "--src", str(src)], env=env)
 
 
+def stage_rust(src, output_directory, env, platform):
+    """Reuse only a finished, byte-identical Rust archive from this CI attempt's saved Ninja tree."""
+    attempt = env.get("BAY_RUST_STAGE_KEY")
+    if not attempt:
+        build_rust(src, output_directory, env, platform)
+        return
+
+    # The runner's Cargo target directory disappears between stages. The linked archive and this stamp
+    # live inside the saved tree. Preserve the archive's timestamp on a hit so Ninja can reuse its links.
+    _, _, name, library, _ = rust_library(platform)
+    directory = src / output_directory / name
+    archive = directory / library
+    stamp = directory / "bay-rust.sha256"
+    key = f"{attempt} {source_digest(platform)} {env.get('BAY_HARNESS') == '1'}"
+    if stamp.is_file() and archive.is_file() and stamp.read_bytes() == f"{key} {sha256(archive)}".encode():
+        print(f"Reusing {library} from an earlier stage of this build", flush=True)
+        return
+
+    stamp.unlink(missing_ok=True)
+    build_rust(src, output_directory, env, platform)
+    stamp.write_bytes(f"{key} {sha256(archive)}".encode())
+
+
 def build(root, env, targets, jobs, platform="win", ci_minutes=None):
     lock = platform_lock(platform)
     require_linux_integration(env, platform)
@@ -641,7 +664,7 @@ def build(root, env, targets, jobs, platform="win", ci_minutes=None):
     src = pathlib.Path(env["CHROMIUM_SRC"])
     check_web_features(src, env)
     require_tools(("cargo",), env)
-    build_rust(src, lock["outputDirectory"], env, platform)
+    stage_rust(src, lock["outputDirectory"], env, platform)
     targets = targets or (["chrome", "chrome_sandbox"] if platform == "linux" else ["chrome"])
     args = ["autoninja", "-C", lock["outputDirectory"]]
     if jobs:

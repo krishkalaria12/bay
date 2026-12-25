@@ -67,8 +67,12 @@ jobs:
               fi
             done
           }
-          echo "engine_runs=$(trusted "$ENGINE_ARTIFACT" | head -3 | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
-          echo "state_run=$(trusted "$state" | head -1)" >> "$GITHUB_OUTPUT"
+          state_run=$(trusted "$state" | head -1)
+          echo "state_run=$state_run" >> "$GITHUB_OUTPUT"
+          # An earlier stage of this run already tried the published engines before saving its work.
+          if [[ "$state_run" != "$GITHUB_RUN_ID" ]]; then
+            echo "engine_runs=$(trusted "$ENGINE_ARTIFACT" | head -3 | tr '\n' ' ')" >> "$GITHUB_OUTPUT"
+          fi
       - name: Reuse an engine built from these sources
         id: reuse
         if: env.DONE != 'true' && steps.find.outputs.engine_runs != ''
