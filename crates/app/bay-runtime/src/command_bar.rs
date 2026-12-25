@@ -241,7 +241,7 @@ pub fn scoped_rows(
 pub fn top_result_url(query: &str) -> String {
     format!(
         "https://duckduckgo.com/?q={}",
-        urlencoding(&format!("\\{}", query.trim()))
+        bay_url::encode_component(&format!("\\{}", query.trim()))
     )
 }
 
@@ -567,19 +567,6 @@ pub fn strip_scheme(url: &str) -> &str {
                 .map(|_| &url[scheme.len()..])
         })
         .unwrap_or(url)
-}
-
-fn urlencoding(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 /// What the bar searches: the window's space's tabs, its history, its profile's bookmarks, its cleaned-up tabs.

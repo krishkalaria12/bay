@@ -251,11 +251,7 @@ pub(crate) fn inspect_package(
     }
     Ok(Package {
         manifest,
-        digest: digest
-            .finalize()
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
+        digest: hex::encode(digest.finalize()),
     })
 }
 
@@ -489,18 +485,6 @@ pub fn mime_type(path: &str) -> &'static str {
     }
 }
 
-/// `path` with every byte outside a URL path's plain characters escaped.
-fn url_path(path: &str) -> String {
-    path.bytes()
-        .map(|b| match b {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'.' | b'_' | b'~' | b'/' => {
-                (b as char).to_string()
-            }
-            _ => format!("%{b:02X}"),
-        })
-        .collect()
-}
-
 /// The page a sandbox opens: the runtime, then the plugin's script.
 pub fn host_page(manifest: &Manifest) -> String {
     if manifest.legacy_runtime().is_err() {
@@ -509,7 +493,7 @@ pub fn host_page(manifest: &Manifest) -> String {
     format!(
         "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\n<script src=\"runtime.js\"></script>\n<script src=\"../{}\"></script>\n</head><body></body></html>\n",
         manifest.id,
-        url_path(&manifest.main)
+        bay_url::encode_path(&manifest.main)
     )
 }
 

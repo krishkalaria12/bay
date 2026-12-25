@@ -114,68 +114,20 @@ pub async fn request(http: &dyn Http, request: Request) -> Result<Value, LiveErr
     answer(http.send(request).await)
 }
 
-fn encode(text: &str) -> String {
-    let mut out = String::new();
-    for b in text.bytes() {
-        match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => out.push(b as char),
-            _ => out.push_str(&format!("%{b:02X}")),
-        }
-    }
-    out
-}
-
-/// A value as a URL's query carries it (encodeURIComponent).
-pub fn encode_component(text: &str) -> String {
-    encode(text)
-}
+pub use bay_url::encode_uri_component as encode_component;
 
 /// Fields as a form body (form).
 pub fn form(fields: &[(&str, &str)]) -> String {
     fields
         .iter()
-        .map(|(k, v)| format!("{}={}", encode(k), encode(v)))
+        .map(|(k, v)| format!("{}={}", encode_component(k), encode_component(v)))
         .collect::<Vec<_>>()
         .join("&")
 }
 
-const B64: &[u8] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-
 pub fn base64(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = String::new();
-    for chunk in bytes.chunks(3) {
-        let (a, b, c) = (
-            chunk[0] as u32,
-            chunk.get(1).copied().unwrap_or(0) as u32,
-            chunk.get(2).copied().unwrap_or(0) as u32,
-        );
-        let n = (a << 16) | (b << 8) | c;
-        out.push(B64[(n >> 18) as usize & 63] as char);
-        out.push(B64[(n >> 12) as usize & 63] as char);
-        out.push(if chunk.len() > 1 {
-            B64[(n >> 6) as usize & 63] as char
-        } else {
-            '='
-        });
-        out.push(if chunk.len() > 2 {
-            B64[n as usize & 63] as char
-        } else {
-            '='
-        });
-    }
-    out
+    use base64::Engine as _;
+    base64::engine::general_purpose::STANDARD.encode(text)
 }
 
 /// Basic authorization (basic).
@@ -298,6 +250,17 @@ pub fn parse_time(text: &str) -> i64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn forms_and_basic_auth_preserve_utf8_and_padding() {
+        assert_eq!(
+            form(&[("a b", "+%"), ("q", "é!*'()")]),
+            "a%20b=%2B%25&q=%C3%A9!*'()"
+        );
+        assert_eq!(basic("a", "é"), "Basic YTrDqQ==");
+        assert_eq!(base64("ab"), "YWI=");
+        assert_eq!(base64("abc"), "YWJj");
+    }
 
     fn res(status: u16, headers: &[(&str, &str)], body: &str) -> Result<Response, ()> {
         Ok(Response {

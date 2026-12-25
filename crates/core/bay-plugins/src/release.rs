@@ -58,10 +58,7 @@ pub struct Verified {
 }
 
 fn digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::encode(Sha256::digest(bytes))
 }
 
 fn signature(encoded: &str) -> Result<Signature, String> {

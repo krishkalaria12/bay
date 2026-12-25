@@ -251,24 +251,7 @@ pub fn gmail_feed_url(account: u32) -> String {
 }
 
 fn github_search(query: &str) -> String {
-    let mut encoded = String::new();
-    for b in query.bytes() {
-        match b {
-            b'A'..=b'Z'
-            | b'a'..=b'z'
-            | b'0'..=b'9'
-            | b'-'
-            | b'_'
-            | b'.'
-            | b'!'
-            | b'~'
-            | b'*'
-            | b'\''
-            | b'('
-            | b')' => encoded.push(b as char),
-            _ => encoded.push_str(&format!("%{b:02X}")),
-        }
-    }
+    let encoded = bay_core::js::encode_uri_component(query);
     format!("https://github.com/search?type=pullrequests&q={encoded}")
 }
 

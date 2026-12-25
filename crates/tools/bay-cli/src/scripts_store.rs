@@ -147,7 +147,7 @@ pub fn random_hex(bytes: usize) -> String {
         }
     }
 
-    data.iter().map(|byte| format!("{byte:02x}")).collect()
+    hex::encode(data)
 }
 
 /// Exchanges two folders under the same parent, so a reader sees one or the other, never neither.

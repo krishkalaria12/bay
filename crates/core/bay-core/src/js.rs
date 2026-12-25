@@ -179,18 +179,7 @@ pub fn math_round(value: f64) -> f64 {
     round(value)
 }
 
-/// `encodeURIComponent`: everything but letters, digits and `-_.!~*'()` as UTF-8 percent escapes.
-pub fn encode_uri_component(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for byte in text.bytes() {
-        if byte.is_ascii_alphanumeric() || b"-_.!~*'()".contains(&byte) {
-            out.push(byte as char);
-        } else {
-            out.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    out
-}
+pub use bay_url::encode_uri_component;
 
 /// `decodeURIComponent`, or `None` where it throws: a `%` without two hex digits, or bytes that aren't UTF-8.
 pub fn decode_uri_component(text: &str) -> Option<String> {

@@ -612,7 +612,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                     }
                     recognised = true;
                 }
-                _ if data.windows(15).any(|w| w == b"\"payment_cards\"") => {
+                _ if memchr::memmem::find(&data, b"\"payment_cards\"").is_some() => {
                     recognised = true;
                     let cards = payment_cards(&data);
                     data.zeroize();

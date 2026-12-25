@@ -90,25 +90,16 @@ pub fn status_text(access: Option<&Access>) -> &'static str {
     }
 }
 
-/// encodeURIComponent.
-fn encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' => out.push(byte as char),
-            b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')' => out.push(byte as char),
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
-}
-
 /// A row's own id, apart from the tabs' and folders' (fileRowId).
 pub fn row_id(pin_id: &str, relative: &str) -> String {
     if relative.is_empty() {
-        format!("file|{}", encode(pin_id))
+        format!("file|{}", bay_core::js::encode_uri_component(pin_id))
     } else {
-        format!("file|{}|{}", encode(pin_id), encode(relative))
+        format!(
+            "file|{}|{}",
+            bay_core::js::encode_uri_component(pin_id),
+            bay_core::js::encode_uri_component(relative)
+        )
     }
 }
 

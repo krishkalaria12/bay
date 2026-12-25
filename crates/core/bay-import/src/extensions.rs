@@ -110,7 +110,7 @@ fn is_link(path: &Path) -> Result<bool> {
 fn fresh(directory: &Path) -> PathBuf {
     let mut bytes = [0u8; 16];
     getrandom::fill(&mut bytes).expect("the system's random source");
-    directory.join(bytes.iter().map(|b| format!("{b:02X}")).collect::<String>())
+    directory.join(hex::encode_upper(bytes))
 }
 
 // MARK: Chromium
@@ -596,10 +596,7 @@ pub fn folder_id(expected: Option<&str>, id: &str) -> String {
     match expected {
         Some(expected) => expected.to_owned(),
         None if is_extension_id(id) => id.to_owned(),
-        None => Sha256::digest(id.as_bytes())
-            .iter()
-            .map(|b| format!("{b:02x}"))
-            .collect(),
+        None => hex::encode(Sha256::digest(id.as_bytes())),
     }
 }
 

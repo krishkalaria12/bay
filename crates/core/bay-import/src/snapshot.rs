@@ -36,7 +36,7 @@ impl Scratch {
         let mut bytes = [0u8; 16];
         getrandom::fill(&mut bytes)
             .map_err(|_| Failure::new("unreadable", "Couldn’t create database snapshot"))?;
-        let name: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+        let name = hex::encode(bytes);
         let path = std::env::temp_dir().join(format!("bay-import-{name}"));
         #[cfg(unix)]
         let created =

@@ -214,7 +214,7 @@ pub fn stage(
         "content_scripts":[{"matches":[pattern],"js":["gate.js"],"world":"ISOLATED","run_at":"document_idle"}]
     });
     let key = Sha256::digest(format!("{profile}\0{}", manifest.id));
-    let key = key.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let key = hex::encode(key);
     let path = base.join(&key);
     let write = || -> std::io::Result<tempfile::TempDir> {
         fs::create_dir_all(base)?;
