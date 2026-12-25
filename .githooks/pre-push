@@ -21,8 +21,12 @@ if command -v cargo >/dev/null 2>&1 || [[ -x "$HOME/.cargo/bin/cargo" ]]; then
     echo "pre-push: Rust isn't formatted; run cargo fmt --all and commit." >&2
     exit 1
   fi
-  base=$(git rev-parse --verify --quiet '@{upstream}' || git rev-parse --verify --quiet origin/main || true)
-  if [[ -z "$base" ]] || [[ -n "$(git diff --name-only "$base" HEAD -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates third_party apps/sync-relay packages/import/fixtures packages/sync/fixtures packages/platform/src/desktop-shortcuts.json packages/platform/src/desktop-shortcuts-cases.json)" ]]; then
+  # On the first push, count only changes since the branch forked. Changes
+  # made solely on main shouldn't trigger a full Rust build in a new checkout.
+  # Compare directly with a configured upstream, including after a rebase.
+  base=$(git rev-parse --verify --quiet '@{upstream}' || git merge-base origin/main HEAD 2>/dev/null || true)
+  # Missing history or a failed comparison must run the checks.
+  if [[ -z "$base" ]] || ! git diff --quiet "$base" HEAD -- Cargo.toml Cargo.lock rust-toolchain.toml .cargo crates third_party apps/sync-relay packages/import/fixtures packages/sync/fixtures packages/platform/src/desktop-shortcuts.json packages/platform/src/desktop-shortcuts-cases.json; then
     if ! cargo clippy --locked --quiet --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings; then
       echo "pre-push: clippy failed; fix it before pushing." >&2
       exit 1
