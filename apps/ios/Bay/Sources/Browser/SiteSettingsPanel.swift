@@ -3,287 +3,76 @@ import BayDesign
 import CoreText
 import SwiftUI
 
-/// This site's own choices, titled with its host: what blocking did here first, then the switches for how Bay shows it
-/// (the desktop site leading), its font and zoom, which kinds of blocking run here, what was downloaded from it, the
-/// connection, and Bay's Settings at the foot. The font list and the blocking groups sit a step away.
-struct SiteSettingsPanel: View {
+/// This site's own choices, in the order they are reached for: whether the connection is safe and what blocking did,
+/// then how the page looks, how Bay behaves here, what the site may use, and last what puts a broken site right.
+struct SiteSettingsPage: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @ObservedObject var browser: BrowserModel
+  let open: (MenuStep) -> Void
+  let act: MenuAct
   let onSettings: () -> Void
-  @State private var page = Page.main
-
-  @State private var removal: BrowserModel.SiteRemoval?
-  private enum Page { case main, font, blocking, repair, routes }
+  let onClear: () -> Void
+  let back: (() -> Void)?
 
   var body: some View {
-    // Asking before a site's data goes is one step further in than the repairs it's among.
-    SheetLevels(Step(page: page, asking: removal != nil), depth: page == .main ? 0 : removal == nil ? 1 : 2) { shown }
-  }
-
-  private struct Step: Hashable {
-    let page: Page
-    let asking: Bool
-  }
-
-  @ViewBuilder private var shown: some View {
-    switch page {
-    case .main: main
-    case .font: fontChoices
-    case .blocking: blockingChoices
-    case .routes:
-      if browser.activeTab?.private == false, let domain = linkDomain(url: browser.activeUrl) {
-        SpaceRoutes(domain: domain, back: { page = .main }, close: { browser.panel = nil })
-          .onChange(of: browser.activeUrl) { _ in page = .main }
-      } else { main }
-    case .repair:
-      repairChoices
-        .onChange(of: browser.activeUrl) { _ in page = .main; removal = nil }
-        .onChange(of: app.activeTabId) { _ in page = .main; removal = nil }
-        .onChange(of: browser.activeTab?.spaceId) { _ in page = .main; removal = nil }
-    }
-  }
-
-  private var main: some View {
     let url = browser.activeUrl
-    let setting = browser.siteSetting
-    let blocking = browser.blocking
-    let title = siteName(url: url)
-    let swipe = setting.swipe ?? app.preferences.swipeToNavigate
-    let changed =
-      setting.textSize != nil || setting.reader || setting.desktopMode || setting.swipe != nil || setting.font != nil || setting.fullscreen
-      || setting.forceDark || !setting.miniPlayer || setting.hideUnread
-    let downloaded = app.store.downloadsFrom(pageUrl: url)
-    return PanelSheet(
-      title: title, testID: "site-settings", words: strings.sheetWords(title), onClose: { browser.panel = nil },
+    let title = strings.t("pageMenu.siteSettings")
+    PanelSheet(
+      title: title, testID: "site-settings", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: back,
       header: AnyView(
-        HStack(spacing: Space.sm) {
-          if !url.isEmpty { SiteIcon(url: url, size: 22) }
-          BayText(title, variant: .headline, weight: .semibold).lineLimit(1).accessibilityAddTraits(.isHeader)
+        HStack(spacing: Space.md) {
+          if !url.isEmpty { SiteIcon(url: url, size: 28) }
+          BayText(siteName(url: url), variant: .headline, weight: .semibold).lineLimit(1).accessibilityAddTraits(.isHeader)
             .accessibilityIdentifier("site-settings-host")
         }
-        .frame(maxWidth: .infinity, minHeight: 36)
+        // In line with the rows below: the icon over theirs, the name over their words.
+        .padding(.leading, Space.lg - 2)
+        .frame(maxWidth: .infinity, minHeight: 36, alignment: .leading)
         .environmentObject(app))
     ) {
       VStack(spacing: Space.md) {
-        // What blocking did on this page, and a way to see it as the site made it: moved here from the page menu.
-        if blocking != .off {
-          BlockingCard(browser: browser, blocking: blocking) {
-            browser.panel = nil
-            browser.restoreOriginal()
-          }
-        }
-        if isWebUrl(value: url) {
-          RowGroup {
-            if browser.activeTab?.private == false, linkDomain(url: url) != nil {
-              let target = app.store.spaceRoute(url: url, privately: false)?.spaceId
-              let name = app.spaces.first { $0.id == target }.map { spaceName($0, strings) }
-              ActionRow(strings.t("routes.title"), testID: "site-routes", icon: .tabs,
-                        value: name ?? strings.t("routes.current"), choice: true) { page = .routes }
-              RowDivider()
-            }
-            ActionRow(strings.t("site.repair"), testID: "site-repair", icon: .reload, chevron: true) { page = .repair }
-          }
-        }
-        // How Bay behaves here, the desktop site leading.
+        safety(url)
+        looks
+        habits
+        if isWebUrl(value: url) { permissions }
+        upkeep(url)
         RowGroup {
-          ActionRow(strings.t("site.desktop"), testID: "site-desktop", icon: .desktop, toggle: setting.desktopMode) {
-            browser.setDesktop(!setting.desktopMode)
-          }
-          RowDivider()
-          ActionRow(strings.t("site.forceDark"), testID: "site-force-dark", icon: .dark, badge: strings.t("site.beta"), toggle: setting.forceDark) {
-            browser.changeSiteSetting { $0.forceDark = !setting.forceDark }
-          }
-          RowDivider()
-          ActionRow(
-            strings.t("site.fullscreen"), testID: "site-fullscreen", icon: .fullscreen,
-            detail: setting.fullscreen ? strings.t("site.fullscreen.note") : nil, toggle: setting.fullscreen
-          ) { browser.changeSiteSetting { $0.fullscreen = !setting.fullscreen } }
-          RowDivider()
-          // On is Anywhere, off is the edges only; Settings keeps the full choice, Off included.
-          ActionRow(strings.t("site.swipeAnywhere"), testID: "site-swipe", icon: .swipe, toggle: swipe == .anywhere) {
-            // Back on the global choice, the site keeps none of its own (and has nothing to reset).
-            let next: SwipeMode = swipe == .anywhere ? .edges : .anywhere
-            browser.changeSiteSetting { $0.swipe = next == app.preferences.swipeToNavigate ? nil : next }
-          }
-          RowDivider()
-          ActionRow(strings.t("site.miniPlayer"), testID: "site-mini-player", icon: .pip, toggle: setting.miniPlayer) {
-            browser.changeSiteSetting { $0.miniPlayer = !setting.miniPlayer }
-          }
-          RowDivider()
-          ActionRow(strings.t("site.reader"), testID: "site-reader", icon: .reader, toggle: setting.reader) {
-            browser.changeSiteSetting { $0.reader = !setting.reader }
-          }
-          if browser.isPinned || setting.hideUnread {
+          if browser.siteSetting.changed {
+            ActionRow(strings.t("site.reset"), testID: "site-reset", icon: .delete, destructive: true) { browser.changeSiteSetting { $0.reset() } }
             RowDivider()
-            ActionRow(strings.t("pin.showUnread"), testID: "site-pin-badges", icon: .pin, toggle: !setting.hideUnread) {
-              browser.changeSiteSetting { $0.hideUnread.toggle() }
-            }
           }
+          ActionRow(strings.t("site.settings"), testID: "site-bay-settings", icon: .settings, chevron: true, action: onSettings)
         }
-        RowGroup {
-          ActionRow(strings.t("site.font"), testID: "site-font", icon: .font, value: fontValue(setting.font), choice: true) { page = .font }
-          RowDivider()
-          ControlRow(strings.t("site.zoom"), icon: .textSize, tint: RowTint.display) {
-            let usual = Int(app.preferences.textSize)
-            ZoomControl(
-              percent: browser.pageZoom, usual: usual, text: strings.percent(browser.pageZoom), words: strings.zoomWords(usual: usual),
-              ids: ("site-zoom-smaller", "site-zoom-value", "site-zoom-larger"), change: browser.setZoom)
-          }
+      }
+    }
+  }
+
+  /// Whether what's sent here can be read on the way, then what blocking did and which kinds of it run here.
+  @ViewBuilder private func safety(_ url: String) -> some View {
+    let blocking = browser.blocking
+    if !url.isEmpty || blocking != .off {
+      RowGroup {
+        if !url.isEmpty { Connection(secure: url.hasPrefix("https://")) }
+        if blocking != .off {
+          if !url.isEmpty { RowDivider() }
+          ActionRow(
+            browser.blockedHere ?? strings.t("pageMenu.blocking"), testID: "page-blocking", icon: .shield,
+            detail: strings.t(
+              blocking == .paused ? "pageMenu.blocking.paused" : blocking == .restored ? "pageMenu.blocking.restored" : "pageMenu.blocking.on"),
+            toggle: blocking == .on, action: browser.toggleBlocking)
         }
         if blocking == .on {
-          RowGroup {
-            ActionRow(
-              strings.t("site.blockingHere"), testID: "site-blocking-groups", icon: .shield,
-              value: "\(3 - setting.blockOff.count)/3", chevron: true
-            ) { page = .blocking }
-          }
-        }
-        if downloaded > 0 {
-          RowGroup {
-            ActionRow(
-              strings.t("site.downloaded"), testID: "site-downloaded", icon: .download, tint: RowTint.downloads, value: "\(downloaded)",
-              chevron: true
-            ) { browser.panel = .downloads }
-          }
-        }
-        if !url.isEmpty {
-          RowGroup { Connection(secure: url.hasPrefix("https://")) }
-        }
-        if changed {
-          RowGroup {
-            ActionRow(strings.t("site.reset"), testID: "site-reset", icon: .delete, tint: RowTint.delete, destructive: true) {
-              browser.changeSiteSetting { input in
-                input.textSize = nil
-                input.reader = false
-                input.desktopMode = false
-                input.swipe = nil
-                input.font = nil
-                input.fullscreen = false
-                input.forceDark = false
-                input.miniPlayer = true
-                input.hideUnread = false
-              }
-            }
-          }
-        }
-        RowGroup {
-          ActionRow(strings.t("site.settings"), testID: "site-bay-settings", icon: .settings, tint: RowTint.browsing, chevron: true) {
-            browser.panel = nil
-            onSettings()
-          }
+          RowDivider()
+          ActionRow(strings.t("pageMenu.restore"), testID: "page-restore", icon: .reload, action: act(browser.restoreOriginal))
         }
       }
     }
-  }
-
-  private func repair(_ action: BrowserAction, perform: () -> Void) {
-    if browser.activeTab?.private == false { app.telemetry.browserAction(action: action, nowMs: AppModel.now()) }
-    browser.panel = nil
-    perform()
-  }
-
-  private var repairChoices: some View {
-    let title = strings.t("site.repair")
-    let host = URL(string: browser.activeUrl)?.host ?? hostOf(url: browser.activeUrl)
-    return PanelSheet(
-      title: title, testID: "site-repair-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil },
-      onBack: { if removal != nil { removal = nil } else { page = .main } }
-    ) {
-      VStack(spacing: Space.md) {
-        if let removal {
-          BayText(strings.t("site.repair.confirm", ["host": removal.domain]), variant: .headline)
-          BayText(strings.t("site.repair.clear.note", ["host": removal.domain]), variant: .footnote, tone: .muted)
-          RowGroup {
-            ActionRow(strings.t("site.repair.clear"), testID: "site-repair-confirm", icon: .delete, destructive: true) { removal.confirm() }
-            RowDivider()
-            ActionRow(strings.t("pageRequest.cancel"), testID: "site-repair-cancel") { self.removal = nil }
-          }
-        } else {
-          BayText(host, variant: .headline)
-          RowGroup {
-            ActionRow(strings.t("site.repair.reload"), testID: "site-repair-reload", icon: .reload) {
-              repair(.repairReload) { browser.repairReload() }
-            }
-            if browser.blocking == .on {
-              RowDivider()
-              ActionRow(strings.t("site.repair.blocking"), testID: "site-repair-blocking", icon: .shield) {
-                repair(.repairBlocker) { browser.restoreOriginal() }
-              }
-            }
-          }
-          RowGroup {
-            ActionRow(strings.t("site.repair.display"), testID: "site-repair-display", icon: .font) {
-              repair(.repairDisplay) {
-                browser.changeSiteSetting {
-                  $0.textSize = nil
-                  $0.reader = false
-                  $0.desktopMode = false
-                  $0.font = nil
-                  $0.fullscreen = false
-                  $0.forceDark = false
-                }
-              }
-            }
-            RowDivider()
-            ActionRow(strings.t("site.repair.permissions"), testID: "site-repair-permissions", icon: .settings,
-                      detail: strings.t("site.repair.permissions.note")) {
-              repair(.repairPermissions) { browser.resetPagePermissions() }
-            }
-          }
-          // Before iOS 17 persistent spaces share WebKit's default store.
-          if #available(iOS 17, *) {
-            clearRow
-          } else if browser.activeTab?.private == true || app.spaces.count == 1 {
-            clearRow
-          }
-        }
-      }
-    }
-  }
-
-  private var clearRow: some View {
-    RowGroup {
-      ActionRow(strings.t("site.repair.clear"), testID: "site-repair-clear", icon: .delete, chevron: true, destructive: true) {
-        browser.prepareSiteRemoval { if page == .repair { removal = $0 } }
-      }
-    }
-  }
-
-  /// The font row's value: the site's own font, or the one set for all websites.
-  private func fontValue(_ font: SiteFont?) -> String {
-    guard let font else { return strings.t("site.font.sameAs", ["font": strings.t(siteFontLabel(font: app.preferences.siteFont))]) }
-    return strings.t(siteFontLabel(font: font))
-  }
-
-  /// The fonts, each name drawn in its own, under the one that follows all websites.
-  private var fontChoices: some View {
-    let title = strings.t("site.font")
-    let same = Choice(id: "same", label: strings.t("site.font.sameAs", ["font": strings.t(siteFontLabel(font: app.preferences.siteFont))]), testID: "site-font-same")
-    let fonts = siteFonts()
-    return ChoiceSheet(
-      title: title, testID: "site-settings", words: strings.sheetWords(title),
-      choices: [same] + fonts.map { SiteFonts.choice($0, testID: "site-font-\($0)", strings) },
-      selected: browser.siteSetting.font.map { "\($0)" } ?? same.id, note: strings.t("settings.siteFont.note"),
-      // The page wouldn't take the font chosen: said here rather than failing without a word.
-      problem: browser.fontBlocked.contains(app.activeTabId) ? (strings.t("site.font.blocked"), "site-font-blocked") : nil,
-      onClose: { browser.panel = nil }, onBack: { page = .main }
-    ) { picked in
-      browser.changeSiteSetting { $0.font = fonts.first { "\($0)" == picked } }
-    }
-  }
-
-  /// What's blocked here, a switch per group.
-  private var blockingChoices: some View {
-    let title = strings.t("site.blockingHere")
-    let setting = browser.siteSetting
-    return PanelSheet(
-      title: title, testID: "site-settings", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { page = .main }
-    ) {
-      RowGroup {
+    if blocking == .on {
+      RowGroup(strings.t("site.blockingHere")) {
         ForEach(Array([SiteBlockGroup.ads, .trackers, .cookies].enumerated()), id: \.offset) { index, group in
           if index > 0 { RowDivider(afterIcon: false) }
-          let off = setting.blockOff.contains(group)
+          let off = browser.siteSetting.blockOff.contains(group)
           ActionRow(strings.t("site.block.\(group)"), testID: "site-block-\(group)", toggle: !off) {
             browser.changeSiteSetting { input in
               input.blockOff = off ? input.blockOff.filter { $0 != group } : input.blockOff + [group]
@@ -293,22 +82,235 @@ struct SiteSettingsPanel: View {
       }
     }
   }
+
+  /// How big, in which letters and how dark the site's pages are.
+  private var looks: some View {
+    let setting = browser.siteSetting
+    return RowGroup {
+      ZoomRow(zoom: browser.pageZoom, ids: ("site-zoom-smaller", "site-zoom-value", "site-zoom-larger"), onZoom: browser.setZoom)
+      RowDivider()
+      ActionRow(
+        strings.t("site.font"), testID: "site-font", icon: .font, value: strings.t(setting.font.map { siteFontLabel(font: $0) } ?? "site.font.same"),
+        choice: true
+      ) { open(.font) }
+      RowDivider()
+      ActionRow(strings.t("site.forceDark"), testID: "site-force-dark", icon: .dark, badge: strings.t("site.beta"), toggle: setting.forceDark) {
+        browser.changeSiteSetting { $0.forceDark = !setting.forceDark }
+      }
+    }
+  }
+
+  /// How Bay behaves on this site.
+  private var habits: some View {
+    let setting = browser.siteSetting
+    let usual = app.preferences.swipeToNavigate
+    let swipe = setting.swipe ?? usual
+    return RowGroup(strings.t("site.bayHere")) {
+      ActionRow(strings.t("site.desktop"), testID: "site-desktop", icon: .desktop, toggle: setting.desktopMode) {
+        browser.setDesktop(!setting.desktopMode)
+      }
+      RowDivider()
+      ActionRow(strings.t("site.reader"), testID: "site-reader", icon: .reader, toggle: setting.reader) {
+        browser.changeSiteSetting { $0.reader = !setting.reader }
+      }
+      RowDivider()
+      ActionRow(
+        strings.t("site.fullscreen"), testID: "site-fullscreen", icon: .fullscreen,
+        detail: setting.fullscreen ? strings.t("site.fullscreen.note") : nil, toggle: setting.fullscreen
+      ) { browser.changeSiteSetting { $0.fullscreen = !setting.fullscreen } }
+      RowDivider()
+      // Settings keeps the whole choice, Off included; here it's anywhere or from the edges.
+      ActionRow(strings.t("site.swipeAnywhere"), testID: "site-swipe", icon: .swipe, toggle: swipe == .anywhere) {
+        // Back on the global choice, the site keeps none of its own (and has nothing to reset).
+        let next: SwipeMode = swipe == .anywhere ? .edges : .anywhere
+        browser.changeSiteSetting { $0.swipe = next == usual ? nil : next }
+      }
+      RowDivider()
+      ActionRow(strings.t("site.miniPlayer"), testID: "site-mini-player", icon: .pip, toggle: setting.miniPlayer) {
+        browser.changeSiteSetting { $0.miniPlayer = !setting.miniPlayer }
+      }
+      if browser.isPinned || setting.hideUnread {
+        RowDivider()
+        ActionRow(strings.t("pin.showUnread"), testID: "site-pin-badges", icon: .pin, toggle: !setting.hideUnread) {
+          browser.changeSiteSetting { $0.hideUnread.toggle() }
+        }
+      }
+    }
+  }
+
+  /// What the page was let use: asked for again from the start.
+  private var permissions: some View {
+    RowGroup {
+      ActionRow(
+        strings.t("site.repair.permissions"), testID: "site-repair-permissions", icon: .tune, detail: strings.t("site.repair.permissions.note")
+      ) { browser.repair(.repairPermissions, browser.resetPagePermissions) }
+    }
+  }
+
+  /// What came from the site, where its links open, and putting it right.
+  @ViewBuilder private func upkeep(_ url: String) -> some View {
+    let downloaded = app.store.downloadsFrom(pageUrl: url)
+    let web = isWebUrl(value: url)
+    if downloaded > 0 || web {
+      RowGroup {
+        if downloaded > 0 {
+          ActionRow(strings.t("site.downloaded"), testID: "site-downloaded", icon: .download, value: "\(downloaded)", chevron: true) {
+            browser.panel = .downloads
+          }
+        }
+        if web {
+          if downloaded > 0 { RowDivider() }
+          if browser.activeTab?.private == false, linkDomain(url: url) != nil {
+            let target = app.store.spaceRoute(url: url, privately: false)?.spaceId
+            let name = app.spaces.first { $0.id == target }.map { spaceName($0, strings) }
+            ActionRow(
+              strings.t("routes.title"), testID: "site-routes", icon: .tabs, value: name ?? strings.t("routes.current"), choice: true
+            ) { open(.routes) }
+            RowDivider()
+          }
+          ActionRow(strings.t("site.repair"), testID: "site-repair", icon: .reload, chevron: true) { open(.repair) }
+          if canClear {
+            RowDivider()
+            ActionRow(strings.t("site.repair.clear"), testID: "site-repair-clear", icon: .delete, chevron: true, destructive: true, action: onClear)
+          }
+        }
+      }
+    }
+  }
+
+  /// Before iOS 17 the spaces share WebKit's one store, where clearing a site here would sign it out in all of them.
+  private var canClear: Bool {
+    if #available(iOS 17, *) { return true }
+    return browser.activeTab?.private == true || app.spaces.count == 1
+  }
 }
 
-/// Whether pages from here travel encrypted: said, not tapped.
+/// The fonts, each name drawn in its own, under the one that follows all websites.
+struct SiteFontChoices: View {
+  @EnvironmentObject private var strings: Strings
+  @EnvironmentObject private var app: AppModel
+  @ObservedObject var browser: BrowserModel
+  let back: () -> Void
+
+  var body: some View {
+    let title = strings.t("site.font")
+    let same = Choice(id: "same", label: strings.t("site.font.sameAs", ["font": strings.t(siteFontLabel(font: app.preferences.siteFont))]), testID: "site-font-same")
+    let fonts = siteFonts()
+    ChoiceSheet(
+      title: title, testID: "site-settings", words: strings.sheetWords(title),
+      choices: [same] + fonts.map { SiteFonts.choice($0, testID: "site-font-\($0)", strings) },
+      selected: browser.siteSetting.font.map { "\($0)" } ?? same.id, note: strings.t("settings.siteFont.note"),
+      // The page wouldn't take the font chosen: said here rather than failing without a word.
+      problem: browser.fontBlocked.contains(app.activeTabId) ? (strings.t("site.font.blocked"), "site-font-blocked") : nil,
+      onClose: { browser.panel = nil }, onBack: back
+    ) { picked in
+      browser.changeSiteSetting { $0.font = fonts.first { "\($0)" == picked } }
+    }
+  }
+}
+
+/// What puts a site right when it doesn't work, from the least it costs to the most.
+struct SiteRepairs: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let back: () -> Void
+
+  var body: some View {
+    let title = strings.t("site.repair")
+    PanelSheet(title: title, testID: "site-repair-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: back) {
+      BayText(hostOf(url: browser.activeUrl), variant: .headline).padding(.horizontal, Space.lg).padding(.bottom, Space.sm)
+      RowGroup {
+        ActionRow(strings.t("site.repair.reload"), testID: "site-repair-reload", icon: .reload) { browser.repair(.repairReload, browser.repairReload) }
+        if browser.blocking == .on {
+          RowDivider()
+          ActionRow(strings.t("site.repair.blocking"), testID: "site-repair-blocking", icon: .shield) {
+            browser.repair(.repairBlocker, browser.restoreOriginal)
+          }
+        }
+        RowDivider()
+        ActionRow(strings.t("site.repair.display"), testID: "site-repair-display", icon: .font) {
+          browser.repair(.repairDisplay) { browser.changeSiteSetting { $0.resetDisplay() } }
+        }
+      }
+    }
+  }
+}
+
+/// Clearing the site's data asks first: it can sign one out, and nothing brings it back.
+struct SiteClearing: View {
+  @EnvironmentObject private var strings: Strings
+  let removal: BrowserModel.SiteRemoval
+  let close: () -> Void
+  let back: () -> Void
+
+  var body: some View {
+    let title = strings.t("site.repair.clear")
+    PanelSheet(title: title, testID: "site-clear", words: strings.sheetWords(title), onClose: close, onBack: back) {
+      VStack(alignment: .leading, spacing: Space.sm) {
+        BayText(strings.t("site.repair.confirm", ["host": removal.domain]), variant: .headline)
+        BayText(strings.t("site.repair.clear.note", ["host": removal.domain]), variant: .footnote, tone: .muted)
+      }
+      .fixedSize(horizontal: false, vertical: true)
+      .padding(.horizontal, Space.lg)
+      .padding(.bottom, Space.md)
+      RowGroup {
+        ActionRow(title, testID: "site-repair-confirm", icon: .delete, destructive: true, action: removal.confirm)
+        RowDivider()
+        ActionRow(strings.t("pageRequest.cancel"), testID: "site-repair-cancel", icon: .close, action: back)
+      }
+    }
+  }
+}
+
+extension BrowserModel {
+  /// Closes the sheet and puts the site right in one way, counted outside Private.
+  fileprivate func repair(_ action: BrowserAction, _ perform: () -> Void) {
+    if activeTab?.private == false { app.telemetry.browserAction(action: action, nowMs: AppModel.now()) }
+    panel = nil
+    perform()
+  }
+}
+
+extension SiteSettingInput {
+  fileprivate mutating func resetDisplay() {
+    textSize = nil
+    reader = false
+    desktopMode = false
+    font = nil
+    fullscreen = false
+    forceDark = false
+  }
+
+  /// Everything as Bay has it; which kinds of blocking run here have their own switches.
+  fileprivate mutating func reset() {
+    resetDisplay()
+    swipe = nil
+    miniPlayer = true
+    hideUnread = false
+  }
+}
+
+extension SiteSetting {
+  fileprivate var changed: Bool {
+    textSize != nil || reader || desktopMode || swipe != nil || font != nil || fullscreen || forceDark || !miniPlayer || hideUnread
+  }
+}
+
+/// Whether pages from here travel encrypted: said, not tapped. Where they don't, that comes first and in full.
 private struct Connection: View {
   @EnvironmentObject private var strings: Strings
   let secure: Bool
 
   var body: some View {
-    let label = secure ? strings.t("site.secure") : strings.t("site.notSecure")
-    let detail = secure ? strings.t("site.secure.detail") : strings.t("site.notSecure.detail")
+    let label = strings.t(secure ? "site.secure" : "site.notSecure")
+    let detail = strings.t(secure ? "site.secure.detail" : "site.notSecure.detail")
     HStack(spacing: 14) {
-      RowTile(.lock, tint: secure ? RowTint.blocking : RowTint.delete)
+      BayIconView(secure ? .lock : .lockOpen, size: IconSize.control, color: secure ? BayColor.foreground : BayColor.danger)
       VStack(alignment: .leading, spacing: 1) {
-        BayText(label, tone: secure ? .default : .danger)
+        BayText(label, weight: secure ? .regular : .semibold, tone: secure ? .default : .danger)
         BayText(detail, variant: .subhead, tone: .muted)
       }
+      .fixedSize(horizontal: false, vertical: true)
       Spacer(minLength: 0)
     }
     .padding(.horizontal, Space.lg)

@@ -2,295 +2,181 @@ import BayCore
 import BayDesign
 import SwiftUI
 
-/// The page menu's measures.
-private enum MenuLayout {
-  static let addressHeight: CGFloat = 48
-  static let tileHeight: CGFloat = 76
+/// The menu itself: what it holds is the core's choice, how each entry looks and what it does is here.
+struct PageMenu: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let menu: PageMenuLayout
+  let open: (MenuStep) -> Void
+  let act: MenuAct
+  let onSettings: () -> Void
+  let onChecks: (() -> Void)?
+
+  var body: some View {
+    let title = strings.t("bar.menu")
+    PanelSheet(
+      title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil },
+      foot: AnyView(MenuFoot(browser: browser, entries: menu.foot, act: act))
+    ) {
+      VStack(spacing: Space.md) {
+        MenuTiles(browser: browser, entries: menu.places, act: act, onSettings: onSettings, onChecks: onChecks)
+        if !menu.rows.isEmpty { MenuRows(browser: browser, entries: menu.rows, open: open, act: act) }
+        if !menu.actions.isEmpty { MenuTiles(browser: browser, entries: menu.actions, act: act, onSettings: onSettings, onChecks: onChecks) }
+      }
+    }
+  }
 }
 
-/// What to do with the page showing (bar-more), as one floating sheet, in order of use: the address with back, forward,
-/// copy and reload on top; what's done to a page most (Share, Save, Find, its desktop look) as tiles; then reading it
-/// (Reader, translation, zoom) and keeping it (the start page); then this site's settings and a private tab; then
-/// Bookmarks, History, Downloads and Settings; the page tools nobody reaches for often last, a step away.
-struct PageMenu: View {
+/// The page tools nobody reaches for often, and putting the tab away.
+struct MorePage: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  let entries: [PageMenuEntry]
+  let open: (MenuStep) -> Void
+  let act: MenuAct
+  let back: () -> Void
+
+  var body: some View {
+    let title = strings.t("bar.more")
+    PanelSheet(title: title, testID: "page-more", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: back) {
+      MenuRows(browser: browser, entries: entries, open: open, act: act)
+    }
+  }
+}
+
+/// Four tiles side by side, or two and two once their names need the width.
+private struct MenuTiles: View {
+  @EnvironmentObject private var strings: Strings
+  @Environment(\.dynamicTypeSize) private var sizeCategory
+  @ObservedObject var browser: BrowserModel
+  let entries: [PageMenuEntry]
+  let act: MenuAct
+  let onSettings: () -> Void
+  let onChecks: (() -> Void)?
+  /// A hold on Settings opened the check screens, so letting go doesn't open Settings too.
+  @State private var checking = false
+
+  var body: some View {
+    let across = sizeCategory >= .xxxLarge ? 2 : 4
+    VStack(spacing: Space.sm) {
+      ForEach(Array(stride(from: 0, to: entries.count, by: across)), id: \.self) { start in
+        HStack(alignment: .top, spacing: Space.sm) {
+          ForEach(entries[start..<min(start + across, entries.count)], id: \.id) { tile($0) }
+        }
+      }
+    }
+  }
+
+  @ViewBuilder private func tile(_ entry: PageMenuEntry) -> some View {
+    switch entry.item {
+    // The bookmarks are in a drawer, which closes the menu as it opens.
+    case .bookmarks: MenuTile(id: entry.id, icon: .bookmark, label: strings.t("pageMenu.bookmarks")) { browser.openDrawer() }
+    case .history: MenuTile(id: entry.id, icon: .history, label: strings.t("pageMenu.history")) { browser.panel = .history }
+    case .downloads: MenuTile(id: entry.id, icon: .download, label: strings.t("pageMenu.downloads")) { browser.panel = .downloads }
+    case .settings:
+      MenuTile(id: entry.id, icon: .settings, label: strings.t("pageMenu.settings")) { if !checking { onSettings() } }
+        #if DEBUG
+          .simultaneousGesture(
+            LongPressGesture(minimumDuration: 0.8).onEnded { _ in
+              guard let onChecks else { return }
+              checking = true
+              onChecks()
+            })
+        #endif
+    case .share: MenuTile(id: entry.id, icon: .share, label: strings.t("pageMenu.share"), action: act(browser.share))
+    case .save:
+      let saved = browser.isBookmarked
+      MenuTile(
+        id: entry.id, icon: saved ? .bookmarked : .bookmark, label: strings.t("pageMenu.save"), accessibilityLabel: strings.t("pageMenu.bookmark"),
+        active: saved
+      ) { browser.panel = .save }
+    case .find: MenuTile(id: entry.id, icon: .find, label: strings.t("pageMenu.find"), action: act(browser.startFind))
+    case .desktopSite:
+      let desktop = browser.siteSetting.desktopMode
+      MenuTile(
+        id: entry.id, icon: .desktop, label: strings.t("pageMenu.desktop"), accessibilityLabel: strings.t("site.desktop"), active: desktop,
+        action: act { browser.setDesktop(!desktop) })
+    default: EmptyView()
+    }
+  }
+}
+
+/// Rows of the menu, or of More, on one card.
+private struct MenuRows: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @ObservedObject var browser: BrowserModel
-  let onSettings: () -> Void
-  /// The stand-in check screens behind a hold on Settings, in debug builds.
-  var onChecks: (() -> Void)?
-  @State private var page = Page.main
-  /// A hold on Settings opened the check screens, so letting go doesn't open Settings too.
-  @State private var checking = false
-  @State private var outline: BrowserModel.Outline?
-
-  private enum Page { case main, tools, outline }
+  let entries: [PageMenuEntry]
+  let open: (MenuStep) -> Void
+  let act: MenuAct
 
   var body: some View {
-    let shown = page == .outline && outline == nil ? .main : page
-    SheetLevels(shown, depth: shown == .main ? 0 : 1) {
-      switch shown {
-      case .main:
-        if browser.hasPage { mainPage } else { startPage }
-      case .tools: toolsPage
-      case .outline: outlinePage
-      }
-    }
-    .loadOutline(browser, into: $outline)
-  }
-
-  @ViewBuilder private var outlinePage: some View {
-    if let outline {
-      let title = strings.t("pageMenu.outline")
-      PanelSheet(title: title, testID: "outline-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { page = .main }) {
-        RowGroup {
-          ForEach(outline.rows.indices, id: \.self) { index in
-            let heading = outline.rows[index]
-            ActionRow(heading.label, testID: "outline-\(index)", inset: Space.lg + CGFloat(min(5, max(0, heading.depth))) * Space.md) {
-              browser.jumpToHeading(outline, index: index)
-            }
-          }
-        }
-      }
-    }
-  }
-
-  /// Closes the menu, then does what was picked.
-  private func act(_ action: @escaping () -> Void) -> () -> Void {
-    {
-      browser.panel = nil
-      action()
-    }
-  }
-
-  private var mainPage: some View {
-    let title = strings.t("pageMenu.title")
-    let zoom = browser.pageZoom
-    let reading = browser.readerTab == app.activeTabId
-    let readerHere = browser.siteSetting.reader
-    return PanelSheet(
-      title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil },
-      header: AnyView(AddressRow(browser: browser, act: act).environmentObject(strings).environmentObject(app))
-    ) {
-      HStack(spacing: Space.sm) {
-        MenuTile(id: "page-share", icon: .share, label: strings.t("pageMenu.share"), action: act(browser.share))
-        let bookmarked = browser.isBookmarked
-        MenuTile(
-          id: "page-bookmark", icon: bookmarked ? .bookmarked : .bookmark, label: strings.t("pageMenu.save"),
-          accessibilityLabel: strings.t("pageMenu.bookmark"), active: bookmarked,
-          action: { browser.panel = .save })
-        MenuTile(id: "page-find", icon: .find, label: strings.t("pageMenu.find"), action: act(browser.startFind))
-        let desktop = browser.siteSetting.desktopMode
-        MenuTile(
-          id: "page-desktop", icon: .desktop, label: strings.t("pageMenu.desktop"), accessibilityLabel: strings.t("site.desktop"), active: desktop,
-          action: act { browser.setDesktop(!desktop) })
-      }
-
-      VStack(spacing: Space.md) {
-        RowGroup {
-          ListRow(
-            label: strings.t(reading ? "pageMenu.readerSettings" : "pageMenu.showReader"), testID: "page-reader", icon: .reader,
-            primary: { browser.openReader() }
-          ) {
-            Button(strings.t(reading ? "pageMenu.readerSettings" : "pageMenu.showReader")) { browser.openReader() }
-            if reading {
-              Button(strings.t("reader.exit")) { act(browser.exitReader)() }
-            }
-            Button {
-              browser.changeSiteSetting { $0.reader = !readerHere }
-            } label: {
-              if readerHere {
-                Label(strings.t("site.reader"), systemImage: "checkmark")
-              } else {
-                Text(verbatim: strings.t("site.reader"))
-              }
-            }
-          }
-          RowDivider()
-          let translating = browser.translations[app.activeTabId]?.status == .running
-          ListRow(label: strings.t(translating ? "translation.original" : "pageMenu.translatePage"), testID: "page-translate", icon: .translate, primary: act { browser.translate() }) {
-            ForEach(translationLanguages, id: \.id) { language in
-              Button(language.name) { act { browser.translate(to: language.id) }() }
-            }
-          }
-          if outline != nil {
-            RowDivider()
-            ActionRow(strings.t("pageMenu.outline"), testID: "page-outline", icon: .file, chevron: true) { page = .outline }
-          }
-          RowDivider()
-          ZoomRow(zoom: zoom, onZoom: browser.setZoom)
-          if !browser.inPrivate {
-            RowDivider()
-            let pinned = browser.isPinned
-            ActionRow(
-              strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: "page-pin", icon: pinned ? .unpin : .pin, action: act(browser.togglePin))
-          }
-        }
-        RowGroup {
-          ActionRow(strings.t("pageMenu.siteSettings"), testID: "page-site-settings", icon: .tune, detail: blockedDetail, chevron: true) {
-            browser.panel = .siteSettings
-          }
-          RowDivider()
-          privateTabRow
-        }
-        appRows
-        RowGroup {
-          ActionRow(strings.t("pageMenu.tools"), testID: "page-more-tools", icon: .tools, chevron: true) { page = .tools }
-        }
-      }
-      .padding(.top, Space.md)
-    }
-  }
-
-  /// Bay's own places, the same from a page and from the start page.
-  private var appRows: some View {
     RowGroup {
-      ActionRow(strings.t("pageMenu.bookmarks"), testID: "page-bookmarks", icon: .bookmark, chevron: true) { browser.openDrawer() }
-      RowDivider()
-      ActionRow(strings.t("pageMenu.history"), testID: "page-history", icon: .history, chevron: true) { browser.panel = .history }
-      RowDivider()
-      ActionRow(strings.t("pageMenu.downloads"), testID: "page-downloads", icon: .download, chevron: true) { browser.panel = .downloads }
-      RowDivider()
-      ActionRow(strings.t("pageMenu.settings"), testID: "page-settings", icon: .settings, chevron: true, action: openSettings)
-        #if DEBUG
-          .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in openChecks() })
-        #endif
-    }
-  }
-
-  private func openSettings() {
-    // A hold on the row has opened the check screens instead.
-    guard !checking else { return }
-    act(onSettings)()
-  }
-
-  private func openChecks() {
-    guard let onChecks else { return }
-    checking = true
-    act(onChecks)()
-  }
-
-  /// The start page has no page to act on: its menu is Bay's own places and a private tab.
-  private var startPage: some View {
-    let title = strings.t("bar.menu")
-    return PanelSheet(title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      VStack(spacing: Space.md) {
-        appRows
-        RowGroup { privateTabRow }
+      ForEach(entries, id: \.id) { entry in
+        if entry.id != entries.first?.id { RowDivider() }
+        row(entry)
       }
     }
   }
 
-  private var privateTabRow: some View {
-    ActionRow(strings.t("pageMenu.privateTab"), testID: "page-new-private", icon: .private, action: act { browser.search(inNewTab: true, privately: true) })
+  @ViewBuilder private func row(_ entry: PageMenuEntry) -> some View {
+    let id = entry.id
+    switch entry.item {
+    case .newPrivateTab:
+      ActionRow(strings.t("bar.newPrivateTab"), testID: id, icon: .private, action: act { browser.search(inNewTab: true, privately: true) })
+    case .reader:
+      let reading = browser.readerTab == app.activeTabId
+      ChoicesRow(
+        label: strings.t(reading ? "pageMenu.readerSettings" : "pageMenu.reader"), testID: id, icon: .reader, enabled: entry.enabled,
+        onChoices: { open(.reader) }, action: browser.openReader)
+    case .translate:
+      let translated = browser.translations[app.activeTabId]?.status == .running
+      ChoicesRow(
+        label: strings.t(translated ? "translation.original" : "pageMenu.translate"), testID: id, icon: .translate, enabled: entry.enabled,
+        onChoices: { open(.translate) }, action: act { browser.translate() })
+    case .zoom: ZoomRow(zoom: browser.pageZoom, onZoom: browser.setZoom)
+    case .siteSettings:
+      ActionRow(strings.t("pageMenu.siteSettings"), testID: id, icon: .tune, value: browser.blockedHere, chevron: true) { open(.site) }
+    case .more: ActionRow(strings.t("bar.more"), testID: id, icon: .more, chevron: true) { open(.more) }
+    case .outline: ActionRow(strings.t("pageMenu.outline"), testID: id, icon: .file, chevron: true) { open(.outline) }
+    case .pinToStart:
+      let pinned = browser.isPinned
+      ActionRow(strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: id, icon: pinned ? .unpin : .pin, action: act(browser.togglePin))
+    case .hideElements:
+      ActionRow(
+        strings.t("pageMenu.hideElements"), testID: id, icon: .hide, detail: strings.t("pageMenu.hideElements.detail"),
+        action: act { browser.startPicking(.hide) })
+    case .showHidden:
+      let hidden = browser.activeHidden.count
+      ActionRow(
+        hidden == 1 ? strings.t("pageMenu.hiddenOne") : strings.t("pageMenu.hiddenMany", ["count": "\(hidden)"]), testID: id, icon: .visibility,
+        action: act(browser.showHidden))
+    case .copyMarkdown:
+      ActionRow(
+        strings.t("pageMenu.markdown"), testID: id, icon: .markdown, detail: strings.t("pageMenu.markdown.detail"), action: act(browser.copyMarkdown))
+    case .archiveTab:
+      ActionRow(strings.t("pageMenu.archiveTab"), testID: id, icon: .archive, action: act { browser.archive(app.activeTabId) })
+    case .closeTab:
+      ActionRow(strings.t("pageMenu.closeTab"), testID: id, icon: .close, action: act { browser.discard(app.activeTabId) })
+    case .inspect:
+      ActionRow(
+        strings.t("pageMenu.inspect"), testID: id, icon: .inspect, detail: strings.t("pageMenu.inspect.detail"),
+        action: act { browser.startPicking(.inspect) })
+    default: EmptyView()
+    }
   }
+}
 
-  /// What blocking did here, under the site's row: the thing its sheet is most often opened to see.
-  private var blockedDetail: String? {
-    let count = browser.blocked[app.activeTabId] ?? 0
-    guard browser.blocking == .on, count > 0 else { return nil }
+extension BrowserModel {
+  /// What blocking did on this page, the thing its site's settings are most often opened to see; nil when nothing.
+  var blockedHere: String? {
+    let count = blocked[app.activeTabId] ?? 0
+    guard blocking == .on, count > 0 else { return nil }
     return count == 1 ? strings.t("pageMenu.blockedOne") : strings.t("pageMenu.blockedCount", ["count": "\(count)"])
   }
-
-  /// Bay's languages to translate into, the one it's in first.
-  private var translationLanguages: [LocaleInfo] {
-    let all = locales()
-    let current = strings.locale
-    return all.filter { $0.id == current } + all.filter { $0.id != current }
-  }
-
-  /// The page tools a step away: hiding things, Inspect, the page as Markdown, and archiving the tab.
-  private var toolsPage: some View {
-    let title = strings.t("pageMenu.tools")
-    let hidden = browser.activeHidden.count
-    return PanelSheet(title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { page = .main }) {
-      VStack(spacing: Space.md) {
-        RowGroup {
-          ActionRow(
-            strings.t("pageMenu.hideElements"), testID: "page-hide-elements", icon: .hide, detail: strings.t("pageMenu.hideElements.detail"),
-            action: act { browser.startPicking(.hide) })
-          if hidden > 0 {
-            RowDivider()
-            ActionRow(
-              hidden == 1 ? strings.t("pageMenu.hiddenOne") : strings.t("pageMenu.hiddenMany", ["count": "\(hidden)"]), testID: "page-show-hidden",
-              icon: .visibility, action: act(browser.showHidden))
-          }
-          RowDivider()
-          ActionRow(
-            strings.t("pageMenu.markdown"), testID: "page-markdown", icon: .markdown, detail: strings.t("pageMenu.markdown.detail"),
-            action: act(browser.copyMarkdown))
-          RowDivider()
-          ActionRow(
-            strings.t("pageMenu.inspect"), testID: "page-inspect", icon: .inspect, detail: strings.t("pageMenu.inspect.detail"),
-            action: act { browser.startPicking(.inspect) })
-        }
-        RowGroup {
-          // Nothing private is archived.
-          let privately = browser.inPrivate
-          ActionRow(strings.t(privately ? "pin.close" : "pageMenu.archiveTab"), testID: "page-close-tab", icon: privately ? .close : .archive, action: act { browser.archive(app.activeTabId) })
-        }
-      }
-    }
-  }
 }
 
-/// The page's address in one capsule: back and forward at its left, the lock (or a warning) and the address cut short
-/// at its end, and copy and reload (or stop) at its right. Tapping the address opens search with it filled in.
-private struct AddressRow: View {
-  @EnvironmentObject private var strings: Strings
-  @ObservedObject var browser: BrowserModel
-  let act: (@escaping () -> Void) -> () -> Void
-
-  var body: some View {
-    let navigation = browser.activeNavigation
-    let url = browser.activeUrl
-    let insecure = url.hasPrefix("http:")
-    let preferences = browser.app.preferences
-    let label = addressLabel(url: url, customUrl: preferences.searchEngineId == "custom" ? preferences.customSearchUrl : nil)
-    HStack(spacing: 0) {
-      icon(.back, id: "page-back", label: strings.t("pageMenu.back"), disabled: !navigation.canGoBack && !browser.canReturnToFolder, action: act(browser.goBack))
-      icon(.forward, id: "page-forward", label: strings.t("pageMenu.forward"), disabled: !navigation.canGoForward, action: act(browser.goForward))
-      Button(action: act { browser.search(inNewTab: false) }) {
-        // The words searched on a results page, else just the site, with its lock. The whole
-        // address is what's read out, copied, and edited on a tap.
-        HStack(spacing: Space.xs) {
-          if label == siteName(url: url) || insecure {
-            BayIconView(insecure ? .error : .lock, size: IconSize.inline, color: insecure ? BayColor.danger : BayColor.muted)
-          }
-          BayText(label, variant: .callout).lineLimit(1).truncationMode(.tail)
-        }
-        .frame(maxWidth: .infinity, minHeight: MenuLayout.addressHeight)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(Text(verbatim: "\(strings.t(insecure ? "pageMenu.notSecure" : "pageMenu.secure")), \(url)"))
-      .accessibilityIdentifier("page-menu-url")
-      icon(.link, id: "page-copy", label: strings.t("pageMenu.copyLink"), action: act(browser.copyLink))
-      if navigation.isLoading {
-        icon(.close, id: "page-stop", label: strings.t("pageMenu.stop"), action: act(browser.stop))
-      } else {
-        icon(.reload, id: "page-reload", label: strings.t("pageMenu.reload"), action: act(browser.reload))
-      }
-    }
-    .padding(.horizontal, Space.xs)
-    .background(BayColor.background, in: Capsule())
-    .overlay(Capsule().strokeBorder(BayColor.hairline, lineWidth: 1))
-  }
-
-  private func icon(_ icon: BayIcon, id: String, label: String, disabled: Bool = false, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      BayIconView(icon, size: IconSize.row, color: disabled ? BayColor.muted.opacity(0.5) : BayColor.foreground)
-        .frame(width: 40, height: MenuLayout.addressHeight)
-        .contentShape(Rectangle())
-    }
-    .buttonStyle(.pressFeedback)
-    .disabled(disabled)
-    .accessibilityLabel(Text(verbatim: label))
-    .accessibilityIdentifier(id)
-  }
-}
-
-/// A rounded square with an icon over its label, four to a row: the page menu's and the tab sheet's.
+/// A rounded square with an icon over its label, four to a row.
 struct MenuTile: View {
   let id: String
   let icon: BayIcon
@@ -299,14 +185,18 @@ struct MenuTile: View {
   var active = false
   let action: () -> Void
 
+  private static let height: CGFloat = 76
+
   var body: some View {
     Button(action: action) {
       VStack(spacing: Space.xs) {
         BayIconView(icon, size: IconSize.control, color: active ? BayColor.accent : BayColor.foreground)
-        BayText(label, variant: .caption, weight: .medium, tone: active ? .accent : .default).lineLimit(1)
+        // A quarter of the screen is narrow for some languages, whose longest names shrink a little before they'd be cut.
+        BayText(label, variant: .caption, weight: .medium, tone: active ? .accent : .default)
+          .lineLimit(2).minimumScaleFactor(0.8).multilineTextAlignment(.center)
       }
-      .frame(maxWidth: .infinity)
-      .frame(height: MenuLayout.tileHeight)
+      .padding(Space.xs)
+      .frame(maxWidth: .infinity, minHeight: Self.height)
       .background(active ? BayColor.accent.opacity(0.15) : BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
     }
     .buttonStyle(.pressFeedback)
@@ -316,37 +206,31 @@ struct MenuTile: View {
   }
 }
 
-/// A row that does its main thing when tapped and offers a short list behind ⌃⌄ (Reader's choices, Translate's
-/// languages); VoiceOver gets the list as the row's actions.
-private struct ListRow<Items: View>: View {
+/// A row that does its main thing when tapped, with its other choices a step in behind the two arrows at its end.
+private struct ChoicesRow: View {
+  @EnvironmentObject private var strings: Strings
   let label: String
   let testID: String
   let icon: BayIcon
-  let primary: () -> Void
-  @ViewBuilder let items: () -> Items
+  let enabled: Bool
+  let onChoices: () -> Void
+  let action: () -> Void
 
   var body: some View {
     HStack(spacing: 0) {
-      Button(action: primary) {
-        HStack(spacing: 14) {
-          BayIconView(icon, size: IconSize.control)
-          BayText(label).lineLimit(1)
-          Spacer(minLength: 0)
-        }
-        .padding(.leading, Space.lg)
-        .frame(minHeight: Row.height)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.pressFeedback)
-      .accessibilityIdentifier(testID)
-      Menu(content: items) {
+      ActionRow(label, testID: testID, icon: icon, action: action)
+      Button(action: onChoices) {
         BayIconView(.unfold, size: IconSize.small, color: BayColor.muted)
-          .frame(width: 52, height: Row.height)
+          .frame(width: 52)
+          .frame(minHeight: Row.height)
           .contentShape(Rectangle())
       }
-      .accessibilityLabel(Text(verbatim: label))
+      .buttonStyle(.pressFeedback)
+      .accessibilityLabel(Text(verbatim: "\(label), \(strings.t("bar.more"))"))
       .accessibilityIdentifier("\(testID)-choices")
     }
+    .disabled(!enabled)
+    .opacity(enabled ? 1 : 0.4)
   }
 }
 
@@ -355,64 +239,13 @@ struct ZoomRow: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   let zoom: Int
+  var ids = (smaller: "page-zoom-out", value: "page-zoom-value", larger: "page-zoom-in")
   let onZoom: (Int) -> Void
 
   var body: some View {
     let usual = Int(app.preferences.textSize)
     ControlRow(strings.t("site.zoom"), icon: .textSize) {
-      ZoomControl(
-        percent: zoom, usual: usual, text: strings.percent(zoom), words: strings.zoomWords(usual: usual),
-        ids: ("page-zoom-out", "page-zoom-value", "page-zoom-in"), change: onZoom)
-    }
-  }
-}
-
-/// What blocking did on this page: the count where the engine has one, the switch for this site, and a way to see the
-/// page as the site made it when blocking broke something.
-struct BlockingCard: View {
-  @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  @ObservedObject var browser: BrowserModel
-  let blocking: BrowserModel.PageBlocking
-  let onRestore: () -> Void
-
-  var body: some View {
-    let count = browser.blocked[app.activeTabId] ?? 0
-    let counted = blocking == .on && count > 0
-    let label =
-      counted ? (count == 1 ? strings.t("pageMenu.blockedOne") : strings.t("pageMenu.blockedCount", ["count": "\(count)"])) : strings.t("pageMenu.blocking")
-    let detail =
-      blocking == .paused
-      ? strings.t("pageMenu.blocking.paused") : blocking == .restored ? strings.t("pageMenu.blocking.restored") : strings.t("pageMenu.blocking.on")
-    RowGroup {
-      ActionRow(label, testID: "page-blocking", icon: .shield, detail: detail, toggle: blocking == .on, action: browser.toggleBlocking)
-      if blocking == .on {
-        RowDivider()
-        Button(action: onRestore) {
-          HStack(spacing: 14) {
-            BayIconView(.reload, size: IconSize.control)
-            BayText(strings.t("pageMenu.restore"), variant: .subhead, tone: .muted)
-            Spacer(minLength: 0)
-          }
-          .padding(.horizontal, Space.lg)
-          .frame(minHeight: Row.height - Space.xs)
-          .contentShape(Rectangle())
-        }
-        .buttonStyle(.pressFeedback)
-        .accessibilityLabel(Text(verbatim: strings.t("pageMenu.restore")))
-        .accessibilityIdentifier("page-restore")
-      }
-    }
-  }
-}
-
-extension View {
-  func loadOutline(_ browser: BrowserModel, into outline: Binding<BrowserModel.Outline?>) -> some View {
-    let identity = [browser.activeTab?.id, browser.activeUrl, browser.readerTab, String(browser.activeNavigation.isLoading)]
-    return task(id: identity) {
-      outline.wrappedValue = nil
-      let headings = await browser.pageOutline()
-      if !Task.isCancelled { outline.wrappedValue = headings }
+      ZoomControl(percent: zoom, usual: usual, text: strings.percent(zoom), words: strings.zoomWords(usual: usual), ids: ids, change: onZoom)
     }
   }
 }

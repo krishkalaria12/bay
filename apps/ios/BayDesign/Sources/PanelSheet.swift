@@ -15,8 +15,8 @@ public struct SheetWords: Sendable {
 
 /// One page of a sheet: a small title centred at the top, the page's own round buttons on the right, and the rows below,
 /// scrolling when they're taller than the sheet. A page behind another has its title at the foot instead, beside the
-/// round button that goes back, where the thumb is. There's no close button: a sheet closes by a tap outside it, a drag
-/// down, or VoiceOver's escape.
+/// round button that goes back, where the thumb is; a foot of the page's own takes the title's place altogether. There's
+/// no close button: a sheet closes by a tap outside it, a drag down, or VoiceOver's escape.
 public struct PanelSheet<Content: View, Accessory: View>: View {
   private let title: String
   private let testID: String
@@ -24,6 +24,7 @@ public struct PanelSheet<Content: View, Accessory: View>: View {
   private let onClose: () -> Void
   private let onBack: (() -> Void)?
   private let header: AnyView?
+  private let foot: AnyView?
   private let accessory: Accessory
   private let content: Content
   @Environment(\.sheetModel) private var sheet
@@ -38,10 +39,11 @@ public struct PanelSheet<Content: View, Accessory: View>: View {
     var sum: CGFloat { rows > 0 ? top + rows + foot : 0 }
   }
 
-  /// `header` takes the title's place on the sheet's first page (the page menu's site, say).
+  /// `header` stands at the top in the title's place (a tab's icon and name, say). `foot` stands where the bar was, its
+  /// row as wide as the bar's, so what is in both doesn't move as the sheet comes and goes.
   public init(
     title: String, testID: String, words: SheetWords, onClose: @escaping () -> Void, onBack: (() -> Void)? = nil,
-    header: AnyView? = nil, @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder content: () -> Content
+    header: AnyView? = nil, foot: AnyView? = nil, @ViewBuilder accessory: () -> Accessory = { EmptyView() }, @ViewBuilder content: () -> Content
   ) {
     self.title = title
     self.testID = testID
@@ -49,6 +51,7 @@ public struct PanelSheet<Content: View, Accessory: View>: View {
     self.onClose = onClose
     self.onBack = onBack
     self.header = header
+    self.foot = foot
     self.accessory = accessory()
     self.content = content()
   }
@@ -57,16 +60,24 @@ public struct PanelSheet<Content: View, Accessory: View>: View {
     VStack(spacing: 0) {
       VStack(spacing: 0) {
         grabber
-        if onBack == nil { head.padding(.horizontal, Space.gutter).padding(.bottom, Space.md) }
+        if header != nil || (onBack == nil && foot == nil) { head.padding(.horizontal, Space.gutter).padding(.bottom, Space.md) }
       }
       .readHeight { heights.top = $0 }
       ScrollView {
         VStack(alignment: .leading, spacing: 0) { content }
           .padding(.horizontal, Space.gutter)
-          .padding(.bottom, onBack == nil ? Space.gutter + Space.md : Space.sm)
+          .padding(.bottom, onBack == nil && foot == nil ? Space.gutter + Space.md : Space.sm)
           .readHeight { heights.rows = $0 }
       }
-      if let onBack { foot(onBack).readHeight { heights.foot = $0 } }
+      if let foot {
+        foot
+          .padding(.horizontal, BarSize.margin - SheetModel.margin)
+          .padding(.top, Space.sm)
+          .padding(.bottom, footPadding)
+          .readHeight { heights.foot = $0 }
+      } else if let onBack {
+        titled(onBack).readHeight { heights.foot = $0 }
+      }
     }
     .onAppear { sheet?.pageAppeared(page, height: heights.sum, closeLabel: words.close) }
     .onChange(of: heights) { sheet?.pageHeight(page, $0.sum) }
@@ -101,7 +112,7 @@ public struct PanelSheet<Content: View, Accessory: View>: View {
     }
   }
 
-  private func foot(_ onBack: @escaping () -> Void) -> some View {
+  private func titled(_ onBack: @escaping () -> Void) -> some View {
     ZStack {
       name.padding(.horizontal, BarSize.button + Space.sm)
       HStack(spacing: Space.sm) {

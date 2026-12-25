@@ -236,7 +236,7 @@ struct SearchPill: View {
 }
 
 /// The icon and words of where you are.
-private struct AddressFace: View {
+struct AddressFace: View {
   @EnvironmentObject private var strings: Strings
   @Environment(\.dynamicTypeSize) private var typeSize
   let address: BarAddress

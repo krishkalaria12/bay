@@ -176,13 +176,13 @@ struct BrowserScreen: View {
       // The keyboard is no part of the screen's own edge.
       .ignoresSafeArea(.keyboard, edges: .bottom)
     )
-    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link || browser.panel == .spaceOverview ? 0.9 : 0.62) {
+    .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .page || browser.panel == .link || browser.panel == .spaceOverview ? 0.9 : 0.62) {
       Group {
         switch browser.panel {
         case .translation:
           if let page = browser.translations[app.activeTabId] { TranslationPanel(browser: browser, page: page).id(page.id) }
         case .page:
-          PageMenu(browser: browser, onSettings: onSettings, onChecks: onChecks)
+          MenuSheet(browser: browser, onSettings: onSettings, onChecks: onChecks)
         case .spaceOverview:
           SpaceOverview(browser: browser)
         case .spaceEdit:
@@ -198,7 +198,7 @@ struct BrowserScreen: View {
         case .import:
           ImportPanel(browser: browser)
         case .siteSettings:
-          SiteSettingsPanel(browser: browser, onSettings: onSettings)
+          MenuSheet(browser: browser, first: .site, onSettings: onSettings)
         case .link:
           if let link = browser.link { LinkMenu(browser: browser, link: link) }
         case .pin:
