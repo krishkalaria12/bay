@@ -190,7 +190,7 @@ struct TabSwitcher: View {
       }
     }
     .onDisappear {
-      if browser.overlay != .tabs { resetSwitcher() }
+      if !browser.tabsUp { resetSwitcher() }
     }
     .modifier(PinHomeConfirmation(browser: browser))
     .baySheet(isPresented: Binding(get: { browser.groupDraft != nil }, set: { if !$0 { browser.groupDraft = nil } })) {

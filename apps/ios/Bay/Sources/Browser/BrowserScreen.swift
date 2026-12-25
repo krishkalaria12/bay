@@ -36,6 +36,7 @@ struct BrowserScreen: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   @Environment(\.colorScheme) private var scheme
+  @Environment(\.accessibilityReduceMotion) private var reduced
   @ObservedObject var browser: BrowserModel
   let onSettings: () -> Void
   /// The stand-in check screens, for testing.
@@ -63,7 +64,7 @@ struct BrowserScreen: View {
       }
       // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
-        let shown = browser.hasPage && browser.overlay != .tabs && !browser.covered
+        let shown = browser.hasPage && !browser.tabsUp && !browser.covered
         ReadingPages(
           browser: browser, bar: browser.bar, shown: shown, readable: browser.overlay != .search && !browser.tabChoicesLocked,
           stays: browser.barStays, safeBottom: safeBottom)
@@ -78,7 +79,7 @@ struct BrowserScreen: View {
           .opacity(shown ? 1 : 0)
           .allowsHitTesting(shown)
       }
-      if browser.overlay == .tabs {
+      if browser.tabsUp {
         // In from a page, the page shrinks into its card as the switcher comes up behind it; back to a page, the card
         // grows into it as the switcher falls away.
         let shownSwitcher = switcherRevealed && browser.zoom == nil
@@ -89,6 +90,9 @@ struct BrowserScreen: View {
           // Only falling away: coming up it keeps its size, so the cards are where the page reads them to land.
           .scaleEffect(browser.zoom == nil ? 1 : Self.switcherFrom)
           .animation(Motion.open.animation, value: browser.zoom == nil)
+          // Search's keyboard comes over it, not under it.
+          .ignoresSafeArea(.keyboard)
+          .accessibilityHidden(browser.overlay == .search)
           .onAppear(perform: revealSwitcher)
         if let tab = browser.opening {
           TabMorph(
@@ -100,12 +104,13 @@ struct BrowserScreen: View {
         if browser.fullscreen || browser.activePair == nil, let tab = browser.activeTab {
           PageRecovery(browser: browser, tab: tab)
         }
-      } else if browser.overlay == .none {
+      } else {
         startScreen.environment(\.colorScheme, wallpaperScheme)
           .padding(.top, safeTop)
           .padding(.bottom, safeBottom)
           .givesWay(to: browser.tabSwipe) { WallpaperView(id: app.preferences.wallpaper) }
           .ignoresSafeArea(edges: [.top, .bottom])
+          .accessibilityHidden(browser.overlay == .search)
           .offset(x: browser.spaceSlide)
       }
       if browser.overlay == .none {
@@ -120,10 +125,14 @@ struct BrowserScreen: View {
       if browser.locked, browser.activeTab?.private == true, browser.overlay == .none {
         PrivateLockView(onUnlock: browser.unlock)
       }
-      if browser.overlay != .search {
-        BarStack(browser: browser)
-          .padding(.bottom, browser.find == nil ? BarSize.clearance(above: safeBottom) - safeBottom : BarSize.bottom)
-      }
+      BarStack(browser: browser)
+        .padding(.bottom, browser.find == nil ? BarSize.clearance(above: safeBottom) - safeBottom : BarSize.bottom)
+        // Search takes the pill along and leaves the rest where it is, fading, to come back to.
+        .opacity(browser.overlay == .search ? 0 : 1)
+        .animation(reduced ? Motion.fade : .easeOut(duration: Motion.exitDuration), value: browser.overlay == .search)
+        .allowsHitTesting(browser.overlay != .search)
+        .accessibilityHidden(browser.overlay == .search)
+        .ignoresSafeArea(browser.searching == nil ? [] : .keyboard, edges: .bottom)
       if browser.fullscreen {
         // The screen's bottom edge on a fullscreen site: a tap brings the bar back for a moment.
         Color.clear
@@ -138,13 +147,10 @@ struct BrowserScreen: View {
           .accessibilityHint(Text(verbatim: strings.t("site.fullscreen.note")))
           .accessibilityIdentifier("fullscreen-edge")
       }
-      if browser.overlay == .search {
-        SearchCard(
-          browser: browser, initialText: browser.searchInNewTab ? "" : (browser.activeTab?.url ?? ""),
-          // A new tab starts as a normal one unless asked for private; editing a private tab's address stays private.
-          privately: browser.searchPrivately || (!browser.searchInNewTab && (browser.activeTab?.private ?? false)),
-          onSettings: onSettings)
-        .environment(\.colorScheme, searchOverDarkPage ? .dark : scheme)
+      if let session = browser.searching {
+        SearchCard(browser: browser, session: session, safeBottom: safeBottom, onSettings: onSettings)
+          .equatable()
+          .transition(.identity)
       }
       Group {
         if browser.drawerOpen {
@@ -263,12 +269,6 @@ struct BrowserScreen: View {
     DispatchQueue.main.async {
       withAnimation(Motion.settle.animation) { switcherRevealed = true }
     }
-  }
-
-  /// Search opened over a dark page is dark too, so the sheet doesn't glare over it.
-  private var searchOverDarkPage: Bool {
-    guard browser.searchKeepsPage, let rgb = browser.pageColors[app.activeTabId], rgb.count >= 3 else { return false }
-    return isDarkColor(red: rgb[0], green: rgb[1], blue: rgb[2])
   }
 
   /// The strip behind the status bar, in the colour at the top of the page, so the page seems to run under it.

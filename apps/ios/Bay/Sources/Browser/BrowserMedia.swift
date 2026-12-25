@@ -14,7 +14,7 @@ extension BrowserModel {
 
   /// Media from a site with its mini player turned off pauses once its tab is left (another tab, or the tab view).
   func pauseMediaLeft() {
-    let onScreen = overlay != .tabs && hasPage ? app.activeTabId : nil
+    let onScreen = !tabsUp && hasPage ? app.activeTabId : nil
     let tabs = app.allTabs
     let other = onScreen == nil ? nil : companionId
     for (id, state) in media where state.report.playing && id != onScreen && id != other {

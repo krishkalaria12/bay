@@ -95,7 +95,11 @@ final class BrowserModel: ObservableObject {
 
   let app: AppModel
   let strings: Strings
-  @Published var overlay: Overlay = .none
+  @Published var overlay: Overlay = .none {
+    didSet {
+      if oldValue == .search, overlay != .search { searchLeft() }
+    }
+  }
   @Published var panel: Panel? {
     didSet {
       // The prompts sheet swiped away (or covered by another): the page's question is cancelled.
@@ -153,15 +157,12 @@ final class BrowserModel: ObservableObject {
   @Published var media: [String: TabMedia] = [:]
   /// Private tabs are covered once Bay has been in the background, until the owner unlocks them.
   @Published var locked = false
-  /// The search was started for a new tab (from the switcher) rather than for the page on screen.
-  @Published var searchInNewTab = false
-  @Published var searchPrivately = false
-  /// The search opened over a page, which stays frosted behind it.
-  @Published var searchKeepsPage = false
+  /// The search that's up, kept while it goes back into the bar.
+  @Published var searching: SearchSession?
+  var searchEnd: Task<Void, Never>?
+  var searchDraft: SearchDraft?
   /// The tab a swipe past the last one left, and the empty one it made: going nowhere from there takes it away again.
-  private var swipedFrom: (tab: String, new: String)?
-  /// The search card starts listening as it opens: the widget's microphone (C7).
-  @Published var searchListening = false
+  var swipedFrom: (tab: String, new: String)?
   /// What each loaded page last reported.
   @Published var navigation: [String: NavigationState] = [:]
   /// Two panes can fail independently, including while the other one has focus.
@@ -350,27 +351,6 @@ final class BrowserModel: ObservableObject {
 
   // MARK: Actions
 
-  func search(inNewTab: Bool, privately: Bool = false, listening: Bool = false) {
-    searchInNewTab = inNewTab
-    searchPrivately = privately
-    searchListening = listening
-    searchKeepsPage = !inNewTab || (overlay == .none && hasPage)
-    overlay = .search
-  }
-
-  /// The address in the bar: over a page it's that page's to edit, and going somewhere stays in its tab. Over the start
-  /// page it searches in that tab.
-  func searchFromBar() {
-    if hasPage { count(.addressEdit) }
-    search(inNewTab: false)
-  }
-
-  /// + searches for a new tab, which is only made on going somewhere.
-  func searchNewTab(privately: Bool) {
-    if !privately { count(.newTabSearch) }
-    search(inNewTab: true, privately: privately)
-  }
-
   /// Swiped to the tab beside this one, or gone there by its name.
   func swiped(to tab: BrowserTab) {
     app.dispatch(.tipSeen(id: .bar))
@@ -378,64 +358,14 @@ final class BrowserModel: ObservableObject {
     activate(tab.id)
   }
 
-  /// Swiped past the last tab: a new tab, its search up.
-  func swipedToNewTab() {
-    app.dispatch(.tipSeen(id: .bar))
-    let before = app.activeTabId
-    let privately = activeTab?.private ?? false
-    capture(before)
-    openTab("", privately: privately)
-    search(inNewTab: false, privately: privately)
-    swipedFrom = (before, app.activeTabId)
-  }
-
-  func dismissSearch() {
-    overlay = .none
-    if !searchInNewTab, hasPage { count(.addressDismissed) }
-    guard let swipedFrom else { return }
-    self.swipedFrom = nil
-    guard app.activeTabId == swipedFrom.new, activeTab?.url.isEmpty == true else { return }
-    activate(swipedFrom.tab)
-    close(swipedFrom.new)
-  }
-
   /// Counts how the bar is used, never from a private tab.
-  private func count(_ action: BrowserAction) {
+  func count(_ action: BrowserAction) {
     guard activeTab?.private != true else { return }
     app.telemetry.browserAction(action: action, nowMs: AppModel.now())
   }
 
-  /// There is something to paste. Asking this doesn't read it, so iOS doesn't ask either.
-  var clipboardHasText: Bool { UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs }
-
-  /// Goes to the copied address in this tab, or searches for the copied words.
-  func pasteAndGo() {
-    guard let text = UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString, let tab = activeTab,
-          let url = addressFor(input: text, engine: engine) else { return }
-    navigate(tab.id, url)
-  }
-
   /// The tab closed last in this space.
   var lastClosed: String? { app.store.archive(spaceId: app.activeSpaceId).max { $0.closedAt < $1.closedAt }?.tab.id }
-
-  func open(_ target: OpenTarget, privately: Bool) {
-    overlay = .none
-    swipedFrom = nil
-    switch target {
-    case .tab(let id): activate(id)
-    case .archived(let id): restore(id)
-    case .url(let url):
-      // The tab showing takes the page unless the search was for a new tab, or private mode changed.
-      let active = activeTab
-      if let active, !searchInNewTab || !hasPage, active.private == privately {
-        navigate(active.id, url)
-        return
-      }
-      let emptyTab = hasPage ? nil : active?.id
-      openTab(url, privately: privately)
-      if let emptyTab { close(emptyTab) }
-    }
-  }
 
   func navigate(_ tabId: String, _ url: String) {
     if views[tabId] == nil {
@@ -803,7 +733,7 @@ final class BrowserModel: ObservableObject {
   /// Something private is on screen: a private tab, the tab view with private cards, or a private search. Bay is
   /// covered as it leaves then, so the app switcher's picture doesn't show it (PrivacyShield).
   var privateShowing: Bool {
-    activeTab?.private == true || (overlay == .tabs && switcherTabs.contains(where: \.private)) || (overlay == .search && searchPrivately)
+    activeTab?.private == true || (tabsUp && switcherTabs.contains(where: \.private)) || (overlay == .search && searching?.privately == true)
   }
 
   /// Face ID, Touch ID or the passcode unlocks the private tabs.

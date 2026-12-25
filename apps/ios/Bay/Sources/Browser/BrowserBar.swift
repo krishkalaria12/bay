@@ -10,7 +10,7 @@ struct BrowserBar: View {
 
   var body: some View {
     Group {
-      if browser.overlay == .tabs {
+      if browser.tabsUp {
         TabViewBar(browser: browser)
       } else {
         PageBar(browser: browser, menu: browser.holdMenu)
@@ -146,6 +146,9 @@ private struct AddressPill: View {
     .clipShape(Capsule())
     .bayGlass(Capsule(), tint: privately ? PrivateColor.surface : nil)
     .elevation(.floating)
+    // Search's field is this pill grown, and draws it from the first frame to the last.
+    .opacity(browser.searching == nil ? 1 : 0)
+    .animation(nil, value: browser.searching == nil)
     .modifier(LoadingSpoken(tab: app.activeTabId, loading: browser.hasPage && browser.activeNavigation.isLoading))
   }
 
@@ -184,6 +187,30 @@ private struct AddressPill: View {
   }
 }
 
+/// The pill as search leaves it and comes back to it: its look alone. A tap on it on its way back brings the field up
+/// again.
+struct SearchPill: View {
+  @EnvironmentObject private var app: AppModel
+  @ObservedObject var browser: BrowserModel
+
+  var body: some View {
+    let privately = browser.activeTab?.private ?? false
+    let url = browser.hasPage && !browser.tabChoicesLocked ? browser.activeUrl : ""
+    let preferences = app.preferences
+    let address = barAddress(
+      url: url, customUrl: preferences.searchEngineId == "custom" ? preferences.customSearchUrl : nil, privately: privately)
+    HStack(spacing: 0) {
+      AddressFace(address: address, url: url)
+      BayIconView(.more, size: IconSize.control, weight: .medium).frame(width: BarSize.button, height: BarSize.button)
+    }
+    .frame(height: BarSize.button)
+    .bayGlass(Capsule(), tint: privately ? PrivateColor.surface : nil)
+    .elevation(.floating)
+    .onTapGesture(perform: browser.searchFromBar)
+    .accessibilityHidden(true)
+  }
+}
+
 /// The icon and words of where you are.
 private struct AddressFace: View {
   @EnvironmentObject private var strings: Strings
@@ -194,7 +221,7 @@ private struct AddressFace: View {
   var body: some View {
     let empty = address.text.isEmpty
     HStack(spacing: Space.sm) {
-      icon
+      AddressIcon(address: address, url: url)
       Text(verbatim: empty ? strings.t("search.placeholder") : address.text)
         .font(.system(size: size, weight: .medium))
         .foregroundColor(empty ? BayColor.muted : BayColor.foreground)
@@ -212,8 +239,14 @@ private struct AddressFace: View {
   private var size: CGFloat {
     min(TextVariant.callout.scaledSize(typeSize), TextVariant.callout.size * BarSize.textMaxScale)
   }
+}
 
-  @ViewBuilder private var icon: some View {
+/// The icon of where you are: the site's own, or what there is to know before it.
+struct AddressIcon: View {
+  let address: BarAddress
+  let url: String
+
+  var body: some View {
     switch address.icon {
     case .site: SiteIcon(url: url, size: IconSize.row, bare: true)
     case .private: BayIconView(.private, size: IconSize.row)

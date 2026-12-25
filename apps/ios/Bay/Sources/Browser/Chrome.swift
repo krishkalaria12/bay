@@ -278,3 +278,13 @@ struct PageErrorView: View {
     .accessibilityIdentifier("page-error")
   }
 }
+
+/// A shape with only some corners rounded, the top ones unless told (iOS 15 has no UnevenRoundedRectangle).
+struct RoundedCornerShape: Shape {
+  let radius: CGFloat
+  var corners: UIRectCorner = [.topLeft, .topRight]
+
+  func path(in rect: CGRect) -> Path {
+    Path(UIBezierPath(roundedRect: rect, byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius)).cgPath)
+  }
+}

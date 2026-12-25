@@ -269,11 +269,13 @@ extension BrowserModel {
     }
   }
 
-  /// A pin's page: its tab in the space when one is open there, else a new one.
+  /// A pin's page: its tab in the space when one is open there, else a new one. An empty tab it's opened from goes.
   func openPin(_ site: PinnedSite) {
     guard site.spaceId == app.activeSpaceId else { return }
     if let open = app.pinTabs[site.id] {
+      let blank = activeTab.flatMap { $0.url.isEmpty && !$0.private && $0.id != open ? $0.id : nil }
       activate(open)
+      if let blank { close(blank) }
       return
     }
     overlay = .none

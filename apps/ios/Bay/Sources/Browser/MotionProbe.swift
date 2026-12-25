@@ -111,7 +111,8 @@ private final class MotionCapture {
       // suggestion strip above them in the keyboard's actual occupied area.
       let keyboard = root.convert(root.keyboardLayoutGuide.layoutFrame, to: window)
       guard keyboard.height > window.safeAreaInsets.bottom else { return }
-      frames.append(["ms": elapsed, "gap": keyboard.minY - row.maxY - SearchSheet.bottomInset])
+      // The field stands between the two, so this is how far the row is from its place over it.
+      frames.append(["ms": elapsed, "gap": keyboard.minY - row.maxY - SearchSheet.gap * 2 - BarSize.button])
       return
     }
     guard let bar = position("bar"),
