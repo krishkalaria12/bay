@@ -116,8 +116,9 @@ class MainActivity : ComponentActivity(), EngineHost {
         // Brought back after the system let it go, the activity has its launch intent again: answered the first time.
         if (savedInstanceState == null) receive(intent)
         setContent {
-            // The stand-in screens (the engine check, the store check) behind a long press on Settings, in debug builds.
-            var checks by remember { mutableStateOf<String?>(null) }
+            // The stand-in screens (the engine check, the store check, the parts gallery) in debug builds, behind a long
+            // press on Settings or straight from a computer: `adb shell am start -n <app> --es checks gallery`.
+            var checks by remember { mutableStateOf(if (BuildConfig.DEBUG) intent.getStringExtra("checks") else null) }
             // No picture in recents while something private is on screen. Recents shows Bay live at first, with Bay still
             // resumed but no longer focused: the private cover stands in for the screen then.
             val hidden = browser.privateShowing
@@ -127,7 +128,8 @@ class MainActivity : ComponentActivity(), EngineHost {
             BayTheme(dark = isSystemInDarkTheme()) {
                 Box(Modifier.semantics { testTagsAsResourceId = true }) {
                     when (checks) {
-                        "store" -> StoreCheck(model, strings, openEngine = { checks = "engine" }, close = { checks = null })
+                        "store" -> StoreCheck(model, strings, openEngine = { checks = "engine" }, openGallery = { checks = "gallery" }, close = { checks = null })
+                        "gallery" -> DesignGallery(strings, close = { checks = "store" })
                         "engine" -> EngineCheck(model, close = { checks = "store" })
                         else -> {
                             BrowserScreen(browser, strings, onSettings = settings::open, onChecks = if (BuildConfig.DEBUG) ({ checks = "store" }) else null)
@@ -258,7 +260,7 @@ class MainActivity : ComponentActivity(), EngineHost {
  */
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
-private fun StoreCheck(model: AppModel, strings: Strings, openEngine: () -> Unit, close: () -> Unit) {
+private fun StoreCheck(model: AppModel, strings: Strings, openEngine: () -> Unit, openGallery: () -> Unit, close: () -> Unit) {
     BackHandler(onBack = close)
     Column(
         modifier = Modifier.fillMaxSize().safeDrawingPadding().padding(16.dp).semantics { testTagsAsResourceId = true },
@@ -306,6 +308,11 @@ private fun StoreCheck(model: AppModel, strings: Strings, openEngine: () -> Unit
         BasicText(
             "Engine check",
             modifier = Modifier.testTag("engine-check").clickable(onClick = openEngine),
+            style = TextStyle(fontSize = 17.sp, color = Color(0xFF3478F6)),
+        )
+        BasicText(
+            "Design gallery",
+            modifier = Modifier.testTag("design-gallery-open").clickable(onClick = openGallery),
             style = TextStyle(fontSize = 17.sp, color = Color(0xFF3478F6)),
         )
         BasicText(
