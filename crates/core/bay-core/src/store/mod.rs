@@ -1,11 +1,13 @@
 //! The browser store: the browsing state, every change to it, and reading it back from disk.
 
 pub mod bookmarks;
+mod cards;
 mod close;
 mod edit;
 mod feeds;
 mod grid;
 mod pairs;
+pub use cards::{CardTitle, TabGridPlacement, card_titles, tab_grid_columns, tab_grid_placement};
 pub use close::TabClose;
 pub use edit::TabEdit;
 pub mod handle;
