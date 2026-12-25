@@ -29,50 +29,6 @@ extension BrowserModel {
     if activeTab?.private == false { app.telemetry.browserAction(action: .spaceMove, nowMs: AppModel.now()) }
   }
 
-  /// Opens the switcher. From a page, a fresh picture is taken first, if it comes quickly, so the page that shrinks into
-  /// its card is the page as it is now.
-  func showTabs() {
-    guard hasPage, let tab = activeTab, !UIAccessibility.isReduceMotionEnabled else {
-      if hasPage { capture(app.activeTabId) }
-      overlay = .tabs
-      return
-    }
-    guard openingTask == nil else { return }
-    openingTask = Task { [weak self] in
-      guard let self else { return }
-      await self.captureNow(tab.id, waiting: Self.openPictureWait)
-      self.opening = self.app.tabs.first { $0.id == tab.id } ?? tab
-      self.overlay = .tabs
-      self.openingTask = nil
-    }
-  }
-
-  func openingDone() {
-    opening = nil
-  }
-
-  /// How long opening the switcher waits for a fresh picture of the page before shrinking the last one.
-  static let openPictureWait: UInt64 = 400_000_000
-
-  /// Takes the tab's picture, waiting at most `waiting` nanoseconds for it; one that comes later still lands.
-  func captureNow(_ tabId: String, waiting: UInt64) async {
-    guard let task = captureTask(tabId) else { return }
-    // Awaiting an unstructured task in a task group would still wait for it
-    // when leaving the group. The switcher cannot block behind a queued capture.
-    let completion = AsyncStream<Void> { continuation in
-      let timer = Task {
-        try? await Task.sleep(nanoseconds: waiting)
-        continuation.finish()
-      }
-      Task {
-        await task.value
-        timer.cancel()
-        continuation.finish()
-      }
-    }
-    for await _ in completion {}
-  }
-
   /// Takes the tab's picture for the switcher now. Private tabs and failed pages keep none.
   func capture(_ tabId: String) {
     _ = captureTask(tabId)
@@ -294,4 +250,21 @@ extension BrowserModel {
     app.dispatch(.restoreTab(id: id, restoredId: UUID().uuidString, now: AppModel.now()))
     refreshMounted()
   }
+}
+
+/// Waits for `task`, but no longer than `limit` nanoseconds; the task itself goes on.
+func finished(_ task: Task<Void, Never>, within limit: UInt64) async {
+  // Awaiting an unstructured task in a task group would still wait for it when leaving the group.
+  let completion = AsyncStream<Void> { continuation in
+    let timer = Task {
+      try? await Task.sleep(nanoseconds: limit)
+      continuation.finish()
+    }
+    Task {
+      await task.value
+      timer.cancel()
+      continuation.finish()
+    }
+  }
+  for await _ in completion {}
 }

@@ -37,20 +37,23 @@ struct BrowserScreen: View {
   @EnvironmentObject private var app: AppModel
   @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduced
-  @ObservedObject var browser: BrowserModel
-  let onSettings: () -> Void
+  @ObservedObject private var browser: BrowserModel
+  @ObservedObject private var lift: TabLift
+  private let onSettings: () -> Void
   /// The stand-in check screens, for testing.
-  var onChecks: (() -> Void)?
+  private let onChecks: (() -> Void)?
 
   /// The screen's bottom safe area (the home indicator), which the bar sits above.
   @State private var safeBottom: CGFloat = 0
   /// The status bar's part of the screen, which pages stay under.
   @State private var safeTop: CGFloat = 0
-  /// The switcher has come up: from a page it fades in behind the page shrinking into its card.
-  @State private var switcherRevealed = true
 
-  /// How small the switcher goes as a card grows back into its page.
-  private static let switcherFrom: CGFloat = 0.94
+  init(browser: BrowserModel, onSettings: @escaping () -> Void, onChecks: (() -> Void)? = nil) {
+    self.browser = browser
+    lift = browser.lift
+    self.onSettings = onSettings
+    self.onChecks = onChecks
+  }
 
   private var wallpaperScheme: ColorScheme {
     app.wallpaperDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
@@ -62,9 +65,19 @@ struct BrowserScreen: View {
       if #available(iOS 18, *), let page = browser.translations[app.activeTabId] {
         TranslationWorker(browser: browser, page: page).id(page.id)
       }
-      // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
+      // The tab view stands behind the page, which gives way to it on its way into its card.
+      if browser.tabsUp || lift.revealed {
+        WallpaperView(id: app.preferences.wallpaper)
+        TabSwitcher(browser: browser, onSettings: onSettings)
+          .environment(\.colorScheme, wallpaperScheme)
+          .allowsHitTesting(browser.tabsUp)
+          // Search's keyboard comes over it, not under it.
+          .ignoresSafeArea(.keyboard)
+          .unspoken(browser.overlay != .tabs)
+      }
+      // The pages stay in place under the tab view, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
-        let shown = browser.hasPage && !browser.tabsUp && !browser.covered
+        let shown = browser.hasPage && !browser.covered && pageOut
         ReadingPages(
           browser: browser, bar: browser.bar, shown: shown, readable: browser.overlay != .search && !browser.tabChoicesLocked,
           stays: browser.barStays, safeBottom: safeBottom)
@@ -74,53 +87,35 @@ struct BrowserScreen: View {
           // The strip over the page goes with it, so a page giving way takes its whole screen along.
           .overlay(alignment: .top) { if shown { statusStrip } }
           .givesWay(to: browser.tabSwipe)
+          .lifted(browser)
           .ignoresSafeArea(edges: browser.find == nil ? [.top, .bottom] : .top)
           .offset(x: browser.spaceSlide)
           .opacity(shown ? 1 : 0)
-          .allowsHitTesting(shown)
+          .allowsHitTesting(shown && lift.carried == nil)
       }
-      if browser.tabsUp {
-        // In from a page, the page shrinks into its card as the switcher comes up behind it; back to a page, the card
-        // grows into it as the switcher falls away.
-        let shownSwitcher = switcherRevealed && browser.zoom == nil
-        WallpaperView(id: app.preferences.wallpaper)
-        TabSwitcher(browser: browser, onSettings: onSettings)
-          .environment(\.colorScheme, wallpaperScheme)
-          .opacity(shownSwitcher ? 1 : 0)
-          // Only falling away: coming up it keeps its size, so the cards are where the page reads them to land.
-          .scaleEffect(browser.zoom == nil ? 1 : Self.switcherFrom)
-          .animation(Motion.open.animation, value: browser.zoom == nil)
-          // Search's keyboard comes over it, not under it.
-          .ignoresSafeArea(.keyboard)
-          .unspoken(browser.overlay == .search)
-          .onAppear(perform: revealSwitcher)
-        if let tab = browser.opening {
-          TabMorph(
-            tab: tab, color: browser.pageColors[tab.id], wallpaper: app.preferences.wallpaper, card: { [browser] in browser.cardFrame(for: tab.id) },
-            shrinking: true, onDone: browser.openingDone)
-        }
-      } else if browser.hasPage {
+      if browser.hasPage {
         // A pair presents its own covers below the header, one per affected pane.
-        if browser.fullscreen || browser.activePair == nil, let tab = browser.activeTab {
+        if browser.fullscreen || browser.activePair == nil, !browser.tabsUp, let tab = browser.activeTab {
           PageRecovery(browser: browser, tab: tab)
         }
-      } else {
+      } else if pageOut {
         startScreen.environment(\.colorScheme, wallpaperScheme)
           .padding(.top, safeTop)
           .padding(.bottom, safeBottom)
           .givesWay(to: browser.tabSwipe) { WallpaperView(id: app.preferences.wallpaper) }
+          .background { if lift.carried != nil { WallpaperView(id: app.preferences.wallpaper) } }
+          .lifted(browser)
           .ignoresSafeArea(edges: [.top, .bottom])
+          .allowsHitTesting(lift.carried == nil)
           .unspoken(browser.overlay == .search)
           .offset(x: browser.spaceSlide)
       }
       if browser.overlay == .none {
-        TabCoverLayer(browser: browser, swipe: browser.tabSwipe).offset(x: browser.spaceSlide)
+        TabCoverLayer(browser: browser, swipe: browser.tabSwipe).lifted(browser).offset(x: browser.spaceSlide)
         TabSwipeLayer(browser: browser, wallpaperScheme: wallpaperScheme, safeTop: safeTop)
       }
-      if let zoom = browser.zoom {
-        TabMorph(
-          tab: zoom.tab, color: browser.pageColors[zoom.tab.id], wallpaper: app.preferences.wallpaper, card: { zoom.frame }, shrinking: false,
-          onDone: browser.zoomFinished)
+      if case .picture(let tab) = lift.carried {
+        LiftedPicture(browser: browser, tab: tab).id(tab.id)
       }
       if browser.locked, browser.activeTab?.private == true, browser.overlay == .none {
         PrivateLockView(onUnlock: browser.unlock)
@@ -172,14 +167,9 @@ struct BrowserScreen: View {
     .background(
       GeometryReader { proxy in
         Color.clear
-          .onAppear {
-            safeBottom = proxy.safeAreaInsets.bottom
-            safeTop = proxy.safeAreaInsets.top
-            measured(proxy.size.width)
-          }
-          .onChange(of: proxy.size.width) { measured($0) }
-          .onChange(of: proxy.safeAreaInsets.bottom) { safeBottom = $0 }
-          .onChange(of: proxy.safeAreaInsets.top) { safeTop = $0 }
+          .onAppear { measured(proxy) }
+          .onChange(of: proxy.size) { _ in measured(proxy) }
+          .onChange(of: proxy.safeAreaInsets) { _ in measured(proxy) }
       }
       // The keyboard is no part of the screen's own edge.
       .ignoresSafeArea(.keyboard, edges: .bottom)
@@ -254,21 +244,20 @@ struct BrowserScreen: View {
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
   }
 
-  private func measured(_ width: CGFloat) {
-    browser.updatePairWidth(width)
-    browser.tabSwipe.width = width
+  private func measured(_ proxy: GeometryProxy) {
+    let (size, insets) = (proxy.size, proxy.safeAreaInsets)
+    safeBottom = insets.bottom
+    safeTop = insets.top
+    browser.updatePairWidth(size.width)
+    browser.tabSwipe.width = size.width
+    lift.screen = CGSize(width: size.width, height: size.height + insets.top + insets.bottom)
+    lift.safeTop = insets.top
   }
 
-  /// The switcher comes up behind the page shrinking into its card; opened any other way it's simply there.
-  private func revealSwitcher() {
-    guard browser.opening != nil else {
-      switcherRevealed = true
-      return
-    }
-    switcherRevealed = false
-    DispatchQueue.main.async {
-      withAnimation(Motion.settle.animation) { switcherRevealed = true }
-    }
+  /// The page is on the screen, or on its way between it and its card.
+  private var pageOut: Bool {
+    if case .page = lift.carried { return true }
+    return !browser.tabsUp
   }
 
   /// The strip behind the status bar, in the colour at the top of the page, so the page seems to run under it.

@@ -93,22 +93,4 @@ extension BrowserModel {
     updateMediaSession()
     if report.playing { pauseMediaLeft() }
   }
-
-  /// A card picked in the switcher grows into its page (`TabMorph`).
-  func pick(_ tab: BrowserTab, frame: CGRect) {
-    guard zoom == nil else { return }
-    guard !UIAccessibility.isReduceMotionEnabled else {
-      activate(tab.id)
-      if !tab.url.isEmpty { tabSwipe.cover(tab) }
-      return
-    }
-    zoom = (tab, frame)
-  }
-
-  func zoomFinished() {
-    guard let zoom else { return }
-    self.zoom = nil
-    activate(zoom.tab.id)
-    if !zoom.tab.url.isEmpty { tabSwipe.cover(zoom.tab) }
-  }
 }

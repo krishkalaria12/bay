@@ -77,11 +77,31 @@ final class BarTests: XCTestCase {
   }
 
   func testDraggingTheBarUpOpensTheTabs() {
-    XCTAssertTrue(TabDrag.lifts(up: 96, speed: 0))
-    XCTAssertTrue(TabDrag.lifts(up: 40, speed: 600))
-    XCTAssertFalse(TabDrag.lifts(up: 40, speed: 200))
-    XCTAssertFalse(TabDrag.lifts(up: 20, speed: 900))
-    XCTAssertFalse(TabDrag.lifts(up: 120, speed: -400))
+    XCTAssertTrue(TabLift.opens(up: 96, speed: 0))
+    XCTAssertTrue(TabLift.opens(up: 40, speed: 600))
+    XCTAssertFalse(TabLift.opens(up: 40, speed: 200))
+    XCTAssertFalse(TabLift.opens(up: 20, speed: 900))
+    XCTAssertFalse(TabLift.opens(up: 120, speed: -400))
+  }
+
+  func testThePageShrinksFromTheScreenIntoItsCard() {
+    let card = CGRect(x: 20, y: 500, width: 100, height: 132)
+    let lift = { LiftPlace(place: $0, card: card, screen: CGSize(width: 400, height: 800), safeTop: 60) }
+    let page = lift(0)
+    XCTAssertEqual(page.frame, CGRect(x: 0, y: 0, width: 400, height: 800))
+    XCTAssertEqual(page.visible, page.frame)
+    XCTAssertEqual(page.radius, 0)
+    let landed = lift(1)
+    XCTAssertEqual(landed.frame, card)
+    XCTAssertEqual(landed.scale, 0.25)
+    // The strip behind the status bar stays out of the card, and what is left has the card's shape.
+    XCTAssertEqual(landed.visible, CGRect(x: 0, y: 60, width: 400, height: 528))
+  }
+
+  func testAPageWithoutACardFadesAway() {
+    let lift = LiftPlace(place: 1, card: nil, screen: CGSize(width: 400, height: 800), safeTop: 60)
+    XCTAssertEqual(lift.opacity, 0)
+    XCTAssertEqual(lift.frame, CGRect(x: 100, y: 200, width: 200, height: 400))
   }
 
   func testASlidingFingerPicksTheLineItIsOn() {

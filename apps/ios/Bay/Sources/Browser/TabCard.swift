@@ -26,6 +26,7 @@ struct TabCard: View {
   let height: CGFloat
   let active: Bool
   @ObservedObject var browser: BrowserModel
+  @ObservedObject var lift: TabLift
   let groupColor: Color?
   @ObservedObject var cardDrag: TabDrop
   @GestureState private var carrying = false
@@ -69,7 +70,7 @@ struct TabCard: View {
             if selecting {
               if selectable { browser.toggleSelection([tab.id]) }
             } else {
-              browser.pick(tab, frame: frame)
+              lift.pick(tab)
             }
           }
         } label: {
@@ -117,7 +118,7 @@ struct TabCard: View {
         }
         #endif
         // While the page shrinks into this card, or grows out of it, the page is the card.
-        .opacity(browser.opening?.id == tab.id || browser.zoom?.tab.id == tab.id ? 0 : 1)
+        .opacity(lift.holds(tab.id) ? 0 : 1)
         if selecting {
           if selectable {
             Image(systemName: marked ? "checkmark.circle.fill" : "circle")

@@ -98,6 +98,7 @@ final class BrowserModel: ObservableObject {
   @Published var overlay: Overlay = .none {
     didSet {
       if oldValue == .search, overlay != .search { searchLeft() }
+      if oldValue != overlay { lift.overlayChanged() }
     }
   }
   @Published var panel: Panel? {
@@ -130,8 +131,6 @@ final class BrowserModel: ObservableObject {
   var requestTimer: Task<Void, Never>?
   /// A screen of its own (Settings) is over the browser: no page is active, and VoiceOver skips them.
   @Published var covered = false
-  /// A card growing into its page: the tab and where its card sat on screen.
-  @Published var zoom: (tab: BrowserTab, frame: CGRect)?
   @Published var toast: ToastMessage?
   @Published var topNote: TopNote?
   /// The bookmarks drawer is out, opened on `drawerFolder` when it has one.
@@ -145,6 +144,7 @@ final class BrowserModel: ObservableObject {
   let bar = BarMotion()
   let holdMenu = HoldMenu()
   private(set) lazy var tabSwipe = TabSwipe(self)
+  private(set) lazy var lift = TabLift(self)
   /// A field in the page has the keyboard: the bar steps aside until it closes.
   @Published private(set) var pageTyping = false
   private var keyboard: Set<AnyCancellable> = []
@@ -285,9 +285,6 @@ final class BrowserModel: ObservableObject {
   /// Where each tab's card sits in the switcher, on screen: the page shrinks into it and grows out of it.
   var cardFrames: [String: CGRect] = [:]
   var stackFrames: [String: CGRect] = [:]
-  /// The page shrinking into its card as the switcher opens, until it lands (`openingDone`).
-  @Published var opening: BrowserTab?
-  var openingTask: Task<Void, Never>?
   /// Where a space switched to from a page starts, beside the screen on the side its space sits; slid to 0 at once.
   @Published var spaceSlide: CGFloat = 0
   /// A tab card being dragged in the tab view: the space in the bar it's over, which lights up and takes it when let go.

@@ -33,8 +33,8 @@ struct TabsButton: View {
     return Button {
       // A hold's lift comes as a tap too, before or just after the hold ends.
       guard !sliding, Date().timeIntervalSince(holdEnded) > 0.4 else { return }
-      if !privately { app.telemetry.browserAction(action: .tabsTap, nowMs: AppModel.now()) }
-      browser.showTabs()
+      browser.count(.tabsTap)
+      browser.lift.open()
     } label: {
       TabStack(browser: browser, count: count)
         .frame(width: BarSize.button, height: BarSize.button)

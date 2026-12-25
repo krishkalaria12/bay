@@ -240,6 +240,7 @@ struct TabDrag: ViewModifier {
         guard !now else { return }
         axis = nil
         swipe.ended(at: nil)
+        browser.lift.ended(up: 0, at: nil)
       }
   }
 
@@ -247,25 +248,29 @@ struct TabDrag: ViewModifier {
     DragGesture(minimumDistance: swipe.incoming == nil ? Self.slop : 0, coordinateSpace: .global)
       .updating($touching) { _, held, _ in held = true }
       .onChanged { value in
-        if axis == nil {
-          axis = !bar || swipe.incoming != nil || abs(value.translation.width) > abs(value.translation.height) ? .horizontal : .vertical
+        if axis == nil { axis = way(of: value.translation) }
+        if axis == .horizontal {
+          swipe.moved(value.translation.width, at: value.time)
+        } else {
+          browser.lift.moved(up: -value.translation.height, at: value.time)
         }
-        if axis == .horizontal { swipe.moved(value.translation.width, at: value.time) }
       }
       .onEnded { value in
         let way = axis
         axis = nil
-        if way == .horizontal { return swipe.ended(at: value.time) }
-        guard Self.lifts(up: -value.translation.height, speed: (value.translation.height - value.predictedEndTranslation.height) * 4) else { return }
-        Haptics.commit()
-        browser.app.dispatch(.tipSeen(id: .bar))
-        browser.showTabs()
+        if way == .horizontal {
+          swipe.ended(at: value.time)
+        } else {
+          browser.lift.ended(up: -value.translation.height, at: value.time)
+        }
       }
   }
 
-  /// How far up the bar goes to open the tab view, or a shorter flick at this many points a second.
-  nonisolated static func lifts(up: CGFloat, speed: CGFloat) -> Bool {
-    speed > -250 && (up >= 96 || (up > 32 && speed > 500))
+  /// Sideways for the tabs, up for the tab view. A page already moving one way goes on that way.
+  private func way(of moved: CGSize) -> Axis {
+    if !bar || swipe.incoming != nil { return .horizontal }
+    if browser.lift.carried != nil { return .vertical }
+    return abs(moved.width) > abs(moved.height) ? .horizontal : .vertical
   }
 }
 

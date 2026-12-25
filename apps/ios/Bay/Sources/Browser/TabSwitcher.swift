@@ -127,7 +127,7 @@ struct TabSwitcher: View {
           if let saved = browser.pinPreviewReturn, saved.space == app.activeSpaceId {
             browser.pinPreviewReturn = nil
             reader.scrollTo("folder-" + saved.folder, anchor: UnitPoint(x: 0.5, y: saved.anchor))
-          } else if browser.opening != nil {
+          } else {
             reader.scrollTo(gridAnchor(app.activeTabId), anchor: .center)
           }
         }
@@ -255,7 +255,7 @@ struct TabSwitcher: View {
           let revealLast = !reduceMotion && tab.id == tabs.last?.id && restored != nil
           let waiting = revealLast && revealedCards != nil && revealedCards?[tab.id] != restored
           TabCard(tab: tab, index: item.index, count: tabs.count, width: width, height: height,
-                  active: tab.id == app.activeTabId, browser: browser,
+                  active: tab.id == app.activeTabId, browser: browser, lift: browser.lift,
                   groupColor: item.group.map { spaceColor($0.color) }, cardDrag: cardDrag)
             .id(browser.restoredCards[tab.id]?.uuidString ?? tab.id)
             .transition(revealLast ? .asymmetric(insertion: .identity, removal: .opacity) : .opacity)
