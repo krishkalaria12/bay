@@ -185,8 +185,19 @@ jobs:
       # Simulator debug build only: avoids compiling release+LTO for both iphoneos and iphonesimulator.
       PLATFORM_NAME: iphonesimulator
       BAY_CORE_PROFILE: dev
+      CARGO_PROFILE_DEV_DEBUG: "0"
     steps:
       - uses: actions/checkout@v7
+      # Both project generation and the Xcode build phase invoke Cargo. This
+      # disposable checkout only links the simulator app, so skip the workspace's
+      # opt-level 2 for dependencies in both the simulator and host builds.
+      - name: Use unoptimized Rust dependencies for the simulator check
+        run: |
+          cat >> .cargo/config.toml <<'TOML'
+
+          [profile.dev.package."*"]
+          opt-level = 0
+          TOML
       - name: Rust toolchain (rust-toolchain.toml) with the aarch64-apple-ios-sim target
         run: rustup target add aarch64-apple-ios-sim
       - uses: Swatinem/rust-cache@v2
