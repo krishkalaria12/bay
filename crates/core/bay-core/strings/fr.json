@@ -104,6 +104,7 @@
   "downloads.interrupted": "Bay s’est fermé avant la fin.",
   "downloads.remove": "Retirer",
   "downloads.removeLabel": "Retirer {filename} de la liste",
+  "downloads.search": "Rechercher dans les téléchargements",
   "downloads.size.bytes": "{size} octets",
   "downloads.status.cancelled": "Annulé",
   "downloads.status.failed": "Échec",

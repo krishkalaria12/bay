@@ -104,6 +104,7 @@
   "downloads.interrupted": "पूरा होने से पहले Bay बंद हो गया।",
   "downloads.remove": "हटाएँ",
   "downloads.removeLabel": "{filename} को सूची से हटाएँ",
+  "downloads.search": "डाउनलोड खोजें",
   "downloads.size.bytes": "{size} बाइट",
   "downloads.status.cancelled": "रद्द किया गया",
   "downloads.status.failed": "विफल",

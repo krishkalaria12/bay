@@ -104,6 +104,7 @@
   "downloads.interrupted": "完了する前にBayが終了しました。",
   "downloads.remove": "削除",
   "downloads.removeLabel": "{filename}をリストから削除",
+  "downloads.search": "ダウンロードを検索",
   "downloads.size.bytes": "{size}バイト",
   "downloads.status.cancelled": "キャンセル済み",
   "downloads.status.failed": "失敗",

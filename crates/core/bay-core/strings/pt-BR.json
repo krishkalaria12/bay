@@ -104,6 +104,7 @@
   "downloads.interrupted": "O Bay foi fechado antes de terminar.",
   "downloads.remove": "Remover",
   "downloads.removeLabel": "Remover {filename} da lista",
+  "downloads.search": "Buscar downloads",
   "downloads.size.bytes": "{size} bytes",
   "downloads.status.cancelled": "Cancelado",
   "downloads.status.failed": "Falhou",

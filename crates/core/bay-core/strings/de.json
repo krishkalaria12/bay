@@ -104,6 +104,7 @@
   "downloads.interrupted": "Bay wurde beendet, bevor es fertig war.",
   "downloads.remove": "Entfernen",
   "downloads.removeLabel": "{filename} aus der Liste entfernen",
+  "downloads.search": "Downloads durchsuchen",
   "downloads.size.bytes": "{size} Byte",
   "downloads.status.cancelled": "Abgebrochen",
   "downloads.status.failed": "Fehlgeschlagen",
