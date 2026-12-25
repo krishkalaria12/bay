@@ -4,7 +4,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { session, sleep } from "../lib/instance.mjs";
+import { session } from "../lib/instance.mjs";
 import { checkedBuild, gpuiRequest, launchDesktop } from "./desktop-platform.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -29,6 +29,22 @@ async function servePages() {
   return server;
 }
 
+// Keep the escalation deadline only while the child is running. A pending
+// timer would otherwise hold the Node process open after a clean exit.
+export async function stopScratchChild(child, timeout = 8000) {
+  if (child.exitCode !== null || child.signalCode !== null) return;
+
+  const exited = new Promise((done) => child.once("exit", done));
+  const timer = setTimeout(() => child.kill("SIGKILL"), timeout);
+
+  try {
+    child.kill();
+    await exited;
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 async function launchMac(build, data, fixture, switches) {
   writeFileSync(join(data, "session.json"), JSON.stringify(fixture));
   writeFileSync(join(data, "onboarding.json"), JSON.stringify({ version: 1, completedAt: 1 }));
@@ -39,14 +55,9 @@ async function launchMac(build, data, fixture, switches) {
     stdio: "ignore",
   });
 
-  const exited = new Promise((done) => child.once("exit", done));
-  const ask = (command, timeout) => gpuiRequest(data, command, { timeout, alive: () => child.exitCode === null });
-
-  const quit = async () => {
-    child.kill();
-    await Promise.race([exited, sleep(8000).then(() => child.kill("SIGKILL"))]);
-    await exited;
-  };
+  const alive = () => child.exitCode === null && child.signalCode === null;
+  const ask = (command, timeout) => gpuiRequest(data, command, { timeout, alive });
+  const quit = () => stopScratchChild(child);
 
   for (const end = Date.now() + 30000; ;) {
     try {

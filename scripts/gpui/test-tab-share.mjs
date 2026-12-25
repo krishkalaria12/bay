@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { session, sleep } from "../lib/instance.mjs";
 import { gpuiRequest } from "./desktop-platform.mjs";
-import { defaultBuild } from "./scratch.mjs";
+import { defaultBuild, stopScratchChild } from "./scratch.mjs";
 
 const binary = join(resolve(process.argv[2] ?? defaultBuild), "Bay GPUI.app/Contents/MacOS/bay");
 const data = realpathSync(mkdtempSync(join(tmpdir(), "bay-tab-share-")));
@@ -105,12 +105,7 @@ try {
   assert.equal(shares().length, 1);
   console.log("Passed a background tab's share, cancelling and Bay's own pages");
 } finally {
-  if (alive()) {
-    const exited = new Promise((done) => child.once("exit", done));
-    child.kill();
-    await Promise.race([exited, sleep(8000).then(() => child.kill("SIGKILL"))]);
-    await exited;
-  }
+  await stopScratchChild(child);
   // A helper that outlives the app holds the log open, which would keep this running.
   child.stderr.destroy();
   server.close();
