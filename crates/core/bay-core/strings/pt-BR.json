@@ -617,6 +617,7 @@
   "settings.passwords.delete": "Excluir",
   "settings.passwords.none": "Nenhuma senha salva",
   "settings.passwords.note": "Salvas só neste celular, no armazenamento seguro, e usadas em silêncio em um site que você já salvou.",
+  "settings.passwords.unlock": "Desbloquear as senhas salvas",
   "settings.paused.count": "Pausado em {count}",
   "settings.paused.note": "Pause o bloqueio no menu de um site quando ele não funcionar direito.",
   "settings.paused.resume": "Retomar",

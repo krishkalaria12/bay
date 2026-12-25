@@ -617,6 +617,7 @@
   "settings.passwords.delete": "Löschen",
   "settings.passwords.none": "Keine gespeicherten Passwörter",
   "settings.passwords.note": "Nur auf diesem Telefon im sicheren Speicher abgelegt und auf bereits gespeicherten Seiten automatisch angemeldet.",
+  "settings.passwords.unlock": "Gespeicherte Passwörter entsperren",
   "settings.paused.count": "Pausiert auf {count}",
   "settings.paused.note": "Pausiere die Blockierung im Menü einer Seite, wenn sie nicht richtig funktioniert.",
   "settings.paused.resume": "Fortsetzen",

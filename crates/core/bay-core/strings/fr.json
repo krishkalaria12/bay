@@ -617,6 +617,7 @@
   "settings.passwords.delete": "Supprimer",
   "settings.passwords.none": "Aucun mot de passe enregistré",
   "settings.passwords.note": "Enregistrés uniquement sur ce téléphone, dans son stockage sécurisé, et utilisés en silence sur un site déjà enregistré.",
+  "settings.passwords.unlock": "Déverrouiller les mots de passe enregistrés",
   "settings.paused.count": "Suspendu sur {count}",
   "settings.paused.note": "Suspendez le blocage depuis le menu d’un site quand il ne fonctionne pas correctement.",
   "settings.paused.resume": "Reprendre",

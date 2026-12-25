@@ -617,6 +617,7 @@
   "settings.passwords.delete": "Eliminar",
   "settings.passwords.none": "No hay contraseñas guardadas",
   "settings.passwords.note": "Solo en este móvil, en su almacén seguro, y con inicio de sesión automático en los sitios que ya guardaste.",
+  "settings.passwords.unlock": "Desbloquear las contraseñas guardadas",
   "settings.paused.count": "En pausa en {count}",
   "settings.paused.note": "Pausa el bloqueo desde el menú de un sitio cuando no funcione bien.",
   "settings.paused.resume": "Reanudar",

@@ -617,6 +617,7 @@
   "settings.passwords.delete": "हटाएँ",
   "settings.passwords.none": "कोई सहेजा पासवर्ड नहीं",
   "settings.passwords.note": "केवल इसी फ़ोन के सुरक्षित स्टोर में सहेजे जाते हैं, और पहले सहेजी गई साइट पर चुपचाप साइन इन हो जाता है।",
+  "settings.passwords.unlock": "सहेजे गए पासवर्ड अनलॉक करें",
   "settings.paused.count": "{count} पर रुकी है",
   "settings.paused.note": "किसी साइट पर सब ठीक न चले तो उसके मेन्यू से ब्लॉकिंग रोकें।",
   "settings.paused.resume": "फिर चालू करें",

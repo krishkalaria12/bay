@@ -617,6 +617,7 @@
   "settings.passwords.delete": "Delete",
   "settings.passwords.none": "No saved passwords",
   "settings.passwords.note": "Saved only on this phone, in its secure store, and signed in silently on a site you’ve saved before.",
+  "settings.passwords.unlock": "Unlock saved passwords",
   "settings.paused.count": "Paused on {count}",
   "settings.paused.note": "Pause blocking from a site’s menu when it doesn’t work right.",
   "settings.paused.resume": "Resume",
