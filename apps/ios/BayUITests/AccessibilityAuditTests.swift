@@ -8,21 +8,88 @@ final class AccessibilityAuditTests: XCTestCase {
   private let app = XCUIApplication()
   private var startScreen: XCUIElement { app.buttons["start-screen"] }
 
+  private var startScreen: XCUIElement { app.descendants(matching: .any)["start-page"] }
+
   func testStartPage() throws {
     try startPage()
     try audit("start page")
   }
 
+  /// Customize leaves the start page in sight over it, and its switches change it there.
+  func testCustomizeTheStartPage() throws {
+    try startPage()
+    let customize = app.buttons["start-customize"]
+    XCTAssertTrue(customize.waitForExistence(timeout: 5))
+    customize.tap()
+    let essentials = app.switches["start-show-essentials"]
+    XCTAssertTrue(essentials.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(essentials.frame.minY, app.frame.height * 0.5)
+    try audit("customize")
+    let add = app.buttons["start-add"]
+    XCTAssertTrue(add.exists)
+    essentials.tap()
+    XCTAssertTrue(add.waitForNonExistence(timeout: 3))
+    essentials.tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 3))
+  }
+
+  func testAddToTheStartPageAndTakeItOff() throws {
+    try startPage()
+    app.buttons["start-add"].tap()
+    let field = app.textFields["start-add-field"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    try audit("add to the start page")
+    field.tap()
+    let host = "added-\(Int.random(in: 1000...9999)).example"
+    field.typeText(host)
+    XCTAssertTrue(app.buttons["start-add-address"].waitForExistence(timeout: 3))
+    app.buttons["start-add-address"].tap()
+    let tile = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'start-pin-' AND label CONTAINS %@", host)).firstMatch
+    XCTAssertTrue(tile.waitForExistence(timeout: 5))
+    app.buttons["toast-action"].tap()
+    XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
+  }
+
+  /// The four parts of the Library, each from its button at the foot; a row held is picked, and removing one can be undone.
+  func testLibrary() throws {
+    try openPage()
+    app.buttons["bar-more"].tap()
+    let history = app.buttons["page-history"]
+    XCTAssertTrue(history.waitForExistence(timeout: 5))
+    history.tap()
+    let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history-open-https://example.com'")).firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    try audit("library history")
+    row.press(forDuration: 0.8)
+    XCTAssertTrue(app.staticTexts["library-selected"].waitForExistence(timeout: 3))
+    try audit("library selecting")
+    app.buttons["library-select-remove"].tap()
+    XCTAssertTrue(row.waitForNonExistence(timeout: 5))
+    app.buttons["toast-action"].tap()
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    for (part, list) in [("downloads", "downloads-panel"), ("archive", "archive-screen"), ("bookmarks", "bookmarks-screen")] {
+      app.buttons["library-\(part)"].tap()
+      XCTAssertTrue(app.descendants(matching: .any)[list].waitForExistence(timeout: 5))
+      XCTAssertTrue(app.buttons["library-\(part)"].isSelected)
+      try audit("library \(part)")
+    }
+    // Dragging it right puts it away.
+    let panel = app.descendants(matching: .any)["library"]
+    panel.coordinate(withNormalizedOffset: CGVector(dx: 0.2, dy: 0.4))
+      .press(forDuration: 0.05, thenDragTo: panel.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.42)), withVelocity: .fast, thenHoldForDuration: 0)
+    XCTAssertTrue(panel.waitForNonExistence(timeout: 5))
+  }
+
   func testSearchCard() throws {
     try startPage()
-    app.buttons["start-screen"].tap()
+    app.buttons["bar-search"].tap()
     XCTAssertTrue(app.textFields["address-input"].waitForExistence(timeout: 5))
     try audit("search card")
   }
 
   func testTheFieldStaysPutWhileResultsStackOverIt() throws {
     try startPage()
-    app.buttons["start-screen"].tap()
+    app.buttons["bar-search"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     let resting = field.frame.midY
@@ -42,7 +109,7 @@ final class AccessibilityAuditTests: XCTestCase {
 
   func testAddressCommandsAndWebQueries() throws {
     try startPage()
-    app.buttons["start-screen"].tap()
+    app.buttons["bar-search"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["search-site-copy"].exists)
@@ -64,7 +131,7 @@ final class AccessibilityAuditTests: XCTestCase {
     try startPage()
     let marker = UUID().uuidString.lowercased()
     let field = app.textFields["address-input"]
-    app.buttons["start-screen"].tap()
+    app.buttons["bar-search"].tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("https://example.com/?\(marker)\n")
     let search = app.buttons["bar-search"]
@@ -283,7 +350,7 @@ final class AccessibilityAuditTests: XCTestCase {
     wait(for: [ready], timeout: 5)
     let port = try XCTUnwrap(fixture.listener.port)
     try startPage()
-    app.buttons["start-screen"].tap()
+    app.buttons["bar-search"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("http://127.0.0.1:\(port.rawValue)/parent\n")
@@ -378,7 +445,7 @@ final class AccessibilityAuditTests: XCTestCase {
   func testRecentTabsHoldCancelsAndTrailRevisitsTheStartPage() throws {
     try openPage()
     app.open(URL(string: "bay://new-tab")!)
-    XCTAssertTrue(app.buttons["start-screen"].waitForExistence(timeout: 5))
+    XCTAssertTrue(startScreen.waitForExistence(timeout: 5))
     // A stationary hold leaves the menu up without firing the underlying tap.
     let tabs = app.buttons["bar-tabs"]
     tabs.press(forDuration: 0.8)
@@ -388,7 +455,7 @@ final class AccessibilityAuditTests: XCTestCase {
     let recent = app.buttons["hold-recent-0"].frame
     app.buttons["hold-menu-close"].coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.1)).tap()
     XCTAssertTrue(app.buttons["hold-private"].waitForNonExistence(timeout: 3))
-    XCTAssertTrue(app.buttons["start-screen"].isHittable)
+    XCTAssertTrue(app.buttons["start-add"].isHittable)
 
     // Slid to and let go in one movement.
     let start = tabs.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
@@ -396,7 +463,7 @@ final class AccessibilityAuditTests: XCTestCase {
     start.press(forDuration: 0.8, thenDragTo: over, withVelocity: .slow, thenHoldForDuration: 0.2)
     XCTAssertTrue(app.buttons["bar-new-tab"].waitForExistence(timeout: 5))
     // The menu's rows take a tap too: forward through the tabs, to the start page.
-    for (step, destination) in [("hold-trail-back", "start-screen"), ("hold-trail-forward", "bar-new-tab")] {
+    for (step, destination) in [("hold-trail-back", "start-add"), ("hold-trail-forward", "bar-new-tab")] {
       tabs.press(forDuration: 0.8)
       XCTAssertTrue(app.buttons[step].waitForExistence(timeout: 3))
       app.buttons[step].tap()
@@ -590,13 +657,13 @@ final class AccessibilityAuditTests: XCTestCase {
     let dismiss = app.buttons["search-dismiss"]
     if dismiss.waitForExistence(timeout: 3) { dismiss.tap() }
     app.open(URL(string: "bay://new-tab")!)
-    XCTAssertTrue(app.buttons["start-screen"].waitForExistence(timeout: 10))
+    XCTAssertTrue(startScreen.waitForExistence(timeout: 10))
   }
 
   /// Opens example.com in the fresh tab, from the search card.
   private func openPage() throws {
     try startPage()
-    app.buttons["start-screen"].tap()
+    app.buttons["bar-search"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("https://example.com\n")
