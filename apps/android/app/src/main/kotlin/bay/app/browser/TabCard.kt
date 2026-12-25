@@ -93,9 +93,12 @@ internal object LabCard {
 /** How much of its width a card is swiped to go. */
 private const val SWIPE_AWAY = 0.4f
 
-/** Signed exit position in pixels, or zero for a cancelled drag. Never turn back after a long swipe. */
-internal fun tabSwipeTarget(distance: Float, width: Float, velocity: Float, flingThreshold: Float): Float {
-    val flick = abs(velocity) > flingThreshold && velocity * distance > 0f
+/**
+ * Signed exit position in pixels, or zero for a cancelled drag. Never turn back after a long swipe. A card thrown back from
+ * where it was `farthest` is being put back, though it slides a little past its place.
+ */
+internal fun tabSwipeTarget(distance: Float, width: Float, velocity: Float, flingThreshold: Float, farthest: Float = distance): Float {
+    val flick = abs(velocity) > flingThreshold && velocity * distance > 0f && velocity * farthest > 0f
     if (abs(distance) <= width * SWIPE_AWAY && !flick) return 0f
     val travel = maxOf(width * 1.6f, abs(distance) + width * 0.35f)
     return if (distance > 0f) travel else -travel
@@ -195,16 +198,18 @@ internal fun TabCard(
                     if (selecting) return@pointerInput
                     val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
                     var distance = 0f
+                    var farthest = 0f
                     detectHorizontalDragGestures(
                         onDragStart = {
                             tracker.resetTracking()
                             point.reset()
                             distance = swipe.value
+                            farthest = distance
                         },
                         onDragEnd = {
                             if (dismissing) return@detectHorizontalDragGestures
                             val speed = tracker.calculateVelocity().x
-                            val target = tabSwipeTarget(distance, size.width.toFloat(), speed, 1_200.dp.toPx())
+                            val target = tabSwipeTarget(distance, size.width.toFloat(), speed, 1_200.dp.toPx(), farthest)
                             if (target != 0f) {
                                 // A quick flick commits before the finger got to the point.
                                 if (!point.passed) Haptics.tick(view)
@@ -219,6 +224,7 @@ internal fun TabCard(
                             if (!dismissing) {
                                 tracker.addPosition(change.uptimeMillis, change.position)
                                 distance += amount
+                                if (abs(distance) > abs(farthest)) farthest = distance
                                 if (point.moved(abs(distance) > size.width * SWIPE_AWAY)) Haptics.tick(view)
                                 scope.launch { swipe.snapTo(distance) }
                             }
