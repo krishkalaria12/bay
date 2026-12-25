@@ -4,6 +4,7 @@ import SwiftUI
 public struct Choice: Identifiable {
   public let id: String
   let label: String
+  let detail: String?
   let testID: String
   let icon: BayIcon?
   let leading: AnyView?
@@ -11,9 +12,10 @@ public struct Choice: Identifiable {
   /// How deep it sits in a tree.
   let depth: Int
 
-  public init(id: String, label: String, testID: String, icon: BayIcon? = nil, leading: AnyView? = nil, font: Font? = nil, depth: Int = 0) {
+  public init(id: String, label: String, detail: String? = nil, testID: String, icon: BayIcon? = nil, leading: AnyView? = nil, font: Font? = nil, depth: Int = 0) {
     self.id = id
     self.label = label
+    self.detail = detail
     self.testID = testID
     self.icon = icon
     self.leading = leading
@@ -39,7 +41,7 @@ public struct ChoiceList: View {
       ForEach(choices) { choice in
         if choice.id != choices.first?.id { RowDivider(afterIcon: choice.icon != nil) }
         ActionRow(
-          choice.label, testID: choice.testID, icon: choice.icon, font: choice.font, selected: choice.id == selected, leading: choice.leading
+          choice.label, testID: choice.testID, icon: choice.icon, detail: choice.detail, font: choice.font, selected: choice.id == selected, leading: choice.leading
         ) { choose(choice.id) }
         .padding(.leading, CGFloat(choice.depth) * Space.lg)
       }

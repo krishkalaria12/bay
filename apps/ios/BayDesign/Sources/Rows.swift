@@ -68,6 +68,7 @@ public struct ActionRow: View {
   private let icon: BayIcon?
   private let tint: Color?
   private let detail: String?
+  private let detailLines: Int?
   /// A short tag after the label ("Beta").
   private let badge: String?
   private let value: String?
@@ -77,6 +78,7 @@ public struct ActionRow: View {
   private let selected: Bool
   private let destructive: Bool
   private let disabled: Bool
+  private let progress: RowProgress?
   private let testID: String
   /// Takes the icon's place: another app's initial, say.
   private let leading: AnyView?
@@ -86,11 +88,12 @@ public struct ActionRow: View {
   private let action: () -> Void
   @Environment(\.dynamicTypeSize) private var sizeCategory
   @Environment(\.switchWords) private var switchWords
+  @Environment(\.rowMinHeight) private var minHeight
 
   public init(
-    _ label: String, testID: String, icon: BayIcon? = nil, tint: Color? = nil, detail: String? = nil, badge: String? = nil, value: String? = nil,
+    _ label: String, testID: String, icon: BayIcon? = nil, tint: Color? = nil, detail: String? = nil, detailLines: Int? = 2, badge: String? = nil, value: String? = nil,
     font: Font? = nil, chevron: Bool = false, choice: Bool = false, toggle: Bool? = nil, selected: Bool = false, destructive: Bool = false, disabled: Bool = false,
-    leading: AnyView? = nil, inset: CGFloat? = nil, gap: CGFloat? = nil, action: @escaping () -> Void
+    progress: RowProgress? = nil, leading: AnyView? = nil, inset: CGFloat? = nil, gap: CGFloat? = nil, action: @escaping () -> Void
   ) {
     self.leading = leading
     self.inset = inset ?? rowInset
@@ -100,6 +103,7 @@ public struct ActionRow: View {
     self.icon = icon
     self.tint = tint
     self.detail = detail
+    self.detailLines = detailLines
     self.badge = badge
     self.value = value
     self.font = font
@@ -109,6 +113,7 @@ public struct ActionRow: View {
     self.selected = selected
     self.destructive = destructive
     self.disabled = disabled
+    self.progress = progress
     self.action = action
   }
 
@@ -141,7 +146,7 @@ public struct ActionRow: View {
           }
           // At the largest text sizes the value goes under the name, which would have no room beside it.
           if let value, stacksValue { BayText(value, variant: .subhead, tone: .muted).accessibilityIdentifier("\(testID)-value") }
-          if let detail { BayText(detail, variant: .subhead, tone: .muted).lineLimit(2) }
+          if let detail { BayText(detail, variant: .subhead, tone: .muted).lineLimit(detailLines) }
         }
         Spacer(minLength: 0)
         // Drawn again over the row, where tests can read it; this copy only holds its place.
@@ -150,7 +155,7 @@ public struct ActionRow: View {
       }
       .padding(.horizontal, inset)
       .padding(.vertical, Space.md)
-      .frame(minHeight: Row.height)
+      .frame(minHeight: minHeight)
       .contentShape(Rectangle())
     }
     .buttonStyle(.pressFeedback)
@@ -184,14 +189,34 @@ public struct ActionRow: View {
       .lineLimit(2)
       .multilineTextAlignment(.trailing)
       .fixedSize(horizontal: false, vertical: true)
-      .frame(maxWidth: UIScreen.main.bounds.width * 0.4, alignment: .trailing)
+      // No wider than its words: a frame that only sets a limit takes all of it, and the label wraps for nothing.
+      .frame(maxWidth: min(UIScreen.main.bounds.width * 0.4, TextVariant.subhead.width(of: value, sizeCategory)), alignment: .trailing)
   }
 
   @ViewBuilder private var trailing: some View {
     if chevron { BayIconView(.chevron, size: IconSize.small, color: BayColor.muted) }
     if choice { BayIconView(.unfold, size: IconSize.small, color: BayColor.muted) }
     if let toggle { BayToggle(isOn: toggle) }
+    switch progress {
+    case .busy: ProgressView().frame(width: IconSize.row, height: IconSize.row)
+    case .done: BayIconView(.tick, size: IconSize.row, color: BayColor.success)
+    case .failed: BayIconView(.error, size: IconSize.row, color: BayColor.danger)
+    case nil: EmptyView()
+    }
     if selected { BayIconView(.tick, size: IconSize.row, color: BayColor.accent) }
+  }
+}
+
+/// How the work a row started is going, shown at its end.
+public enum RowProgress: Sendable { case busy, done, failed }
+
+extension EnvironmentValues {
+  private struct RowMinHeight: EnvironmentKey { static let defaultValue = Row.height }
+
+  /// The least height of the rows inside: Settings gives its own a little more room than a sheet's.
+  public var rowMinHeight: CGFloat {
+    get { self[RowMinHeight.self] }
+    set { self[RowMinHeight.self] = newValue }
   }
 }
 
