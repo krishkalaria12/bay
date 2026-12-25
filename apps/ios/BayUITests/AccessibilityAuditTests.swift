@@ -19,23 +19,24 @@ final class AccessibilityAuditTests: XCTestCase {
     try audit("search card")
   }
 
-  func testShortSearchSheetEndsAtLastRow() throws {
+  func testTheFieldStaysPutWhileResultsStackOverIt() throws {
     try startPage()
     app.buttons["start-screen"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
+    let resting = field.frame.midY
     // GitHub has no remote suggestions, so the only result is the search action.
     field.typeText("gh ")
     XCTAssertTrue(app.buttons["scope-chip"].waitForExistence(timeout: 5))
-    let emptyFieldY = field.frame.midY
+    XCTAssertEqual(field.frame.midY, resting, accuracy: 0.5)
     field.typeText("baylayoutfixture")
     let row = app.buttons["suggestion-0"]
     XCTAssertTrue(row.waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["suggestion-1"].exists)
-    // The field rises by one row plus the 6pt gap, replacing the empty sheet's extra 4pt inset.
-    // Comparing positions keeps the check independent of the keyboard and home indicator.
     XCTAssertTrue(row.isHittable)
-    XCTAssertEqual(emptyFieldY - field.frame.midY, row.frame.height + 2, accuracy: 2)
+    XCTAssertEqual(field.frame.midY, resting, accuracy: 0.5)
+    // The best match stands right over the field: 8 pt between them, and the field's 48 pt around its words.
+    XCTAssertEqual(field.frame.midY - row.frame.maxY, 24 + 8, accuracy: 2)
   }
 
   func testAddressCommandsAndWebQueries() throws {
@@ -43,12 +44,12 @@ final class AccessibilityAuditTests: XCTestCase {
     app.buttons["start-screen"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
-    XCTAssertFalse(app.buttons["search-site-settings"].exists)
+    XCTAssertFalse(app.buttons["search-site-copy"].exists)
     let webQuery = "downloads nearby"
     field.typeText(webQuery)
     XCTAssertTrue(app.buttons["suggestion-0"].waitForExistence(timeout: 5))
     XCTAssertFalse(app.buttons["search-command-downloads"].exists)
-    // Keep typing through asynchronous suggestion changes. The site controls test covers the clear button.
+    // Keep typing through asynchronous suggestion changes. The address test covers the clear button.
     field.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: webQuery.count) + ">downloads")
     let download = app.buttons["search-command-downloads"]
     XCTAssertTrue(download.waitForExistence(timeout: 5))
@@ -104,21 +105,47 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(app.buttons["route-current"].exists)
   }
 
-  func testEditingAddressRestoresSiteControlsOnClear() throws {
+  func testAnUntouchedAddressOffersItsPage() throws {
+    app.launchArguments += ["-AppleLanguages", "(en)"]
     try openPage()
-    app.buttons["bar-search"].tap()
+    let address = app.buttons["bar-search"]
+    address.tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     XCTAssertTrue((field.value as? String)?.contains("example.com") == true, "The address opens filled in")
-    let site = app.buttons["search-site-settings"]
-    XCTAssertTrue(site.waitForExistence(timeout: 5))
-    XCTAssertTrue(app.buttons["page-zoom-in"].exists)
+    let copy = app.buttons["search-site-copy"]
+    XCTAssertTrue(copy.waitForExistence(timeout: 5))
+    XCTAssertFalse(app.buttons["bar-new-tab"].isHittable, "The bar is out of reach under search")
+    XCTAssertTrue(app.buttons["search-site-share"].isHittable)
+    copy.tap()
+    let copied = NSPredicate(format: "label CONTAINS 'Copied'")
+    wait(for: [expectation(for: copied, evaluatedWith: copy)], timeout: 2)
     app.buttons["clear-address"].tap()
+    XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
     field.typeText(">reader")
     XCTAssertTrue(app.buttons["search-command-reader"].waitForExistence(timeout: 5))
-    XCTAssertFalse(site.exists)
+    // Words typed over an address don't wait: it opens with the page's own again.
+    app.buttons["search-dismiss"].tap()
+    XCTAssertTrue(address.waitForExistence(timeout: 5))
+    address.tap()
+    XCTAssertTrue(copy.waitForExistence(timeout: 5))
+    XCTAssertTrue((field.value as? String)?.contains("example.com") == true)
+  }
+
+  func testWordsForANewTabWaitForTheNextSearch() throws {
+    try openPage()
+    let (add, field) = (app.buttons["bar-new-tab"], app.textFields["address-input"])
+    add.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("evening ferry")
+    app.buttons["search-dismiss"].tap()
+    XCTAssertTrue(add.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["bar-more"].isHittable, "The page is still there, with no empty tab")
+    add.tap()
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertEqual(field.value as? String, "evening ferry")
     app.buttons["clear-address"].tap()
-    XCTAssertTrue(site.waitForExistence(timeout: 5))
+    app.buttons["search-dismiss"].tap()
   }
 
   func testPageMenu() throws {
@@ -669,6 +696,14 @@ extension AccessibilityAuditTests {
     confirm.tap()
     let home = NSPredicate(format: "label CONTAINS 'example.com'")
     wait(for: [expectation(for: home, evaluatedWith: search)], timeout: 12)
+
+    // Search for a new tab has the pin too, a tap from its own tab.
+    app.buttons["bar-new-tab"].tap()
+    let tile = app.buttons["search-pin-0"]
+    XCTAssertTrue(tile.waitForExistence(timeout: 5))
+    tile.tap()
+    XCTAssertTrue(tile.waitForNonExistence(timeout: 5))
+    wait(for: [expectation(for: home, evaluatedWith: search)], timeout: 5)
   }
 }
 
