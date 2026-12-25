@@ -161,7 +161,7 @@ private fun SpaceSlide.targetAt(point: Offset, count: Int, cell: Float, inset: F
 /**
  * Tabs, with the open tabs' count. Holding it brings the column of spaces, the one showing on a soft grey circle: slide
  * to one and lift to switch, or to + for a new one. Lifting without sliding puts it away. TalkBack, which can't hold and
- * slide, gets each other space and a new one as actions.
+ * slide, gets each other space, a new one, and the tabs used before and after this one as actions.
  */
 @Composable
 internal fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlide) {
@@ -229,6 +229,11 @@ internal fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSli
                 } + androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabsMenu.newSpace")) {
                     browser.newSpace()
                     true
+                } + listOf(false, true).filter { app.store.canJumpTab(it) }.map { forward ->
+                    androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t(if (forward) "tabs.trailForward" else "tabs.trailBack")) {
+                        browser.jumpTab(forward)
+                        true
+                    }
                 }
             },
     ) {

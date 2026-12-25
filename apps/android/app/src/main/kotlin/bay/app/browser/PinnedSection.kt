@@ -78,6 +78,7 @@ import bay.design.Theme
 import bay.design.overWallpaper
 import bay.design.pressFeedback
 import bay.design.style
+import androidx.compose.ui.unit.Dp
 
 /** What the Pinned section's name field is for: a new folder, or one being renamed where it sits. */
 sealed interface FolderNaming {
@@ -226,6 +227,8 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                                         if (over != null) Haptics.select(view)
                                     }
                                 }
+                                // Not a tap on what's behind it, too.
+                                currentEvent.changes.forEach { it.consume() }
                                 val target = drag.target?.removePrefix("folder:")
                                 val carried = drag.folder == folder.id
                                 drag.folder = null
@@ -354,10 +357,10 @@ internal fun PinHomeChoice(browser: BrowserModel, pin: PinnedSite, strings: Stri
 
 /** The small menu a held row opens beside itself, as the bookmarks drawer's rows do. */
 @Composable
-fun HoldMenu(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun HoldMenu(width: Dp = 220.dp, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Popup(alignment = Alignment.TopEnd, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
-            Modifier.width(220.dp).heightIn(max = 440.dp).background(Theme.colors.surface, RoundedCornerShape(12.dp))
+            Modifier.width(width).heightIn(max = 560.dp).background(Theme.colors.surface, RoundedCornerShape(12.dp))
                 .verticalScroll(rememberScrollState()).padding(vertical = Space.xs).testTag("hold-menu"),
         ) { content() }
     }

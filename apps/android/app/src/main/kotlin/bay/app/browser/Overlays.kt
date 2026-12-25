@@ -57,6 +57,7 @@ import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.baySurface
 import bay.design.pressFeedback
+import androidx.compose.runtime.key
 
 /** A short notice at the top of the screen, under the status bar: a space's glyph and name, or where a bookmark went. */
 @Composable
@@ -194,7 +195,7 @@ fun TabZoom(browser: BrowserModel, zoom: Zoom, onDone: () -> Unit) {
 @Composable
 fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) {
     val app = browser.app
-    val picture = rememberFileImage(tab.snapshot, BrowserModel.TAB_PICTURE_WIDTH)
+    val picture = key(tab.id) { rememberLatestFileImage(tab.snapshot, BrowserModel.TAB_PICTURE_WIDTH) }
     val rgb = browser.pageColors[tab.id]
     val back = rgb?.takeIf { it.size >= 3 }?.let { Color(it[0].toFloat() / 255, it[1].toFloat() / 255, it[2].toFloat() / 255) } ?: Theme.colors.background
     BoxWithConstraints(Modifier.fillMaxSize().clearAndSetSemantics {}) {

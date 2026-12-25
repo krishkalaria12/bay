@@ -1,6 +1,5 @@
 package bay.app.browser
 
-import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -46,6 +45,8 @@ import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.elevated
 import kotlin.math.abs
+import androidx.compose.foundation.gestures.ScrollableState
+import androidx.compose.ui.layout.LocalPinnableContainer
 
 internal sealed interface Landing {
     data class Edge(val right: Boolean, val beside: String) : Landing
@@ -68,6 +69,9 @@ internal class TabDrop(val browser: BrowserModel, val direction: LayoutDirection
         private set
     var slot by mutableStateOf<Slot?>(null)
         private set
+
+    /** The cards, which scroll while something is carried to their top or foot. */
+    var scroll: ScrollableState? = null
 
     fun point(key: Landing, position: Offset) {
         source = key
@@ -204,7 +208,10 @@ internal fun Modifier.landing(drop: TabDrop, key: Landing): Modifier {
     }
 }
 
-/** Keep the source stationary. Moving a layer under the pointer would move the gesture's coordinate system. */
+/**
+ * Keep the source stationary, and composed while it's carried however far the cards scroll: its gesture goes with it.
+ * Moving a layer under the pointer would move the gesture's coordinate system.
+ */
 @Composable
 internal fun Modifier.carry(
     drop: TabDrop,
@@ -216,6 +223,12 @@ internal fun Modifier.carry(
     val view = LocalView.current
     val latestTap by rememberUpdatedState(tap)
     val latestHold by rememberUpdatedState(hold)
+    val list = LocalPinnableContainer.current
+    val carried = drop.source == key
+    DisposableEffect(carried, list) {
+        val kept = if (carried) list?.pin() else null
+        onDispose { kept?.release() }
+    }
     return landing(drop, key).pointerInput(key, enabled, drop) {
         awaitEachGesture {
             val down = awaitFirstDown()
@@ -238,6 +251,8 @@ internal fun Modifier.carry(
                     if (drop.source != null || (point - origin).getDistance() > 8.dp.toPx()) drop.point(key, point)
                 }
                 if (released) {
+                    // Not a tap on what's behind it, too.
+                    currentEvent.changes.forEach { it.consume() }
                     if (drop.source == null) {
                         Haptics.hold(view)
                         latestHold()
@@ -247,11 +262,11 @@ internal fun Modifier.carry(
                 drop.clear()
             }
         }
-    }.graphicsLayer { alpha = if (drop.source == key) 0.4f else 1f }
+    }.graphicsLayer { alpha = if (carried) 0.4f else 1f }
 }
 
 @Composable
-internal fun CardCarryOverlay(drop: TabDrop, scroll: ScrollState, viewport: Rect, bottomInset: Float, strings: Strings) {
+internal fun CardCarryOverlay(drop: TabDrop, viewport: Rect, bottomInset: Float, strings: Strings) {
     val source = drop.source ?: return
     val browser = drop.browser
     val app = browser.app
@@ -272,7 +287,7 @@ internal fun CardCarryOverlay(drop: TabDrop, scroll: ScrollState, viewport: Rect
             val travel = velocity * (now - previous).coerceAtMost(40) / 1000
             previous = now
             drop.update()
-            if (abs(scroll.scrollBy(travel)) < 0.1f) break
+            if (abs(drop.scroll?.scrollBy(travel) ?: 0f) < 0.1f) break
         }
     }
     val card = (source as? Landing.Card)?.let { key -> app.tabs.firstOrNull { it.id == key.id } }

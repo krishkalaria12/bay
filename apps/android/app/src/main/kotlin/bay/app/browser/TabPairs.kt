@@ -32,12 +32,10 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
-import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -54,7 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.toSize
 import bay.app.AppModel
 import bay.app.Strings
 import bay.core.Action
@@ -257,14 +254,14 @@ internal fun PairCard(browser: BrowserModel, strings: Strings, pair: TabPair, wi
     val shape = RoundedCornerShape(Radius.tile)
     val app = browser.app
     val ids = listOf(pair.leftId, pair.rightId)
-    DisposableEffect(ids) { onDispose { ids.forEach { browser.cardFrames.remove(it) } } }
+    DisposableEffect(ids) { onDispose { ids.forEach { browser.cardPlaces.remove(it) } } }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(modifier.width(width).testTag("tab-pair-${pair.leftId}"), horizontalAlignment = Alignment.CenterHorizontally) {
             Row(
                 Modifier.fillMaxWidth().height(height).clip(shape).background(Theme.colors.surface)
                     .border(2.dp, if (pair.containsTab(app.activeTabId)) Theme.colors.accent else Theme.colors.fill, shape)
                     .onGloballyPositioned { coords ->
-                        ids.forEach { browser.cardFrames[it] = Rect(coords.positionInRoot(), coords.size.toSize()) }
+                        ids.forEach { browser.cardPlaces.placed(it, coords) }
                     },
                 horizontalArrangement = Arrangement.spacedBy(2.dp),
             ) {

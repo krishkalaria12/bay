@@ -14,6 +14,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
@@ -82,10 +83,13 @@ internal fun BarButton(
     ) { content() }
 }
 
-/** The tab view's bar: the archive, the spaces and a new tab, or what to do with the picked cards. */
+/**
+ * The tab view's bar: a private tab, the spaces and a new tab, or what to do with the picked cards. It has the page
+ * bar's place, so a new tab is always under the same spot.
+ */
 @Composable
 internal fun TabViewBar(browser: BrowserModel, strings: Strings) {
-    Row(horizontalArrangement = Arrangement.spacedBy(Space.md, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
         if (browser.organizer.selecting) {
             val organizer = browser.organizer
             val ids = organizer.selection
@@ -106,16 +110,16 @@ internal fun TabViewBar(browser: BrowserModel, strings: Strings) {
                 BayIconView(BayIcon.MORE, size = IconSize.small, color = Theme.colors.muted)
             }
         } else {
-            BarButton("bar-archive", strings.t("bar.archive"), { browser.openDrawer(archive = true) }) { BayIconView(BayIcon.ARCHIVE, size = IconSize.control) }
-            SpacesCapsule(browser, strings, Modifier.weight(1f, fill = false))
+            BarButton("bar-private", strings.t("bar.newPrivateTab"), { browser.searchNewTab(privately = true) }) { BayIconView(BayIcon.PRIVATE, size = IconSize.control) }
+            Box(Modifier.weight(1f), contentAlignment = Alignment.Center) { SpacesCapsule(browser, strings) }
             BarButton("bar-new-tab", strings.t("bar.newTab"), { browser.searchNewTab() }) { BayIconView(BayIcon.ADD, size = IconSize.control) }
         }
     }
 }
 
-/** The tab view's spaces between archive and new tab: each space's emoji or a dot in its colour, the one showing larger. */
+/** The tab view's spaces between its two buttons: each space's emoji or a dot in its colour, the one showing larger. */
 @Composable
-private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Modifier) {
+private fun SpacesCapsule(browser: BrowserModel, strings: Strings) {
     val app = browser.app
     val view = androidx.compose.ui.platform.LocalView.current
     val colors = Theme.colors
@@ -126,7 +130,7 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Mod
     val cell = with(LocalDensity.current) { SPACE_TARGET.roundToPx() }
     val rtl = androidx.compose.ui.platform.LocalLayoutDirection.current == androidx.compose.ui.unit.LayoutDirection.Rtl
     val activeIndex = app.spaces.indexOfFirst { it.id == app.activeSpaceId }
-    // Only the Space strip scrolls. Keep both add buttons reachable on narrow phones
+    // Only the spaces scroll. Keep both buttons beside them reachable on narrow phones
     // and reveal a Space selected by moving a tab, Undo, or the overview.
     LaunchedEffect(activeIndex, scroll.viewportSize, cell, scrubbed) {
         if (activeIndex < 0 || scroll.viewportSize == 0 || scrubbed >= 0) return@LaunchedEffect
@@ -136,7 +140,7 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Mod
             scroll.animateScrollTo((start - (scroll.viewportSize - cell) / 2).coerceIn(0, scroll.maxValue))
         }
     }
-    Box(modifier) {
+    Box {
     scrubLabel?.let { label ->
         BayText(
             label,
@@ -197,15 +201,9 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Mod
                 }
             }
         }
-        Box(
-            Modifier.size(SPACE_TARGET).testTag("bar-new-space")
-                .pressFeedback { browser.newSpace() }
-                .clearAndSetSemantics { contentDescription = strings.t("tabsMenu.newSpace"); role = Role.Button },
-            contentAlignment = Alignment.Center,
-        ) { BayIconView(BayIcon.ADD, size = IconSize.small, color = colors.muted) }
     }
     }
 }
 
-/** Each space's button in the capsule, and the new-space button: Android's smallest touch target. */
+/** Each space's button in the capsule: Android's smallest touch target. */
 private val SPACE_TARGET = 48.dp

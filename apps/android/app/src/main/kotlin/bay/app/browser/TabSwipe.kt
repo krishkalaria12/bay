@@ -333,20 +333,11 @@ internal fun Modifier.givesWay(swipe: TabSwipe): Modifier = graphicsLayer {
     scaleY = scale
 }
 
-/** How far up the bar goes to open the tab view, or a shorter flick at this many dp a second. */
-private val LIFT = 96.dp
-private val FLICK_LIFT = 32.dp
-private const val FLICK_DP = 500f
-
-/** Whether a drag of the bar `up` pixels let go at `velocity` pixels a second (negative goes up) opens the tab view. */
-internal fun liftCommits(up: Float, velocity: Float, density: Float): Boolean =
-    velocity < FLICK_DP / 2 * density && (up >= LIFT.value * density || (up > FLICK_LIFT.value * density && velocity < -FLICK_DP * density))
-
 /**
- * Follows a finger on the bar, or on the pages while they still move: sideways it slides the tabs, and `up` opens the
- * tab view. A page on its way somewhere stops under the finger at once. `blocked`: a held button has the finger.
+ * Follows a finger on the bar, or on the pages while they still move: sideways it slides the tabs, and up, where
+ * the bar `lifts`, it lifts the page into the tab view. A page on its way somewhere stops under the finger at once. `blocked`: a held button has the finger.
  */
-internal fun Modifier.tabDrag(browser: BrowserModel, up: (() -> Unit)?, blocked: () -> Boolean = { false }): Modifier = composed {
+internal fun Modifier.tabDrag(browser: BrowserModel, lifts: Boolean, blocked: () -> Boolean = { false }): Modifier = composed {
     val view = LocalView.current
     pointerInput(browser) {
         val swipe = browser.tabSwipe
@@ -376,20 +367,17 @@ internal fun Modifier.tabDrag(browser: BrowserModel, up: (() -> Unit)?, blocked:
                     val amount = change.positionChange()
                     moved += amount
                     if (axis == null && moved.getDistance() > viewConfiguration.touchSlop) {
-                        axis = if (abs(moved.x) > abs(moved.y)) Axis.SIDE else if (moved.y < 0) Axis.UP else break
+                        axis = if (abs(moved.x) > abs(moved.y)) Axis.SIDE else if (lifts && moved.y < 0) Axis.UP else break
                     }
                     if (axis == null) continue
                     change.consume()
-                    if (axis == Axis.SIDE) swipe.drag(amount.x, view)
+                    if (axis == Axis.SIDE) swipe.drag(amount.x, view) else browser.lift.drag(-moved.y, view)
                 }
             } finally {
                 // Cut short (the bar went from under the finger, or the system took it), the page goes back.
                 val velocity = if (lifted) tracker.calculateVelocity() else Velocity.Zero
                 if (axis == Axis.SIDE) swipe.release(velocity.x, view)
-                if (axis == Axis.UP && lifted && liftCommits(-moved.y, velocity.y, density)) {
-                    Haptics.commit(view)
-                    up?.invoke()
-                }
+                if (axis == Axis.UP) browser.lift.release(if (lifted) -moved.y else 0f, velocity.y, view)
             }
         }
     }
@@ -423,14 +411,15 @@ fun TabPicture(browser: BrowserModel, tab: BrowserTab, modifier: Modifier = Modi
 @Composable
 fun TabSwipeLayer(browser: BrowserModel, strings: Strings) {
     val swipe = browser.tabSwipe
-    // Decoded ahead, so the picture is there the moment a drag starts.
+    // Decoded ahead, so the picture is there the moment a drag starts: sideways, or up into the tab view.
     swipe.beside(-1)?.let { rememberFileImage(it.snapshot, BrowserModel.TAB_PICTURE_WIDTH) }
     swipe.beside(1)?.let { rememberFileImage(it.snapshot, BrowserModel.TAB_PICTURE_WIDTH) }
+    browser.activeTab?.let { rememberFileImage(it.snapshot, BrowserModel.TAB_PICTURE_WIDTH) }
     if (!swipe.arriving) return
     val next = swipe.incoming
     // The page underneath darkens; the engine's own surface can't, so the dark lies over it. A finger here catches the
     // pages as one on the bar does.
-    Box(Modifier.fillMaxSize().tabDrag(browser, up = null).drawBehind { drawRect(Color.Black, alpha = TabSwipe.DIM * swipe.progress()) })
+    Box(Modifier.fillMaxSize().tabDrag(browser, lifts = false).drawBehind { drawRect(Color.Black, alpha = TabSwipe.DIM * swipe.progress()) })
     val coming = Modifier.graphicsLayer {
         val moved = swipe.travel
         translationX = if (moved < 0) moved + swipe.width else moved - swipe.width

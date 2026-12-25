@@ -101,7 +101,7 @@ internal fun BarText(content: @Composable () -> Unit) {
 
 /**
  * The floating bar. Over a page and the start page: the tabs, where you are with the menu at its end, and a new tab. In
- * the tab view: the archive, the spaces and a new tab.
+ * the tab view: a private tab, the spaces and a new tab.
  */
 @Composable
 fun BrowserBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifier) {
@@ -132,7 +132,7 @@ private fun PageBar(browser: BrowserModel, strings: Strings) {
         Row(
             Modifier.fillMaxWidth().height(BarSize.height)
                 .onGloballyPositioned { frame[0] = it.boundsInWindow() }
-                .tabDrag(browser, up = { browser.liftBar() }) { slide.sliding || browser.holdMenu.open }
+                .tabDrag(browser, lifts = true) { slide.sliding || browser.holdMenu.open }
                 // The ring round the bar the bar tip means, a little outside it.
                 .then(if (browser.tip == TipId.BAR) Modifier.drawWithContent { drawContent(); ring(accent) } else Modifier)
                 // A shadow only: it would clip to the capsule by default, cutting off the spaces a held Tabs raises above it.

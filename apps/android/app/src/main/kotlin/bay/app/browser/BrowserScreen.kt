@@ -72,6 +72,9 @@ import bay.app.Strings
 /** How small the switcher starts as it comes up behind the shrinking page, and goes as the page grows back. */
 private const val SWITCHER_FROM = 0.94f
 
+/** How much sooner than the page reaches its card the wallpaper behind it is all there. */
+private const val COVER_SPEED = 4f
+
 /**
  * The bar in the room it always keeps in its column, so what stands over it doesn't move when it goes. It follows the
  * compositor under the finger, easing the last step of a fling and springing back on reversal.
@@ -140,6 +143,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     }
     LaunchedEffect(app.activeTabId) {
         browser.selection = null
+        browser.lift.reset()
         browser.showBar()
     }
     LaunchedEffect(app.activeTabId, app.tabs.map { it.url }) { browser.refreshMounted() }
@@ -291,39 +295,17 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         }
         // What search is over is out of a screen reader's way, as its card is all there is to use.
         val underSearch = if (browser.overlay == Overlay.SEARCH) Modifier.clearAndSetSemantics {} else Modifier
-        if (browser.tabsUp) {
-            // In from a page, the page shrinks into its card as the switcher comes up behind it; back to a page, the
-            // card grows into it as the switcher falls away (TabZoom).
-            val opening = browser.opening
-            val reveal = remember { androidx.compose.animation.core.Animatable(if (opening != null) 0f else 1f) }
-            LaunchedEffect(opening) {
-                if (opening == null) return@LaunchedEffect
-                reveal.snapTo(0f)
-                reveal.animateTo(1f, Motion.settle.spec())
-                browser.openingDone()
-            }
-            val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, Motion.open.spec(), label = "switcher-leave")
-            Wallpaper(app)
-            Box(
-                Modifier.fillMaxSize().then(underSearch).graphicsLayer {
-                    val shown = reveal.value * (1 - leave)
-                    alpha = shown
-                    scaleX = SWITCHER_FROM + (1 - SWITCHER_FROM) * shown
-                    scaleY = scaleX
-                },
-            ) {
-                bay.design.BayTheme(dark = wallpaperDark) {
-                    TabSwitcher(browser, strings, onSettings) { browser.folderPreview = it }
-                }
-            }
-            opening?.let { TabMorph(browser, it, browser.cardFrames[it.id], 1f - reveal.value) }
-        } else if (browser.hasPage) {
-            if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
+        val lift = browser.lift
+        if (!browser.tabsUp || lift.moving) {
+            if (!browser.hasPage) {
+                // The start page only fades as the tab view comes over it.
+                val fades = Modifier.graphicsLayer { alpha = if (lift.moving) 1f - lift.shown else 1f }
+                bay.design.BayTheme(dark = wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { StartScreen(browser, strings) } }
+            } else if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
                 PageRecovery(browser, strings, Modifier.statusBarsPadding())
             }
-        } else {
-            bay.design.BayTheme(dark = wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe)) { StartScreen(browser, strings) } }
         }
+        if (browser.tabsUp || lift.moving) TabsLayer(browser, strings, wallpaperDark, underSearch, onSettings)
         if (browser.overlay == Overlay.NONE && browser.preview == null) TabSwipeLayer(browser, strings)
         // The start page a new tab would open on, under the search that came with it.
         if (browser.overlay == Overlay.SEARCH && browser.searching?.swipedIn == true) Wallpaper(app)
@@ -368,6 +350,33 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         InspectPanel(browser, strings, browser.panel == Panel.INSPECT)
         if (pickerOnTop) bottom()
     }
+}
+
+/**
+ * The tab view, and the page on its way into its card as it comes up behind; back to a page, the card grows into it as
+ * the tab view falls away ([TabZoom]). With reduced motion the tab view only fades.
+ */
+@Composable
+private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, modifier: Modifier, onSettings: () -> Unit) {
+    val lift = browser.lift
+    val reduced = reducedMotion()
+    val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, Motion.open.spec(), label = "switcher-leave")
+    if (browser.hasPage) {
+        // It covers the page before that has given up much of the screen, and a locked page from the start.
+        val locked = browser.tabChoicesLocked
+        Box(Modifier.graphicsLayer { alpha = if (lift.moving && !locked) (lift.shown * COVER_SPEED).coerceAtMost(1f) else 1f }) { Wallpaper(browser.app) }
+    }
+    Box(
+        modifier.fillMaxSize().graphicsLayer {
+            val shown = (if (lift.moving) lift.shown else 1f) * (1 - leave)
+            alpha = shown
+            scaleX = if (reduced) 1f else SWITCHER_FROM + (1 - SWITCHER_FROM) * shown
+            scaleY = scaleX
+        },
+    ) {
+        bay.design.BayTheme(dark = dark) { TabSwitcher(browser, strings, onSettings) { browser.folderPreview = it } }
+    }
+    if (!reduced) lift.tab?.let { TabMorph(browser, it, browser.cardPlaces[it.id], 1f - lift.shown) }
 }
 
 /** The start page: the whole screen opens search, with the pins and recent pages beside it. */

@@ -370,7 +370,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     }
 
     /** The page is on screen: not under the tab view or Settings. */
-    val pageShows: Boolean get() = hasPage && !tabsUp && !covered
+    val pageShows: Boolean get() = hasPage && (!tabsUp || lift.moving && !tabChoicesLocked) && !covered
 
     /** The colours the page shows along its top and its foot, while it's on screen and they're known. */
     val topColor get() = if (pageShows) pageColor(shownColor(pageColors[app.activeTabId])) else null
@@ -699,10 +699,10 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         showTabs()
     }
 
-    /** The bar dragged up. */
-    fun liftBar() {
+    /** The bar was dragged up into the tab view. */
+    fun lifted() {
         app.dispatch(Action.TipSeen(TipId.BAR))
-        showTabs()
+        countBar(BrowserAction.TABS_LIFT)
     }
 
     internal val clipboard get() = context.getSystemService(ClipboardManager::class.java)
@@ -899,6 +899,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         ids.forEach { visited.remove(it) }
         refreshMounted()
         if (close != null) showToast(text, strings.t("toast.undo")) {
+            if (kept.isNotEmpty()) app.telemetry.browserAction(BrowserAction.CARD_UNDO, AppModel.now())
             undoClose(close)
         }
     }
@@ -1076,6 +1077,10 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     /** A card picked in the switcher grows into its page (`TabZoom`). */
     fun pick(tab: BrowserTab, frame: androidx.compose.ui.geometry.Rect) {
         if (zoom != null || zoomLoading != null) return
+        if (lift.moving) {
+            if (tab.id == lift.tab?.id) return lift.close()
+            lift.reset()
+        }
         zoomLoading = scope.launch {
             // At the page's size, read before it grows, so it never starts as a plain tile.
             preloadFileImage(tab.snapshot, TAB_PICTURE_WIDTH)
@@ -1190,13 +1195,11 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         get() = recentChoices.take(2)
             .ifEmpty { listOfNotNull(activeTab) }
 
-    /** Where each tab's card sits in the switcher, in the window: the page shrinks into it and grows out of it. */
-    val cardFrames = androidx.compose.runtime.mutableStateMapOf<String, androidx.compose.ui.geometry.Rect>()
+    /** Where each tab's card sits in the tab view: the page shrinks into it and grows out of it. */
+    internal val cardPlaces = CardPlaces()
 
-    /** The page shrinking into its card as the switcher opens, until it lands (`openingDone`). */
-    var opening by mutableStateOf<BrowserTab?>(null)
-        private set
-    private var openingJob: Job? = null
+    /** The page on its way into its card as the tab view opens, or back out of it. */
+    val lift = PageLift(this)
 
     fun showSpaceOverview() {
         panel = Panel.SPACE_OVERVIEW
@@ -1211,29 +1214,8 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         if (activeTab?.private == false) app.telemetry.browserAction(BrowserAction.SPACE_MOVE, AppModel.now())
     }
 
-    /**
-     * Opens the switcher. From a page, a fresh picture is taken first, if it comes quickly, so the page that shrinks into
-     * its card is the page as it is now.
-     */
     fun showTabs() {
-        val tab = activeTab
-        if (!hasPage || tab == null) {
-            overlay = Overlay.TABS
-            return
-        }
-        if (openingJob?.isActive == true) return
-        openingJob = scope.launch {
-            val fresh = captureAsync(tab.id)
-            kotlinx.coroutines.withTimeoutOrNull(OPEN_PICTURE_MS) { fresh?.await() }
-            val shown = app.tabs.firstOrNull { it.id == tab.id } ?: tab
-            preloadFileImage(shown.snapshot, TAB_PICTURE_WIDTH)
-            opening = shown
-            overlay = Overlay.TABS
-        }
-    }
-
-    fun openingDone() {
-        opening = null
+        if (overlay == Overlay.NONE) lift.open()
     }
 
     /** Takes the tab's picture for the switcher now. Private tabs and failed pages keep none. */
@@ -1259,17 +1241,25 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         }
     }
 
-    /** Archives every tab in the switcher's grid; the pinned ones stay. A toast brings them back. */
+    val canArchiveAll: Boolean get() = app.spacePages(app.activeSpaceId).isNotEmpty()
+
+    /** Archives every page of the space at once, those opened from its pins too; the pins stay. Undo brings all back. */
     fun archiveAll() {
-        archiveCards(switcherTabs)
-        overlay = Overlay.NONE
+        val space = app.activeSpaceId
+        val kept = app.spacePages(space).map { it.id }
+        val close = app.archiveSpace(space) ?: return
+        closed = Closed(close, kept, space)
+        kept.forEach { visited.remove(it) }
+        refreshMounted()
+        showToast(archivedText(kept.size), strings.t("toast.undo")) { undoClose(close) }
     }
 
     internal fun archiveCards(tabs: List<BrowserTab>) {
         val count = tabs.count { it.url.isNotEmpty() && !it.private }
-        val text = if (count == 1) strings.t("toast.oneTabArchived") else strings.t("toast.tabsArchived", mapOf("count" to "$count"))
-        closeCards(tabs.map { it.id }, archive = true, text = text)
+        closeCards(tabs.map { it.id }, archive = true, text = archivedText(count))
     }
+
+    private fun archivedText(count: Int) = if (count == 1) strings.t("toast.oneTabArchived") else strings.t("toast.tabsArchived", mapOf("count" to "$count"))
 
     /** Switches to a space: the tab it was last on (or a fresh one) becomes current. */
     fun selectSpace(id: String) {
@@ -1457,7 +1447,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     /** Session-only. A preview never unfolds the folder when its page becomes active. */
     val pinFolderToggles = mutableStateMapOf<String, Boolean>()
-    var pinPreviewReturn: Pair<String, Int>? = null
+    internal var tabPlace: TabPlace? = null
     val drawerOpenFolders = mutableMapOf<String, Set<String>>()
 
     private data class FolderOrigin(val tab: String, val url: String, val bookmarks: Boolean)
@@ -1951,9 +1941,10 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     }
 
     /** Out of the tab view to the tab it came from: its card grows back into the page when it's in view. */
-    private fun leaveTabs() {
+    fun leaveTabs() {
+        if (lift.moving) return lift.close()
         val tab = activeTab
-        val frame = tab?.let { cardFrames[it.id] }
+        val frame = tab?.let { cardPlaces[it.id] }
         if (tab != null && frame != null) pick(tab, frame) else didSelectTab()
     }
 
@@ -2578,8 +2569,6 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     }
 
     companion object {
-        /** How long opening the switcher waits for a fresh picture of the page before shrinking the last one. */
-        const val OPEN_PICTURE_MS = 400L
 
         /** Tab pictures are this wide (BaySnapshotWriter.MAX_WIDTH): decoded as they are, wherever they're drawn. */
         const val TAB_PICTURE_WIDTH = 640

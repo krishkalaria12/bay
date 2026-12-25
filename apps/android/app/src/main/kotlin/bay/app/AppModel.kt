@@ -244,6 +244,12 @@ class AppModel(context: Context, barTitle: String) {
     fun closeTabs(ids: List<String>, fallback: BrowserTab, archive: Boolean): TabClose? =
         store.closeTabs(ids, fallback, archive, now()).also { refresh() }
 
+    /** The pages open in a space, those opened from its pins too. */
+    fun spacePages(id: String): List<BrowserTab> = allTabs.filter { it.spaceId == id && !it.private && it.url.isNotEmpty() }
+
+    fun archiveSpace(id: String): TabClose? =
+        store.archiveSpace(id, UUID.randomUUID().toString(), now()).also { refresh() }
+
     fun undoClose(close: TabClose) {
         val count = store.undoClose(close)
         if (count == 0u) return
