@@ -19,9 +19,10 @@ steps:
   - tap: { id: clear-address }
   - type: { into: { id: address-input }, text: "exam", submit: false }
   - await: { text: { in: { id: suggestion-0 }, contains: Example Domain }, timeout: 10000 }
-  # The engine's suggestions can arrive and reorder the rows, so tap the history row by its title.
+  # The best match keeps the first row while the engine's suggestions arrive. Its title is also in the name of the
+  # row's fill button, so tap the row by its id.
   - await: { idle: true, timeout: 15000 }
-  - tap: { text: Example Domain, within: { id: search-card } }
+  - tap: { id: suggestion-0 }
   - await: { hidden: { id: address-input }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
