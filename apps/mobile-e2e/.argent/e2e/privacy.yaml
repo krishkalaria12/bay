@@ -47,7 +47,8 @@ steps:
 
   # An HTTP address opens over HTTPS, in the tab whose address is tapped.
   - tap: { id: bar-search }
-  - await: { visible: { id: address-input }, timeout: 10000 }
+  - await: { visible: { id: clear-address }, timeout: 10000 }
+  - tap: { id: clear-address }
   - type: { into: { id: address-input }, text: "http://example.org/" }
   - await: { idle: true, timeout: 20000 }
   - tap: { id: bar-more }

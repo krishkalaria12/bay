@@ -65,8 +65,11 @@ steps:
   - await: { visible: { id: start-pin-0 }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # A long press unpins it, and the toast's Undo puts the pin back.
+  # A long press opens its menu; Unpin takes it away, and the toast's Undo puts the pin back.
   - long-press: { id: start-pin-0 }
+  - await: { visible: { text: "Unpin" }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { text: "Unpin" }
   - await: { text: { in: { id: toast }, contains: "Unpinned" }, timeout: 10000 }
   - await: { hidden: { id: start-pin-0 }, timeout: 10000 }
   - tap: { id: toast-action }
@@ -74,6 +77,9 @@ steps:
   # Unpinned for good, the site is a recent page again.
   - await: { hidden: { id: toast }, timeout: 15000 }
   - long-press: { id: start-pin-0 }
+  - await: { visible: { text: "Unpin" }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { text: "Unpin" }
   - await: { hidden: { id: start-pin-0 }, timeout: 10000 }
   - await: { text: { in: { id: start-recent-0 }, contains: "Bay start page test" }, timeout: 10000 }
 
