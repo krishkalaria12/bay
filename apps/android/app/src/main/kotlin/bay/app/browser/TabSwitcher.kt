@@ -58,6 +58,7 @@ import bay.design.Haptics
 import bay.design.Motion
 import bay.design.Space
 import bay.design.TextVariant
+import bay.design.clearOfSides
 import bay.design.style
 import kotlin.math.abs
 import kotlinx.coroutines.flow.first
@@ -215,7 +216,7 @@ private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () ->
         if (incoming != null && leaving == null) {
             val name = spaceName(incoming, strings)
             Row(
-                Modifier.statusBarsPadding().padding(horizontal = Space.gutter).padding(top = Space.sm).heightIn(min = BarSize.target)
+                Modifier.statusBarsPadding().clearOfSides().padding(horizontal = Space.gutter).padding(top = Space.sm).heightIn(min = BarSize.target)
                     .graphicsLayer { translationX = shift.value + if (shift.value < 0) width else -width }
                     .clearAndSetSemantics {},
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
@@ -240,7 +241,7 @@ private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () ->
                     }
                 },
         ) {
-            Column {
+            Column(Modifier.clearOfSides()) {
                 TabHeader(browser, strings, drop, feeds, onSettings)
                 key(app.activeSpaceId) {
                     TabGrid(browser, strings, drop, feeds, onPreview, Modifier.weight(1f).fillMaxWidth().onSizeChanged { cardPixels = tabCardWidth(it.width, density) })

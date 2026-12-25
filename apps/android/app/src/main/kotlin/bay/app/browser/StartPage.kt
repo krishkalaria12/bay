@@ -54,6 +54,7 @@ import bay.design.Motion
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.clearOfSides
 import bay.design.overWallpaper
 import java.text.SimpleDateFormat
 import java.util.Calendar
@@ -108,7 +109,7 @@ internal fun StartPage(browser: BrowserModel, strings: Strings) {
         val places = remember { PartPlaces() }
         val shown = browser.app.preferences.startPage
         ShowSwitchedOn(shown, places, scroll, height, foot)
-        Box(Modifier.fillMaxSize().verticalScroll(scroll), contentAlignment = Alignment.TopCenter) {
+        Box(Modifier.fillMaxSize().verticalScroll(scroll).clearOfSides(), contentAlignment = Alignment.TopCenter) {
             val inside = Modifier.widthIn(max = BarSize.maxWidth).fillMaxWidth().padding(top = status + Space.lg, bottom = foot).padding(horizontal = Space.gutter)
             GreetingOver(height, inside, greeting = { Greeting(strings) }) {
                 Parts(browser, strings, shown, places, scroll)

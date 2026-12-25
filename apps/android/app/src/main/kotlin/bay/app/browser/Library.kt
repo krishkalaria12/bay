@@ -11,12 +11,14 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.union
@@ -66,6 +68,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.besideScreen
 import bay.design.pressFeedback
 import bay.design.style
 
@@ -100,7 +103,9 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
     // Downloads are the same in every space.
     val spaces = app.spaces.size > 1 && library.part != LibraryPart.DOWNLOADS
     val wash by animateColorAsState(if (spaces && space != null) spaceColor(space.color) else Color.Transparent, Motion.tint(), label = "library-wash")
-    Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))) {
+    val under = WindowInsets.navigationBars.union(WindowInsets.ime).only(WindowInsetsSides.Bottom)
+    val beside = WindowInsets.besideScreen.only(WindowInsetsSides.End)
+    Column(Modifier.fillMaxSize().windowInsetsPadding(under).windowInsetsPadding(beside)) {
         Column(
             Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(wash.copy(alpha = wash.alpha * WASH), Color.Transparent)))
                 .padding(top = Space.md),

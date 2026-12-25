@@ -45,8 +45,6 @@ import bay.design.pressFeedback
 import bay.design.style
 
 private val TILE_HEIGHT = 76.dp
-private const val ZOOM_MIN = 80
-private const val ZOOM_MAX = 200
 
 /** The headings of the page showing, read again once it has loaded; null when it has none. */
 @Composable
@@ -101,14 +99,13 @@ fun RowScope.MenuTile(id: String, icon: BayIcon, label: String, description: Str
 internal fun SiteZoomRow(browser: BrowserModel, strings: Strings, valueID: String, smallerID: String, largerID: String) {
     val zoom = browser.pageZoom
     val usual = browser.app.preferences.textSize.toInt()
-    fun step(by: Int): () -> Unit = { browser.setZoom((Math.round(zoom / 10.0).toInt() * 10 + by).coerceIn(ZOOM_MIN, ZOOM_MAX)) }
     ZoomRow(
         ZoomWords(
             strings.t("site.zoom"), strings.percent(zoom), strings.t("site.zoom.out"), strings.t("site.zoom.in"),
             strings.t("site.zoom.reset", mapOf("size" to "$usual")),
         ),
         valueID, smallerID, largerID,
-        onSmaller = step(-10).takeIf { zoom > ZOOM_MIN }, onLarger = step(10).takeIf { zoom < ZOOM_MAX },
+        onSmaller = { browser.stepZoom(-1) }.takeIf { zoom > ZOOM_MIN }, onLarger = { browser.stepZoom(1) }.takeIf { zoom < ZOOM_MAX },
         onReset = { browser.setZoom(usual) }.takeIf { zoom != usual },
     )
 }

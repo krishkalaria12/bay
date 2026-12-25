@@ -1,5 +1,6 @@
 package bay.app.browser
 
+import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.AnimationVector1D
 import androidx.compose.animation.core.animate
@@ -16,7 +17,6 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -39,7 +39,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -53,6 +53,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.layout
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
@@ -69,14 +70,15 @@ import androidx.compose.ui.unit.lerp
 import androidx.compose.ui.unit.offset
 import bay.app.Strings
 import bay.design.BarSize
-import bay.design.FORESIGHT_S
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayTheme
+import bay.design.FORESIGHT_S
 import bay.design.IconSize
 import bay.design.Motion
 import bay.design.Space
 import bay.design.Theme
+import bay.design.clearOfSides
 import bay.design.fade
 import bay.design.reducedMotion
 import bay.design.steadily
@@ -106,8 +108,8 @@ private class SearchMotion(private val reduced: Boolean) {
     }
 }
 
-/** How much of the screen's foot the keyboard took when it was last up, so the rows don't come and go with it. */
-private var usualKeyboard by mutableStateOf(300.dp)
+/** How much of the screen's foot the keyboard took when it was last up, by whether the phone lay on its side, so the rows don't come and go with it. */
+private val usualKeyboard = mutableStateMapOf(false to 300.dp, true to 200.dp)
 
 /** Where the bar's pill starts and ends: past the tabs' button, and past + where the bar has one. */
 private val besideButton = BarSize.margin + BarSize.padding + BarSize.button + BarSize.gap
@@ -196,10 +198,11 @@ private fun Sheet(state: SearchState, strings: Strings, motion: SearchMotion, me
     val browser = state.browser
     val paint = barPaint(state.privately, Theme.colors.background)
     val scale = LocalDensity.current.fontScale
-    val showsPins = state.resting && !state.privately && state.pins.isNotEmpty()
     val rowHeight = SearchSheet.rowHeight(scale)
-    val room = height - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - keyboard(showing) - SearchSheet.peek - SearchSheet.chrome -
-        (if (showsPins) SearchSheet.pinsHeight(scale) else 0.dp)
+    val free = height - WindowInsets.statusBars.asPaddingValues().calculateTopPadding() - keyboard(showing) - SearchSheet.peek - SearchSheet.chrome
+    // Beside a landscape keyboard there's room for a row or for the pins, and the row comes first.
+    val showsPins = state.resting && !state.privately && state.pins.isNotEmpty() && free >= SearchSheet.pinsHeight(scale) + rowHeight
+    val room = if (showsPins) free - SearchSheet.pinsHeight(scale) else free
     val view = if (showing) state.view(SearchSheet.rows(room, rowHeight)) else state.drawn
     SideEffect { state.drawn = view }
     // Once faded, only the pill is left on its way into the bar, and the page and the bar can be touched.
@@ -209,7 +212,7 @@ private fun Sheet(state: SearchState, strings: Strings, motion: SearchMotion, me
     Column(
         Modifier.widthIn(max = BarSize.maxWidth + BarSize.margin * 2).fillMaxWidth()
             .graphicsLayer { translationY = motion.pulled.value - pillLift.toPx() * (1 - motion.grown.value) }
-            .windowInsetsPadding(WindowInsets.navigationBars.only(WindowInsetsSides.Horizontal))
+            .clearOfSides()
             .testTag(if (state.privately) "search-card-private" else "search-sheet"),
     ) {
         Box {
@@ -244,15 +247,18 @@ private fun Sheet(state: SearchState, strings: Strings, motion: SearchMotion, me
 /** The pinned tabs are read right after the best match. */
 private const val AFTER_BEST = 0.5f
 
-/** The keyboard's height, or what it was before it went; no less than the navigation buttons it covers. */
+/** The keyboard's height, or what it was before it went; no less than the navigation buttons it covers. Keys of the device's own take no room. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun keyboard(showing: Boolean): Dp {
     val density = LocalDensity.current
     val foot = with(density) { WindowInsets.navigationBars.getBottom(density).toDp() }
     val up = with(density) { WindowInsets.imeAnimationTarget.getBottom(density).toDp() }
-    LaunchedEffect(up, foot, showing) { if (showing && up > foot) usualKeyboard = up }
-    return maxOf(usualKeyboard, foot)
+    val config = LocalConfiguration.current
+    val side = config.orientation == Configuration.ORIENTATION_LANDSCAPE
+    LaunchedEffect(up, foot, showing, side) { if (showing && up > foot) usualKeyboard[side] = up }
+    if (config.hardKeyboardHidden == Configuration.HARDKEYBOARDHIDDEN_NO) return maxOf(up, foot)
+    return maxOf(usualKeyboard.getValue(side), foot)
 }
 
 /** Rows on their way out don't take a tap meant for the page coming back. */

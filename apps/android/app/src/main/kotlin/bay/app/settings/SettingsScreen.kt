@@ -24,23 +24,16 @@ import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.WindowInsetsSides
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -70,6 +63,7 @@ import bay.app.askPhoneLock
 import bay.app.browser.IconButton
 import bay.app.browser.PanelScroll
 import bay.app.browser.Toast
+import bay.app.browser.dismissToast
 import bay.app.browser.rememberPanelScroll
 import bay.app.welcome.DefaultBrowserStatus
 import bay.core.ChoicePreview
@@ -91,10 +85,10 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.clearOfSides
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import bay.app.browser.dismissToast
 
 /** From this width the index and the page stand side by side. */
 private val SIDE_BY_SIDE = 720.dp
@@ -153,7 +147,7 @@ private fun Settings(settings: SettingsModel) {
             }
         }
         BackHandler(settings.query.isNotEmpty() && (wide || settings.stack.pages.isEmpty())) { settings.query = "" }
-        Row(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.displayCutout).only(WindowInsetsSides.Horizontal))) {
+        Row(Modifier.fillMaxSize().clearOfSides()) {
             if (wide) {
                 Box(Modifier.width(INDEX_WIDTH).fillMaxHeight()) { Index(settings, index, chosen = settings.stack.shown.firstOrNull()) }
                 Box(Modifier.width(1.dp).fillMaxHeight().background(Theme.colors.hairline))

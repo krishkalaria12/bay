@@ -6,7 +6,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
-import bay.design.Row as BayRow
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -20,7 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -36,6 +35,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import bay.design.Row as BayRow
+import kotlin.math.roundToInt
 
 /** A round button in a sheet's header: close, back, or one of the sheet's own. */
 @Composable
@@ -145,10 +146,10 @@ fun ActionRow(
             if (detail != null) BayText(detail, Modifier.testTag("$testID-detail"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = detailLines)
             if (stacked) BayText(value, Modifier.testTag("$testID-value"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
         }
-        // Beside the label, at most two fifths of the screen: a long translation wraps itself rather than the label.
+        // Beside the label, at most this part of the row: a long translation wraps itself rather than the label.
         if (value != null && !stacked) {
             BayText(
-                value, Modifier.widthIn(max = LocalConfiguration.current.screenWidthDp.dp * 0.4f).testTag("$testID-value"),
+                value, Modifier.partOfRow(VALUE_PART).testTag("$testID-value"),
                 variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = 2, textAlign = TextAlign.End,
             )
         }
@@ -158,6 +159,15 @@ fun ActionRow(
         if (selected) BayIconView(BayIcon.TICK, size = IconSize.row, color = colors.accent)
     }
 }
+
+/** No wider than this part of what the row still has for it. */
+private fun Modifier.partOfRow(part: Float) = layout { measurable, constraints ->
+    val most = if (constraints.hasBoundedWidth) (constraints.maxWidth * part).roundToInt() else constraints.maxWidth
+    val placed = measurable.measure(constraints.copy(minWidth = 0, maxWidth = most))
+    layout(placed.width, placed.height) { placed.place(0, 0) }
+}
+
+private const val VALUE_PART = 0.45f
 
 /** A row that does its usual thing when tapped and has the other ways to do it behind its two arrows, a button of their own. */
 @Composable

@@ -3,27 +3,11 @@ package bay.app.browser
 import android.os.SystemClock
 import android.view.View
 import androidx.compose.animation.core.animate
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.ui.composed
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.RectangleShape
-import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.input.pointer.positionChange
-import androidx.compose.ui.input.pointer.util.VelocityTracker
-import androidx.compose.ui.platform.LocalView
-import androidx.compose.ui.unit.Velocity
-import bay.app.welcome.animationsOff
-import kotlin.math.abs
-import kotlin.math.sign
-import kotlinx.coroutines.delay
-import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -32,17 +16,31 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.composed
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.AndroidUiDispatcher
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
+import bay.app.welcome.animationsOff
 import bay.core.BrowserTab
 import bay.core.pageTitle
 import bay.design.BayIcon
@@ -57,13 +55,16 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.clearOfSides
 import bay.design.elevated
 import bay.design.fade
 import bay.design.overWallpaper
+import kotlin.math.abs
+import kotlin.math.sign
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
-import androidx.compose.ui.platform.AndroidUiDispatcher
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The tab `step` places after the one showing, on its own side: private and other tabs never lead to each other. */
@@ -391,7 +392,7 @@ private enum class Axis { SIDE, UP }
 fun TabPicture(browser: BrowserModel, tab: BrowserTab, modifier: Modifier = Modifier) {
     val picture = rememberFileImage(tab.snapshot, BrowserModel.TAB_PICTURE_WIDTH)
     val back = pageColor(browser.pageColors[tab.id]) ?: Theme.colors.background
-    Box(modifier.fillMaxSize().statusBarsPadding().background(back).clearAndSetSemantics {}) {
+    Box(modifier.fillMaxSize().statusBarsPadding().clearOfSides().background(back).clearAndSetSemantics {}) {
         if (picture != null) {
             Image(picture, null, Modifier.fillMaxSize(), contentScale = ContentScale.FillWidth, alignment = Alignment.TopCenter)
         } else {

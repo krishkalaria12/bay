@@ -45,6 +45,7 @@ import bay.design.PrivateColor
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.clearOfSides
 
 /** The theme of the side showing: Private is dark on its own surfaces whatever the phone's theme or the wallpaper. */
 @Composable
@@ -67,7 +68,7 @@ internal fun PrivateTabs(browser: BrowserModel, strings: Strings, onSettings: ()
     val drop = remember(direction) { TabDrop(browser, direction) }
     val feeds = remember { FeedList(browser.app, browser.app.activeSpaceId) }
     Box(Modifier.fillMaxSize().testTag("private-tabs").onGloballyPositioned { browser.cardPlaces.screen = it }) {
-        Column(Modifier.fillMaxSize().statusBarsPadding()) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().clearOfSides()) {
             TabHeader(browser, strings, drop, feeds, onSettings)
             if (browser.locked) PrivateLock(strings) { activity?.let(browser::unlock) }
             else TabGrid(browser, strings, drop, feeds, onPreview = {}, Modifier.weight(1f).fillMaxWidth())
@@ -80,7 +81,7 @@ internal fun PrivateTabs(browser: BrowserModel, strings: Strings, onSettings: ()
 internal fun PrivateStart(strings: Strings) {
     Column(
         Modifier.fillMaxSize().testTag("private-start").verticalScroll(rememberScrollState(), reverseScrolling = true)
-            .statusBarsPadding().navigationBarsPadding().padding(horizontal = Space.xxl).padding(top = Space.lg, bottom = BarSize.height + Space.xxl),
+            .statusBarsPadding().clearOfSides().navigationBarsPadding().padding(horizontal = Space.xxl).padding(top = Space.lg, bottom = BarSize.height + Space.xxl),
         verticalArrangement = Arrangement.spacedBy(Space.md, Alignment.Bottom), horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         BayIconView(BayIcon.PRIVATE, size = 40.dp)

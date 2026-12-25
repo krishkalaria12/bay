@@ -7,6 +7,7 @@ import bay.core.SiteSetting
 import bay.core.SiteSettingInput
 import bay.core.siteHost
 import bay.engine.Engine
+import kotlin.math.roundToInt
 
 /**
  * What the page showing follows: its site's own setting, else every global choice. Read through the preferences,
@@ -26,6 +27,13 @@ internal fun BrowserModel.setZoom(zoom: Int) {
     val global = app.preferences.textSize.toInt()
     changeSiteSetting { it.copy(textSize = if (zoom == global) null else zoom.toDouble()) }
 }
+
+/** The least and the most a page is zoomed, in percent. */
+internal const val ZOOM_MIN = 80
+internal const val ZOOM_MAX = 200
+
+/** A tenth larger or smaller, on the tens. */
+internal fun BrowserModel.stepZoom(way: Int) = setZoom(((pageZoom / 10.0).roundToInt() * 10 + way * 10).coerceIn(ZOOM_MIN, ZOOM_MAX))
 
 internal fun BrowserModel.setDesktop(on: Boolean) = changeSiteSetting { it.copy(desktopMode = on) }
 

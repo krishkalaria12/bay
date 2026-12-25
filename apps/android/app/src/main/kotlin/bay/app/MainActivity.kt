@@ -5,57 +5,42 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.os.Bundle
+import android.view.KeyEvent
+import android.view.KeyboardShortcutGroup
+import android.view.Menu
 import android.view.WindowManager
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.ui.platform.LocalWindowInfo
-import bay.app.browser.PrivateCover
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.foundation.isSystemInDarkTheme
-import bay.app.browser.Overlay
-import bay.core.PreferencesUpdate
-import bay.app.welcome.FirstRunScreen
-import androidx.activity.result.contract.ActivityResultContracts
-import androidx.core.content.ContextCompat
-import bay.app.browser.BrowserModel
-import bay.app.browser.BrowserScreen
-import bay.app.browser.ListPanels
-import bay.app.settings.SettingsModel
-import bay.app.settings.SettingsScreen
-import bay.app.browser.search
-import bay.design.BayTheme
-import bay.engine.Engine
-import bay.engine.EngineHost
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
-import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.border
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import bay.core.Pairing
-import bay.core.SyncStatus
-import kotlinx.coroutines.flow.drop
-import kotlinx.coroutines.launch
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
@@ -63,16 +48,39 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import bay.core.Action
-import bay.core.BrowserTab
-import bay.core.importedTabs
-import bay.core.incomingLink
-import java.util.UUID
+import androidx.core.content.ContextCompat
+import bay.app.browser.BrowserModel
+import bay.app.browser.BrowserScreen
+import bay.app.browser.Chord
+import bay.app.browser.ListPanels
+import bay.app.browser.Overlay
+import bay.app.browser.PrivateCover
 import bay.app.browser.appLeft
+import bay.app.browser.browserShortcuts
 import bay.app.browser.dispose
+import bay.app.browser.escapes
+import bay.app.browser.keyPress
 import bay.app.browser.openIncoming
+import bay.app.browser.press
 import bay.app.browser.privateShowing
 import bay.app.browser.returnToPreviews
+import bay.app.browser.search
+import bay.app.settings.SettingsModel
+import bay.app.settings.SettingsScreen
+import bay.app.welcome.FirstRunScreen
+import bay.core.Action
+import bay.core.BrowserTab
+import bay.core.Pairing
+import bay.core.PreferencesUpdate
+import bay.core.SyncStatus
+import bay.core.importedTabs
+import bay.core.incomingLink
+import bay.design.BayTheme
+import bay.engine.Engine
+import bay.engine.EngineHost
+import java.util.UUID
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity(), EngineHost {
     private lateinit var model: AppModel
@@ -173,6 +181,36 @@ class MainActivity : ComponentActivity(), EngineHost {
      */
     private fun hideFromRecents(hide: Boolean) {
         if (hide) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    /** The key a shortcut took on its way down, whose way up the page isn't told about either. */
+    private var takenKey: Int? = null
+
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (event.action == KeyEvent.ACTION_UP && event.keyCode == takenKey) {
+            takenKey = null
+            return true
+        }
+        if (event.action != KeyEvent.ACTION_DOWN || !takes(event)) return super.dispatchKeyEvent(event)
+        takenKey = event.keyCode
+        return true
+    }
+
+    private fun takes(event: KeyEvent): Boolean {
+        if (!model.preferences.welcomed) return false
+        val chord = Chord(event.keyCode, event.isCtrlPressed, event.isShiftPressed, event.isAltPressed)
+        // Esc closes what Bay has open; over a page alone it's the page's.
+        if (chord == Chord(KeyEvent.KEYCODE_ESCAPE, ctrl = false) && event.repeatCount == 0 && (settings.visible || browser.escapes)) {
+            onBackPressedDispatcher.onBackPressed()
+            return true
+        }
+        return keyPress(chord, held = event.repeatCount > 0)?.let(browser::press) == true
+    }
+
+    /** What the system's list of shortcuts (Meta + /) shows for Bay. */
+    override fun onProvideKeyboardShortcuts(data: MutableList<KeyboardShortcutGroup>, menu: Menu?, deviceId: Int) {
+        super.onProvideKeyboardShortcuts(data, menu, deviceId)
+        data += KeyboardShortcutGroup(applicationInfo.loadLabel(packageManager), browserShortcuts(browser.strings))
     }
 
     override fun onConfigurationChanged(newConfig: Configuration) {

@@ -82,6 +82,9 @@ private val MAX_WIDTH = 560.dp
 
 /** What stays free above a sheet at its full height, under the status bar. */
 private val TOP_GAP = 8.dp
+
+/** Under this height a sheet takes the whole screen. */
+private val SHORT = 480.dp
 private val GRABBER_HEIGHT = 17.dp
 
 /** How far a back gesture held to its end takes the page along; letting go does the rest. */
@@ -197,7 +200,7 @@ fun BaySheet(
         )
         val shape = RoundedCornerShape(topStart = Radius.sheet, topEnd = Radius.sheet)
         Layout(
-            modifier = Modifier.widthIn(max = if (grows) BarSize.maxWidth + BarSize.margin * 2 else MAX_WIDTH).fillMaxWidth()
+            modifier = Modifier.clearOfSides().widthIn(max = if (grows) BarSize.maxWidth + BarSize.margin * 2 else MAX_WIDTH).fillMaxWidth()
                 .graphicsLayer {
                     val down = sunk()
                     translationY = down
@@ -230,7 +233,9 @@ fun BaySheet(
             val keyboard = ime.getBottom(this) > nav.getBottom(this)
             val foot = max(ime.getBottom(this), nav.getBottom(this))
             val full = constraints.maxHeight - status.getTop(this) - TOP_GAP.roundToPx() - foot
-            val first = if (tall || keyboard) full else min(full, (constraints.maxHeight * rest).roundToInt() - foot)
+            // On a phone in landscape a part of the height would leave a row or two.
+            val short = constraints.maxHeight < SHORT.roundToPx()
+            val first = if (tall || keyboard || short) full else min(full, (constraints.maxHeight * rest).roundToInt() - foot)
             val opens = onLift != null
             val limit = if (opens) first else min(full, first + lifted.roundToInt())
             val placed = measurables.dropLast(1).map { it.measure(Constraints.fixedWidth(constraints.maxWidth).copy(minHeight = 0, maxHeight = max(0, limit))) }

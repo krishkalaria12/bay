@@ -20,22 +20,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -56,8 +58,8 @@ import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.baySurface
+import bay.design.besideScreen
 import bay.design.pressFeedback
-import androidx.compose.runtime.key
 
 /** A short notice at the top of the screen, under the status bar: a space's glyph and name, or where a bookmark went. */
 @Composable
@@ -201,7 +203,12 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
     BoxWithConstraints(Modifier.fillMaxSize().clearAndSetSemantics {}) {
         val density = LocalDensity.current
         val top = WindowInsets.statusBars.getTop(density).toFloat()
-        val full = Rect(0f, top, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        val direction = LocalLayoutDirection.current
+        val beside = WindowInsets.besideScreen
+        val full = Rect(
+            beside.getLeft(density, direction).toFloat(), top,
+            (constraints.maxWidth - beside.getRight(density, direction)).toFloat(), constraints.maxHeight.toFloat(),
+        )
         val start = card ?: Rect(full.center.x - full.width / 4, full.center.y - full.height / 4, full.center.x + full.width / 4, full.center.y + full.height / 4)
         val t = grown
         val rect = Rect(lerp(start.left, full.left, t), lerp(start.top, full.top, t), lerp(start.right, full.right, t), lerp(start.bottom, full.bottom, t))

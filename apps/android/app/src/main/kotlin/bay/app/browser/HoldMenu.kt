@@ -75,6 +75,7 @@ import bay.design.Radius
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.besideScreen
 import bay.design.elevated
 import bay.design.pressFeedback
 import bay.design.reducedMotion
@@ -229,6 +230,7 @@ internal fun HoldMenuLayer(app: AppModel, menu: HoldMenu, strings: Strings) {
     val over = (if (pictures.isEmpty()) 0.dp else TILE + Space.sm) + (if (steps.isEmpty()) 0.dp else ROW) + Space.sm
     val tiled = menu.tiles.isNotEmpty() && room >= over + SMALL_ROW * menu.items.size
     val line = ((if (tiled) room - over else room) / menu.items.size.coerceAtLeast(1)).coerceIn(SMALL_ROW, ROW)
+    val beside = WindowInsets.besideScreen
     // The side of the screen the menu lines up with; Arabic's bar starts at the right.
     val right = (menu.side == HoldSide.END) != rtl
     Box(Modifier.fillMaxSize()) {
@@ -247,7 +249,8 @@ internal fun HoldMenuLayer(app: AppModel, menu: HoldMenu, strings: Strings) {
                 val card = measurable.measure(Constraints(maxWidth = WIDTH.roundToPx(), minWidth = WIDTH.roundToPx(), maxHeight = constraints.maxHeight))
                 layout(constraints.maxWidth, constraints.maxHeight) {
                     val edge = Space.sm.roundToPx()
-                    val x = (if (right) menu.anchor.right.toInt() - card.width else menu.anchor.left.toInt()).coerceIn(edge, maxOf(edge, constraints.maxWidth - card.width - edge))
+                    val least = beside.getLeft(this, layoutDirection) + edge
+                    val x = (if (right) menu.anchor.right.toInt() - card.width else menu.anchor.left.toInt()).coerceIn(least, maxOf(least, constraints.maxWidth - beside.getRight(this, layoutDirection) - card.width - edge))
                     card.place(x, (menu.anchor.top.toInt() - card.height - Space.md.roundToPx()).coerceAtLeast(edge))
                 }
             }

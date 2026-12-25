@@ -45,6 +45,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,7 @@ import bay.design.BarSize
 import bay.design.Motion
 import bay.design.Space
 import bay.design.Theme
+import bay.design.clearOfSides
 import bay.design.reducedMotion
 import bay.engine.BayEngineView
 
@@ -179,7 +181,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
                 Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                     .graphicsLayer { translationY = away * size.height; alpha = shown }
                     .then(if (inSearch) Modifier.clearAndSetSemantics {} else Modifier)
-                    .navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
+                    .clearOfSides().navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
                     .wrapContentWidth().widthIn(max = BarSize.maxWidth),
             ) {
                 browser.player?.let { (tab, media) ->
@@ -246,7 +248,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
             // and then jumped aside.
             val spaceIndex = app.spaces.indexOfFirst { it.id == app.activeSpaceId }
             val lastSpace = remember { intArrayOf(spaceIndex) }
-            val pageWidth = with(LocalDensity.current) { androidx.compose.ui.platform.LocalConfiguration.current.screenWidthDp.dp.toPx() }
+            val pageWidth = LocalWindowInfo.current.containerSize.width.toFloat()
             browser.tabSwipe.width = pageWidth
             val slide = remember(spaceIndex) {
                 val from = lastSpace[0]
@@ -260,13 +262,15 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
             PairPages(
                 browser, strings, shown && !behind && browser.overlay == Overlay.NONE && !browser.drawerOpen && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
                 Modifier.fillMaxSize()
+                    // In landscape a page stands beside the camera and the buttons, except a video that fills the screen.
+                    .then(if (browser.fullscreen) Modifier else Modifier.clearOfSides())
                     .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = BarSize.height + BarSize.bottom * 2) else Modifier)
                     .graphicsLayer { translationX = slide.value }.givesWay(browser.tabSwipe),
                 visible = shown && browser.preview == null, topInset = top, header = header,
             )
             browser.preview?.let { page ->
                 androidx.compose.foundation.Image(
-                    page.backdrop, null, Modifier.fillMaxSize().statusBarsPadding(),
+                    page.backdrop, null, Modifier.fillMaxSize().statusBarsPadding().clearOfSides(),
                     contentScale = androidx.compose.ui.layout.ContentScale.FillBounds,
                 )
             }
@@ -291,7 +295,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
                 val fades = Modifier.graphicsLayer { alpha = if (lift.moving) 1f - lift.shown else 1f }
                 SideTheme(browser, wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { if (browser.inPrivate) PrivateStart(strings) else StartPage(browser, strings) } }
             } else if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
-                PageRecovery(browser, strings, Modifier.statusBarsPadding())
+                PageRecovery(browser, strings, Modifier.statusBarsPadding().clearOfSides())
             }
         }
         if (browser.tabsUp || lift.moving) TabsLayer(browser, strings, wallpaperDark, underSearch, onSettings)
