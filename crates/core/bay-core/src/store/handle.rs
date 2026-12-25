@@ -18,7 +18,6 @@ use super::bookmarks::{
 };
 use super::model::{
     PERSONAL_SPACE_ID, create_tab, initial_browser_data, persisted_browser_data, reduce,
-    unused_space_icon,
 };
 use super::parse::parse_browser_data;
 use super::types::*;
@@ -512,18 +511,6 @@ impl BrowserStore {
     /// Counts every change since the store opened.
     pub fn revision(&self) -> u64 {
         lock(&self.state).revision
-    }
-
-    /// A new space to add after the others (`Action::CreateSpace`): `name`, the next colour in turn and an emoji no
-    /// space wears yet.
-    pub fn new_space(&self, id: String, name: String) -> BrowserSpace {
-        let spaces = &lock(&self.state).data.spaces;
-        BrowserSpace {
-            id,
-            name,
-            color: SPACE_COLORS[spaces.len() % SPACE_COLORS.len()],
-            icon: Some(unused_space_icon(spaces)),
-        }
     }
 
     pub fn spaces(&self) -> Vec<BrowserSpace> {

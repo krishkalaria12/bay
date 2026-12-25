@@ -71,15 +71,13 @@ pub fn personal_space() -> BrowserSpace {
     }
 }
 
-/// A new space's emoji: the first of the set no other space wears, past the house, which is the personal space's.
+/// A new space's emoji: one no other space wears while any are left, past the house, which is the personal space's.
 pub fn unused_space_icon(spaces: &[BrowserSpace]) -> String {
-    let used: HashSet<Option<&str>> = spaces.iter().map(|space| space.icon.as_deref()).collect();
-    SPACE_EMOJI
+    let used: Vec<&str> = spaces
         .iter()
-        .skip(1)
-        .find(|emoji| !used.contains(&Some(**emoji)))
-        .unwrap_or(&SPACE_EMOJI[1])
-        .to_string()
+        .filter_map(|space| space.icon.as_deref())
+        .collect();
+    super::spaces::least_used(&SPACE_EMOJI[1..], &used).to_owned()
 }
 
 /// Every space shows an emoji: one saved without gets a free one. The personal space without one takes the house;
@@ -1226,8 +1224,24 @@ fn reduce_spaces(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         }
 
         Action::CreateSpace { space, blank_tab } => {
-            next.spaces.push(space.clone());
-            next.tabs.push(blank_tab.clone());
+            let name = js::trim(&space.name);
+            if space.id.is_empty()
+                || space.id == private::PRIVATE_SPACE_ID
+                || has_space(data, &space.id)
+                || name.is_empty()
+                || data.all_tabs().any(|tab| tab.id == blank_tab.id)
+            {
+                return None;
+            }
+            next.spaces.push(BrowserSpace {
+                name: js::slice(name, NAME_LIMIT),
+                ..space.clone()
+            });
+            next.spaces = with_space_emoji(next.spaces);
+            next.tabs.push(BrowserTab {
+                space_id: space.id.clone(),
+                ..blank_tab.clone()
+            });
             next.active_space_id = space.id.clone();
             next.active_tab_ids
                 .insert(space.id.clone(), blank_tab.id.clone());
