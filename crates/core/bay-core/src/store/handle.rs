@@ -75,6 +75,8 @@ struct State {
     // Only the latest toast can undo a close. The store never owns the closed pages.
     latest_close: std::sync::Weak<TabClose>,
     latest_edit: std::sync::Weak<TabEdit>,
+    /// Moves on when something is cleared for good: what was taken off a list before can't come back.
+    era: u64,
     data: BrowserData,
     trails: HashMap<(String, bool), TabTrail>,
     revision: u64,
@@ -238,9 +240,15 @@ impl BrowserStore {
 
     /// Changes the state in place and tells the observers. `change` says whether it did.
     pub(super) fn edit(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
+        self.edit_in_era(|data, _| change(data))
+    }
+
+    /// `edit` that also hears the era.
+    pub(super) fn edit_in_era(&self, change: impl FnOnce(&mut BrowserData, u64) -> bool) -> bool {
         let revision = {
             let mut state = lock(&self.state);
-            if !change(&mut state.data) {
+            let era = state.era;
+            if !change(&mut state.data, era) {
                 return false;
             }
             state.did_change();
@@ -256,6 +264,7 @@ impl BrowserStore {
             let mut state = lock(&self.state);
             state.latest_close = Default::default();
             state.latest_edit = Default::default();
+            state.era += 1;
         }
         self.edit(change)
     }
@@ -290,6 +299,7 @@ impl BrowserStore {
         let mut state = State {
             latest_close: Default::default(),
             latest_edit: Default::default(),
+            era: 0,
             data,
             revision: 0,
             saved_revision: 0,
@@ -348,6 +358,12 @@ impl BrowserStore {
                 .is_some_and(|close| close.invalidated_by(&action))
             {
                 state.latest_close = Default::default();
+            }
+            if matches!(
+                action,
+                Action::ClearHistory { .. } | Action::ClearArchive { .. } | Action::ClearDownloads
+            ) {
+                state.era += 1;
             }
             if let Action::DeleteSpace { id, .. } = &action {
                 self.sites.clear(Some(id));
@@ -496,6 +512,7 @@ impl BrowserStore {
             preferences.hidden_elements.clear();
             state.latest_close = Default::default();
             state.latest_edit = Default::default();
+            state.era += 1;
             state.trails.clear();
             self.sites.clear(None);
             self.feeds.reset();

@@ -47,7 +47,10 @@ pub fn folder_children<'a>(bookmarks: &'a Bookmarks, id: &str) -> Option<&'a Vec
     }
 }
 
-fn children_mut<'a>(bookmarks: &'a mut Bookmarks, id: &str) -> Option<&'a mut Vec<String>> {
+pub(super) fn children_mut<'a>(
+    bookmarks: &'a mut Bookmarks,
+    id: &str,
+) -> Option<&'a mut Vec<String>> {
     match bookmarks.get_mut(id) {
         Some(BookmarkNode::Folder { children, .. }) => Some(children),
         _ => None,
