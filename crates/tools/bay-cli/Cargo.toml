@@ -22,6 +22,7 @@ base64 = "0.22"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 clap = { version = "4", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink", "async-await-macro"] }
+httparse = "1"
 idna = "1"
 oxc_allocator = "0.161"
 oxc_ast = "0.161"

@@ -882,6 +882,7 @@ dependencies = [
  "futures-util",
  "getrandom 0.4.3",
  "hex",
+ "httparse",
  "idna",
  "libc",
  "oxc_allocator",
