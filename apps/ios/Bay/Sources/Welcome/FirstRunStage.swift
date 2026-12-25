@@ -300,11 +300,7 @@ private struct DesktopLink: View {
 
   var body: some View {
     HStack(spacing: Space.md) {
-      Image(decorative: "bay-mark")
-        .resizable()
-        .frame(width: 40, height: 40)
-        .clipShape(RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-        .accessibilityHidden(true)
+      BayMark(size: 40)
       VStack(alignment: .leading, spacing: 1) {
         BayText(strings.t("welcome.desktop.app"), weight: .semibold, color: colors.ink).lineLimit(1)
         BayText(baySite.replacingOccurrences(of: "https://", with: ""), variant: .subhead, color: colors.words).lineLimit(1)
