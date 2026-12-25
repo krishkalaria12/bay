@@ -205,6 +205,12 @@ jobs:
     if: github.event_name == 'push' || needs.changes.outputs.rust_desktop == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    # Both PR jobs read the combined dependency cache populated by main.
+    # Keep a single writer so a lint-only cache can't displace test builds.
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: ${{ github.event_name == 'pull_request' && fromJSON('["lint", "test"]') || fromJSON('["all"]') }}
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -217,18 +223,24 @@ jobs:
           bash scripts/linux/install-gpui-rust-deps.sh
           sudo apt-get install -y --no-install-recommends mold
       - name: Install cargo-nextest
+        if: matrix.phase != 'lint'
         uses: taiki-e/install-action@nextest
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-desktop-linux
+          save-if: ${{ matrix.phase == 'all' }}
           cache-on-failure: true
-      - name: Rust workspace
+      - name: Rust lint
+        if: matrix.phase != 'test'
         run: |
           cargo fmt --check --all
           cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
           cargo clippy --locked -p bay-app --all-targets --features harness,chromium-host-tests -- -D warnings
+      - name: Rust tests
+        if: matrix.phase != 'lint'
+        run: |
           cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass
           cargo test --locked --workspace --features bay-app/chromium-host-tests --doc --exclude bay-desktop --exclude bay-desktop-app
           cargo xtask check

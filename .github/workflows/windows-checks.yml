@@ -52,6 +52,12 @@ jobs:
     name: Windows Rust lint and tests
     runs-on: windows-latest
     timeout-minutes: 45
+    # Both PR jobs read the combined dependency cache populated by main.
+    # Keep a single writer so a lint-only cache can't displace test builds.
+    strategy:
+      fail-fast: false
+      matrix:
+        phase: ${{ github.event_name == 'pull_request' && fromJSON('["lint", "test"]') || fromJSON('["all"]') }}
     env:
       CARGO_TERM_COLOR: always
       CARGO_PROFILE_DEV_DEBUG: "0"
@@ -61,20 +67,26 @@ jobs:
       - name: Rust toolchain (rust-toolchain.toml)
         run: rustup show active-toolchain
       - name: Install cargo-nextest
+        if: matrix.phase != 'lint'
         uses: taiki-e/install-action@nextest
       - uses: Swatinem/rust-cache@v2
         with:
           shared-key: rust-desktop-windows
+          save-if: ${{ matrix.phase == 'all' }}
           cache-on-failure: true
       - uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
-      - name: Desktop Rust workspace (Windows)
+      - name: Rust lint
+        if: matrix.phase != 'test'
         run: |
           cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           cargo clippy --locked -p bay-app --all-targets --features harness,chromium-host-tests -- -D warnings
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Rust tests
+        if: matrix.phase != 'lint'
+        run: |
           cargo nextest run --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app --no-tests=pass --no-fail-fast
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
