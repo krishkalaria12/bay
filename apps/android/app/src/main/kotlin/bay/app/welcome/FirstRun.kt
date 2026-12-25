@@ -137,9 +137,11 @@ import bay.design.BayText
 import bay.design.BayToggle
 import bay.design.Haptics
 import bay.design.IconSize
+import bay.design.Motion
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.pressFeedback
+import bay.design.style
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
@@ -445,12 +447,10 @@ fun FirstRunScreen(app: AppModel, strings: Strings, dark: Boolean, onDone: (Bool
     val actions = object : WelcomeActions {
         override fun forward() {
             if (run.step == WelcomeStep.LINKS) {
-                Haptics.tick(view)
                 val ask = DefaultBrowserStatus.request(context)
                 if (ask != null) makeDefault.launch(ask) else run.finish(false, onDone)
                 return
             }
-            Haptics.press(view)
             when (val next = run.forward()) {
                 is WelcomeForward.To -> run.go(next.step)
                 WelcomeForward.Finish -> run.finish(false, onDone)
@@ -458,11 +458,10 @@ fun FirstRunScreen(app: AppModel, strings: Strings, dark: Boolean, onDone: (Bool
         }
 
         override fun back() {
-            if (run.back()) Haptics.press(view)
+            run.back()
         }
 
         override fun skip() {
-            Haptics.press(view)
             run.finish(run.skipOpensField(), onDone)
         }
     }
@@ -633,7 +632,6 @@ private fun SettingRow(parts: Run, app: AppModel) {
     val colors = parts.colors
     val strings = parts.strings
     val context = LocalContext.current
-    val view = LocalView.current
     val step = run.step
     AnimatedVisibility(step == WelcomeStep.FIELD || step == WelcomeStep.PRIVATE, enter = fadeIn(tween(240, 100)), exit = fadeOut(tween(120))) {
         val keyboard = step == WelcomeStep.FIELD
@@ -649,7 +647,6 @@ private fun SettingRow(parts: Run, app: AppModel) {
                     toggleableState = ToggleableState(on)
                 }
                 .pressFeedback {
-                    Haptics.tick(view)
                     if (keyboard) {
                         app.dispatch(Action.Preferences(PreferencesUpdate(null, null, null, null, null, null, null, null, !on, null, null, null)))
                     } else if (on) {
@@ -804,7 +801,6 @@ private fun Name(parts: Run) {
         }
     }
     if (melt >= 0.999f) return
-    val view = LocalView.current
     val density = LocalDensity.current
     // The letters as large as the box takes them: measured once at a known size, then scaled to fit its width and height.
     val measurer = rememberTextMeasurer()
@@ -831,7 +827,6 @@ private fun Name(parts: Run) {
             .testTag("welcome-name")
             .semantics { contentDescription = parts.strings.t("welcome.name"); role = Role.Button }
             .pressFeedback(enabled = run.step == WelcomeStep.WELCOME) {
-                Haptics.tick(view)
                 run.poke()
             },
         contentAlignment = Alignment.Center,
@@ -943,7 +938,6 @@ private fun DesktopLink(parts: Run) {
     val colors = parts.colors
     val strings = parts.strings
     val context = LocalContext.current
-    val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -964,7 +958,6 @@ private fun DesktopLink(parts: Run) {
                 .pressFeedback {
                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                         .setPrimaryClip(android.content.ClipData.newPlainText("Bay", BAY_SITE))
-                    Haptics.press(view)
                     copied = true
                 }
                 .padding(horizontal = 14.dp),
@@ -986,13 +979,11 @@ private val INSET = 18.dp
 private fun TypingField(parts: Run) {
     val run = parts.run
     val colors = parts.colors
-    val view = LocalView.current
     val placeholder = parts.strings.t("search.placeholder")
     Row(
         Modifier.fillMaxSize().testTag("welcome-demo-field")
             .clearAndSetSemantics { contentDescription = placeholder; role = Role.Button }
             .pressFeedback {
-                Haptics.tick(view)
                 run.tapField()
             }
             .padding(horizontal = INSET),
@@ -1065,7 +1056,6 @@ private fun PrivateField(parts: Run) {
     val run = parts.run
     val colors = parts.colors
     val strings = parts.strings
-    val view = LocalView.current
     val night = run.privateOn
     val word by animateFloatAsState(if (night) 1f else 0f, tween(if (run.reduced) 0 else 450), label = "word")
     Row(
@@ -1084,7 +1074,6 @@ private fun PrivateField(parts: Run) {
                     role = Role.Button
                 }
                 .pressFeedback {
-                    Haptics.tick(view)
                     run.togglePrivate()
                 },
             verticalAlignment = Alignment.CenterVertically,

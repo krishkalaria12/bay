@@ -4,7 +4,6 @@ import androidx.compose.animation.animateBounds
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -91,12 +90,14 @@ import bay.core.BrowserTab
 import bay.core.PinKind
 import bay.core.SpaceColor
 import bay.core.TabGroup
+import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.Motion
+import bay.design.PrivateColor
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextTone
@@ -246,7 +247,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                     val next = app.spaces.getOrNull(at + step)
                     scope.launch {
                         if (next != null && abs(shift.value) > width * 0.25f) {
-                            Haptics.tick(view)
+                            Haptics.commit(view)
                             // The old space, held as it was, slides out as the new one comes in beside it.
                             leftColor = color
                             held = runCatching { outgoing.toImageBitmap() }.getOrNull()
@@ -257,7 +258,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                             held = null
                             shift.snapTo(0f)
                         } else {
-                            shift.animateTo(0f, spring(dampingRatio = 0.7f, stiffness = 600f))
+                            shift.animateTo(0f, Motion.settle.spec())
                         }
                     }
                 },
@@ -314,7 +315,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
             DisposableEffect(Unit) { onDispose { browser.cardFrames.clear() } }
             var viewport by remember { mutableStateOf(Rect.Zero) }
             var window by remember { mutableStateOf(Rect.Zero) }
-            val clearOfBar = with(LocalDensity.current) { (52.dp + Space.xxl).toPx() } + WindowInsets.navigationBars.getBottom(LocalDensity.current)
+            val clearOfBar = with(LocalDensity.current) { (BarSize.height + Space.xxl).toPx() } + WindowInsets.navigationBars.getBottom(LocalDensity.current)
             var lastGrid by remember(app.activeSpaceId) { mutableStateOf<Pair<Int, String?>?>(null) }
             LaunchedEffect(app.activeSpaceId, tabs.size) {
                 val before = lastGrid
@@ -336,7 +337,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
             }
             Column(
                 Modifier.fillMaxSize().onGloballyPositioned { viewport = it.boundsInRoot(); window = it.boundsInWindow() }
-                    .verticalScroll(scroll).navigationBarsPadding().padding(horizontal = Space.gutter).padding(top = Space.sm, bottom = 52.dp + Space.xxl),
+                    .verticalScroll(scroll).navigationBarsPadding().padding(horizontal = Space.gutter).padding(top = Space.sm, bottom = BarSize.height + Space.xxl),
                 verticalArrangement = Arrangement.spacedBy(Space.lg),
             ) {
                 if (selecting) {
@@ -458,10 +459,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
                                 strings.t("tabs.clear"),
                                 Modifier.testTag("tab-switcher-archive-all")
                                     .clearAndSetSemantics { contentDescription = strings.t("tabs.archiveAllCount", mapOf("count" to "${tabs.size}")); role = Role.Button }
-                                    .pressFeedback {
-                                        Haptics.tick(view)
-                                        browser.archiveAll()
-                                    }.padding(vertical = Space.md),
+                                    .pressFeedback(onClick = browser::archiveAll).padding(vertical = Space.md),
                                 variant = TextVariant.FOOTNOTE,
                                 weight = FontWeight.Medium,
                                 color = Theme.colors.overWallpaper,
@@ -646,7 +644,7 @@ private fun TabCard(
     fun dismiss(archive: Boolean, target: Float = 0f, velocity: Float = 0f) {
         if (dismissing) return
         dismissing = true
-        Haptics.tick(view)
+        if (target != 0f) Haptics.commit(view)
         exitTravel = if (target == 0f) 0f else target - swipe.value
         val duration = when {
             target == 0f -> 140
@@ -749,7 +747,7 @@ private fun TabCard(
                     // `carry` kept the first one, and a tap while selecting opened the tab.
                     .carry(drop, Landing.Card(tab.id), enabled = !selecting && !dismissing, tap = { choose() }, hold = { browser.showPinMenu(tab) })
                     .clip(shape)
-                    .background(if (tab.private) Color(0xFF171717) else Theme.colors.surface, shape)
+                    .background(if (tab.private) PrivateColor.surface else Theme.colors.surface, shape)
                     .border(if (marked) 2.5.dp else 1.dp, if (marked) tint else Theme.colors.hairline, shape),
                 contentAlignment = Alignment.Center,
             ) {
@@ -784,9 +782,9 @@ private fun TabCard(
             if (tab.private) {
                 Box(
                     Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp).testTag("tab-private-$index").clearAndSetSemantics {}
-                        .background(Color(0xFF171717), CircleShape),
+                        .background(PrivateColor.surface, CircleShape),
                     contentAlignment = Alignment.Center,
-                ) { BayIconView(BayIcon.PRIVATE, size = 12.dp, color = Color(0xFFF4F4F5)) }
+                ) { BayIconView(BayIcon.PRIVATE, size = 12.dp, color = PrivateColor.ink) }
             }
         }
         Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {

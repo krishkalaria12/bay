@@ -37,7 +37,7 @@ internal fun SpaceOverview(browser: BrowserModel, strings: Strings) {
     val app = browser.app
     val position = if (visible && tab == null) rememberPanelScroll(browser, "overview") else null
     PanelSheet(visible, title, "space-overview", strings.sheetWords(title), { browser.panel = null },
-        onBack = if (tab == null) null else back, maxFraction = 0.9f, scrollModifier = position?.modifier) {
+        onBack = if (tab == null) null else back, level = if (tab == null) 0 else if (target == null) 1 else 2, scrollModifier = position?.modifier) {
         if (tab != null) {
             BayText(pageTitle(tab.title, tab.url), Modifier.padding(bottom = Space.md), variant = TextVariant.HEADLINE, maxLines = 2)
             if (target == null) {

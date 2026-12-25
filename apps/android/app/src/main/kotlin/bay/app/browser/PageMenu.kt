@@ -1,12 +1,9 @@
 package bay.app.browser
 
 import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.customActions
-import androidx.compose.ui.draw.shadow
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.border
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,7 +37,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -51,17 +47,22 @@ import bay.app.Strings
 import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayIconView
+import bay.design.BaySheet
 import bay.design.BayText
+import bay.design.Choice
+import bay.design.ChoiceList
+import bay.design.ChoicesRow
 import bay.design.IconSize
-import bay.design.PanelSheet
 import bay.design.Radius
 import bay.design.RowDivider
 import bay.design.RowGroup
-import bay.design.SheetIconButton
+import bay.design.SheetPage
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.ZoomRow
+import bay.design.ZoomWords
 import bay.design.baySurface
 import bay.design.pressFeedback
 import bay.design.style
@@ -69,8 +70,6 @@ import bay.design.style
 private val ADDRESS_HEIGHT = 48.dp
 private val TILE_HEIGHT = 76.dp
 private val ROW_HEIGHT = 52.dp
-/** The menu stands no taller than this part of the screen; its rows scroll. */
-private const val MENU_FRACTION = 0.62f
 private const val ZOOM_MIN = 80
 private const val ZOOM_MAX = 200
 
@@ -102,8 +101,9 @@ private fun HeadingRows(browser: BrowserModel, outline: BrowserModel.Outline) {
 
 @Composable
 fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettings: () -> Unit) {
-    var tools by remember { mutableStateOf(false) }
-    LaunchedEffect(visible) { if (visible) tools = false }
+    var level by remember { mutableStateOf<MenuLevel?>(null) }
+    LaunchedEffect(visible) { if (visible) level = null }
+    val back = { level = null }
     val close = { browser.panel = null }
     // Closes the menu, then does what was picked.
     fun act(action: () -> Unit): () -> Unit = {
@@ -111,35 +111,34 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
         action()
     }
     val outline = rememberPageOutline(browser, visible)
-    var showingOutline by remember(visible) { mutableStateOf(false) }
-    if (showingOutline && outline != null) {
-        val title = strings.t("pageMenu.outline")
-        PanelSheet(visible, title, "outline-sheet", strings.sheetWords(title), onClose = close, onBack = { showingOutline = false }, maxFraction = MENU_FRACTION) {
-            RowGroup { HeadingRows(browser, outline) }
-        }
-        return
-    }
-    if (tools) {
-        val title = strings.t("pageMenu.tools")
-        PanelSheet(visible, title, "page-menu", strings.sheetWords(title), onClose = close, onBack = { tools = false }, maxFraction = MENU_FRACTION) {
-            ToolsRows(browser, strings, ::act)
-        }
-        return
-    }
+    BaySheet(
+        visible,
+        when (level) {
+            MenuLevel.OUTLINE -> if (outline != null) outlinePage(browser, strings, outline, back) else menuPage(browser, strings, null, ::act, onSettings) { level = it }
+            MenuLevel.TOOLS -> toolsPage(browser, strings, ::act, back)
+            MenuLevel.READER -> readerPage(browser, strings, ::act, back)
+            MenuLevel.TRANSLATE -> translatePage(browser, strings, ::act, back)
+            null -> menuPage(browser, strings, outline, ::act, onSettings) { level = it }
+        },
+        onClose = close,
+    )
+}
+
+/** What the page menu shows a step in. */
+private enum class MenuLevel { OUTLINE, TOOLS, READER, TRANSLATE }
+
+private typealias Act = (() -> Unit) -> () -> Unit
+
+@Composable
+private fun menuPage(
+    browser: BrowserModel, strings: Strings, outline: BrowserModel.Outline?, act: Act, onSettings: () -> Unit, open: (MenuLevel) -> Unit,
+): SheetPage {
     val title = strings.t("pageMenu.title")
     val app = browser.app
     // In order of use: what's done to a page most (share, save, find, its desktop look) as tiles; then reading it
     // (Reader, translation, zoom) and keeping it (the start page); then the site and a private tab; then Bay's own lists
     // and Settings; the page tools nobody reaches for often, last, a step away.
-    PanelSheet(
-        visible,
-        title,
-        "page-menu",
-        strings.sheetWords(title),
-        onClose = close,
-        maxFraction = MENU_FRACTION,
-        header = { AddressRow(browser, strings, ::act) },
-    ) {
+    return SheetPage(title, "page-menu", strings.sheetWords(title), header = { AddressRow(browser, strings, act) }) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             MenuTile("page-share", BayIcon.SHARE, strings.t("pageMenu.share"), onClick = act(browser::share))
             val bookmarked = browser.isBookmarked
@@ -154,29 +153,16 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
         Column(Modifier.padding(top = Space.md)) {
             RowGroup {
                 val reading = browser.readerTab == app.activeTabId
-                val readerHere = browser.siteSetting.reader
                 val readerLabel = strings.t(if (reading) "pageMenu.readerSettings" else "pageMenu.showReader")
-                ListRow(
-                    readerLabel, "page-reader", BayIcon.READER, { browser.openReader() },
-                    buildList {
-                        add(Choice(readerLabel) { browser.openReader() })
-                        if (reading) add(Choice(strings.t("reader.exit"), onPick = act(browser::exitReader)))
-                        add(Choice(strings.t("site.reader"), checked = readerHere) { browser.changeSiteSetting { it.copy(reader = !readerHere) } })
-                    },
-                )
+                ChoicesRow(readerLabel, "page-reader", BayIcon.READER, onChoices = { open(MenuLevel.READER) }) { browser.openReader() }
                 RowDivider()
-                val languages = bay.core.locales().let { all -> all.filter { it.id == strings.locale } + all.filter { it.id != strings.locale } }
-                ListRow(
-                    strings.t(if (browser.translations[app.activeTabId]?.running == true) "translation.original" else "pageMenu.translatePage"),
-                    "page-translate", BayIcon.TRANSLATE, act(browser::translate),
-                    languages.map { language -> Choice(language.name, onPick = act { browser.translate(language.id) }) },
-                )
+                ChoicesRow(translateLabel(browser, strings), "page-translate", BayIcon.TRANSLATE, onChoices = { open(MenuLevel.TRANSLATE) }, onClick = act(browser::translate))
                 if (outline != null) {
                     RowDivider()
-                    ActionRow(strings.t("pageMenu.outline"), "page-outline", icon = BayIcon.FILE, chevron = true) { showingOutline = true }
+                    ActionRow(strings.t("pageMenu.outline"), "page-outline", icon = BayIcon.FILE, chevron = true) { open(MenuLevel.OUTLINE) }
                 }
                 RowDivider()
-                ZoomRow(strings, browser.pageZoom, browser::setZoom)
+                SiteZoomRow(browser, strings, "page-zoom-value", "page-zoom-out", "page-zoom-in")
                 if (browser.activeTab?.private != true) {
                     RowDivider()
                     val pinned = browser.isPinned
@@ -204,9 +190,46 @@ fun PageMenu(browser: BrowserModel, strings: Strings, visible: Boolean, onSettin
                 ActionRow(strings.t("pageMenu.settings"), "page-settings", icon = BayIcon.SETTINGS, chevron = true, onClick = act(onSettings))
             }
             RowGroup {
-                ActionRow(strings.t("pageMenu.tools"), "page-more-tools", icon = BayIcon.TOOLS, chevron = true) { tools = true }
+                ActionRow(strings.t("pageMenu.tools"), "page-more-tools", icon = BayIcon.TOOLS, chevron = true) { open(MenuLevel.TOOLS) }
             }
         }
+    }
+}
+
+private fun translateLabel(browser: BrowserModel, strings: Strings) =
+    strings.t(if (browser.translations[browser.app.activeTabId]?.running == true) "translation.original" else "pageMenu.translatePage")
+
+private fun outlinePage(browser: BrowserModel, strings: Strings, outline: BrowserModel.Outline, back: () -> Unit): SheetPage {
+    val title = strings.t("pageMenu.outline")
+    return SheetPage(title, "outline-sheet", strings.sheetWords(title), back) { RowGroup { HeadingRows(browser, outline) } }
+}
+
+private fun toolsPage(browser: BrowserModel, strings: Strings, act: Act, back: () -> Unit): SheetPage {
+    val title = strings.t("pageMenu.tools")
+    return SheetPage(title, "page-menu", strings.sheetWords(title), back) { ToolsRows(browser, strings, act) }
+}
+
+/** Reader's other choices: out of it, and always reading this site in it. */
+@Composable
+private fun readerPage(browser: BrowserModel, strings: Strings, act: Act, back: () -> Unit): SheetPage {
+    val title = strings.t("pageMenu.reader")
+    return SheetPage(title, "reader-choices", strings.sheetWords(title), back) {
+        val reading = browser.readerTab == browser.app.activeTabId
+        val here = browser.siteSetting.reader
+        RowGroup {
+            ActionRow(strings.t(if (reading) "pageMenu.readerSettings" else "pageMenu.showReader"), "reader-open", icon = BayIcon.READER) { browser.openReader() }
+            if (reading) ActionRow(strings.t("reader.exit"), "reader-exit", icon = BayIcon.CLOSE, onClick = act(browser::exitReader))
+            ActionRow(strings.t("site.reader"), "reader-here", toggle = here) { browser.changeSiteSetting { it.copy(reader = !here) } }
+        }
+    }
+}
+
+/** The languages to read the page in, the app's own first. */
+private fun translatePage(browser: BrowserModel, strings: Strings, act: Act, back: () -> Unit): SheetPage {
+    val title = strings.t("pageMenu.translatePage")
+    return SheetPage(title, "translate-choices", strings.sheetWords(title), back) {
+        val languages = bay.core.locales().sortedByDescending { it.id == strings.locale }
+        ChoiceList(languages.map { language -> Choice(language.name, "translate-to-${language.id}", onPick = act { browser.translate(language.id) }) })
     }
 }
 
@@ -323,104 +346,21 @@ fun RowScope.MenuTile(id: String, icon: BayIcon, label: String, description: Str
     }
 }
 
-/** One choice behind a row's ⌃⌄. */
-private class Choice(val label: String, val checked: Boolean = false, val onPick: () -> Unit)
-
-/**
- * A row that does its main thing when tapped and offers a short list behind ⌃⌄ (Reader's choices, Translate's
- * languages); TalkBack gets the list as the row's actions.
- */
+/** Page zoom, a tenth at a time, kept for this site; the size goes back to Bay's own. */
 @Composable
-private fun ListRow(label: String, testID: String, icon: BayIcon, primary: () -> Unit, choices: List<Choice>) {
-    var open by remember { mutableStateOf(false) }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT)
-            .semantics {
-                customActions = choices.map { choice ->
-                    androidx.compose.ui.semantics.CustomAccessibilityAction(choice.label) {
-                        choice.onPick()
-                        true
-                    }
-                }
-            },
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Row(
-            Modifier.weight(1f).heightIn(min = ROW_HEIGHT).testTag(testID)
-                .clearAndSetSemantics { contentDescription = label; role = androidx.compose.ui.semantics.Role.Button }
-                .pressFeedback(onClick = primary).padding(start = Space.lg),
-            horizontalArrangement = Arrangement.spacedBy(14.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            BayIconView(icon, size = IconSize.control)
-            BayText(label, maxLines = 1)
-        }
-        Box {
-            Box(
-                Modifier.size(52.dp, ROW_HEIGHT).testTag("$testID-choices")
-                    .clearAndSetSemantics { contentDescription = label; role = androidx.compose.ui.semantics.Role.DropdownList }
-                    .pressFeedback { open = true },
-                contentAlignment = Alignment.Center,
-            ) { BayIconView(BayIcon.UNFOLD, size = IconSize.small, color = Theme.colors.muted) }
-            if (open) {
-                androidx.compose.ui.window.Popup(
-                    alignment = Alignment.TopEnd,
-                    onDismissRequest = { open = false },
-                    properties = androidx.compose.ui.window.PopupProperties(focusable = true),
-                ) {
-                    Column(Modifier.width(240.dp).baySurface(Radius.card).padding(vertical = Space.xs)) {
-                        choices.forEach { choice ->
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 44.dp)
-                                    .pressFeedback {
-                                        open = false
-                                        choice.onPick()
-                                    }
-                                    .padding(horizontal = Space.lg),
-                                horizontalArrangement = Arrangement.spacedBy(Space.sm),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                BayText(choice.label, Modifier.weight(1f), maxLines = 1)
-                                if (choice.checked) BayIconView(BayIcon.CHECK, size = IconSize.small, color = Theme.colors.accent)
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-/** Page zoom, a tenth at a time, kept for this site. */
-@Composable
-internal fun ZoomRow(strings: Strings, zoom: Int, onZoom: (Int) -> Unit) {
-    fun step(up: Boolean) {
-        val next = Math.round(zoom / 10.0).toInt() * 10 + if (up) 10 else -10
-        onZoom(next.coerceIn(ZOOM_MIN, ZOOM_MAX))
-    }
-    Row(
-        Modifier.fillMaxWidth().heightIn(min = ROW_HEIGHT + 4.dp).padding(start = Space.lg, end = Space.sm),
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BayIconView(BayIcon.TEXT_SIZE, size = IconSize.control)
-        BayText(strings.t("site.zoom"), Modifier.weight(1f))
-        BayText(strings.percent(zoom), Modifier.testTag("page-zoom-value"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
-        Row(Modifier.background(Theme.colors.fill, RoundedCornerShape(Radius.control))) {
-            ZoomStep("−", "page-zoom-out", strings.t("site.zoom.out"), zoom > ZOOM_MIN) { step(false) }
-            ZoomStep("+", "page-zoom-in", strings.t("site.zoom.in"), zoom < ZOOM_MAX) { step(true) }
-        }
-    }
-}
-
-@Composable
-private fun ZoomStep(glyph: String, id: String, label: String, enabled: Boolean, onClick: () -> Unit) {
-    Box(
-        Modifier.size(48.dp, 36.dp).alpha(if (enabled) 1f else 0.35f).testTag(id)
-            .semantics { contentDescription = label }
-            .pressFeedback(enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center,
-    ) { BayText(glyph, weight = FontWeight.SemiBold) }
+internal fun SiteZoomRow(browser: BrowserModel, strings: Strings, valueID: String, smallerID: String, largerID: String) {
+    val zoom = browser.pageZoom
+    val usual = browser.app.preferences.textSize.toInt()
+    fun step(by: Int): () -> Unit = { browser.setZoom((Math.round(zoom / 10.0).toInt() * 10 + by).coerceIn(ZOOM_MIN, ZOOM_MAX)) }
+    ZoomRow(
+        ZoomWords(
+            strings.t("site.zoom"), strings.percent(zoom), strings.t("site.zoom.out"), strings.t("site.zoom.in"),
+            strings.t("site.zoom.reset", mapOf("size" to "$usual")),
+        ),
+        valueID, smallerID, largerID,
+        onSmaller = step(-10).takeIf { zoom > ZOOM_MIN }, onLarger = step(10).takeIf { zoom < ZOOM_MAX },
+        onReset = { browser.setZoom(usual) }.takeIf { zoom != usual },
+    )
 }
 
 /**

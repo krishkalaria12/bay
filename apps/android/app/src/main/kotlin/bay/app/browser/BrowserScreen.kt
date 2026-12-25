@@ -2,9 +2,7 @@ package bay.app.browser
 
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalActivity
-import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.LinearOutSlowInEasing
-import androidx.compose.animation.core.spring
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -52,12 +50,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.TipId
+import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
+import bay.design.Motion
 import bay.design.Space
-import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.overWallpaper
@@ -72,8 +71,8 @@ private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Bool
     val fraction by animateFloatAsState(
         targetValue = progress,
         animationSpec = when (progress) {
-            0f -> spring(dampingRatio = 0.88f, stiffness = 650f)
-            1f -> tween(140, easing = FastOutLinearInEasing)
+            0f -> Motion.settle.spec()
+            1f -> Motion.exit()
             // Chromium can coalesce several scroll frames into one offset update.
             else -> tween(60, easing = LinearOutSlowInEasing)
         },
@@ -142,7 +141,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .graphicsLayer { translationY = away * size.height }
-                        .navigationBarsPadding().padding(horizontal = Space.edge).padding(bottom = Space.xs),
+                        .navigationBarsPadding().padding(horizontal = Space.edge).padding(bottom = BarSize.bottom),
                     verticalArrangement = Arrangement.spacedBy(Space.md),
                 ) {
                     browser.player?.let { (tab, media) -> MiniPlayer(browser, strings, tab, media) }
@@ -190,7 +189,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             val navigation = WindowInsets.navigationBars.getBottom(density)
             // Find owns a fixed viewport above its input and the IME, including the last line of a page.
             val finding = browser.find != null
-            val barCover = if (finding) 0 else navigation + with(density) { (Space.xs + BAR_HEIGHT + Space.sm).roundToPx() }
+            val barCover = if (finding) 0 else navigation + with(density) { BAR_COVER.roundToPx() }
             val minimum = if (keepBar || finding) barCover else navigation
             LaunchedEffect(barCover, minimum) { browser.barCoverChanged(barCover, minimum) }
             if (shown) {
@@ -217,7 +216,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 androidx.compose.animation.core.Animatable(if (slides) (if (spaceIndex > from) 1 else -1) * pageWidth * 0.5f else 0f)
             }
             LaunchedEffect(slide) {
-                slide.animateTo(0f, androidx.compose.animation.core.spring(dampingRatio = 0.9f, stiffness = 380f))
+                slide.animateTo(0f, Motion.settle.spec())
             }
             PairPages(
                 browser, strings, shown && !behind && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
@@ -265,10 +264,10 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             LaunchedEffect(opening) {
                 if (opening == null) return@LaunchedEffect
                 reveal.snapTo(0f)
-                reveal.animateTo(1f, bay.design.Motion.settle.spec())
+                reveal.animateTo(1f, Motion.settle.spec())
                 browser.openingDone()
             }
-            val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, bay.design.Motion.open.spec(), label = "switcher-leave")
+            val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, Motion.open.spec(), label = "switcher-leave")
             Wallpaper(app)
             Box(
                 Modifier.fillMaxSize().graphicsLayer {
@@ -345,7 +344,7 @@ private fun StartScreen(browser: BrowserModel, strings: Strings) {
             .clickable(remember { MutableInteractionSource() }, null) { browser.search(inNewTab = false) },
     )
     Column(
-        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = BAR_HEIGHT + Space.xxl),
+        Modifier.fillMaxSize().navigationBarsPadding().padding(bottom = BarSize.height + Space.xxl),
         verticalArrangement = Arrangement.spacedBy(Space.xl, Alignment.Bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

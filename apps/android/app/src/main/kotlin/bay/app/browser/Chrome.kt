@@ -11,7 +11,6 @@ import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.foundation.layout.statusBarsPadding
-import android.net.Uri
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -91,7 +90,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import bay.app.AppModel
 import bay.app.Strings
@@ -104,10 +102,12 @@ import bay.core.describePageError
 import bay.core.pageErrorId
 import bay.core.wallpaperGrainScale
 import bay.core.wallpaperWash
+import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.BayTheme
+import bay.design.Elevation
 import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.PillButton
@@ -118,6 +118,7 @@ import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.WallpaperPalette
 import bay.design.baySurface
+import bay.design.elevated
 import bay.design.pressFeedback
 import bay.design.style
 import bay.design.wallpaperPalette
@@ -321,7 +322,7 @@ private fun BarButton(
         .let { if (onLongClick == null) it.pressFeedback(onClick = onClick) else it.combinedClickable(onLongClick = onLongClick, onClick = onClick) }
         // The label says what the button does; the icon or text inside it isn't read again.
         .clearAndSetSemantics { contentDescription = label; role = Role.Button }
-        .size(width, BAR_HEIGHT)
+        .size(width, BarSize.height)
     Box(
         if (bare) button else button.clip(CircleShape).background(colors.flatSurface, CircleShape).border(1.dp, colors.hairline, CircleShape),
         contentAlignment = Alignment.Center,
@@ -354,7 +355,7 @@ fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, 
             },
             onDragEnd = {
                 if (axis == 2 && up > 110.dp.toPx()) {
-                    Haptics.press(view)
+                    Haptics.commit(view)
                     app.dispatch(bay.core.Action.TipSeen(bay.core.TipId.BAR))
                     browser.showTabs()
                 } else if (axis == 1) {
@@ -481,7 +482,7 @@ private fun BarRow(browser: BrowserModel, strings: Strings, onSettings: () -> Un
             val ids = organizer.selection
             BarButton("tab-select-cancel", strings.t("tabs.cancel"), organizer::cancel) { BayIconView(BayIcon.CLOSE, size = IconSize.control) }
             Row(
-                Modifier.weight(1f).height(BAR_HEIGHT).testTag("tab-select-actions")
+                Modifier.weight(1f).height(BarSize.height).testTag("tab-select-actions")
                     .background(Theme.colors.flatSurface, CircleShape)
                     .pressFeedback(enabled = ids.isNotEmpty()) { organizer.commands(ids) }
                     .clearAndSetSemantics {
@@ -535,14 +536,14 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
                 slide.origin = app.activeTabId
                 slide.previews = browser.recentChoices.take(3)
                 slide.sliding = true
-                Haptics.tick(view)
+                Haptics.hold(view)
             },
             onDrag = { change, amount ->
                 slide.moved += amount.getDistance()
                 val next = if (slide.moved > 12.dp.toPx()) slide.targetAt(slide.button + change.position, app.spaces.size, cell, inset) else null
                 if (next != slide.target) {
                     slide.target = next
-                    if (next != null) Haptics.tick(view)
+                    if (next != null) Haptics.select(view)
                 }
             },
             onDragEnd = {
@@ -597,7 +598,7 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
                 RecentSlide(browser, strings, slide, Modifier.align(Alignment.BottomCenter).layout { measurable, _ ->
                     val panel = measurable.measure(androidx.compose.ui.unit.Constraints())
                     layout(0, 0) {
-                        panel.placeRelative((SLIDE_CELL / 2 + Space.sm).roundToPx(), -panel.height - (BAR_HEIGHT + Space.md).roundToPx())
+                        panel.placeRelative((SLIDE_CELL / 2 + Space.sm).roundToPx(), -panel.height - (BarSize.height + Space.md).roundToPx())
                     }
                 })
             }
@@ -605,7 +606,7 @@ private fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSlid
                 browser, strings, slide,
                 Modifier.align(Alignment.BottomCenter).layout { measurable, _ ->
                     val column = measurable.measure(androidx.compose.ui.unit.Constraints())
-                    layout(0, 0) { column.place(-column.width / 2, -column.height - (52.dp + Space.md).roundToPx()) }
+                    layout(0, 0) { column.place(-column.width / 2, -column.height - (BarSize.height + Space.md).roundToPx()) }
                 },
             )
         }
@@ -667,7 +668,6 @@ private fun RecentSlide(browser: BrowserModel, strings: Strings, slide: SpaceSli
     }
 }
 
-internal val BAR_HEIGHT = 52.dp
 private val SEGMENT_WIDTH = 64.dp
 private val SEARCH_WIDTH = 136.dp
 private val CAPSULE_WIDTH = SEGMENT_WIDTH * 2 + SEARCH_WIDTH + 2.dp
@@ -679,11 +679,11 @@ private fun BarCapsule(browser: BrowserModel, strings: Strings, onSettings: () -
     val colors = Theme.colors
     val accent = colors.accent
     Box(
-        Modifier.size(CAPSULE_WIDTH, BAR_HEIGHT)
+        Modifier.size(CAPSULE_WIDTH, BarSize.height)
             // The ring round the bar the bar tip means, a little outside it.
             .then(if (browser.tip == bay.core.TipId.BAR) Modifier.drawWithContent { drawContent(); ring(accent) } else Modifier)
             // A shadow only: it would clip to the capsule by default, cutting off the spaces a held Tabs raises above it.
-            .shadow(14.dp, CircleShape, clip = false, ambientColor = Color.Black.copy(alpha = 0.3f), spotColor = Color.Black.copy(alpha = 0.4f))
+            .elevated(Elevation.floating, CircleShape)
             .background(colors.surface, CircleShape)
             .border(0.5.dp, colors.foreground.copy(alpha = 0.08f), CircleShape),
         contentAlignment = Alignment.Center,
@@ -789,7 +789,7 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Mod
         )
     }
     Row(
-        Modifier.height(52.dp).clip(CircleShape).background(colors.flatSurface, CircleShape).border(1.dp, colors.hairline, CircleShape)
+        Modifier.height(BarSize.height).clip(CircleShape).background(colors.flatSurface, CircleShape).border(1.dp, colors.hairline, CircleShape)
             .padding(horizontal = Space.sm).testTag("bar-spaces"),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -800,7 +800,7 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Mod
                     val index = (logicalX / size.width * app.spaces.size).toInt().coerceIn(0, app.spaces.size - 1)
                     if (index == scrubbed) return
                     scrubbed = index
-                    Haptics.press(view)
+                    Haptics.select(view)
                     scrubLabel = spaceName(app.spaces[index], strings)
                     browser.selectSpace(app.spaces[index].id)
                 }
@@ -825,10 +825,7 @@ private fun SpacesCapsule(browser: BrowserModel, strings: Strings, modifier: Mod
                         .onGloballyPositioned { browser.spaceDropFrames[space.id] = it.boundsInWindow() }
                         .graphicsLayer { scaleX = grow; scaleY = grow }
                         .background(if (dropping) spaceColor(space.color).copy(alpha = 0.35f) else Color.Transparent, CircleShape)
-                        .pressFeedback {
-                            Haptics.press(view)
-                            browser.selectSpace(space.id)
-                        }
+                        .pressFeedback { browser.selectSpace(space.id) }
                         .clearAndSetSemantics { contentDescription = strings.t("tabs.switchSpace", mapOf("name" to spaceName(space, strings))); role = Role.Button; selected = active },
                     contentAlignment = Alignment.Center,
                 ) {

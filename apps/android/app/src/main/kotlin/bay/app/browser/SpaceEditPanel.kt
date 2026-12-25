@@ -73,7 +73,7 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
     val context = LocalContext.current
     val shownName = space?.let { spaceName(it, strings) }.orEmpty()
     val title = strings.t("space.edit.title", mapOf("name" to shownName))
-    PanelSheet(visible && space != null, title, "space-edit", strings.sheetWords(title), onClose = { browser.panel = null }, maxFraction = 0.85f) {
+    PanelSheet(visible && space != null, title, "space-edit", strings.sheetWords(title), onClose = { browser.panel = null }) {
         if (space == null) return@PanelSheet
         var name by remember(space.id) { mutableStateOf(space.name) }
         fun saveName() {

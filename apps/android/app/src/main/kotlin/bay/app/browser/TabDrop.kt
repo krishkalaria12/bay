@@ -23,7 +23,6 @@ import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawWithContent
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.graphicsLayer
@@ -39,11 +38,13 @@ import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.PinKind
 import bay.design.BayText
+import bay.design.Elevation
 import bay.design.Haptics
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.elevated
 import kotlin.math.abs
 
 internal sealed interface Landing {
@@ -238,9 +239,9 @@ internal fun Modifier.carry(
                 }
                 if (released) {
                     if (drop.source == null) {
-                        Haptics.tick(view)
+                        Haptics.hold(view)
                         latestHold()
-                    } else if (drop.commit()) Haptics.tick(view)
+                    } else if (drop.commit()) Haptics.commit(view)
                 }
             } finally {
                 drop.clear()
@@ -289,7 +290,7 @@ internal fun CardCarryOverlay(drop: TabDrop, scroll: ScrollState, viewport: Rect
         Modifier.clearAndSetSemantics {}.graphicsLayer {
             translationX = (drop.pointer.x - viewport.left - size.width / 2f).coerceIn(0f, (viewport.width - size.width).coerceAtLeast(0f))
             translationY = (drop.pointer.y - viewport.top - size.height - 14.dp.toPx()).coerceAtLeast(0f)
-        }.widthIn(max = 200.dp).shadow(10.dp, shape).background(Theme.colors.surface, shape).padding(Space.md),
+        }.widthIn(max = 200.dp).elevated(Elevation.lifted, shape).background(Theme.colors.surface, shape).padding(Space.md),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         if (url.isNotEmpty() && card?.private != true) SiteIcon(app, url, 22.dp)

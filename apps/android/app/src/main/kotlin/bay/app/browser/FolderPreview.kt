@@ -63,7 +63,7 @@ internal fun FolderPreviewSheet(browser: BrowserModel, strings: Strings, preview
         }
     }
     PanelSheet(
-        preview != null, title, "folder-preview", strings.sheetWords(title), close, maxFraction = 0.58f,
+        preview != null, title, "folder-preview", strings.sheetWords(title), close,
         accessory = {
             var menu by remember { mutableStateOf(false) }
             Box {

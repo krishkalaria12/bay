@@ -39,12 +39,13 @@ import bay.core.isWebUrl
 import bay.core.resolveLink
 import bay.design.ActionRow
 import bay.design.BayIcon
+import bay.design.BaySheet
 import bay.design.BayText
-import bay.design.PanelSheet
 import bay.design.Radius
 import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.SheetIconButton
+import bay.design.SheetPage
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -72,14 +73,8 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val page = browser.preview
     val domain = if (link != null && !link.image && browser.activeTab?.private == false) bay.core.linkDomain(link.url) else null
     var choosing by remember(link) { mutableStateOf(false) }
-    if (choosing && domain != null && link != null) {
-        SpaceRoutes(browser.app, strings, domain, visible, { choosing = false }, close) { id ->
-            openLink(browser, link, false, id)
-        }
-        return
-    }
-    PanelSheet(
-        visible, title, "link-menu", strings.sheetWords(title), close, maxFraction = 0.9f,
+    val menu = SheetPage(
+        title, "link-menu", strings.sheetWords(title),
         header = if (page == null) null else ({
             Column(Modifier.weight(1f).testTag("link-preview-handle")) {
                 BayText(hostOf(page.address), variant = TextVariant.HEADLINE, weight = FontWeight.SemiBold, maxLines = 1)
@@ -92,12 +87,12 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
             }
             SheetIconButton(BayIcon.CLOSE, strings.t("tabSheet.close"), Modifier.testTag("link-close"), onClick = close)
         },
-        onSwipeUp = if (page == null) null else ({ browser.keepPreview(background = false) }),
     ) {
         if (page != null) key(page) {
             val height = with(LocalDensity.current) { LocalWindowInfo.current.containerSize.height.toDp() }
             Box(Modifier.fillMaxWidth().padding(bottom = Space.md).height(minOf(390.dp, height * 0.41f))) {
-                AndroidView(
+                // Kept as a tab, the page leaves the sheet at once, before the sheet has slid away.
+                if (browser.preview === page) AndroidView(
                     factory = { context ->
                         (page.view.parent as? android.view.ViewGroup)?.removeView(page.view)
                         FrameLayout(context).apply { addView(page.view) }
@@ -111,6 +106,14 @@ fun LinkMenu(browser: BrowserModel, strings: Strings, visible: Boolean) {
         }
         if (link != null) key(link.url) { LinkActions(browser, strings, link, close, domain) { choosing = true } }
     }
+    val routing = choosing && domain != null && link != null
+    BaySheet(
+        visible,
+        if (routing) spaceRoutesPage(browser.app, strings, domain, { choosing = false }) { id -> openLink(browser, link, false, id) } else menu,
+        close, tall = page != null,
+        // Pulled up, the preview becomes a tab of its own.
+        onLift = if (page == null || routing) null else ({ browser.keepPreview(background = false) }),
+    )
 }
 
 private fun openLink(browser: BrowserModel, link: EngineEvent.LinkPress, background: Boolean, target: String?) {

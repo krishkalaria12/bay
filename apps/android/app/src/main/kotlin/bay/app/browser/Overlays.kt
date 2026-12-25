@@ -1,6 +1,5 @@
 package bay.app.browser
 
-import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -27,7 +26,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
@@ -53,6 +51,7 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.Motion
+import bay.design.PrivateColor
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextTone
@@ -159,17 +158,17 @@ private fun OverlayButton(id: String, label: String, icon: BayIcon, strong: Bool
 /** What recents shows of Bay over something private: the private mark on night (MainActivity). */
 @Composable
 fun PrivateCover() {
-    Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0A)).clearAndSetSemantics { invisibleToUser() }, contentAlignment = Alignment.Center) {
-        BayIconView(BayIcon.PRIVATE, size = 40.dp, color = Color(0xFFF4F4F5).copy(alpha = 0.85f))
+    Box(Modifier.fillMaxSize().background(PrivateColor.surface).clearAndSetSemantics { invisibleToUser() }, contentAlignment = Alignment.Center) {
+        BayIconView(BayIcon.PRIVATE, size = 40.dp, color = PrivateColor.ink.copy(alpha = 0.85f))
     }
 }
 
 /** Covers a private page after Bay has been in the background, until the fingerprint, face or screen lock unlocks it. */
 @Composable
 fun PrivateLock(strings: Strings, onUnlock: () -> Unit) {
-    val ink = Color(0xFFF4F4F5)
+    val ink = PrivateColor.ink
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF0A0A0A)).testTag("private-lock"),
+        Modifier.fillMaxSize().background(PrivateColor.surface).testTag("private-lock"),
         verticalArrangement = Arrangement.spacedBy(Space.lg, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {

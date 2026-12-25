@@ -102,20 +102,22 @@ import bay.core.scopeSuggestRequest
 import bay.core.scopedSearchUrl
 import bay.core.suggestionsRequestUrl
 import bay.design.ActionRow
-import bay.design.BayTheme
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
-import bay.design.IconSize
+import bay.design.BayTheme
 import bay.design.Haptics
+import bay.design.IconSize
 import bay.design.Motion
+import bay.design.PrivateColor
 import bay.design.Radius
 import bay.design.SheetMotion
-import bay.design.sheetDrag
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.pressFeedback
+import bay.design.reducedMotion
+import bay.design.sheetDrag
 import bay.design.style
 import bay.engine.Engine
 import kotlinx.coroutines.Job
@@ -190,8 +192,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     // The chip has just arrived: the field shows the site's colour in full for a moment.
     var flash by remember { mutableStateOf(false) }
     val shortcuts = remember { app.store.scopeShortcuts(SHORTCUT_PLACES.toUInt()) }
-    val view = LocalView.current
-    val sheet = remember { SheetMotion(open = true) }
+    val reduced = reducedMotion()
+    val sheet = remember { SheetMotion(open = true, reduced = reduced) }
     // Dragged away: it slides out first, then search ends.
     var leaving by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
@@ -239,7 +241,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     val fieldFill by animateColorAsState(
         when {
             colors != null -> colors.fill.copy(alpha = if (flash) 0.85f else 0.2f)
-            privately -> Color.White.copy(alpha = 0.1f)
+            privately -> PrivateColor.fill
             else -> Theme.colors.fill
         },
         tween(if (flash) 0 else 600, delayMillis = if (flash) 0 else 250),
@@ -248,8 +250,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     val placeholder = chosen?.let { strings.t("search.withEngine", mapOf("engine" to it.name)) } ?: strings.t("search.placeholder")
     // What the screen shows now, for Go, which reads it a moment after it's pressed.
     val shown by rememberUpdatedState(Triple(query, completion, rows))
-    val text = if (privately) Color(0xFFF4F4F5) else Theme.colors.foreground
-    val secondary = if (privately) Color(0xFFA1A1AA) else Theme.colors.muted
+    val text = if (privately) PrivateColor.ink else Theme.colors.foreground
+    val secondary = if (privately) PrivateColor.muted else Theme.colors.muted
 
     fun dismiss() {
         keyboard?.hide()
@@ -306,7 +308,6 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
 
     // The page's row: the field takes its address, selected, and what's chosen opens in its tab.
     fun editPage(target: BrowserTab) {
-        Haptics.press(view)
         browser.editPageAddress()
         address = target.url
         privately = target.private
@@ -319,7 +320,6 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     }
 
     fun enter(next: SearchScope) {
-        Haptics.press(view)
         fetch?.cancel()
         remote = emptyList()
         siteResults = emptyList()
@@ -450,8 +450,11 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
                 .onSizeChanged { sheet.height = it.height.toFloat() }
-                .graphicsLayer { translationY = sheet.offset }
-                .background(if (privately) Color(0xFF171717) else Theme.colors.background, RoundedCornerShape(topStart = SearchSheet.cornerRadius, topEnd = SearchSheet.cornerRadius))
+                .graphicsLayer {
+                    translationY = sheet.offset
+                    alpha = sheet.opacity
+                }
+                .background(if (privately) PrivateColor.surface else Theme.colors.background, RoundedCornerShape(topStart = SearchSheet.cornerRadius, topEnd = SearchSheet.cornerRadius))
                 .navigationBarsPadding()
                 .imePadding()
                 .animateContentSize(Motion.settle.spec())
@@ -528,7 +531,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                             if (completion.isNotEmpty()) {
                                 val annotated = buildAnnotatedString {
                                     withStyle(SpanStyle(color = Color.Transparent)) { append(query) }
-                                    withStyle(SpanStyle(background = if (privately) Color.White.copy(alpha = 0.18f) else Color(0x380A84FF))) { append(completion) }
+                                    withStyle(SpanStyle(background = if (privately) Color.White.copy(alpha = 0.18f) else Theme.colors.accent.copy(alpha = 0.22f))) { append(completion) }
                                 }
                                 androidx.compose.foundation.text.BasicText(annotated, Modifier.testTag("address-completion"), style = fieldStyle, maxLines = 1)
                             }
@@ -619,7 +622,7 @@ private fun Chip(app: AppModel, strings: Strings, site: SearchScope, colors: Sco
     Row(
         Modifier.padding(start = 8.dp)
             .height(32.dp)
-            .background(colors?.fill ?: if (privately) Color.White.copy(alpha = 0.18f) else Theme.colors.background, CircleShape)
+            .background(colors?.fill ?: if (privately) PrivateColor.fill else Theme.colors.background, CircleShape)
             .border(1.dp, Color.Black.copy(alpha = if (colors?.light != false) 0.1f else 0f), CircleShape)
             .testTag("scope-chip")
             .semantics(mergeDescendants = true) { contentDescription = strings.t("search.leaveSite", mapOf("name" to site.name)); role = Role.Button }
@@ -643,11 +646,11 @@ private fun Shortcuts(app: AppModel, strings: Strings, sites: List<SearchScope>,
                 Modifier.weight(1f)
                     .heightIn(min = 44.dp)
                     .clip(RoundedCornerShape(Radius.control))
-                    .background(if (privately) Color.White.copy(alpha = 0.1f) else Theme.colors.fill)
+                    .background(if (privately) PrivateColor.fill else Theme.colors.fill)
                     .testTag("search-shortcut-${site.host}")
                     .semantics { contentDescription = strings.t("search.withEngine", mapOf("engine" to site.name)); role = Role.Button }
                     .combinedClickable(onLongClickLabel = strings.t("search.shortcutHint"), onLongClick = {
-                        Haptics.tick(view)
+                        Haptics.hold(view)
                         openSite(site)
                     }) { enter(site) },
                 contentAlignment = Alignment.Center,
@@ -823,7 +826,7 @@ private fun SearchSiteCard(browser: BrowserModel, strings: Strings, host: String
             }
             BayIconView(BayIcon.TUNE, size = IconSize.row, color = Theme.colors.muted)
         }
-        ZoomRow(strings, browser.pageZoom, browser::setZoom)
+        SiteZoomRow(browser, strings, "page-zoom-value", "page-zoom-out", "page-zoom-in")
         Row(Modifier.padding(horizontal = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
             MenuTile("search-site-copy", BayIcon.LINK, strings.t("pageMenu.copyLink")) { dismiss(); browser.copyLink() }
             MenuTile("search-site-share", BayIcon.SHARE, strings.t("pageMenu.share")) { dismiss(); browser.share() }

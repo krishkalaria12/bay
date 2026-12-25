@@ -24,7 +24,6 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -76,7 +75,6 @@ import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
-import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.PanelSheet
 import bay.design.RowGroup
@@ -97,7 +95,6 @@ private const val TOP = "bookmarks"
  */
 @Composable
 fun SpaceChips(spaces: List<BrowserSpace>, chosen: String, strings: Strings, onChoose: (String) -> Unit, onAdd: (() -> Unit)? = null) {
-    val view = LocalView.current
     Row(Modifier.horizontalScroll(rememberScrollState()).testTag("space-chips"), horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
         spaces.forEach { space ->
             val name = spaceName(space, strings)
@@ -110,10 +107,7 @@ fun SpaceChips(spaces: List<BrowserSpace>, chosen: String, strings: Strings, onC
                         role = Role.Button
                         selected = picked
                     }
-                    .pressFeedback {
-                        Haptics.press(view)
-                        onChoose(space.id)
-                    }
+                    .pressFeedback { onChoose(space.id) }
                     .background(if (picked) color else color.copy(alpha = 0.2f), RoundedCornerShape(12.dp))
                     .padding(horizontal = if (picked) Space.md else Space.sm),
                 horizontalArrangement = Arrangement.spacedBy(Space.xs),
@@ -142,7 +136,6 @@ fun SpaceChips(spaces: List<BrowserSpace>, chosen: String, strings: Strings, onC
 @Composable
 fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val app = browser.app
-    val view = LocalView.current
     var title by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
     var space by remember { mutableStateOf("") }
@@ -174,7 +167,6 @@ fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
             val node = BookmarkNode.Url(UUID.randomUUID().toString(), folder, title.ifBlank { address }, address, AppModel.now())
             app.dispatch(Action.SaveBookmark(space, node))
         }
-        Haptics.done(view)
         close()
         val chosen = app.spaces.firstOrNull { it.id == space }
         val folderTitle = app.store.bookmarkFolders(space).firstOrNull { it.id == folder && it.id != TOP }?.title
@@ -532,7 +524,6 @@ internal fun BookmarksDrawer(browser: BrowserModel, strings: Strings, onPreview:
 /** Bookmarks or the archive, side by side at the drawer's top. */
 @Composable
 private fun DrawerToggle(strings: Strings, archive: Boolean, onChoose: (Boolean) -> Unit) {
-    val view = LocalView.current
     val colors = Theme.colors
     Row(
         Modifier.padding(horizontal = Space.lg).fillMaxWidth().height(40.dp).background(colors.fill, CircleShape).padding(3.dp)
@@ -551,7 +542,6 @@ private fun DrawerToggle(strings: Strings, archive: Boolean, onChoose: (Boolean)
                     }
                     .pressFeedback {
                         if (picked) return@pressFeedback
-                        Haptics.tick(view)
                         onChoose(isArchive)
                     },
                 contentAlignment = Alignment.Center,

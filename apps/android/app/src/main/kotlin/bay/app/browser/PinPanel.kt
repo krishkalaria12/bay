@@ -22,7 +22,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -40,6 +39,7 @@ import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
+
 import bay.design.IconSize
 import bay.design.PanelSheet
 import bay.design.RowDivider
@@ -48,6 +48,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+
 import bay.design.pressFeedback
 
 /**
@@ -230,9 +231,9 @@ private fun PinKindPicker(strings: Strings, kind: PinKind?, choose: (PinKind?) -
 @Composable
 private fun FolderChip(label: String, icon: BayIcon?, chosen: Boolean, id: String, onClick: () -> Unit) {
     val colors = Theme.colors
-    val ink = if (chosen) Color.White else colors.foreground
+    val ink = if (chosen) colors.accentForeground else colors.foreground
     Row(
-        Modifier.height(36.dp).testTag(id).background(if (chosen) colors.accent else colors.fill, CircleShape)
+        Modifier.height(36.dp).testTag(id).background(if (chosen) colors.accentFill else colors.fill, CircleShape)
             .clearAndSetSemantics { contentDescription = label; role = Role.Button; selected = chosen }
             .pressFeedback(onClick = onClick).padding(horizontal = Space.md),
         horizontalArrangement = Arrangement.spacedBy(Space.xs),

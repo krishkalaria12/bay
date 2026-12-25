@@ -176,7 +176,7 @@ fun InspectPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val element = browser.inspected
     val title = strings.t("inspect.title")
     val colors = Theme.colors
-    PanelSheet(visible && element != null, title, "inspect-panel", strings.sheetWords(title), { browser.panel = null }, maxFraction = 0.7f) {
+    PanelSheet(visible && element != null, title, "inspect-panel", strings.sheetWords(title), { browser.panel = null }) {
         if (element == null) return@PanelSheet
         val font = element.font
         browser.picked?.label?.let { label ->

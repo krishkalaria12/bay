@@ -61,13 +61,14 @@ import bay.core.readExportFile
 import bay.core.takeoutUrl
 import bay.design.ActionRow
 import bay.design.BayIcon
+import bay.design.BaySheet
 import bay.design.BayText
 import bay.design.IconSize
-import bay.design.PanelSheet
 import bay.design.PillButton
 import bay.design.Radius
 import bay.design.RowDivider
 import bay.design.RowGroup
+import bay.design.SheetPage
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -91,7 +92,6 @@ private sealed interface ImportStep {
 /** "Another browser": any that can save its bookmarks as a file. */
 private val ANOTHER = PhoneBrowser("other", "", ImportMethod.BOOKMARKS_FILE, null)
 
-private const val IMPORT_FRACTION = 0.85f
 
 /**
  * Bringing bookmarks, history and favorites from another browser. A phone's browsers keep their data to themselves, so
@@ -149,16 +149,16 @@ fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
         step = ImportStep.Sources
     }
 
-    when (val current = step) {
+    val page = when (val current = step) {
         is ImportStep.Paste -> {
             val title = strings.t("import.paste.title")
-            PanelSheet(visible, title, "import-screen", strings.sheetWords(title), close, onBack = back, maxFraction = IMPORT_FRACTION) {
+            SheetPage(title, "import-screen", strings.sheetWords(title), back, key = "import-paste") {
                 PasteTabs(browser, strings)
             }
         }
         is ImportStep.Guide -> {
             val title = nameOf(current.browser)
-            PanelSheet(visible, title, "import-screen", strings.sheetWords(title), close, onBack = if (reading) null else back, maxFraction = IMPORT_FRACTION) {
+            SheetPage(title, "import-screen", strings.sheetWords(title), { if (!reading) back() }, key = "import-guide") {
                 Guide(strings, current.browser.method, title, current.browser.name.isNotEmpty())
                 readError?.let { message ->
                     BayText(
@@ -190,7 +190,7 @@ fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
         }
         is ImportStep.Review -> {
             val title = strings.t("import.review.title")
-            PanelSheet(visible, title, "import-screen", strings.sheetWords(title), close, onBack = back, maxFraction = IMPORT_FRACTION) {
+            SheetPage(title, "import-screen", strings.sheetWords(title), back, level = 2) {
                 Review(strings, current) { step = it }
                 Row(Modifier.fillMaxWidth().padding(top = Space.lg), horizontalArrangement = Arrangement.End) {
                     val choice = current.choice
@@ -207,13 +207,13 @@ fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
         }
         is ImportStep.Done -> {
             val title = strings.t("import.done.title")
-            PanelSheet(visible, title, "import-screen", strings.sheetWords(title), close, maxFraction = IMPORT_FRACTION) {
+            SheetPage(title, "import-screen", strings.sheetWords(title), level = 3) {
                 Done(browser, strings, current.counts, close)
             }
         }
         is ImportStep.Sources -> {
             val title = strings.t("import.title")
-            PanelSheet(visible, title, "import-screen", strings.sheetWords(title), close, maxFraction = IMPORT_FRACTION) {
+            SheetPage(title, "import-screen", strings.sheetWords(title)) {
                 BayText(strings.t("import.help"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
                 RowGroup(strings.t("import.onThisPhone"), Modifier.padding(top = Space.md).testTag("import-browsers")) {
                     browsers.forEach { phone ->
@@ -246,6 +246,7 @@ fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
             }
         }
     }
+    BaySheet(visible, page, close)
 }
 
 /** What each way in says under its name in the list. */

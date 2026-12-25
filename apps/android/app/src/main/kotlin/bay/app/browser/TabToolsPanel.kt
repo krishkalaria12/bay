@@ -89,9 +89,15 @@ internal fun TabToolsPanel(browser: BrowserModel, strings: Strings) {
         task.tool == TabTool.EDIT && group == null -> { { show(TabTool.GROUP) } }
         else -> { { show(TabTool.ACTIONS) } }
     }
+    val depth = when (task.tool) {
+        TabTool.ACTIONS -> 0
+        TabTool.CONFIRM -> 2
+        TabTool.EDIT -> if (group == null) 2 else 1
+        else -> 1
+    }
     PanelSheet(
         live != null, title, "tab-tools", strings.sheetWords(title),
-        onClose = { organizer.present(null) }, onBack = back, maxFraction = 0.84f,
+        onClose = { organizer.present(null) }, onBack = back, level = depth, key = "tab-tools/${task.tool}/${task.groupId}",
     ) {
         if (invalid) return@PanelSheet
         key(task.tool, task.groupId) {

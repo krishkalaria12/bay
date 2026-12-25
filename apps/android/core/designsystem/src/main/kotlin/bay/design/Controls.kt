@@ -1,8 +1,5 @@
 package bay.design
 
-import android.provider.Settings
-import android.view.HapticFeedbackConstants
-import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -26,19 +23,11 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 private const val HELD_SCALE = 0.04f
 private const val HELD_DIM = 0.12f
-
-/** Whether the system asks for less motion (animations off): every animation in Bay is then a fade or nothing. */
-@Composable
-fun reducedMotion(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    return remember(resolver) { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-}
 
 /**
  * Bay's press feedback for tiles and rows, with no ripple: the control shrinks a little and dims while held, then
@@ -90,7 +79,7 @@ fun PillButton(
 fun BayToggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = Theme.colors
     val position by animateFloatAsState(if (on) 1f else 0f, tween(Motion.TAP_MS), label = "toggle")
-    val track by animateColorAsState(if (on) colors.accent else colors.foreground.copy(alpha = 0.2f), tween(Motion.TAP_MS), label = "track")
+    val track by animateColorAsState(if (on) colors.accentFill else colors.switchOff, tween(Motion.TAP_MS), label = "track")
     Box(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
@@ -99,21 +88,5 @@ fun BayToggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = tru
             .padding(3.dp),
     ) {
         Box(Modifier.offset(x = 18.dp * position).size(20.dp).background(Color.White, CircleShape))
-    }
-}
-
-/** Bay's haptics. Android has one tick of its own, so every kind answers with it. */
-object Haptics {
-    /** One light tick, for a committed action: closing a tab, pinning a site, opening the link menu. */
-    fun tick(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-    }
-
-    /** A softer click, for a tap that only moves something on screen. */
-    fun press(view: View) = tick(view)
-
-    /** A confirmation, for an action that finished: a link sent, a file saved. */
-    fun done(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
 }

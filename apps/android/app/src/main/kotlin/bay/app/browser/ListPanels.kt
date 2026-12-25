@@ -7,7 +7,6 @@ import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
@@ -62,7 +61,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.Action
-import bay.core.BookmarkNode
 import bay.core.DayBounds
 import bay.core.DayGroupId
 import bay.core.DownloadItem
@@ -75,6 +73,7 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
+import bay.design.Motion
 import bay.design.PanelSheet
 import bay.design.PillButton
 import bay.design.SectionLabel
@@ -99,8 +98,6 @@ private const val HISTORY_SHOWN = 200u
 private val REMOVE_DISTANCE = 96.dp
 private val REMOVE_WIDTH = 400.dp
 
-/** The tall sheets the browser lists things in. */
-private const val LIST_FRACTION = 0.85f
 
 /** The browser's list sheets, drawn over Settings too, since its index opens them. */
 @Composable
@@ -127,7 +124,7 @@ private fun HistoryPanel(browser: BrowserModel, strings: Strings, visible: Boole
     val any = remember(app.revision, space) { app.store.history(space, "", 0u, 1u).isNotEmpty() }
     val entries = remember(app.revision, space, needle) { app.store.history(space, needle, 0u, HISTORY_SHOWN) }
     val position = rememberPanelScroll(browser, "history-$space", needle, cleared = !any)
-    PanelSheet(visible, title, "history-screen", strings.sheetWords(title), { browser.panel = null }, maxFraction = LIST_FRACTION, scrollModifier = position.modifier) {
+    PanelSheet(visible, title, "history-screen", strings.sheetWords(title), { browser.panel = null }, scrollModifier = position.modifier) {
         SheetSearchField(query, { query = it }, strings.t("history.search"), "history-search")
         when {
             !any -> EmptyNote(strings.t("history.empty"), strings.t("history.emptyDetail"), "history-empty")
@@ -214,7 +211,7 @@ private fun DownloadsPanel(browser: BrowserModel, strings: Strings, visible: Boo
     // While private tabs are locked, their downloads stay out of sight too.
     val items = if (browser.locked) app.downloads.filter { !it.private } else app.downloads
     val position = rememberPanelScroll(browser, "downloads", browser.locked.toString(), cleared = app.downloads.isEmpty(), focus = browser.focusedDownload)
-    PanelSheet(visible, title, "downloads-panel", strings.sheetWords(title), { browser.panel = null }, maxFraction = 0.7f, scrollModifier = position.modifier) {
+    PanelSheet(visible, title, "downloads-panel", strings.sheetWords(title), { browser.panel = null }, scrollModifier = position.modifier) {
         if (items.isEmpty()) {
             BayText(strings.t("downloads.empty"), Modifier.testTag("downloads-empty"), tone = TextTone.MUTED)
             return@PanelSheet
@@ -421,11 +418,11 @@ private fun SiteRow(
                                     offset.animateTo(-away, tween(160))
                                     onRemove()
                                 } else {
-                                    offset.animateTo(0f, spring())
+                                    offset.animateTo(0f, Motion.settle.spec())
                                 }
                             }
                         },
-                        onDragCancel = { scope.launch { offset.animateTo(0f, spring()) } },
+                        onDragCancel = { scope.launch { offset.animateTo(0f, Motion.settle.spec()) } },
                         onHorizontalDrag = { _, amount -> scope.launch { offset.snapTo(minOf(0f, offset.value + amount)) } },
                     )
                 }),

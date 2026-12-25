@@ -102,7 +102,6 @@ private class PinDrag {
 @Composable
 internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<PinnedSite>, drop: TabDrop, naming: FolderNaming?, onNaming: (FolderNaming?) -> Unit, onPreview: (BrowserFolder) -> Unit) {
     val app = browser.app
-    val view = LocalView.current
     val colors = Theme.colors
     val toggles = browser.pinFolderToggles
     val drag = remember { PinDrag() }
@@ -125,10 +124,7 @@ internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<P
             Box(
                 Modifier.size(48.dp, 36.dp).testTag("tab-pinned-new-folder")
                     .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button }
-                    .pressFeedback {
-                        Haptics.press(view)
-                        onNaming(FolderNaming.New)
-                    },
+                    .pressFeedback { onNaming(FolderNaming.New) },
                 contentAlignment = Alignment.Center,
             ) { BayIconView(BayIcon.ADD, size = IconSize.inline, color = colors.muted) }
         }
@@ -210,7 +206,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                             }
                             cancelled -> {}
                             else -> {
-                                Haptics.tick(view)
+                                Haptics.hold(view)
                                 val start = (drag.frames[key]?.topLeft ?: Offset.Zero) + down.position
                                 var moved = 0f
                                 drag(down.id) { change ->
@@ -227,7 +223,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                                     val over = drag.frames.entries.firstOrNull { it.key.startsWith("folder:") && it.key != key && y >= it.value.top && y < it.value.bottom }?.key
                                     if (over != drag.target) {
                                         drag.target = over
-                                        if (over != null) Haptics.press(view)
+                                        if (over != null) Haptics.select(view)
                                     }
                                 }
                                 val target = drag.target?.removePrefix("folder:")

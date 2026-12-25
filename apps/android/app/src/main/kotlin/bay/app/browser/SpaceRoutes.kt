@@ -15,30 +15,22 @@ import bay.app.Strings
 import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayText
-import bay.design.PanelSheet
 import bay.design.RowDivider
 import bay.design.RowGroup
+import bay.design.SheetPage
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 
 /** The link menu offers a one-off destination. Site settings edits the rule without opening a page. */
 @Composable
-internal fun SpaceRoutes(
-    app: AppModel,
-    strings: Strings,
-    domain: String,
-    visible: Boolean,
-    back: () -> Unit,
-    close: () -> Unit,
-    open: ((String) -> Unit)? = null,
-) {
+internal fun spaceRoutesPage(app: AppModel, strings: Strings, domain: String, back: () -> Unit, open: ((String) -> Unit)? = null): SheetPage {
     val title = strings.t(if (open == null) "routes.title" else "routes.once")
     var persist by remember(domain) { mutableStateOf(false) }
     var saved by remember(domain) { mutableStateOf(app.store.spaceRoutes()) }
     val exact = saved.firstOrNull { it.domain == domain }
     val inherited = saved.filter { domain.endsWith("." + it.domain) }.maxByOrNull { it.domain.length }
-    PanelSheet(visible, title, "space-routes", strings.sheetWords(title), close, onBack = back) {
+    return SheetPage(title, "space-routes", strings.sheetWords(title), back) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
             BayText(
                 strings.t(if (open == null) "routes.hint" else "routes.reload", mapOf("domain" to domain)),
