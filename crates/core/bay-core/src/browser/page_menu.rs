@@ -13,7 +13,7 @@ pub enum PageMenuItem {
     Translate,
     Zoom,
     SiteSettings,
-    /// Opens `PageMenu::more` inside the same sheet.
+    /// Opens `PageMenuLayout::more` inside the same sheet.
     More,
     Share,
     Save,
@@ -83,7 +83,7 @@ pub struct PageMenuEntry {
 
 /// The page menu from top to bottom, then what More opens.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
-pub struct PageMenu {
+pub struct PageMenuLayout {
     /// Four tiles: the rest of Bay.
     pub places: Vec<PageMenuEntry>,
     pub rows: Vec<PageMenuEntry>,
@@ -126,7 +126,7 @@ fn entries(items: impl IntoIterator<Item = PageMenuItem>) -> Vec<PageMenuEntry> 
 
 /// The menu for what is on screen.
 #[uniffi::export]
-pub fn page_menu(context: PageMenuContext) -> PageMenu {
+pub fn page_menu(context: PageMenuContext) -> PageMenuLayout {
     use PageMenuItem as Item;
     let places = entries([
         Item::Bookmarks,
@@ -135,7 +135,7 @@ pub fn page_menu(context: PageMenuContext) -> PageMenu {
         Item::Settings,
     ]);
     if !context.page {
-        return PageMenu {
+        return PageMenuLayout {
             places,
             // Private's own start page is one already.
             rows: entries((!context.privately).then_some(Item::NewPrivateTab)),
@@ -144,7 +144,7 @@ pub fn page_menu(context: PageMenuContext) -> PageMenu {
             more: Vec::new(),
         };
     }
-    PageMenu {
+    PageMenuLayout {
         places,
         rows: vec![
             entry(Item::Reader, context.reader),
@@ -224,7 +224,7 @@ mod tests {
         entries.iter().map(|entry| entry.item).collect()
     }
 
-    fn off(menu: &PageMenu) -> Vec<Item> {
+    fn off(menu: &PageMenuLayout) -> Vec<Item> {
         [
             &menu.places,
             &menu.rows,

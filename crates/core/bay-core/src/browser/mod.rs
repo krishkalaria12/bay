@@ -35,7 +35,7 @@ pub use icons::{KNOWN_LIMIT, SHARP_WIDTH, icon_width, is_image, known_sites_with
 pub use links::{BayCommand, bay_command, incoming_link, share_link};
 pub use logins::{SavedLogin, format_saved_logins, origin_of, parse_saved_logins};
 pub use messages::{ImagePress, MediaReport, parse_image_press, parse_media_message};
-pub use page_menu::{PageMenu, PageMenuContext, PageMenuEntry, PageMenuItem, page_menu};
+pub use page_menu::{PageMenuContext, PageMenuEntry, PageMenuItem, PageMenuLayout, page_menu};
 pub use picker::{
     ColorSwatches, CssDeclaration, FontKind, FontOrigin, InspectedElement, InspectedFont,
     InspectedRule, PickedElement, font_origin, parse_inspected_element, parse_picked_message,
