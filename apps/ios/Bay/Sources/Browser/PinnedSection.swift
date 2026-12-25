@@ -136,7 +136,6 @@ extension TabSwitcher {
       guard heldRow != folder.id, draggingFolder == nil else { return }
       withAnimation(.easeOut(duration: Motion.tap)) { browser.pinFolderToggles[folder.id] = !open }
     }
-    .simultaneousGesture(folderHold(folder, open: open))
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(.isButton)
     .accessibilityLabel(Text(verbatim: folder.name))
@@ -147,6 +146,7 @@ extension TabSwitcher {
     .accessibilityAction(named: Text(verbatim: strings.t("tabs.deleteFolder"))) { browser.deleteFolder(folder.id) }
     .modifier(FolderOrderActions(folders: app.folders, index: index, browser: browser))
     .accessibilityIdentifier("tab-folder-\(folder.id)")
+    .holdDrag(after: 0.4, isActive: $holdingPin, onChanged: { carryFolder(folder, $0) }, onEnded: { dropFolder(folder, open: open) })
   }
 
   private func previewFolder(_ folder: BrowserFolder, open: Bool) {
@@ -159,50 +159,42 @@ extension TabSwitcher {
 
   /// Holding a folder: moved, it lifts and follows the finger and lands before or after the folder it's let go on;
   /// let go where it was, its preview opens.
-  private func folderHold(_ folder: BrowserFolder, open: Bool) -> some Gesture {
-    LongPressGesture(minimumDuration: 0.4)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-      .updating($holdingPin) { value, state, _ in
-        if case .second(true, _) = value { state = true }
-      }
-      .onChanged { value in
-        guard case .second(true, let drag) = value else { return }
-        heldRow = folder.id
-        guard let drag else {
-          Haptics.tick()
-          return
-        }
-        if draggingFolder == nil, abs(drag.translation.height) > 8 {
-          draggingFolder = folder.id
-        }
-        guard draggingFolder == folder.id else { return }
-        folderLift = drag.translation.height
-        let over = pinFrames.first { key, frame in
-          key.hasPrefix("folder:") && key != "folder:\(folder.id)" && frame.minY <= drag.location.y && drag.location.y < frame.maxY
-        }.map { String($0.key.dropFirst("folder:".count)) }
-        if over != folderTarget {
-          folderTarget = over
-          if over != nil { Haptics.selection() }
-        }
-      }
-      .onEnded { value in
-        guard case .second(true, _) = value else { return }
-        guard draggingFolder == folder.id else {
-          previewFolder(folder, open: open)
-          return
-        }
-        if let target = folderTarget {
-          Haptics.commit()
-          let from = app.folders.firstIndex { $0.id == folder.id } ?? 0
-          let to = app.folders.firstIndex { $0.id == target } ?? 0
-          browser.moveFolder(folder.id, beside: target, after: from < to)
-        }
-        withAnimation(Motion.settle.animation) {
-          folderLift = 0
-          draggingFolder = nil
-          folderTarget = nil
-        }
-      }
+  private func carryFolder(_ folder: BrowserFolder, _ finger: HeldFinger?) {
+    heldRow = folder.id
+    guard let finger else {
+      Haptics.tick()
+      return
+    }
+    if draggingFolder == nil, abs(finger.translation.height) > 8 {
+      draggingFolder = folder.id
+    }
+    guard draggingFolder == folder.id else { return }
+    folderLift = finger.translation.height
+    let over = pinFrames.first { key, frame in
+      key.hasPrefix("folder:") && key != "folder:\(folder.id)" && frame.minY <= finger.location.y && finger.location.y < frame.maxY
+    }.map { String($0.key.dropFirst("folder:".count)) }
+    if over != folderTarget {
+      folderTarget = over
+      if over != nil { Haptics.selection() }
+    }
+  }
+
+  private func dropFolder(_ folder: BrowserFolder, open: Bool) {
+    guard draggingFolder == folder.id else {
+      previewFolder(folder, open: open)
+      return
+    }
+    if let target = folderTarget {
+      Haptics.commit()
+      let from = app.folders.firstIndex { $0.id == folder.id } ?? 0
+      let to = app.folders.firstIndex { $0.id == target } ?? 0
+      browser.moveFolder(folder.id, beside: target, after: from < to)
+    }
+    withAnimation(Motion.settle.animation) {
+      folderLift = 0
+      draggingFolder = nil
+      folderTarget = nil
+    }
   }
 
   private func pinRow(_ row: PinnedSite, indent: Bool, visible: [String]) -> some View {
@@ -238,7 +230,6 @@ extension TabSwitcher {
       guard heldRow != row.id, draggingPin == nil, pinActions == nil else { return }
       browser.openPin(row)
     }
-    .simultaneousGesture(pinHold(row, visible: visible))
     .accessibilityElement(children: .ignore)
     .accessibilityAddTraits(active ? [.isButton, .isSelected] : .isButton)
     .accessibilityLabel(Text(verbatim: badge?.spoken(name, strings) ?? name))
@@ -248,45 +239,38 @@ extension TabSwitcher {
     .accessibilityAction(named: Text(verbatim: badgeAction(row))) { toggleBadge(row) }
     .modifier(PinHomeAction(browser: browser, pin: row))
     .accessibilityIdentifier("tab-pinned-\(row.id)")
+    .holdDrag(after: 0.4, isActive: $holdingPin, onChanged: { carryPin(row, $0) }, onEnded: { dropPin(row, visible: visible) })
   }
 
-  private func pinHold(_ row: PinnedSite, visible: [String]) -> some Gesture {
-    LongPressGesture(minimumDuration: 0.4)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-      .updating($holdingPin) { value, state, _ in
-        if case .second(true, _) = value { state = true }
-      }
-      .onChanged { value in
-        guard case .second(true, let drag) = value else { return }
-        heldRow = row.id
-        guard let drag else {
-          Haptics.tick()
-          return
-        }
-        if draggingPin == nil, abs(drag.translation.height) > 8 {
-          draggingPin = row.id
-        }
-        guard draggingPin == row.id else { return }
-        pinLift = drag.translation.height
-        let card = browser.cardFrames.values.contains { $0.contains(drag.location) }
-        let over = card ? "unpin" : pinFrames.first { $0.key != "pin:\(row.id)" && $0.value.contains(drag.location) }?.key
-        if over != pinTarget {
-          pinTarget = over
-          if over != nil { Haptics.selection() }
-        }
-      }
-      .onEnded { value in
-        guard case .second(true, _) = value else { return }
-        guard draggingPin == row.id else {
-          pinActions = row
-          return
-        }
-        if let pinTarget {
-          Haptics.commit()
-          drop(row, on: pinTarget, visible: visible)
-        }
-        finishPinDrag()
-      }
+  private func carryPin(_ row: PinnedSite, _ finger: HeldFinger?) {
+    heldRow = row.id
+    guard let finger else {
+      Haptics.tick()
+      return
+    }
+    if draggingPin == nil, abs(finger.translation.height) > 8 {
+      draggingPin = row.id
+    }
+    guard draggingPin == row.id else { return }
+    pinLift = finger.translation.height
+    let card = browser.cardFrames.values.contains { $0.contains(finger.location) }
+    let over = card ? "unpin" : pinFrames.first { $0.key != "pin:\(row.id)" && $0.value.contains(finger.location) }?.key
+    if over != pinTarget {
+      pinTarget = over
+      if over != nil { Haptics.selection() }
+    }
+  }
+
+  private func dropPin(_ row: PinnedSite, visible: [String]) {
+    guard draggingPin == row.id else {
+      pinActions = row
+      return
+    }
+    if let pinTarget {
+      Haptics.commit()
+      drop(row, on: pinTarget, visible: visible)
+    }
+    finishPinDrag()
   }
 
   func finishPinDrag() {

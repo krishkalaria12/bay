@@ -74,11 +74,12 @@ struct BookmarksDrawer: View {
   @State private var renaming: String?
   /// The row whose new folder is being picked.
   @State private var moving: BookmarkTreeRow?
-  /// The row being dragged to a new place, how far it has come, and the row it would land on.
+  /// The row being dragged to a new place, how far it has come, whether a finger holds one, and the row it would land on.
   @State private var dragging: String?
   @State private var lift: CGFloat = 0
+  @State private var holding = false
   @State private var dropTarget: String?
-  /// Where each row sits in the list, to know which one a dragged row is over.
+  /// Where each row sits on the screen, to know which one a dragged row is over.
   @State private var frames: [String: CGRect] = [:]
   /// The row held without moving, whose actions are offered.
   @State private var actionsFor: BookmarkTreeRow?
@@ -147,6 +148,7 @@ struct BookmarksDrawer: View {
           }
           .coordinateSpace(name: "drawer-list")
           .onPreferenceChange(DrawerRowFrames.self) { frames = $0 }
+          .onChange(of: holding) { if !$0 { endDrag() } }
           .onPreferenceChange(DrawerPull.self) { top in
             atTop = top > -2
             if top > Self.pullToSearch { showSearch() }
@@ -269,50 +271,50 @@ struct BookmarksDrawer: View {
     .offset(y: moving ? lift : 0)
     .zIndex(moving ? 1 : 0)
     .background(GeometryReader { proxy in
-      Color.clear.preference(key: DrawerRowFrames.self, value: [row.id: proxy.frame(in: .named("drawer-list"))])
+      Color.clear.preference(key: DrawerRowFrames.self, value: [row.id: proxy.frame(in: .global)])
     })
-    .gesture(hold(row, rows: rows))
+    .holdDrag(after: 0.4, isActive: $holding, onChanged: { carry(row, $0) }, onEnded: { letGo(row, rows: rows) })
     .panelRow(row.id)
   }
 
   /// Holding a row: lifted and moved, it goes where it's let go; let go where it was, its actions are offered.
-  private func hold(_ row: BookmarkTreeRow, rows: [BookmarkTreeRow]) -> some Gesture {
-    LongPressGesture(minimumDuration: 0.4)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("drawer-list")))
-      .onChanged { value in
-        guard case .second(true, let drag) = value else { return }
-        guard let drag else {
-          Haptics.tick()
-          return
-        }
-        if dragging == nil, abs(drag.translation.height) > 8 {
-          dragging = row.id
-        }
-        guard dragging == row.id else { return }
-        lift = drag.translation.height
-        let over = frames.first { $0.key != row.id && $0.value.minY <= drag.location.y && drag.location.y < $0.value.maxY }?.key
-        if over != dropTarget {
-          dropTarget = over
-          if over != nil { Haptics.selection() }
-        }
+  private func carry(_ row: BookmarkTreeRow, _ finger: HeldFinger?) {
+    guard let finger else {
+      Haptics.tick()
+      return
+    }
+    if dragging == nil, abs(finger.translation.height) > 8 {
+      dragging = row.id
+    }
+    guard dragging == row.id else { return }
+    lift = finger.translation.height
+    let over = frames.first { $0.key != row.id && $0.value.minY <= finger.location.y && finger.location.y < $0.value.maxY }?.key
+    if over != dropTarget {
+      dropTarget = over
+      if over != nil { Haptics.selection() }
+    }
+  }
+
+  private func letGo(_ row: BookmarkTreeRow, rows: [BookmarkTreeRow]) {
+    if dragging == row.id {
+      if let target = dropTarget.flatMap({ id in rows.first { $0.id == id } }) {
+        _ = drop(row.id, onto: target, rows: rows)
       }
-      .onEnded { value in
-        guard case .second(true, _) = value else { return }
-        if dragging == row.id {
-          if let target = dropTarget.flatMap({ id in rows.first { $0.id == id } }) {
-            _ = drop(row.id, onto: target, rows: rows)
-          }
-          withAnimation(Motion.settle.animation) {
-            lift = 0
-            dragging = nil
-            dropTarget = nil
-          }
-        } else if row.folder {
-          preview = row
-        } else {
-          actionsFor = row
-        }
-      }
+    } else if row.folder {
+      preview = row
+    } else {
+      actionsFor = row
+    }
+  }
+
+  /// Also when the hold was taken away, which leaves the row where it was.
+  private func endDrag() {
+    guard dragging != nil else { return }
+    withAnimation(Motion.settle.animation) {
+      lift = 0
+      dragging = nil
+      dropTarget = nil
+    }
   }
 
   /// One of a row's actions, from its menu or VoiceOver.

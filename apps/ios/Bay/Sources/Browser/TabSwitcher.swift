@@ -46,7 +46,7 @@ struct TabSwitcher: View {
   @State var pinActions: PinnedSite?
   @State var folderActions: BrowserFolder?
   /// The pinned row being dragged, how far it has come, and what it would land on ("top", "folder:<id>", "pin:<id>").
-  @GestureState var holdingPin = false
+  @State var holdingPin = false
   /// Keep a recognized hold through finger-up, including the turn SwiftUI resets its gesture state.
   @State var heldRow: String?
   @State var draggingPin: String?

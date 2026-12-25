@@ -30,7 +30,7 @@ struct TabCard: View {
   @ObservedObject var lift: TabLift
   let groupColor: Color?
   @ObservedObject var cardDrag: TabDrop
-  @GestureState private var carrying = false
+  @State private var carrying = false
 
   private var width: CGFloat { layout.card.width }
   private var height: CGFloat { layout.card.height }
@@ -106,8 +106,6 @@ struct TabCard: View {
             }
         }
         .buttonStyle(CardStyle())
-        // A private tab can't be pinned, grouped or moved, so holding its card offers nothing.
-        .simultaneousGesture(hold, including: tab.private ? .subviews : .all)
         // A hold whose lift never reached the card (the finger slid off) doesn't eat the next tap.
         .onChange(of: browser.panel) { if $0 == nil { held = false } }
         .scaleEffect(held && carried == nil ? 1.03 : 1)
@@ -119,6 +117,8 @@ struct TabCard: View {
         .modifier(TabSelectAction(tab: tab, title: spoken, browser: browser) { dismiss(archive: true) })
         .modifier(MoveToSpaceActions(tab: tab, browser: browser))
         .accessibilityIdentifier(tab.private ? "tab-private-\(index)" : "tab-card-\(index)")
+        // A private tab can't be pinned, grouped or moved, so holding its card offers nothing.
+        .holdDrag(after: 0.45, isActive: $carrying, enabled: !tab.private && !selecting, onChanged: carry, onEnded: drop)
         #if BAY_LAB
         .background {
           if (12...14).contains(index) {
@@ -273,40 +273,32 @@ struct TabCard: View {
 
   /// Holding the card: let go where it was for its sheet (pinning it, its space); moved, it follows the finger, and
   /// let go over a space in the bar below, the tab moves there.
-  private var hold: some Gesture {
-    LongPressGesture(minimumDuration: 0.45)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-      .updating($carrying) { value, state, _ in
-        if case .second(true, _) = value { state = true }
-      }
-      .onChanged { value in
-        guard !selecting, case .second(true, let drag) = value else { return }
-        if !held {
-          held = true
-          Haptics.tick()
-        }
-        guard let drag else { return }
-        if carried == nil {
-          guard hypot(drag.translation.width, drag.translation.height) >= 10 else { return }
-          liftOrigin = frame.origin
-        }
-        carried = drag.translation
-        browser.cardDragged(to: drag.location)
-        cardDrag.track(tab, at: drag.location)
-      }
-      .onEnded { value in
-        guard !selecting, case .second(true, _) = value else { return }
-        let target = browser.cardDropSpace
-        browser.cardDragged(to: nil)
-        if carried == nil {
-          browser.showPinMenu(tab)
-          return
-        }
-        cardDrag.drop(tab, onto: target, browser: browser)
-        withAnimation(reduceMotion ? nil : Motion.settle.animation) { carried = nil }
-        // The lift's tap, if it reached the card, is the hold's.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { held = false }
-      }
+  private func carry(_ finger: HeldFinger?) {
+    if !held {
+      held = true
+      Haptics.tick()
+    }
+    guard let finger else { return }
+    if carried == nil {
+      guard hypot(finger.translation.width, finger.translation.height) >= 10 else { return }
+      liftOrigin = frame.origin
+    }
+    carried = finger.translation
+    browser.cardDragged(to: finger.location)
+    cardDrag.track(tab, at: finger.location)
+  }
+
+  private func drop() {
+    let target = browser.cardDropSpace
+    browser.cardDragged(to: nil)
+    if carried == nil {
+      browser.showPinMenu(tab)
+      return
+    }
+    cardDrag.drop(tab, onto: target, browser: browser)
+    withAnimation(reduceMotion ? nil : Motion.settle.animation) { carried = nil }
+    // The lift's tap, if it reached the card, is the hold's.
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { held = false }
   }
 }
 

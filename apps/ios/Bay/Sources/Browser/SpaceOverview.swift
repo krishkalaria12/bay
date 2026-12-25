@@ -73,7 +73,7 @@ private struct SpaceList: View {
   @State private var order: [String] = []
   /// The hold's lift comes as a tap on the row too.
   @State private var held = false
-  @GestureState private var holding = false
+  @State private var holding = false
 
   static let row: CGFloat = 56
 
@@ -103,29 +103,21 @@ private struct SpaceList: View {
   }
 
   /// Hold a space, then carry it up or down past the others.
-  private func reorder(_ id: String) -> some Gesture {
-    LongPressGesture(minimumDuration: 0.35)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-      .updating($holding) { value, state, _ in
-        if case .second(true, _) = value { state = true }
-      }
-      .onChanged { value in
-        guard app.spaces.count > 1, case .second(true, let drag) = value else { return }
-        if dragged == nil {
-          order = app.spaces.map(\.id)
-          dragged = id
-          held = true
-          Haptics.tick()
-        }
-        guard let drag, let from = order.firstIndex(of: id), let start = app.spaces.firstIndex(where: { $0.id == id }) else { return }
-        let pitch = Self.row + Space.sm
-        let to = min(order.count - 1, max(0, start + Int((drag.translation.height / pitch).rounded())))
-        if to != from {
-          order.insert(order.remove(at: from), at: to)
-          Haptics.selection()
-        }
-        lift = drag.translation.height - CGFloat(to - start) * pitch
-      }
+  private func carry(_ id: String, _ finger: HeldFinger?) {
+    if dragged == nil {
+      order = app.spaces.map(\.id)
+      dragged = id
+      held = true
+      Haptics.tick()
+    }
+    guard let finger, let from = order.firstIndex(of: id), let start = app.spaces.firstIndex(where: { $0.id == id }) else { return }
+    let pitch = Self.row + Space.sm
+    let to = min(order.count - 1, max(0, start + Int((finger.translation.height / pitch).rounded())))
+    if to != from {
+      order.insert(order.remove(at: from), at: to)
+      Haptics.selection()
+    }
+    lift = finger.translation.height - CGFloat(to - start) * pitch
   }
 
   /// Also when the hold was taken away, which leaves the space where it had come to.
@@ -163,14 +155,15 @@ private struct SpaceList: View {
           .contentShape(Rectangle())
         }
         .buttonStyle(.pressFeedback)
-        .simultaneousGesture(reorder(space.id))
         .accessibilityAddTraits(active ? .isSelected : [])
         .modifier(OrderActions(browser: browser, id: space.id))
         .accessibilityIdentifier("overview-space-\(space.id)")
+        .holdDrag(after: 0.35, isActive: $holding, enabled: app.spaces.count > 1, onChanged: { carry(space.id, $0) })
         SheetIconButton(open ? .up : .down, label: strings.t(open ? "tabGroup.collapse" : "tabGroup.expand", ["name": name])) {
           if open { self.open.remove(space.id) } else { self.open.insert(space.id) }
         }
         .accessibilityIdentifier("overview-open-\(space.id)")
+        .padding(.horizontal, Space.xs)
       }
       if open { SpacePages(browser: browser, space: space, move: move).padding([.horizontal, .bottom], Space.md) }
     }
