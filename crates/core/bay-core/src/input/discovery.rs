@@ -377,7 +377,6 @@ mod tests {
             assert_eq!(store.can_discover_site(id.into()), !private);
             assert_eq!(store.discover_site(id.into(), report(TEMPLATE)), !private);
         }
-        assert_eq!(store.scope_shortcuts(5)[0].host, HOST);
         let site = store.search_scope(HOST.into()).unwrap();
         assert_eq!(site.engine_id.as_deref(), Some("opensearch"));
         assert_eq!(
@@ -403,7 +402,7 @@ mod tests {
                 .unwrap()
                 .contains("searchTerms")
         );
-        store.reset("new".into(), 3);
+        store.clear_everything("new", 3);
         assert!(store.discovered_sites().is_empty());
     }
 

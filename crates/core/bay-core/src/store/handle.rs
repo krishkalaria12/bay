@@ -359,10 +359,7 @@ impl BrowserStore {
             {
                 state.latest_close = Default::default();
             }
-            if matches!(
-                action,
-                Action::ClearHistory { .. } | Action::ClearArchive { .. } | Action::ClearDownloads
-            ) {
+            if matches!(action, Action::ClearHistory { .. }) {
                 state.era += 1;
             }
             if let Action::DeleteSpace { id, .. } = &action {
@@ -501,29 +498,6 @@ impl BrowserStore {
         };
         self.changed(revision);
         close.count()
-    }
-
-    /// Forgets every tab, page, pin and space and starts afresh on one blank tab; the preferences stay, less the
-    /// elements hidden on sites. What clearing browsing data does to the store.
-    pub fn reset(&self, new_tab_id: String, now: i64) {
-        let revision = {
-            let mut state = lock(&self.state);
-            let mut preferences = state.data.preferences.clone();
-            preferences.hidden_elements.clear();
-            state.latest_close = Default::default();
-            state.latest_edit = Default::default();
-            state.era += 1;
-            state.trails.clear();
-            self.sites.clear(None);
-            self.feeds.reset();
-            state.data = initial_browser_data(
-                create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
-                preferences,
-            );
-            state.did_change();
-            state.revision
-        };
-        self.changed(revision);
     }
 
     /// Writes the newest state now, when it changed since the last write: as the app leaves the foreground.
@@ -1132,7 +1106,7 @@ mod tests {
             blank_tab: None,
         });
         assert!(store.can_jump_tab(false));
-        store.reset("fresh".into(), 17);
+        store.clear_everything("fresh", 17);
         assert!(!store.can_jump_tab(false));
         assert!(!store.can_jump_tab(true));
     }

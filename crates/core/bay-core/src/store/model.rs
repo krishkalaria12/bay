@@ -676,10 +676,6 @@ pub enum Action {
         site: PinnedSite,
         index: i64,
     },
-    RemoveHistory {
-        space_id: String,
-        url: String,
-    },
     /// One space's history, or every space's.
     ClearHistory {
         #[serde(default)]
@@ -688,14 +684,6 @@ pub enum Action {
     Favicon {
         host: String,
         uri: Option<String>,
-    },
-    RemoveArchived {
-        id: String,
-    },
-    /// One space's archive, or every space's.
-    ClearArchive {
-        #[serde(default)]
-        space_id: Option<String>,
     },
     Wallpaper {
         id: WallpaperId,
@@ -761,10 +749,6 @@ pub enum Action {
         update: DownloadEvent,
         now: i64,
     },
-    RemoveDownload {
-        id: String,
-    },
-    ClearDownloads,
 }
 
 fn has_space(data: &BrowserData, id: &str) -> bool {
@@ -1681,27 +1665,6 @@ fn reduce_spaces(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .insert(splice_index(*index, data.pinned_sites.len()), site.clone());
         }
 
-        Action::RemoveHistory { space_id, url } => next
-            .history
-            .retain(|entry| !(&entry.space_id == space_id && &entry.url == url)),
-
-        Action::RemoveArchived { id } => {
-            if !data.archive.iter().any(|tab| &tab.tab.id == id) {
-                return None;
-            }
-            next.archive.retain(|tab| &tab.tab.id != id);
-        }
-
-        Action::ClearArchive { space_id } => {
-            match space_id {
-                Some(space_id) => next.archive.retain(|tab| &tab.tab.space_id != space_id),
-                None => next.archive.clear(),
-            }
-            if next.archive.len() == data.archive.len() {
-                return None;
-            }
-        }
-
         Action::Wallpaper { id, photo } => {
             // A new photo replaces the old one; picking a built-in keeps the photo for switching back.
             let current = &data.preferences.wallpaper_photo;
@@ -1964,22 +1927,6 @@ fn reduce_spaces(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 None => next.downloads.insert(0, item),
             }
             next.downloads.truncate(DOWNLOAD_LIMIT);
-        }
-
-        Action::RemoveDownload { id } => {
-            if !data.downloads.iter().any(|item| &item.id == id) {
-                return None;
-            }
-            next.downloads.retain(|item| &item.id != id);
-        }
-
-        Action::ClearDownloads => {
-            // Downloads still running stay listed.
-            next.downloads
-                .retain(|item| item.state == DownloadState::Downloading);
-            if next.downloads.len() == data.downloads.len() {
-                return None;
-            }
         }
 
         Action::ArchiveStale { now } => {

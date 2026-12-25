@@ -117,17 +117,7 @@ impl TabClose {
     pub(super) fn invalidated_by(&self, action: &Action) -> bool {
         match action {
             Action::DeleteSpace { id, .. } => *id == self.fallback.space_id,
-            Action::ClearArchive { space_id } => {
-                self.archived
-                    && space_id.as_ref().is_none_or(|s| {
-                        *s == self.fallback.space_id
-                            || self
-                                .displaced
-                                .iter()
-                                .any(|(_, entry)| entry.tab.space_id == *s)
-                    })
-            }
-            Action::RemoveArchived { id } | Action::RestoreTab { id, .. } => {
+            Action::RestoreTab { id, .. } => {
                 self.archived && self.tabs.iter().any(|tab| tab.id == *id)
             }
             _ => false,
@@ -244,6 +234,7 @@ impl TabClose {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::store::clear::{ClearChoice, ClearKind};
     use crate::store::handle::BrowserStore;
     use crate::store::model::{PERSONAL_SPACE_ID, create_tab};
     use std::sync::Arc;
@@ -423,7 +414,7 @@ mod tests {
             .close_tabs(vec!["right".into()], blank(), true, 3)
             .unwrap();
         assert_eq!(store.undo_close(old), 0);
-        store.reset("fresh".into(), 4);
+        store.clear_everything("fresh", 4);
         assert_eq!(store.undo_close(latest), 0);
         assert_eq!(store.tabs().len(), 1);
     }
@@ -568,9 +559,14 @@ mod tests {
             }],
             now: 6,
         });
-        assert!(store.dispatch(Action::ClearArchive {
-            space_id: Some("other".into())
-        }));
+        store.clear_browsing_data(
+            ClearChoice {
+                kinds: vec![ClearKind::Archive],
+                ..Default::default()
+            },
+            "fresh".into(),
+            7,
+        );
         assert_eq!(store.undo_close(close), 0);
         assert!(store.archive("other".into()).is_empty());
     }

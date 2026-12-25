@@ -22,10 +22,7 @@ mod youtube;
 
 pub use days::{DayBounds, DayGroup, DayGroupId, group_by_day};
 pub use elements::{element_rule_label, save_element_rule};
-pub use errors::{
-    PageErrorId, PageErrorKind, PageErrorNotice, PageErrorText, describe_page_error, page_error_id,
-    page_error_notice,
-};
+pub use errors::{PageErrorId, PageErrorNotice, page_error_notice};
 pub use favicons::Favicons;
 pub use filter_lists::{FilterGroup, FilterList, FilterListStore, ListsOnDisk, filter_lists};
 pub use fonts::{

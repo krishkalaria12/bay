@@ -7,8 +7,7 @@ use super::address::engine_for;
 use super::bangs::{bang_named, current_bangs, find_bang};
 use super::engines::{SearchEngine, built_in_engines, search_url};
 use super::site_search::{
-    SearchScope, bang_scope, find_scope, is_on_site, offered_scope, scope_for_host,
-    scoped_search_url,
+    SearchScope, bang_scope, find_scope, is_on_site, offered_scope, scoped_search_url,
 };
 use super::suggest::{
     BookmarkPlace, SuggestArchived, SuggestBookmark, SuggestEngine, SuggestHistory, SuggestOptions,
@@ -20,7 +19,7 @@ use super::url::host_of;
 use crate::js;
 use crate::store::bookmarks::{BOOKMARKS_ROOT, bookmark_links};
 use crate::store::handle::BrowserStore;
-use crate::store::types::{BookmarkNode, BrowserData, PinKind};
+use crate::store::types::{BookmarkNode, BrowserData};
 
 /// How many rows the search card shows.
 const LIMIT: usize = 8;
@@ -466,41 +465,6 @@ impl BrowserStore {
         items.truncate(LIMIT);
         with_places(items, &bookmark_places(&data))
     }
-
-    /// The sites under the empty search field: the space's pinned sites that have a search, then the sites with one
-    /// that it visits most. Each opens the site's chip.
-    pub fn scope_shortcuts(&self, limit: u32) -> Vec<SearchScope> {
-        let data = self.snapshot();
-        let space = &data.active_space_id;
-        let mut visits: Vec<(String, i64)> = Vec::new();
-        for entry in data.history.iter().filter(|entry| &entry.space_id == space) {
-            let host = host_of(&entry.url);
-            match visits.iter_mut().find(|(known, _)| known == &host) {
-                Some((_, count)) => *count += entry.visits,
-                None => visits.push((host, entry.visits)),
-            }
-        }
-        visits.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-        let mut pins: Vec<_> = data
-            .pinned_sites
-            .iter()
-            .filter(|pin| &pin.space_id == space)
-            .collect();
-        pins.sort_by_key(|pin| pin.kind != PinKind::Essential);
-        let mut seen = HashSet::new();
-        let sites = self.sites.list(space);
-        pins.iter()
-            .map(|pin| host_of(&pin.url))
-            .chain(visits.into_iter().map(|(host, _)| host))
-            .chain(sites.iter().map(|site| site.host.clone()))
-            .filter_map(|host| {
-                scope_for_host(&host)
-                    .or_else(|| sites.iter().find(|site| site.host == host).cloned())
-            })
-            .filter(|scope| seen.insert(scope.host.clone()))
-            .take(limit as usize)
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -508,6 +472,7 @@ mod tests {
     use super::*;
     use crate::store::Action;
     use crate::store::model::{PERSONAL_SPACE_ID, create_tab};
+    use crate::store::types::PinKind;
 
     #[test]
     fn the_search_field_ranks_the_space_showing() {
@@ -755,12 +720,5 @@ mod tests {
         let found = store.suggestions("aftersun".into(), Vec::new(), None, 5_000.0, false);
         assert!(found.items.iter().any(|item| matches!(item, Suggestion::Page { url, location: Some(place), .. }
             if url == "https://www.imdb.com/title/tt4/" && place.space_id == "work" && place.folder == "Watchlist")));
-
-        let shortcuts: Vec<String> = store
-            .scope_shortcuts(5)
-            .into_iter()
-            .map(|scope| scope.name)
-            .collect();
-        assert_eq!(shortcuts, ["YouTube", "IMDb", "Wikipedia"]);
     }
 }

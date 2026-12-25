@@ -297,6 +297,18 @@ impl BrowserStore {
 }
 
 #[cfg(test)]
+impl BrowserStore {
+    /// Every kind, over all time.
+    pub(crate) fn clear_everything(&self, new_tab_id: &str, now: i64) {
+        let everything = ClearChoice {
+            range: ClearRange::All,
+            kinds: ClearKind::EVERY.to_vec(),
+        };
+        self.clear_browsing_data(everything, new_tab_id.into(), now);
+    }
+}
+
+#[cfg(test)]
 mod tests {
     use super::super::model::{DownloadEvent, DownloadEventState, PERSONAL_SPACE_ID as HOME};
     use super::super::{Action, BrowserTab, HistoryEntry, PinKind};

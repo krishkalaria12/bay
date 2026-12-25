@@ -606,7 +606,7 @@ mod tests {
         assert!(!store.undo_tab_edit(current));
         let next = store.edit_tabs(pin_action("one")).unwrap();
         assert_eq!(store.undo_close(close), 0);
-        store.reset("fresh".into(), 4);
+        store.clear_everything("fresh", 4);
         assert!(!store.undo_tab_edit(next));
         assert!(store.pinned_sites(HOME.into()).is_empty());
     }
