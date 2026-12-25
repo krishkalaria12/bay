@@ -5,7 +5,7 @@ import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.ui.layout.layout
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.layout.positionInWindow
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -44,7 +44,6 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
@@ -218,25 +217,9 @@ internal fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSli
     androidx.compose.runtime.DisposableEffect(app.spaces.size, app.activeTabId, browser.locked) {
         onDispose { slide.dismiss() }
     }
-    Box(
-        Modifier.onGloballyPositioned { slide.button = it.positionInWindow() }.then(hold)
-            .semantics {
-                customActions = app.spaces.filter { it.id != app.activeSpaceId }.map { other ->
-                    androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabs.switchSpace", mapOf("name" to spaceName(other, strings)))) {
-                        browser.switchSpace(other.id)
-                        true
-                    }
-                } + androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t("tabsMenu.newSpace")) {
-                    browser.newSpace()
-                    true
-                } + listOf(false, true).filter { app.store.canJumpTab(it) }.map { forward ->
-                    androidx.compose.ui.semantics.CustomAccessibilityAction(strings.t(if (forward) "tabs.trailForward" else "tabs.trailBack")) {
-                        browser.jumpTab(forward)
-                        true
-                    }
-                }
-            },
-    ) {
+    // The core's list isn't one Compose can watch, but it only changes with the tabs or the one showing.
+    val trail = remember(app.activeTabId, app.tabs) { listOf(false, true).filter { app.store.canJumpTab(it) } }
+    Box(Modifier.onGloballyPositioned { slide.button = it.positionInWindow() }.then(hold)) {
         BarButton(
             "bar-tabs", label,
             {
@@ -244,6 +227,14 @@ internal fun TabsButton(browser: BrowserModel, strings: Strings, slide: SpaceSli
                 if (!slide.sliding && android.os.SystemClock.uptimeMillis() - holdEnded > 400) browser.tapTabs()
             },
             bare = true,
+            // On the button itself, which is what TalkBack stops at.
+            actions = {
+                app.spaces.filter { it.id != app.activeSpaceId }.map { other ->
+                    CustomAccessibilityAction(strings.t("tabs.switchSpace", mapOf("name" to spaceName(other, strings)))) { browser.switchSpace(other.id); true }
+                } + CustomAccessibilityAction(strings.t("tabsMenu.newSpace")) { browser.newSpace(); true } + trail.map { forward ->
+                    CustomAccessibilityAction(strings.t(if (forward) "tabs.trailForward" else "tabs.trailBack")) { browser.jumpTab(forward); true }
+                }
+            },
         ) { TabStack(browser, count) }
         // The spaces stand in a column above the button while it's held, the nearest first. It's placed without taking
         // room in the bar.
