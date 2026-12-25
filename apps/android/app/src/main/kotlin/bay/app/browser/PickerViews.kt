@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.FontKind
 import bay.core.InspectedFont
-import bay.core.fontOrigin
 import bay.core.elementRuleLabel
+import bay.core.fontOrigin
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -57,6 +57,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.hexColor
 import bay.design.pressFeedback
 import bay.design.style
 
@@ -270,7 +271,7 @@ private fun Swatch(css: String) {
 
 /** A swatch's colour from the inspector's sRGB value: `#rrggbb`, or `rgb()`/`rgba()`. */
 private fun cssColor(value: String): Color {
-    if (value.startsWith("#") && value.length == 7) return Color(0xFF000000 or value.substring(1).toLong(16))
+    hexColor(value)?.let { return it }
     val numbers = Regex("[0-9.]+").findAll(value).mapNotNull { it.value.toFloatOrNull() }.toList()
     if (numbers.size < 3) return Color.Transparent
     return Color(numbers[0] / 255f, numbers[1] / 255f, numbers[2] / 255f, numbers.getOrElse(3) { 1f })

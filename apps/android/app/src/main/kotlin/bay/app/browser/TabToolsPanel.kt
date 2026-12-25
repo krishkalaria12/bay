@@ -46,6 +46,7 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
+import bay.design.Paint
 import bay.design.PanelSheet
 import bay.design.PillButton
 import bay.design.Radius
@@ -243,7 +244,7 @@ private fun GroupEditor(organizer: TabOrganizer, strings: Strings, ids: List<Str
                 contentAlignment = Alignment.Center,
             ) {
                 Box(Modifier.size(32.dp).background(tint, CircleShape), contentAlignment = Alignment.Center) {
-                    if (choice == color) BayIconView(BayIcon.CHECK, size = IconSize.small, color = androidx.compose.ui.graphics.Color.White)
+                    if (choice == color) BayIconView(BayIcon.CHECK, size = IconSize.small, color = Paint.onColor)
                 }
             }
         }

@@ -1,7 +1,5 @@
 package bay.app.browser
 
-import androidx.compose.ui.semantics.onClick
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -26,13 +24,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -53,6 +52,7 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
+import bay.design.Paint
 import bay.design.PanelSheet
 import bay.design.RowGroup
 import bay.design.SheetIconButton
@@ -88,7 +88,7 @@ fun SpaceChips(spaces: List<BrowserSpace>, chosen: String, strings: Strings, onC
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 SpaceGlyph(space, name, 22.dp)
-                if (picked) BayText(name, variant = TextVariant.SUBHEAD, weight = FontWeight.SemiBold, color = Color.White, maxLines = 1)
+                if (picked) BayText(name, variant = TextVariant.SUBHEAD, weight = FontWeight.SemiBold, color = Paint.onColor, maxLines = 1)
             }
         }
         if (onAdd != null) {

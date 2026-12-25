@@ -1,7 +1,6 @@
 package bay.app.browser
 
-import androidx.compose.ui.layout.ContentScale
-import androidx.compose.foundation.layout.statusBarsPadding
+import android.graphics.Bitmap
 import android.view.View
 import android.view.ViewGroup
 import android.widget.FrameLayout
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicText
 import androidx.compose.runtime.Composable
@@ -27,18 +27,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.ImageShader
 import androidx.compose.ui.graphics.ShaderBrush
 import androidx.compose.ui.graphics.TileMode
-import android.graphics.Bitmap
-import kotlin.math.abs
-import kotlin.math.floor
-import kotlin.math.roundToInt
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -58,6 +55,8 @@ import bay.core.WallpaperId
 import bay.core.wallpaperGrainScale
 import bay.core.wallpaperWash
 import bay.design.BayText
+import bay.design.LetterTile
+import bay.design.Paint
 import bay.design.PillButton
 import bay.design.Radius
 import bay.design.Space
@@ -66,6 +65,9 @@ import bay.design.Theme
 import bay.design.WallpaperPalette
 import bay.design.style
 import bay.design.wallpaperPalette
+import kotlin.math.abs
+import kotlin.math.floor
+import kotlin.math.roundToInt
 
 /**
  * The browser's pages: the loaded tabs' views in one container, the one showing on top. The views are kept across
@@ -116,8 +118,6 @@ fun PagesHost(
     )
 }
 
-private val tints = listOf(0xFFDCE8F5, 0xFFF3E2D6, 0xFFE3EEDF, 0xFFECE1F2, 0xFFF5E9C9, 0xFFDDEEEE).map { Color(it) }
-
 /**
  * The site's saved icon on a tile, else a monogram on a tint picked from its name. Icons are local files, so this
  * never loads anything from the network. It always sits beside the site's name, so TalkBack skips it.
@@ -133,7 +133,7 @@ fun SiteIcon(app: AppModel, url: String, size: Dp = 28.dp, bare: Boolean = false
     val bitmap = icon.image
     val corner = RoundedCornerShape(size * 0.28f)
     val modifier = Modifier.clearAndSetSemantics {}
-    val tile = if (isSystemInDarkTheme()) Color(0xFF2C2C2E) else Color.White
+    val tile = Paint.iconTile(isSystemInDarkTheme())
     if (bitmap == null && !icon.failed) {
         Box(if (bare) modifier.size(size) else modifier.size(size).background(tile, corner))
         return
@@ -144,7 +144,7 @@ fun SiteIcon(app: AppModel, url: String, size: Dp = 28.dp, bare: Boolean = false
         } else {
             Box(
                 modifier.size(size).background(tile, corner)
-                    .border(1.dp, Color.Black.copy(alpha = 0.05f), corner),
+                    .border(1.dp, Paint.edge, corner),
                 contentAlignment = Alignment.Center,
             ) {
                 Image(bitmap, null, Modifier.size(size * 0.72f).clip(RoundedCornerShape(size * 0.14f)))
@@ -163,10 +163,10 @@ fun SiteIcon(app: AppModel, url: String, size: Dp = 28.dp, bare: Boolean = false
         var hash = 0
         host.forEach { hash = hash * 31 + it.code }
         Box(
-            modifier.size(size).background(tints[Math.floorMod(hash, tints.size)], corner).border(1.dp, Color.Black.copy(alpha = 0.05f), corner),
+            modifier.size(size).background(LetterTile.tints[Math.floorMod(hash, LetterTile.tints.size)], corner).border(1.dp, Paint.edge, corner),
             contentAlignment = Alignment.Center,
         ) {
-            Monogram(letter, with(density) { (size * 0.46f).toSp() }, Color(0xFF26313D))
+            Monogram(letter, with(density) { (size * 0.46f).toSp() }, LetterTile.letter)
         }
     }
 }
@@ -184,7 +184,7 @@ fun Wallpaper(
 ) {
     val photo = if (id == WallpaperId.PHOTO) app.wallpaperPhoto else null
     if (photo != null) {
-        val paper = if (photo.contrast.darkSurface) Color.Black else Color.White
+        val paper = Paint.ground(photo.contrast.darkSurface)
         Image(
             photo.image, contentDescription = null, contentScale = ContentScale.Crop,
             alpha = 1f - photo.contrast.wash, modifier = modifier.fillMaxSize().background(paper),

@@ -51,6 +51,7 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.Motion
+import bay.design.Paint
 import bay.design.PrivateColor
 import bay.design.Radius
 import bay.design.Space
@@ -150,7 +151,7 @@ fun PrivateLock(strings: Strings, onUnlock: () -> Unit) {
             Modifier.heightIn(min = 48.dp).testTag("private-unlock")
                 .pressFeedback(onClick = onUnlock)
                 .clearAndSetSemantics { contentDescription = strings.t("lock.unlock"); role = Role.Button }
-                .background(Color.White.copy(alpha = 0.15f), CircleShape)
+                .background(Paint.onDark, CircleShape)
                 .padding(horizontal = Space.xl),
             contentAlignment = Alignment.Center,
         ) { BayText(strings.t("lock.unlock"), color = ink) }

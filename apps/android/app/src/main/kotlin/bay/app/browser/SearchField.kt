@@ -60,22 +60,22 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.IconSize
+import bay.design.Paint
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.hexColor
 import bay.design.style
 
 /** A site's chip colours: its own colour, and black or white on it, whichever reads. */
 private class ScopeColors(val fill: Color) {
     /** A light colour (Wikipedia's white) needs an edge to show on a light sheet; past 0.4 black text reads better. */
     val light = fill.luminance() > 0.4f
-    val ink = if (light) Color.Black else Color.White
+    val ink = Paint.ink(dark = !light)
 
     companion object {
         fun of(hex: String?): ScopeColors? {
-            if (hex == null || hex.length != 7 || !hex.startsWith("#")) return null
-            val value = hex.drop(1).toLongOrNull(16) ?: return null
-            return ScopeColors(Color(0xFF000000 or value))
+            return hex?.let(::hexColor)?.let(::ScopeColors)
         }
     }
 }
@@ -192,7 +192,7 @@ private fun Chip(app: AppModel, strings: Strings, site: SearchScope, colors: Sco
         Modifier.padding(start = Space.sm)
             .height(32.dp)
             .background(colors?.fill ?: paint.surface, CircleShape)
-            .border(1.dp, Color.Black.copy(alpha = if (colors?.light != false) 0.1f else 0f), CircleShape)
+            .border(1.dp, if (colors?.light != false) Paint.strongEdge else Color.Transparent, CircleShape)
             .testTag("scope-chip")
             .semantics(mergeDescendants = true) { contentDescription = strings.t("search.leaveSite", mapOf("name" to site.name)); role = Role.Button }
             .clickable(remember { MutableInteractionSource() }, null, onClick = leave)

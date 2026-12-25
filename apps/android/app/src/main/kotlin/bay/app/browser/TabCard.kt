@@ -35,7 +35,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsLayerScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -72,6 +71,7 @@ import bay.design.CommitPoint
 import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.Motion
+import bay.design.Paint
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextVariant
@@ -348,8 +348,8 @@ private fun CloseButton(id: String, label: String, modifier: Modifier, onClick: 
             .clearAndSetSemantics { contentDescription = label; role = Role.Button }.padding(6.dp),
         contentAlignment = Alignment.TopEnd,
     ) {
-        Box(Modifier.size(24.dp).background(Color.Black.copy(alpha = 0.45f), CircleShape), contentAlignment = Alignment.Center) {
-            BayIconView(BayIcon.CLOSE, size = 12.dp, color = Color.White)
+        Box(Modifier.size(24.dp).background(Paint.overPicture, CircleShape), contentAlignment = Alignment.Center) {
+            BayIconView(BayIcon.CLOSE, size = 12.dp, color = Paint.onColor)
         }
     }
 }

@@ -39,6 +39,7 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.Role
@@ -87,8 +88,8 @@ internal fun BrowserModel.pairTabs(left: String, right: String): Boolean {
 
 @Composable
 internal fun widePairs(): Boolean {
-    val config = LocalConfiguration.current
-    return tabPairRatio(config.screenWidthDp.toDouble(), config.smallestScreenWidthDp >= 600, 0.5) > 0
+    val width = LocalWindowInfo.current.containerDpSize.width.value.toDouble()
+    return tabPairRatio(width, LocalConfiguration.current.smallestScreenWidthDp >= 600, 0.5) > 0
 }
 
 private fun BrowserModel.focusPane(id: String) {

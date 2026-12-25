@@ -29,6 +29,7 @@ import bay.app.browser.BrowserModel
 import bay.app.browser.Overlay
 import bay.app.browser.inPrivate
 import bay.core.ThemeChoice
+import bay.design.Paint
 
 /** Dark icons read on anything lighter than this; white ones keep 3:1 up to it. */
 private const val LIGHT_GROUND = 0.3f
@@ -85,7 +86,7 @@ internal fun SystemBars(browser: BrowserModel, modifier: Modifier) {
             isAppearanceLightNavigationBars = darkIcons
         }
     }
-    if (buttons && (grounds.bottomMixed || darkIcons != grounds.bottomLight)) ButtonShade(if (darkIcons) Color.White else Color.Black, modifier)
+    if (buttons && (grounds.bottomMixed || darkIcons != grounds.bottomLight)) ButtonShade(Paint.ground(dark = !darkIcons), modifier)
 }
 
 /**

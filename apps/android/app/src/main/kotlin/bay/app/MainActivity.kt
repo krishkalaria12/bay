@@ -1,5 +1,6 @@
 package bay.app
 
+import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -187,6 +188,8 @@ class MainActivity : ComponentActivity(), EngineHost {
     /** The key a shortcut took on its way down, whose way up the page isn't told about either. */
     private var takenKey: Int? = null
 
+    // The activity class keeps its own override to its library, but this one is Android's.
+    @SuppressLint("RestrictedApi")
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         if (event.action == KeyEvent.ACTION_UP && event.keyCode == takenKey) {
             takenKey = null

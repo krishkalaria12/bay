@@ -56,7 +56,9 @@ import bay.design.BarSize
 import bay.design.BayText
 import bay.design.Haptics
 import bay.design.Motion
+import bay.design.Paint
 import bay.design.Space
+import bay.design.SpaceTint
 import bay.design.TextVariant
 import bay.design.clearOfSides
 import bay.design.style
@@ -66,12 +68,12 @@ import kotlinx.coroutines.launch
 
 /** A space's colour: its glyph, its dot in the bar and the wash at the top of its page. */
 fun spaceColor(color: SpaceColor): Color = when (color) {
-    SpaceColor.GRAY -> Color(0xFF9CA3AF)
-    SpaceColor.BLUE -> Color(0xFF3B82F6)
-    SpaceColor.GREEN -> Color(0xFF22C55E)
-    SpaceColor.ORANGE -> Color(0xFFF97316)
-    SpaceColor.RED -> Color(0xFFEF4444)
-    SpaceColor.VIOLET -> Color(0xFF8B5CF6)
+    SpaceColor.GRAY -> SpaceTint.gray
+    SpaceColor.BLUE -> SpaceTint.blue
+    SpaceColor.GREEN -> SpaceTint.green
+    SpaceColor.ORANGE -> SpaceTint.orange
+    SpaceColor.RED -> SpaceTint.red
+    SpaceColor.VIOLET -> SpaceTint.violet
 }
 
 /** A space's name as the user sees it: the first space shows in the current language while it keeps its first name. */
@@ -99,7 +101,7 @@ fun SpaceGlyph(space: BrowserSpace, name: String, size: Dp) {
             val letter = with(density) { (size * 0.57f).toSp() }
             BasicText(
                 name.trim().take(1).uppercase().ifEmpty { "•" },
-                style = TextVariant.HEADLINE.style(FontWeight.Bold, Color.White).copy(fontSize = letter, lineHeight = letter),
+                style = TextVariant.HEADLINE.style(FontWeight.Bold, Paint.onColor).copy(fontSize = letter, lineHeight = letter),
                 maxLines = 1, softWrap = false,
             )
         }

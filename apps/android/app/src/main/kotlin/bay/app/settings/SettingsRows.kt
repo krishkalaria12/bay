@@ -31,7 +31,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalView
@@ -55,11 +54,13 @@ import bay.design.BayText
 import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.Motion
+import bay.design.Paint
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.hexColor
 
 /** A tile's corners where it meets the next one of its group. */
 private val INNER = 6.dp
@@ -197,8 +198,5 @@ internal fun PageTile(tile: SettingsTile, size: Dp = 30.dp) {
     Box(
         Modifier.size(size).background(tile.tint?.let(::hexColor) ?: Theme.colors.muted, RoundedCornerShape(size * 0.26f)).clearAndSetSemantics {},
         contentAlignment = Alignment.Center,
-    ) { BayIconView(BayIcon.named(tile.icon) ?: BayIcon.SETTINGS, size = size * 0.58f, color = Color.White) }
+    ) { BayIconView(BayIcon.named(tile.icon) ?: BayIcon.SETTINGS, size = size * 0.58f, color = Paint.onColor) }
 }
-
-/** A colour written as `#RRGGBB`. */
-fun hexColor(hex: String): Color = Color(0xFF000000 or hex.removePrefix("#").toLong(16))

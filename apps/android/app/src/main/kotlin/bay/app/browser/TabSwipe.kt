@@ -24,7 +24,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -51,6 +50,7 @@ import bay.design.Elevation
 import bay.design.FORESIGHT_S
 import bay.design.Haptics
 import bay.design.Motion
+import bay.design.Paint
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -421,7 +421,7 @@ fun TabSwipeLayer(browser: BrowserModel, strings: Strings) {
     val next = swipe.incoming
     // The page underneath darkens; the engine's own surface can't, so the dark lies over it. A finger here catches the
     // pages as one on the bar does.
-    Box(Modifier.fillMaxSize().tabDrag(browser, lifts = false).drawBehind { drawRect(Color.Black, alpha = TabSwipe.DIM * swipe.progress()) })
+    Box(Modifier.fillMaxSize().tabDrag(browser, lifts = false).drawBehind { drawRect(Paint.dim, alpha = TabSwipe.DIM * swipe.progress()) })
     val coming = Modifier.graphicsLayer {
         val moved = swipe.travel
         translationX = if (moved < 0) moved + swipe.width else moved - swipe.width
