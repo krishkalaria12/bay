@@ -18,6 +18,10 @@ Write logic once for macOS, Windows and Linux (the layers are in ARCHITECTURE.md
 - Only OS calls (Keychain, DPAPI, Secret Service, pickers) stay per platform, kept thin.
 - Portable data crates receive network results, scheduling, unlocked secrets and the current time from their host.
   App and CLI runtime layers own those effects. A portable crate may read and write its own files in a folder the host names.
+- On macOS, put rustup first in each shell that runs Rust commands (`export PATH="$HOME/.cargo/bin:$PATH"`).
+  This matches the app build and pre-push hook. A system compiler can compile a second copy of every dependency.
+  For feedback while editing, scope formatting and tests to the affected package, e.g. `cargo fmt --check -p bay-live`
+  and `cargo test --locked -p bay-live`. Keep the final workspace checks.
 - Rust changes pass `cargo fmt --check --all`, `cargo clippy --workspace --all-targets -- -D warnings`,
   `cargo test --workspace` and `cargo xtask check` at the repo root (the pre-push hook runs them). `cargo xtask layers`
   keeps each crate to its layer; the C headers in `crates/*/*/include` are hand-written and `cargo xtask headers`

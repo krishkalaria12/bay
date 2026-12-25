@@ -12,6 +12,16 @@ it. Run every command from the root of your clone.
 - Rust through rustup (`rust-toolchain.toml` picks the version), Node 22+ and pnpm 11
 - About 50 GB of free disk for the Chromium source and build, and 16 GB of RAM or more
 
+Put rustup ahead of any system Cargo **in each new shell**, as the app build and Git hook do. Run the following
+from the checkout. Both executables should come from rustup so the compiler matches the pinned toolchain and
+can reuse the same build artifacts.
+
+```bash
+export PATH="$HOME/.cargo/bin:$PATH"
+command -v cargo rustc
+rustup show active-toolchain
+```
+
 Then install the JavaScript tooling:
 
 ```bash
@@ -124,14 +134,23 @@ After changing Rust, Swift or Objective-C++, run `pnpm start` again.
 
 ## Checks
 
-These are the checks CI runs on every push and pull request:
+For quick feedback on one package while editing, use its package name, for example:
+
+```bash
+cargo fmt --check -p bay-live
+cargo test --locked -p bay-live
+```
+
+Run the workspace checks before pushing Rust changes. Keep the host test feature enabled across the two Clippy
+runs and the tests, as in CI and the pre-push hook, so switching commands can reuse dependencies.
 
 ```bash
 export DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer
+export PATH="$HOME/.cargo/bin:$PATH"
 cargo fmt --check --all
-cargo clippy --locked --workspace --all-targets -- -D warnings
-cargo clippy --locked -p bay-app --all-targets --features harness -- -D warnings
-cargo test --locked --workspace --exclude bay-desktop --exclude bay-desktop-app
+cargo clippy --locked --workspace --all-targets --features bay-app/chromium-host-tests -- -D warnings
+cargo clippy --locked -p bay-app --all-targets --features harness,chromium-host-tests -- -D warnings
+cargo test --locked --workspace --features bay-app/chromium-host-tests --exclude bay-desktop --exclude bay-desktop-app
 cargo xtask check
 pnpm typecheck
 pnpm test
