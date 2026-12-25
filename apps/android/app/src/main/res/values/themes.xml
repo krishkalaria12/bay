@@ -4,5 +4,6 @@
     <style name="Theme.Bay" parent="android:Theme.DeviceDefault.DayNight">
         <item name="android:windowActionBar">false</item>
         <item name="android:windowNoTitle">true</item>
+        <item name="android:windowBackground">@color/windowBackground</item>
     </style>
 </resources>

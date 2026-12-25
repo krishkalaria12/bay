@@ -13,4 +13,5 @@ android {
 dependencies {
     // A sheet closes with the system's back gesture.
     implementation(libs.activity.compose)
+    testImplementation(libs.junit)
 }

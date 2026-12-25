@@ -7,7 +7,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -38,7 +37,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -53,6 +51,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedVisibility
@@ -111,6 +110,8 @@ import bay.design.IconSize
 import bay.design.Haptics
 import bay.design.Motion
 import bay.design.Radius
+import bay.design.SheetMotion
+import bay.design.sheetDrag
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
@@ -190,7 +191,9 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     var flash by remember { mutableStateOf(false) }
     val shortcuts = remember { app.store.scopeShortcuts(SHORTCUT_PLACES.toUInt()) }
     val view = LocalView.current
-    var dragged by remember { mutableFloatStateOf(0f) }
+    val sheet = remember { SheetMotion(open = true) }
+    // Dragged away: it slides out first, then search ends.
+    var leaving by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val scroll = rememberScrollState()
@@ -251,6 +254,11 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     fun dismiss() {
         keyboard?.hide()
         browser.dismissSearch()
+    }
+
+    LaunchedEffect(leaving, sheet.releases) {
+        sheet.follow(!leaving)
+        if (leaving) dismiss()
     }
 
     fun open(target: OpenTarget) {
@@ -402,6 +410,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         listen()
     }
     LaunchedEffect(privately) {
+        // Switched here, it counts as private on screen from now on (Recents' picture, the navigation buttons).
+        browser.searchPrivately = privately
         if (privately) {
             fetch?.cancel()
             remote = emptyList()
@@ -429,7 +439,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
 
     Box(Modifier.fillMaxSize().testTag("search-card")) {
         // The page stays where it is, blurred behind (BrowserScreen) and dimmed here.
-        Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.2f)))
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = sheet.openness }.background(Color.Black.copy(alpha = 0.2f)))
         Box(
             Modifier.fillMaxSize()
                 .testTag("search-dismiss")
@@ -439,7 +449,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         Column(
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .offset { androidx.compose.ui.unit.IntOffset(0, dragged.toInt()) }
+                .onSizeChanged { sheet.height = it.height.toFloat() }
+                .graphicsLayer { translationY = sheet.offset }
                 .background(if (privately) Color(0xFF171717) else Theme.colors.background, RoundedCornerShape(topStart = SearchSheet.cornerRadius, topEnd = SearchSheet.cornerRadius))
                 .navigationBarsPadding()
                 .imePadding()
@@ -454,11 +465,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                     .fillMaxWidth()
                     .height(SearchSheet.fieldHeight)
                     .background(fieldFill, CircleShape)
-                    .pointerInput(Unit) {
-                        detectVerticalDragGestures(
-                            onDragEnd = { if (dragged > 80.dp.toPx()) dismiss() else dragged = 0f },
-                            onVerticalDrag = { _, amount -> dragged = maxOf(0f, dragged + amount) },
-                        )
+                    .pointerInput(leaving) {
+                        if (!leaving) sheetDrag(sheet, onClose = { keyboard?.hide(); leaving = true })
                     },
                 verticalAlignment = Alignment.CenterVertically,
             ) {

@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,10 +48,14 @@ import bay.engine.PageRequest
  */
 @Composable
 fun PageRequestPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
-    val request = browser.pageRequests.firstOrNull()?.second
+    val current = browser.requests.shown?.request
+    // The question stays written on the sheet while it slides away.
+    var last by remember { mutableStateOf(current) }
+    LaunchedEffect(current) { if (current != null) last = current }
+    val request = current ?: last
     val host = request?.let { hostOf(it.url) }.orEmpty()
     val title = host.ifEmpty { strings.t("pageRequest.thisPage") }
-    PanelSheet(visible && request != null, title, "page-request", strings.sheetWords(title), { browser.answerPageRequest(false) }) {
+    PanelSheet(visible && current != null, title, "page-request", strings.sheetWords(title), { browser.answerPageRequest(false) }) {
         if (request != null) androidx.compose.runtime.key(request.id) { RequestBody(browser, strings, request) }
     }
 }

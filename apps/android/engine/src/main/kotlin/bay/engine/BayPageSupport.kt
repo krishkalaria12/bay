@@ -14,7 +14,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedDispatcherOwner
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -126,20 +126,11 @@ internal class BayFullscreen(private val context: Context) {
   }
 
   private fun registerBack(activity: Activity, onBack: () -> Unit) {
-    val appCompat = activity as? AppCompatActivity
+    val dispatcher = (activity as? OnBackPressedDispatcherOwner)?.onBackPressedDispatcher ?: return
     val back = object : OnBackPressedCallback(true) {
-      override fun handleOnBackPressed() {
-        if (view != null) {
-          onBack()
-        } else {
-          isEnabled = false
-          appCompat?.onBackPressedDispatcher?.onBackPressed()
-          isEnabled = true
-        }
-      }
+      override fun handleOnBackPressed() = onBack()
     }
-    // AppCompatActivity exposes the dispatcher; without it fullscreen still exits via the site's own control.
-    appCompat?.onBackPressedDispatcher?.addCallback(activity, back)
+    dispatcher.addCallback(back)
     backCallback = back
   }
 

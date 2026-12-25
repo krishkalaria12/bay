@@ -3,6 +3,7 @@ package bay.app
 import android.app.Activity
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.os.Bundle
 import android.view.WindowManager
 import androidx.compose.runtime.LaunchedEffect
@@ -26,6 +27,7 @@ import bay.engine.EngineHost
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -43,11 +45,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import bay.core.Pairing
 import bay.core.SyncStatus
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
@@ -68,6 +73,7 @@ class MainActivity : ComponentActivity(), EngineHost {
     internal lateinit var browser: BrowserModel
         private set
     private lateinit var settings: SettingsModel
+    private val theme by lazy { AppTheme(this) }
     private var launched = false
 
     /** A link or `bay://` command that came in, waiting until the browser shows (past the welcome) to open. */
@@ -100,28 +106,31 @@ class MainActivity : ComponentActivity(), EngineHost {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         Engine.host = this
-        enableEdgeToEdge()
+        // SystemBars keeps the navigation buttons readable. An automatic style lays an opaque strip under them instead.
+        enableEdgeToEdge(navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT))
         val strings = Strings(applicationContext)
         model = AppModel(applicationContext, strings.t("sync.bar"))
         browser = BrowserModel(this, model, strings)
         settings = SettingsModel(applicationContext, model, browser, strings)
+        theme.choose(model.preferences.theme)
         // Brought back after the system let it go, the activity has its launch intent again: answered the first time.
         if (savedInstanceState == null) receive(intent)
         setContent {
-            // The stand-in screens (the engine check, the store check) behind a long press on Settings, for testing.
+            // The stand-in screens (the engine check, the store check) behind a long press on Settings, in debug builds.
             var checks by remember { mutableStateOf<String?>(null) }
             // No picture in recents while something private is on screen. Recents shows Bay live at first, with Bay still
             // resumed but no longer focused: the private cover stands in for the screen then.
             val hidden = browser.privateShowing
             LaunchedEffect(hidden) { hideFromRecents(hidden) }
+            LaunchedEffect(Unit) { snapshotFlow { model.preferences.theme }.drop(1).collect(theme::choose) }
             val focused = LocalWindowInfo.current.isWindowFocused
-            BayTheme {
+            BayTheme(dark = isSystemInDarkTheme()) {
                 Box(Modifier.semantics { testTagsAsResourceId = true }) {
                     when (checks) {
                         "store" -> StoreCheck(model, strings, openEngine = { checks = "engine" }, close = { checks = null })
                         "engine" -> EngineCheck(model, close = { checks = "store" })
                         else -> {
-                            BrowserScreen(browser, strings, onSettings = settings::open, onChecks = { checks = "store" })
+                            BrowserScreen(browser, strings, onSettings = settings::open, onChecks = if (BuildConfig.DEBUG) ({ checks = "store" }) else null)
                             if (settings.visible) SettingsScreen(settings)
                             ListPanels(browser, strings)
                             // The first run, until it's done; Settings › General › Show welcome again brings it back.
@@ -139,6 +148,7 @@ class MainActivity : ComponentActivity(), EngineHost {
                                     openIncoming(welcomed = true)
                                 }
                             }
+                            SystemBars(browser, Modifier.align(Alignment.BottomCenter))
                         }
                     }
                     if (hidden && !focused) PrivateCover()
@@ -155,6 +165,11 @@ class MainActivity : ComponentActivity(), EngineHost {
      */
     private fun hideFromRecents(hide: Boolean) {
         if (hide) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE) else window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+    }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        theme.configurationChanged()
     }
 
     override fun onStart() {

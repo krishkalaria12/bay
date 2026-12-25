@@ -1,15 +1,8 @@
 package bay.design
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.MutableTransitionState
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -35,9 +28,10 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -45,6 +39,7 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
@@ -86,85 +81,74 @@ fun PanelSheet(
     onSwipeUp: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit,
 ) {
-    val state = remember { MutableTransitionState(false) }
-    state.targetState = visible
-    if (!state.currentState && !state.targetState && state.isIdle) return
+    val sheet = remember { SheetMotion() }
+    if (!visible && !sheet.present) return
     BackHandler(enabled = visible) { onBack?.invoke() ?: onClose() }
+    LaunchedEffect(visible, sheet.releases) { sheet.follow(visible) }
+    val close by rememberUpdatedState(onClose)
+    val swipeUp by rememberUpdatedState(onSwipeUp)
     val colors = Theme.colors
-    var dragged by remember { mutableFloatStateOf(0f) }
     BoxWithConstraints(Modifier.fillMaxSize()) {
         val tallest = maxHeight * maxFraction
-        AnimatedVisibility(state, enter = fadeIn(), exit = fadeOut()) {
-            // TalkBack reads the backdrop as the sheet's other close button, as the system's own sheets do.
-            Box(
-                Modifier.fillMaxSize().background(colors.backdrop)
-                    .semantics { contentDescription = words.close; role = Role.Button }
-                    .clickable(remember { MutableInteractionSource() }, null, onClick = onClose),
-            )
-        }
-        AnimatedVisibility(
-            state,
-            modifier = Modifier.align(Alignment.BottomCenter),
-            enter = slideInVertically(Motion.settle.spec()) { it },
-            exit = slideOutVertically(Motion.settle.spec()) { it },
+        // TalkBack reads the backdrop as the sheet's other close button, as the system's own sheets do.
+        Box(
+            Modifier.fillMaxSize().graphicsLayer { alpha = sheet.openness }.background(colors.backdrop)
+                .semantics { contentDescription = words.close; role = Role.Button }
+                .clickable(remember { MutableInteractionSource() }, null, enabled = visible, onClick = onClose),
+        )
+        Column(
+            Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                .onSizeChanged { sheet.height = it.height.toFloat() }
+                .graphicsLayer {
+                    translationY = sheet.offset
+                    // Measured but not yet at its starting place, below the screen.
+                    alpha = if (sheet.present) 1f else 0f
+                }
+                .heightIn(max = tallest + 1.dp)
+                .background(colors.surface, RoundedCornerShape(topStart = Radius.sheet, topEnd = Radius.sheet))
+                // Above the navigation bar, and above the keyboard while a field in the sheet has it.
+                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                .testTag(testID),
         ) {
+            // The grabber and header take the drag; the rows keep their own scrolling and taps.
             Column(
-                Modifier.fillMaxWidth()
-                    .graphicsLayer { translationY = dragged }
-                    .heightIn(max = tallest + 1.dp)
-                    .background(colors.surface, RoundedCornerShape(topStart = Radius.sheet, topEnd = Radius.sheet))
-                    // Above the navigation bar, and above the keyboard while a field in the sheet has it.
-                    .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
-                    .testTag(testID),
+                Modifier.pointerInput(visible, onSwipeUp != null) {
+                    if (visible) sheetDrag(sheet, { close() }, onSwipeUp?.let { { swipeUp?.invoke() } })
+                },
             ) {
-                // The grabber and header take the drag; the rows keep their own scrolling and taps.
-                Column(
-                    Modifier.pointerInput(onSwipeUp != null) {
-                        detectVerticalDragGestures(
-                            onDragEnd = {
-                                if (dragged > 80.dp.toPx()) onClose()
-                                if (dragged < -52.dp.toPx()) onSwipeUp?.invoke()
-                                dragged = 0f
-                            },
-                            onDragCancel = { dragged = 0f },
-                            onVerticalDrag = { _, amount -> dragged = maxOf(if (onSwipeUp == null) 0f else -80.dp.toPx(), dragged + amount) },
-                        )
-                    },
-                ) {
-                    Box(Modifier.fillMaxWidth().padding(top = Space.sm, bottom = Space.xs), contentAlignment = Alignment.Center) {
-                        Box(Modifier.size(36.dp, 5.dp).background(colors.foreground.copy(alpha = 0.2f), CircleShape))
+                Box(Modifier.fillMaxWidth().padding(top = Space.sm, bottom = Space.xs), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(36.dp, 5.dp).background(colors.foreground.copy(alpha = 0.2f), CircleShape))
+                }
+                if (header != null && onBack == null) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.md),
+                        horizontalArrangement = Arrangement.spacedBy(Space.md),
+                        verticalAlignment = Alignment.Top,
+                    ) {
+                        header()
+                        accessory()
                     }
-                    if (header != null && onBack == null) {
-                        Row(
-                            Modifier.fillMaxWidth().padding(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.md),
-                            horizontalArrangement = Arrangement.spacedBy(Space.md),
-                            verticalAlignment = Alignment.Top,
-                        ) {
-                            header()
-                            accessory()
+                } else {
+                    // The title centred over the sheet, the back button at its left and the sheet's own buttons at its right.
+                    Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.md)) {
+                        BayText(
+                            title,
+                            Modifier.align(Alignment.Center).padding(horizontal = 52.dp).semantics { heading() },
+                            variant = TextVariant.HEADLINE,
+                            weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                        if (onBack != null) {
+                            SheetIconButton(BayIcon.BACK, words.back, Modifier.align(Alignment.CenterStart).testTag("$testID-back"), muted = false, onClick = onBack)
                         }
-                    } else {
-                        // The title centred over the sheet, the back button at its left and the sheet's own buttons at its right.
-                        Box(Modifier.fillMaxWidth().heightIn(min = 36.dp).padding(start = Space.gutter, end = Space.gutter, top = Space.xs, bottom = Space.md)) {
-                            BayText(
-                                title,
-                                Modifier.align(Alignment.Center).padding(horizontal = 52.dp).semantics { heading() },
-                                variant = TextVariant.HEADLINE,
-                                weight = androidx.compose.ui.text.font.FontWeight.SemiBold,
-                                maxLines = 1,
-                            )
-                            if (onBack != null) {
-                                SheetIconButton(BayIcon.BACK, words.back, Modifier.align(Alignment.CenterStart).testTag("$testID-back"), muted = false, onClick = onBack)
-                            }
-                            Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(Space.sm), content = accessory)
-                        }
+                        Row(Modifier.align(Alignment.CenterEnd), horizontalArrangement = Arrangement.spacedBy(Space.sm), content = accessory)
                     }
                 }
-                Column(
-                    Modifier.weight(1f, fill = false).then(scrollModifier ?: Modifier.verticalScroll(rememberScrollState())).padding(horizontal = Space.gutter).padding(bottom = Space.gutter + Space.md),
-                    content = content,
-                )
             }
+            Column(
+                Modifier.weight(1f, fill = false).then(scrollModifier ?: Modifier.verticalScroll(rememberScrollState())).padding(horizontal = Space.gutter).padding(bottom = Space.gutter + Space.md),
+                content = content,
+            )
         }
     }
 }

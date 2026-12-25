@@ -146,7 +146,10 @@ class TabSwipe(private val browser: BrowserModel) {
             coverAlpha.snapTo(1f)
             val start = android.os.SystemClock.uptimeMillis()
             kotlinx.coroutines.delay(COVER_MS)
-            while (browser.app.activeTabId == tab.id && !drawn() && android.os.SystemClock.uptimeMillis() - start < COVER_LIMIT_MS) {
+            // A page that waits for an answer to its question can't draw until it has one.
+            while (browser.app.activeTabId == tab.id &&
+                (browser.requests.asks(tab.id) || (!drawn() && android.os.SystemClock.uptimeMillis() - start < COVER_LIMIT_MS))
+            ) {
                 kotlinx.coroutines.delay(50)
             }
             coverAlpha.animateTo(0f, tween(180))

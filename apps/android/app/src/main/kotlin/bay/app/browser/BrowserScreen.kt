@@ -13,7 +13,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.draw.blur
-import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -68,7 +67,7 @@ private const val SWITCHER_FROM = 0.94f
 
 /** Follow the compositor under the finger, easing the last step of a fling and springing back on reversal. */
 @Composable
-private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Boolean, onSettings: () -> Unit, onChecks: () -> Unit) {
+private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Boolean, onSettings: () -> Unit, onChecks: (() -> Unit)?) {
     val progress = if (canHide) browser.barProgress else 0f
     val fraction by animateFloatAsState(
         targetValue = progress,
@@ -93,7 +92,7 @@ private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Bool
 
 /** Bay's one screen: the page showing (or the start page), the floating bar, and what opens over them. */
 @Composable
-fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: () -> Unit = {}) {
+fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: (() -> Unit)? = null) {
     val app = browser.app
     val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
     var keepBar by remember(accessibility) { mutableStateOf(accessibility?.isTouchExplorationEnabled == true) }
@@ -114,32 +113,24 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     // A site with the mini player off pauses once its tab is left.
     LaunchedEffect(app.activeTabId, browser.overlay, browser.hasPage) { browser.pauseLeftMedia() }
     FullscreenWindow(browser.fullscreen)
+    LaunchedEffect(app.activeSpaceId) { browser.folderPreview = null }
+    // A page's question comes up once its tab is on screen with nothing over it.
+    LaunchedEffect(browser.canAsk, app.activeTabId) { browser.presentRequest() }
     // While a sheet or Settings is open, the browser behind it steps out of TalkBack's way, as iOS does under its sheets.
-    var folderPreview by remember(app.activeSpaceId) { mutableStateOf<FolderPreview?>(null) }
-    val behind = browser.organizer.task != null || browser.panel != null || browser.covered || folderPreview != null
+    val behind = browser.sheetOpen || browser.covered
     // The picker's card stays above the sheet it opened (Inspect's details), so it's reachable there.
     val pickerOnTop = browser.picking != null && browser.panel != null
-    // Over a page the status bar's strip is the colour at the page's top, and the system's icons stay readable on the
-    // page's colours. The bar follows the phone's theme, as the sheets it opens do.
-    val pageShows = browser.hasPage && browser.overlay != Overlay.TABS && !browser.covered
-    val topColor = if (pageShows) pageColor(browser.shownColor(browser.pageColors[app.activeTabId])) else null
-    val footColor = if (pageShows) pageColor(browser.shownColor(browser.pageBottomColors[app.activeTabId] ?: browser.pageColors[app.activeTabId])) else null
+    // Over a page the status bar's strip is the colour at the page's top. The bar follows the theme, as its sheets do.
+    val pageShows = browser.pageShows
+    val topColor = browser.topColor
+    val footColor = browser.bottomColor
     val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
-    // The bookmarks drawer dims the whole screen, status bar included: light icons over it in any theme.
-    val drawer = browser.drawerOpen
-    LaunchedEffect(app.activeTabId, browser.overlay, drawer) { browser.forgetFolderOrigin() }
-    androidx.activity.compose.BackHandler(
-        enabled = browser.canReturnToFolder && browser.overlay == Overlay.NONE && !drawer &&
-            !behind && browser.find == null && !browser.fullscreen,
-        onBack = browser::goBack,
-    )
+    LaunchedEffect(systemDark) { browser.themeChanged() }
+    LaunchedEffect(app.activeTabId, browser.overlay, browser.drawerOpen) { browser.forgetFolderOrigin() }
+    // Composed before everything that can cover the browser, whose own handlers so come first.
+    androidx.activity.compose.BackHandler(enabled = browser.backStep != null, onBack = browser::back)
 
     val wallpaperDark = app.wallpaperDark ?: systemDark
-    val fallbackDark = if (pageShows || browser.covered) systemDark else wallpaperDark
-    SystemBarIcons(
-        lightTop = !drawer && (topColor?.let { it.luminance() > 0.5f } ?: !fallbackDark),
-        lightBottom = !drawer && (footColor?.let { it.luminance() > 0.5f } ?: !fallbackDark),
-    )
     Box(Modifier.fillMaxSize()) {
         // The bar's column: the player, toasts and the bar, or the picker's card in its place. While the picker has a
         // sheet open (Inspect's details), the card and its notices stay above the sheet, as they did before it opened.
@@ -288,7 +279,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 },
             ) {
                 bay.design.BayTheme(dark = wallpaperDark) {
-                    TabSwitcher(browser, strings, onSettings) { folderPreview = it }
+                    TabSwitcher(browser, strings, onSettings) { browser.folderPreview = it }
                 }
             }
             opening?.let { TabMorph(browser, it, browser.cardFrames[it.id], 1f - reveal.value) }
@@ -308,9 +299,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             if (!pickerOnTop) bottom()
         } else {
             val active = browser.activeTab
-            // Search opened over a dark page is dark too, so the sheet doesn't glare over it.
-            val overDark = browser.searchKeepsPage && (pageColor(browser.shownColor(browser.pageColors[app.activeTabId]))?.luminance() ?: 1f) <= 0.4f
-            bay.design.BayTheme(dark = overDark || systemDark) {
+            bay.design.BayTheme(dark = browser.searchOverDark || systemDark) {
                 SearchCard(
                     browser, strings, if (browser.searchInNewTab) "" else active?.url.orEmpty(),
                     browser.searchPrivately || (!browser.searchInNewTab && active?.private == true), browser.searchOverPage, onSettings,
@@ -321,7 +310,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             browser.drawerOpen,
             enter = androidx.compose.animation.slideInHorizontally { it } + androidx.compose.animation.fadeIn(),
             exit = androidx.compose.animation.slideOutHorizontally { it } + androidx.compose.animation.fadeOut(),
-        ) { BookmarksDrawer(browser, strings) { folderPreview = it } }
+        ) { BookmarksDrawer(browser, strings) { browser.folderPreview = it } }
         androidx.compose.animation.AnimatedVisibility(
             browser.topNote != null,
             Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = Space.xs),
@@ -338,7 +327,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         LinkMenu(browser, strings, browser.panel == Panel.LINK)
         PinPanel(browser, strings, browser.panel == Panel.PIN)
         TabToolsPanel(browser, strings)
-        FolderPreviewSheet(browser, strings, folderPreview) { folderPreview = null }
+        FolderPreviewSheet(browser, strings, browser.folderPreview) { browser.folderPreview = null }
         PageRequestPanel(browser, strings, browser.panel == Panel.REQUEST)
         ReaderPanel(browser, strings, browser.panel == Panel.READER)
         InspectPanel(browser, strings, browser.panel == Panel.INSPECT)
@@ -386,21 +375,8 @@ private fun FullscreenWindow(on: Boolean) {
 }
 
 /** A page colour read from the page ([r, g, b], 0–255), or null when it has none. */
-private fun pageColor(rgb: List<Double>?): Color? =
+internal fun pageColor(rgb: List<Double>?): Color? =
     rgb?.takeIf { it.size >= 3 }?.let { Color(it[0].toFloat() / 255, it[1].toFloat() / 255, it[2].toFloat() / 255) }
-
-/** The status bar's and navigation bar's icons: dark over a light colour behind them, light over a dark one. */
-@Composable
-private fun SystemBarIcons(lightTop: Boolean, lightBottom: Boolean) {
-    val view = androidx.compose.ui.platform.LocalView.current
-    androidx.compose.runtime.SideEffect {
-        val window = (view.context as? android.app.Activity)?.window ?: return@SideEffect
-        androidx.core.view.WindowCompat.getInsetsController(window, view).apply {
-            isAppearanceLightStatusBars = lightTop
-            isAppearanceLightNavigationBars = lightBottom
-        }
-    }
-}
 
 /** Render failures inside the active pane so the companion and pair controls remain accessible. */
 @Composable

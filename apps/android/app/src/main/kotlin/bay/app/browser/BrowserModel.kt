@@ -18,6 +18,7 @@ import androidx.compose.runtime.setValue
 import bay.app.AppModel
 import bay.app.BlockerStatus
 import bay.app.Strings
+import bay.app.isLight
 import bay.core.Action
 import bay.core.BayCommand
 import bay.core.BookmarkNode
@@ -167,7 +168,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                 }
             }
             // The prompts sheet swiped away (or covered by another): the page's question is cancelled.
-            if (before == Panel.REQUEST && value != Panel.REQUEST && pageRequests.isNotEmpty()) answerPageRequest(false)
+            if (before == Panel.REQUEST && value != Panel.REQUEST && requests.shown != null) answerPageRequest(false)
             // Inspect's details closed: the picker stays on, ready for the next tap.
             if (before == Panel.INSPECT && value != Panel.INSPECT) inspected = null
             if (before == Panel.TRANSLATION && value != Panel.TRANSLATION && translations[app.activeTabId]?.running != true) {
@@ -176,8 +177,14 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             if (before == Panel.DOWNLOADS && value != Panel.DOWNLOADS) focusedDownload = null
         }
 
-    /** What pages asked and wait on, oldest first; the prompts sheet shows the first. */
-    val pageRequests = mutableStateListOf<Pair<String, PageRequest>>()
+    /** What pages asked and wait on; the prompts sheet shows them while their tab is on screen. */
+    internal val requests = RequestQueue()
+
+    /** The pinned or bookmarked folder peeked into, in its own sheet. */
+    internal var folderPreview by mutableStateOf<FolderPreview?>(null)
+
+    /** A sheet is open over the browser, which steps back behind it. */
+    val sheetOpen: Boolean get() = organizer.task != null || panel != null || folderPreview != null
 
     /** The element picker on the page showing, while it runs. */
     var picking by mutableStateOf<PickMode?>(null)
@@ -319,7 +326,6 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** The search sheet is about the page on screen (editing it, or from its bar), so the page stays frosted behind. */
     val searchKeepsPage get() = !searchInNewTab || searchOverPage != null
     var searchPrivately by mutableStateOf(false)
-        private set
 
     /** The search card should listen as it opens: the widget's microphone (C7). The card turns it off as it starts. */
     var searchListening by mutableStateOf(false)
@@ -349,6 +355,16 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val light = (0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2]) / 255
         return if (light > 0.5) rgb.map { 255 - it } else rgb
     }
+
+    /** The page is on screen: not under the tab view or Settings. */
+    val pageShows: Boolean get() = hasPage && overlay != Overlay.TABS && !covered
+
+    /** The colours the page shows along its top and its foot, while it's on screen and they're known. */
+    val topColor get() = if (pageShows) pageColor(shownColor(pageColors[app.activeTabId])) else null
+    val bottomColor get() = if (pageShows) pageColor(shownColor(pageBottomColors[app.activeTabId] ?: pageColors[app.activeTabId])) else null
+
+    /** Search opened over a dark page is dark too, so the sheet doesn't glare over it. */
+    val searchOverDark get() = searchKeepsPage && topColor?.isLight() == false
 
     /** Find on page, while it is open over the page showing. */
     var find by mutableStateOf<FindState?>(null)
@@ -616,7 +632,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         timing.remove(id)
         colorJobs.remove(id)?.cancel()
         if (media.remove(id) != null) updateMediaSession()
-        if (pageRequests.removeAll { it.first == id } && pageRequests.isEmpty() && panelState == Panel.REQUEST) panelState = null
+        dropRequests(id)
         // Move and Undo keep the tab ID, but the replacement engine tab belongs to a new profile.
         if (profile != null) {
             val address = app.allTabs.firstOrNull { it.id == id }?.url
@@ -642,6 +658,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         parkedPreviews.clear()
         overlay = Overlay.NONE
         panel = null
+        requests.clear()
         views.values.forEach { view ->
             view.onEvent = null
             (view.parent as? android.view.ViewGroup)?.removeView(view)
@@ -705,6 +722,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         val command = bayCommand(value)
         // The page a link opens; a command opens none.
         val url = if (command == null) incomingLink(value) ?: return false else ""
+        shelveRequest()
         panel = null
         link = null
         overlay = Overlay.NONE
@@ -852,6 +870,23 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         app.dispatch(Action.CloseTab(id, AppModel.now(), blankTab(spaceId)))
         visited.remove(id)
         refreshMounted()
+    }
+
+    /** The toast of a tab archived by swiping back past its first page, which a swipe forward right after undoes. */
+    private var swipedAway: Long? = null
+
+    /** A swipe back past the tab's first page archives it (a private tab is gone); one forward right after brings it back. */
+    private fun swipedPast(back: Boolean) {
+        val tab = activeTab ?: return
+        if (back) {
+            if (tab.private) discard(tab.id) else archive(tab.id)
+            swipedAway = toast?.id
+        } else {
+            toast?.takeIf { it.id == swipedAway }?.let {
+                dismissToast()
+                it.action?.invoke()
+            }
+        }
     }
 
     fun archive(id: String) = closeCards(listOf(id), archive = true, text = strings.t("toast.tabArchived"))
@@ -1247,7 +1282,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         // swiped-to tab's does; started from nothing, it showed white for a moment before its page came. A loaded page
         // shows at once, so it needs none.
         val tab = activeTab
-        if (overlay == Overlay.NONE && tab != null && tab.url.isNotEmpty() && tab.id !in views) tabSwipe.cover(tab) else tabSwipe.reset()
+        if (overlay == Overlay.NONE && tab != null && tab.url.isNotEmpty() && (tab.id !in views || requests.asks(tab.id))) tabSwipe.cover(tab) else tabSwipe.reset()
     }
 
     fun createSpace(name: String) {
@@ -1350,19 +1385,38 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         if (tab.url.isNotEmpty()) openTab(tab.url, tab.private, background = true)
     }
 
-    /** Answers the page question on show, then shows the next one waiting, if any. */
+    /** A page may ask now: its tab is on screen, unlocked, with nothing over it, and it has something to ask. */
+    val canAsk: Boolean
+        get() = requests.asks(app.activeTabId) && overlay == Overlay.NONE && !sheetOpen && !covered && !drawerOpen && !tabChoicesLocked
+
+    /** Brings up the question of the tab on screen. One whose tab went from under its sheet goes back to waiting. */
+    fun presentRequest() {
+        if (requests.shown?.let { it.tabId != app.activeTabId } == true) shelveRequest()
+        if (canAsk && requests.show(app.activeTabId)) panel = Panel.REQUEST
+    }
+
+    private fun shelveRequest() {
+        if (requests.shown == null) return
+        requests.shelve()
+        if (panelState == Panel.REQUEST) panelState = null
+    }
+
+    /** The tab's page no longer waits for an answer. */
+    private fun dropRequests(tabId: String) {
+        if (requests.drop(tabId) && panelState == Panel.REQUEST) panelState = null
+    }
+
     /**
-     * Answers the page question on show, then shows the next one waiting, if any. `save` files the sign-in typed into the
+     * Answers the page question on show, then shows the tab's next one, if any. `save` files the sign-in typed into the
      * server's HTTP sign-in, never from a private tab.
      */
     fun answerPageRequest(accepted: Boolean, value: String? = null, username: String? = null, password: String? = null, save: Boolean = false) {
-        if (pageRequests.isEmpty()) return
-        val (tabId, request) = pageRequests.removeAt(0)
+        val (tabId, request) = requests.take() ?: return
         views[tabId]?.answerPageRequest(request.id, accepted, value, username, password)
         if (save && accepted && request.kind == "auth" && username != null && password != null && !isPrivate(tabId)) {
             app.logins.save(request.url, username, password, AppModel.now())
         }
-        panel = if (pageRequests.isNotEmpty()) Panel.REQUEST else if (panel == Panel.REQUEST) null else panel
+        if (panel == Panel.REQUEST && !requests.show(app.activeTabId)) panel = null
     }
 
     /**
@@ -1743,9 +1797,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             }
             is EngineEvent.Request -> {
                 if (event.request.kind == "auth" && signInSilently(tabId, event.request)) return
-                pageRequests += tabId to event.request
-                panel = Panel.REQUEST
+                requests.add(tabId, event.request)
             }
+            EngineEvent.RequestsCancelled -> dropRequests(tabId)
+            is EngineEvent.SwipedPast -> if (tabId == app.activeTabId) swipedPast(event.back)
             else -> {}
         }
     }
@@ -1774,6 +1829,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             readPageColors(tabId, view)
         }
     }
+
+    /** Light turned dark or back: a page that follows has other colours along its edges now. */
+    fun themeChanged() = views.forEach { (id, view) -> refreshPageColors(id, view) }
 
     private fun navigated(tabId: String, state: NavigationState) {
         val before = navigation[tabId]
@@ -1869,6 +1927,28 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** The address the page showing is at: what it last reported, else its tab's. */
     val activeUrl: String get() = activeNavigation.url.ifEmpty { activeTab?.url.orEmpty() }
+
+    internal val backStep: BackStep?
+        get() = backStep(overlay, find != null, picking != null, tabChoicesLocked, canReturnToFolder || (hasPage && activeNavigation.canGoBack))
+
+    /** System Back, with nothing over the browser to take it. */
+    fun back() {
+        when (backStep) {
+            BackStep.SEARCH -> dismissSearch()
+            BackStep.TABS -> leaveTabs()
+            BackStep.FIND -> endFind()
+            BackStep.PICKER -> endPicking()
+            BackStep.PAGE -> goBack()
+            null -> Unit
+        }
+    }
+
+    /** Out of the tab view to the tab it came from: its card grows back into the page when it's in view. */
+    private fun leaveTabs() {
+        val tab = activeTab
+        val frame = tab?.let { cardFrames[it.id] }
+        if (tab != null && frame != null) pick(tab, frame) else didSelectTab()
+    }
 
     fun goBack() {
         val origin = folderOrigin

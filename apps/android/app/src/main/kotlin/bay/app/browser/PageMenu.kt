@@ -416,7 +416,7 @@ internal fun ZoomRow(strings: Strings, zoom: Int, onZoom: (Int) -> Unit) {
 @Composable
 private fun ZoomStep(glyph: String, id: String, label: String, enabled: Boolean, onClick: () -> Unit) {
     Box(
-        Modifier.size(44.dp, 36.dp).alpha(if (enabled) 1f else 0.35f).testTag(id)
+        Modifier.size(48.dp, 36.dp).alpha(if (enabled) 1f else 0.35f).testTag(id)
             .semantics { contentDescription = label }
             .pressFeedback(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,

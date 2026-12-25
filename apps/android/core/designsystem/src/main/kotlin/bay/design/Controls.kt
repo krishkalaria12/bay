@@ -64,9 +64,11 @@ fun Modifier.pressFeedback(
         .clickable(interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role, onClick = onClick)
 }
 
-/** A short text action ("Open", "Cancel"): a flat translucent capsule. */
+/** A short text action ("Open", "Cancel"): a flat translucent capsule. `danger`: its words in red, for one that loses something. */
 @Composable
-fun PillButton(label: String, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun PillButton(
+    label: String, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit,
+) {
     Box(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
@@ -76,7 +78,7 @@ fun PillButton(label: String, modifier: Modifier = Modifier, compact: Boolean = 
             .padding(horizontal = if (compact) Space.md else Space.lg),
         contentAlignment = Alignment.Center,
     ) {
-        BayText(label, variant = TextVariant.SUBHEAD)
+        BayText(label, variant = TextVariant.SUBHEAD, tone = if (danger) TextTone.DANGER else TextTone.DEFAULT)
     }
 }
 

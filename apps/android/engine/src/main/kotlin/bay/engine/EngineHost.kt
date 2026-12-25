@@ -64,6 +64,9 @@ sealed interface EngineEvent {
   /** A site asked something and waits: answer with `BayEngineView.answerPageRequest`. */
   data class Request(val request: PageRequest) : EngineEvent
 
+  /** The page went on without the answers it waited for (it navigated): nothing is left to ask. */
+  data object RequestsCancelled : EngineEvent
+
   /** A new window (`target=_blank`, `window.open`) that becomes a real tab, in the opener's own session. */
   data class NewWindow(val url: String, val isPrivate: Boolean, val userGesture: Boolean) : EngineEvent
 

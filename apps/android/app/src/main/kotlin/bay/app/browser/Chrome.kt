@@ -107,6 +107,7 @@ import bay.core.wallpaperWash
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
+import bay.design.BayTheme
 import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.PillButton
@@ -329,7 +330,7 @@ private fun BarButton(
 
 /** The floating bar: archive, search and settings over the start page; tabs, the site and more over a page. */
 @Composable
-fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, modifier: Modifier = Modifier, onChecks: () -> Unit = {}) {
+fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, modifier: Modifier = Modifier, onChecks: (() -> Unit)? = null) {
     val app = browser.app
     val view = androidx.compose.ui.platform.LocalView.current
     // Dragging the bar sideways slides the page to the tab before (right) or after (left) under the finger, as Arc
@@ -337,7 +338,7 @@ fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, 
     val slide = remember { SpaceSlide() }
     val swipeable = browser.hasPage && browser.overlay == Overlay.NONE
     val swipe = browser.tabSwipe
-    val dragged = if (!swipeable) modifier else modifier.pointerInput(app.activeTabId, app.tabs.size) {
+    val dragged = if (!swipeable) Modifier else Modifier.pointerInput(app.activeTabId, app.tabs.size) {
         val tracker = androidx.compose.ui.input.pointer.util.VelocityTracker()
         var up = 0f
         var sideways = 0f
@@ -371,7 +372,8 @@ fun BrowserBar(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, 
             },
         )
     }
-    BarRow(browser, strings, onSettings, dragged, onChecks, slide)
+    // Only the capsule takes touches: the strips beside it are the page's.
+    Box(modifier, contentAlignment = Alignment.Center) { BarRow(browser, strings, onSettings, dragged, onChecks, slide) }
 }
 
 /** Holding Tabs: whether the row of spaces is up, what's under the finger, and where things are. */
@@ -470,7 +472,7 @@ private fun SpaceSlide.targetAt(point: Offset, count: Int, cell: Float, inset: F
 }
 
 @Composable
-private fun BarRow(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, modifier: Modifier, onChecks: () -> Unit, slide: SpaceSlide) {
+private fun BarRow(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, modifier: Modifier, onChecks: (() -> Unit)?, slide: SpaceSlide) {
     val app = browser.app
     val view = androidx.compose.ui.platform.LocalView.current
     Row(modifier, horizontalArrangement = Arrangement.spacedBy(Space.md, Alignment.CenterHorizontally), verticalAlignment = Alignment.CenterVertically) {
@@ -498,7 +500,10 @@ private fun BarRow(browser: BrowserModel, strings: Strings, onSettings: () -> Un
             SpacesCapsule(browser, strings, Modifier.weight(1f, fill = false))
             BarButton("bar-search", strings.t("bar.newTab"), { browser.search(inNewTab = true, privately = browser.activeTab?.private == true) }) { BayIconView(BayIcon.ADD, size = IconSize.control) }
         } else {
-            BarCapsule(browser, strings, onSettings, onChecks, slide)
+            // A private tab's bar is dark in both themes, so where you are shows without reading.
+            BayTheme(dark = isSystemInDarkTheme() || browser.activeTab?.private == true) {
+                BarCapsule(browser, strings, onSettings, onChecks, slide)
+            }
         }
     }
 }
@@ -669,7 +674,7 @@ private val CAPSULE_WIDTH = SEGMENT_WIDTH * 2 + SEARCH_WIDTH + 2.dp
 
 /** Tabs, search and more (settings on the start page) share a single capsule. */
 @Composable
-private fun BarCapsule(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: () -> Unit, slide: SpaceSlide) {
+private fun BarCapsule(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: (() -> Unit)?, slide: SpaceSlide) {
     val app = browser.app
     val colors = Theme.colors
     val accent = colors.accent
@@ -728,16 +733,22 @@ private fun androidx.compose.ui.graphics.drawscope.ContentDrawScope.ring(color: 
     )
 }
 
-/** The capsule's search: just the magnifying glass, with a mark beside it on a page that isn't sent encrypted. */
+/**
+ * The capsule's search: just the magnifying glass, with a mark beside it on a page that isn't sent encrypted, and the
+ * glasses in a private tab.
+ */
 @Composable
 private fun SearchSegment(browser: BrowserModel, strings: Strings) {
     val url = browser.activeTab?.url.orEmpty()
     val site = if (browser.hasPage) hostOf(url).removePrefix("www.") else ""
     val insecure = url.startsWith("http:")
-    val label = if (site.isEmpty()) strings.t("bar.search") else strings.t(if (insecure) "bar.searchOrEnterInsecure" else "bar.searchOrEnter", mapOf("site" to site))
+    val privately = browser.activeTab?.private == true
+    val search = if (site.isEmpty()) strings.t("bar.search") else strings.t(if (insecure) "bar.searchOrEnterInsecure" else "bar.searchOrEnter", mapOf("site" to site))
+    val label = if (privately) search + ", " + strings.t("tabs.private") else search
     BarButton("bar-search", label, browser::searchFromBar, width = SEARCH_WIDTH, bare = true) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
             if (insecure && site.isNotEmpty()) BayIconView(BayIcon.ERROR, size = 16.dp, color = Theme.colors.danger)
+            if (privately) BayIconView(BayIcon.PRIVATE, size = IconSize.control)
             BayIconView(BayIcon.SEARCH, size = IconSize.control)
         }
     }

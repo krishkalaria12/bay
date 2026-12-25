@@ -145,6 +145,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       }
       // Leaving the screen is a good moment to save (B6): the tab may be the next one unmounted for memory.
       if (was && !value) {
+        // A video that fills the screen belongs to the page: another tab never opens under it.
+        if (fullscreen.isShowing) tab?.exitFullscreen()
         saveState()
         checkFrames()
       }
@@ -153,14 +155,27 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /**
    * Puts the page on the window's compositor. A page that has finished loading sends no new frame of its own, so the
    * new surface would stay blank until it next changed: hiding and showing it again makes its renderer draw one, as a
-   * tab switch does in Chrome.
+   * tab switch does in Chrome. The surface has no size until it's laid out, and a page that hears of that is left zoomed
+   * all the way out, so it's given its own size while hidden. One stopped in a dialog can't draw: it waits for the answer.
    */
   private fun takeSurface() {
     val current = tab ?: return
-    current.showPage()
-    if (isSuspended) return
+    drawsOnAnswer = pendingDialogs.isNotEmpty()
+    if (drawsOnAnswer) return
+    if (isSuspended) return current.showPage()
     current.setVisible(false)
+    current.showPage()
+    val page = current.view
+    if (page.width > 0 && page.height > 0) current.webContents.setSize(page.width, page.height)
     current.setVisible(true)
+  }
+
+  /** The page came on screen stopped in a dialog: it draws once the last one is answered. */
+  private var drawsOnAnswer = false
+
+  private fun dialogAnswered() {
+    // The page may ask again right away; it runs on for a moment first.
+    if (drawsOnAnswer) postDelayed({ if (drawsOnAnswer && isActive && pendingDialogs.isEmpty()) takeSurface() }, DIALOG_SETTLE_MS)
   }
 
   /** Hidden tabs that aren't playing media stop drawing, and their timers slow. */
@@ -536,6 +551,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
     pendingDialogs.remove(id)?.let { request ->
       current?.answerDialog(request, accepted, value ?: "")
+      dialogAnswered()
       return
     }
     pendingAuth.remove(id)?.let { request ->
@@ -563,10 +579,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   }
 
   private fun forgetPageRequests() {
+    if (pendingDialogs.isEmpty() && pendingAuth.isEmpty() && pendingPermissions.isEmpty() && pendingExternal.isEmpty()) return
     pendingDialogs.clear()
     pendingAuth.clear()
     pendingPermissions.clear()
     pendingExternal.clear()
+    emit(EngineEvent.RequestsCancelled)
   }
 
   /** File upload (A1): the system's picker; the chosen files go to the page by their content URIs. */
@@ -878,6 +896,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   companion object {
     /** The page on screen, which saves images from its menu with its own cookies (BayEngineBackend.saveImage). */
     internal var lastActive: BayEngineView? = null
+
+    private const val DIALOG_SETTLE_MS = 100L
 
     /** How long after a finger lifts the page's fling can still move the bar. */
     private const val FLING_MS = 2_500L

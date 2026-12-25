@@ -558,6 +558,18 @@ class AccessibilityAuditTest {
         await("settings-general")
         check("Settings")
 
+        // Clearing asks first. Back takes the question away, then the page, and nothing is cleared.
+        tag("settings-privacy").performScrollTo().performClick()
+        await("settings-clear-data")
+        tag("settings-clear-data").performScrollTo().performClick()
+        await("clear-data-confirm")
+        check("clear data question")
+        androidx.test.espresso.Espresso.pressBack()
+        rule.waitUntil(5_000) { !exists("clear-data-confirm") }
+        tag("settings-clear-data").assertExists()
+        androidx.test.espresso.Espresso.pressBack()
+        await("settings-general")
+
         tag("settings-screen-close").performClick()
         await("tab-close-0")
         tag("tab-close-0").performClick()

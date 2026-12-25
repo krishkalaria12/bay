@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- The window before Bay draws, and the launch screen: the theme's background (packages/design tokens). -->
+    <color name="windowBackground">#F5F5F5</color>
     <color name="iconBackground">#F1EADF</color>
     <!-- The home screen icons Settings > Appearance offers (AppIcons.kt). -->
     <color name="iconBackgroundNavy">#141831</color>
