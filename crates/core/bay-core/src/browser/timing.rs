@@ -91,17 +91,6 @@ pub fn should_hide(timing: &mut ScriptTiming, has_rules: bool) -> bool {
     run
 }
 
-/// Whether a report changes nothing the screen shows. Only the active tab's progress is drawn.
-#[uniffi::export]
-pub fn same_navigation(before: &Navigation, after: &Navigation, ignore_progress: bool) -> bool {
-    before.url == after.url
-        && before.title == after.title
-        && before.is_loading == after.is_loading
-        && before.can_go_back == after.can_go_back
-        && before.can_go_forward == after.can_go_forward
-        && (ignore_progress || before.progress == after.progress)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -215,48 +204,5 @@ mod tests {
             ev(B, 1.0, false),
         ];
         assert_eq!(run(&events, false, &mut timing), ["m", "mh", "m", "m"]);
-    }
-
-    #[test]
-    fn only_changes_the_screen_shows_count_as_a_new_navigation_state() {
-        let before = Navigation {
-            url: A.into(),
-            title: "A".into(),
-            progress: 0.3,
-            is_loading: true,
-            can_go_back: false,
-            can_go_forward: false,
-        };
-        assert!(same_navigation(&before, &before.clone(), false));
-        let progressed = Navigation {
-            progress: 0.6,
-            ..before.clone()
-        };
-        assert!(!same_navigation(&before, &progressed, false));
-        assert!(same_navigation(&before, &progressed, true));
-        for change in [
-            Navigation {
-                url: B.into(),
-                ..before.clone()
-            },
-            Navigation {
-                title: "B".into(),
-                ..before.clone()
-            },
-            Navigation {
-                is_loading: false,
-                ..before.clone()
-            },
-            Navigation {
-                can_go_back: true,
-                ..before.clone()
-            },
-            Navigation {
-                can_go_forward: true,
-                ..before.clone()
-            },
-        ] {
-            assert!(!same_navigation(&before, &change, true));
-        }
     }
 }

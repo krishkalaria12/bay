@@ -1016,10 +1016,6 @@ impl BrowserStore {
             .collect()
     }
 
-    pub fn left_at(&self) -> Option<i64> {
-        lock(&self.state).data.left_at
-    }
-
     /// Back after a long time away (or launched again after it): a fresh start page, like a new day, while the tabs
     /// stay in the switcher. Takes an empty tab when there is one, else opens one (`new_tab_id`). Says whether it did;
     /// nothing changes when "start page after" is off, Bay never left, it wasn't away long enough, or the start page

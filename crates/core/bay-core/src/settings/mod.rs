@@ -615,9 +615,3 @@ pub fn custom_engine_action(typed: &str) -> Option<SettingsAction> {
     let url = typed.trim();
     is_custom_search_url(url).then(|| SettingsAction::UseCustomEngine { url: url.into() })
 }
-
-/// "Synced 5 min ago", and the like, in `locale`.
-#[uniffi::export]
-pub fn synced_ago_text(at: i64, now: i64, locale: &str) -> String {
-    sync::synced_ago(at, now, &Words::new(locale))
-}
