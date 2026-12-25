@@ -40,7 +40,8 @@ public struct PillButton: View {
 
   public var body: some View {
     if #available(iOS 26, *) {
-      Button(action: action) { Text(verbatim: label).lineLimit(1).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
+      // A long label in large text takes a second line rather than losing its end.
+      Button(action: action) { Text(verbatim: label).lineLimit(2).multilineTextAlignment(.center).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
         .buttonStyle(.glass)
         .controlSize(compact ? .small : .regular)
     } else {

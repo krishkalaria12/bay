@@ -136,6 +136,7 @@ private struct LibraryPanel: View {
 
   var body: some View {
     let space = app.spaces.first { $0.id == app.activeSpaceId }
+    let corner = RoundedCornerShape(radius: Radius.panel, corners: [.topLeft])
     VStack(alignment: .leading, spacing: 0) {
       VStack(alignment: .leading, spacing: Space.xs) {
         if app.spaces.count > 1 {
@@ -145,6 +146,11 @@ private struct LibraryPanel: View {
         LibraryHead(browser: browser, library: library)
       }
       .padding(.top, Space.md)
+      // The space's color ends with the head: the days' own headings below are solid and would show against it.
+      .background(
+        LinearGradient(colors: [space.map { spaceColor($0.color).opacity(0.22) } ?? .clear, .clear], startPoint: .top, endPoint: .bottom)
+          .animation(Motion.tint, value: app.activeSpaceId)
+          .clipShape(corner))
       Group {
         switch library.part {
         case .bookmarks: LibraryBookmarks(browser: browser, library: library)
@@ -159,16 +165,7 @@ private struct LibraryPanel: View {
       .modifier(DrawerPull(slide: slide, width: width, close: browser.closeDrawer))
       foot.modifier(DrawerPull(slide: slide, width: width, close: browser.closeDrawer))
     }
-    .background(
-      ZStack(alignment: .top) {
-        BayColor.background
-        if let space {
-          LinearGradient(colors: [spaceColor(space.color).opacity(0.22), .clear], startPoint: .top, endPoint: .bottom).frame(height: 120)
-        }
-      }
-      .animation(Motion.tint, value: app.activeSpaceId)
-      .clipShape(RoundedCornerShape(radius: Radius.panel, corners: [.topLeft]))
-    )
+    .background(BayColor.background.clipShape(corner))
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isModal)
     .accessibilityLabel(Text(verbatim: strings.t("library.title")))
@@ -266,8 +263,14 @@ private struct LibraryParts: View {
         .buttonStyle(.pressFeedback)
         .accessibilityAddTraits(shown ? .isSelected : [])
         .accessibilityIdentifier("library-\(part.rawValue)")
+        .accessibilityShowsLargeContentViewer {
+          Image(systemName: part.icon.symbol)
+          Text(verbatim: strings.t(part.title))
+        }
       }
     }
+    // Four names side by side have no room to grow, so holding one shows it large, as the phone's own bars do.
+    .dynamicTypeSize(...DynamicTypeSize.xLarge)
     .accessibilityElement(children: .contain)
   }
 }
