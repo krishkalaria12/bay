@@ -51,9 +51,8 @@ mod chromium {
     }
 
     fn file_base64(path: &str) -> Option<String> {
-        use base64::Engine as _;
         let bytes = std::fs::read(path).ok()?;
-        Some(base64::engine::general_purpose::STANDARD.encode(bytes))
+        Some(bay_runtime::capture::image_base64(&bytes))
     }
 
     pub fn copy_image(path: &str, done: impl FnOnce(bool) + 'static) {

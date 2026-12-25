@@ -1083,7 +1083,6 @@ dependencies = [
 name = "bay-library"
 version = "0.1.0"
 dependencies = [
- "base64 0.22.1",
  "bay-host",
  "bay-parts",
  "bay-platform",
@@ -1328,6 +1327,7 @@ version = "0.1.0"
 dependencies = [
  "async-channel",
  "base64 0.22.1",
+ "base64-simd",
  "bay-core",
  "bay-engine-api",
  "bay-live",

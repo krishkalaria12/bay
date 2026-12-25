@@ -16,6 +16,11 @@ pub mod session;
 
 use chrono::{Datelike, NaiveDateTime, Timelike};
 
+/// Standard padded Base64 for images embedded in Easels or sent to the desktop clipboard.
+pub fn image_base64(bytes: &[u8]) -> String {
+    base64_simd::STANDARD.encode_to_string(bytes)
+}
+
 /// Metadata retained with a Library capture. Clip coordinates prefer the document origin over the viewport.
 pub fn library_source(
     url: &str,
@@ -230,6 +235,17 @@ pub fn page_key(url: &str) -> &str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_encoding_matches_standard_base64_for_all_tails() {
+        use base64::{Engine as _, engine::general_purpose::STANDARD};
+
+        let data: Vec<_> = (0..=255u8).cycle().take(65_539).collect();
+        for len in (0..=256).chain(65_534..=65_538) {
+            let bytes = &data[1..][..len];
+            assert_eq!(image_base64(bytes), STANDARD.encode(bytes), "length {len}");
+        }
+    }
 
     #[test]
     fn library_clips_prefer_document_coordinates_and_omit_non_web_sources() {

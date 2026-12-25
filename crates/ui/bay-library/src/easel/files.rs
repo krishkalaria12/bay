@@ -5,7 +5,6 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
-use base64::Engine as _;
 use bay_runtime::easel::editor::RetainedImage;
 use bay_runtime::easel::export::{Png, html, picture};
 use bay_runtime::library::doc::Easel;
@@ -83,7 +82,7 @@ pub fn embedded_png(doc: &Easel, window: &Window) -> Result<Option<Png>, String>
     let (png, width, height) =
         render_png(doc, window).ok_or("Couldn’t render this Easel. Try again.")?;
     Ok(Some(Png {
-        base64: base64::engine::general_purpose::STANDARD.encode(png),
+        base64: bay_runtime::capture::image_base64(&png),
         width,
         height,
     }))
