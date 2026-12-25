@@ -648,8 +648,8 @@ class AccessibilityAuditTest {
         closeSearch()
 
         tapTabMenu("tab-switcher-settings")
-        await("settings-general")
-        assertOnly("Settings", "settings-general", "tab-view-menu", "tab-card-0", "bar-new-tab")
+        await("settings-page-general")
+        assertOnly("Settings", "settings-page-general", "tab-view-menu", "tab-card-0", "bar-new-tab")
     }
 
     /** Waits until a screen reader can reach [shown], and neither the page nor anything in [covered]. */
