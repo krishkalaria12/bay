@@ -132,7 +132,7 @@ private struct SettingsIndex: View {
 }
 
 /// A card of index rows.
-private struct IndexCard<Content: View>: View {
+struct IndexCard<Content: View>: View {
   @ViewBuilder let content: () -> Content
 
   var body: some View {
@@ -281,19 +281,13 @@ private struct SettingsRowView: View {
   let lit: Bool
   let tap: () -> Void
 
-  @ViewBuilder var body: some View {
-    // The font for websites: each name set in its own font, as Site settings lists them.
-    if row.testId.hasPrefix("settings-site-font-"), case .choice(let selected, _) = row.kind,
-      let font = siteFonts().first(where: { "\($0)" == row.id })
-    {
-      FontRow(name: row.label, font: SiteFonts.font(font, size: TextVariant.body.size), selected: selected, testID: row.testId, action: tap)
-        .background(lit ? BayColor.accent.opacity(0.15) : .clear)
-    } else {
-      plain
-    }
+  /// In the font for websites, each name is set in its own font, as Site settings lists them.
+  private var font: Font? {
+    guard row.testId.hasPrefix("settings-site-font-"), let font = siteFonts().first(where: { "\($0)" == row.id }) else { return nil }
+    return SiteFonts.font(font, size: TextVariant.body.size)
   }
 
-  private var plain: some View {
+  var body: some View {
     let (chevron, toggle, selected): (Bool, Bool?, Bool) = {
       switch row.kind {
       case .page(_, let checked): return (true, nil, checked)
@@ -304,7 +298,7 @@ private struct SettingsRowView: View {
     }()
     let icon = row.icon.flatMap { $0 == "mark" ? nil : BayIcon(name: $0) }
     return ActionRow(
-      row.label, testID: row.testId, icon: icon, detail: row.detail, value: row.value, chevron: chevron, toggle: toggle,
+      row.label, testID: row.testId, icon: icon, detail: row.detail, value: row.value, font: font, chevron: chevron, toggle: toggle,
       selected: selected, destructive: row.danger, disabled: row.disabled, action: tap
     )
     .background(lit ? BayColor.accent.opacity(0.15) : .clear)

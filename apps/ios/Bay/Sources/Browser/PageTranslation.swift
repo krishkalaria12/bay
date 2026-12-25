@@ -129,8 +129,11 @@ struct TranslationPanel: View {
   @EnvironmentObject private var strings: Strings
   let browser: BrowserModel
   @ObservedObject var page: PageTranslation
-  @State private var choosing: String?
+  @State private var choosing: Side?
   @State private var revision = 0
+
+  /// Which language is being picked.
+  private enum Side { case source, target }
 
   private func name(_ code: String) -> String {
     if code.isEmpty { return strings.t("translation.choose") }
@@ -138,65 +141,71 @@ struct TranslationPanel: View {
   }
 
   var body: some View {
+    SheetLevels(choosing, depth: choosing == nil ? 0 : 1) {
+      if let choosing { languages(choosing) } else { main }
+    }
+    .task(id: revision) { if page.status == .checking { await page.check() } }
+  }
+
+  private func languages(_ side: Side) -> some View {
+    let title = strings.t(side == .source ? "translation.source" : "translation.target")
+    return ChoiceSheet(
+      title: title, testID: "translation", words: strings.sheetWords(title),
+      choices: page.languages.sorted { name($0) < name($1) }.map { Choice(id: $0, label: name($0), testID: "translation-language-\($0)") },
+      selected: side == .source ? page.source : page.target, onClose: { browser.panel = nil }, onBack: { choosing = nil }
+    ) { code in
+      if side == .source { page.source = code } else { page.target = code }
+      choosing = nil
+      page.status = .checking
+      revision += 1
+    }
+  }
+
+  private var main: some View {
     let title = strings.t("pageMenu.translatePage")
-    PanelSheet(title: title, testID: "translation", words: strings.sheetWords(title), onClose: { browser.panel = nil },
-               onBack: choosing == nil ? nil : { choosing = nil }) {
-      if let choosing {
+    return PanelSheet(title: title, testID: "translation", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
+      RowGroup {
+        if #available(iOS 18, *) {
+          ActionRow(strings.t("translation.source"), testID: "translation-source", value: name(page.source), choice: true) { choosing = .source }
+          RowDivider()
+        }
+        ActionRow(strings.t("translation.target"), testID: "translation-target", value: name(page.target), choice: true) { choosing = .target }
+      }
+      switch page.status {
+      case .checking: ProgressView().padding(.top, Space.md)
+      case .installed, .download:
         RowGroup {
-          ForEach(page.languages.sorted { name($0) < name($1) }, id: \.self) { code in
-            ActionRow(name(code), testID: "translation-language-\(code)", selected: code == (choosing == "source" ? page.source : page.target)) {
-              if choosing == "source" { page.source = code } else { page.target = code }
-              self.choosing = nil
+          ActionRow(strings.t(page.status == .download ? "translation.download" : "translation.local"), testID: "translation-start", icon: .translate) {
+            guard browser.translations[page.tab] === page, browser.app.activeTabId == page.tab else { return }
+            page.status = .running
+            browser.panel = nil
+          }
+        }.padding(.top, Space.md)
+      case .failed, .unavailable:
+        BayText(strings.t(page.status == .failed ? "translation.failed" : "translation.unsupported"), variant: .subhead)
+          .padding(.vertical, Space.md)
+        if page.status == .failed {
+          RowGroup {
+            ActionRow(strings.t("pageError.tryAgain"), testID: "translation-retry") {
               page.status = .checking
               revision += 1
             }
           }
         }
-      } else {
-        RowGroup {
-          if #available(iOS 18, *) {
-            ActionRow(strings.t("translation.source"), testID: "translation-source", value: name(page.source), chevron: true) { choosing = "source" }
-            RowDivider()
-          }
-          ActionRow(strings.t("translation.target"), testID: "translation-target", value: name(page.target), chevron: true) { choosing = "target" }
-        }
-        switch page.status {
-        case .checking: ProgressView().padding(.top, Space.md)
-        case .installed, .download:
+        if let fallback = page.fallback {
+          BayText(strings.t("translation.disclosure"), variant: .subhead).padding(.vertical, Space.md)
           RowGroup {
-            ActionRow(strings.t(page.status == .download ? "translation.download" : "translation.local"), testID: "translation-start", icon: .translate) {
-              guard browser.translations[page.tab] === page, browser.app.activeTabId == page.tab else { return }
-              page.status = .running
+            ActionRow(strings.t("translation.web"), testID: "translation-web") {
+              guard browser.app.activeTabId == page.tab, browser.activeUrl == page.url,
+                    browser.translations[page.tab] === page else { return }
               browser.panel = nil
-            }
-          }.padding(.top, Space.md)
-        case .failed, .unavailable:
-          BayText(strings.t(page.status == .failed ? "translation.failed" : "translation.unsupported"), variant: .subhead)
-            .padding(.vertical, Space.md)
-          if page.status == .failed {
-            RowGroup {
-              ActionRow(strings.t("pageError.tryAgain"), testID: "translation-retry") {
-                page.status = .checking
-                revision += 1
-              }
+              browser.app.telemetry.browserAction(action: .translationWeb, nowMs: AppModel.now())
+              browser.navigate(page.tab, fallback)
             }
           }
-          if let fallback = page.fallback {
-            BayText(strings.t("translation.disclosure"), variant: .subhead).padding(.vertical, Space.md)
-            RowGroup {
-              ActionRow(strings.t("translation.web"), testID: "translation-web") {
-                guard browser.app.activeTabId == page.tab, browser.activeUrl == page.url,
-                      browser.translations[page.tab] === page else { return }
-                browser.panel = nil
-                browser.app.telemetry.browserAction(action: .translationWeb, nowMs: AppModel.now())
-                browser.navigate(page.tab, fallback)
-              }
-            }
-          }
-        case .running: EmptyView()
         }
+      case .running: EmptyView()
       }
     }
-    .task(id: revision) { if page.status == .checking { await page.check() } }
   }
 }

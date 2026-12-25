@@ -7,6 +7,11 @@ extension Strings {
   func sheetWords(_ title: String) -> SheetWords {
     SheetWords(close: t("sheet.close", ["title": title]), back: t("sheet.back"), selected: t("sheet.selected"))
   }
+
+  /// The zoom control's words where it changes one site's zoom; the percentage goes back to Bay's own.
+  func zoomWords(usual: Int) -> ZoomWords {
+    ZoomWords(smaller: t("site.zoom.out"), larger: t("site.zoom.in"), reset: t("site.zoom.reset", ["size": "\(usual)"]))
+  }
 }
 
 /// Everything about a space in one sheet, as the desktop's space settings: its name, its colour, its emoji (from the

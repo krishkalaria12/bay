@@ -115,11 +115,13 @@ final class TabDrop: ObservableObject {
   func drop(_ tab: BrowserTab, onto space: String?, browser: BrowserModel) {
     defer { cancel() }
     if let space {
+      Haptics.commit()
       browser.moveTab(tab, to: space)
       return
     }
     guard source == tab.id, let target else { return }
     let app = browser.app
+    Haptics.commit()
     switch target {
     case .pair(let right, let beside):
       guard app.activeTabId == beside else { return }

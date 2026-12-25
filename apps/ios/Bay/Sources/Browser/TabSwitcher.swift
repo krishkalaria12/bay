@@ -2,45 +2,6 @@ import BayCore
 import BayDesign
 import SwiftUI
 
-/// A space's colour: its glyph, its dot in the bar and the wash at the top of its page.
-func spaceColor(_ color: SpaceColor) -> Color {
-  switch color {
-  case .gray: return Color(RGBA(0x9C, 0xA3, 0xAF))
-  case .blue: return Color(RGBA(0x3B, 0x82, 0xF6))
-  case .green: return Color(RGBA(0x22, 0xC5, 0x5E))
-  case .orange: return Color(RGBA(0xF9, 0x73, 0x16))
-  case .red: return Color(RGBA(0xEF, 0x44, 0x44))
-  case .violet: return Color(RGBA(0x8B, 0x5C, 0xF6))
-  }
-}
-
-/// A space's name as the user sees it: the first space shows in the current language while it keeps its first name.
-@MainActor func spaceName(_ space: BrowserSpace, _ strings: Strings) -> String {
-  space.id == "personal" && space.name == "Personal" ? strings.t("space.personal") : space.name
-}
-
-/// A space's mark: its emoji, or its first letter on its colour in a rounded square.
-struct SpaceGlyph: View {
-  let space: BrowserSpace
-  let name: String
-  let size: CGFloat
-
-  var body: some View {
-    Group {
-      if let icon = space.icon {
-        Text(verbatim: icon).font(.system(size: size * 0.82)).frame(width: size, height: size)
-      } else {
-        Text(verbatim: String(name.trimmingCharacters(in: .whitespaces).first ?? "•").uppercased())
-          .font(.system(size: size * 0.5, weight: .bold))
-          .foregroundColor(.white)
-          .frame(width: size, height: size)
-          .background(spaceColor(space.color), in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
-      }
-    }
-    .accessibilityHidden(true)
-  }
-}
-
 /// A scroll view clamps its offset immediately when a grid loses a row. Release that
 /// row's height over the same animation as the cards moving into their new slots.
 private struct TabGridHeight: AnimatableModifier {
@@ -56,16 +17,6 @@ private struct TabGridHeight: AnimatableModifier {
 
   func body(content: Content) -> some View {
     content.padding(.bottom, max(0, animatableData - rows) * pitch)
-  }
-}
-
-/// Drive the fade from the grid's interpolated value. A separate layer animation
-/// on a reused lazy cell can briefly restore the old alpha as it completes.
-private struct RestoredCardOpacity: AnimatableModifier {
-  nonisolated var animatableData: Double
-
-  func body(content: Content) -> some View {
-    content.opacity(animatableData)
   }
 }
 
@@ -208,11 +159,11 @@ struct TabSwitcher: View {
         .offset(x: shift)
         if shift != 0, let index {
           if index > 0 {
-            SpacePreview(space: spaces[index - 1], cardWidth: cardWidth, cardHeight: cardHeight, gap: Self.gap, columns: Self.columns)
+            NeighbourSpace(space: spaces[index - 1], cardWidth: cardWidth, cardHeight: cardHeight, gap: Self.gap, columns: Self.columns)
               .offset(x: shift - geometry.size.width)
           }
           if index < spaces.count - 1 {
-            SpacePreview(space: spaces[index + 1], cardWidth: cardWidth, cardHeight: cardHeight, gap: Self.gap, columns: Self.columns)
+            NeighbourSpace(space: spaces[index + 1], cardWidth: cardWidth, cardHeight: cardHeight, gap: Self.gap, columns: Self.columns)
               .offset(x: shift + geometry.size.width)
           }
         }
@@ -393,7 +344,7 @@ struct TabSwitcher: View {
           withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { shift = 0 }
           return
         }
-        Haptics.tick()
+        Haptics.commit()
         withAnimation(.easeOut(duration: 0.2)) { shift = dx < 0 ? -width : width }
         // Once the next space covers the screen it becomes the one showing, in place.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
@@ -572,7 +523,6 @@ struct TabSwitcher: View {
         BayText(strings.t(cardDrag.source == nil ? "tabs.pinned" : "tabGroup.drop"), variant: .footnote, weight: .medium, tone: .overWallpaper)
         Spacer(minLength: 0)
         Button {
-          Haptics.press()
           naming = .new
         } label: {
           BayIconView(.add, size: IconSize.inline, color: BayColor.muted).frame(width: 44, height: 32).contentShape(Rectangle())
@@ -636,7 +586,7 @@ struct TabSwitcher: View {
     // Solid while it's carried, so the row it passes over doesn't show through.
     .background(lifted ? BayColor.surface : .clear, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
     .scaleEffect(lifted ? 1.03 : 1)
-    .shadow(color: .black.opacity(lifted ? 0.2 : 0), radius: 10, y: 5)
+    .elevation(.lifted, shown: lifted)
     .contentShape(Rectangle())
     .background(frame("folder:\(folder.id)"))
     .offset(y: lifted ? folderLift : 0)
@@ -678,12 +628,11 @@ struct TabSwitcher: View {
         guard case .second(true, let drag) = value else { return }
         heldRow = folder.id
         guard let drag else {
-          Haptics.press()
+          Haptics.tick()
           return
         }
         if draggingFolder == nil, abs(drag.translation.height) > 8 {
           draggingFolder = folder.id
-          Haptics.tick()
         }
         guard draggingFolder == folder.id else { return }
         folderLift = drag.translation.height
@@ -692,7 +641,7 @@ struct TabSwitcher: View {
         }.map { String($0.key.dropFirst("folder:".count)) }
         if over != folderTarget {
           folderTarget = over
-          if over != nil { UISelectionFeedbackGenerator().selectionChanged() }
+          if over != nil { Haptics.selection() }
         }
       }
       .onEnded { value in
@@ -702,6 +651,7 @@ struct TabSwitcher: View {
           return
         }
         if let target = folderTarget {
+          Haptics.commit()
           let from = app.folders.firstIndex { $0.id == folder.id } ?? 0
           let to = app.folders.firstIndex { $0.id == target } ?? 0
           browser.moveFolder(folder.id, beside: target, after: from < to)
@@ -734,7 +684,7 @@ struct TabSwitcher: View {
       in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous)
     )
     .scaleEffect(lifted ? 1.03 : 1)
-    .shadow(color: .black.opacity(lifted ? 0.2 : 0), radius: 10, y: 5)
+    .elevation(.lifted, shown: lifted)
     .contentShape(Rectangle())
     .background(frame("pin:\(row.id)"))
     .tabTarget(.pin(row.id))
@@ -769,12 +719,11 @@ struct TabSwitcher: View {
         guard case .second(true, let drag) = value else { return }
         heldRow = row.id
         guard let drag else {
-          Haptics.press()
+          Haptics.tick()
           return
         }
         if draggingPin == nil, abs(drag.translation.height) > 8 {
           draggingPin = row.id
-          Haptics.tick()
         }
         guard draggingPin == row.id else { return }
         pinLift = drag.translation.height
@@ -782,7 +731,7 @@ struct TabSwitcher: View {
         let over = card ? "unpin" : pinFrames.first { $0.key != "pin:\(row.id)" && $0.value.contains(drag.location) }?.key
         if over != pinTarget {
           pinTarget = over
-          if over != nil { UISelectionFeedbackGenerator().selectionChanged() }
+          if over != nil { Haptics.selection() }
         }
       }
       .onEnded { value in
@@ -791,7 +740,10 @@ struct TabSwitcher: View {
           pinActions = row
           return
         }
-        if let pinTarget { drop(row, on: pinTarget, visible: visible) }
+        if let pinTarget {
+          Haptics.commit()
+          drop(row, on: pinTarget, visible: visible)
+        }
         finishPinDrag()
       }
   }
@@ -861,7 +813,6 @@ struct TabSwitcher: View {
       }
       if count > 1 && browser.tabSelection == nil {
         Button {
-          Haptics.tick()
           browser.archiveAll()
         } label: {
           BayText(strings.t("tabs.clear"), variant: .footnote, weight: .medium, tone: .overWallpaper)
@@ -876,7 +827,6 @@ struct TabSwitcher: View {
   }
 
   private func unpin(_ site: PinnedSite) {
-    Haptics.tick()
     browser.unpin(site)
   }
 }
@@ -986,380 +936,6 @@ struct FolderNameField: View {
     onDone(trimmed.isEmpty ? nil : trimmed)
   }
 }
-
-/// A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its site below. Swiped left
-/// it goes to the archive; swiped right it closes for good, as the close button does.
-private struct TabCard: View {
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @State private var dismissing = false
-  @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  @Environment(\.colorScheme) private var scheme
-  let tab: BrowserTab
-  let index: Int
-  let count: Int
-  let width: CGFloat
-  let height: CGFloat
-  let active: Bool
-  @ObservedObject var browser: BrowserModel
-  let groupColor: Color?
-  @ObservedObject var cardDrag: TabDrop
-  @GestureState private var carrying = false
-
-  private var selectable: Bool { !tab.private && !tab.url.isEmpty }
-  private var selecting: Bool { browser.tabSelection != nil }
-  private var marked: Bool { browser.tabSelection?.contains(tab.id) ?? active }
-
-  /// How far the card has been swiped sideways, following the finger.
-  @State private var slide: CGFloat = 0
-  /// A sideways swipe is under way: its lift, which lands on the card that moved with the finger, isn't a tap.
-  @State private var swiping = false
-  @State private var held = false
-  /// Keep the lifted card under the finger even as edge scrolling moves its slot.
-  @State private var carried: CGSize?
-  @State private var liftOrigin: CGPoint = .zero
-  /// Where the card sits on screen, so the page can grow out of it.
-  @State private var frame: CGRect = .zero
-
-  private var offset: CGSize {
-    guard let carried else { return CGSize(width: slide, height: 0) }
-    return CGSize(width: carried.width + liftOrigin.x - frame.minX, height: carried.height + liftOrigin.y - frame.minY)
-  }
-
-  private var carryingOverTarget: Bool {
-    carried != nil && (cardDrag.target != nil || browser.cardDropSpace != nil)
-  }
-
-  var body: some View {
-    let title = tab.title.isEmpty ? (tab.url.isEmpty ? strings.t("tabs.newTab") : displayUrl(url: tab.url)) : tab.title
-    let percent = browser.readingPercent(tab)
-    let position = strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])
-    let site = tab.url.isEmpty ? title : String(displayUrl(url: tab.url).replacingOccurrences(of: "www.", with: "", options: .anchored).split(separator: "/").first ?? "")
-    VStack(alignment: .leading, spacing: Space.xs) {
-      ZStack(alignment: .topTrailing) {
-        Button {
-          // Held, the card opened the pin sheet instead; swiped, it closed or came back.
-          if held {
-            held = false
-          } else if !swiping && !dismissing {
-            if selecting {
-              if selectable { browser.toggleSelection([tab.id]) }
-            } else {
-              browser.pick(tab, frame: frame)
-            }
-          }
-        } label: {
-          picture
-            .frame(width: width, height: height)
-            .overlay(alignment: .bottomLeading) {
-              if percent > 0 {
-                Capsule().fill(BayColor.accent)
-                  .frame(width: (width - 2 * Space.md) * CGFloat(percent) / 100, height: 3)
-                  .background(Color.black.opacity(0.12), in: Capsule())
-                  .padding(Space.md)
-                  .allowsHitTesting(false)
-              }
-            }
-            .background(tab.private ? Color(RGBA(0x17, 0x17, 0x17)) : (scheme == .dark ? Color(RGBA(0x17, 0x17, 0x17)) : .white))
-            .clipShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
-            .overlay(
-              RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
-                .stroke(marked ? BayColor.accent : groupColor ?? BayColor.hairline, lineWidth: marked ? 2.5 : groupColor == nil ? 1 / UIScreen.main.scale : 2))
-            .overlay {
-              if cardDrag.target == .card(tab.id) {
-                RoundedRectangle(cornerRadius: Radius.tile).fill(BayColor.accent.opacity(0.26))
-                  .overlay(Image(systemName: "square.stack.fill").font(.title).foregroundColor(.white).shadow(radius: 4))
-              }
-            }
-        }
-        .buttonStyle(.plain)
-        .simultaneousGesture(hold)
-        // A hold whose lift never reached the card (the finger slid off) doesn't eat the next tap.
-        .onChange(of: browser.panel) { if $0 == nil { held = false } }
-        .scaleEffect(held && carried == nil ? 1.03 : 1)
-        .shadow(color: .black.opacity(carried == nil ? 0.12 : 0.3), radius: carried == nil ? 10 : 18, y: carried == nil ? 4 : 10)
-        .accessibilityLabel(Text(verbatim: selecting ? title : strings.t("tabs.openLabel", ["title": title])))
-        .accessibilityValue(Text(verbatim: percent > 0 ? position + ", " + strings.t("reading.percent", ["percent": "\(percent)"]) : position))
-        .accessibilityAddTraits(marked ? .isSelected : [])
-        // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
-        .modifier(TabSelectAction(tab: tab, title: title, browser: browser) { dismiss(archive: true) })
-        .modifier(MoveToSpaceActions(tab: tab, browser: browser))
-        .accessibilityIdentifier("tab-card-\(index)")
-        #if BAY_LAB
-        .background {
-          if (12...14).contains(index) {
-            MotionProbe(name: "card-\(index)") { [weak browser] in browser?.overlay = .none }
-          }
-        }
-        #endif
-        // While the page shrinks into this card, or grows out of it, the page is the card.
-        .opacity(browser.opening?.id == tab.id || browser.zoom?.tab.id == tab.id ? 0 : 1)
-        if selecting {
-          if selectable {
-            Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-              .font(.title2).foregroundColor(marked ? BayColor.accent : .white)
-              .background(Color.black.opacity(0.42), in: Circle())
-              .padding(Space.sm).allowsHitTesting(false).accessibilityHidden(true)
-          }
-        } else {
-          Button { dismiss(archive: false) } label: {
-            BayIconView(.close, size: 12, color: .white)
-              .frame(width: 22, height: 22)
-              .background(Color.black.opacity(0.45), in: Circle())
-              // The badge stays small on the card; the finger gets the room round it.
-              .frame(width: 34, height: 34)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(Text(verbatim: strings.t("tabs.closeLabel", ["title": title])))
-          .accessibilityIdentifier("tab-close-\(index)")
-        }
-        // The card says it's private already; the badge shows it.
-        if tab.private {
-          BayIconView(.private, size: 12, color: Color(RGBA(0xF4, 0xF4, 0xF5)))
-            .frame(width: 22, height: 22)
-            .background(Color(RGBA(0x17, 0x17, 0x17)), in: Circle())
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .accessibilityIdentifier("tab-private-\(index)")
-        }
-      }
-      HStack(spacing: 4) {
-        if let groupColor { Circle().fill(groupColor).frame(width: 8, height: 8) }
-        if !tab.url.isEmpty { SiteIcon(url: tab.url, size: 14) }
-        BayText(site, variant: .caption, tone: .muted).lineLimit(1)
-      }
-      .accessibilityHidden(true)
-    }
-    .scaleEffect(carried == nil || reduceMotion ? 1 : (carryingOverTarget ? 0.6 : 0.86), anchor: .center)
-    .scaleEffect(dismissing && slide == 0 && !reduceMotion ? 0.9 : 1)
-    .offset(offset)
-    .zIndex(carried != nil || slide != 0 ? 1 : 0)
-    .opacity(dismissing ? 0 : selecting && !selectable ? 0.45 : carryingOverTarget ? 0.72 : 1)
-    .disabled(selecting && !selectable)
-    .onChange(of: carrying) { moving in
-      if !moving {
-        DispatchQueue.main.async {
-          if cardDrag.source == tab.id || cardDrag.source == nil {
-            cardDrag.cancel()
-            browser.cardDragged(to: nil)
-          }
-          carried = nil
-          if browser.panel == nil { held = false }
-        }
-      }
-    }
-    // Keep the slot stationary for the parent space gesture, even when the card moves past the finger's starting point.
-    .background(GeometryReader { geometry in
-      let slot = CGRect(origin: geometry.frame(in: .global).origin, size: CGSize(width: width, height: height))
-      Color.clear
-        .preference(key: TabTargetFrames.self, value: selectable ? [.card(tab.id): slot] : [:])
-        .onAppear {
-          frame = slot
-          browser.cardFrames[tab.id] = slot
-        }
-        .onChange(of: slot) {
-          frame = $0
-          browser.cardFrames[tab.id] = $0
-        }
-        .onDisappear { browser.cardFrames[tab.id] = nil }
-    })
-    .allowsHitTesting(!dismissing)
-    .accessibilityHidden(dismissing)
-    // Swiped left, the card goes off that side and the tab goes to the archive; swiped right, it closes for good, as the
-    // close button does. Short of far enough it comes back. Up and down scroll the tabs.
-    .simultaneousGesture(
-      DragGesture(minimumDistance: 16, coordinateSpace: .global)
-        .onChanged { value in
-          guard !selecting, !dismissing, !held, abs(value.translation.width) > abs(value.translation.height) else { return }
-          swiping = true
-          slide = value.translation.width
-        }
-        .onEnded { value in
-          guard !selecting, !dismissing, !held, slide != 0 else { return }
-          // After the lift's tap has gone by.
-          DispatchQueue.main.async { swiping = false }
-          let dx = value.translation.width
-          let flung = value.predictedEndTranslation.width
-          guard abs(dx) > abs(value.translation.height),
-                abs(dx) > width * 0.4 || (abs(flung) > width && flung * dx > 0) else {
-            withAnimation(reduceMotion ? nil : Motion.settle.animation) { slide = 0 }
-            return
-          }
-          // Carry the release momentum out on the same side, even after a drag longer than the usual exit.
-          let travel = max(width * 1.6, abs(dx) + width * 0.35)
-          let momentum = max(0, (flung - dx) * (dx > 0 ? 1 : -1)) / width
-          dismiss(archive: dx < 0, target: dx > 0 ? travel : -travel, duration: max(0.1, 0.18 - Double(momentum) * 0.04))
-        })
-  }
-
-  @ViewBuilder private var picture: some View {
-    if let snapshot = tab.snapshot {
-      FileImage(uri: snapshot, points: max(width, height)) { image in
-        image.resizable().scaledToFill().frame(width: width, height: height, alignment: .top).clipped()
-      } placeholder: { failed in
-        if failed, !tab.url.isEmpty { SiteIcon(url: tab.url, size: 32) } else { Color.clear }
-      }
-    } else if !tab.url.isEmpty {
-      SiteIcon(url: tab.url, size: 32)
-    } else {
-      // A new tab shows the start page, so its card shows the wallpaper.
-      ZStack(alignment: .bottom) {
-        if !tab.private { WallpaperView(id: app.preferences.wallpaper) }
-        BayIconView(.add, size: IconSize.small, color: BayColor.muted).padding(.bottom, Space.md)
-      }
-    }
-  }
-
-  private func dismiss(archive: Bool, target: CGFloat = 0, duration: Double = 0.14) {
-    guard !dismissing else { return }
-    Haptics.tick()
-    let duration = reduceMotion ? 0.1 : duration
-    withAnimation(.easeOut(duration: duration)) {
-      dismissing = true
-      if !reduceMotion { slide = target }
-    }
-    DispatchQueue.main.asyncAfter(deadline: .now() + duration) {
-      guard app.allTabs.contains(where: { $0.id == tab.id }) else { return }
-      if archive { browser.archive(tab.id) } else { browser.discard(tab.id) }
-    }
-  }
-
-  /// Holding the card: let go where it was for its sheet (pinning it, its space); moved, it follows the finger, and
-  /// let go over a space in the bar below, the tab moves there.
-  private var hold: some Gesture {
-    LongPressGesture(minimumDuration: 0.45)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .global))
-      .updating($carrying) { value, state, _ in
-        if case .second(true, _) = value { state = true }
-      }
-      .onChanged { value in
-        guard !selecting, case .second(true, let drag) = value else { return }
-        if !held {
-          held = true
-          Haptics.tick()
-        }
-        guard let drag else { return }
-        if carried == nil {
-          guard hypot(drag.translation.width, drag.translation.height) >= 10 else { return }
-          liftOrigin = frame.origin
-        }
-        carried = drag.translation
-        browser.cardDragged(to: drag.location)
-        cardDrag.track(tab, at: drag.location)
-      }
-      .onEnded { value in
-        guard !selecting, case .second(true, _) = value else { return }
-        let target = browser.cardDropSpace
-        browser.cardDragged(to: nil)
-        if carried == nil {
-          browser.showPinMenu(tab)
-          return
-        }
-        cardDrag.drop(tab, onto: target, browser: browser)
-        withAnimation(reduceMotion ? nil : Motion.settle.animation) { carried = nil }
-        // The lift's tap, if it reached the card, is the hold's.
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { held = false }
-      }
-  }
-}
-
-private struct TabSelectAction: ViewModifier {
-  @EnvironmentObject private var strings: Strings
-  let tab: BrowserTab
-  let title: String
-  @ObservedObject var browser: BrowserModel
-  let archive: () -> Void
-
-  @ViewBuilder func body(content: Content) -> some View {
-    if browser.tabSelection != nil {
-      content
-    } else {
-      let actions = content.accessibilityAction(
-        named: Text(verbatim: strings.t("tabs.archiveLabel", ["title": title])), archive)
-      if !tab.private && !tab.url.isEmpty {
-        actions.accessibilityAction(named: Text(verbatim: strings.t("tabGroup.select"))) {
-          browser.tabSelection = [tab.id]
-        }
-      } else {
-        actions
-      }
-    }
-  }
-}
-
-/// VoiceOver can't carry a card to a space, so each card offers the other spaces to move its tab to.
-private struct MoveToSpaceActions: ViewModifier {
-  @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  let tab: BrowserTab
-  @ObservedObject var browser: BrowserModel
-
-  func body(content: Content) -> some View {
-    app.spaces.filter { $0.id != tab.spaceId && browser.tabSelection == nil }.reduce(AnyView(content)) { view, space in
-      AnyView(view.accessibilityAction(named: Text(verbatim: strings.t("tabs.moveToSpace", ["name": spaceName(space, strings)]))) {
-        browser.moveTab(tab, to: space.id)
-      })
-    }
-  }
-}
-
-/// A space beside the one showing while a swipe pulls it in: its name and its tabs' pictures, drawn only.
-private struct SpacePreview: View {
-  @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  @Environment(\.colorScheme) private var scheme
-  let space: BrowserSpace
-  let cardWidth: CGFloat
-  let cardHeight: CGFloat
-  let gap: CGFloat
-  let columns: Int
-
-  var body: some View {
-    let name = spaceName(space, strings)
-    // Private tabs stay out of sight, as they do in their own space's page until it shows.
-    let tabs = app.allTabs.filter { $0.spaceId == space.id && !$0.private }.prefix(8)
-    VStack(alignment: .leading, spacing: Space.lg) {
-      HStack(spacing: Space.sm) {
-        SpaceGlyph(space: space, name: name, size: 30)
-        BayText(name, variant: .title).lineLimit(1)
-        Spacer(minLength: 0)
-      }
-      .frame(minHeight: 44)
-      LazyVGrid(columns: Array(repeating: GridItem(.fixed(cardWidth), spacing: gap), count: columns), alignment: .leading, spacing: Space.lg) {
-        ForEach(Array(tabs), id: \.id) { tab in
-          picture(tab)
-            .frame(width: cardWidth, height: cardHeight)
-            .background(scheme == .dark ? Color(RGBA(0x17, 0x17, 0x17)) : .white)
-            .clipShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous).stroke(BayColor.hairline, lineWidth: 1 / UIScreen.main.scale))
-            .shadow(color: .black.opacity(0.12), radius: 10, y: 4)
-        }
-      }
-    }
-    .padding(.horizontal, Space.gutter)
-    .padding(.top, Space.sm)
-    .frame(maxWidth: .infinity, alignment: .leading)
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
-  }
-
-  @ViewBuilder private func picture(_ tab: BrowserTab) -> some View {
-    if let snapshot = tab.snapshot {
-      FileImage(uri: snapshot, points: max(cardWidth, cardHeight)) { image in
-        image.resizable().scaledToFill().frame(width: cardWidth, height: cardHeight, alignment: .top).clipped()
-      } placeholder: { failed in
-        if failed, !tab.url.isEmpty { SiteIcon(url: tab.url, size: 32) } else { Color.clear }
-      }
-    } else if !tab.url.isEmpty {
-      SiteIcon(url: tab.url, size: 32)
-    } else {
-      WallpaperView(id: app.preferences.wallpaper)
-    }
-  }
-}
-
 
 private struct FolderFrames: PreferenceKey {
   static let defaultValue: [String: CGRect] = [:]

@@ -37,7 +37,7 @@ struct PageRequestPanel: View {
           Toggle(isOn: $save) {
             BayText(strings.t("pageRequest.savePassword", ["host": host.isEmpty ? strings.t("pageRequest.thisSite") : host]), variant: .subhead)
           }
-          .tint(BayColor.accent)
+          .baySwitch(isOn: save)
           .frame(minHeight: 44)
           .accessibilityIdentifier("page-request-save-password")
         }

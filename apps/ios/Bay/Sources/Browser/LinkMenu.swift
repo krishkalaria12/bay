@@ -28,12 +28,15 @@ struct LinkMenu: View {
   @State private var answer: String??
 
   var body: some View {
-    if choosingSpace, let domain = routeDomain {
-      SpaceRoutes(domain: domain, back: { choosingSpace = false }, close: close, open: { id in
-        open(background: false, destination: id)
-      })
-    } else {
-      menu
+    let domain = choosingSpace ? routeDomain : nil
+    SheetLevels(domain, depth: domain == nil ? 0 : 1) {
+      if let domain {
+        SpaceRoutes(domain: domain, back: { choosingSpace = false }, close: close, open: { id in
+          open(background: false, destination: id)
+        })
+      } else {
+        menu
+      }
     }
   }
 
@@ -92,7 +95,7 @@ struct LinkMenu: View {
             action: { open(background: true, destination: destinationSpace?.id) })
           if routeDomain != nil && app.spaces.count > 1 {
             RowDivider()
-            ActionRow(strings.t("routes.choose"), testID: "link-choose-space", icon: .globe, chevron: true) { choosingSpace = true }
+            ActionRow(strings.t("routes.choose"), testID: "link-choose-space", icon: .globe, choice: true) { choosingSpace = true }
           }
           RowDivider()
           ActionRow(strings.t("linkMenu.copyLink"), testID: "link-copy", icon: .link, action: act { browser.copy(link.url) })

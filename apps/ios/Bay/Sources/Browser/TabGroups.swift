@@ -65,7 +65,6 @@ extension BrowserModel {
                                   title: title, color: color, collapsed: collapsed)
     if editTabs(action, strings.t("tabGroup.updated")) {
       tabSelection = nil
-      Haptics.tick()
       app.telemetry.browserAction(action: .tabGroupEdit, nowMs: AppModel.now())
     }
   }
@@ -87,7 +86,6 @@ extension BrowserModel {
                                 folderId: folder, beside: beside, after: after)
     guard editTabs(action, text) else { return }
     if let folder { pinFolderToggles[folder] = true }
-    Haptics.tick()
     tabSelection = nil
     app.telemetry.browserAction(action: dropped ? .pinDrop : .tabBatchEdit, nowMs: AppModel.now())
   }

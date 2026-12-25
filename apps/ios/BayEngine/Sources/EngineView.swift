@@ -1248,7 +1248,7 @@ extension EngineView {
         UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.webView.transform = .identity }
         return
       }
-      UIImpactFeedbackGenerator(style: .light).impactOccurred()
+      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
       if possible {
         UIView.animate(withDuration: 0.18, animations: {
           self.webView.transform = CGAffineTransform(translationX: back ? width : -width, y: 0)

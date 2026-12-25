@@ -13,13 +13,6 @@ extension PreferencesUpdate {
   }
 }
 
-/// The page zoom's limits and step, as the store keeps them.
-private enum TextSizeLimits {
-  static let min = 80
-  static let max = 200
-  static let step = 10
-}
-
 /// What a page draws below its rows: the custom engine's field, the wallpapers, the page zoom, joining sync.
 struct DrawnBody: View {
   @ObservedObject var settings: SettingsModel
@@ -191,10 +184,14 @@ private struct TextSizeBody: View {
       .frame(maxWidth: .infinity, alignment: .leading)
       .padding(Space.lg)
       .background(BayColor.surface, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-      HStack(spacing: Space.md) {
-        step(-TextSizeLimits.step, label: strings.t("settings.zoom.out"), id: "text-size-smaller", size: 16, value: value)
-        BayText(strings.percent(value), variant: .headline).frame(width: 64).accessibilityIdentifier("text-size-value")
-        step(TextSizeLimits.step, label: strings.t("settings.zoom.in"), id: "text-size-larger", size: 26, value: value)
+      IndexCard {
+        ControlRow(strings.t("site.zoom"), icon: .textSize) {
+          ZoomControl(
+            percent: value, usual: 100, text: strings.percent(value),
+            words: ZoomWords(smaller: strings.t("settings.zoom.out"), larger: strings.t("settings.zoom.in"), reset: strings.t("settings.zoom.reset")),
+            ids: ("text-size-smaller", "text-size-value", "text-size-larger")
+          ) { app.dispatch(.preferences(update: .textSize(Double($0)))) }
+        }
       }
       if value != 100 {
         RowGroup {
@@ -204,21 +201,6 @@ private struct TextSizeBody: View {
         }
       }
     }
-  }
-
-  private func step(_ delta: Int, label: String, id: String, size: CGFloat, value: Int) -> some View {
-    let next = min(TextSizeLimits.max, max(TextSizeLimits.min, value + delta))
-    return Button {
-      app.dispatch(.preferences(update: .textSize(Double(next))))
-    } label: {
-      BayIconView(.textSize, size: size).frame(maxWidth: .infinity).frame(height: 48)
-        .background(BayColor.surface, in: Capsule())
-    }
-    .buttonStyle(.pressFeedback)
-    .disabled(next == value)
-    .opacity(next == value ? 0.35 : 1)
-    .accessibilityLabel(Text(verbatim: label))
-    .accessibilityIdentifier(id)
   }
 }
 

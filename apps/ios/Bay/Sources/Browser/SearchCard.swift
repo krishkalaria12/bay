@@ -180,8 +180,8 @@ struct SearchCard: View {
   /// Search was opened over a page: to edit its address, or from its bar for a new tab.
   private var overPage: Bool { browser.hasPage && browser.searchKeepsPage }
 
-  private var text: Color { privately ? Color(RGBA(0xF4, 0xF4, 0xF5)) : BayColor.foreground }
-  private var secondary: Color { privately ? Color(RGBA(0xA1, 0xA1, 0xAA)) : BayColor.muted }
+  private var text: Color { privately ? PrivateColor.ink : BayColor.foreground }
+  private var secondary: Color { privately ? PrivateColor.muted : BayColor.muted }
 
   var body: some View {
     let search = addressSearch(query)
@@ -252,7 +252,7 @@ struct SearchCard: View {
       }
       .animation(Motion.settle.animation, value: hasResults ? resultsHeight : 0)
       .background(
-        (privately ? Color(RGBA(0x17, 0x17, 0x17)) : BayColor.background)
+        (privately ? PrivateColor.surface : BayColor.background)
           .clipShape(RoundedCornerShape(radius: SearchSheet.cornerRadius))
           .ignoresSafeArea(edges: .bottom)
       )
@@ -408,7 +408,6 @@ struct SearchCard: View {
   }
 
   private func enter(_ site: SearchScope) {
-    Haptics.press()
     suppressed = true
     remote.cancel()
     flash = true
@@ -634,7 +633,7 @@ struct SearchCard: View {
     typed.foregroundColor = .clear
     var rest = AttributedString(completion)
     rest.foregroundColor = text
-    rest.backgroundColor = privately ? Color.white.opacity(0.18) : Color(RGBA(10, 132, 255, 0.22))
+    rest.backgroundColor = privately ? Color.white.opacity(0.18) : BayColor.accent.opacity(0.22)
     return typed + rest
   }
 
@@ -682,7 +681,6 @@ struct SearchCard: View {
 
   /// The page's row: the field takes its address, selected, and what's chosen opens in its tab.
   private func editPage(_ page: BrowserTab) {
-    Haptics.press()
     browser.editPageAddress()
     address = page.url
     privately = page.private

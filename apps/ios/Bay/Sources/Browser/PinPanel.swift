@@ -178,12 +178,12 @@ struct PinPanel: View {
   private func chip(_ label: String, icon: BayIcon?, selected: Bool, id: String, action: @escaping () -> Void) -> some View {
     Button(action: action) {
       HStack(spacing: Space.xs) {
-        if let icon { BayIconView(icon, size: IconSize.inline, color: selected ? .white : BayColor.foreground) }
-        BayText(label, variant: .subhead, weight: .medium, color: selected ? .white : BayColor.foreground).lineLimit(1)
+        if let icon { BayIconView(icon, size: IconSize.inline, color: selected ? BayColor.accentForeground : BayColor.foreground) }
+        BayText(label, variant: .subhead, weight: .medium, color: selected ? BayColor.accentForeground : BayColor.foreground).lineLimit(1)
       }
       .padding(.horizontal, Space.md)
       .frame(height: 36)
-      .background(selected ? BayColor.accent : BayColor.fill, in: Capsule())
+      .background(selected ? BayColor.accentFill : BayColor.fill, in: Capsule())
     }
     .buttonStyle(.pressFeedback)
     .accessibilityAddTraits(selected ? .isSelected : [])
@@ -234,7 +234,7 @@ private struct PinKindPicker: View {
       BayText(label, variant: .subhead, weight: selected ? .semibold : .medium).lineLimit(1)
         .frame(maxWidth: .infinity, minHeight: 36)
         .background(selected ? BayColor.surface : .clear, in: Capsule())
-        .shadow(color: .black.opacity(selected ? 0.12 : 0), radius: 4, y: 1)
+        .elevation(.floating, shown: selected)
         .contentShape(Capsule())
     }
     .buttonStyle(.plain)

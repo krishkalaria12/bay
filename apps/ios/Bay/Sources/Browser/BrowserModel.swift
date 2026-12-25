@@ -786,7 +786,6 @@ final class BrowserModel: ObservableObject {
   /// `announce` false where the screen already shows the space (the bookmarks drawer).
   func switchSpace(_ id: String, announce: Bool = true) {
     guard id != app.activeSpaceId, let space = app.spaces.first(where: { $0.id == id }) else { return }
-    Haptics.tick()
     selectSpace(id)
     if announce { showTopNote(TopNote(text: spaceName(space, strings), space: space)) }
   }
@@ -871,7 +870,7 @@ final class BrowserModel: ObservableObject {
       return
     }
     guard let target else {
-      Haptics.press()
+      Haptics.commit()
       withAnimation(.spring(response: 0.26, dampingFraction: 1)) { swipeOffset = -width }
       settle(after: 0.24) { [weak self] in
         guard let self else { return }
@@ -883,7 +882,7 @@ final class BrowserModel: ObservableObject {
       }
       return
     }
-    Haptics.press()
+    Haptics.commit()
     withAnimation(.spring(response: 0.26, dampingFraction: 1)) { swipeOffset = distance < 0 ? -width : width }
     settle(after: 0.24) { [weak self] in
       guard let self else { return }
@@ -1380,14 +1379,12 @@ final class BrowserModel: ObservableObject {
 
   /// Puts a pinned folder before the folder `beside`, or after it when `after`.
   func moveFolder(_ id: String, beside: String, after: Bool) {
-    Haptics.tick()
     editTabs(.moveFolder(id: id, beside: beside, after: after), strings.t("toast.folderMoved"))
   }
 
   /// Makes a pin an Essential or a pinned row, in `folderId` or loose, and beside the pin `beside` when it was dropped
   /// on one (after it when `after`).
   func movePin(_ site: PinnedSite, kind: PinKind, folderId: String?, beside: String? = nil, after: Bool = false) {
-    Haptics.tick()
     editTabs(.movePin(id: site.id, kind: kind, folderId: folderId, beside: beside, after: after), strings.t("toast.pinMoved"))
   }
 
@@ -1399,7 +1396,6 @@ final class BrowserModel: ObservableObject {
   /// Private moves have no Undo history.
   func commitMoveTab(_ tab: BrowserTab, to spaceId: String) {
     guard tab.spaceId != spaceId, let space = app.spaces.first(where: { $0.id == spaceId }) else { return }
-    Haptics.press()
     let action = Action.moveTab(id: tab.id, spaceId: spaceId, folderId: nil)
     let text = strings.t("tabs.movedTo", ["space": spaceName(space, strings)])
     if tab.private {
@@ -1419,7 +1415,7 @@ final class BrowserModel: ObservableObject {
   func cardDragged(to point: CGPoint?) {
     let over = point.flatMap { point in spaceDropFrames.first { $0.value.insetBy(dx: -6, dy: -14).contains(point) }?.key }
     if over != cardDropSpace {
-      if over != nil { UISelectionFeedbackGenerator().selectionChanged() }
+      if over != nil { Haptics.selection() }
       cardDropSpace = over
     }
   }
@@ -1432,7 +1428,6 @@ final class BrowserModel: ObservableObject {
   /// The pin sheet for a held tab card. Private and blank tabs have nothing to pin.
   func showPinMenu(_ tab: BrowserTab) {
     guard !tab.private, !tab.url.isEmpty else { return }
-    Haptics.tick()
     pinTab = tab
     panel = .pin
   }
@@ -1443,7 +1438,6 @@ final class BrowserModel: ObservableObject {
     let current = pinForTab(tab)
     guard let kind else {
       if let current {
-        Haptics.tick()
         unpin(current)
       }
       return
@@ -1452,7 +1446,6 @@ final class BrowserModel: ObservableObject {
       guard current.kind != kind || current.folderId != folderId else { return }
       movePin(current, kind: kind, folderId: folderId)
     } else {
-      Haptics.tick()
       editTabs(.pinTabs(ids: [tab.id], pinIds: [UUID().uuidString], kind: kind, folderId: folderId, beside: nil, after: false), strings.t("toast.pinned"))
     }
   }
@@ -1460,7 +1453,6 @@ final class BrowserModel: ObservableObject {
   /// A copy of a tab beside it, in the background.
   func duplicate(_ tab: BrowserTab) {
     guard !tab.url.isEmpty else { return }
-    Haptics.tick()
     openTab(tab.url, privately: tab.private, background: true)
   }
 
@@ -2234,19 +2226,16 @@ extension BrowserModel {
   func togglePin() {
     guard let tab = activeTab, !tab.private else { return }
     if let pin = pinForTab(tab) {
-      Haptics.tick()
       unpin(pin)
     } else if !app.folders.isEmpty {
       showPinMenu(tab)
     } else {
-      Haptics.tick()
       editTabs(.pinTabs(ids: [tab.id], pinIds: [UUID().uuidString], kind: .essential, folderId: nil, beside: nil, after: false), strings.t("toast.pinned"))
     }
   }
 
   func toggleBookmark() {
     guard let tab = activeTab, !tab.url.isEmpty else { return }
-    Haptics.tick()
     let bookmarked = isBookmarked
     app.dispatch(
       .toggleBookmark(

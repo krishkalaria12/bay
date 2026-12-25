@@ -60,8 +60,8 @@ struct SpaceTransfer: View {
         show(document.flatMap { app.store.previewSpaceImport(document: $0) }, exporting: false)
       }
     }
-    .sheet(item: $review, onDismiss: { if file != nil { saving = true } }) { item in
-      confirmation(item)
+    .baySheet(isPresented: Binding(get: { review != nil }, set: { if !$0 { review = nil } }), onClosed: { if file != nil { saving = true } }) {
+      if let review { confirmation(review) }
     }
     .fileExporter(isPresented: $saving, document: file, contentType: .json, defaultFilename: "Bay Space") { result in
       file = nil
@@ -96,10 +96,9 @@ struct SpaceTransfer: View {
       "groups": String(p.groups), "layouts": String(p.layouts), "skipped": String(p.skipped),
       "flattened": String(p.flattened)
     ])
-    return VStack(spacing: Space.md) {
-      ScrollView {
+    return PanelSheet(title: p.name, testID: "space-transfer", words: strings.sheetWords(p.name), onClose: { review = nil }) {
+      VStack(spacing: Space.md) {
         LazyVStack(alignment: .leading, spacing: Space.md) {
-          BayText(p.name, variant: .title)
           BayText(summary, variant: .subhead, tone: .muted)
           BayText(strings.t(item.exporting ? "spaceTransfer.share" : "spaceTransfer.copy"))
           if !p.review.isEmpty {
@@ -111,22 +110,22 @@ struct SpaceTransfer: View {
             ForEach(p.addresses.indices, id: \.self) { BayText(p.addresses[$0], variant: .footnote) }
           }
         }
-      }
-      RowGroup {
-        ActionRow(strings.t(item.exporting ? "save.done" : "spaceTransfer.add"), testID: "space-transfer-confirm") {
-          if item.exporting {
-            file = SpaceFile(p.document)
-          } else if app.store.importSpace(document: p.document, expectedName: p.name, now: AppModel.now()) {
-            status = "spaceTransfer.done"
-            app.telemetry.browserAction(action: .spaceImport, nowMs: AppModel.now())
-          } else {
-            status = "spaceTransfer.error"
+        RowGroup {
+          ActionRow(strings.t(item.exporting ? "save.done" : "spaceTransfer.add"), testID: "space-transfer-confirm") {
+            if item.exporting {
+              file = SpaceFile(p.document)
+            } else if app.store.importSpace(document: p.document, expectedName: p.name, now: AppModel.now()) {
+              status = "spaceTransfer.done"
+              app.telemetry.browserAction(action: .spaceImport, nowMs: AppModel.now())
+            } else {
+              status = "spaceTransfer.error"
+            }
+            review = nil
           }
-          review = nil
+          RowDivider()
+          ActionRow(strings.t("tabs.cancel"), testID: "space-transfer-cancel") { review = nil }
         }
-        RowDivider()
-        ActionRow(strings.t("tabs.cancel"), testID: "space-transfer-cancel") { review = nil }
       }
-    }.padding(Space.lg)
+    }
   }
 }

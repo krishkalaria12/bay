@@ -1,6 +1,11 @@
 import SwiftUI
 
 extension View {
+  /// The shadow under something that floats; none while `shown` is false (a row nobody has picked up).
+  public func elevation(_ elevation: Elevation, shown: Bool = true) -> some View {
+    shadow(color: .black.opacity(shown ? elevation.opacity : 0), radius: elevation.radius, y: elevation.y)
+  }
+
   /// Puts Bay's floating surface behind the view: Liquid Glass on iOS 26, a thin material before it.
   public func baySurface(radius: CGFloat) -> some View {
     modifier(SurfaceModifier(radius: radius))

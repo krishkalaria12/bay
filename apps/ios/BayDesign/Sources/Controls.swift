@@ -40,7 +40,7 @@ public struct PillButton: View {
 
   public var body: some View {
     if #available(iOS 26, *) {
-      Button(action: action) { Text(verbatim: label) }
+      Button(action: action) { Text(verbatim: label).lineLimit(1).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
         .buttonStyle(.glass)
         .controlSize(compact ? .small : .regular)
     } else {
@@ -104,7 +104,7 @@ public struct GlassIconButton: View {
   }
 }
 
-/// A full-width action at the foot of a sheet: filled with the danger colour when it ends something.
+/// A full-width action at the foot of a sheet; one that ends something is written in the danger colour.
 public struct SheetButton: View {
   public enum Tone: Sendable { case `default`, danger }
   private let label: String
@@ -119,22 +119,15 @@ public struct SheetButton: View {
 
   public var body: some View {
     Button(action: action) {
-      BayText(label, weight: .semibold, color: tone == .danger ? BayColor.accentForeground : BayColor.foreground)
+      BayText(label, weight: .semibold, tone: tone == .danger ? .danger : .default)
         .multilineTextAlignment(.center)
         .padding(.horizontal, Space.lg)
         .padding(.vertical, Space.md)
         .frame(maxWidth: .infinity, minHeight: Row.height)
-        .background(Color.black.opacity(tone == .danger ? Self.deepening : 0), in: shape)
-        .background(tone == .danger ? BayColor.danger : BayColor.fill, in: shape)
+        .background(BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
     }
     .buttonStyle(.pressFeedback)
   }
-
-  private var shape: RoundedRectangle { RoundedRectangle(cornerRadius: Radius.card, style: .continuous) }
-
-  /// How much black goes over the danger colour, which is made to be read on a plain surface: white text on it as it is
-  /// stays under 4.5 to 1.
-  private static let deepening = 0.15
 }
 
 /// How VoiceOver says a switch's state, in the app's language (the design system has no catalog of its own).
@@ -170,8 +163,8 @@ extension View {
   }
 }
 
-/// The system switch, tinted with Bay's accent rather than green. The row around it handles the tap and tells
-/// VoiceOver it is a switch, so the switch itself stays out of the reader.
+/// The system switch in Bay's colours. The row around it handles the tap and tells VoiceOver it is a switch, so the
+/// switch itself stays out of the reader.
 public struct BayToggle: View {
   private let isOn: Bool
 
@@ -182,26 +175,18 @@ public struct BayToggle: View {
   public var body: some View {
     Toggle("", isOn: .constant(isOn))
       .labelsHidden()
-      .tint(BayColor.accent)
+      .baySwitch(isOn: isOn)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }
 }
 
-/// Bay's haptics.
-public enum Haptics {
-  /// One light tick, for a committed action: closing a tab, pinning a site, opening the link menu.
-  public static func tick() {
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-  }
-
-  /// A softer click, for a tap that only moves something on screen.
-  public static func press() {
-    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-  }
-
-  /// A confirmation, for an action that finished: a link sent, a file saved.
-  public static func done() {
-    UINotificationFeedbackGenerator().notificationOccurred(.success)
+extension View {
+  /// Colours a system switch: the accent when on, and a track that shows on any surface when off, where the system's
+  /// own is too pale to read as a control.
+  public func baySwitch(isOn: Bool) -> some View {
+    tint(BayColor.accentFill)
+      // The drawn switch is 2 points wider than the frame it reports.
+      .background(Capsule().fill(isOn ? Color.clear : BayColor.switchOff).padding(.trailing, -2))
   }
 }

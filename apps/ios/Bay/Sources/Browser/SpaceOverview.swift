@@ -11,18 +11,21 @@ struct SpaceOverview: View {
   @State private var destination: BrowserSpace?
 
   var body: some View {
-    let title = strings.t(moving == nil ? "spaces.overview" : "tabGroup.move")
-    PanelSheet(title: title, testID: "space-overview", words: strings.sheetWords(title),
-               onClose: { browser.panel = nil }, onBack: moving == nil ? nil : { back() }) {
-      if let moving {
-        moveOptions(moving)
-      } else {
-        VStack(spacing: Space.md) {
-          ForEach(app.spaces, id: \.id) { space in
-            section(space).panelRow(space.id)
+    let depth = moving == nil ? 0 : destination == nil ? 1 : 2
+    SheetLevels(depth, depth: depth) {
+      let title = strings.t(moving == nil ? "spaces.overview" : "tabGroup.move")
+      PanelSheet(title: title, testID: "space-overview", words: strings.sheetWords(title),
+                 onClose: { browser.panel = nil }, onBack: moving == nil ? nil : { back() }) {
+        if let moving {
+          moveOptions(moving)
+        } else {
+          VStack(spacing: Space.md) {
+            ForEach(app.spaces, id: \.id) { space in
+              section(space).panelRow(space.id)
+            }
           }
+          .panelPosition(browser, panel: "overview")
         }
-        .panelPosition(browser, panel: "overview")
       }
     }
   }

@@ -143,9 +143,9 @@ struct MiniPlayer: View {
 /// What the app switcher shows of Bay over a private page: the private mark on night.
 private struct PrivateCover: View {
   var body: some View {
-    BayIconView(.private, size: 40, color: Color(RGBA(0xF4, 0xF4, 0xF5)).opacity(0.85))
+    BayIconView(.private, size: 40, color: PrivateColor.ink.opacity(0.85))
       .frame(maxWidth: .infinity, maxHeight: .infinity)
-      .background(Color(RGBA(0x0A, 0x0A, 0x0A)).ignoresSafeArea())
+      .background(PrivateColor.surface.ignoresSafeArea())
       .accessibilityHidden(true)
   }
 }
@@ -156,7 +156,7 @@ struct PrivateLockView: View {
   let onUnlock: () -> Void
 
   var body: some View {
-    let ink = Color(RGBA(0xF4, 0xF4, 0xF5))
+    let ink = PrivateColor.ink
     VStack(spacing: Space.lg) {
       BayIconView(.lock, size: 34, color: ink)
       BayText(strings.t("lock.title"), variant: .headline, color: ink).accessibilityAddTraits(.isHeader)
@@ -164,13 +164,13 @@ struct PrivateLockView: View {
         BayText(strings.t("lock.unlock"), color: ink)
           .padding(.horizontal, Space.xl)
           .frame(minHeight: 48)
-          .background(Color.white.opacity(0.15), in: Capsule())
+          .background(PrivateColor.fill, in: Capsule())
       }
       .buttonStyle(.pressFeedback)
       .accessibilityIdentifier("private-unlock")
     }
     .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(Color(RGBA(0x0A, 0x0A, 0x0A)).ignoresSafeArea())
+    .background(PrivateColor.surface.ignoresSafeArea())
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("private-lock")
   }

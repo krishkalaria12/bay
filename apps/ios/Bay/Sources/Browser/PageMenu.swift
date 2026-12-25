@@ -6,9 +6,6 @@ import SwiftUI
 private enum MenuLayout {
   static let addressHeight: CGFloat = 48
   static let tileHeight: CGFloat = 76
-  static let rowHeight: CGFloat = 52
-  static let zoomMin = 80
-  static let zoomMax = 200
 }
 
 /// What to do with the page showing (bar-more), as one floating sheet, in order of use: the address with back, forward,
@@ -20,32 +17,37 @@ struct PageMenu: View {
   @EnvironmentObject private var app: AppModel
   @ObservedObject var browser: BrowserModel
   let onSettings: () -> Void
-  @State private var tools = false
-
+  @State private var page = Page.main
   @State private var outline: BrowserModel.Outline?
-  @State private var showingOutline = false
+
+  private enum Page { case main, tools, outline }
 
   var body: some View {
-    Group {
-      if showingOutline, let outline {
-        let title = strings.t("pageMenu.outline")
-        PanelSheet(title: title, testID: "outline-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { showingOutline = false }) {
-          RowGroup {
-            ForEach(outline.rows.indices, id: \.self) { index in
-              let heading = outline.rows[index]
-              ActionRow(heading.label, testID: "outline-\(index)", inset: Space.lg + CGFloat(min(5, max(0, heading.depth))) * Space.md) {
-                browser.jumpToHeading(outline, index: index)
-              }
-            }
-          }
-        }
-      } else if tools {
-        toolsPage
-      } else {
-        mainPage
+    let shown = page == .outline && outline == nil ? .main : page
+    SheetLevels(shown, depth: shown == .main ? 0 : 1) {
+      switch shown {
+      case .main: mainPage
+      case .tools: toolsPage
+      case .outline: outlinePage
       }
     }
     .loadOutline(browser, into: $outline)
+  }
+
+  @ViewBuilder private var outlinePage: some View {
+    if let outline {
+      let title = strings.t("pageMenu.outline")
+      PanelSheet(title: title, testID: "outline-sheet", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { page = .main }) {
+        RowGroup {
+          ForEach(outline.rows.indices, id: \.self) { index in
+            let heading = outline.rows[index]
+            ActionRow(heading.label, testID: "outline-\(index)", inset: Space.lg + CGFloat(min(5, max(0, heading.depth))) * Space.md) {
+              browser.jumpToHeading(outline, index: index)
+            }
+          }
+        }
+      }
+    }
   }
 
   /// Closes the menu, then does what was picked.
@@ -108,7 +110,7 @@ struct PageMenu: View {
           }
           if outline != nil {
             RowDivider()
-            ActionRow(strings.t("pageMenu.outline"), testID: "page-outline", icon: .file, chevron: true) { showingOutline = true }
+            ActionRow(strings.t("pageMenu.outline"), testID: "page-outline", icon: .file, chevron: true) { page = .outline }
           }
           RowDivider()
           ZoomRow(zoom: zoom, onZoom: browser.setZoom)
@@ -136,7 +138,7 @@ struct PageMenu: View {
           ActionRow(strings.t("pageMenu.settings"), testID: "page-settings", icon: .settings, chevron: true, action: act(onSettings))
         }
         RowGroup {
-          ActionRow(strings.t("pageMenu.tools"), testID: "page-more-tools", icon: .tools, chevron: true) { tools = true }
+          ActionRow(strings.t("pageMenu.tools"), testID: "page-more-tools", icon: .tools, chevron: true) { page = .tools }
         }
       }
       .padding(.top, Space.md)
@@ -161,7 +163,7 @@ struct PageMenu: View {
   private var toolsPage: some View {
     let title = strings.t("pageMenu.tools")
     let hidden = browser.activeHidden.count
-    return PanelSheet(title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { tools = false }) {
+    return PanelSheet(title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil }, onBack: { page = .main }) {
       VStack(spacing: Space.md) {
         RowGroup {
           ActionRow(
@@ -290,14 +292,14 @@ private struct ListRow<Items: View>: View {
           Spacer(minLength: 0)
         }
         .padding(.leading, Space.lg)
-        .frame(minHeight: MenuLayout.rowHeight)
+        .frame(minHeight: Row.height)
         .contentShape(Rectangle())
       }
       .buttonStyle(.pressFeedback)
       .accessibilityIdentifier(testID)
       Menu(content: items) {
         BayIconView(.unfold, size: IconSize.small, color: BayColor.muted)
-          .frame(width: 52, height: MenuLayout.rowHeight)
+          .frame(width: 52, height: Row.height)
           .contentShape(Rectangle())
       }
       .accessibilityLabel(Text(verbatim: label))
@@ -309,38 +311,17 @@ private struct ListRow<Items: View>: View {
 /// Page zoom, a tenth at a time, kept for this site.
 struct ZoomRow: View {
   @EnvironmentObject private var strings: Strings
+  @EnvironmentObject private var app: AppModel
   let zoom: Int
   let onZoom: (Int) -> Void
 
   var body: some View {
-    HStack(spacing: 14) {
-      BayIconView(.textSize, size: IconSize.control)
-      BayText(strings.t("site.zoom"))
-      Spacer(minLength: 0)
-      BayText(strings.percent(zoom), variant: .subhead, tone: .muted).accessibilityIdentifier("page-zoom-value")
-      HStack(spacing: 0) {
-        step("−", id: "page-zoom-out", label: strings.t("site.zoom.out"), disabled: zoom <= MenuLayout.zoomMin, up: false)
-        step("+", id: "page-zoom-in", label: strings.t("site.zoom.in"), disabled: zoom >= MenuLayout.zoomMax, up: true)
-      }
-      .background(BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+    let usual = Int(app.preferences.textSize)
+    ControlRow(strings.t("site.zoom"), icon: .textSize) {
+      ZoomControl(
+        percent: zoom, usual: usual, text: strings.percent(zoom), words: strings.zoomWords(usual: usual),
+        ids: ("page-zoom-out", "page-zoom-value", "page-zoom-in"), change: onZoom)
     }
-    .padding(.leading, Space.lg)
-    .padding(.trailing, Space.sm)
-    .frame(minHeight: MenuLayout.rowHeight + 4)
-  }
-
-  private func step(_ glyph: String, id: String, label: String, disabled: Bool, up: Bool) -> some View {
-    Button {
-      let next = (Int((Double(zoom) / 10).rounded()) * 10) + (up ? 10 : -10)
-      onZoom(min(MenuLayout.zoomMax, max(MenuLayout.zoomMin, next)))
-    } label: {
-      BayText(glyph, weight: .semibold).frame(width: 44, height: 36)
-    }
-    .buttonStyle(.pressFeedback)
-    .disabled(disabled)
-    .opacity(disabled ? 0.35 : 1)
-    .accessibilityLabel(Text(verbatim: label))
-    .accessibilityIdentifier(id)
   }
 }
 
@@ -372,7 +353,7 @@ struct BlockingCard: View {
             Spacer(minLength: 0)
           }
           .padding(.horizontal, Space.lg)
-          .frame(minHeight: MenuLayout.rowHeight - 4)
+          .frame(minHeight: Row.height - Space.xs)
           .contentShape(Rectangle())
         }
         .buttonStyle(.pressFeedback)

@@ -327,7 +327,7 @@ struct BrowserBar: View {
     }
     .frame(width: Self.capsuleWidth, height: Self.barHeight)
     .bayCapsule()
-    .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+    .elevation(.floating)
     .overlay(alignment: .bottom) {
       LoadProgress(state: browser.hasPage ? browser.activeNavigation : .empty).id(browser.app.activeTabId)
     }
@@ -435,7 +435,7 @@ struct BrowserBar: View {
           ?? SpaceSlideColumn.target(at: drag.location, above: tabsFrame, count: browser.app.spaces.count) : nil
         if next != slideTarget {
           slideTarget = next
-          if next != nil { UISelectionFeedbackGenerator().selectionChanged() }
+          if next != nil { Haptics.selection() }
         }
       }
       .onEnded { value in
@@ -483,7 +483,7 @@ struct BrowserBar: View {
         // Up opens the tab switcher: far enough, or flicked up.
         let up = -value.translation.height
         if up > 110 || (up > 20 && -value.predictedEndTranslation.height > 260) {
-          Haptics.press()
+          Haptics.commit()
           browser.app.dispatch(.tipSeen(id: .bar))
           browser.showTabs()
         }
@@ -539,7 +539,7 @@ struct SpacesCapsule: View {
         let index = min(spaces.count - 1, max(0, Int((drag.location.x / width) * CGFloat(spaces.count))))
         guard index != scrubbed else { return }
         scrubbed = index
-        UISelectionFeedbackGenerator().selectionChanged()
+        Haptics.selection()
         scrubLabel = spaceName(spaces[index], strings)
         browser.selectSpace(spaces[index].id)
       }
@@ -559,7 +559,6 @@ struct SpacesCapsule: View {
               let active = space.id == app.activeSpaceId
               let dropping = browser.cardDropSpace == space.id
               Button {
-                Haptics.press()
                 browser.selectSpace(space.id)
               } label: {
                 Group {
@@ -933,7 +932,7 @@ struct SpaceSlideColumn: View {
   /// An opaque surface with the bar buttons' edge, so the page never shows through the spaces.
   static func solid<S: InsettableShape>(_ shape: S) -> some View {
     shape.fill(BayColor.background).overlay(shape.strokeBorder(BayColor.hairline, lineWidth: 1))
-      .shadow(color: .black.opacity(0.12), radius: 12, y: 4)
+      .elevation(.floating)
   }
 
   /// The space between the Tabs button and the column standing on it.
