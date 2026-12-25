@@ -159,7 +159,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     // While a sheet or Settings is open, the browser behind it steps out of TalkBack's way, as iOS does under its sheets.
     val behind = browser.sheetOpen || browser.covered
     // The picker's card stays above the sheet it opened (Inspect's details), so it's reachable there.
-    val pickerOnTop = browser.picking != null && browser.panel != null
+    val pickerOnTop = browser.picking != null && browser.panel == Panel.INSPECT
     // Over a page the status bar's strip is the colour at the page's top. The bar follows the theme, as its sheets do.
     val pageShows = browser.pageShows
     val topColor = browser.topColor
