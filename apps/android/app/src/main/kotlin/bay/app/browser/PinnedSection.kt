@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -356,12 +357,15 @@ internal fun PinHomeChoice(browser: BrowserModel, pin: PinnedSite, strings: Stri
 }
 
 /** The small menu a held row opens beside itself, as the bookmarks drawer's rows do. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
 fun HoldMenu(width: Dp = 220.dp, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Popup(alignment = Alignment.TopEnd, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
             Modifier.width(width).heightIn(max = 560.dp).background(Theme.colors.surface, RoundedCornerShape(12.dp))
-                .verticalScroll(rememberScrollState()).padding(vertical = Space.xs).testTag("hold-menu"),
+                .verticalScroll(rememberScrollState()).padding(vertical = Space.xs)
+                // A popup is a window of its own, which the screen's setting for ids doesn't reach.
+                .semantics { testTagsAsResourceId = true }.testTag("hold-menu"),
         ) { content() }
     }
 }
