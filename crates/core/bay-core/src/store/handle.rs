@@ -84,27 +84,23 @@ struct State {
 
 impl State {
     fn context(&self) -> Option<(String, bool)> {
-        let data = &self.data;
-        let tab = data
-            .tabs
-            .iter()
-            .find(|tab| tab.id == data.active_tab_id && tab.space_id == data.active_space_id)?;
-        Some((tab.space_id.clone(), tab.private))
+        let tab = self.data.shown_tab()?;
+        // An empty Private shows no tab, so there is nowhere to jump from.
+        (tab.private == self.data.private.showing).then(|| (tab.space_id.clone(), tab.private))
     }
 
     fn record_visit(&mut self) {
-        // The last private tab leaving a Space destroys that session's history.
+        // The last private tab closing destroys that session's history.
         self.trails.retain(|(space, private), _| {
             self.data
-                .tabs
-                .iter()
+                .all_tabs()
                 .any(|tab| tab.space_id == *space && tab.private == *private)
         });
         if let Some(context) = self.context() {
             self.trails
                 .entry(context)
                 .or_default()
-                .record(&self.data.active_tab_id);
+                .record(self.data.shown_tab_id());
         }
     }
 
@@ -118,8 +114,7 @@ impl State {
         let context = self.context()?;
         let index = self.trails.get(&context)?.destination(forward, |id| {
             self.data
-                .tabs
-                .iter()
+                .all_tabs()
                 .any(|tab| tab.id == id && tab.space_id == context.0 && tab.private == context.1)
         })?;
         Some((context, index))
@@ -236,6 +231,24 @@ impl BrowserStore {
         for observer in observers {
             observer.changed(revision);
         }
+    }
+
+    pub(super) fn read<T>(&self, of: impl FnOnce(&BrowserData) -> T) -> T {
+        of(&lock(&self.state).data)
+    }
+
+    /// Changes the state in place and tells the observers. `change` says whether it did.
+    pub(super) fn edit(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            if !change(&mut state.data) {
+                return false;
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
     }
 
     pub(crate) fn discovery_tab(&self, id: &str) -> Option<BrowserTab> {
@@ -399,7 +412,8 @@ impl BrowserStore {
         true
     }
 
-    /// Close one Space’s cards together. Only normal pages produce an Undo handle.
+    /// Closes cards together: those of the fallback's space, and any private ones, which leave nothing behind. Only
+    /// normal pages produce an Undo handle.
     pub fn close_tabs(
         &self,
         ids: Vec<String>,
@@ -409,23 +423,22 @@ impl BrowserStore {
     ) -> Option<Arc<TabClose>> {
         let (close, revision) = {
             let mut state = lock(&self.state);
-            let close = Arc::new(TabClose::apply(
-                &mut state.data,
-                &ids,
-                fallback,
-                archive,
-                now,
-            )?);
+            let private = state.data.private.close(&ids);
+            let close = TabClose::apply(&mut state.data, &ids, fallback, archive, now);
+            if private == 0 && close.is_none() {
+                return None;
+            }
             // Blank and private closes don't replace the current Undo toast.
-            if close.count() > 0 {
-                state.latest_close = Arc::downgrade(&close);
+            let close = close.filter(|close| close.count() > 0).map(Arc::new);
+            if let Some(close) = &close {
+                state.latest_close = Arc::downgrade(close);
                 state.latest_edit = Default::default();
             }
             state.did_change();
             (close, state.revision)
         };
         self.changed(revision);
-        (close.count() > 0).then_some(close)
+        close
     }
 
     /// Archives every page open in a space together, those opened from its pins too; the pins stay. What is left is
@@ -441,7 +454,7 @@ impl BrowserStore {
             .data
             .tabs
             .iter()
-            .filter(|tab| tab.space_id == space_id && !tab.private && !tab.url.is_empty())
+            .filter(|tab| tab.space_id == space_id && !tab.url.is_empty())
             .map(|tab| tab.id.clone())
             .collect();
         let start = create_tab(&new_tab_id, now, "", false, &space_id);
@@ -521,16 +534,18 @@ impl BrowserStore {
         lock(&self.state).data.active_space_id.clone()
     }
 
+    /// The tab on screen. An empty Private has none: then it is the space's, underneath.
     pub fn active_tab_id(&self) -> String {
-        lock(&self.state).data.active_tab_id.clone()
+        self.read(|data| data.shown_tab_id().to_owned())
     }
 
-    /// Every tab, private ones included, in list order.
+    /// Every space's tabs in list order, then the private ones: for finding a tab by its id. What people see comes from
+    /// `side_tabs`, which never mixes the two.
     pub fn tabs(&self) -> Vec<BrowserTab> {
-        lock(&self.state).data.tabs.clone()
+        self.read(|data| data.all_tabs().cloned().collect())
     }
 
-    /// A space's tabs, in list order.
+    /// A space's tabs, in list order. Never a private one.
     pub fn space_tabs(&self, space_id: String) -> Vec<BrowserTab> {
         lock(&self.state)
             .data
@@ -1004,17 +1019,13 @@ impl BrowserStore {
         if now - left < hours * 60 * 60 * 1000 {
             return false;
         }
-        if data
-            .tabs
-            .iter()
-            .any(|tab| tab.id == data.active_tab_id && tab.url.is_empty())
-        {
+        if data.shown_tab().is_some_and(|tab| tab.url.is_empty()) {
             return false;
         }
         match data
             .tabs
             .iter()
-            .find(|tab| tab.url.is_empty() && !tab.private)
+            .find(|tab| tab.url.is_empty() && tab.space_id == data.active_space_id)
         {
             Some(empty) => self.dispatch(Action::ActivateTab {
                 id: empty.id.clone(),

@@ -572,6 +572,9 @@ pub struct BrowserData {
     pub favicons: IndexMap<String, String>,
     /// When Bay last went to the background.
     pub left_at: Option<i64>,
+    /// The private tabs, apart from every space. They end with the process, so they are never written.
+    #[serde(skip)]
+    pub private: super::private::PrivateSide,
 }
 
 /// The tab fields an engine update can change. An absent field stays; `Some(None)` clears a nullable one.

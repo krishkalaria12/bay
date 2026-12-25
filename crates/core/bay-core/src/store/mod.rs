@@ -16,7 +16,9 @@ pub mod model;
 pub mod parse;
 mod pins;
 pub mod portable;
+mod private;
 pub mod types;
 
 pub use model::{Action, reduce};
+pub use private::{PRIVATE_SPACE_ID, PrivateSide};
 pub use types::*;

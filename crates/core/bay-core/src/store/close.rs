@@ -46,24 +46,18 @@ impl TabClose {
         } else {
             data.active_tab_ids.get(space)
         };
-        let privately = data
-            .tabs
-            .iter()
-            .any(|tab| tab.private && Some(&tab.id) == selected);
         let mut before = None;
         let mut after = None;
         let mut seen_selection = false;
         for tab in data.tabs.iter().filter(|tab| &tab.space_id == space) {
             seen_selection |= Some(&tab.id) == selected;
             if !closing(tab) {
-                if tab.private && !privately {
-                    // Closing pages never lands on a private one.
-                } else if seen_selection {
+                if seen_selection {
                     after.get_or_insert(&tab.id);
                 } else {
                     before = Some(&tab.id);
                 }
-            } else if tab.private || tab.url.is_empty() {
+            } else if tab.url.is_empty() {
                 continue;
             } else {
                 tabs.push(tab.clone());
@@ -504,7 +498,7 @@ mod tests {
         assert!(after.pin_tabs.is_empty() && after.tab_groups.is_empty());
         assert_eq!(after.archive.len(), 6);
         assert!(after.archive.iter().all(|entry| entry.tab.id != "copy"));
-        assert!(after.tabs.iter().any(|tab| tab.id == "secret"));
+        assert_eq!(after.private, before.private);
         assert_eq!(store.undo_close(close), 5);
         assert_eq!(store.snapshot(), before);
     }

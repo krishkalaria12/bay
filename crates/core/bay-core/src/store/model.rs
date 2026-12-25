@@ -14,6 +14,7 @@ use super::parse::{
     parse_preferences, parse_reader_settings, parse_selectors, parse_site_setting_input,
     preferences_json, wallpaper_color,
 };
+use super::private;
 use super::types::*;
 use crate::js;
 
@@ -142,6 +143,7 @@ pub fn initial_browser_data(tab: BrowserTab, preferences: BrowserPreferences) ->
         downloads: Vec::new(),
         favicons: Default::default(),
         left_at: None,
+        private: Default::default(),
         link_routes: BTreeMap::new(),
         portable_details: BTreeMap::new(),
         preferences,
@@ -787,8 +789,38 @@ fn is_address_title(title: &str, url: &str) -> bool {
         || title.strip_prefix("www.") == Some(bare.trim_end_matches('/'))
 }
 
-/// The next state after `action`, or `None` when it changes nothing.
+/// Applies an engine's news of a tab. Whether anything differed.
+pub(super) fn update_tab(tab: &mut BrowserTab, update: &TabUpdate) -> bool {
+    fn set<T: Clone + PartialEq>(field: &mut T, value: Option<&T>) -> bool {
+        match value {
+            Some(value) if value != field => {
+                field.clone_from(value);
+                true
+            }
+            _ => false,
+        }
+    }
+    // Every field is set, so no `||` that stops at the first change.
+    set(&mut tab.url, update.url.as_ref())
+        | set(&mut tab.title, update.title.as_ref())
+        | set(&mut tab.favicon, update.favicon.as_ref())
+        | set(&mut tab.last_visit, update.last_visit.as_ref())
+        | set(&mut tab.snapshot, update.snapshot.as_ref())
+}
+
+/// The next state after `action`, or `None` when it changes nothing. Private's tabs are reduced apart from the spaces'.
 pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
+    if private::concerns(data, action) {
+        return private::reduce(data, action);
+    }
+    let mut next = reduce_spaces(data, action)?;
+    if private::leaves(action) {
+        next.private.showing = false;
+    }
+    Some(next)
+}
+
+fn reduce_spaces(data: &BrowserData, action: &Action) -> Option<BrowserData> {
     // Fast-path actions that either return via `with_space_bookmarks(data, ...)` (which clones once
     // internally) or frequently return `None` without modifying `data`.
     match action {
@@ -865,38 +897,12 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         }
         Action::UpdateTab { id, update } => {
             let pos = data.tabs.iter().position(|entry| &entry.id == id)?;
-            let current = &data.tabs[pos];
-            let unchanged = update.url.as_ref().is_none_or(|v| v == &current.url)
-                && update.title.as_ref().is_none_or(|v| v == &current.title)
-                && update
-                    .favicon
-                    .as_ref()
-                    .is_none_or(|v| v == &current.favicon)
-                && update.last_visit.is_none_or(|v| v == current.last_visit)
-                && update
-                    .snapshot
-                    .as_ref()
-                    .is_none_or(|v| v == &current.snapshot);
-            if unchanged {
+            let mut tab = data.tabs[pos].clone();
+            if !update_tab(&mut tab, update) {
                 return None;
             }
             let mut next = data.clone();
-            let tab = &mut next.tabs[pos];
-            if let Some(url) = &update.url {
-                tab.url = url.clone();
-            }
-            if let Some(title) = &update.title {
-                tab.title = title.clone();
-            }
-            if let Some(favicon) = &update.favicon {
-                tab.favicon = favicon.clone();
-            }
-            if let Some(last_visit) = update.last_visit {
-                tab.last_visit = last_visit;
-            }
-            if let Some(snapshot) = &update.snapshot {
-                tab.snapshot = snapshot.clone();
-            }
+            next.tabs[pos] = tab;
             if update.url.as_deref() == Some("") {
                 super::pairs::normalize(&mut next);
             }
@@ -965,8 +971,14 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
     let mut next = data.clone();
     match action {
         Action::NewTab { tab, background } => {
-            if data.tabs.iter().any(|entry| entry.id == tab.id) {
+            if data.all_tabs().any(|entry| entry.id == tab.id) {
                 return None;
+            }
+            // A normal tab opened from Private comes with no space of its own: it goes to the one underneath.
+            let mut tab = tab.clone();
+            if !has_space(data, &tab.space_id) {
+                tab.space_id.clone_from(&data.active_space_id);
+                tab.folder_id = None;
             }
             next.tabs.push(tab.clone());
             if !background {
@@ -982,7 +994,9 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             let open: HashSet<&str> = data.tabs.iter().map(|tab| tab.url.as_str()).collect();
             let fresh: Vec<BrowserTab> = tabs
                 .iter()
-                .filter(|tab| !tab.url.is_empty() && !open.contains(tab.url.as_str()))
+                .filter(|tab| {
+                    !tab.private && !tab.url.is_empty() && !open.contains(tab.url.as_str())
+                })
                 .cloned()
                 .collect();
             if fresh.is_empty() {
@@ -1145,56 +1159,50 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
 
         Action::CloseTab { id, now, fallback } => {
             let index = data.tabs.iter().position(|tab| &tab.id == id)?;
-            let tab = &data.tabs[index];
-            let remaining: Vec<BrowserTab> = data
-                .tabs
+            let tab = next.tabs.remove(index);
+            let space = &tab.space_id;
+            // Its pair's other page is next in line, then its neighbor in the space, the one after it first.
+            let (before, after) = next.tabs.split_at(index);
+            let heir = data
+                .tab_pairs
                 .iter()
-                .filter(|entry| &entry.id != id)
-                .cloned()
-                .collect();
-            let tabs = if remaining.is_empty() {
-                vec![fallback.clone()]
-            } else {
-                remaining.clone()
-            };
-            // The space's own current pointer follows whichever neighbour is closest in list order.
-            if data.active_tab_ids.get(&tab.space_id) == Some(id) {
-                let in_space: Vec<&BrowserTab> = remaining
-                    .iter()
-                    .filter(|entry| entry.space_id == tab.space_id)
-                    .collect();
-                if in_space.is_empty() {
-                    next.active_tab_ids.remove(&tab.space_id);
-                } else {
-                    next.active_tab_ids.insert(
-                        tab.space_id.clone(),
-                        in_space[index.min(in_space.len() - 1)].id.clone(),
-                    );
+                .find_map(|pair| pair.other(id))
+                .or_else(|| {
+                    after
+                        .iter()
+                        .chain(before.iter().rev())
+                        .find(|entry| &entry.space_id == space)
+                        .map(|entry| &entry.id)
+                })
+                .cloned();
+            let current = data.active_tab_ids.get(space) == Some(id);
+            let on_screen = &data.active_tab_id == id;
+            match heir {
+                Some(heir) => {
+                    if on_screen {
+                        next.active_tab_id.clone_from(&heir);
+                    }
+                    if current {
+                        next.active_tab_ids.insert(space.clone(), heir);
+                    }
+                }
+                // The space on screen always has a tab.
+                None if space == &data.active_space_id => {
+                    let blank = BrowserTab {
+                        space_id: space.clone(),
+                        ..fallback.clone()
+                    };
+                    next.active_tab_id.clone_from(&blank.id);
+                    next.active_tab_ids.insert(space.clone(), blank.id.clone());
+                    next.tabs.push(blank);
+                }
+                None => {
+                    next.active_tab_ids.remove(space);
                 }
             }
-            // When the tab on screen closes, its space is next in line; without a same-space tab left, find any tab.
-            if &data.active_tab_id == id {
-                next.active_tab_id = tabs
-                    .iter()
-                    .find(|entry| entry.space_id == tab.space_id)
-                    .unwrap_or(&tabs[index.min(tabs.len() - 1)])
-                    .id
-                    .clone();
-            }
-            if let Some(other) = data.tab_pairs.iter().find_map(|pair| pair.other(id)) {
-                if data.active_tab_ids.get(&tab.space_id) == Some(id) {
-                    next.active_tab_ids
-                        .insert(tab.space_id.clone(), other.clone());
-                }
-                if &data.active_tab_id == id {
-                    next.active_tab_id.clone_from(other);
-                }
-            }
-            // Private tabs leave nothing behind.
             if !tab.url.is_empty() && !tab.private {
-                next.archive = archive_tabs(&data.archive, std::slice::from_ref(tab), *now);
+                next.archive = archive_tabs(&data.archive, std::slice::from_ref(&tab), *now);
             }
-            next.tabs = tabs;
         }
 
         Action::RestoreTab {
@@ -1209,6 +1217,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 restored.space_id = PERSONAL_SPACE_ID.into();
             }
             restored.last_visit = *now;
+            next.active_space_id.clone_from(&restored.space_id);
             next.active_tab_id = restored.id.clone();
             next.active_tab_ids
                 .insert(restored.space_id.clone(), restored.id.clone());
@@ -1477,6 +1486,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             // If the tab on screen moves, its space follows it.
             if &data.active_tab_id == id && space_id != &data.active_space_id {
                 next.active_space_id = space_id.clone();
+                next.active_tab_ids.insert(space_id.clone(), id.clone());
             }
         }
 

@@ -251,8 +251,9 @@ fn add_engine_rows(
 /// suggest a profile's saved visits, archived tabs or bookmarks.
 fn search_data(store: &BrowserStore, privately: bool) -> BrowserData {
     let mut data = store.snapshot();
-    data.tabs.retain(|tab| tab.private == privately);
     if privately {
+        data.active_tab_id = data.private.active.take().unwrap_or_default();
+        data.tabs = std::mem::take(&mut data.private.tabs);
         data.history.clear();
         data.archive.clear();
         data.bookmarks.clear();

@@ -517,7 +517,7 @@ mod tests {
         let (dir, store) = setup();
         work(&store);
         let _edit = store.edit_tabs(group(&["d", "a", "c"])).unwrap();
-        assert_eq!(order(&store), ["start", "a", "c", "d", "b", "secret"]);
+        assert_eq!(order(&store), ["start", "a", "c", "d", "b"]);
         let _move = store.edit_tabs(movement(&["c"])).unwrap();
         assert_eq!(store.active_tab_id(), "d");
         store.flush().unwrap();
@@ -689,7 +689,7 @@ mod tests {
                 after: true,
             })
             .unwrap();
-        assert_eq!(order(&store), ["start", "b", "c", "d", "a", "secret"]);
+        assert_eq!(order(&store), ["start", "b", "c", "d", "a"]);
         assert!(store.undo_tab_edit(outside));
         let inside = store
             .edit_tabs(Action::ReorderTab {
@@ -710,9 +710,9 @@ mod tests {
         let split = store
             .edit_tabs(Action::UngroupTabs { ids: ids(&["c"]) })
             .unwrap();
-        assert_eq!(order(&store), ["start", "a", "b", "d", "c", "secret"]);
+        assert_eq!(order(&store), ["start", "a", "b", "d", "c"]);
         assert!(store.undo_tab_edit(split));
-        assert_eq!(order(&store), ["start", "a", "b", "c", "d", "secret"]);
+        assert_eq!(order(&store), ["start", "a", "b", "c", "d"]);
     }
 
     #[test]

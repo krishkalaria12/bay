@@ -337,6 +337,15 @@ fn a_phone_leaving_the_chain_takes_its_name_and_tabs_with_it() {
 fn only_public_tabs_in_the_active_profile_carry_reading_progress() {
     use super::adapters::DeviceTabsAdapter;
     let store = phone(100);
+    store.dispatch(Action::SyncSpaces {
+        added: vec![crate::store::BrowserSpace {
+            id: "work".into(),
+            name: "Work".into(),
+            color: crate::store::SpaceColor::Violet,
+            icon: None,
+        }],
+        changed: vec![],
+    });
     for tab in [
         create_tab(
             "article",
