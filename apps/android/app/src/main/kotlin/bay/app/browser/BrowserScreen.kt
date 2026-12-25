@@ -6,7 +6,27 @@ import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.ui.platform.LocalView
+import android.view.View
+import android.view.ViewTreeObserver
+import bay.engine.BayEngineView
+import bay.design.BarSize
+import bay.design.BayIcon
+import bay.design.BayIconView
+import bay.design.BayText
+import bay.design.IconSize
+import bay.design.Motion
+import bay.design.Space
+import bay.design.TextVariant
+import bay.design.Theme
+import bay.design.overWallpaper
+import bay.design.reducedMotion
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.DisposableEffect
@@ -49,25 +69,19 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
-import bay.core.TipId
-import bay.design.BarSize
-import bay.design.BayIcon
-import bay.design.BayIconView
-import bay.design.BayText
-import bay.design.IconSize
-import bay.design.Motion
-import bay.design.Space
-import bay.design.TextVariant
-import bay.design.Theme
-import bay.design.overWallpaper
 
 /** How small the switcher starts as it comes up behind the shrinking page, and goes as the page grows back. */
 private const val SWITCHER_FROM = 0.94f
 
-/** Follow the compositor under the finger, easing the last step of a fling and springing back on reversal. */
+/**
+ * The bar in the room it always keeps in its column, so what stands over it doesn't move when it goes. It follows the
+ * compositor under the finger, easing the last step of a fling and springing back on reversal.
+ */
 @Composable
-private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Boolean, onSettings: () -> Unit, onChecks: (() -> Unit)?) {
-    val progress = if (canHide) browser.barProgress else 0f
+private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Boolean) {
+    // Typing in the page's own field, the bar leaves the room to the keyboard.
+    val progress = if (browser.pageTyping) 1f else if (canHide) browser.barProgress else 0f
+    val reduced = reducedMotion()
     val fraction by animateFloatAsState(
         targetValue = progress,
         animationSpec = when (progress) {
@@ -78,20 +92,45 @@ private fun ReadingBarRow(browser: BrowserModel, strings: Strings, canHide: Bool
         },
         label = "readingBar",
     )
-    // Remove the whole row and its drag handler so gestures reach the site underneath.
-    if (fraction < 1f) {
-        BrowserBar(browser, strings, onSettings, Modifier.fillMaxWidth().graphicsLayer {
-            val hidden = fraction.coerceIn(0f, 1f)
-            alpha = 1f - hidden
-            scaleX = 1f - 0.06f * hidden
-            scaleY = scaleX
-        }, onChecks)
+    Box(Modifier.fillMaxWidth().height(BarSize.height)) {
+        // Remove the whole bar and its drag handler so gestures reach the site underneath.
+        if (fraction < 1f) {
+            BrowserBar(browser, strings, Modifier.fillMaxWidth().graphicsLayer {
+                val hidden = fraction.coerceIn(0f, 1f)
+                alpha = 1f - hidden
+                scaleX = if (reduced) 1f else 1f - 0.06f * hidden
+                scaleY = scaleX
+            })
+        }
     }
+}
+
+/**
+ * Whether a field in the page has the keyboard: it's up, and the focus is the engine's own view rather than one of
+ * Bay's fields. The keyboard on its way out no longer counts, so the bar comes back as it goes.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun pageHasKeyboard(browser: BrowserModel): Boolean {
+    val view = LocalView.current
+    val density = LocalDensity.current
+    val up = WindowInsets.imeAnimationTarget.getBottom(density) > 0
+    var inPage by remember { mutableStateOf(false) }
+    DisposableEffect(view, up) {
+        fun look(focus: View?) {
+            inPage = up && generateSequence<Any>(focus) { (it as? View)?.parent }.any { it is BayEngineView }
+        }
+        val listener = ViewTreeObserver.OnGlobalFocusChangeListener { _, focus -> look(focus) }
+        view.viewTreeObserver.addOnGlobalFocusChangeListener(listener)
+        look(view.rootView.findFocus())
+        onDispose { view.viewTreeObserver.removeOnGlobalFocusChangeListener(listener) }
+    }
+    return inPage && browser.overlay == Overlay.NONE && browser.hasPage
 }
 
 /** Bay's one screen: the page showing (or the start page), the floating bar, and what opens over them. */
 @Composable
-fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onChecks: (() -> Unit)? = null) {
+fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
     val app = browser.app
     val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
     var keepBar by remember(accessibility) { mutableStateOf(accessibility?.isTouchExplorationEnabled == true) }
@@ -112,6 +151,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     // A site with the mini player off pauses once its tab is left.
     LaunchedEffect(app.activeTabId, browser.overlay, browser.hasPage) { browser.pauseLeftMedia() }
     FullscreenWindow(browser.fullscreen)
+    val typing = pageHasKeyboard(browser)
+    LaunchedEffect(typing) { browser.pageTyping = typing }
     LaunchedEffect(app.activeSpaceId) { browser.folderPreview = null }
     // A page's question comes up once its tab is on screen with nothing over it.
     LaunchedEffect(browser.canAsk, app.activeTabId) { browser.presentRequest() }
@@ -141,37 +182,34 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
                         .graphicsLayer { translationY = away * size.height }
-                        .navigationBarsPadding().padding(horizontal = Space.edge).padding(bottom = BarSize.bottom),
-                    verticalArrangement = Arrangement.spacedBy(Space.md),
+                        .navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
+                        .wrapContentWidth().widthIn(max = BarSize.maxWidth),
                 ) {
-                    browser.player?.let { (tab, media) -> MiniPlayer(browser, strings, tab, media) }
-                    if (onPage && !browser.covered && browser.panel == null && browser.find == null &&
-                        browser.picking == null && !browser.fullscreen && !(browser.locked && browser.activeTab?.private == true)
-                    ) {
-                        browser.selection?.takeIf { it.tabId == app.activeTabId }?.let { SelectionActions(browser, strings, it) }
+                    browser.player?.let { (tab, media) ->
+                        MiniPlayer(browser, strings, tab, media)
+                        Spacer(Modifier.height(Space.sm))
                     }
-                    browser.downloadToast?.let { item -> DownloadToast(browser, strings, item) }
-                    // Under Settings the toast shows on Settings instead (SettingsScreen).
-                    if (!browser.covered) browser.toast?.takeIf { it.editor == null || it.editor != browser.panel }?.let { toast -> Toast(toast, browser::dismissToast) }
                     val tip = browser.tip
-                    if (tip != null) {
-                        val key = if (tip == TipId.BLOCKING) "tip.blocking" else "tip.bar"
-                        TipCard(strings.t("$key.title"), strings.t("$key.body"), strings.t("tip.gotIt")) { app.dispatch(bay.core.Action.TipSeen(tip)) }
-                        // An unanswered tip goes after a while; it has been seen.
-                        LaunchedEffect(tip) {
-                            kotlinx.coroutines.delay(12_000)
-                            app.dispatch(bay.core.Action.TipSeen(tip))
-                        }
-                    }
-                    // The picker's card sits over the bar, which stays: Settings and the page menu are still in reach.
                     val picking = browser.picking
-                    if (picking != null && browser.hasPage) PickerCard(browser, strings, picking)
+                    val selecting = onPage && !browser.covered && browser.panel == null && browser.find == null && picking == null &&
+                        !browser.fullscreen && !(browser.locked && browser.activeTab?.private == true)
+                    MessageSlot(browser, strings, barMessage(
+                        // Under Settings the toast shows on Settings instead (SettingsScreen).
+                        browser.toast?.takeIf { !browser.covered && (it.editor == null || it.editor != browser.panel) },
+                        browser.selection?.takeIf { selecting && it.tabId == app.activeTabId },
+                        browser.downloadToast?.id, tip,
+                    ))
+                    // The picker's card sits over the bar, which stays: Settings and the page menu are still in reach.
+                    if (picking != null && browser.hasPage) {
+                        PickerCard(browser, strings, picking)
+                        Spacer(Modifier.height(Space.md))
+                    }
                     if (browser.find != null && browser.hasPage) {
                         FindBar(browser, strings)
                     } else {
-                        val canHide = onPage && browser.hasPage && !keepBar && !browser.peeking &&
+                        val canHide = onPage && browser.hasPage && !keepBar && !browser.peeking && !browser.holdMenu.open &&
                             tip == null && picking == null && browser.failure?.tabId != app.activeTabId && browser.lifecycle.renderer == null
-                        ReadingBarRow(browser, strings, canHide, onSettings, onChecks)
+                        ReadingBarRow(browser, strings, canHide)
                     }
                 }
             }
@@ -189,12 +227,17 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             val navigation = WindowInsets.navigationBars.getBottom(density)
             // Find owns a fixed viewport above its input and the IME, including the last line of a page.
             val finding = browser.find != null
-            val barCover = if (finding) 0 else navigation + with(density) { BAR_COVER.roundToPx() }
+            val barCover = when {
+                finding -> 0
+                // The keyboard has the bar's place, and the page all the room over it.
+                browser.pageTyping -> navigation
+                else -> navigation + with(density) { BAR_COVER.roundToPx() }
+            }
             val minimum = if (keepBar || finding) barCover else navigation
             LaunchedEffect(barCover, minimum) { browser.barCoverChanged(barCover, minimum) }
             if (shown) {
                 // A new surface has no sampled colour before its first frame. Avoid a white flash in dark mode.
-                Box(Modifier.fillMaxSize().graphicsLayer { translationX = browser.tabSwipe.offset.value }.background(footColor ?: Theme.colors.background).clearAndSetSemantics {})
+                Box(Modifier.fillMaxSize().background(footColor ?: Theme.colors.background).clearAndSetSemantics {})
             }
             // Keep the page below the status bar, but let its pull indicator reach the camera cutout.
             val top = if (browser.fullscreen) 0 else WindowInsets.statusBars.getTop(density)
@@ -221,8 +264,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             PairPages(
                 browser, strings, shown && !behind && browser.lifecycle.renderer == null && browser.failure?.tabId != app.activeTabId,
                 Modifier.fillMaxSize()
-                    .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = FIND_BAR_HEIGHT + Space.xs) else Modifier)
-                    .graphicsLayer { translationX = slide.value + browser.tabSwipe.offset.value },
+                    .then(if (finding) Modifier.navigationBarsPadding().imePadding().padding(bottom = BarSize.height + BarSize.bottom * 2) else Modifier)
+                    .graphicsLayer { translationX = slide.value }.givesWay(browser.tabSwipe),
                 visible = shown && browser.preview == null, topInset = top, header = header,
             )
             browser.preview?.let { page ->
@@ -232,9 +275,8 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 )
             }
             if (shown && browser.preview == null) {
-                TabSwipeLayer(browser, strings)
                 // The tab's picture over its page until the page draws, moving with it as a space's page slides in.
-                TabCoverLayer(browser, Modifier.graphicsLayer { translationX = slide.value })
+                TabCoverLayer(browser, Modifier.graphicsLayer { translationX = slide.value }.givesWay(browser.tabSwipe))
             }
             // On a fullscreen site, a tap along the bottom edge brings the bar back for a moment.
             if (browser.fullscreen) {
@@ -287,8 +329,11 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                 PageRecovery(browser, strings, Modifier.statusBarsPadding())
             }
         } else if (browser.overlay == Overlay.NONE) {
-            bay.design.BayTheme(dark = wallpaperDark) { StartScreen(browser, strings) }
+            bay.design.BayTheme(dark = wallpaperDark) { Box(Modifier.givesWay(browser.tabSwipe)) { StartScreen(browser, strings) } }
         }
+        if (browser.overlay == Overlay.NONE && browser.preview == null) TabSwipeLayer(browser, strings)
+        // The start page a new tab would open on, under the search that came with it.
+        if (browser.overlay == Overlay.SEARCH && browser.searchSwipedIn) Wallpaper(app)
         val activity = LocalActivity.current
         if (browser.locked && browser.activeTab?.private == true && browser.overlay == Overlay.NONE) {
             PrivateLock(strings) { activity?.let(browser::unlock) }
@@ -296,12 +341,14 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         browser.zoom?.let { zoom -> TabZoom(browser, zoom, browser::zoomFinished) }
         if (browser.overlay != Overlay.SEARCH) {
             if (!pickerOnTop) bottom()
+            val privately = browser.activeTab?.private == true
+            bay.design.BayTheme(dark = systemDark || privately) { HoldMenuLayer(browser.holdMenu, strings) }
         } else {
             val active = browser.activeTab
             bay.design.BayTheme(dark = browser.searchOverDark || systemDark) {
                 SearchCard(
                     browser, strings, if (browser.searchInNewTab) "" else active?.url.orEmpty(),
-                    browser.searchPrivately || (!browser.searchInNewTab && active?.private == true), browser.searchOverPage, onSettings,
+                    browser.searchPrivately || (!browser.searchInNewTab && active?.private == true), browser.searchOverPage?.url, onSettings,
                 )
             }
         }

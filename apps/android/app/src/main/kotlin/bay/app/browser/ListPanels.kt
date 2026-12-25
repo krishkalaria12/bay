@@ -72,6 +72,7 @@ import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
+import bay.design.Elevation
 import bay.design.IconSize
 import bay.design.Motion
 import bay.design.PanelSheet
@@ -81,6 +82,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.elevated
 import bay.design.pressFeedback
 import bay.design.style
 import bay.engine.Engine
@@ -532,18 +534,19 @@ fun DownloadToast(browser: BrowserModel, strings: Strings, item: DownloadItem) {
     val finished = item.state == DownloadState.FINISHED
     val heading = if (finished) strings.t("downloadToast.downloaded", mapOf("filename" to item.filename)) else item.filename
     val shape = androidx.compose.foundation.shape.RoundedCornerShape(bay.design.Radius.card)
-    val compact = browser.barProgress >= 1f
+    // It flies in from the menu's ring, when the bar is there to fly from.
+    val fromBar = browser.barProgress < 1f
     val travel = remember(item.id) { Animatable(0f) }
     val active = item.state == DownloadState.DOWNLOADING
     LaunchedEffect(item.id) {
-        if (browser.takeDownloadCue(item) && !compact && android.animation.ValueAnimator.areAnimatorsEnabled()) {
+        if (browser.takeDownloadCue(item) && fromBar && android.animation.ValueAnimator.areAnimatorsEnabled()) {
             travel.snapTo(1f)
             travel.animateTo(0f, tween(340, easing = androidx.compose.animation.core.LinearOutSlowInEasing))
         }
     }
-    val flying = travel.value > 0f && !compact && (active || finished)
+    val flying = travel.value > 0f && (active || finished)
     Column(
-        Modifier.fillMaxWidth().background(colors.surface, shape).padding(if (compact) Space.sm else Space.md),
+        Modifier.fillMaxWidth().elevated(Elevation.floating, shape).background(colors.surface, shape).padding(Space.md),
         verticalArrangement = Arrangement.spacedBy(Space.sm),
     ) {
         Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
@@ -582,6 +585,6 @@ fun DownloadToast(browser: BrowserModel, strings: Strings, item: DownloadItem) {
                 }
             }
         }
-        if (active && !compact) DownloadProgress(item)
+        if (active) DownloadProgress(item)
     }
 }

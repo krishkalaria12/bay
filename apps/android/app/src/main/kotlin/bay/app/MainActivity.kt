@@ -132,7 +132,7 @@ class MainActivity : ComponentActivity(), EngineHost {
                         "gallery" -> DesignGallery(strings, close = { checks = "store" })
                         "engine" -> EngineCheck(model, close = { checks = "store" })
                         else -> {
-                            BrowserScreen(browser, strings, onSettings = settings::open, onChecks = if (BuildConfig.DEBUG) ({ checks = "store" }) else null)
+                            BrowserScreen(browser, strings, onSettings = settings::open)
                             if (settings.visible) SettingsScreen(settings)
                             ListPanels(browser, strings)
                             // The first run, until it's done; Settings › General › Show welcome again brings it back.

@@ -48,6 +48,7 @@ import bay.core.SiteFont
 import bay.core.SiteSetting
 import bay.core.SiteSettingInput
 import bay.core.SpaceColor
+import bay.core.TabClose
 import bay.core.TabUpdate
 import bay.core.TipId
 import bay.core.bayCommand
@@ -69,6 +70,8 @@ import bay.core.SelectedAddress
 import bay.core.parsePageSelection
 import bay.core.selectedAddress
 import bay.core.searchUrl
+import bay.core.PasteAction
+import bay.core.classifyPaste
 import bay.core.searchEngine
 import bay.core.siteFontFace
 import bay.core.siteHost
@@ -95,6 +98,8 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
+import bay.design.Space
+import bay.design.style
 
 /** What a search opens: a page, an open tab, or a tab back from the archive. */
 sealed interface OpenTarget {
@@ -159,6 +164,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         set(value) {
             val before = panelState
             panelState = value
+            // The list shows them all, so none is news any more.
+            if (value == Panel.DOWNLOADS) freshDownloads = emptySet()
             if (before == Panel.LINK && value != Panel.LINK) {
                 link = null
                 preview?.let { page ->
@@ -215,6 +222,23 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     var downloadToastId by mutableStateOf<String?>(null)
         private set
     private var downloadToastTimer: Job? = null
+
+    /** Files saved since the downloads were last looked at, for the dot on the bar's menu. */
+    private var freshDownloads by mutableStateOf(emptySet<String>())
+
+    /** What the bar's menu button shows of the downloads on this side: private files only while a private tab shows. */
+    internal val downloadMark: DownloadMark?
+        get() {
+            if (tabChoicesLocked) return null
+            val privately = activeTab?.private == true
+            return downloadMark(app.downloads.filter { it.private == privately }, freshDownloads)
+        }
+
+    fun dismissDownload() {
+        downloadToastTimer?.cancel()
+        downloadToastId = null
+    }
+
     var focusedDownload by mutableStateOf<String?>(null)
         private set
     private var downloadCue: String? = null
@@ -319,11 +343,15 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     var searchInNewTab by mutableStateOf(false)
         private set
 
-    /** The page the bar's search opened over, for a new tab: the sheet's first row edits its address instead. */
+    /** The page a new tab's search opened over, so it stays where it is, frosted behind. */
     var searchOverPage by mutableStateOf<BrowserTab?>(null)
         private set
 
-    /** The search sheet is about the page on screen (editing it, or from its bar), so the page stays frosted behind. */
+    /** The search came up on a new tab swiped in past the last one: it isn't made until the search goes somewhere. */
+    var searchSwipedIn by mutableStateOf(false)
+        private set
+
+    /** The search sheet is about the page on screen (editing its address, or from its bar), so the page stays behind it. */
     val searchKeepsPage get() = !searchInNewTab || searchOverPage != null
     var searchPrivately by mutableStateOf(false)
 
@@ -652,6 +680,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Takes every page view off the screen and forgets what they reported, for clearing browsing data. */
     fun closeAllPages() {
+        closed = null
         lifecycle.clear()
         privateHistory.clear()
         parkedPreviews.values.forEach { it.cancel() }
@@ -684,34 +713,92 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         searchInNewTab = inNewTab
         searchPrivately = privately
         searchOverPage = null
+        searchSwipedIn = false
         overlay = Overlay.SEARCH
     }
 
-    /**
-     * The bar's search. Over a page it's for a new tab, so searching never loses the page (a private page's new tab is
-     * private too), and the page stays frosted behind; the sheet's first row edits the page's address instead
-     * ([editPageAddress]). Over a new tab, it searches in that tab.
-     */
+    /** Counts what's done with the bar, never from a private tab. */
+    private fun countBar(action: BrowserAction, privately: Boolean = activeTab?.private == true) {
+        if (!privately) app.telemetry.browserAction(action, AppModel.now())
+    }
+
+    /** The address tapped: this tab's own, to edit. Going somewhere stays in the tab. */
     fun searchFromBar() {
-        val page = activeTab?.takeIf { hasPage }
-        if (page == null) return search(inNewTab = false)
-        capture(page.id)
-        search(inNewTab = true, privately = page.private)
+        if (hasPage) countBar(BrowserAction.ADDRESS_EDIT)
+        search(inNewTab = false, privately = activeTab?.private == true)
+    }
+
+    fun searchNewTab() = searchNewTab(activeTab?.private == true)
+
+    /** Searches for a new tab, which is made only once the search goes somewhere. A page showing stays behind it. */
+    fun searchNewTab(privately: Boolean) {
+        countBar(BrowserAction.NEW_TAB_SEARCH, privately || activeTab?.private == true)
+        val page = activeTab?.takeIf { hasPage && overlay == Overlay.NONE }
+        page?.let { capture(it.id) }
+        search(inNewTab = true, privately = privately)
         searchOverPage = page
     }
 
-    /** The sheet's "this page" row: the search goes back to the page on screen, its address to edit. */
-    fun editPageAddress() {
-        searchInNewTab = false
-        searchOverPage = null
+    /** Swiped past the last tab: a new tab's search, over the start page it would open on. */
+    fun swipedToNewTab() {
+        search(inNewTab = true, privately = activeTab?.private == true)
+        searchSwipedIn = true
     }
 
-    /** Swiped past the last tab: a new tab, its search up. */
-    fun swipedToNewTab() {
-        val privately = activeTab?.private == true
-        openTab("", privately)
-        search(inNewTab = false, privately = privately)
+    fun tapTabs() {
+        countBar(BrowserAction.TABS_TAP)
+        showTabs()
     }
+
+    /** The bar dragged up. */
+    fun liftBar() {
+        app.dispatch(Action.TipSeen(TipId.BAR))
+        showTabs()
+    }
+
+    /** Opens what's on the clipboard in this tab: an address, or a search for the words. */
+    fun pasteAndGo() {
+        val tab = activeTab ?: return
+        val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
+        when (val action = classifyPaste(text)) {
+            is PasteAction.Go -> navigate(tab.id, action.url)
+            is PasteAction.Search -> navigate(tab.id, searchUrl(engine.url, action.query))
+            null -> Unit
+        }
+    }
+
+    private val clipboard get() = context.getSystemService(android.content.ClipboardManager::class.java)
+
+    /** Whether there's text to paste. Only its kind is read, which shows the person no "pasted" notice. */
+    val clipboardHasText: Boolean get() = clipboard?.primaryClipDescription?.hasMimeType("text/*") == true
+
+    /** The cards closed last, which can come back until others close. Never a private one. */
+    private class Closed(val close: TabClose, val ids: List<String>, val spaceId: String)
+
+    private var closed: Closed? = null
+
+    private val lastClosed get() = closed?.takeIf { it.spaceId == app.activeSpaceId }
+
+    private val lastArchived: String?
+        get() = app.store.archive(app.activeSpaceId).maxByOrNull { it.closedAt }?.tab?.id
+
+    val canReopen: Boolean get() = lastClosed != null || lastArchived != null
+
+    /** Shows the space's tab closed last again: one just closed goes back to its place, an older one is in the archive. */
+    fun reopenClosed() {
+        val last = lastClosed ?: return lastArchived?.let(::restoreArchived) ?: Unit
+        undoClose(last.close)
+        last.ids.firstOrNull { id -> app.allTabs.any { it.id == id } }?.let(::activate)
+    }
+
+    private fun undoClose(close: TabClose) {
+        if (closed?.close === close) closed = null
+        app.undoClose(close)
+        refreshMounted()
+    }
+
+    /** The menu a held button of the bar has up. */
+    internal val holdMenu = HoldMenu()
 
     /**
      * Answers a link from another app or a `bay://` command from a shortcut or the widget (B9, B15), over whatever is
@@ -741,12 +828,19 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         return true
     }
 
-    fun dismissSearch() {
+    /** Search closes without having gone anywhere. A command run from it (`used`) isn't that. */
+    fun dismissSearch(used: Boolean = false) {
+        if (overlay == Overlay.SEARCH && !used && !searchInNewTab && hasPage) countBar(BrowserAction.ADDRESS_DISMISSED, searchPrivately || activeTab?.private == true)
         overlay = Overlay.NONE
+        if (searchSwipedIn) {
+            searchSwipedIn = false
+            tabSwipe.leaveNew()
+        }
     }
 
     fun open(target: OpenTarget, privately: Boolean) {
         overlay = Overlay.NONE
+        searchSwipedIn = false
         when (target) {
             is OpenTarget.Tab -> activate(target.id)
             is OpenTarget.Archived -> restore(target.id)
@@ -894,12 +988,13 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     fun discard(id: String) = closeCards(listOf(id), archive = false, text = strings.t("toast.tabClosed"))
 
     private fun closeCards(ids: List<String>, archive: Boolean, text: String) {
+        val kept = app.allTabs.filter { it.id in ids && !it.private && it.url.isNotEmpty() }.map { it.id }
         val close = app.closeTabs(ids, blankTab(app.activeSpaceId), archive)
+        if (close != null) closed = if (kept.isEmpty()) null else Closed(close, kept, app.activeSpaceId)
         ids.forEach { visited.remove(it) }
         refreshMounted()
         if (close != null) showToast(text, strings.t("toast.undo")) {
-            app.undoClose(close)
-            refreshMounted()
+            undoClose(close)
         }
     }
 
@@ -968,7 +1063,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         toast = message
         toastTimer?.cancel()
         toastTimer = scope.launch {
-            delay(if (message.notice) 4_000 else if (message.action == null) 2_500 else UNDO_MS)
+            delay(context.messageTime(message.action != null))
             if (toast?.id == message.id) toast = null
         }
     }
@@ -985,7 +1080,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** A swipe along the bar carried the page off to the tab beside it. */
     fun swipedTo(id: String) {
         app.dispatch(Action.TipSeen(TipId.BAR))
-        capture(app.activeTabId)
+        // Left before its page drew, a tab keeps the picture it had.
+        if (tabSwipe.cover?.id != app.activeTabId) capture(app.activeTabId)
         activate(id)
     }
 
@@ -1387,7 +1483,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** A page may ask now: its tab is on screen, unlocked, with nothing over it, and it has something to ask. */
     val canAsk: Boolean
-        get() = requests.asks(app.activeTabId) && overlay == Overlay.NONE && !sheetOpen && !covered && !drawerOpen && !tabChoicesLocked
+        get() = requests.asks(app.activeTabId) && overlay == Overlay.NONE && !holdMenu.open && !sheetOpen && !covered && !drawerOpen && !tabChoicesLocked
 
     /** Brings up the question of the tab on screen. One whose tab went from under its sheet goes back to waiting. */
     fun presentRequest() {
@@ -1636,7 +1732,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         if (update.state == DownloadEventState.FINISHED && opensWhenFinished(update.filename)) {
             app.downloads.firstOrNull { it.id == update.id }?.let(::openDownload)
         }
-        if (update.state == DownloadEventState.STARTED) return
+        if (update.state == DownloadEventState.FINISHED && panel != Panel.DOWNLOADS) freshDownloads += update.id
+        // The ring on the bar's menu goes on saying how far a file is once its message is gone.
         downloadToastTimer = scope.launch {
             delay(DOWNLOAD_TOAST_MS)
             downloadToastId = null
@@ -1668,6 +1765,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     /** Opens a finished download in the phone's viewer for its kind. */
     fun openDownload(item: DownloadItem) {
+        freshDownloads -= item.id
         val path = item.path?.takeIf { item.state == DownloadState.FINISHED } ?: return
         scope.launch {
             runCatching { Engine.openDownload(context, path) }.onFailure { showToast(strings.t("downloads.status.failed")) }
@@ -1790,6 +1888,10 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
                         refreshPageColors(tabId, view)
                     }
                 }
+            }
+            EngineEvent.RestedAtEnd -> if (tabId == app.activeTabId && barProgress > 0f && !pageTyping) {
+                views[tabId]?.showBarAtEnd()
+                readingBar.show()
             }
             is EngineEvent.BlockedCount -> blocked[tabId] = event.count
             is EngineEvent.LinkPress -> if (tabId == app.activeTabId) {
@@ -2547,6 +2649,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
     }
 
+    /** Whether the page's own field has the keyboard, which the bar leaves the room to. The screen sets it. */
+    var pageTyping by mutableStateOf(false)
+
     fun findStep(step: Int) {
         val current = find ?: return
         val view = activeView ?: return
@@ -2576,9 +2681,6 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
         /** A settled download's toast stays this long. */
         private const val DOWNLOAD_TOAST_MS = 6_000L
-
-        /** How long a toast with Undo stays. */
-        private const val UNDO_MS = 8_000L
 
         fun blankTab(spaceId: String, url: String = "", privately: Boolean = false): BrowserTab {
             val now = AppModel.now()

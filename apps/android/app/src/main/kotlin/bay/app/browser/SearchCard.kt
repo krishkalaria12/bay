@@ -89,13 +89,11 @@ import bay.core.Action
 import bay.core.AddressAction
 import bay.core.AddressScope
 import bay.core.AddressCommand
-import bay.core.BrowserTab
 import bay.core.HttpRequest
 import bay.core.ScopeKind
 import bay.core.SearchScope
 import bay.core.Suggestion
 import bay.core.addressFor
-import bay.core.pageTitle
 import bay.core.parseScopeSuggestions
 import bay.core.parseSuggestionsBody
 import bay.core.scopeSuggestRequest
@@ -145,8 +143,9 @@ private const val SUGGEST_DELAY_MS = 120L
 /** How many sites the row under the empty field holds. */
 private const val SHORTCUT_PLACES = 5
 
-/** How long Go waits for the keyboard's last edits. */
+/** How long the field has to be still before Go reads it, and how many times it waits for that. */
 private const val GO_SETTLE_MS = 80L
+private const val GO_SETTLE_WAITS = 10
 
 /** A site's chip colours: its own colour, and black or white on it, whichever reads. */
 private class ScopeColors(val fill: Color) {
@@ -166,18 +165,18 @@ private class ScopeColors(val fill: Color) {
 /**
  * The search card: a field that grows out of the bar's capsule, with the rows for what's typed, on the keyboard. Typing
  * a site's name offers it ("Search IMDb"); choosing it, or a space after its keyword ("yt "), turns the field into the
- * site's chip, and the rows become the site's own. Opened from a page's bar for a new tab, `page` is that page: its row
- * comes first, and tapping it edits its address instead.
+ * site's chip, and the rows become the site's own. `under` is the page a new tab's search came up over, whose own address
+ * isn't worth suggesting.
  */
 @Composable
-fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, startPrivately: Boolean, page: BrowserTab? = null, onSettings: () -> Unit) {
+fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, startPrivately: Boolean, under: String? = null, onSettings: () -> Unit) {
     val app = browser.app
     val scope = rememberCoroutineScope()
     // A prefilled address starts selected, so typing replaces it. The field keeps the keyboard's edits itself, so
     // fast typing isn't lost while the rows are worked out.
     val field = rememberTextFieldState(initialText, TextRange(0, initialText.length))
     // The address being edited, which the field starts with; empty for a new search.
-    var address by remember { mutableStateOf(initialText) }
+    val address = remember { initialText }
     val query = field.text.toString()
     var privately by remember { mutableStateOf(startPrivately) }
     // No inline completion over a prefilled address, or straight after deleting.
@@ -232,7 +231,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         rows = app.store.localSuggestions(search.scope, search.query, privately)
         completion = ""
     } else {
-        val current = address.takeIf { it.isNotEmpty() } ?: page?.url
+        val current = address.takeIf { it.isNotEmpty() } ?: under
         val result = app.store.suggestions(if (editing) "" else query, if (search.localOnly) emptyList() else remote, current, now, privately)
         rows = result.items
         completion = if (suppressed || search.commands.isNotEmpty()) "" else result.completion
@@ -253,9 +252,9 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
     val text = if (privately) PrivateColor.ink else Theme.colors.foreground
     val secondary = if (privately) PrivateColor.muted else Theme.colors.muted
 
-    fun dismiss() {
+    fun dismiss(used: Boolean = false) {
         keyboard?.hide()
-        browser.dismissSearch()
+        browser.dismissSearch(used)
     }
 
     LaunchedEffect(leaving, sheet.releases) {
@@ -280,22 +279,22 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
             AddressAction.SEARCH_TABS, AddressAction.SEARCH_HISTORY, AddressAction.SEARCH_SPACES -> fill(command.keyword + " ")
             AddressAction.COMMANDS -> fill(">")
             AddressAction.CLEAR_HISTORY -> confirmSpace = app.activeSpaceId
-            AddressAction.DOWNLOADS -> { dismiss(); browser.panel = Panel.DOWNLOADS }
-            AddressAction.HISTORY -> { dismiss(); browser.panel = Panel.HISTORY }
-            AddressAction.SETTINGS -> { dismiss(); onSettings() }
-            AddressAction.BOOKMARKS -> { dismiss(); browser.openDrawer() }
-            AddressAction.READER -> { dismiss(); browser.openReader() }
-            AddressAction.TRANSLATE -> { dismiss(); browser.translate() }
-            AddressAction.FIND -> { dismiss(); browser.startFind() }
-            AddressAction.SITE_SETTINGS -> { dismiss(); browser.panel = Panel.SITE_SETTINGS }
-            AddressAction.COPY_LINK -> { dismiss(); browser.copyLink() }
-            AddressAction.SHARE -> { dismiss(); browser.share() }
+            AddressAction.DOWNLOADS -> { dismiss(used = true); browser.panel = Panel.DOWNLOADS }
+            AddressAction.HISTORY -> { dismiss(used = true); browser.panel = Panel.HISTORY }
+            AddressAction.SETTINGS -> { dismiss(used = true); onSettings() }
+            AddressAction.BOOKMARKS -> { dismiss(used = true); browser.openDrawer() }
+            AddressAction.READER -> { dismiss(used = true); browser.openReader() }
+            AddressAction.TRANSLATE -> { dismiss(used = true); browser.translate() }
+            AddressAction.FIND -> { dismiss(used = true); browser.startFind() }
+            AddressAction.SITE_SETTINGS -> { dismiss(used = true); browser.panel = Panel.SITE_SETTINGS }
+            AddressAction.COPY_LINK -> { dismiss(used = true); browser.copyLink() }
+            AddressAction.SHARE -> { dismiss(used = true); browser.share() }
         }
     }
 
     fun openNew(tabId: String, url: String) {
         val tab = app.allTabs.firstOrNull { it.id == tabId && it.private == privately } ?: return
-        dismiss()
+        dismiss(used = true)
         if (tab.spaceId != app.activeSpaceId) browser.selectSpace(tab.spaceId)
         browser.openTab(url, privately)
     }
@@ -304,19 +303,6 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
         if (!privately && site?.engineId == "opensearch" && field.text.isNotBlank()) {
             app.telemetry.browserAction(bay.core.BrowserAction.SITE_SEARCH_USED, AppModel.now())
         }
-    }
-
-    // The page's row: the field takes its address, selected, and what's chosen opens in its tab.
-    fun editPage(target: BrowserTab) {
-        browser.editPageAddress()
-        address = target.url
-        privately = target.private
-        filling = true
-        field.edit {
-            replace(0, length, target.url)
-            selection = TextRange(0, target.url.length)
-        }
-        focus.requestFocus()
     }
 
     fun enter(next: SearchScope) {
@@ -432,9 +418,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
 
     // Nothing to list under the field (a new person, before typing): the sheet is just the field, on the keyboard.
     val showsShortcuts = !privately && !showsSite && chosen == null && query.isEmpty() && shortcuts.isNotEmpty()
-    // The page under a new tab's search, until something is typed.
-    val pageRow = page?.takeIf { it.private == privately && address.isEmpty() && chosen == null && query.isEmpty() }
-    val bare = rows.isEmpty() && !showsShortcuts && pageRow == null && !privately && !showsSite &&
+    val bare = rows.isEmpty() && !showsShortcuts && !privately && !showsSite &&
         search.scope == AddressScope.WEB && search.commands.isEmpty() && remoteTabs.isEmpty()
 
     Box(Modifier.fillMaxSize().testTag("search-card")) {
@@ -484,11 +468,16 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                     cursorBrush = SolidColor(Theme.colors.accent),
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go, autoCorrectEnabled = false),
                     onKeyboardAction = {
-                        // A hardware or injected Enter can arrive before the keyboard's last edits do; they land within
-                        // a moment, so Go reads the field once they have.
+                        // A hardware or injected Enter can arrive before the keyboard's last edits do, so Go reads the
+                        // field once it has gone a moment without one.
                         scope.launch {
-                            delay(GO_SETTLE_MS)
-                            val typed = field.text.toString()
+                            var typed = field.text.toString()
+                            for (wait in 1..GO_SETTLE_WAITS) {
+                                delay(GO_SETTLE_MS)
+                                val now = field.text.toString()
+                                if (now == typed) break
+                                typed = now
+                            }
                             val (shownQuery, shownCompletion, shownRows) = shown
                             val first = shownRows.firstOrNull()
                             val inside = site
@@ -506,7 +495,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                                         shownQuery == typed && first != null -> choose(first)
                                         local.scope == AddressScope.SPACES -> app.spaces.firstOrNull {
                                             local.query.isEmpty() || spaceName(it, strings).contains(local.query, ignoreCase = true)
-                                        }?.let { dismiss(); browser.switchSpace(it.id) }
+                                        }?.let { dismiss(used = true); browser.switchSpace(it.id) }
                                     }
                                 }
                                 typed == shownQuery && shownCompletion.isNotEmpty() && first != null -> open(targetFor(first))
@@ -566,7 +555,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                             detail = strings.t("history.clearAll.detail"), destructive = true,
                         ) {
                             if (!privately && app.activeSpaceId == confirming) {
-                                dismiss()
+                                dismiss(used = true)
                                 app.dispatch(Action.ClearHistory(confirming))
                             }
                         }
@@ -575,9 +564,8 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                             focus.requestFocus()
                         }
                     } else if (showsSite) {
-                        SearchSiteCard(browser, strings, siteHost, ::dismiss)
+                        SearchSiteCard(browser, strings, siteHost) { dismiss(used = true) }
                     } else {
-                        pageRow?.let { PageRow(app, strings, it, text, secondary) { editPage(it) } }
                         if (showsShortcuts) {
                             Shortcuts(app, strings, shortcuts, privately, { enter(it) }) { open(OpenTarget.Url(it.home)) }
                         }
@@ -588,7 +576,7 @@ fun SearchCard(browser: BrowserModel, strings: Strings, initialText: String, sta
                         }
                         spaces.forEach { space ->
                             ActionRow(strings.t("tabs.switchSpace", mapOf("name" to spaceName(space, strings))), "search-space-${space.id}", icon = BayIcon.TABS) {
-                                dismiss()
+                                dismiss(used = true)
                                 browser.switchSpace(space.id)
                             }
                         }
@@ -658,30 +646,6 @@ private fun Shortcuts(app: AppModel, strings: Strings, sites: List<SearchScope>,
         }
         // Always five places, so one site's tile is as wide as five sites' tiles.
         repeat(SHORTCUT_PLACES - sites.size) { androidx.compose.foundation.layout.Spacer(Modifier.weight(1f)) }
-    }
-}
-
-/** The page a new tab's search was opened over: its address, and a tap to edit it in its own tab instead. */
-@Composable
-private fun PageRow(app: AppModel, strings: Strings, page: BrowserTab, text: Color, secondary: Color, edit: () -> Unit) {
-    val address = displayUrl(page.url)
-    val hint = strings.t("search.editPage")
-    Row(
-        Modifier.fillMaxWidth()
-            .testTag("search-edit-page")
-            .semantics(mergeDescendants = true) { contentDescription = "$hint, $address"; role = Role.Button }
-            .pressFeedback(onClick = edit)
-            .heightIn(min = SearchSheet.rowHeight)
-            .padding(start = Space.sm, end = Space.md),
-        horizontalArrangement = Arrangement.spacedBy(Space.md),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) { SiteIcon(app, page.url) }
-        Column(Modifier.weight(1f).padding(vertical = 6.dp)) {
-            BayText(pageTitle(page.title, page.url), color = text, maxLines = 1)
-            BayText(hint, variant = TextVariant.FOOTNOTE, color = secondary, maxLines = 1)
-        }
-        BayIconView(BayIcon.FILL, size = IconSize.small, color = secondary)
     }
 }
 

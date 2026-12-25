@@ -54,6 +54,8 @@ sealed interface EngineEvent {
 
   /** How far the bar (BayEngineView.barHeight) has slid away with the page: 0 showing in full, 1 gone. Each frame it moves. */
   data class BarMoved(val hidden: Float) : EngineEvent
+  /** The page was scrolled to its end and left there for a moment. */
+  data object RestedAtEnd : EngineEvent
 
   /** A long press on a link or a bare image, which the app's own menu answers. */
   data class LinkPress(val url: String, val title: String, val x: Double?, val y: Double?, val image: Boolean) : EngineEvent

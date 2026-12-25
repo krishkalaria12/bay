@@ -13,8 +13,10 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import org.bay.engine.BayTab
@@ -253,6 +255,40 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /** Brings the bar back with the page's room for it, as a new page does. */
   fun showBar() {
     tab?.showBrowserControls(true)
+  }
+
+  /** Brings the bar back over a page left at its end, and the end up from under it. */
+  fun showBarAtEnd() {
+    liftingEnd = true
+    showBar()
+  }
+
+  /** The page's end is still to follow the bar up, unless a finger takes the page first. */
+  private var liftingEnd = false
+
+  /**
+   * Scrolls the page by the room the bar took, once the bar is all there: the page takes one step while it still moves
+   * and no more. As the wheel's scroll, because that is the one kind that leaves the bar where it is, and the page's own
+   * scripts don't know of the room under the bar. At the page's edge, where no scrolling box of its own is likely to be.
+   */
+  private fun liftEnd() {
+    liftingEnd = false
+    val view = tab?.view ?: return
+    val notch = ViewConfiguration.get(context).scaledVerticalScrollFactor
+    if (notch <= 0f) return
+    val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
+    val at = MotionEvent.PointerCoords().apply {
+      x = 1f
+      y = view.height / 2f
+      setAxisValue(MotionEvent.AXIS_VSCROLL, -slidingBar / notch)
+    }
+    val now = SystemClock.uptimeMillis()
+    val event = MotionEvent.obtain(
+      now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(at), 0, 0, 1f, 1f, 0, 0,
+      InputDevice.SOURCE_MOUSE, 0,
+    )
+    view.dispatchGenericMotionEvent(event)
+    event.recycle()
   }
 
   /** Blink's own forced dark mode for this tab: pages without a dark look of their own are drawn dark. */
@@ -797,6 +833,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
     override fun onScroll(offsetY: Float, deltaY: Float) {
       scrollOffset = offsetY.toDouble()
+      waitAtEnd()
     }
 
     override fun onBottomControlsChanged(offset: Int) {
@@ -816,7 +853,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
         }
       }
       barHidden = hidden
+      if (hidden == 0f && liftingEnd) liftEnd()
       emit(EngineEvent.BarMoved(hidden))
+      waitAtEnd()
     }
   }
 
@@ -840,12 +879,35 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   private var touching = false
   private var lastTouchUp = 0L
 
+  /**
+   * Waits a moment at the page's end before saying so, starting over with every scroll and touch. A page that goes on
+   * loading grows in that time, and then this isn't its end.
+   */
+  private fun waitAtEnd() {
+    removeCallbacks(restedAtEnd)
+    if (barHidden > 0f && !touching) postDelayed(restedAtEnd, END_REST_MS)
+  }
+
+  private val restedAtEnd = Runnable {
+    if (disposed || touching || barHidden == 0f || !atEnd()) return@Runnable
+    emit(EngineEvent.RestedAtEnd)
+  }
+
+  private fun atEnd(): Boolean {
+    val current = tab ?: return false
+    val page = RenderCoordinates.fromWebContents(current.webContents)
+    // Its own viewport height is still the last frame's while the bar moves.
+    val shown = current.view.height - slidingBar * (1 - barHidden)
+    return page.scrollYPixInt + shown >= page.contentHeightPixInt - 4 * density
+  }
+
   private fun touchedLately() = touching || SystemClock.uptimeMillis() - lastTouchUp < FLING_MS
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         touching = true
+        liftingEnd = false
         // On Android 15+ Chromium can hand the stream to Viz on DOWN, cancelling this view's
         // gesture before the first MOVE. Keep pull candidates here, leaving normal scrolls on Viz.
         if (Build.VERSION.SDK_INT >= 35) {
@@ -859,6 +921,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         touching = false
         lastTouchUp = SystemClock.uptimeMillis()
+        waitAtEnd()
       }
     }
     return super.dispatchTouchEvent(event)
@@ -898,6 +961,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     internal var lastActive: BayEngineView? = null
 
     private const val DIALOG_SETTLE_MS = 100L
+
+    /** How long a page rests at its end before the bar comes back. */
+    private const val END_REST_MS = 300L
 
     /** How long after a finger lifts the page's fling can still move the bar. */
     private const val FLING_MS = 2_500L

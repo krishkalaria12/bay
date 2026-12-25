@@ -46,6 +46,7 @@ fun BayText(
     color: Color? = null,
     maxLines: Int = Int.MAX_VALUE,
     textAlign: TextAlign? = null,
+    overflow: TextOverflow = TextOverflow.Ellipsis,
 ) {
     val colors = Theme.colors
     val toneColor = when (tone) {
@@ -57,7 +58,7 @@ fun BayText(
     val style = variant.style(weight, color ?: toneColor)
         .let { if (textAlign != null) it.copy(textAlign = textAlign) else it }
         .let { if (text.trackable) it else it.copy(letterSpacing = 0.sp) }
-    BasicText(text, modifier = modifier, style = style, maxLines = maxLines, overflow = TextOverflow.Ellipsis)
+    BasicText(text, modifier = modifier, style = style, maxLines = maxLines, overflow = overflow)
 }
 
 /**

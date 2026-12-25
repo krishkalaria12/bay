@@ -31,13 +31,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -82,35 +80,6 @@ fun TopPill(note: TopNote, onDone: () -> Unit, modifier: Modifier = Modifier) {
     ) {
         note.space?.let { SpaceGlyph(it, note.text, 20.dp) }
         BayText(note.text, variant = TextVariant.SUBHEAD, weight = androidx.compose.ui.text.font.FontWeight.SemiBold, maxLines = 1)
-    }
-}
-
-/** One short message above the bar, with its action (Undo) when it has one. TalkBack reads it as it appears. */
-@Composable
-fun Toast(toast: ToastMessage, onDone: () -> Unit) {
-    val view = LocalView.current
-    LaunchedEffect(toast.id) { view.announceForAccessibility(toast.actionLabel?.let { "${toast.text}. $it" } ?: toast.text) }
-    Row(
-        Modifier.fillMaxWidth().baySurface(Radius.card)
-            .padding(start = Space.lg, end = if (toast.action == null) Space.lg else Space.xs + 2.dp, top = if (toast.action == null) Space.md else Space.xs + 2.dp, bottom = if (toast.action == null) Space.md else Space.xs + 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BayText(toast.text, Modifier.weight(1f).testTag(if (toast.notice) "reading-notice" else "toast").semantics { liveRegion = LiveRegionMode.Polite }, variant = TextVariant.CALLOUT, maxLines = 2)
-        val label = toast.actionLabel
-        val action = toast.action
-        if (label != null && action != null) {
-            Box(
-                Modifier.heightIn(min = 44.dp).testTag("toast-action")
-                    .clearAndSetSemantics { contentDescription = label; role = Role.Button }
-                    .pressFeedback {
-                        onDone()
-                        action()
-                    }
-                    .padding(horizontal = Space.lg),
-                contentAlignment = Alignment.Center,
-            ) { BayText(label, variant = TextVariant.CALLOUT, weight = FontWeight.SemiBold, tone = TextTone.ACCENT) }
-        }
     }
 }
 
