@@ -134,7 +134,7 @@ struct LinkMenu: View {
     } else if browser.preview != nil {
       browser.keepPreview(background: background)
     } else {
-      let privately = browser.activeTab?.private ?? false
+      let privately = browser.inPrivate
       close()
       browser.openTab(link.url, privately: privately, background: background)
     }

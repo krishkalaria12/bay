@@ -4,21 +4,23 @@ import UIKit
 
 /// Media playing in tabs: the mini player, the system's controls and what pages report.
 extension BrowserModel {
-  /// The tab whose media the mini player shows: the latest playing one that isn't on screen, from a site that keeps
-  /// its mini player.
+  /// The tab whose media the mini player shows: the latest playing one on this side that isn't on screen,
+  /// from a site that keeps its mini player.
   var player: (tab: BrowserTab, media: TabMedia)? {
     let onScreen = overlay == .none && hasPage ? app.activeTabId : nil
     let other = onScreen == nil ? nil : companionId
-    return latestMedia { $0.id != onScreen && $0.id != other && !(locked && $0.private) && app.store.siteSetting(url: $0.url).miniPlayer }
+    return latestMedia { $0.id != onScreen && $0.id != other && $0.private == inPrivate && !tabChoicesLocked && app.store.siteSetting(url: $0.url).miniPlayer }
   }
 
-  /// Media from a site with its mini player turned off pauses once its tab is left (another tab, or the tab view).
+  /// Media from a site with its mini player turned off pauses once its tab is left (another tab, or the tab view). So
+  /// does a private tab's when Private is left, as nothing outside it may show that it plays.
   func pauseMediaLeft() {
     let onScreen = !tabsUp && hasPage ? app.activeTabId : nil
     let tabs = app.allTabs
     let other = onScreen == nil ? nil : companionId
     for (id, state) in media where state.report.playing && id != onScreen && id != other {
-      guard let tab = tabs.first(where: { $0.id == id }), !app.store.siteSetting(url: tab.url).miniPlayer else { continue }
+      guard let tab = tabs.first(where: { $0.id == id }),
+            (tab.private && !inPrivate) || !app.store.siteSetting(url: tab.url).miniPlayer else { continue }
       command(id, .pauseMedia)
     }
   }

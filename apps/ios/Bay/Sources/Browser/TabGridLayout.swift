@@ -50,6 +50,18 @@ final class CardNames {
   }
 }
 
+extension View {
+  /// Cards scrolled under the tab view's header go out softly.
+  func tabTopFade() -> some View {
+    mask(
+      VStack(spacing: 0) {
+        LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.sm)
+        Color.black
+      }
+      .ignoresSafeArea(edges: .bottom))
+  }
+}
+
 /// What a space says without an open page.
 struct NoTabs: View {
   @EnvironmentObject private var strings: Strings

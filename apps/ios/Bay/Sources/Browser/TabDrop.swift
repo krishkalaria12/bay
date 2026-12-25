@@ -62,7 +62,7 @@ final class TabDrop: ObservableObject {
   private var task: Task<Void, Never>?
 
   func track(_ tab: BrowserTab, at point: CGPoint) {
-    guard !tab.private, !tab.url.isEmpty else { return }
+    guard tab.organizable else { return }
     if source != tab.id { source = tab.id }
     finger = point
     updateTarget()

@@ -14,7 +14,7 @@ struct RestoredCardOpacity: AnimatableModifier {
 
 /// A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its page's title below, with
 /// the site when another card has the same title. Swiped left it goes to the archive; swiped right it closes for good, as
-/// the close button does. The space it leaves says which.
+/// the close button does. The space it leaves says which. A private card has no picture and only closes, either way.
 struct TabCard: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var dismissing = false
@@ -34,7 +34,6 @@ struct TabCard: View {
 
   private var width: CGFloat { layout.card.width }
   private var height: CGFloat { layout.card.height }
-  private var selectable: Bool { !tab.private && !tab.url.isEmpty }
   private var selecting: Bool { browser.tabSelection != nil }
   private var marked: Bool { browser.tabSelection?.contains(tab.id) ?? active }
 
@@ -75,7 +74,7 @@ struct TabCard: View {
             held = false
           } else if !swiping && !dismissing {
             if selecting {
-              if selectable { browser.toggleSelection([tab.id]) }
+              if tab.pickable { browser.toggleSelection([tab.id]) }
             } else {
               lift.pick(tab)
             }
@@ -92,7 +91,7 @@ struct TabCard: View {
                   .allowsHitTesting(false)
               }
             }
-            .background(tab.private ? PrivateColor.surface : BayColor.surface)
+            .background(tab.private ? PrivateColor.fill : BayColor.surface)
             .clipShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
             // A picture taller than the card is cut off, and so is its touch.
             .contentShape(Rectangle())
@@ -107,7 +106,8 @@ struct TabCard: View {
             }
         }
         .buttonStyle(CardStyle())
-        .simultaneousGesture(hold)
+        // A private tab can't be pinned, grouped or moved, so holding its card offers nothing.
+        .simultaneousGesture(hold, including: tab.private ? .subviews : .all)
         // A hold whose lift never reached the card (the finger slid off) doesn't eat the next tap.
         .onChange(of: browser.panel) { if $0 == nil { held = false } }
         .scaleEffect(held && carried == nil ? 1.03 : 1)
@@ -118,7 +118,7 @@ struct TabCard: View {
         // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
         .modifier(TabSelectAction(tab: tab, title: spoken, browser: browser) { dismiss(archive: true) })
         .modifier(MoveToSpaceActions(tab: tab, browser: browser))
-        .accessibilityIdentifier("tab-card-\(index)")
+        .accessibilityIdentifier(tab.private ? "tab-private-\(index)" : "tab-card-\(index)")
         #if BAY_LAB
         .background {
           if (12...14).contains(index) {
@@ -129,7 +129,7 @@ struct TabCard: View {
         // While the page shrinks into this card, or grows out of it, the page is the card.
         .opacity(lift.holds(tab.id) ? 0 : 1)
         if selecting {
-          if selectable {
+          if tab.pickable {
             Image(systemName: marked ? "checkmark.circle.fill" : "circle")
               .font(.title2).foregroundColor(marked ? BayColor.accent : .white)
               .background(Color.black.opacity(0.42), in: Circle())
@@ -149,16 +149,6 @@ struct TabCard: View {
           .accessibilityLabel(Text(verbatim: strings.t("tabs.closeLabel", ["title": spoken])))
           .accessibilityIdentifier("tab-close-\(index)")
         }
-        // The card says it's private already; the badge shows it.
-        if tab.private {
-          BayIconView(.private, size: 12, color: PrivateColor.ink)
-            .frame(width: 22, height: 22)
-            .background(PrivateColor.surface, in: Circle())
-            .padding(6)
-            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-            .allowsHitTesting(false)
-            .accessibilityIdentifier("tab-private-\(index)")
-        }
       }
       HStack(alignment: .top, spacing: Space.xs) {
         if let groupColor { Circle().fill(groupColor).frame(width: 8, height: 8) }
@@ -175,11 +165,11 @@ struct TabCard: View {
     .scaleEffect(dismissing && slide == 0 && !reduceMotion ? 0.9 : 1)
     .offset(offset)
     .background(alignment: .top) {
-      if slide != 0 { SwipeWords(slide: slide, away: width * Self.away, past: past).frame(width: width, height: height) }
+      if slide != 0 { SwipeWords(slide: slide, away: width * Self.away, past: past, archives: !tab.private).frame(width: width, height: height) }
     }
     .zIndex(carried != nil || slide != 0 ? 1 : 0)
-    .opacity(dismissing ? 0 : selecting && !selectable ? 0.45 : carryingOverTarget ? 0.72 : 1)
-    .disabled(selecting && !selectable)
+    .opacity(dismissing ? 0 : selecting && !tab.pickable ? 0.45 : carryingOverTarget ? 0.72 : 1)
+    .disabled(selecting && !tab.pickable)
     .onChange(of: carrying) { moving in
       if !moving {
         DispatchQueue.main.async {
@@ -196,7 +186,7 @@ struct TabCard: View {
     .background(GeometryReader { geometry in
       let slot = CGRect(origin: geometry.frame(in: .global).origin, size: CGSize(width: width, height: height))
       Color.clear
-        .preference(key: TabTargetFrames.self, value: selectable ? [.card(tab.id): slot] : [:])
+        .preference(key: TabTargetFrames.self, value: tab.organizable ? [.card(tab.id): slot] : [:])
         .onAppear {
           frame = slot
           browser.cardFrames[tab.id] = slot
@@ -262,7 +252,7 @@ struct TabCard: View {
     } else {
       // A new tab shows the start page, so its card shows the wallpaper.
       ZStack(alignment: .bottom) {
-        if !tab.private { WallpaperView(id: app.preferences.wallpaper) }
+        if tab.private { Color.clear } else { WallpaperView(id: app.preferences.wallpaper) }
         BayIconView(.add, size: IconSize.small, color: BayColor.muted).padding(.bottom, Space.md)
       }
     }
@@ -325,15 +315,17 @@ private struct CardStyle: ButtonStyle {
   func makeBody(configuration: Configuration) -> some View { configuration.label }
 }
 
-/// What letting go would do, in the space a swiped card leaves: at its end the archive, at its start closing.
+/// What letting go would do, in the space a swiped card leaves: at its end the archive, unless nothing goes there, and
+/// at its start closing.
 private struct SwipeWords: View {
   @EnvironmentObject private var strings: Strings
   let slide: CGFloat
   let away: CGFloat
   let past: Bool
+  let archives: Bool
 
   var body: some View {
-    let archive = slide < 0
+    let archive = archives && slide < 0
     VStack(spacing: Space.xs) {
       BayIconView(archive ? .archive : .close, size: IconSize.row, color: BayColor.foreground)
         .scaleEffect(past ? 1.15 : 1)
@@ -344,7 +336,7 @@ private struct SwipeWords: View {
     // In the middle of the space at the point where the card goes, so it stands still on the way there.
     .frame(width: away)
     .opacity(past ? 1 : Double(min(1, abs(slide) / away)) * 0.7)
-    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: archive ? .trailing : .leading)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: slide < 0 ? .trailing : .leading)
     .accessibilityHidden(true)
   }
 }
@@ -360,16 +352,20 @@ private struct TabSelectAction: ViewModifier {
     if browser.tabSelection != nil {
       content
     } else {
-      let actions = content.accessibilityAction(
-        named: Text(verbatim: strings.t("tabs.archiveLabel", ["title": title])), archive)
-      if !tab.private && !tab.url.isEmpty {
-        actions.accessibilityAction(named: Text(verbatim: strings.t("tabGroup.select"))) {
-          browser.tabSelection = [tab.id]
-        }
-      } else {
-        actions
-      }
+      content
+        .modifier(NamedAction(name: tab.private ? nil : strings.t("tabs.archiveLabel", ["title": title]), action: archive))
+        .modifier(NamedAction(name: tab.pickable ? strings.t("tabGroup.select") : nil) { browser.tabSelection = [tab.id] })
     }
+  }
+}
+
+/// A screen reader's action, or nothing without a name.
+struct NamedAction: ViewModifier {
+  let name: String?
+  let action: () -> Void
+
+  @ViewBuilder func body(content: Content) -> some View {
+    if let name { content.accessibilityAction(named: Text(verbatim: name), action) } else { content }
   }
 }
 
@@ -381,7 +377,7 @@ private struct MoveToSpaceActions: ViewModifier {
   @ObservedObject var browser: BrowserModel
 
   func body(content: Content) -> some View {
-    app.spaces.filter { $0.id != tab.spaceId && browser.tabSelection == nil }.reduce(AnyView(content)) { view, space in
+    app.spaces.filter { !tab.private && $0.id != tab.spaceId && browser.tabSelection == nil }.reduce(AnyView(content)) { view, space in
       AnyView(view.accessibilityAction(named: Text(verbatim: strings.t("tabs.moveToSpace", ["name": spaceName(space, strings)]))) {
         browser.moveTab(tab, to: space.id)
       })

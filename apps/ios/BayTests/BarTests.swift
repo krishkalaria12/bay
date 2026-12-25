@@ -111,4 +111,41 @@ final class BarTests: XCTestCase {
     XCTAssertNil(HoldMenu.row(in: rows, at: CGPoint(x: 40, y: 580)))
     XCTAssertNil(HoldMenu.row(in: rows, at: CGPoint(x: 200, y: 640)))
   }
+
+  func testAPrivatePageFadesOverItsCard() {
+    let card = CGRect(x: 20, y: 500, width: 100, height: 132)
+    let lift = { LiftPlace(place: $0, card: card, screen: CGSize(width: 400, height: 800), safeTop: 60, fades: true) }
+    XCTAssertEqual(lift(0.5).opacity, 1)
+    XCTAssertEqual(lift(1).opacity, 0)
+  }
+
+  func testTheSpacesRowKeepsTheOneShowingInView() {
+    let place = { SpacesRow.revealed($0, cell: $1, room: 200, strip: 500, peek: 22) }
+    // In view already: the row stays.
+    XCTAssertEqual(place(0, 30...150), 0)
+    // Past the end, it comes in with a part of the next one.
+    XCTAssertEqual(place(0, 200...300), -122)
+    // Back at the start there is nothing before it to show.
+    XCTAssertEqual(place(-300, 0...100), 0)
+    XCTAssertEqual(place(0, 440...500), -300)
+    // A strip that fits never slides.
+    XCTAssertEqual(SpacesRow.revealed(0, cell: 60...120, room: 200, strip: 120, peek: 22), 0)
+  }
+
+  func testAFingerAtTheRowsEndSlidesIt() {
+    let row = CGRect(x: 70, y: 780, width: 260, height: 48)
+    XCTAssertEqual(rowEdge(row, at: CGPoint(x: 320, y: 800)), 1)
+    XCTAssertEqual(rowEdge(row, at: CGPoint(x: 80, y: 800)), -1)
+    XCTAssertEqual(rowEdge(row, at: CGPoint(x: 200, y: 800)), 0)
+    XCTAssertEqual(rowEdge(row, at: CGPoint(x: 320, y: 600)), 0)
+  }
+
+  func testAHeldMenuLeavesOutTheFarthestSpacesThatDoNotFit() {
+    let space = BrowserSpace(id: "s", name: "s", color: .blue, icon: nil)
+    let item = { HoldItem(id: $0, label: $0, icon: .tabs, space: $1 ? space : nil, current: $2) {} }
+    let items = [item("private", false, false), item("far", true, false), item("showing", true, true), item("near", true, false)]
+    XCTAssertEqual(HoldMenu.lines(items, height: 32, room: 128).map(\.id), ["private", "far", "showing", "near"])
+    XCTAssertEqual(HoldMenu.lines(items, height: 32, room: 100).map(\.id), ["private", "showing", "near"])
+    XCTAssertEqual(HoldMenu.lines(items, height: 32, room: 70).map(\.id), ["private", "showing"])
+  }
 }

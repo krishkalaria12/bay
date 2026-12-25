@@ -85,23 +85,22 @@ extension BrowserModel {
     closed(ids, close, text: text)
   }
 
-  /// Switches to a space: the tab it was last on (or a fresh one) becomes current.
+  /// Switches to a space, out of Private too: the tab it was last on (or a fresh one) becomes current.
   func selectSpace(_ id: String) {
-    guard id != app.activeSpaceId else { return }
+    guard id != app.activeSpaceId || inPrivate else { return }
     // The page left keeps its latest picture, for the switcher and for coming back to it.
     if hasPage { capture(app.activeTabId) }
     // Set in the same update as the switch, so the new space's page is first drawn where it starts: set after it, the
     // page showed in place for a frame and then jumped aside to slide in.
     let from = app.spaces.firstIndex { $0.id == app.activeSpaceId }
     let to = app.spaces.firstIndex { $0.id == id }
-    if overlay == .none, !UIAccessibility.isReduceMotionEnabled, let from, let to {
+    if overlay == .none, !inPrivate, !UIAccessibility.isReduceMotionEnabled, let from, let to {
       spaceSlide = (to > from ? 1 : -1) * UIScreen.main.bounds.width
     }
     let hasTab = app.allTabs.contains { $0.spaceId == id }
     app.dispatch(.selectSpace(id: id, blankTab: hasTab ? nil : Self.blankTab(spaceId: id)))
     refreshMounted()
-    // A tab that wasn't kept loaded shows its picture until its page has drawn, rather than white.
-    if overlay == .none, let tab = activeTab, !tab.url.isEmpty { tabSwipe.cover(tab) }
+    coverPage()
     if spaceSlide != 0 {
       DispatchQueue.main.async { [weak self] in
         withAnimation(Motion.settle.animation) { self?.spaceSlide = 0 }
@@ -109,10 +108,19 @@ extension BrowserModel {
     }
   }
 
-  func createSpace(name: String) {
-    let space = app.store.newSpace(id: UUID().uuidString, name: name)
-    app.dispatch(.createSpace(space: space, blankTab: Self.blankTab(spaceId: space.id)))
-    refreshMounted()
+  /// The sheet for a new space.
+  func newSpace() { panel = .spaceNew }
+
+  /// A space to start from, with a look no other has.
+  func suggestSpace() -> BrowserSpace { app.store.suggestSpace(id: UUID().uuidString, locale: strings.locale) }
+
+  /// A new space, on its start page.
+  func createSpace(_ space: BrowserSpace) {
+    if hasPage { capture(app.activeTabId) }
+    leaveCurrentTab()
+    guard app.dispatch(.createSpace(space: space, blankTab: Self.blankTab(spaceId: space.id))) else { return }
+    panel = nil
+    didSelectTab()
   }
 
   /// A pinned folder in the space showing, named `name`; answers its id.
@@ -143,36 +151,33 @@ extension BrowserModel {
     editTabs(.movePin(id: site.id, kind: kind, folderId: folderId, beside: beside, after: after), strings.t("toast.pinMoved"))
   }
 
+  /// A private tab belongs to no space, so it can't be moved to one.
   func moveTab(_ tab: BrowserTab, to spaceId: String) {
-    guard let space = app.spaces.first(where: { $0.id == spaceId && $0.id != tab.spaceId }) else { return }
+    guard !tab.private, let space = app.spaces.first(where: { $0.id == spaceId && $0.id != tab.spaceId }) else { return }
     tabMove = TabMove(ids: [tab.id], destination: space)
   }
 
-  /// Private moves have no Undo history.
   func commitMoveTab(_ tab: BrowserTab, to spaceId: String) {
     guard tab.spaceId != spaceId, let space = app.spaces.first(where: { $0.id == spaceId }) else { return }
-    let action = Action.moveTab(id: tab.id, spaceId: spaceId, folderId: nil)
-    let text = strings.t("tabs.movedTo", ["space": spaceName(space, strings)])
-    if tab.private {
-      if app.dispatch(action) { showTopNote(TopNote(text: text, space: space)) }
-    } else {
-      editTabs(.moveTabs(ids: [tab.id], spaceId: spaceId), text)
-    }
+    editTabs(.moveTabs(ids: [tab.id], spaceId: spaceId), strings.t("tabs.movedTo", ["space": spaceName(space, strings)]))
     refreshMounted()
   }
 
+  /// The end of the spaces' row a finger at `point` slides it by.
+  func spaceRowEdge(_ point: CGPoint) -> Int { rowEdge(spaceRowFrame, at: point) }
+
   /// The space in the bar under `point`, a dragged card's place on screen.
   func cardDragged(to point: CGPoint?) {
-    let over = point.flatMap { point in spaceDropFrames.first { $0.value.insetBy(dx: -6, dy: -14).contains(point) }?.key }
+    cardDragPoint = point
+    let edge = point.map(spaceRowEdge) ?? 0
+    if edge != cardDragEdge { cardDragEdge = edge }
+    let over = point.flatMap { point in
+      spaceRowFrame.insetBy(dx: 0, dy: -14).contains(point) ? spaceDropFrames.first { $0.value.insetBy(dx: 0, dy: -14).contains(point) }?.key : nil
+    }
     if over != cardDropSpace {
       if over != nil { Haptics.selection() }
       cardDropSpace = over
     }
-  }
-
-  /// A space with the next default name ("Space 3").
-  func newSpace() {
-    createSpace(name: strings.t("space.default", ["index": "\(app.spaces.count + 1)"]))
   }
 
   /// The pin sheet for a held tab card. Private and blank tabs have nothing to pin.

@@ -44,9 +44,10 @@ extension BrowserModel {
     let origin: SearchSession.Origin = tabsUp ? .tabs : hasPage ? .page : .start
     let address = inNewTab ? "" : activeTab?.url ?? ""
     var session = SearchSession(
-      inNewTab: inNewTab, privately: privately || (!inNewTab && activeTab?.private == true), origin: origin, address: address)
+      inNewTab: inNewTab, privately: privately || (!inNewTab && inPrivate), origin: origin, address: address)
     session.listening = listening
-    if address.isEmpty, !session.privately { session.draft = draft ?? searchDraft?.text(at: Date()) ?? "" }
+    let waiting = session.privately ? nil : searchDraft?.text(at: Date())
+    if address.isEmpty { session.draft = draft ?? waiting ?? "" }
     searchEnd?.cancel()
     searching = session
     overlay = .search
@@ -69,7 +70,7 @@ extension BrowserModel {
   func swipedToNewTab() {
     app.dispatch(.tipSeen(id: .bar))
     let before = app.activeTabId
-    let privately = activeTab?.private ?? false
+    let privately = inPrivate
     capture(before)
     openTab("", privately: privately)
     search(inNewTab: false, privately: privately)
@@ -116,19 +117,22 @@ extension BrowserModel {
         navigate(active.id, url)
         return
       }
-      let emptyTab = hasPage ? nil : active?.id
-      openTab(url, privately: privately)
-      if let emptyTab { close(emptyTab) }
+      openReplacingEmpty(url, privately: privately)
     }
   }
 
-  /// A result in a tab of its own, whatever the search was for. An empty tab it was opened from goes.
+  /// A page in a tab of its own. The empty tab it was opened from goes, on whichever side it is.
+  private func openReplacingEmpty(_ url: String, privately: Bool) {
+    guard !hasPage, let empty = activeTab?.id else { return openTab(url, privately: privately) }
+    _ = app.openAcross(Self.blankTab(spaceId: app.activeSpaceId, url: url, privately: privately), leaving: empty)
+    refreshMounted()
+  }
+
+  /// A result in a tab of its own, whatever the search was for.
   func openBeside(_ url: String, privately: Bool, spaceId: String? = nil) {
     leaveSearch()
-    if let spaceId, spaceId != app.activeSpaceId { selectSpace(spaceId) }
-    let emptyTab = hasPage ? nil : app.activeTabId
-    openTab(url, privately: privately)
-    if let emptyTab { close(emptyTab) }
+    if !privately, let spaceId, spaceId != app.activeSpaceId { selectSpace(spaceId) }
+    openReplacingEmpty(url, privately: privately)
   }
 
   /// A pinned tab picked in search: the tab itself, with its page as it was left.

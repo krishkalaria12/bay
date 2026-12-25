@@ -55,20 +55,22 @@ struct BrowserScreen: View {
     self.onChecks = onChecks
   }
 
+  /// The look of what stands on the wallpaper, or on Private's surface.
   private var wallpaperScheme: ColorScheme {
-    app.wallpaperDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
+    if app.showingPrivate { return .dark }
+    return app.wallpaperDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
   }
 
   var body: some View {
     ZStack(alignment: .bottom) {
-      WallpaperView(id: app.preferences.wallpaper)
+      SideBackground()
       if #available(iOS 18, *), let page = browser.translations[app.activeTabId] {
         TranslationWorker(browser: browser, page: page).id(page.id)
       }
       // The tab view stands behind the page, which gives way to it on its way into its card.
       if browser.tabsUp || lift.revealed {
-        WallpaperView(id: app.preferences.wallpaper)
-        TabSwitcher(browser: browser, onSettings: onSettings)
+        SideBackground()
+        tabView
           .environment(\.colorScheme, wallpaperScheme)
           .allowsHitTesting(browser.tabsUp)
           // Search's keyboard comes over it, not under it.
@@ -102,8 +104,8 @@ struct BrowserScreen: View {
         startScreen.environment(\.colorScheme, wallpaperScheme)
           .padding(.top, safeTop)
           .padding(.bottom, safeBottom)
-          .givesWay(to: browser.tabSwipe) { WallpaperView(id: app.preferences.wallpaper) }
-          .background { if lift.carried != nil { WallpaperView(id: app.preferences.wallpaper) } }
+          .givesWay(to: browser.tabSwipe) { SideBackground() }
+          .background { if lift.carried != nil { SideBackground() } }
           .lifted(browser)
           .ignoresSafeArea(edges: [.top, .bottom])
           .allowsHitTesting(lift.carried == nil)
@@ -117,7 +119,7 @@ struct BrowserScreen: View {
       if case .picture(let tab) = lift.carried {
         LiftedPicture(browser: browser, tab: tab).id(tab.id)
       }
-      if browser.locked, browser.activeTab?.private == true, browser.overlay == .none {
+      if browser.tabChoicesLocked, browser.overlay == .none {
         PrivateLockView(onUnlock: browser.unlock)
       }
       BarStack(browser: browser)
@@ -185,6 +187,8 @@ struct BrowserScreen: View {
           SpaceOverview(browser: browser)
         case .spaceEdit:
           if let space = browser.activeSpace { SpaceEditPanel(browser: browser, space: space) }
+        case .spaceNew:
+          SpaceNewPanel(browser: browser)
         case .history:
           HistoryPanel(browser: browser)
         case .save:
@@ -212,8 +216,13 @@ struct BrowserScreen: View {
       .environmentObject(strings)
       .environmentObject(app)
     }
+    // Everything here is dark in Private, in both themes.
+    .environment(\.colorScheme, app.showingPrivate ? .dark : scheme)
     .onChange(of: scheme) { _ in browser.schemeChanged() }
-    .onChange(of: browser.locked) { _ in browser.screenCleared() }
+    .onChange(of: browser.locked) { _ in
+      browser.holdMenu.close()
+      browser.screenCleared()
+    }
     .onChange(of: browser.covered) { _ in browser.screenCleared() }
     .onChange(of: browser.panel) { _ in browser.screenCleared() }
     .onChange(of: app.preferences) { _ in browser.preferencesChanged() }
@@ -254,6 +263,14 @@ struct BrowserScreen: View {
     lift.safeTop = insets.top
   }
 
+  @ViewBuilder private var tabView: some View {
+    if app.showingPrivate {
+      PrivateTabs(browser: browser, onSettings: onSettings)
+    } else {
+      TabSwitcher(browser: browser, onSettings: onSettings)
+    }
+  }
+
   /// The page is on the screen, or on its way between it and its card.
   private var pageOut: Bool {
     if case .page = lift.carried { return true }
@@ -262,8 +279,8 @@ struct BrowserScreen: View {
 
   /// The strip behind the status bar, in the colour at the top of the page, so the page seems to run under it.
   private var statusStrip: some View {
-    let rgb = browser.pageColors[app.activeTabId]
-    let color = rgb.map { Color(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) } ?? BayColor.background
+    // Private's is dark over any page, as the clock on it is light.
+    let color = app.showingPrivate ? PrivateColor.surface : TabPicture.back(browser.pageColors[app.activeTabId])
     return color.frame(height: safeTop).allowsHitTesting(false).accessibilityHidden(true)
   }
 
@@ -277,7 +294,11 @@ struct BrowserScreen: View {
         .accessibilityLabel(Text(verbatim: strings.t("start.tapToSearch")))
         .accessibilityIdentifier("start-screen")
       VStack(spacing: Space.xl) {
-        StartPage(onOpen: { browser.open(.url($0), privately: false) }, browser: browser)
+        if app.showingPrivate {
+          PrivateStart()
+        } else {
+          StartPage(onOpen: { browser.open(.url($0), privately: false) }, browser: browser)
+        }
         // The bar's tip covers it, keeping its place.
         if browser.tip == .bar {
           searchHint.hidden()

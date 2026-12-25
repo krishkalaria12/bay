@@ -63,7 +63,12 @@ final class TabLift: ObservableObject {
   private var opening: Bool { place.target == 1 }
 
   /// Whether the card of this tab is the thing that moves, so its place in the grid stays empty.
-  func holds(_ id: String) -> Bool { carried?.tab.id == id }
+  func holds(_ id: String) -> Bool {
+    guard let carried, carried.tab.id == id else { return false }
+    // A private page fades out over its card, which never has its picture.
+    if case .page(let tab) = carried { return !tab.private }
+    return true
+  }
 
   /// The finger is `up` points above where it came down. A page still moving stops under it and goes on from there.
   func moved(up: CGFloat, at time: Date) {
@@ -194,6 +199,8 @@ struct LiftPlace {
   let card: CGRect?
   let screen: CGSize
   let safeTop: CGFloat
+  /// The card never shows the page: a private one has only its icon.
+  var fades = false
 
   private var target: CGRect {
     card ?? CGRect(x: screen.width / 4, y: screen.height / 4, width: screen.width / 2, height: screen.height / 2)
@@ -201,7 +208,7 @@ struct LiftPlace {
 
   /// How large the page is drawn: as wide as its card at the end.
   var scale: CGFloat { mix(1, target.width / screen.width) }
-  var opacity: Double { card == nil ? Double(min(1, 2 - 2 * place)) : 1 }
+  var opacity: Double { card == nil || fades ? Double(min(1, 2 - 2 * place)) : 1 }
   /// Where its visible part stands on screen.
   var frame: CGRect {
     CGRect(x: mix(0, target.minX), y: mix(0, target.minY), width: mix(screen.width, target.width), height: mix(screen.height, target.height))
@@ -244,7 +251,8 @@ private struct Lifted: ViewModifier {
   /// A quick finger carries the spring a little past the card; the page stops at it.
   private var current: LiftPlace? {
     guard case .page(let tab) = lift.carried else { return nil }
-    return LiftPlace(place: min(1, place.value), card: browser.cardFrame(for: tab.id), screen: lift.screen, safeTop: lift.safeTop)
+    return LiftPlace(
+      place: min(1, place.value), card: browser.cardFrame(for: tab.id), screen: lift.screen, safeTop: lift.safeTop, fades: tab.private)
   }
 }
 
@@ -256,7 +264,6 @@ extension View {
 
 /// A picked card's picture growing to the whole screen. A touch sends it back.
 struct LiftedPicture: View {
-  @EnvironmentObject private var app: AppModel
   let browser: BrowserModel
   let tab: BrowserTab
   @ObservedObject var place: SpringValue
@@ -293,7 +300,7 @@ struct LiftedPicture: View {
     if let picture {
       Image(uiImage: picture).resizable().aspectRatio(contentMode: .fit).frame(width: width)
     } else if tab.url.isEmpty {
-      WallpaperView(id: app.preferences.wallpaper)
+      SideBackground()
     } else {
       ZStack {
         pageColor
@@ -303,6 +310,7 @@ struct LiftedPicture: View {
   }
 
   private var pageColor: Color {
+    if tab.private { return PrivateColor.fill }
     guard let color = browser.pageColors[tab.id], color.count >= 3 else { return BayColor.background }
     return Color(red: color[0] / 255, green: color[1] / 255, blue: color[2] / 255)
   }

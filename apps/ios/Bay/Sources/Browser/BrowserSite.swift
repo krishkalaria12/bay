@@ -49,7 +49,7 @@ extension BrowserModel {
     let setting = app.store.siteSetting(url: url)
     view.desktopMode = setting.desktopMode
     // Forced dark asks the page for its own dark look first; the page script darkens a page that has none.
-    view.overrideUserInterfaceStyle = setting.forceDark ? .dark : .unspecified
+    view.overrideUserInterfaceStyle = setting.forceDark ? .dark : view.isPrivate ? privatePageStyle : .unspecified
     view.swipeMode = setting.swipe ?? preferences.swipeToNavigate
     view.pullToRefreshEnabled = preferences.pullToRefresh
     view.appLinks = preferences.appLinks

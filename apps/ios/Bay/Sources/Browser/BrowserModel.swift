@@ -53,7 +53,7 @@ final class BrowserModel: ObservableObject {
   /// The sheet open over the browser.
   enum Panel: Equatable {
     case translation
-    case page, spaceOverview, spaceEdit, history, save, downloads, siteSettings, link, pin, request, reader, inspect, `import`
+    case page, spaceOverview, spaceEdit, spaceNew, history, save, downloads, siteSettings, link, pin, request, reader, inspect, `import`
   }
 
   /// Ad and tracker blocking on the page showing: on, paused for its site, off for this visit only, or off in Settings.
@@ -291,6 +291,11 @@ final class BrowserModel: ObservableObject {
   @Published var cardDropSpace: String?
   /// Where each space sits in the tab view's bar, on screen, for a dragged card to find the one it's over.
   var spaceDropFrames: [String: CGRect] = [:]
+  /// The part of the spaces' row that shows, on the screen.
+  var spaceRowFrame: CGRect = .zero
+  /// Where a dragged card is, and the end of the row it is held at, which slides the row that way.
+  var cardDragPoint: CGPoint?
+  @Published var cardDragEdge = 0
   /// Session-only. A preview never unfolds the folder, even after its page becomes active.
   @Published var pinFolderToggles: [String: Bool] = [:]
   var pinPreviewReturn: (space: String, folder: String, anchor: CGFloat)?
@@ -357,7 +362,7 @@ final class BrowserModel: ObservableObject {
 
   /// Counts how the bar is used, never from a private tab.
   func count(_ action: BrowserAction) {
-    guard activeTab?.private != true else { return }
+    guard !inPrivate else { return }
     app.telemetry.browserAction(action: action, nowMs: AppModel.now())
   }
 
@@ -383,7 +388,7 @@ final class BrowserModel: ObservableObject {
     didSelectTab()
   }
 
-  var tabChoicesLocked: Bool { locked && activeTab?.private == true }
+  var tabChoicesLocked: Bool { locked && inPrivate }
 
   /// The hold snapshots these IDs once. Reading the list never creates an engine view.
   var recentChoices: [BrowserTab] {
@@ -450,7 +455,8 @@ final class BrowserModel: ObservableObject {
     let source = opener?.spaceId ?? app.activeSpaceId
     let rule = route && !privately ? app.store.spaceRoute(url: url, privately: false)?.spaceId : nil
     let target = privately ? source : (destination ?? rule ?? source)
-    guard app.spaces.contains(where: { $0.id == target }) else { return }
+    // A private page's links stay in Private, which is no space.
+    guard privately || app.spaces.contains(where: { $0.id == target }) else { return }
     if reuseBlank, let opener, opener.url.isEmpty, opener.spaceId == target, !background {
       navigate(opener.id, url)
       return
@@ -472,9 +478,14 @@ final class BrowserModel: ObservableObject {
     refreshMounted()
   }
 
-  /// Closes a tab into the archive (private tabs are simply gone). A space left without tabs gets a blank one.
+  /// Closes a tab into the archive; a private one is simply gone. A space left without tabs gets a blank one.
   func close(_ id: String) {
-    let spaceId = app.allTabs.first { $0.id == id }?.spaceId ?? app.activeSpaceId
+    let tab = app.allTabs.first { $0.id == id }
+    if tab?.private == true {
+      closePrivate([id])
+      return
+    }
+    let spaceId = tab?.spaceId ?? app.activeSpaceId
     app.dispatch(.closeTab(id: id, now: AppModel.now(), fallback: Self.blankTab(spaceId: spaceId)))
     visited[id] = nil
     refreshMounted()
@@ -492,6 +503,10 @@ final class BrowserModel: ObservableObject {
   @Published var restoredCards: [String: UUID] = [:]
 
   func closeCards(_ ids: [String], archive: Bool, text: String) {
+    if app.allTabs.contains(where: { $0.private && ids.contains($0.id) }) {
+      closePrivate(ids)
+      return
+    }
     let close = app.closeTabs(ids, fallback: Self.blankTab(spaceId: app.activeSpaceId), archive: archive)
     closed(ids, close, text: text)
   }
@@ -507,7 +522,7 @@ final class BrowserModel: ObservableObject {
       self.app.undoClose(close)
       let restored = Set(ids)
       self.restoredCards = Dictionary(uniqueKeysWithValues: self.app.tabs.compactMap { tab in
-        restored.contains(tab.id) && !tab.private ? (tab.id, UUID()) : nil
+        restored.contains(tab.id) ? (tab.id, UUID()) : nil
       })
       self.refreshMounted()
     }
@@ -567,7 +582,7 @@ final class BrowserModel: ObservableObject {
   /// Switches space and says so at the top: for switching from a page, where nothing else shows which space it is.
   /// `announce` false where the screen already shows the space (the bookmarks drawer).
   func switchSpace(_ id: String, announce: Bool = true) {
-    guard id != app.activeSpaceId, let space = app.spaces.first(where: { $0.id == id }) else { return }
+    guard id != app.activeSpaceId || inPrivate, let space = app.spaces.first(where: { $0.id == id }) else { return }
     selectSpace(id)
     if announce { showTopNote(TopNote(text: spaceName(space, strings), space: space)) }
   }
@@ -710,7 +725,13 @@ final class BrowserModel: ObservableObject {
   /// Moves a space one place along the bar.
   func moveSpace(_ id: String, by step: Int) {
     guard let index = app.spaces.firstIndex(where: { $0.id == id }) else { return }
-    editTabs(.reorderSpace(id: id, to: Int64(index + step)), strings.t("toast.spaceMoved"))
+    reorderSpace(id, to: index + step)
+  }
+
+  /// Moves a space to a place in their order.
+  func reorderSpace(_ id: String, to place: Int) {
+    guard let index = app.spaces.firstIndex(where: { $0.id == id }), index != place else { return }
+    editTabs(.reorderSpace(id: id, to: Int64(place)), strings.t("toast.spaceMoved"))
   }
 
   /// Deletes a space with what it kept, and a moment later its website data.
@@ -730,13 +751,13 @@ final class BrowserModel: ObservableObject {
   func appLeft() {
     previewForeground = false
     if panel == .link { parkPreview() }
-    if app.preferences.lockPrivateTabs, app.allTabs.contains(where: \.private) { locked = true }
+    if app.preferences.lockPrivateTabs, app.privateTabCount > 0 { locked = true }
   }
 
-  /// Something private is on screen: a private tab, the tab view with private cards, or a private search. Bay is
+  /// Something private is on screen: Private itself, or a private search over a space. Bay is
   /// covered as it leaves then, so the app switcher's picture doesn't show it (PrivacyShield).
   var privateShowing: Bool {
-    activeTab?.private == true || (tabsUp && switcherTabs.contains(where: \.private)) || (overlay == .search && searching?.privately == true)
+    inPrivate || (overlay == .search && searching?.privately == true)
   }
 
   /// Face ID, Touch ID or the passcode unlocks the private tabs.
@@ -787,9 +808,10 @@ final class BrowserModel: ObservableObject {
       panel = nil
       link = nil
       switch command {
-      // The widget's search is a new search, so it doesn't take the page over: a new tab, as from the bar.
-      case .search: search(inNewTab: hasPage)
-      case .voice: search(inNewTab: hasPage, listening: true)
+      // The widget's search is a new search, so it doesn't take the page over: a new tab, as from the bar. Nor is it
+      // ever a private one, whichever side Bay was left on.
+      case .search: search(inNewTab: hasPage || inPrivate)
+      case .voice: search(inNewTab: hasPage || inPrivate, listening: true)
       case .newTab, .privateTab:
         overlay = .none
         openTab("", privately: command == .privateTab)
@@ -874,7 +896,7 @@ final class BrowserModel: ObservableObject {
   }
 
   func continueReading(_ tab: BrowserTab) {
-    guard !tab.private, activeTab?.private != true, readingPercent(tab, unfinishedOnly: true) > 0 else { return }
+    guard !tab.private, !inPrivate, readingPercent(tab, unfinishedOnly: true) > 0 else { return }
     app.telemetry.browserAction(action: .readingResumed, nowMs: AppModel.now())
     activate(tab.id)
   }

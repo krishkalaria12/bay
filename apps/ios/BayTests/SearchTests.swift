@@ -67,7 +67,7 @@ final class SearchTests: XCTestCase {
     func look(_ text: String) {
       var words = SearchWords(session)
       words.text = text
-      let question = SearchFound.Question(session: session, words: words, asking: false, engine: [], site: [], page: nil)
+      let question = SearchFound.Question(session: session, words: words, asking: false, engine: [], site: [], page: nil, locked: false)
       _ = found.answer(to: question) {
         asked += 1
         return .init(search: AddressSearch(scope: .web, query: text, commands: [], localOnly: false), rows: .init(), synced: [])

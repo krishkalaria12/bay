@@ -119,7 +119,7 @@ struct PageMenu: View {
           }
           RowDivider()
           ZoomRow(zoom: zoom, onZoom: browser.setZoom)
-          if browser.activeTab?.private != true {
+          if !browser.inPrivate {
             RowDivider()
             let pinned = browser.isPinned
             ActionRow(
@@ -225,7 +225,9 @@ struct PageMenu: View {
             action: act { browser.startPicking(.inspect) })
         }
         RowGroup {
-          ActionRow(strings.t("pageMenu.archiveTab"), testID: "page-close-tab", icon: .archive, action: act { browser.archive(app.activeTabId) })
+          // Nothing private is archived.
+          let privately = browser.inPrivate
+          ActionRow(strings.t(privately ? "pin.close" : "pageMenu.archiveTab"), testID: "page-close-tab", icon: privately ? .close : .archive, action: act { browser.archive(app.activeTabId) })
         }
       }
     }

@@ -26,8 +26,11 @@ struct BayApp: App {
     let model = AppModel(barTitle: strings.t("sync.bar"))
     _strings = StateObject(wrappedValue: strings)
     _model = StateObject(wrappedValue: model)
-    theme = AppTheme(model.preferences.theme, changes: model.$preferences.map(\.theme))
     let browser = BrowserModel(app: model, strings: strings)
+    // Settings keeps the look of the rest of the phone, opened from Private too.
+    theme = AppTheme(
+      model.preferences.theme, changes: model.$preferences.map(\.theme),
+      night: model.$showingPrivate.combineLatest(browser.$covered).map { $0 && !$1 })
     _browser = StateObject(wrappedValue: browser)
     _settings = StateObject(wrappedValue: SettingsModel(app: model, browser: browser, strings: strings))
   }
@@ -94,6 +97,8 @@ struct BayApp: App {
         model.startSyncing()
         model.refreshBangs()
         if launched { cameBack() }
+        // The phone's theme may have changed, which a private page is told of rather than seeing it.
+        if browser.inPrivate { browser.preferencesChanged() }
         browser.returnToPreviews()
       case .inactive:
         // On the way to the app switcher (or under Control Center): its picture of Bay leaves out a private page.

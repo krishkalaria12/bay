@@ -4,7 +4,7 @@ import SwiftUI
 
 /// A scroll view clamps its offset immediately when a grid loses a row. Release that
 /// row's height over the same animation as the cards moving into their new slots.
-private struct TabGridHeight: AnimatableModifier {
+struct TabGridHeight: AnimatableModifier {
   let rows: CGFloat
   let pitch: CGFloat
   nonisolated var animatableData: CGFloat
@@ -206,7 +206,7 @@ struct TabSwitcher: View {
           // A permanent target outside the lazy grid includes the clearance for the bottom controls.
           .overlay(alignment: .bottom) { Color.clear.frame(height: 1).id(GridAnchor.bottom) }
         }
-        .mask(topFade.ignoresSafeArea(edges: .bottom))
+        .tabTopFade()
         .coordinateSpace(name: "switcher-viewport")
         .onAppear { viewportHeight = height }
         .onChange(of: height) { viewportHeight = $0 }
@@ -229,14 +229,6 @@ struct TabSwitcher: View {
         }
         .onChange(of: browser.restoredCards) { restored in reveal(restored, reader) }
       }
-    }
-  }
-
-  /// Cards scrolled under the header go out softly.
-  private var topFade: some View {
-    VStack(spacing: 0) {
-      LinearGradient(colors: [.clear, .black], startPoint: .top, endPoint: .bottom).frame(height: Space.sm)
-      Color.black
     }
   }
 
@@ -268,7 +260,7 @@ struct TabSwitcher: View {
   /// What the space keeps above its tabs.
   @ViewBuilder private func pinned(width: CGFloat) -> some View {
     let essentials = app.pins.filter { $0.kind == .essential }
-    let hasFeeds = browser.tabSelection == nil && browser.activeTab?.private == false && (!feeds.isEmpty || addingFeed)
+    let hasFeeds = browser.tabSelection == nil && (!feeds.isEmpty || addingFeed)
     if !essentials.isEmpty || hasPinned || hasFeeds {
       VStack(alignment: .leading, spacing: Space.lg) {
         if !essentials.isEmpty {

@@ -281,7 +281,8 @@ struct SearchCard: View {
   /// All that what's found depends on.
   private var question: SearchFound.Question {
     SearchFound.Question(
-      session: session, words: words, asking: confirmSpace != nil, engine: remote.items, site: siteResults.items, page: pageUnder?.url)
+      session: session, words: words, asking: confirmSpace != nil, engine: remote.items, site: siteResults.items, page: pageUnder?.url,
+      locked: privately && browser.locked)
   }
 
   private func addressSearch(_ value: String) -> AddressSearch {
@@ -297,12 +298,21 @@ struct SearchCard: View {
         scope: scope, query: words.text, results: privately ? [] : siteResults.items, now: Double(AppModel.now()), privately: privately))
     }
     if search.scope != .web {
-      return .init(items: app.store.localSuggestions(scope: search.scope, query: search.query, privately: privately))
+      return .init(items: unlocked(app.store.localSuggestions(scope: search.scope, query: search.query, privately: privately)))
     }
     let result = app.store.suggestions(
       query: words.untouched ? "" : words.text, remote: search.localOnly ? [] : remote.items, currentUrl: pageUnder?.url,
       now: Double(AppModel.now()), privately: privately)
-    return .init(items: result.items, completion: words.suppressed || !search.commands.isEmpty ? "" : result.completion)
+    return .init(items: unlocked(result.items), completion: words.suppressed || !search.commands.isEmpty ? "" : result.completion)
+  }
+
+  /// Private tabs stay out of what is found while they're locked.
+  private func unlocked(_ rows: [Suggestion]) -> [Suggestion] {
+    guard privately, browser.locked else { return rows }
+    return rows.filter { row in
+      if case .page(_, _, _, .some, _, _, _, _) = row { return false }
+      return true
+    }
   }
 
   private func fetch() {
@@ -350,7 +360,7 @@ struct SearchCard: View {
       })
     }
     if privately {
-      lines.append(SearchLine(id: "private-notice", kind: .label(strings.t("search.privateNotice"))))
+      lines.append(SearchLine(id: "private-notice", kind: .label(strings.t("private.notice"))))
       return lines
     }
     let shown = recent.prefix(max(0, fits - lines.count))

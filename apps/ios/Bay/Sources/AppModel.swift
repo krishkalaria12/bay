@@ -20,8 +20,12 @@ final class AppModel: ObservableObject {
   private let crashWatch: CrashWatch
   @Published private(set) var spaces: [BrowserSpace] = []
   @Published private(set) var activeSpaceId = ""
+  /// The tab showing; empty while Private shows and has none open.
   @Published private(set) var activeTabId = ""
-  /// The tabs of the space showing, in list order.
+  /// Private is on screen in place of a space. `activeSpaceId` is then the space underneath, which leaving goes back to.
+  @Published private(set) var showingPrivate = false
+  @Published private(set) var privateTabCount = 0
+  /// The tabs of the side showing, a space's or Private's, in list order.
   @Published private(set) var tabs: [BrowserTab] = []
   /// Every space's tabs, read once a change: decoding them from the store costs a pass over every tab, which code that
   /// asks often (a page's events, the mini player) shouldn't pay each time.
@@ -166,6 +170,27 @@ final class AppModel: ObservableObject {
     return close
   }
 
+  /// The private tab last shown, or Private's empty tab view, in place of the space.
+  func showPrivate() -> Bool { changed(store.showPrivate()) }
+
+  /// Back to the space and the tab underneath. The private tabs stay open.
+  func leavePrivate() -> Bool { changed(store.leavePrivate()) }
+
+  /// Closes private tabs for good, and says how many there were: nothing is kept to bring them back.
+  func closePrivateTabs(_ ids: [String]) -> Int {
+    let count = Int(store.closePrivateTabs(ids: ids))
+    if count > 0 { refresh() }
+    return count
+  }
+
+  /// Opens `tab` on its own side, and closes the empty tab it was asked for from, in one change.
+  func openAcross(_ tab: BrowserTab, leaving id: String) -> Bool { changed(store.openAcross(tab: tab, leaving: id)) }
+
+  private func changed(_ done: Bool) -> Bool {
+    if done { refresh() }
+    return done
+  }
+
   func undoClose(_ close: TabClose) {
     let count = store.undoClose(close: close)
     guard count > 0 else { return }
@@ -280,18 +305,25 @@ final class AppModel: ObservableObject {
     let seen = store.revision()
     spaces = store.spaces()
     activeSpaceId = store.activeSpaceId()
-    activeTabId = store.activeTabId()
-    tabs = store.spaceTabs(spaceId: activeSpaceId)
+    let hidden = store.showingPrivate()
+    let side = store.sideTabs()
+    // An empty Private has no tab. The store then still names the space's, whose page has no place on this side.
+    let active = store.activeTabId()
+    activeTabId = hidden && !side.contains { $0.id == active } ? "" : active
+    tabs = side
+    if hidden != showingPrivate { showingPrivate = hidden }
     preferences = store.preferences()
     blocker?.follow(preferences)
     downloads = store.downloads()
-    pins = store.pinnedSites(spaceId: activeSpaceId)
-    tabPairs = store.tabPairs(spaceId: activeSpaceId)
-    tabGroups = store.tabGroups(spaceId: activeSpaceId)
+    // Private shows nothing of the space underneath.
+    let space = hidden ? nil : activeSpaceId
+    pins = space.map(store.pinnedSites) ?? []
+    tabPairs = space.map(store.tabPairs) ?? []
+    tabGroups = space.map(store.tabGroups) ?? []
     pinTabs = pins.isEmpty ? [:] : store.pinTabs(spaceId: activeSpaceId)
     pinBadges = pins.isEmpty ? [:] : store.pinBadges(spaceId: activeSpaceId)
-    folders = store.folders(spaceId: activeSpaceId)
-    recentHistory = store.history(spaceId: activeSpaceId, query: "", offset: 0, limit: 24)
+    folders = space.map(store.folders) ?? []
+    recentHistory = space.map { store.history(spaceId: $0, query: "", offset: 0, limit: 24) } ?? []
     let icons = store.favicons()
     // Clearing history or browsing data drops icons: their files go too.
     if icons.count < favicons.count { iconFetcher.forgetDropped() }
@@ -306,7 +338,8 @@ final class AppModel: ObservableObject {
       }
     }
     allTabs = updatedTabs
-    let hasPrivate = allTabs.contains { $0.private }
+    privateTabCount = Int(store.privateTabCount())
+    let hasPrivate = privateTabCount > 0
     if hasPrivate != privateSession {
       privateSession = hasPrivate
       Engine.setPrivateSessionActive(hasPrivate)

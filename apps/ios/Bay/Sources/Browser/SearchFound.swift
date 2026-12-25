@@ -24,6 +24,8 @@ final class SearchFound {
     let engine: [String]
     let site: [Suggestion]
     let page: String?
+    /// Private tabs are found once Private is unlocked.
+    let locked: Bool
   }
 
   private var last: (question: Question, answer: Answer)?

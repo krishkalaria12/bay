@@ -4,7 +4,7 @@ import BayEngine
 import SwiftUI
 
 /// The floating bar. Over a page and the start page: the tabs, where you are with the menu at its end, and a new tab.
-/// In the tab view: the archive, the spaces and a new tab.
+/// In the tab view: Private, the spaces and a new tab.
 struct BrowserBar: View {
   @ObservedObject var browser: BrowserModel
 
@@ -21,32 +21,60 @@ struct BrowserBar: View {
   }
 }
 
-/// A round button of the bar.
+/// A round button of the bar, filled in while it's `on`, with a small count at its corner when there is one.
 struct BarButton: View {
   private let icon: BayIcon
   private let label: String
   private let tint: Color?
+  private let on: Bool
+  private let badge: Int
   private let action: () -> Void
 
-  init(_ icon: BayIcon, label: String, tint: Color? = nil, action: @escaping () -> Void) {
+  init(_ icon: BayIcon, label: String, tint: Color? = nil, on: Bool = false, badge: Int = 0, action: @escaping () -> Void) {
     self.icon = icon
     self.label = label
     self.tint = tint
+    self.on = on
+    self.badge = badge
     self.action = action
   }
 
   var body: some View {
     Button(action: action) {
-      BayIconView(icon, size: IconSize.control, color: BayColor.foreground, weight: .medium)
+      BayIconView(icon, size: IconSize.control, color: on ? BayColor.background : BayColor.foreground, weight: .medium)
+        .overlay(alignment: .topTrailing) {
+          if badge > 0 { CountBadge(count: badge, inverted: on).offset(x: 12, y: -10) }
+        }
         .frame(width: BarSize.button, height: BarSize.button)
         .contentShape(Circle())
+        .background { if on { Circle().fill(BayColor.foreground) } }
         .bayGlass(Circle(), tint: tint)
         .elevation(.floating)
     }
     .buttonStyle(.pressFeedback)
+    .accessibilityAddTraits(on ? .isSelected : [])
     .accessibilityLabel(Text(verbatim: label))
     // The bar's text stops growing before the largest sizes, so holding a button there shows it enlarged.
     .accessibilityShowsLargeContentViewer { Label(label, systemImage: icon.symbol) }
+  }
+}
+
+/// How many of something are open, at the corner of what opens them. On one line however many there are.
+struct CountBadge: View {
+  let count: Int
+  var inverted = false
+
+  var body: some View {
+    Text(verbatim: count > 99 ? "99+" : "\(count)")
+      .font(.system(size: 9.5, weight: .bold))
+      .lineLimit(1)
+      .fixedSize()
+      .foregroundColor(inverted ? BayColor.foreground : BayColor.background)
+      .padding(.horizontal, 4)
+      .frame(minWidth: 16, minHeight: 16)
+      .background(inverted ? BayColor.background : BayColor.foreground, in: Capsule())
+      .overlay(Capsule().stroke(BayColor.surface, lineWidth: 1.5))
+      .accessibilityHidden(true)
   }
 }
 
@@ -54,15 +82,13 @@ private struct PageBar: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   @ObservedObject var menu: HoldMenu
-  @Environment(\.colorScheme) private var scheme
   @Environment(\.accessibilityReduceMotion) private var reduced
   /// A held Tabs slides across the spaces.
-  @State private var sliding = false
 
   var body: some View {
-    let privately = browser.activeTab?.private ?? false
+    let privately = browser.inPrivate
     HStack(spacing: BarSize.gap) {
-      TabsButton(browser: browser, privately: privately, sliding: $sliding)
+      TabsButton(browser: browser, privately: privately)
       AddressPill(browser: browser, swipe: browser.tabSwipe, privately: privately)
       // The start page's address already searches for a new page, so it has no + beside it.
       if browser.hasPage {
@@ -76,10 +102,8 @@ private struct PageBar: View {
         .transition(reduced ? .opacity : .scale(scale: 0.6).combined(with: .opacity))
       }
     }
-    // A private tab's bar is dark in either theme, so the tab is known without reading anything.
-    .environment(\.colorScheme, privately ? .dark : scheme)
     .animation(reduced ? Motion.fade : Motion.snap.animation, value: browser.hasPage)
-    .tabDrag(browser, blocked: sliding || menu.isOpen)
+    .tabDrag(browser, blocked: menu.isOpen)
     // The ring round the bar the bar tip means, a little outside it.
     .overlay {
       if browser.tip == .bar {
@@ -194,7 +218,7 @@ struct SearchPill: View {
   @ObservedObject var browser: BrowserModel
 
   var body: some View {
-    let privately = browser.activeTab?.private ?? false
+    let privately = browser.inPrivate
     let url = browser.hasPage && !browser.tabChoicesLocked ? browser.activeUrl : ""
     let preferences = app.preferences
     let address = barAddress(

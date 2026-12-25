@@ -28,8 +28,7 @@ struct NeighbourSpace: View {
 
   /// The first screenful, standing where the tab view puts it.
   private func cards(in size: CGSize) -> some View {
-    // Private tabs stay out of sight, as they do in their own space's page until it shows.
-    let tabs = app.allTabs.filter { $0.spaceId == space.id && !$0.private && !$0.url.isEmpty }.prefix(12)
+    let tabs = app.allTabs.filter { $0.spaceId == space.id && !$0.url.isEmpty }.prefix(12)
     let layout = TabGridLayout(width: size.width - 2 * Space.gutter, caption: TextVariant.caption.line(textSize))
     let room = size.height - Space.sm - TabSwitcher.foot
     let rows = CGFloat((tabs.count + layout.columns - 1) / layout.columns)
