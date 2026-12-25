@@ -80,7 +80,7 @@ import bay.design.Space
 import bay.design.Theme
 import bay.design.fade
 import bay.design.reducedMotion
-import kotlinx.coroutines.coroutineScope
+import bay.design.steadily
 import kotlinx.coroutines.launch
 
 /** Search on its way between the bar and the keyboard, which itself carries the card up and down. */
@@ -95,7 +95,7 @@ private class SearchMotion(private val reduced: Boolean) {
     /** How far a finger has pulled the sheet down, in pixels. */
     val pulled = Animatable(0f)
 
-    suspend fun go(up: Boolean) = coroutineScope {
+    suspend fun go(up: Boolean) = steadily {
         val to = if (up) 1f else 0f
         launch { pulled.animateTo(0f, Motion.settle.spec()) }
         if (reduced) {
