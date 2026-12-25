@@ -39,9 +39,10 @@ steps:
   - tap: { id: find-done }
   - await: { hidden: { id: find-bar }, timeout: 10000 }
 
-  # Four newer tabs leave the private tab's page unmounted.
+  # Four newer tabs leave the private tab's page unmounted. Private's tab view has its own card and none of the space's.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: tab-card-0 }, timeout: 10000 }
+  - await: { visible: { id: tab-private-0 }, timeout: 10000 }
+  - await: { hidden: { id: tab-card-0 }, timeout: 10000 }
   - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   # A new tab from a private one starts private: these four are normal ones.
@@ -76,9 +77,12 @@ steps:
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
-  # The tab view opens on the tab in front, below the private one.
-  - scroll-to: { target: { id: tab-private-1 }, direction: up }
-  - tap: { id: tab-card-1 }
+  # The private tab isn't among the space's: the glasses lead to it.
+  - await: { hidden: { id: tab-private-0 }, timeout: 10000 }
+  - tap: { id: bar-private }
+  - await: { visible: { id: tab-private-0 }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: tab-private-0 }
   - await: { hidden: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-more }
@@ -103,10 +107,10 @@ steps:
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
-  # The tab view opens on the tab in front, below the private one.
-  - scroll-to: { target: { id: tab-private-1 }, direction: up }
-  - tap: { id: tab-close-1 }
-  - await: { hidden: { id: tab-private-1 }, timeout: 10000 }
+  # Closing it goes back to the space.
+  - tap: { id: tab-close-0 }
+  - await: { hidden: { id: tab-private-0 }, timeout: 10000 }
+  - await: { visible: { id: bar-spaces }, timeout: 10000 }
   - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
