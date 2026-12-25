@@ -94,6 +94,7 @@ import bay.design.Theme
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import bay.app.browser.dismissToast
 
 /** From this width the index and the page stand side by side. */
 private val SIDE_BY_SIDE = 720.dp

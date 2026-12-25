@@ -68,6 +68,11 @@ import bay.core.BrowserTab
 import bay.core.importedTabs
 import bay.core.incomingLink
 import java.util.UUID
+import bay.app.browser.appLeft
+import bay.app.browser.dispose
+import bay.app.browser.openIncoming
+import bay.app.browser.privateShowing
+import bay.app.browser.returnToPreviews
 
 class MainActivity : ComponentActivity(), EngineHost {
     private lateinit var model: AppModel

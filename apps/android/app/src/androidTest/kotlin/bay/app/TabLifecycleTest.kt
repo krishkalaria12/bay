@@ -30,6 +30,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import bay.app.browser.activate
+import bay.app.browser.close
+import bay.app.browser.goBack
+import bay.app.browser.navigate
+import bay.app.browser.showPinMenu
+import bay.app.browser.view
 
 /** The application has no test control endpoint. Use the real page and inject losses only from the test APK. */
 @RunWith(AndroidJUnit4::class)

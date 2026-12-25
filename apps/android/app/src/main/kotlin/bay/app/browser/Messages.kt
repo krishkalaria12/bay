@@ -90,7 +90,7 @@ internal sealed interface BarMessage {
         override val key get() = toast.id
     }
 
-    data class Selected(val selection: BrowserModel.PageSelection) : BarMessage {
+    data class Selected(val selection: PageSelection) : BarMessage {
         override val key get() = "selection"
     }
 
@@ -104,7 +104,7 @@ internal sealed interface BarMessage {
 }
 
 /** The one message over the bar; the rest wait. What was just said goes first, then what the person is doing. */
-internal fun barMessage(toast: ToastMessage?, selection: BrowserModel.PageSelection?, download: String?, tip: TipId?): BarMessage? = when {
+internal fun barMessage(toast: ToastMessage?, selection: PageSelection?, download: String?, tip: TipId?): BarMessage? = when {
     toast != null -> BarMessage.Said(toast)
     selection != null -> BarMessage.Selected(selection)
     download != null -> BarMessage.Download(download)

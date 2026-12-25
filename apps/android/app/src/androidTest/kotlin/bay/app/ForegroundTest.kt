@@ -26,6 +26,11 @@ import org.json.JSONObject
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
+import bay.app.browser.activate
+import bay.app.browser.navigate
+import bay.app.browser.refreshMounted
+import bay.app.browser.switchSpace
+import bay.app.browser.view
 
 @RunWith(AndroidJUnit4::class)
 class ForegroundTest {

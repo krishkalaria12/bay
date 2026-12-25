@@ -47,6 +47,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import bay.app.browser.closeAllPages
+import bay.app.browser.openTab
+import bay.app.browser.refreshMounted
 
 /** How long a row says it's done: long enough to read the line that comes with the tick. */
 private const val DONE_MS = 4_000L

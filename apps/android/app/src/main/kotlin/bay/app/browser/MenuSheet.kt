@@ -297,7 +297,7 @@ private fun FootAddress(browser: BrowserModel, strings: Strings, entry: PageMenu
 /** The page tools nobody reaches for often, and putting the tab away. */
 @Composable
 private fun morePage(
-    browser: BrowserModel, strings: Strings, outline: BrowserModel.Outline?, act: MenuAct, back: (() -> Unit)?, level: Int, open: (MenuStep) -> Unit,
+    browser: BrowserModel, strings: Strings, outline: PageOutline?, act: MenuAct, back: (() -> Unit)?, level: Int, open: (MenuStep) -> Unit,
 ): SheetPage {
     val title = strings.t("bar.more")
     val entries = menuLayout(browser, outline != null).more
@@ -307,7 +307,7 @@ private fun morePage(
 }
 
 /** The page's headings; null, which shows the menu, once a page without any is there. */
-private fun outlinePage(browser: BrowserModel, strings: Strings, outline: BrowserModel.Outline?, back: (() -> Unit)?, level: Int): SheetPage? {
+private fun outlinePage(browser: BrowserModel, strings: Strings, outline: PageOutline?, back: (() -> Unit)?, level: Int): SheetPage? {
     if (outline == null) return null
     val title = strings.t("pageMenu.outline")
     return SheetPage(title, "outline-sheet", strings.sheetWords(title), back, level) { RowGroup { HeadingRows(browser, outline) } }

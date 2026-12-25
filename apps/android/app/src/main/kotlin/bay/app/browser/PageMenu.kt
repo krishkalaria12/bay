@@ -50,10 +50,10 @@ private const val ZOOM_MAX = 200
 
 /** The headings of the page showing, read again once it has loaded; null when it has none. */
 @Composable
-internal fun rememberPageOutline(browser: BrowserModel, visible: Boolean): BrowserModel.Outline? {
+internal fun rememberPageOutline(browser: BrowserModel, visible: Boolean): PageOutline? {
     if (!visible) return null
     var outline by remember(browser.activeTab?.id, browser.activeUrl, browser.readerTab, browser.activeNavigation.isLoading) {
-        mutableStateOf<BrowserModel.Outline?>(null)
+        mutableStateOf<PageOutline?>(null)
     }
     LaunchedEffect(browser.activeTab?.id, browser.activeUrl, browser.readerTab, browser.activeNavigation.isLoading) {
         outline = browser.pageOutline()
@@ -62,7 +62,7 @@ internal fun rememberPageOutline(browser: BrowserModel, visible: Boolean): Brows
 }
 
 @Composable
-internal fun HeadingRows(browser: BrowserModel, outline: BrowserModel.Outline) {
+internal fun HeadingRows(browser: BrowserModel, outline: PageOutline) {
     outline.rows.forEachIndexed { index, row ->
         ActionRow(row.label, "outline-$index", inset = Space.lg + Space.md * row.depth) {
             browser.jumpToHeading(outline, index)

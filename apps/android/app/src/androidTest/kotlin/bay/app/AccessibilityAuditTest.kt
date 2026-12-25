@@ -46,6 +46,7 @@ import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import bay.app.browser.jumpTab
 
 /**
  * The accessibility audit (plan N6): runs Google's Accessibility Test Framework, the checks behind Android's

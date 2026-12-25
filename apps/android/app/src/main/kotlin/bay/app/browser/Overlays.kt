@@ -225,7 +225,7 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
 }
 
 @Composable
-fun SelectionActions(browser: BrowserModel, strings: Strings, selection: BrowserModel.PageSelection) {
+internal fun SelectionActions(browser: BrowserModel, strings: Strings, selection: PageSelection) {
     Row(
         Modifier.fillMaxWidth().baySurface(Radius.card).padding(start = Space.lg, end = Space.xs, top = Space.xs, bottom = Space.xs),
         verticalAlignment = Alignment.CenterVertically,
