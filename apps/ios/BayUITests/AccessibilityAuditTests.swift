@@ -426,6 +426,8 @@ final class AccessibilityAuditTests: XCTestCase {
     case .contrast:
       // What Settings covers isn't on screen to read.
       if !element.isHittable { return true }
+      // A space's emoji is a picture somebody chose, in its own colours; the space's name stands beside it or is spoken.
+      if !label.isEmpty, label.unicodeScalars.allSatisfy({ $0.properties.isEmoji && !$0.isASCII || $0 == "\u{FE0F}" || $0 == "\u{200D}" }) { return true }
       // The audit misreads text on Liquid Glass (sheets, cards, the bar), so the text is measured from the screen.
       guard let measured = pixels?.contrast(in: element.frame) else { return false }
       return measured >= 4.5
