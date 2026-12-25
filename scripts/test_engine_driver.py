@@ -596,6 +596,56 @@ class BuildTests(unittest.TestCase):
         with self.assertRaises(subprocess.CalledProcessError):
             self.posix_run_until([1])
 
+    def test_restored_stages_only_reuse_the_same_verified_rust_build(self):
+        for platform in ("win", "linux"):
+            with self.subTest(platform=platform), tempfile.TemporaryDirectory() as directory, \
+                 mock.patch.object(engine, "source_digest", return_value="sources") as digest, \
+                 mock.patch.object(engine, "build_rust") as compile_rust:
+                src = Path(directory)
+                _, _, name, library, _ = engine.rust_library(platform)
+                archive = src / "out" / name / library
+                archive.parent.mkdir(parents=True)
+                env = {"BAY_RUST_STAGE_KEY": "run-1-commit"}
+                compile_rust.side_effect = lambda *_: archive.write_bytes(b"linked")
+                def stage():
+                    engine.stage_rust(src, "out", env, platform)
+
+                stage()
+                stage()
+                self.assertEqual(compile_rust.call_count, 1)
+                archive.write_bytes(b"broken")
+                stage()
+                archive.unlink()
+                stage()
+                env["BAY_HARNESS"] = "1"
+                stage()
+                env["BAY_RUST_STAGE_KEY"] = "run-2-commit"
+                stage()
+                digest.return_value = "other sources"
+                stage()
+                self.assertEqual(compile_rust.call_count, 6)
+                stage()
+                self.assertEqual(compile_rust.call_count, 6)
+                env.clear()
+                stage()
+                stage()
+                self.assertEqual(compile_rust.call_count, 8)
+
+    def test_failed_rust_build_cannot_leave_a_reusable_stamp(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(engine, "source_digest", return_value="src"), \
+             mock.patch.object(engine, "build_rust") as compile_rust:
+            src = Path(directory)
+            archive = src / "out/bay_desktop_app/bay_desktop_app.lib"
+            archive.parent.mkdir(parents=True)
+            archive.write_bytes(b"archive")
+            env = {"BAY_RUST_STAGE_KEY": "first"}
+            engine.stage_rust(src, "out", env, "win")
+            compile_rust.side_effect = RuntimeError("compile failed")
+            with self.assertRaisesRegex(RuntimeError, "compile failed"):
+                engine.stage_rust(src, "out", {"BAY_RUST_STAGE_KEY": "second"}, "win")
+            with self.assertRaisesRegex(RuntimeError, "compile failed"):
+                engine.stage_rust(src, "out", env, "win")
+
     def test_timed_build_uses_fail_fast_ninja_and_writes_no_stamp_when_paused(self):
         # Adding the budget to this tick and subtracting it again rounds above five minutes.
         for elapsed, remaining in ((0, 5), (30, 4.5), (300, None)):
