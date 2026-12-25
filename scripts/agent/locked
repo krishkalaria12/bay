@@ -1,12 +1,14 @@
 #!/bin/bash
-# The shared locks agents take in this checkout (xcodebuild, pod install, the Chromium build).
+# Shared build locks on macOS.
 #
 #   scripts/agent/locked <name> [--wait SECS] [--as WHO] -- <command> [args…]   run one command holding it
 #   scripts/agent/locked <name> --take WHO [--ttl MIN] [--wait SECS]              hold it across several calls
 #   scripts/agent/locked <name> --release WHO                                   give back a --take
 #   scripts/agent/locked -h | --help                                            this text
 #
-# <name> is xcodebuild, pod or chromium.
+# <name> is xcodebuild, pod, chromium or cargo.
+#   - cargo coordinates heavy Rust commands across worktrees for the same user. It defaults to four build jobs
+#     per command. Set CARGO_BUILD_JOBS to override it. Use it for a build or check, never a running app.
 #   - xcodebuild is one lock per derived data: builds with different -derivedDataPath run in parallel (the Podfile and
 #     the build phases keep each build's writes in its own folder); two into the same one take turns. A command
 #     without -derivedDataPath (one run through `sh -c`, say) takes the single shared xcodebuild lock.
@@ -47,7 +49,7 @@ usage() {
 }
 
 name="${1:-}"
-case "$name" in -h | --help) help ;; xcodebuild | pod | chromium) ;; *) usage ;; esac
+case "$name" in -h | --help) help ;; xcodebuild | pod | chromium | cargo) ;; *) usage ;; esac
 shift
 wait=500 as="" take="" release="" ttl=60
 while [[ $# -gt 0 && "$1" != "--" ]]; do
@@ -69,8 +71,13 @@ done
 # A command's own --as wins; otherwise it acts as whoever an enclosing call ran as.
 [[ -z "$as$take$release" ]] && as="${NN_LOCKED_AS:-}"
 
-# xcodebuild locks the derived data its command names (see above).
 lock=$name
+if [[ $name == cargo ]]; then
+  lock="cargo-$UID"
+  export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-4}"
+fi
+
+# xcodebuild locks the derived data its command names (see above).
 if [[ $name == xcodebuild && $# -gt 0 && -z "$take$release" ]]; then
   dd="" prev=""
   for arg in "$@"; do
