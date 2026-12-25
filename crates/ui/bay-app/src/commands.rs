@@ -670,8 +670,8 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     .to_owned();
                 cx.open_url(&format!(
                     "mailto:?subject={}&body={}",
-                    encode(&subject),
-                    encode(&t.url)
+                    bay_url::encode_component(&subject),
+                    bay_url::encode_component(&t.url)
                 ));
             }
         }
@@ -1032,19 +1032,6 @@ fn states_in(
                 .clone()
         })
         .collect()
-}
-
-fn encode(text: &str) -> String {
-    let mut out = String::new();
-    for byte in text.bytes() {
-        match byte {
-            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
-                out.push(byte as char)
-            }
-            _ => out.push_str(&format!("%{byte:02X}")),
-        }
-    }
-    out
 }
 
 /// The bar's checkmarks (Menus.swift's state.checked): the setting each item shows.

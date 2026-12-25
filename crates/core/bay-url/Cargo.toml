@@ -6,5 +6,8 @@ publish.workspace = true
 license.workspace = true
 description = "Shared, byte-preserving URL query filtering for Bay and its engines."
 
+[dependencies]
+percent-encoding = "2"
+
 [lints]
 workspace = true

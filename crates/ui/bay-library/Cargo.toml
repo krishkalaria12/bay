@@ -12,6 +12,7 @@ test = false
 doctest = false
 
 [dependencies]
+hex.workspace = true
 base64 = "0.22"
 bay-host.workspace = true
 bay-parts.workspace = true

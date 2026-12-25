@@ -20,6 +20,7 @@ test = false
 
 # Data and service dependencies are shared with future Chromium desktop hosts.
 [dependencies]
+bay-url.workspace = true
 anyhow = "1"
 async-trait = "0.1"
 base64 = "0.22"

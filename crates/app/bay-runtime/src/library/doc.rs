@@ -396,20 +396,7 @@ pub fn media_item(media: &LibraryMedia, items: &[EaselItem], id: String) -> Ease
 
 /// An Easel's address (easelUrl).
 pub fn easel_url(id: &str) -> String {
-    let mut out = String::from("bay://easel/");
-    for b in id.bytes() {
-        if b.is_ascii_alphanumeric()
-            || matches!(
-                b,
-                b'-' | b'_' | b'.' | b'!' | b'~' | b'*' | b'\'' | b'(' | b')'
-            )
-        {
-            out.push(b as char);
-        } else {
-            out.push_str(&format!("%{b:02X}"));
-        }
-    }
-    out
+    format!("bay://easel/{}", bay_core::js::encode_uri_component(id))
 }
 
 /// The Easel a `bay://easel/<id>` address opens (easelIdOf).

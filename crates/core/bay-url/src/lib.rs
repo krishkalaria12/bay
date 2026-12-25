@@ -1,6 +1,36 @@
-//! Strip trackers without reserializing the URL or breaking signed requests.
+//! Escape URL components and strip trackers while preserving the original bytes of signed requests.
 
 use std::borrow::Cow;
+
+use percent_encoding::{AsciiSet, NON_ALPHANUMERIC, utf8_percent_encode};
+
+const COMPONENT: &AsciiSet = &NON_ALPHANUMERIC
+    .remove(b'-')
+    .remove(b'_')
+    .remove(b'.')
+    .remove(b'~');
+const JS_COMPONENT: &AsciiSet = &COMPONENT
+    .remove(b'!')
+    .remove(b'*')
+    .remove(b'\'')
+    .remove(b'(')
+    .remove(b')');
+const PATH: &AsciiSet = &COMPONENT.remove(b'/');
+
+/// Escape everything except RFC 3986 unreserved characters. Spaces become %20.
+pub fn encode_component(text: &str) -> String {
+    utf8_percent_encode(text, COMPONENT).to_string()
+}
+
+/// JavaScript's encodeURIComponent also leaves ! * ' ( ) alone.
+pub fn encode_uri_component(text: &str) -> String {
+    utf8_percent_encode(text, JS_COMPONENT).to_string()
+}
+
+/// Escape each component of a relative path, keeping directory separators.
+pub fn encode_path(path: &str) -> String {
+    utf8_percent_encode(path, PATH).to_string()
+}
 
 fn split_query(url: &str) -> Option<(&str, &str, &str)> {
     let (address, fragment) = url.split_at(url.find('#').unwrap_or(url.len()));
@@ -104,6 +134,23 @@ fn decode_name(raw: &str) -> Cow<'_, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn escaping_depends_on_where_the_text_goes() {
+        let text = "aZ09-_.~!*'()/ +%?#é";
+        assert_eq!(
+            encode_component(text),
+            "aZ09-_.~%21%2A%27%28%29%2F%20%2B%25%3F%23%C3%A9"
+        );
+        assert_eq!(
+            encode_uri_component(text),
+            "aZ09-_.~!*'()%2F%20%2B%25%3F%23%C3%A9"
+        );
+        assert_eq!(
+            encode_path(text),
+            "aZ09-_.~%21%2A%27%28%29/%20%2B%25%3F%23%C3%A9"
+        );
+    }
 
     #[test]
     fn only_decoded_query_keys_can_protect_the_query() {

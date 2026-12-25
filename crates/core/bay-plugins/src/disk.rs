@@ -125,10 +125,7 @@ impl Disk {
 }
 
 fn digest(id: &str) -> String {
-    Sha256::digest(id.as_bytes())
-        .iter()
-        .map(|b| format!("{b:02x}"))
-        .collect()
+    hex::encode(Sha256::digest(id.as_bytes()))
 }
 
 fn base_dir(base: &Path) -> Result<Dir> {

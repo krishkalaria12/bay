@@ -211,7 +211,7 @@ async fn serve_platform_listener(
 
     let mut token_bytes = [0u8; 32];
     getrandom::fill(&mut token_bytes).map_err(|e| format!("rng failed: {e}"))?;
-    let token: String = token_bytes.iter().map(|b| format!("{b:02x}")).collect();
+    let token = hex::encode(token_bytes);
 
     let listener = TcpListener::bind("127.0.0.1:0")
         .await

@@ -51,7 +51,7 @@ impl ShareHost for Host {
 
     fn identity(&mut self) -> Result<(String, String), String> {
         let bytes = bay_sync::random_bytes::<48>();
-        let hex: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+        let hex = hex::encode(bytes);
         Ok((hex[..32].to_owned(), hex[32..].to_owned()))
     }
 

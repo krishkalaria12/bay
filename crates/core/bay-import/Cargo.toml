@@ -7,6 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+hex.workspace = true
+memchr = "2"
 base64 = "0.22"
 percent-encoding = "2"
 plist = "1"

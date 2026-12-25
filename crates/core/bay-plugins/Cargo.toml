@@ -7,6 +7,8 @@ publish.workspace = true
 license.workspace = true
 
 [dependencies]
+bay-url.workspace = true
+hex.workspace = true
 base64 = "0.22"
 cap-fs-ext = "4"
 cap-tempfile = "4"
