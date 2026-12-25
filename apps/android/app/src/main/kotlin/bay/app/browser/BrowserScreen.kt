@@ -30,7 +30,6 @@ import bay.design.reducedMotion
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.ui.draw.blur
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
@@ -178,10 +177,14 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             // Fullscreen takes the entire column away. Reading hides only the browser controls.
             val onPage = browser.overlay == Overlay.NONE
             val away by animateFloatAsState(if (onPage && browser.fullscreen) 1f else 0f, tween(200), label = "bar")
+            // Search takes the bar's place, and its card grows out of the bar's pill and back into it (SearchCard).
+            val inSearch = browser.overlay == Overlay.SEARCH
+            val shown by animateFloatAsState(if (inSearch) 0f else 1f, if (inSearch) Motion.exit() else Motion.tint(), label = "bar-search")
             bay.design.BayTheme(dark = systemDark) {
                 Column(
                     Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .graphicsLayer { translationY = away * size.height }
+                        .graphicsLayer { translationY = away * size.height; alpha = shown }
+                        .then(if (inSearch) Modifier.clearAndSetSemantics {} else Modifier)
                         .navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
                         .wrapContentWidth().widthIn(max = BarSize.maxWidth),
                 ) {
@@ -285,20 +288,10 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
                         .pointerInput(Unit) { detectTapGestures { browser.peekBar() } },
                 )
             }
-            // Under the search sheet the page stays put, frosted: the engine draws on a SurfaceView, which no blur in the
-            // app reaches, so its picture is drawn over it, blurred (Android 12 and later; dimmed only before that).
-            if (browser.overlay == Overlay.SEARCH && browser.searchKeepsPage) {
-                val pixels = with(androidx.compose.ui.platform.LocalDensity.current) { 240.dp.roundToPx() }
-                rememberFileImage(browser.activeTab?.snapshot, pixels)?.let { picture ->
-                    androidx.compose.foundation.Image(
-                        picture, null,
-                        Modifier.fillMaxSize().statusBarsPadding().blur(24.dp),
-                        contentScale = androidx.compose.ui.layout.ContentScale.Crop,
-                    )
-                }
-            }
         }
-        if (browser.overlay == Overlay.TABS) {
+        // What search is over is out of a screen reader's way, as its card is all there is to use.
+        val underSearch = if (browser.overlay == Overlay.SEARCH) Modifier.clearAndSetSemantics {} else Modifier
+        if (browser.tabsUp) {
             // In from a page, the page shrinks into its card as the switcher comes up behind it; back to a page, the
             // card grows into it as the switcher falls away (TabZoom).
             val opening = browser.opening
@@ -312,7 +305,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             val leave by animateFloatAsState(if (browser.zoom != null) 1f else 0f, Motion.open.spec(), label = "switcher-leave")
             Wallpaper(app)
             Box(
-                Modifier.fillMaxSize().graphicsLayer {
+                Modifier.fillMaxSize().then(underSearch).graphicsLayer {
                     val shown = reveal.value * (1 - leave)
                     alpha = shown
                     scaleX = SWITCHER_FROM + (1 - SWITCHER_FROM) * shown
@@ -328,30 +321,26 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
                 PageRecovery(browser, strings, Modifier.statusBarsPadding())
             }
-        } else if (browser.overlay == Overlay.NONE) {
-            bay.design.BayTheme(dark = wallpaperDark) { Box(Modifier.givesWay(browser.tabSwipe)) { StartScreen(browser, strings) } }
+        } else {
+            bay.design.BayTheme(dark = wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe)) { StartScreen(browser, strings) } }
         }
         if (browser.overlay == Overlay.NONE && browser.preview == null) TabSwipeLayer(browser, strings)
         // The start page a new tab would open on, under the search that came with it.
-        if (browser.overlay == Overlay.SEARCH && browser.searchSwipedIn) Wallpaper(app)
+        if (browser.overlay == Overlay.SEARCH && browser.searching?.swipedIn == true) Wallpaper(app)
         val activity = LocalActivity.current
         if (browser.locked && browser.activeTab?.private == true && browser.overlay == Overlay.NONE) {
             PrivateLock(strings) { activity?.let(browser::unlock) }
         }
         browser.zoom?.let { zoom -> TabZoom(browser, zoom, browser::zoomFinished) }
-        if (browser.overlay != Overlay.SEARCH) {
-            if (!pickerOnTop) bottom()
-            val privately = browser.activeTab?.private == true
-            bay.design.BayTheme(dark = systemDark || privately) { HoldMenuLayer(browser.holdMenu, strings) }
-        } else {
-            val active = browser.activeTab
-            bay.design.BayTheme(dark = browser.searchOverDark || systemDark) {
-                SearchCard(
-                    browser, strings, if (browser.searchInNewTab) "" else active?.url.orEmpty(),
-                    browser.searchPrivately || (!browser.searchInNewTab && active?.private == true), browser.searchOverPage?.url, onSettings,
-                )
-            }
+        if (!pickerOnTop) bottom()
+        bay.design.BayTheme(dark = systemDark || browser.activeTab?.private == true) { HoldMenuLayer(browser.holdMenu, strings) }
+        // The card stays a moment after search is left, whichever way, to go back into the bar.
+        LaunchedEffect(browser.overlay) {
+            if (browser.overlay == Overlay.SEARCH) return@LaunchedEffect
+            kotlinx.coroutines.delay(SearchSheet.LEAVING_MS)
+            browser.searching = null
         }
+        browser.searching?.let { SearchCard(browser, strings, it, onSettings) }
         androidx.compose.animation.AnimatedVisibility(
             browser.drawerOpen,
             enter = androidx.compose.animation.slideInHorizontally { it } + androidx.compose.animation.fadeIn(),
@@ -377,7 +366,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         PageRequestPanel(browser, strings, browser.panel == Panel.REQUEST)
         ReaderPanel(browser, strings, browser.panel == Panel.READER)
         InspectPanel(browser, strings, browser.panel == Panel.INSPECT)
-        if (pickerOnTop && browser.overlay != Overlay.SEARCH) bottom()
+        if (pickerOnTop) bottom()
     }
 }
 

@@ -47,6 +47,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -91,32 +92,40 @@ import bay.design.reducedMotion
 import bay.design.style
 import bay.engine.NavigationState
 
+/** Letters in the bar grow with the phone's, up to where the site's name would no longer fit beside its buttons. */
+@Composable
+internal fun BarText(content: @Composable () -> Unit) {
+    val density = LocalDensity.current
+    CompositionLocalProvider(LocalDensity provides Density(density.density, density.fontScale.coerceAtMost(BarSize.TEXT_MAX_SCALE)), content = content)
+}
+
 /**
  * The floating bar. Over a page and the start page: the tabs, where you are with the menu at its end, and a new tab. In
  * the tab view: the archive, the spaces and a new tab.
  */
 @Composable
 fun BrowserBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifier) {
-    // Letters in the bar grow with the phone's, up to where the site's name would no longer fit beside its buttons.
-    val density = LocalDensity.current
-    val capped = Density(density.density, density.fontScale.coerceAtMost(BarSize.TEXT_MAX_SCALE))
     Box(modifier, contentAlignment = Alignment.Center) {
-        CompositionLocalProvider(LocalDensity provides capped) {
-            if (browser.overlay == Overlay.TABS) TabViewBar(browser, strings) else PageBar(browser, strings)
+        BarText {
+            if (browser.tabsUp) TabViewBar(browser, strings) else PageBar(browser, strings)
         }
     }
 }
 
-/** What the bar is painted with: the theme's, or the dark that says private in both themes. */
-private class BarPaint(val surface: Color, val fill: Color, val ink: Color, val muted: Color)
+/** What the bar and search are painted with: the theme's, or the dark that says private in both themes. */
+internal class BarPaint(val surface: Color, val fill: Color, val ink: Color, val muted: Color)
+
+@Composable
+internal fun barPaint(privately: Boolean, surface: Color): BarPaint =
+    if (privately) BarPaint(PrivateColor.surface, PrivateColor.fill, PrivateColor.ink, PrivateColor.muted)
+    else Theme.colors.let { BarPaint(surface, it.fill, it.foreground, it.muted) }
 
 @Composable
 private fun PageBar(browser: BrowserModel, strings: Strings) {
     val privately = browser.activeTab?.private == true
     BayTheme(dark = isSystemInDarkTheme() || privately) {
         val colors = Theme.colors
-        val paint = if (privately) BarPaint(PrivateColor.surface, PrivateColor.fill, PrivateColor.ink, PrivateColor.muted)
-        else BarPaint(colors.surface, colors.fill, colors.foreground, colors.muted)
+        val paint = barPaint(privately, colors.surface)
         val slide = remember { SpaceSlide() }
         val frame = remember { arrayOf(Rect.Zero) }
         val accent = colors.accent
@@ -143,7 +152,7 @@ private fun PageBar(browser: BrowserModel, strings: Strings) {
             ) {
                 val holds = { newTabItems(browser, strings) }
                 BarButton(
-                    "bar-new-tab", strings.t(if (privately) "bar.newPrivateTab" else "bar.newTab"), browser::searchNewTab,
+                    "bar-new-tab", strings.t(if (privately) "bar.newPrivateTab" else "bar.newTab"), { browser.searchNewTab() },
                     Modifier.padding(start = BarSize.gap), bare = true, actions = { holds().drop(1).asActions() },
                     hold = Modifier.holdMenu(browser.holdMenu, HoldSide.END, { frame[0] }, holds),
                 ) { BayIconView(BayIcon.ADD, size = IconSize.control, color = paint.ink) }
@@ -167,14 +176,13 @@ private fun AddressPill(browser: BrowserModel, strings: Strings, paint: BarPaint
         else -> ""
     }
     val privately = browser.activeTab?.private == true
-    val custom = app.preferences.customSearchUrl.takeIf { app.preferences.searchEngineId == "custom" }
-    val address = remember(url, custom, privately) { barAddress(url, custom, privately) }
-    val colors = Theme.colors
+    val address = rememberBarAddress(app, url, privately)
     val frame = remember { arrayOf(Rect.Zero) }
     // What a tap would show of a locked page waits for the unlock.
     fun behindLock(action: () -> Unit): () -> Unit = { if (locked) activity?.let(browser::unlock) else action() }
     Box(
-        modifier.height(BarSize.button).clip(CircleShape).background(paint.fill)
+        // Search draws the pill while it comes out of it and goes back.
+        modifier.alpha(if (browser.searching == null) 1f else 0f).height(BarSize.button).clip(CircleShape).background(paint.fill)
             .onGloballyPositioned { frame[0] = it.boundsInWindow() },
     ) {
         LoadWash(if (browser.hasPage && heading == null) browser.activeNavigation else NavigationState.EMPTY, app.activeTabId, Modifier.matchParentSize())
@@ -193,15 +201,7 @@ private fun AddressPill(browser: BrowserModel, strings: Strings, paint: BarPaint
                     .padding(start = Space.md),
                 horizontalArrangement = Arrangement.spacedBy(Space.sm),
                 verticalAlignment = Alignment.CenterVertically,
-            ) {
-                AddressIcon(app, address, url, paint, colors.danger)
-                BayText(
-                    address.text.ifEmpty { strings.t("search.placeholder") }, Modifier.weight(1f),
-                    variant = TextVariant.CALLOUT, weight = FontWeight.Medium, color = if (address.text.isEmpty()) paint.muted else paint.ink, maxLines = 1,
-                    // A long site is cut at its front, where anyone can write anything; its real domain is at the end.
-                    overflow = if (address.icon == BarAddressIcon.RESULTS || address.text.isEmpty()) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
-                )
-            }
+            ) { PillAddress(app, strings, address, url, paint) }
             MenuButton(browser, strings, paint, behindLock {
                 app.dispatch(Action.TipSeen(TipId.BLOCKING))
                 browser.panel = Panel.PAGE
@@ -211,12 +211,31 @@ private fun AddressPill(browser: BrowserModel, strings: Strings, paint: BarPaint
     LoadingSpoken(browser, strings)
 }
 
+/** What the pill says of `url`. */
 @Composable
-private fun AddressIcon(app: AppModel, address: BarAddress, url: String, paint: BarPaint, danger: Color) {
+internal fun rememberBarAddress(app: AppModel, url: String, privately: Boolean): BarAddress {
+    val custom = app.preferences.customSearchUrl.takeIf { app.preferences.searchEngineId == "custom" }
+    return remember(url, custom, privately) { barAddress(url, custom, privately) }
+}
+
+/** The pill's icon and words. */
+@Composable
+internal fun RowScope.PillAddress(app: AppModel, strings: Strings, address: BarAddress, url: String, paint: BarPaint) {
+    AddressIcon(app, address, url, paint)
+    BayText(
+        address.text.ifEmpty { strings.t("search.placeholder") }, Modifier.weight(1f),
+        variant = TextVariant.CALLOUT, weight = FontWeight.Medium, color = if (address.text.isEmpty()) paint.muted else paint.ink, maxLines = 1,
+        // A long site is cut at its front, where anyone can write anything; its real domain is at the end.
+        overflow = if (address.icon == BarAddressIcon.RESULTS || address.text.isEmpty()) TextOverflow.Ellipsis else TextOverflow.StartEllipsis,
+    )
+}
+
+@Composable
+internal fun AddressIcon(app: AppModel, address: BarAddress, url: String, paint: BarPaint) {
     when (address.icon) {
         BarAddressIcon.SITE -> SiteIcon(app, url, IconSize.row, bare = true, color = paint.ink)
         BarAddressIcon.PRIVATE -> BayIconView(BayIcon.PRIVATE, size = IconSize.row, color = paint.ink)
-        BarAddressIcon.NOT_SECURE -> BayIconView(BayIcon.LOCK_OPEN, size = IconSize.row, color = danger)
+        BarAddressIcon.NOT_SECURE -> BayIconView(BayIcon.LOCK_OPEN, size = IconSize.row, color = Theme.colors.danger)
         BarAddressIcon.RESULTS -> BayIconView(BayIcon.SEARCH, size = IconSize.row, color = paint.ink)
         BarAddressIcon.START -> BayIconView(BayIcon.SEARCH, size = IconSize.row, color = paint.muted)
     }

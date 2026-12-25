@@ -108,7 +108,7 @@ internal fun TabViewBar(browser: BrowserModel, strings: Strings) {
         } else {
             BarButton("bar-archive", strings.t("bar.archive"), { browser.openDrawer(archive = true) }) { BayIconView(BayIcon.ARCHIVE, size = IconSize.control) }
             SpacesCapsule(browser, strings, Modifier.weight(1f, fill = false))
-            BarButton("bar-new-tab", strings.t("bar.newTab"), browser::searchNewTab) { BayIconView(BayIcon.ADD, size = IconSize.control) }
+            BarButton("bar-new-tab", strings.t("bar.newTab"), { browser.searchNewTab() }) { BayIconView(BayIcon.ADD, size = IconSize.control) }
         }
     }
 }

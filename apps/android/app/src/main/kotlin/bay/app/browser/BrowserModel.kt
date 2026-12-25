@@ -18,7 +18,6 @@ import androidx.compose.runtime.setValue
 import bay.app.AppModel
 import bay.app.BlockerStatus
 import bay.app.Strings
-import bay.app.isLight
 import bay.core.Action
 import bay.core.BayCommand
 import bay.core.BookmarkNode
@@ -70,8 +69,6 @@ import bay.core.SelectedAddress
 import bay.core.parsePageSelection
 import bay.core.selectedAddress
 import bay.core.searchUrl
-import bay.core.PasteAction
-import bay.core.classifyPaste
 import bay.core.searchEngine
 import bay.core.siteFontFace
 import bay.core.siteHost
@@ -154,7 +151,7 @@ data class PageFailure(val tabId: String, val url: String, val message: String, 
  * The browser screen's state over the store: which pages are loaded, what each reports, and what is over them. Every
  * change to tabs goes through the core's store.
  */
-class BrowserModel(private val context: Context, val app: AppModel, private val strings: Strings) {
+class BrowserModel(internal val context: Context, val app: AppModel, private val strings: Strings) {
     var overlay by mutableStateOf(Overlay.NONE)
 
     private var panelState by mutableStateOf<Panel?>(null)
@@ -339,24 +336,12 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     /** Tabs stopped from the mini player or the system's controls: the pause report that follows stays out. */
     private val stopped = HashSet<String>()
 
-    /** The search was started for a new tab (from the switcher or the bar) rather than for the page on screen. */
-    var searchInNewTab by mutableStateOf(false)
-        private set
+    /** The search that is up, and for a moment the one just left, while its card goes back into the bar (BrowserSearch). */
+    internal var searching by mutableStateOf<SearchSession?>(null)
 
-    /** The page a new tab's search opened over, so it stays where it is, frosted behind. */
-    var searchOverPage by mutableStateOf<BrowserTab?>(null)
-        private set
-
-    /** The search came up on a new tab swiped in past the last one: it isn't made until the search goes somewhere. */
-    var searchSwipedIn by mutableStateOf(false)
-        private set
-
-    /** The search sheet is about the page on screen (editing its address, or from its bar), so the page stays behind it. */
-    val searchKeepsPage get() = !searchInNewTab || searchOverPage != null
-    var searchPrivately by mutableStateOf(false)
-
-    /** The search card should listen as it opens: the widget's microphone (C7). The card turns it off as it starts. */
-    var searchListening by mutableStateOf(false)
+    /** The words now in search's field that are worth coming back to, and those of the last search given up. */
+    internal var searchTyped = ""
+    internal var searchDraft: SearchDraft? = null
 
     /** What each loaded page last reported. */
     val navigation = mutableStateMapOf<String, NavigationState>()
@@ -385,14 +370,11 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
     }
 
     /** The page is on screen: not under the tab view or Settings. */
-    val pageShows: Boolean get() = hasPage && overlay != Overlay.TABS && !covered
+    val pageShows: Boolean get() = hasPage && !tabsUp && !covered
 
     /** The colours the page shows along its top and its foot, while it's on screen and they're known. */
     val topColor get() = if (pageShows) pageColor(shownColor(pageColors[app.activeTabId])) else null
     val bottomColor get() = if (pageShows) pageColor(shownColor(pageBottomColors[app.activeTabId] ?: pageColors[app.activeTabId])) else null
-
-    /** Search opened over a dark page is dark too, so the sheet doesn't glare over it. */
-    val searchOverDark get() = searchKeepsPage && topColor?.isLight() == false
 
     /** Find on page, while it is open over the page showing. */
     var find by mutableStateOf<FindState?>(null)
@@ -707,42 +689,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
 
     // Actions
 
-    fun search(inNewTab: Boolean, privately: Boolean = false) {
-        // A fresh picture of the page, drawn blurred behind the search sheet.
-        if (!inNewTab && hasPage) capture(app.activeTabId)
-        searchInNewTab = inNewTab
-        searchPrivately = privately
-        searchOverPage = null
-        searchSwipedIn = false
-        overlay = Overlay.SEARCH
-    }
-
     /** Counts what's done with the bar, never from a private tab. */
-    private fun countBar(action: BrowserAction, privately: Boolean = activeTab?.private == true) {
+    internal fun countBar(action: BrowserAction, privately: Boolean = activeTab?.private == true) {
         if (!privately) app.telemetry.browserAction(action, AppModel.now())
-    }
-
-    /** The address tapped: this tab's own, to edit. Going somewhere stays in the tab. */
-    fun searchFromBar() {
-        if (hasPage) countBar(BrowserAction.ADDRESS_EDIT)
-        search(inNewTab = false, privately = activeTab?.private == true)
-    }
-
-    fun searchNewTab() = searchNewTab(activeTab?.private == true)
-
-    /** Searches for a new tab, which is made only once the search goes somewhere. A page showing stays behind it. */
-    fun searchNewTab(privately: Boolean) {
-        countBar(BrowserAction.NEW_TAB_SEARCH, privately || activeTab?.private == true)
-        val page = activeTab?.takeIf { hasPage && overlay == Overlay.NONE }
-        page?.let { capture(it.id) }
-        search(inNewTab = true, privately = privately)
-        searchOverPage = page
-    }
-
-    /** Swiped past the last tab: a new tab's search, over the start page it would open on. */
-    fun swipedToNewTab() {
-        search(inNewTab = true, privately = activeTab?.private == true)
-        searchSwipedIn = true
     }
 
     fun tapTabs() {
@@ -756,21 +705,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         showTabs()
     }
 
-    /** Opens what's on the clipboard in this tab: an address, or a search for the words. */
-    fun pasteAndGo() {
-        val tab = activeTab ?: return
-        val text = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
-        when (val action = classifyPaste(text)) {
-            is PasteAction.Go -> navigate(tab.id, action.url)
-            is PasteAction.Search -> navigate(tab.id, searchUrl(engine.url, action.query))
-            null -> Unit
-        }
-    }
-
-    private val clipboard get() = context.getSystemService(android.content.ClipboardManager::class.java)
-
-    /** Whether there's text to paste. Only its kind is read, which shows the person no "pasted" notice. */
-    val clipboardHasText: Boolean get() = clipboard?.primaryClipDescription?.hasMimeType("text/*") == true
+    internal val clipboard get() = context.getSystemService(ClipboardManager::class.java)
+    internal val clipboardText get() = clipboard?.primaryClip?.takeIf { it.itemCount > 0 }?.getItemAt(0)?.coerceToText(context)?.toString()
 
     /** The cards closed last, which can come back until others close. Never a private one. */
     private class Closed(val close: TabClose, val ids: List<String>, val spaceId: String)
@@ -816,8 +752,7 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         when (command) {
             BayCommand.SEARCH, BayCommand.VOICE -> {
                 // The widget's search is a new search, so it doesn't take the page over: a new tab, as from the bar.
-                search(inNewTab = hasPage)
-                searchListening = command == BayCommand.VOICE
+                search(inNewTab = hasPage, listening = command == BayCommand.VOICE)
             }
             BayCommand.NEW_TAB, BayCommand.PRIVATE_TAB -> openTab("", privately = command == BayCommand.PRIVATE_TAB)
             null -> {
@@ -826,36 +761,6 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
             }
         }
         return true
-    }
-
-    /** Search closes without having gone anywhere. A command run from it (`used`) isn't that. */
-    fun dismissSearch(used: Boolean = false) {
-        if (overlay == Overlay.SEARCH && !used && !searchInNewTab && hasPage) countBar(BrowserAction.ADDRESS_DISMISSED, searchPrivately || activeTab?.private == true)
-        overlay = Overlay.NONE
-        if (searchSwipedIn) {
-            searchSwipedIn = false
-            tabSwipe.leaveNew()
-        }
-    }
-
-    fun open(target: OpenTarget, privately: Boolean) {
-        overlay = Overlay.NONE
-        searchSwipedIn = false
-        when (target) {
-            is OpenTarget.Tab -> activate(target.id)
-            is OpenTarget.Archived -> restore(target.id)
-            is OpenTarget.Url -> {
-                // The tab showing takes the page unless the search was for a new tab, or private mode changed.
-                val active = activeTab
-                if (active != null && (!searchInNewTab || !hasPage) && active.private == privately) {
-                    navigate(active.id, target.url)
-                    return
-                }
-                val emptyTab = if (hasPage) null else active?.id
-                openTab(target.url, privately)
-                emptyTab?.let(::close)
-            }
-        }
     }
 
     fun navigate(tabId: String, url: String) {
@@ -1265,8 +1170,8 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
      * gets no picture of Bay then (MainActivity).
      */
     val privateShowing: Boolean
-        get() = activeTab?.private == true || (overlay == Overlay.TABS && switcherTabs.any { it.private }) ||
-            (overlay == Overlay.SEARCH && searchPrivately)
+        get() = activeTab?.private == true || (tabsUp && switcherTabs.any { it.private }) ||
+            (overlay == Overlay.SEARCH && searching?.privately == true)
 
     // The tab switcher
 
@@ -2155,9 +2060,9 @@ class BrowserModel(private val context: Context, val app: AppModel, private val 
         }
     }
 
-    private fun copy(text: String) {
-        val clipboard = context.getSystemService(ClipboardManager::class.java)
-        clipboard.setPrimaryClip(ClipData.newPlainText(null, text))
+    /** Copies without a word, where the screen says so itself. */
+    internal fun copy(text: String) {
+        clipboard?.setPrimaryClip(ClipData.newPlainText(null, text))
     }
 
     internal val translations = mutableStateMapOf<String, PageTranslation>()

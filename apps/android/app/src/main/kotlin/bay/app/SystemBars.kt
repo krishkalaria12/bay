@@ -53,7 +53,7 @@ private fun grounds(browser: BrowserModel): Grounds {
         browser.drawerOpen -> false
         // Sheets and Settings reach the screen's foot in the theme's own colours.
         browser.sheetOpen || browser.covered -> !dark
-        browser.overlay == Overlay.SEARCH -> !dark && !browser.searchPrivately && !browser.searchOverDark
+        browser.overlay == Overlay.SEARCH -> !dark && browser.searching?.privately != true
         page -> browser.bottomColor?.isLight() ?: !dark
         else -> wallpaper
     }

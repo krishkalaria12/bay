@@ -21,6 +21,7 @@ import bay.app.browser.BrowserScreen
 import bay.app.browser.ListPanels
 import bay.app.settings.SettingsModel
 import bay.app.settings.SettingsScreen
+import bay.app.browser.search
 import bay.design.BayTheme
 import bay.engine.Engine
 import bay.engine.EngineHost
