@@ -89,6 +89,10 @@ fn adapt_line(line: &str, adapted: &mut Adapted) -> Line {
         adapted.main.push_str("^\n");
         return Line::Rewritten;
     }
+    // Only a rule with options can be rewritten from here on. Bare hostnames were handled above.
+    if !line.contains('$') {
+        return Line::Unchanged;
+    }
     const WORTH_PARSING: &[&str] = &[
         "popup",
         "popunder",
@@ -180,9 +184,10 @@ fn push_rule(list: &mut String, pattern: &str, first: &[&str], options: &[&str])
 pub(crate) fn is_not_network_rule(line: &str) -> bool {
     line.starts_with('!')
         || line.starts_with('[')
-        || ["##", "#@#", "#?#", "#$#", "#%#"]
-            .iter()
-            .any(|marker| line.contains(marker))
+        || (line.contains('#')
+            && ["##", "#@#", "#?#", "#$#", "#%#"]
+                .iter()
+                .any(|marker| line.contains(marker)))
 }
 
 /// The pattern and options of a network rule: at the last `$` whose rest reads as options, since a `$` can also be
@@ -274,6 +279,20 @@ mod tests {
         let adapted = adapt(list);
         assert_eq!(adapted.main, list);
         assert!(adapted.popups.is_empty());
+    }
+
+    #[test]
+    fn options_and_cosmetic_markers_are_distinct() {
+        assert!(is_not_network_rule("! comment"));
+        assert!(is_not_network_rule("[Adblock Plus 2.0]"));
+        for marker in ["##", "#@#", "#?#", "#$#", "#%#"] {
+            let line = format!("example.org{marker}a$popup");
+            assert!(is_not_network_rule(&line));
+            assert_eq!(main(&line), format!("{line}\n"));
+        }
+        assert!(!is_not_network_rule("||site.example/path#anchor$popup"));
+        assert_eq!(main("popup.example"), "||popup.example^\n");
+        assert_eq!(main("/popup/banner"), "/popup/banner\n");
     }
 
     #[test]
