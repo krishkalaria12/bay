@@ -56,7 +56,7 @@ struct BayApp: App {
     WindowGroup {
       ZStack {
         content
-          .accessibilityHidden(settings.visible || welcome != nil)
+          .unspoken(settings.visible || welcome != nil)
         if settings.visible {
           SettingsScreen(settings: settings).transition(.move(edge: .bottom))
         }

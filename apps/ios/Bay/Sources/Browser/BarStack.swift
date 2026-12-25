@@ -26,7 +26,7 @@ struct BarStack: View {
         TabSelectionBar(browser: browser)
       } else if !browser.pageTyping {
         BrowserBar(browser: browser)
-          .modifier(BarAway(away: browser.bar.away, stays: browser.barStays, covered: browser.overlay == .search))
+          .modifier(BarAway(away: browser.bar.away, stays: browser.barStays))
           .transition(reduced ? .opacity : .scale(scale: BarAway.small).combined(with: .opacity))
       }
     }
@@ -66,8 +66,6 @@ private struct BarAway: ViewModifier {
   @ObservedObject var away: SpringValue
   /// Something needs the bar whatever the page does.
   let stays: Bool
-  /// Search is over it. Not hidden here would win over being hidden from outside.
-  let covered: Bool
   @Environment(\.accessibilityReduceMotion) private var reduced
 
   /// How small the bar gets on its way out.
@@ -79,7 +77,7 @@ private struct BarAway: ViewModifier {
       .scaleEffect(reduced ? 1 : 1 - (1 - Self.small) * gone)
       .opacity(1 - gone)
       .allowsHitTesting(gone < 0.5)
-      .accessibilityHidden(covered || gone == 1)
+      .unspoken(gone == 1)
   }
 }
 

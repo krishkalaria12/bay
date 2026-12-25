@@ -92,7 +92,7 @@ struct BrowserScreen: View {
           .animation(Motion.open.animation, value: browser.zoom == nil)
           // Search's keyboard comes over it, not under it.
           .ignoresSafeArea(.keyboard)
-          .accessibilityHidden(browser.overlay == .search)
+          .unspoken(browser.overlay == .search)
           .onAppear(perform: revealSwitcher)
         if let tab = browser.opening {
           TabMorph(
@@ -110,7 +110,7 @@ struct BrowserScreen: View {
           .padding(.bottom, safeBottom)
           .givesWay(to: browser.tabSwipe) { WallpaperView(id: app.preferences.wallpaper) }
           .ignoresSafeArea(edges: [.top, .bottom])
-          .accessibilityHidden(browser.overlay == .search)
+          .unspoken(browser.overlay == .search)
           .offset(x: browser.spaceSlide)
       }
       if browser.overlay == .none {
@@ -131,7 +131,7 @@ struct BrowserScreen: View {
         .opacity(browser.overlay == .search ? 0 : 1)
         .animation(reduced ? Motion.fade : .easeOut(duration: Motion.exitDuration), value: browser.overlay == .search)
         .allowsHitTesting(browser.overlay != .search)
-        .accessibilityHidden(browser.overlay == .search)
+        .unspoken(browser.overlay == .search)
         .ignoresSafeArea(browser.searching == nil ? [] : .keyboard, edges: .bottom)
       if browser.fullscreen {
         // The screen's bottom edge on a fullscreen site: a tap brings the bar back for a moment.

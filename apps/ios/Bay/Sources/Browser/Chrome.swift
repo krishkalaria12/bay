@@ -288,3 +288,11 @@ struct RoundedCornerShape: Shape {
     Path(UIBezierPath(roundedRect: rect, byRoundingCorners: corners, cornerRadii: CGSize(width: radius, height: radius)).cgPath)
   }
 }
+
+extension View {
+  /// Keeps VoiceOver out of all of it while `hidden`. As a container of its own: saying "not hidden" of a plain view
+  /// brings back everything hidden inside it.
+  func unspoken(_ hidden: Bool) -> some View {
+    accessibilityElement(children: .contain).accessibilityHidden(hidden)
+  }
+}

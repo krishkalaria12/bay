@@ -190,7 +190,7 @@ struct TabCard: View {
         .onDisappear { browser.cardFrames[tab.id] = nil }
     })
     .allowsHitTesting(!dismissing)
-    .accessibilityHidden(dismissing)
+    .unspoken(dismissing)
     // Swiped left, the card goes off that side and the tab goes to the archive; swiped right, it closes for good, as the
     // close button does. Short of far enough it comes back. Up and down scroll the tabs.
     .simultaneousGesture(
