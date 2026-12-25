@@ -247,7 +247,12 @@ impl TabEdit {
                     after: pin(&next, id),
                 }
             }
-            Action::MovePin { id, .. } | Action::RemovePin { id } => {
+            Action::MovePin { id, .. }
+            | Action::RemovePin { id }
+            | Action::AddPin {
+                site: PinnedSite { id, .. },
+                ..
+            } => {
                 let before = pin(data, id);
                 let after = pin(&next, id);
                 if before == after {
