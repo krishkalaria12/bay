@@ -48,7 +48,7 @@ steps:
 
   # Archive the tab from the switcher: a media file left open reloads at the next launch, and with its page on screen
   # (even paused) reading Android's tree can time out, so the page isn't brought back to close it.
-  # Closing the only tab leaves an empty new tab in its place.
+  # Closing the only tab leaves an empty new tab in its place, which has no card.
   - await: { text: { in: { id: tab-card-0 }, contains: "SoundHelix" }, timeout: 10000 }
   - tap: { id: tab-close-0 }
-  - await: { text: { in: { id: tab-card-0 }, contains: "New tab" }, timeout: 10000 }
+  - await: { visible: { id: tabs-empty }, timeout: 10000 }

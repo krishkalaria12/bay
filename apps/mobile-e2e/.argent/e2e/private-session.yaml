@@ -74,17 +74,12 @@ steps:
 
   # Back in the private tab, its page loads again in the same session.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: bar-archive }, timeout: 10000 }
+  - await: { visible: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
-  # The tab view opens on the tab in front, below (on iOS to the right of) the private one.
-  - when: { platform: android }
-    steps:
-      - scroll-to: { target: { id: tab-private-1 }, direction: up }
-  - when: { platform: ios }
-    steps:
-      - scroll-to: { target: { id: tab-private-1 }, direction: left }
+  # The tab view opens on the tab in front, below the private one.
+  - scroll-to: { target: { id: tab-private-1 }, direction: up }
   - tap: { id: tab-card-1 }
-  - await: { hidden: { id: bar-archive }, timeout: 10000 }
+  - await: { hidden: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-more }
   - await: { text: { in: { id: page-menu-url }, contains: "httpbin.org/cookies" }, timeout: 30000 }
@@ -106,15 +101,10 @@ steps:
 
   # Closing the last private tab ends the session.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: bar-archive }, timeout: 10000 }
+  - await: { visible: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
-  # The tab view opens on the tab in front, below (on iOS to the right of) the private one.
-  - when: { platform: android }
-    steps:
-      - scroll-to: { target: { id: tab-private-1 }, direction: up }
-  - when: { platform: ios }
-    steps:
-      - scroll-to: { target: { id: tab-private-1 }, direction: left }
+  # The tab view opens on the tab in front, below the private one.
+  - scroll-to: { target: { id: tab-private-1 }, direction: up }
   - tap: { id: tab-close-1 }
   - await: { hidden: { id: tab-private-1 }, timeout: 10000 }
   - tap: { id: bar-new-tab }

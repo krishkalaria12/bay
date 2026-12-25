@@ -71,5 +71,7 @@ steps:
   - scroll-to: { target: { id: tab-private-1 }, direction: right }
   - tap: { id: tab-close-1 }
   - await: { hidden: { id: tab-private-1 }, timeout: 10000 }
+  - tap: { id: tab-view-menu }
+  - await: { visible: { id: bar-archive }, timeout: 10000 }
   - tap: { id: bar-archive }
   - await: { visible: { id: archive-empty }, timeout: 10000 }

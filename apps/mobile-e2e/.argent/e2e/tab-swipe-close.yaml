@@ -35,6 +35,8 @@ steps:
   - await: { text: { in: { id: tab-card-0 }, contains: "Bay start page test" }, timeout: 10000 }
 
   # The closed tab is in the archive, and restoring it opens the page again.
+  - tap: { id: tab-view-menu }
+  - await: { visible: { id: bar-archive }, timeout: 10000 }
   - tap: { id: bar-archive }
   - await: { visible: { id: archive-screen }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
