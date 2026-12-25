@@ -167,6 +167,7 @@ private struct StoreCheckView: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var model: AppModel
   @State private var showsEngine = false
+  @State private var showsGallery = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -203,6 +204,12 @@ private struct StoreCheckView: View {
         Text(verbatim: "Engine check")
       }
       .accessibilityIdentifier("engine-check")
+      Button {
+        showsGallery = true
+      } label: {
+        Text(verbatim: "Design gallery")
+      }
+      .accessibilityIdentifier("design-gallery-open")
       Text("Core \(BayCore.version()) · \(strings.locale)")
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -210,6 +217,7 @@ private struct StoreCheckView: View {
     }
     .padding()
     .fullScreenCover(isPresented: $showsEngine) { EngineCheckView().environmentObject(model) }
+    .fullScreenCover(isPresented: $showsGallery) { DesignGallery().environmentObject(strings) }
   }
 }
 
