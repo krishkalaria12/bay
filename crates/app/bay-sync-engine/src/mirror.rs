@@ -19,6 +19,10 @@ pub struct MirrorTransport {
 }
 
 fn without(known: &[String], ids: &[String]) -> Vec<String> {
+    // A few exclusions cost less to scan. For a bulk re-read, index them once.
+    if ids.len() >= 8 && known.len() >= 32 {
+        return only(known, &ids.iter().collect());
+    }
     known
         .iter()
         .filter(|id| !ids.contains(id))

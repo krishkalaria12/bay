@@ -8,6 +8,20 @@ use futures::executor::block_on;
 use super::*;
 use crate::vault::Vault;
 
+#[test]
+fn bulk_exclusions_keep_known_order_and_duplicates() {
+    let known: Vec<_> = (0..64).rev().map(|n| format!("id-{}", n % 40)).collect();
+    let ids: Vec<_> = (0..24).map(|n| format!("id-{}", n % 16)).collect();
+    for n in [0, 1, 7, 8, 24] {
+        let expected: Vec<_> = known
+            .iter()
+            .filter(|id| !ids[..n].contains(id))
+            .cloned()
+            .collect();
+        assert_eq!(without(&known, &ids[..n]), expected);
+    }
+}
+
 #[derive(Default)]
 struct CountingRelay {
     inner: StandInRelay,
