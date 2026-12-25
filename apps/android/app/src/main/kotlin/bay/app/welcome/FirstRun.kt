@@ -40,6 +40,7 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -1194,14 +1195,52 @@ private fun TabCard(parts: Run, link: WelcomeLink) {
                 }
             }
         }
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 12.dp).fillMaxWidth().height(34.dp)
-                .plate(WelcomeColors.light, 17.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        MiniBar(
+            WelcomeColors.light, 34.dp,
+            Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 12.dp).plate(WelcomeColors.light, 17.dp),
+            newTab = true,
         ) {
             SiteImage(link.host, 14.dp)
-            BayText(link.host, variant = TextVariant.FOOTNOTE, color = Color(0xFF1C1B19))
+            BayText(link.host, Modifier.weight(1f), variant = TextVariant.FOOTNOTE, color = WelcomeColors.light.ink, maxLines = 1)
+        }
+    }
+}
+
+/** The browser's bar, drawn: the Tabs button, the address with ••• at its end and, over a page, +. */
+@Composable
+private fun MiniBar(
+    colors: WelcomeColors,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    newTab: Boolean = false,
+    address: @Composable RowScope.() -> Unit,
+) {
+    val icon = height * 0.42f
+    Row(
+        modifier.fillMaxWidth().height(height).padding(height * 0.08f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(height * 0.06f),
+    ) {
+        Box(Modifier.width(height * 0.9f), contentAlignment = Alignment.Center) {
+            for (front in listOf(false, true)) {
+                val card = RoundedCornerShape(height * 0.07f)
+                Box(
+                    Modifier.offset(x = height * if (front) 0.05f else -0.05f).size(height * 0.32f, height * 0.44f)
+                        .graphicsLayer { rotationZ = if (front) 6f else -9f }
+                        .background(colors.tile, card).border(1.dp, colors.faint, card),
+                )
+            }
+        }
+        Row(
+            Modifier.weight(1f).fillMaxHeight().background(colors.hairline, CircleShape).padding(horizontal = height * 0.24f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(height * 0.18f),
+        ) {
+            address()
+            BayIconView(BayIcon.MORE, size = icon, color = colors.ink)
+        }
+        if (newTab) {
+            Box(Modifier.width(height * 0.8f), contentAlignment = Alignment.Center) { BayIconView(BayIcon.ADD, size = icon, color = colors.ink) }
         }
     }
 }
@@ -1235,17 +1274,12 @@ private fun LinkPill(parts: Run) {
     }
 }
 
-/** The last page: the plate is the search field, where the real one opens. */
+/** The last page: the plate is the start page's bar, where the real one stands. */
 @Composable
 private fun EndField(parts: Run) {
     val colors = parts.colors
-    Row(
-        Modifier.fillMaxSize().padding(start = 14.dp, end = 12.dp).clearAndSetSemantics {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    MiniBar(colors, hero(WelcomeStep.END).height.toFloat().dp, Modifier.clearAndSetSemantics {}) {
         BayIconView(BayIcon.SEARCH, size = IconSize.small, color = colors.faint)
         BayText(parts.strings.t("search.placeholder"), Modifier.weight(1f), variant = TextVariant.CALLOUT, color = colors.faint, maxLines = 1)
-        BayIconView(BayIcon.PRIVATE, size = IconSize.small, color = colors.ink)
     }
 }
