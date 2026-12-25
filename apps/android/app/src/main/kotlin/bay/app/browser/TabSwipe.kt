@@ -5,6 +5,7 @@ import android.view.View
 import androidx.compose.animation.core.animate
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.ui.composed
 import androidx.compose.ui.draw.drawBehind
@@ -436,15 +437,15 @@ fun TabSwipeLayer(browser: BrowserModel, strings: Strings) {
 @Composable
 private fun NewTabPicture(browser: BrowserModel, strings: Strings, modifier: Modifier) {
     Box(modifier.fillMaxSize().clearAndSetSemantics {}) {
-        Wallpaper(browser.app)
-        bay.design.BayTheme(dark = browser.app.wallpaperDark ?: androidx.compose.foundation.isSystemInDarkTheme()) {
+        SideBackground(browser)
+        SideTheme(browser, browser.app.wallpaperDark ?: isSystemInDarkTheme()) {
             Column(
                 Modifier.align(Alignment.Center).padding(Space.xl),
                 verticalArrangement = Arrangement.spacedBy(Space.md),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 BayIconView(BayIcon.ADD, size = 40.dp, color = Theme.colors.overWallpaper)
-                BayText(strings.t(if (browser.activeTab?.private == true) "bar.newPrivateTab" else "bar.newTab"), variant = TextVariant.HEADLINE, color = Theme.colors.overWallpaper)
+                BayText(strings.t(if (browser.inPrivate) "bar.newPrivateTab" else "bar.newTab"), variant = TextVariant.HEADLINE, color = Theme.colors.overWallpaper)
             }
         }
     }

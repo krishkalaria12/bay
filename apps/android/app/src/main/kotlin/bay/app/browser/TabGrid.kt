@@ -111,7 +111,7 @@ internal fun TabGrid(
     val heads = if (selecting) emptyList() else listOfNotNull(
         TabHead.ESSENTIALS.takeIf { essentials.isNotEmpty() },
         TabHead.PINNED.takeIf { rows.isNotEmpty() || app.folders.isNotEmpty() || naming != null },
-        TabHead.FEEDS.takeIf { feeds.shown && browser.activeTab?.private != true },
+        TabHead.FEEDS.takeIf { feeds.shown && !browser.inPrivate },
         TabHead.EMPTY.takeIf { tabs.isEmpty() },
     )
     BoxWithConstraints(modifier) {
@@ -195,7 +195,7 @@ internal fun TabGrid(
                                 ))
                             }
                             TabHead.FEEDS -> FeedFolders(browser, strings, feeds)
-                            TabHead.EMPTY -> NoTabs(strings)
+                            TabHead.EMPTY -> if (browser.inPrivate) NoPrivateTabs(strings) else NoTabs(strings)
                         }
                     }
                 }

@@ -216,7 +216,7 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
                 when {
                     // Across the width, top at the top, as the page lies: cut off below, never zoomed to fill.
                     picture != null -> Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.FillWidth)
-                    tab.url.isEmpty() -> Wallpaper(app)
+                    tab.url.isEmpty() -> if (!tab.private) Wallpaper(app)
                     else -> Box(Modifier.align(Alignment.Center)) { SiteIcon(app, tab.url, size = 48.dp) }
                 }
             }

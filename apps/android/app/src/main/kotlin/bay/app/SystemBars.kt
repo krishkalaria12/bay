@@ -27,6 +27,7 @@ import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.core.view.WindowCompat
 import bay.app.browser.BrowserModel
 import bay.app.browser.Overlay
+import bay.app.browser.inPrivate
 import bay.core.ThemeChoice
 
 /** Dark icons read on anything lighter than this; white ones keep 3:1 up to it. */
@@ -39,21 +40,24 @@ private class Grounds(val topLight: Boolean, val bottomLight: Boolean, val botto
 
 @Composable
 private fun grounds(browser: BrowserModel): Grounds {
-    val dark = isSystemInDarkTheme()
-    val wallpaper = !(browser.app.wallpaperDark ?: dark)
+    val system = isSystemInDarkTheme()
+    // Private is dark in both themes; Settings opened from it keeps the phone's.
+    val dark = system || browser.inPrivate
+    val wallpaper = !browser.inPrivate && !(browser.app.wallpaperDark ?: dark)
     val page = browser.pageShows
     val top = when {
         // The bookmarks drawer dims the whole screen, status bar included, in any theme.
         browser.drawerOpen -> false
         page -> browser.topColor?.isLight() ?: !dark
-        browser.covered -> !dark
+        browser.covered -> !system
         else -> wallpaper
     }
     val bottom = when {
         browser.drawerOpen -> false
         // Sheets and Settings reach the screen's foot in the theme's own colours.
-        browser.sheetOpen || browser.covered -> !dark
-        browser.overlay == Overlay.SEARCH -> !dark && browser.searching?.privately != true
+        browser.covered -> !system
+        browser.sheetOpen -> !dark
+        browser.overlay == Overlay.SEARCH -> !system && browser.searching?.privately != true
         page -> browser.bottomColor?.isLight() ?: !dark
         else -> wallpaper
     }

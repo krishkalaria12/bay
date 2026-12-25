@@ -3,6 +3,7 @@ package bay.app.browser
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalDensity
@@ -132,7 +133,11 @@ private fun pageHasKeyboard(browser: BrowserModel): Boolean {
 
 /** Bay's one screen: the page showing (or the start page), the floating bar, and what opens over them. */
 @Composable
-fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
+fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) =
+    SideTheme(browser) { BrowserLayers(browser, strings, onSettings) }
+
+@Composable
+private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
     val app = browser.app
     val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
     var keepBar by remember(accessibility) { mutableStateOf(accessibility?.isTouchExplorationEnabled == true) }
@@ -167,7 +172,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
     val pageShows = browser.pageShows
     val topColor = browser.topColor
     val footColor = browser.bottomColor
-    val systemDark = androidx.compose.foundation.isSystemInDarkTheme()
+    val systemDark = isSystemInDarkTheme()
     LaunchedEffect(systemDark) { browser.themeChanged() }
     LaunchedEffect(app.activeTabId, browser.overlay, browser.drawerOpen) { browser.forgetFolderOrigin() }
     // Composed before everything that can cover the browser, whose own handlers so come first.
@@ -184,45 +189,43 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             // Search takes the bar's place, and its card grows out of the bar's pill and back into it (SearchCard).
             val inSearch = browser.overlay == Overlay.SEARCH
             val shown by animateFloatAsState(if (inSearch) 0f else 1f, if (inSearch) Motion.exit() else Motion.tint(), label = "bar-search")
-            bay.design.BayTheme(dark = systemDark) {
-                Column(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth()
-                        .graphicsLayer { translationY = away * size.height; alpha = shown }
-                        .then(if (inSearch) Modifier.clearAndSetSemantics {} else Modifier)
-                        .navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
-                        .wrapContentWidth().widthIn(max = BarSize.maxWidth),
-                ) {
-                    browser.player?.let { (tab, media) ->
-                        MiniPlayer(browser, strings, tab, media)
-                        Spacer(Modifier.height(Space.sm))
-                    }
-                    val tip = browser.tip
-                    val picking = browser.picking
-                    val selecting = onPage && !browser.covered && browser.panel == null && browser.find == null && picking == null &&
-                        !browser.fullscreen && !(browser.locked && browser.activeTab?.private == true)
-                    MessageSlot(browser, strings, barMessage(
-                        // Under Settings the toast shows on Settings instead (SettingsScreen).
-                        browser.toast?.takeIf { !browser.covered && (it.editor == null || it.editor != browser.panel) },
-                        browser.selection?.takeIf { selecting && it.tabId == app.activeTabId },
-                        browser.downloadToast?.id, tip,
-                    ))
-                    // The picker's card sits over the bar, which stays: Settings and the page menu are still in reach.
-                    if (picking != null && browser.hasPage) {
-                        PickerCard(browser, strings, picking)
-                        Spacer(Modifier.height(Space.md))
-                    }
-                    if (browser.find != null && browser.hasPage) {
-                        FindBar(browser, strings)
-                    } else {
-                        val canHide = onPage && browser.hasPage && !keepBar && !browser.peeking && !browser.holdMenu.open &&
-                            tip == null && picking == null && browser.failure?.tabId != app.activeTabId && browser.lifecycle.renderer == null
-                        ReadingBarRow(browser, strings, canHide)
-                    }
+            Column(
+                Modifier.align(Alignment.BottomCenter).fillMaxWidth()
+                    .graphicsLayer { translationY = away * size.height; alpha = shown }
+                    .then(if (inSearch) Modifier.clearAndSetSemantics {} else Modifier)
+                    .navigationBarsPadding().padding(horizontal = BarSize.margin).padding(bottom = BarSize.bottom)
+                    .wrapContentWidth().widthIn(max = BarSize.maxWidth),
+            ) {
+                browser.player?.let { (tab, media) ->
+                    MiniPlayer(browser, strings, tab, media)
+                    Spacer(Modifier.height(Space.sm))
+                }
+                val tip = browser.tip
+                val picking = browser.picking
+                val selecting = onPage && !browser.covered && browser.panel == null && browser.find == null && picking == null &&
+                    !browser.fullscreen && !browser.tabChoicesLocked
+                MessageSlot(browser, strings, barMessage(
+                    // Under Settings the toast shows on Settings instead (SettingsScreen).
+                    browser.toast?.takeIf { !browser.covered && (it.editor == null || it.editor != browser.panel) },
+                    browser.selection?.takeIf { selecting && it.tabId == app.activeTabId },
+                    browser.downloadToast?.id, tip,
+                ))
+                // The picker's card sits over the bar, which stays: Settings and the page menu are still in reach.
+                if (picking != null && browser.hasPage) {
+                    PickerCard(browser, strings, picking)
+                    Spacer(Modifier.height(Space.md))
+                }
+                if (browser.find != null && browser.hasPage) {
+                    FindBar(browser, strings)
+                } else {
+                    val canHide = onPage && browser.hasPage && !keepBar && !browser.peeking && !browser.holdMenu.open &&
+                        tip == null && picking == null && browser.failure?.tabId != app.activeTabId && browser.lifecycle.renderer == null
+                    ReadingBarRow(browser, strings, canHide)
                 }
             }
         }
         Box(Modifier.fillMaxSize().then(if (behind) Modifier.clearAndSetSemantics {} else Modifier)) {
-        Wallpaper(app)
+        SideBackground(browser)
         // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
         if (browser.hasPage || browser.mounted.isNotEmpty()) {
             val shown = pageShows
@@ -300,7 +303,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
             if (!browser.hasPage) {
                 // The start page only fades as the tab view comes over it.
                 val fades = Modifier.graphicsLayer { alpha = if (lift.moving) 1f - lift.shown else 1f }
-                bay.design.BayTheme(dark = wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { StartScreen(browser, strings) } }
+                SideTheme(browser, wallpaperDark) { Box(underSearch.givesWay(browser.tabSwipe).then(fades)) { StartScreen(browser, strings) } }
             } else if (browser.fullscreen || app.tabPairs.none { it.containsTab(app.activeTabId) }) {
                 PageRecovery(browser, strings, Modifier.statusBarsPadding())
             }
@@ -308,14 +311,14 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         if (browser.tabsUp || lift.moving) TabsLayer(browser, strings, wallpaperDark, underSearch, onSettings)
         if (browser.overlay == Overlay.NONE && browser.preview == null) TabSwipeLayer(browser, strings)
         // The start page a new tab would open on, under the search that came with it.
-        if (browser.overlay == Overlay.SEARCH && browser.searching?.swipedIn == true) Wallpaper(app)
+        if (browser.overlay == Overlay.SEARCH && browser.searching?.swipedIn == true) SideBackground(browser)
         val activity = LocalActivity.current
-        if (browser.locked && browser.activeTab?.private == true && browser.overlay == Overlay.NONE) {
+        if (browser.tabChoicesLocked && browser.overlay == Overlay.NONE) {
             PrivateLock(strings) { activity?.let(browser::unlock) }
         }
         browser.zoom?.let { zoom -> TabZoom(browser, zoom, browser::zoomFinished) }
         if (!pickerOnTop) bottom()
-        bay.design.BayTheme(dark = systemDark || browser.activeTab?.private == true) { HoldMenuLayer(browser.holdMenu, strings) }
+        HoldMenuLayer(app, browser.holdMenu, strings)
         // The card stays a moment after search is left, whichever way, to go back into the bar.
         LaunchedEffect(browser.overlay) {
             if (browser.overlay == Overlay.SEARCH) return@LaunchedEffect
@@ -338,6 +341,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
         }
         }
         SpaceEditPanel(browser, strings, browser.activeSpace, browser.panel == Panel.SPACE_EDIT)
+        SpaceNewPanel(browser, strings, browser.panel == Panel.SPACE_NEW)
         browser.translations[app.activeTabId]?.let { TranslationPanel(browser, strings, it) }
         PageMenu(browser, strings, browser.panel == Panel.PAGE, onSettings)
         SiteSettingsPanel(browser, strings, browser.panel == Panel.SITE_SETTINGS, onSettings)
@@ -364,7 +368,7 @@ private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, mo
     if (browser.hasPage) {
         // It covers the page before that has given up much of the screen, and a locked page from the start.
         val locked = browser.tabChoicesLocked
-        Box(Modifier.graphicsLayer { alpha = if (lift.moving && !locked) (lift.shown * COVER_SPEED).coerceAtMost(1f) else 1f }) { Wallpaper(browser.app) }
+        Box(Modifier.graphicsLayer { alpha = if (lift.moving && !locked) (lift.shown * COVER_SPEED).coerceAtMost(1f) else 1f }) { SideBackground(browser) }
     }
     Box(
         modifier.fillMaxSize().graphicsLayer {
@@ -374,7 +378,7 @@ private fun TabsLayer(browser: BrowserModel, strings: Strings, dark: Boolean, mo
             scaleY = scaleX
         },
     ) {
-        bay.design.BayTheme(dark = dark) { TabSwitcher(browser, strings, onSettings) { browser.folderPreview = it } }
+        SideTheme(browser, dark) { TabSwitcher(browser, strings, onSettings) { browser.folderPreview = it } }
     }
     if (!reduced) lift.tab?.let { TabMorph(browser, it, browser.cardPlaces[it.id], 1f - lift.shown) }
 }
@@ -393,7 +397,8 @@ private fun StartScreen(browser: BrowserModel, strings: Strings) {
         verticalArrangement = Arrangement.spacedBy(Space.xl, Alignment.Bottom),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        StartPage(browser, strings, onOpen = { browser.open(OpenTarget.Url(it), privately = false) })
+        if (browser.inPrivate) PrivateStart(strings)
+        else StartPage(browser, strings, onOpen = { browser.open(OpenTarget.Url(it), privately = false) })
         Column(Modifier.clearAndSetSemantics {}, horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(2.dp)) {
             BayText(strings.t("start.tapToSearch"), variant = TextVariant.SUBHEAD, weight = FontWeight.Medium, color = Theme.colors.overWallpaper)
             BayIconView(BayIcon.DOWN, size = IconSize.small, color = Theme.colors.overWallpaper)

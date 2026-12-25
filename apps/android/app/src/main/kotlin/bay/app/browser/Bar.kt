@@ -26,7 +26,6 @@ import bay.core.BarAddress
 import bay.core.BarAddressIcon
 import bay.core.TipId
 import bay.core.barAddress
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.semantics.customActions
@@ -43,7 +42,6 @@ import kotlinx.coroutines.delay
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -122,27 +120,25 @@ internal fun barPaint(privately: Boolean, surface: Color): BarPaint =
 
 @Composable
 private fun PageBar(browser: BrowserModel, strings: Strings) {
-    val privately = browser.activeTab?.private == true
-    BayTheme(dark = isSystemInDarkTheme() || privately) {
+    val privately = browser.inPrivate
+    BayTheme(privately = privately) {
         val colors = Theme.colors
         val paint = barPaint(privately, colors.surface)
-        val slide = remember { SpaceSlide() }
         val frame = remember { arrayOf(Rect.Zero) }
         val accent = colors.accent
         Row(
             Modifier.fillMaxWidth().height(BarSize.height)
                 .onGloballyPositioned { frame[0] = it.boundsInWindow() }
-                .tabDrag(browser, lifts = true) { slide.sliding || browser.holdMenu.open }
+                .tabDrag(browser, lifts = true) { browser.holdMenu.open }
                 // The ring round the bar the bar tip means, a little outside it.
                 .then(if (browser.tip == TipId.BAR) Modifier.drawWithContent { drawContent(); ring(accent) } else Modifier)
-                // A shadow only: it would clip to the capsule by default, cutting off the spaces a held Tabs raises above it.
                 .elevated(Elevation.floating, CircleShape)
                 .background(paint.surface, CircleShape)
                 .border(0.5.dp, colors.hairline, CircleShape)
                 .padding(BarSize.padding),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            TabsButton(browser, strings, slide)
+            TabsButton(browser, strings) { frame[0] }
             AddressPill(browser, strings, paint, Modifier.padding(start = BarSize.gap).weight(1f))
             // The start page's address already searches for a new page, so it has no + beside it.
             AnimatedVisibility(
@@ -175,7 +171,7 @@ private fun AddressPill(browser: BrowserModel, strings: Strings, paint: BarPaint
         browser.hasPage -> browser.activeUrl
         else -> ""
     }
-    val privately = browser.activeTab?.private == true
+    val privately = browser.inPrivate
     val address = rememberBarAddress(app, url, privately)
     val frame = remember { arrayOf(Rect.Zero) }
     // What a tap would show of a locked page waits for the unlock.
@@ -263,20 +259,20 @@ private fun tabActions(browser: BrowserModel, strings: Strings): List<CustomAcce
 
 /** Holding the address: the likeliest nearest the finger, so lowest. */
 private fun addressItems(browser: BrowserModel, strings: Strings): List<HoldItem> = listOfNotNull(
-    HoldItem("hold-share", strings.t("pageMenu.share"), BayIcon.SHARE, browser::share),
-    if (browser.activeNavigation.isLoading) HoldItem("hold-stop", strings.t("pageMenu.stop"), BayIcon.CLOSE, browser::stop)
-    else HoldItem("hold-reload", strings.t("pageMenu.reload"), BayIcon.RELOAD, browser::reload),
-    HoldItem("hold-paste", strings.t("search.pasteAndGo"), BayIcon.PASTE, browser::pasteAndGo).takeIf { browser.clipboardHasText },
-    HoldItem("hold-copy", strings.t("pageMenu.copyLink"), BayIcon.LINK, browser::copyLink),
+    HoldItem("hold-share", strings.t("pageMenu.share"), BayIcon.SHARE, pick = browser::share),
+    if (browser.activeNavigation.isLoading) HoldItem("hold-stop", strings.t("pageMenu.stop"), BayIcon.CLOSE, pick = browser::stop)
+    else HoldItem("hold-reload", strings.t("pageMenu.reload"), BayIcon.RELOAD, pick = browser::reload),
+    HoldItem("hold-paste", strings.t("search.pasteAndGo"), BayIcon.PASTE, pick = browser::pasteAndGo).takeIf { browser.clipboardHasText },
+    HoldItem("hold-copy", strings.t("pageMenu.copyLink"), BayIcon.LINK, pick = browser::copyLink),
 )
 
 /** Holding +: the tab a tap would start comes first, then its other kind and, outside Private, the tab closed last. */
 private fun newTabItems(browser: BrowserModel, strings: Strings): List<HoldItem> {
     val normal = HoldItem("hold-new-tab", strings.t("bar.newTab"), BayIcon.ADD) { browser.searchNewTab(false) }
     val hidden = HoldItem("hold-new-private", strings.t("bar.newPrivateTab"), BayIcon.PRIVATE) { browser.searchNewTab(true) }
-    if (browser.activeTab?.private == true) return listOf(hidden, normal)
+    if (browser.inPrivate) return listOf(hidden, normal)
     if (!browser.canReopen) return listOf(normal, hidden)
-    return listOf(normal, hidden, HoldItem("hold-reopen", strings.t("bar.reopenTab"), BayIcon.HISTORY, browser::reopenClosed))
+    return listOf(normal, hidden, HoldItem("hold-reopen", strings.t("bar.reopenTab"), BayIcon.HISTORY, pick = browser::reopenClosed))
 }
 
 /** ••• at the pill's end: a ring runs round it while a file comes in, then a dot stays until the file has been seen. */

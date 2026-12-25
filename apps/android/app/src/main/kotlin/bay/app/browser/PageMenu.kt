@@ -148,7 +148,7 @@ private fun menuPage(
                 }
                 RowDivider()
                 SiteZoomRow(browser, strings, "page-zoom-value", "page-zoom-out", "page-zoom-in")
-                if (browser.activeTab?.private != true) {
+                if (!browser.inPrivate) {
                     RowDivider()
                     val pinned = browser.isPinned
                     ActionRow(

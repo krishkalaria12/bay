@@ -8,7 +8,6 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -145,7 +144,7 @@ internal fun SearchCard(browser: BrowserModel, strings: Strings, session: Search
     }
     LaunchedEffect(showing) { motion.go(showing) }
     Following(state)
-    BayTheme(dark = isSystemInDarkTheme() || session.privately) {
+    BayTheme(privately = session.privately) {
         BoxWithConstraints(
             Modifier.fillMaxSize()
                 .then(if (showing) Modifier.testTag("search-card").semantics { isTraversalGroup = true } else Modifier.clearAndSetSemantics {}),
@@ -153,7 +152,7 @@ internal fun SearchCard(browser: BrowserModel, strings: Strings, session: Search
         ) {
             Around(strings, motion, showing) { browser.dismissSearch() }
             Sheet(state, strings, motion, menu, showing, maxHeight)
-            HoldMenuLayer(menu, strings)
+            HoldMenuLayer(browser.app, menu, strings)
         }
     }
 }
@@ -306,10 +305,10 @@ private fun Modifier.pulledDown(motion: SearchMotion, enabled: Boolean, dismiss:
 @Composable
 private fun SearchPill(browser: BrowserModel, strings: Strings, session: SearchSession, showing: Boolean, modifier: Modifier) {
     val app = browser.app
-    val privately = browser.activeTab?.private == true
+    val privately = browser.inPrivate
     // A new tab swiped in has no address yet, though the tab it slid over is still the one showing.
     val url = if (browser.hasPage && !(session.swipedIn && showing)) browser.activeUrl else ""
-    BayTheme(dark = isSystemInDarkTheme() || privately) {
+    BayTheme(privately = privately) {
         val paint = barPaint(privately, Theme.colors.surface)
         Row(
             modifier.fillMaxWidth().height(BarSize.button).background(paint.fill, CircleShape).clearAndSetSemantics {}

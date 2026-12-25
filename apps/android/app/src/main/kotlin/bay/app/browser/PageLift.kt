@@ -106,6 +106,7 @@ class PageLift(private val browser: BrowserModel) {
     /** Up into the tab view. `speed`: the finger's, in lifts a second. */
     fun open(speed: Float = 0f) {
         begin()
+        browser.privateOver = false
         browser.overlay = Overlay.TABS
         settle(1f, speed)
     }

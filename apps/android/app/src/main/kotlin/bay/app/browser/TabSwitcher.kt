@@ -105,12 +105,25 @@ fun SpaceGlyph(space: BrowserSpace, name: String, size: Dp) {
     }
 }
 
+/** The tab view of the side showing. Picking cards ends with it, and Back ends picking first. */
+@Composable
+internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onPreview: (FolderPreview) -> Unit) {
+    val organizer = browser.organizer
+    androidx.activity.compose.BackHandler(enabled = organizer.selecting && organizer.task == null) { organizer.cancel() }
+    // Each side fades in over the background, which changes with it.
+    val arrived = remember(browser.inPrivate) { Animatable(0f) }
+    LaunchedEffect(arrived) { arrived.animateTo(1f, Motion.tint()) }
+    Box(Modifier.fillMaxSize().graphicsLayer { alpha = if (browser.lift.moving) 1f else arrived.value }) {
+        if (browser.inPrivate) PrivateTabs(browser, strings, onSettings) else SpaceTabs(browser, strings, onSettings, onPreview)
+    }
+}
+
 /**
  * The tab view as a space's page: its name over a wash of its colour, and under it the pinned sites and its tabs as a
  * grid of cards. A sideways swipe moves to the next space; the bar below switches spaces too.
  */
 @Composable
-internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onPreview: (FolderPreview) -> Unit) {
+private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () -> Unit, onPreview: (FolderPreview) -> Unit) {
     val app = browser.app
     val view = LocalView.current
     val space = app.spaces.firstOrNull { it.id == app.activeSpaceId } ?: app.spaces.firstOrNull()
@@ -126,7 +139,6 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
             organizer.cancel()
         }
     }
-    androidx.activity.compose.BackHandler(enabled = selecting && organizer.task == null) { organizer.cancel() }
     // How far the space has been pulled sideways, following the finger; the next space comes in from that side.
     val shift = remember { Animatable(0f) }
     val scope = rememberCoroutineScope()
@@ -159,7 +171,7 @@ internal fun TabSwitcher(browser: BrowserModel, strings: Strings, onSettings: ()
     LaunchedEffect(pulling, cardPixels) {
         if (pulling == null || cardPixels == 0) return@LaunchedEffect
         val pinned = app.store.pinTabs(pulling).values.toHashSet()
-        app.store.spaceTabs(pulling).filter { !it.private && it.id !in pinned }.forEach { preloadFileImage(it.snapshot, cardPixels) }
+        app.store.spaceTabs(pulling).filter { it.id !in pinned }.forEach { preloadFileImage(it.snapshot, cardPixels) }
     }
     Box(
         Modifier.fillMaxSize().testTag("tab-switcher").onGloballyPositioned { browser.cardPlaces.screen = it }.onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }

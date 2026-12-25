@@ -55,8 +55,9 @@ internal fun BrowserModel.search(
         else -> SearchSession.Origin.START
     }
     val address = if (inNewTab) "" else activeTab?.url.orEmpty()
-    val hidden = privately || (!inNewTab && activeTab?.private == true)
-    val words = if (address.isEmpty() && !hidden) draft ?: searchDraft?.text(AppModel.now()).orEmpty() else ""
+    val hidden = privately || (!inNewTab && inPrivate)
+    val waiting = searchDraft?.takeUnless { hidden }?.text(AppModel.now())
+    val words = if (address.isEmpty()) draft ?: waiting.orEmpty() else ""
     searching = SearchSession(inNewTab, hidden, origin, address, words, listening, swipedIn)
     overlay = Overlay.SEARCH
 }
@@ -68,13 +69,13 @@ internal fun BrowserModel.searchFromBar() {
 }
 
 /** Searches for a new tab, which is made only once the search goes somewhere. */
-internal fun BrowserModel.searchNewTab(privately: Boolean = activeTab?.private == true) {
-    countBar(BrowserAction.NEW_TAB_SEARCH, privately || activeTab?.private == true)
+internal fun BrowserModel.searchNewTab(privately: Boolean = inPrivate) {
+    countBar(BrowserAction.NEW_TAB_SEARCH, privately || inPrivate)
     search(inNewTab = true, privately = privately)
 }
 
 /** Swiped past the last tab: a new tab's search, over the start page it would open on. */
-internal fun BrowserModel.swipedToNewTab() = search(inNewTab = true, privately = activeTab?.private == true, swipedIn = true)
+internal fun BrowserModel.swipedToNewTab() = search(inNewTab = true, privately = inPrivate, swipedIn = true)
 
 /**
  * Closes search without going anywhere, back to what it came out of. What was typed for a new search waits a minute for
@@ -85,7 +86,7 @@ internal fun BrowserModel.dismissSearch(used: Boolean = false) {
     if (session.address.isEmpty()) {
         searchDraft = if (used || searchTyped.isEmpty() || session.privately) null else SearchDraft(searchTyped, AppModel.now())
     } else if (!used) {
-        countBar(BrowserAction.ADDRESS_DISMISSED, session.privately || activeTab?.private == true)
+        countBar(BrowserAction.ADDRESS_DISMISSED, session.privately || inPrivate)
     }
     overlay = if (session.origin == SearchSession.Origin.TABS) Overlay.TABS else Overlay.NONE
     if (session.swipedIn) tabSwipe.leaveNew()
@@ -109,7 +110,7 @@ internal fun BrowserModel.open(target: OpenTarget, privately: Boolean) {
 /** A result in a tab of its own, whatever the search was for. */
 internal fun BrowserModel.openBeside(url: String, privately: Boolean, spaceId: String = app.activeSpaceId) {
     leaveSearch()
-    selectSpace(spaceId)
+    if (!privately) selectSpace(spaceId)
     openLeavingBlank(url, privately)
 }
 
@@ -120,11 +121,11 @@ internal fun BrowserModel.openSearchPin(site: PinnedSite) {
     openPin(site)
 }
 
-/** The empty tab it was opened from goes. */
+/** The empty tab it was opened from goes, on whichever side it is. */
 private fun BrowserModel.openLeavingBlank(url: String, privately: Boolean) {
-    val blank = activeTab?.id?.takeUnless { hasPage }
-    openTab(url, privately)
-    blank?.let(::close)
+    val blank = activeTab?.id?.takeUnless { hasPage } ?: return openTab(url, privately)
+    app.openAcross(BrowserModel.blankTab(app.activeSpaceId, url, privately), blank)
+    refreshMounted()
 }
 
 /** Search went somewhere: nothing typed waits. */

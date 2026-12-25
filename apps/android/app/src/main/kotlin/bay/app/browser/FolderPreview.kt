@@ -58,7 +58,7 @@ internal fun FolderPreviewSheet(browser: BrowserModel, strings: Strings, preview
     if (current != null) androidx.compose.runtime.SideEffect { displayed = current }
     val (title, items) = current ?: displayed ?: return
     LaunchedEffect(preview) {
-        if (preview != null && browser.activeTab?.private != true) {
+        if (preview != null && !browser.inPrivate) {
             app.telemetry.browserAction(BrowserAction.FOLDER_PREVIEW, AppModel.now())
         }
     }

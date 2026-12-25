@@ -65,6 +65,7 @@ internal fun TabHeader(browser: BrowserModel, strings: Strings, drop: TabDrop, f
         when {
             target != null -> DropPlace(strings, drop, target)
             organizer.selecting -> Picked(browser, strings)
+            browser.inPrivate -> PrivateTitle(browser, strings, onSettings)
             else -> SpaceTitle(browser, strings, feeds, onSettings)
         }
     }
@@ -119,16 +120,49 @@ private fun RowScope.SpaceTitle(browser: BrowserModel, strings: Strings, feeds: 
             SpaceGlyph(space, name, 30.dp)
             BayText(name, Modifier.testTag("tab-switcher-space").semantics { heading() }, variant = TextVariant.TITLE, maxLines = 1)
         }
-        if (count > 0) {
-            BayText(
-                if (count == 1) strings.t("tabs.one") else strings.t("tabs.count", mapOf("count" to "$count")),
-                Modifier.testTag("tab-switcher-count"), variant = TextVariant.FOOTNOTE, color = Theme.colors.overWallpaper, maxLines = 1,
-            )
-        }
+        if (count > 0) TabCount(strings, count)
     }
     HeaderButton("tab-view-search", strings.t("search.searchTabs"), BayIcon.SEARCH) { browser.search(inNewTab = true, draft = "@tabs ") }
     SpaceMenu(browser, strings, name, feeds, onSettings)
 }
+
+/** Private has no name to edit and no space's choices. Locked, it says nothing of what is open. */
+@Composable
+private fun RowScope.PrivateTitle(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
+    val count = browser.privateCount
+    var open by remember { mutableStateOf(false) }
+    fun choose(choice: () -> Unit) {
+        open = false
+        choice()
+    }
+    Row(
+        Modifier.weight(1f).heightIn(min = BarSize.target), horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically,
+    ) {
+        BayIconView(BayIcon.PRIVATE, size = IconSize.control)
+        BayText(strings.t("tabs.private"), Modifier.testTag("tab-switcher-private").semantics { heading() }, variant = TextVariant.TITLE, maxLines = 1)
+        if (count > 0) TabCount(strings, count)
+    }
+    if (!browser.locked) HeaderButton("tab-view-search", strings.t("search.searchTabs"), BayIcon.SEARCH) {
+        browser.search(inNewTab = true, privately = true, draft = "@tabs ")
+    }
+    Box {
+        HeaderButton("tab-view-menu", strings.t("tabs.spaceMenu", mapOf("space" to strings.t("tabs.private"))), BayIcon.MORE) { open = true }
+        if (open) HoldMenu(width = 280.dp, onDismiss = { open = false }) {
+            ActionRow(strings.t("tabs.select"), "tab-select", icon = BayIcon.CHECK, enabled = count > 0) { choose { browser.organizer.begin() } }
+            ActionRow(strings.t("private.closeAll"), "private-close-all", icon = BayIcon.CLOSE, destructive = true, enabled = count > 0) {
+                choose { browser.closePrivateCards(browser.app.tabs.map { it.id }) }
+            }
+            RowDivider()
+            ActionRow(strings.t("bar.settings"), "tab-switcher-settings", icon = BayIcon.SETTINGS) { choose(onSettings) }
+        }
+    }
+}
+
+@Composable
+private fun TabCount(strings: Strings, count: Int) = BayText(
+    if (count == 1) strings.t("tabs.one") else strings.t("tabs.count", mapOf("count" to "$count")),
+    Modifier.testTag("tab-switcher-count"), variant = TextVariant.FOOTNOTE, color = Theme.colors.overWallpaper, maxLines = 1,
+)
 
 @Composable
 private fun HeaderButton(id: String, label: String, icon: BayIcon, onClick: () -> Unit) {
@@ -172,7 +206,6 @@ private fun SpaceMenu(browser: BrowserModel, strings: Strings, name: String, fee
 private fun SpaceChoices(
     browser: BrowserModel, strings: Strings, feeds: FeedList, onReading: () -> Unit, onSettings: () -> Unit, choose: (() -> Unit) -> Unit,
 ) {
-    val privately = browser.activeTab?.private == true
     ActionRow(strings.t("spaces.overview"), "space-overview-open", icon = BayIcon.UNFOLD) { choose(browser::showSpaceOverview) }
     ActionRow(strings.t("tabsMenu.newSpace"), "bar-new-space", icon = BayIcon.ADD) { choose(browser::newSpace) }
     ActionRow(strings.t("tabs.editSpace"), "space-edit-open", icon = BayIcon.EDIT) { choose { browser.panel = Panel.SPACE_EDIT } }
@@ -182,10 +215,8 @@ private fun SpaceChoices(
     ActionRow(strings.t("tabs.archiveAllTabs"), "tab-switcher-archive-all", icon = BayIcon.ARCHIVE, enabled = browser.canArchiveAll) { choose(browser::archiveAll) }
     ActionRow(strings.t("tabs.archiveAndClosed"), "bar-archive", icon = BayIcon.HISTORY) { choose { browser.openDrawer(archive = true) } }
     RowDivider()
-    if (!privately) {
-        ActionRow(strings.t("reading.options"), "reading-options", icon = BayIcon.READER, chevron = true, onClick = onReading)
-        ActionRow(strings.t("feeds.title"), "feeds-add", icon = BayIcon.FOLDER) { choose { feeds.adding = true } }
-    }
+    ActionRow(strings.t("reading.options"), "reading-options", icon = BayIcon.READER, chevron = true, onClick = onReading)
+    ActionRow(strings.t("feeds.title"), "feeds-add", icon = BayIcon.FOLDER) { choose { feeds.adding = true } }
     ActionRow(strings.t("bar.settings"), "tab-switcher-settings", icon = BayIcon.SETTINGS) { choose(onSettings) }
 }
 

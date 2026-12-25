@@ -137,7 +137,7 @@ private fun LinkActions(
 ) {
     val app = browser.app
     // A link on a private page opens privately, in front or behind.
-    val privately = browser.activeTab?.private == true
+    val privately = browser.inPrivate
     val scope = rememberCoroutineScope()
     var destination by remember { mutableStateOf<Destination?>(null) }
     val act = { action: () -> Unit ->

@@ -130,7 +130,7 @@ internal class SearchState(
 
     /** Finding reads the whole store, so what was found is kept until something it depends on changes. */
     private fun found(): SearchFound {
-        val question = listOf(session, text, site, suppressed, clearing != null, remote.items, siteResults.items, pageUnder?.url, app.activeSpaceId)
+        val question = listOf(session, text, site, suppressed, clearing != null, remote.items, siteResults.items, pageUnder?.url, app.activeSpaceId, browser.locked)
         answer?.takeIf { asked == question }?.let { return it }
         asked = question
         return find().also { answer = it }
@@ -147,12 +147,16 @@ internal class SearchState(
         if (inside != null) {
             return SearchFound(search, app.store.scopedSuggestions(inside, words, if (privately) emptyList() else siteResults.items, now, privately))
         }
-        if (narrow) return SearchFound(search, app.store.localSuggestions(search.scope, search.query, privately), synced = synced)
+        if (narrow) return SearchFound(search, unlocked(app.store.localSuggestions(search.scope, search.query, privately)), synced = synced)
         val result = app.store.suggestions(
             if (untouched) "" else words, if (search.localOnly) emptyList() else remote.items, pageUnder?.url, now, privately,
         )
-        return SearchFound(search, result.items, if (suppressed || search.commands.isNotEmpty()) "" else result.completion, synced)
+        return SearchFound(search, unlocked(result.items), if (suppressed || search.commands.isNotEmpty()) "" else result.completion, synced)
     }
+
+    /** Private tabs are found once Private is unlocked. */
+    private fun unlocked(rows: List<Suggestion>) =
+        if (privately && browser.locked) rows.filterNot { it is Suggestion.Page && it.tabId != null } else rows
 
     private fun addressSearch(value: String) = app.store.addressSearch(
         if (site == null && !untouched) value else "", strings.locale, pageUnder != null, browser.readerTab == app.activeTabId, privately,
@@ -190,7 +194,7 @@ internal class SearchState(
                 browser.clipboardTarget?.let { open(OpenTarget.Url(it)) }
             }.takeIf { canPaste },
         )
-        if (privately) return first + SearchLine.Label("private-notice", strings.t("search.privateNotice"))
+        if (privately) return first + SearchLine.Label("private-notice", strings.t("private.notice"))
         val shown = recent.take((fits - first.size).coerceAtLeast(0))
         return if (shown.isEmpty()) first else first + shown + SearchLine.Label("search-recent", strings.t("start.recent"))
     }

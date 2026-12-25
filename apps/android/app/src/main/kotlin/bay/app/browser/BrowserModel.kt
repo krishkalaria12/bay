@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.geometry.Offset
 import bay.app.AppModel
 import bay.app.BlockerStatus
 import bay.app.Strings
@@ -110,7 +111,7 @@ sealed interface OpenTarget {
 enum class Overlay { NONE, SEARCH, TABS }
 
 /** The sheet open over the browser. */
-enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
+enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, SPACE_NEW, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
 
 /** What the element picker does with a tap on the page: hide the element, or describe it. */
 enum class PickMode { HIDE, INSPECT }
@@ -151,7 +152,7 @@ data class PageFailure(val tabId: String, val url: String, val message: String, 
  * The browser screen's state over the store: which pages are loaded, what each reports, and what is over them. Every
  * change to tabs goes through the core's store.
  */
-class BrowserModel(internal val context: Context, val app: AppModel, private val strings: Strings) {
+class BrowserModel(internal val context: Context, val app: AppModel, internal val strings: Strings) {
     var overlay by mutableStateOf(Overlay.NONE)
 
     private var panelState by mutableStateOf<Panel?>(null)
@@ -227,7 +228,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     internal val downloadMark: DownloadMark?
         get() {
             if (tabChoicesLocked) return null
-            val privately = activeTab?.private == true
+            val privately = inPrivate
             return downloadMark(app.downloads.filter { it.private == privately }, freshDownloads)
         }
 
@@ -326,6 +327,9 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     /** Media playing (or paused) in each tab, as its page reports it. */
     val media = mutableStateMapOf<String, TabMedia>()
+
+    /** Private was opened from a space's tab view, which is still what leaving it goes back to. */
+    internal var privateOver = false
 
     /** Private tabs are covered once Bay has been in the background, until the owner unlocks them. */
     var locked by mutableStateOf(false)
@@ -690,7 +694,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     // Actions
 
     /** Counts what's done with the bar, never from a private tab. */
-    internal fun countBar(action: BrowserAction, privately: Boolean = activeTab?.private == true) {
+    internal fun countBar(action: BrowserAction, privately: Boolean = inPrivate) {
         if (!privately) app.telemetry.browserAction(action, AppModel.now())
     }
 
@@ -751,8 +755,9 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         overlay = Overlay.NONE
         when (command) {
             BayCommand.SEARCH, BayCommand.VOICE -> {
-                // The widget's search is a new search, so it doesn't take the page over: a new tab, as from the bar.
-                search(inNewTab = hasPage, listening = command == BayCommand.VOICE)
+                // The widget's search is a new search, so it doesn't take the page over: a new tab, as from the bar. Nor
+                // is it ever a private one, whichever side Bay was left on.
+                search(inNewTab = hasPage || inPrivate, listening = command == BayCommand.VOICE)
             }
             BayCommand.NEW_TAB, BayCommand.PRIVATE_TAB -> openTab("", privately = command == BayCommand.PRIVATE_TAB)
             null -> {
@@ -775,7 +780,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         didSelectTab()
     }
 
-    val tabChoicesLocked: Boolean get() = locked && activeTab?.private == true
+    val tabChoicesLocked: Boolean get() = locked && inPrivate
 
     /** The hold snapshots these IDs once. Reading the list never creates an engine view. */
     val recentChoices: List<BrowserTab>
@@ -840,10 +845,11 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         background: Boolean = false, reuseBlank: Boolean = false,
     ) {
         val privately = opener?.private == true
+        // A private page's links stay in Private, which is no space.
         val source = opener?.spaceId ?: app.activeSpaceId
         val rule = if (route && !privately) app.store.spaceRoute(url, false)?.spaceId else null
         val target = if (privately) source else destination ?: rule ?: source
-        if (app.spaces.none { it.id == target }) return
+        if (!privately && app.spaces.none { it.id == target }) return
         if (reuseBlank && opener != null && opener.url.isEmpty() && opener.spaceId == target && !background) {
             navigate(opener.id, url)
             return
@@ -865,7 +871,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     /** Closes a tab into the archive (private tabs are simply gone). A space left without tabs gets a blank one. */
     fun close(id: String) {
-        val spaceId = app.allTabs.firstOrNull { it.id == id }?.spaceId ?: app.activeSpaceId
+        val spaceId = app.allTabs.firstOrNull { it.id == id && !it.private }?.spaceId ?: app.activeSpaceId
         app.dispatch(Action.CloseTab(id, AppModel.now(), blankTab(spaceId)))
         visited.remove(id)
         refreshMounted()
@@ -893,7 +899,11 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     fun discard(id: String) = closeCards(listOf(id), archive = false, text = strings.t("toast.tabClosed"))
 
     private fun closeCards(ids: List<String>, archive: Boolean, text: String) {
-        val kept = app.allTabs.filter { it.id in ids && !it.private && it.url.isNotEmpty() }.map { it.id }
+        if (app.allTabs.any { it.private && it.id in ids }) {
+            closePrivate(ids)
+            return
+        }
+        val kept = app.allTabs.filter { it.id in ids && it.url.isNotEmpty() }.map { it.id }
         val close = app.closeTabs(ids, blankTab(app.activeSpaceId), archive)
         if (close != null) closed = if (kept.isEmpty()) null else Closed(close, kept, app.activeSpaceId)
         ids.forEach { visited.remove(it) }
@@ -902,6 +912,18 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
             if (kept.isNotEmpty()) app.telemetry.browserAction(BrowserAction.CARD_UNDO, AppModel.now())
             undoClose(close)
         }
+    }
+
+    /**
+     * Closes private tabs and says how many. They are simply gone, so there is nothing to undo; with the last of them
+     * Private closes too, onto the space it was opened over.
+     */
+    internal fun closePrivate(ids: List<String>): Int {
+        val count = app.closePrivateTabs(ids)
+        ids.forEach { visited.remove(it) }
+        refreshMounted()
+        if (!inPrivate) coverPage()
+        return count
     }
 
     /** Takes a pin away, with a toast to put it back where it was. */
@@ -939,7 +961,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     /** Switches space and says so at the top: for switching from a page, where nothing else shows which space it is. */
     fun switchSpace(id: String, announce: Boolean = true) {
-        if (id == app.activeSpaceId) return
+        if (id == app.activeSpaceId && !inPrivate) return
         val space = app.spaces.firstOrNull { it.id == id } ?: return
         selectSpace(id)
         // Not where the screen already shows the space (the bookmarks drawer).
@@ -993,24 +1015,27 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     // Media
 
-    /** The tab whose media the mini player shows: the latest playing one that isn't on screen. */
+    /** The tab whose media the mini player shows: the latest playing one on this side that isn't on screen. */
     val player: Pair<BrowserTab, TabMedia>?
         get() {
             val onScreen = if (overlay == Overlay.NONE && hasPage) app.activeTabId else null
-            return latestMedia { it.id != onScreen && !(locked && it.private) && keepsPlayer(it.url) }
+            return latestMedia { it.id != onScreen && it.private == inPrivate && !tabChoicesLocked && keepsPlayer(it.url) }
         }
 
     /** Media from this site goes on in the mini player once its tab is left (on unless the site turned it off). */
     private fun keepsPlayer(url: String) = app.preferences.siteSettings[siteHost(url)]?.miniPlayer != false
 
-    /** Media left playing in a tab that's no longer showing, from a site with the mini player off, pauses. */
+    /**
+     * Media left playing in a tab that's no longer showing, from a site with the mini player off, pauses. So does a
+     * private tab's when Private is left, as nothing outside it may show that it plays.
+     */
     fun pauseLeftMedia() {
         val onScreen = if (overlay == Overlay.NONE && hasPage) app.activeTabId else null
         val tabs = app.allTabs
-        for ((id, state) in media) {
+        for ((id, state) in media.toMap()) {
             if (id == onScreen || !state.report.playing) continue
             val tab = tabs.firstOrNull { it.id == id } ?: continue
-            if (!keepsPlayer(tab.url)) stopMedia(id)
+            if (!keepsPlayer(tab.url) || (tab.private && !inPrivate)) stopMedia(id)
         }
     }
 
@@ -1125,9 +1150,12 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     fun setSpaceColor(id: String, color: SpaceColor) = app.dispatch(Action.SetSpaceColor(id, color))
 
     /** Moves a space one place along the bar. */
-    fun moveSpace(id: String, step: Int) {
-        val index = app.spaces.indexOfFirst { it.id == id }
-        if (index >= 0) editTabs(Action.ReorderSpace(id, (index + step).toLong()), strings.t("toast.spaceMoved"))
+    fun moveSpace(id: String, step: Int) = reorderSpace(id, app.spaces.indexOfFirst { it.id == id } + step)
+
+    /** Moves a space to a place in their order. */
+    fun reorderSpace(id: String, to: Int) {
+        if (app.spaces.indexOfFirst { it.id == id } in listOf(-1, to)) return
+        editTabs(Action.ReorderSpace(id, to.toLong()), strings.t("toast.spaceMoved"))
     }
 
     /** Deletes a space with what it kept, and a moment later its website data. */
@@ -1148,7 +1176,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     fun appLeft() {
         previewForeground = false
         if (panel == Panel.LINK) parkPreview()
-        if (app.preferences.lockPrivateTabs && app.allTabs.any { it.private }) {
+        if (app.preferences.lockPrivateTabs && app.privateTabCount > 0) {
             if (panel == Panel.PIN && pinTab?.private == true) panel = null
             locked = true
         }
@@ -1171,12 +1199,11 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     }
 
     /**
-     * Something private is on screen: a private tab, the tab view with private cards, or a private search. Recents
+     * Something private is on screen: Private itself, or a private search over a space. Recents
      * gets no picture of Bay then (MainActivity).
      */
     val privateShowing: Boolean
-        get() = activeTab?.private == true || (tabsUp && switcherTabs.any { it.private }) ||
-            (overlay == Overlay.SEARCH && searching?.privately == true)
+        get() = inPrivate || (overlay == Overlay.SEARCH && searching?.privately == true)
 
     // The tab switcher
 
@@ -1261,26 +1288,39 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     private fun archivedText(count: Int) = if (count == 1) strings.t("toast.oneTabArchived") else strings.t("toast.tabsArchived", mapOf("count" to "$count"))
 
-    /** Switches to a space: the tab it was last on (or a fresh one) becomes current. */
+    /** Switches to a space, out of Private too: the tab it was last on (or a fresh one) becomes current. */
     fun selectSpace(id: String) {
-        if (id == app.activeSpaceId) return
+        if (id == app.activeSpaceId && !inPrivate) return
         // The page left keeps its latest picture, for the switcher and for coming back to it.
         if (hasPage) capture(app.activeTabId)
         val hasTab = app.allTabs.any { it.spaceId == id }
         app.dispatch(Action.SelectSpace(id, if (hasTab) null else blankTab(id)))
         refreshMounted()
-        // Switched from a page to a tab that wasn't kept loaded: its picture shows until its page has drawn, as a
-        // swiped-to tab's does; started from nothing, it showed white for a moment before its page came. A loaded page
-        // shows at once, so it needs none.
+        coverPage()
+    }
+
+    /**
+     * Another side's tab came on screen. One that wasn't kept loaded shows its picture until its page has drawn, as a
+     * swiped-to tab's does; started from nothing, it showed white for a moment before its page came. A loaded page
+     * shows at once, so it needs none.
+     */
+    internal fun coverPage() {
         val tab = activeTab
         if (overlay == Overlay.NONE && tab != null && tab.url.isNotEmpty() && (tab.id !in views || requests.asks(tab.id))) tabSwipe.cover(tab) else tabSwipe.reset()
     }
 
-    fun createSpace(name: String) {
-        val space = app.store.newSpace(UUID.randomUUID().toString(), name)
-        app.dispatch(Action.CreateSpace(space, blankTab(space.id)))
-        refreshMounted()
+    /** A new space, on its start page. */
+    fun createSpace(space: BrowserSpace) {
+        if (hasPage) capture(app.activeTabId)
+        if (!app.dispatch(Action.CreateSpace(space, blankTab(space.id)))) return
+        panel = null
+        organizer.cancel()
+        didSelectTab()
+        tabSwipe.reset()
     }
+
+    /** A space to start from, with a look no other has. */
+    fun suggestSpace(): BrowserSpace = app.store.suggestSpace(UUID.randomUUID().toString(), strings.locale)
 
     /** A pinned folder in the space showing, named [name]; answers its id. */
     fun newFolder(name: String): String {
@@ -1304,11 +1344,11 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     fun movePin(site: PinnedSite, kind: PinKind, folderId: String?, beside: String? = null, after: Boolean = false) =
         editTabs(Action.MovePin(site.id, kind, folderId, beside, after), strings.t("toast.pinMoved"))
 
-    /** Private moves have no Undo history. */
+    /** A private tab belongs to no space, so it can't be moved to one. */
     fun moveTab(tab: BrowserTab, spaceId: String) {
-        if (tab.spaceId == spaceId) return
+        if (tab.private || tab.spaceId == spaceId) return
         val space = app.spaces.firstOrNull { it.id == spaceId } ?: return
-        if (!tab.private && tab.url.isNotEmpty()) {
+        if (tab.url.isNotEmpty()) {
             android.app.AlertDialog.Builder(context)
                 .setTitle(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings))))
                 .setMessage(strings.t("spaces.moveWarning", mapOf("name" to spaceName(space, strings))))
@@ -1321,12 +1361,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
 
     private fun moveConfirmed(tab: BrowserTab, space: BrowserSpace) {
         if (space.id == app.activeSpaceId || app.spaces.none { it.id == space.id }) return
-        val text = strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings)))
-        if (tab.private) {
-            if (app.dispatch(Action.MoveTab(tab.id, space.id, null))) showTopNote(TopNote(System.nanoTime(), text, space))
-        } else {
-            editTabs(Action.MoveTabs(listOf(tab.id), space.id), text)
-        }
+        editTabs(Action.MoveTabs(listOf(tab.id), space.id), strings.t("tabs.movedTo", mapOf("space" to spaceName(space, strings))))
         refreshMounted()
     }
 
@@ -1337,8 +1372,13 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     /** Where each space sits in the tab view's bar, in the window, for a dragged card to find the one it's over. */
     val spaceDropFrames = mutableMapOf<String, androidx.compose.ui.geometry.Rect>()
 
+    /** Where a dragged card is in the window: held at the end of the spaces' row, it slides the row. */
+    var cardDragPoint by mutableStateOf<Offset?>(null)
+        private set
+
     /** The space in the bar under [point], a dragged card's place in the window; answers whether that changed. */
     fun cardDragged(point: androidx.compose.ui.geometry.Offset?): Boolean {
+        cardDragPoint = point
         val over = point?.let { at ->
             spaceDropFrames.entries.filter { !it.value.isEmpty && it.value.inflate(16f).contains(at) }
                 .minByOrNull { (it.value.center - at).getDistanceSquared() }?.key
@@ -1348,8 +1388,9 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
         return over != null
     }
 
-    /** A space with the next default name ("Space 3"). */
-    fun newSpace() = createSpace(strings.t("space.default", mapOf("index" to "${app.spaces.size + 1}")))
+    fun newSpace() {
+        panel = Panel.SPACE_NEW
+    }
 
     /** Private tabs have lifecycle controls but no persistent pin or organizational actions. */
     fun showPinMenu(tab: BrowserTab) {
@@ -1694,7 +1735,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     }
 
     fun continueReading(tab: BrowserTab) {
-        if (tab.private || activeTab?.private == true || readingPercent(tab, unfinishedOnly = true) == 0) return
+        if (tab.private || inPrivate || readingPercent(tab, unfinishedOnly = true) == 0) return
         app.telemetry.browserAction(BrowserAction.READING_RESUMED, AppModel.now())
         activate(tab.id)
     }
@@ -1943,6 +1984,8 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     /** Out of the tab view to the tab it came from: its card grows back into the page when it's in view. */
     fun leaveTabs() {
         if (lift.moving) return lift.close()
+        // Private opened over a space's tab view, or one with no tab to go to, gives way to the space again.
+        if (inPrivate && (privateOver || activeTab == null)) return leavePrivate()
         val tab = activeTab
         val frame = tab?.let { cardPlaces[it.id] }
         if (tab != null && frame != null) pick(tab, frame) else didSelectTab()
@@ -2271,7 +2314,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, private val
     /** A site that keeps Reader on: as each page there finishes loading, Reader opens by itself, once per address. */
     private fun openReaderBySite(tabId: String, url: String) {
         if (readerTab == tabId || autoReaderUrl == url || url.isEmpty() || !app.store.siteSetting(url).reader) return
-        if (locked && activeTab?.private == true) return
+        if (tabChoicesLocked) return
         val view = views[tabId] ?: return
         autoReaderUrl = url
         scope.launch { if (startReader(view) && app.activeTabId == tabId) readerTab = tabId }

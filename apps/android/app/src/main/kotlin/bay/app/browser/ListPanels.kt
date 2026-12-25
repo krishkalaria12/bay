@@ -103,7 +103,7 @@ private val REMOVE_WIDTH = 400.dp
 
 /** The browser's list sheets, drawn over Settings too, since its index opens them. */
 @Composable
-fun ListPanels(browser: BrowserModel, strings: Strings) {
+fun ListPanels(browser: BrowserModel, strings: Strings) = bay.design.BayTheme(privately = browser.inPrivate && !browser.covered) {
     SpaceOverview(browser, strings)
     HistoryPanel(browser, strings, browser.panel == Panel.HISTORY)
     SavePanel(browser, strings, browser.panel == Panel.SAVE)

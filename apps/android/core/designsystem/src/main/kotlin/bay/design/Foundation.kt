@@ -31,10 +31,25 @@ val Inter = FontFamily(
 
 private val LocalBayColors = staticCompositionLocalOf { LightColors }
 
-/** Provides the theme's colours for the system's appearance. Every Bay screen sits inside it. */
+/** The dark theme on Private's own surfaces. */
+private val PrivateColors = DarkColors.run {
+    BayColors(
+        background = PrivateColor.surface, foreground = PrivateColor.ink, surface = PrivateColor.fill, surfaceSecondary = PrivateColor.fill,
+        overlay = PrivateColor.surface, backdrop = backdrop, muted = PrivateColor.muted, fill = fill,
+        accent = accent, accentFill = accentFill, accentForeground = accentForeground, success = success, warning = warning, danger = danger,
+        switchOff = switchOff, border = border, separator = separator, flatSurface = PrivateColor.fill, hairline = hairline,
+    )
+}
+
+/** Provides the theme's colours for the system's appearance, or Private's in either. Every Bay screen sits inside it. */
 @Composable
-fun BayTheme(dark: Boolean = isSystemInDarkTheme(), content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalBayColors provides if (dark) DarkColors else LightColors, content = content)
+fun BayTheme(dark: Boolean = isSystemInDarkTheme(), privately: Boolean = false, content: @Composable () -> Unit) {
+    val colors = when {
+        privately -> PrivateColors
+        dark -> DarkColors
+        else -> LightColors
+    }
+    CompositionLocalProvider(LocalBayColors provides colors, content = content)
 }
 
 /** The theme's colours where they're read: `Theme.colors.foreground`. */

@@ -72,7 +72,6 @@ import bay.design.CommitPoint
 import bay.design.Haptics
 import bay.design.IconSize
 import bay.design.Motion
-import bay.design.PrivateColor
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextVariant
@@ -107,7 +106,7 @@ internal fun tabSwipeTarget(distance: Float, width: Float, velocity: Float, flin
 /**
  * A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its page's title below, with
  * the site when another card has the same title. Swiped left it goes to the archive; swiped right it closes for good, as
- * the close button does, and the space it leaves says which. Up and down scroll the tabs. A card Undo brings back waits
+ * the close button does, and the space it leaves says which. A private card has no picture and closes either way. Up and down scroll the tabs. A card Undo brings back waits
  * until the grid has it clear of the bar, `revealAbove`.
  */
 @Composable
@@ -152,11 +151,13 @@ internal fun TabCard(
     var dismissing by remember { mutableStateOf(false) }
     var exitTravel by remember { mutableFloatStateOf(0f) }
 
+    /** A private card closes whichever way it goes: Private has no archive. */
+    fun archives(way: Float) = way < 0f && !tab.private
+
     fun choose() {
         if (dismissing) return
         if (!selecting) browser.pick(tab, frame)
-        else if (tab.organizable) organizer.toggle(listOf(tab.id))
-        else if (tab.private) browser.showToast(strings.t("tabGroup.private"))
+        else if (tab.pickable) organizer.toggle(listOf(tab.id))
     }
 
     fun dismiss(archive: Boolean, target: Float = 0f, velocity: Float = 0f) {
@@ -185,7 +186,7 @@ internal fun TabCard(
     val point = remember { CommitPoint() }
     Box(modifier.width(width).zIndex(if (away) 1f else 0f)) {
         if (swipe.value != 0f) {
-            SwipeLabel(strings, archive = swipe.value < 0f, Modifier.size(width, height)) {
+            SwipeLabel(strings, archive = archives(swipe.value), left = swipe.value < 0f, Modifier.size(width, height)) {
                 (abs(swipe.value) / (size.width * SWIPE_AWAY)).coerceAtMost(1f) * (1f - exit.value)
             }
         }
@@ -213,7 +214,7 @@ internal fun TabCard(
                             if (target != 0f) {
                                 // A quick flick commits before the finger got to the point.
                                 if (!point.passed) Haptics.tick(view)
-                                dismiss(archive = target < 0f, target = target, velocity = speed)
+                                dismiss(archive = archives(target), target = target, velocity = speed)
                             } else {
                                 scope.launch { swipe.animateTo(0f, Motion.settle.spec()) }
                             }
@@ -239,7 +240,7 @@ internal fun TabCard(
                     val morphing = browser.lift.tab?.id == tab.id || browser.zoom?.tab?.id == tab.id
                     val shown = when {
                         morphing -> 0f
-                        selecting && !tab.organizable -> 0.4f
+                        selecting && !tab.pickable -> 0.4f
                         else -> 1f - exit.value
                     }
                     alpha = (entry?.value ?: 1f) * shown
@@ -249,7 +250,7 @@ internal fun TabCard(
             Box {
                 Box(
                     Modifier.size(width, height)
-                        .testTag("tab-card-$index")
+                        .testTag(if (tab.private) "tab-private-$index" else "tab-card-$index")
                         .clearAndSetSemantics {
                             if (bay.app.BuildConfig.BAY_LAB) this[LabCard.opacity] = { (entry?.value ?: 1f) * (1f - exit.value) }
                             contentDescription = when {
@@ -260,7 +261,7 @@ internal fun TabCard(
                             val position = strings.t(if (tab.private) "tabs.privatePosition" else "tabs.position", mapOf("index" to "${index + 1}", "count" to "$count"))
                             stateDescription = if (percent > 0) position + ", " + strings.t("reading.percent", mapOf("percent" to "$percent")) else position
                             role = if (selecting) Role.Checkbox else Role.Button
-                            if (selecting && !tab.organizable) {
+                            if (selecting && !tab.pickable) {
                                 disabled()
                                 return@clearAndSetSemantics
                             }
@@ -270,10 +271,11 @@ internal fun TabCard(
                             if (selecting) return@clearAndSetSemantics
                             // TalkBack can't swipe or carry a card, so each card offers the archive and the other spaces.
                             customActions = listOfNotNull(
-                                if (tab.organizable) CustomAccessibilityAction(strings.t("tabGroup.select")) { organizer.begin(listOf(tab.id)); true } else null,
+                                if (tab.pickable) CustomAccessibilityAction(strings.t("tabGroup.select")) { organizer.begin(listOf(tab.id)); true } else null,
                                 if (tab.url.isNotEmpty()) CustomAccessibilityAction(strings.t("tabGroup.menu")) { browser.showPinMenu(tab); true } else null,
-                                CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { dismiss(archive = true); true },
-                            ) + app.spaces.filter { it.id != tab.spaceId }.map { space ->
+                                if (tab.private) CustomAccessibilityAction(strings.t("tabs.closeLabel", mapOf("title" to title))) { dismiss(archive = false); true }
+                                else CustomAccessibilityAction(strings.t("tabs.archiveLabel", mapOf("title" to title))) { dismiss(archive = true); true },
+                            ) + app.spaces.filter { !tab.private && it.id != tab.spaceId }.map { space ->
                                 CustomAccessibilityAction(strings.t("tabs.moveToSpace", mapOf("name" to spaceName(space, strings)))) {
                                     browser.moveTab(tab, space.id)
                                     true
@@ -288,7 +290,7 @@ internal fun TabCard(
                         // `carry` kept the first one, and a tap while selecting opened the tab.
                         .carry(drop, Landing.Card(tab.id), enabled = !selecting && !dismissing, tap = { choose() }, hold = { browser.showPinMenu(tab) })
                         .clip(shape)
-                        .background(if (tab.private) PrivateColor.surface else Theme.colors.surface, shape)
+                        .background(Theme.colors.surface, shape)
                         .border(if (marked) 2.5.dp else 1.dp, if (marked) tint else Theme.colors.hairline, shape),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -309,18 +311,10 @@ internal fun TabCard(
                             .height(3.dp).background(Theme.colors.accent, CircleShape))
                     }
                 }
-                if (selecting && tab.organizable) {
+                if (selecting && tab.pickable) {
                     SelectionCheck(marked, Modifier.align(Alignment.TopEnd).padding(Space.sm))
                 } else if (!selecting) CloseButton("tab-close-$index", strings.t("tabs.closeLabel", mapOf("title" to spoken)), Modifier.align(Alignment.TopEnd)) {
                     dismiss(archive = false)
-                }
-                // The card says it's private already; the badge shows it.
-                if (tab.private) {
-                    Box(
-                        Modifier.align(Alignment.TopStart).padding(6.dp).size(22.dp).testTag("tab-private-$index").clearAndSetSemantics {}
-                            .background(PrivateColor.surface, CircleShape),
-                        contentAlignment = Alignment.Center,
-                    ) { BayIconView(BayIcon.PRIVATE, size = 12.dp, color = PrivateColor.ink) }
                 }
             }
             Row(Modifier.clearAndSetSemantics {}, horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
@@ -335,10 +329,10 @@ internal fun TabCard(
     }
 }
 
-/** What letting go would do, in the space the card leaves at its end (the archive) or its start (closed). */
+/** What letting go would do, in the space the card leaves on the side it goes away from. */
 @Composable
-private fun SwipeLabel(strings: Strings, archive: Boolean, modifier: Modifier, shown: GraphicsLayerScope.() -> Float) {
-    Box(modifier.clearAndSetSemantics {}.graphicsLayer { alpha = shown() }, contentAlignment = if (archive) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft) {
+private fun SwipeLabel(strings: Strings, archive: Boolean, left: Boolean, modifier: Modifier, shown: GraphicsLayerScope.() -> Float) {
+    Box(modifier.clearAndSetSemantics {}.graphicsLayer { alpha = shown() }, contentAlignment = if (left) AbsoluteAlignment.CenterRight else AbsoluteAlignment.CenterLeft) {
         Column(Modifier.padding(horizontal = Space.xs), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(Space.xs)) {
             BayIconView(if (archive) BayIcon.ARCHIVE else BayIcon.CLOSE, size = IconSize.control, color = Theme.colors.overWallpaper)
             BayText(strings.t(if (archive) "bar.archive" else "tabSheet.close"), variant = TextVariant.CAPTION, weight = FontWeight.Medium, color = Theme.colors.overWallpaper, maxLines = 1)
