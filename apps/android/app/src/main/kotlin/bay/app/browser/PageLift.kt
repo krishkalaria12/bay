@@ -14,6 +14,7 @@ import bay.design.CommitPoint
 import bay.design.Haptics
 import bay.design.Motion
 import bay.design.fade
+import bay.design.steadily
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -118,10 +119,12 @@ class PageLift(private val browser: BrowserModel) {
     private fun settle(to: Float, speed: Float) {
         settling?.cancel()
         settling = scope.launch {
-            if (reduced) {
-                fade(shown, to) { shown = it }
-            } else {
-                animate(shown, to, speed, Motion.settle.spec(STILL)) { value, _ -> shown = value.coerceIn(0f, 1f) }
+            steadily {
+                if (reduced) {
+                    fade(shown, to) { shown = it }
+                } else {
+                    animate(shown, to, speed, Motion.settle.spec(STILL)) { value, _ -> shown = value.coerceIn(0f, 1f) }
+                }
             }
             reset()
         }
