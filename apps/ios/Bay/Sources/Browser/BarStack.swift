@@ -41,7 +41,7 @@ struct BarStack: View {
 
   /// One message at a time, the newest thing said first; the others wait until it goes.
   @ViewBuilder private var message: some View {
-    if let toast = browser.toast, toast.editor == nil || toast.editor != browser.panel {
+    if let toast = browser.toast, !browser.drawerOpen, toast.editor == nil || toast.editor != browser.panel {
       ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
     } else if let item = browser.downloadToast {
       DownloadToast(browser: browser, item: item).id(item.id)

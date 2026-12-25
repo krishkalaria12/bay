@@ -155,7 +155,7 @@ struct SiteSettingsPage: View {
       RowGroup {
         if downloaded > 0 {
           ActionRow(strings.t("site.downloaded"), testID: "site-downloaded", icon: .download, value: "\(downloaded)", chevron: true) {
-            browser.panel = .downloads
+            browser.openDrawer(.downloads)
           }
         }
         if web {

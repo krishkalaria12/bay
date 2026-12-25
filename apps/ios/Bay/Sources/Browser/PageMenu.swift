@@ -69,10 +69,10 @@ private struct MenuTiles: View {
 
   @ViewBuilder private func tile(_ entry: PageMenuEntry) -> some View {
     switch entry.item {
-    // The bookmarks are in a drawer, which closes the menu as it opens.
+    // The library is a drawer of its own, and closes the menu as it opens.
     case .bookmarks: MenuTile(id: entry.id, icon: .bookmark, label: strings.t("pageMenu.bookmarks")) { browser.openDrawer() }
-    case .history: MenuTile(id: entry.id, icon: .history, label: strings.t("pageMenu.history")) { browser.panel = .history }
-    case .downloads: MenuTile(id: entry.id, icon: .download, label: strings.t("pageMenu.downloads")) { browser.panel = .downloads }
+    case .history: MenuTile(id: entry.id, icon: .history, label: strings.t("pageMenu.history")) { browser.openDrawer(.history) }
+    case .downloads: MenuTile(id: entry.id, icon: .download, label: strings.t("pageMenu.downloads")) { browser.openDrawer(.downloads) }
     case .settings:
       MenuTile(id: entry.id, icon: .settings, label: strings.t("pageMenu.settings")) { if !checking { onSettings() } }
         #if DEBUG

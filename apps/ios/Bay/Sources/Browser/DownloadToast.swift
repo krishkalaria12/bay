@@ -1,84 +1,6 @@
 import BayCore
 import BayDesign
-import BayEngine
 import SwiftUI
-
-/// Downloads, newest first: tap a finished one to open it. Removing one only takes it off the list.
-struct DownloadsPanel: View {
-  @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  @ObservedObject var browser: BrowserModel
-
-  var body: some View {
-    let title = strings.t("downloads.title")
-    // While private tabs are locked, their downloads stay out of sight too.
-    let items = browser.locked ? app.downloads.filter { !$0.private } : app.downloads
-    PanelSheet(title: title, testID: "downloads-panel", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      VStack(alignment: .leading, spacing: 0) {
-        if items.isEmpty {
-          BayText(strings.t("downloads.empty"), tone: .muted).frame(maxWidth: .infinity, alignment: .leading)
-            .accessibilityIdentifier("downloads-empty")
-        } else {
-          ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
-            DownloadRow(item: item, index: index, browser: browser)
-              .background(browser.focusedDownload == item.id ? BayColor.accent.opacity(0.14) : Color.clear, in: RoundedRectangle(cornerRadius: Radius.tile))
-              .panelRow(item.id)
-          }
-          if items.contains(where: { $0.state != .downloading }) {
-            ActionRow(strings.t("downloads.clearList"), testID: "downloads-clear") { app.dispatch(.clearDownloads) }
-              .padding(.top, Space.md)
-          }
-        }
-      }
-      .panelPosition(browser, panel: "downloads", query: String(browser.locked), cleared: app.downloads.isEmpty, focus: browser.focusedDownload)
-    }
-  }
-}
-
-private struct DownloadRow: View {
-  @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  let item: DownloadItem
-  let index: Int
-  @ObservedObject var browser: BrowserModel
-
-  var body: some View {
-    let status = downloadStatus(item, strings)
-    let running = item.state == .downloading
-    HStack(spacing: Space.sm) {
-      Button { browser.openDownload(item) } label: {
-        VStack(alignment: .leading, spacing: 0) {
-          BayText(item.filename).lineLimit(1)
-          BayText(status, variant: .subhead, tone: .muted).lineLimit(1).accessibilityIdentifier("download-\(index)-status")
-          if running { DownloadProgress(item: item).padding(.top, Space.sm) }
-        }
-        .frame(maxWidth: .infinity, minHeight: 56, alignment: .leading)
-        .padding(.vertical, Space.sm)
-        .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .disabled(item.state != .finished)
-      .accessibilityElement(children: .ignore)
-      .accessibilityLabel(Text(verbatim: "\(item.filename), \(status)"))
-      .accessibilityAddTraits(.isButton)
-      .accessibilityIdentifier("download-\(index)")
-      PillButton(running ? strings.t("downloads.cancel") : strings.t("downloads.remove"), compact: true) {
-        if running {
-          Engine.cancelDownload(item.id)
-        } else {
-          app.dispatch(.removeDownload(id: item.id))
-        }
-      }
-      .accessibilityLabel(
-        Text(
-          verbatim: running
-            ? strings.t("downloads.cancelLabel", ["filename": item.filename]) : strings.t("downloads.removeLabel", ["filename": item.filename]))
-      )
-      .accessibilityIdentifier("download-\(index)-\(running ? "cancel" : "remove")")
-    }
-    .overlay(alignment: .bottom) { Hairline() }
-  }
-}
 
 /// A running download's bar: it eases to each new fraction, and while the size is unknown or the download is waiting a
 /// short segment sweeps across instead, so it never looks frozen. The status line says the percentage in words.
@@ -153,8 +75,6 @@ func downloadStatus(_ item: DownloadItem, _ strings: Strings) -> String {
     return item.error ?? strings.t("downloads.status.failed")
   }
 }
-
-// MARK: Shared pieces
 
 /// The latest download, above the bar: its progress while it comes in, then Open once it's saved. A tap shows every
 /// download.

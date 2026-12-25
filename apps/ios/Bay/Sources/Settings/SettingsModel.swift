@@ -68,6 +68,7 @@ final class SettingsModel: ObservableObject {
     dailyCount = app.telemetry.dailyCount()
     appIcon = AppIcon.supported ? AppIcon.current : nil
     vault = PasswordLock(strings: strings)
+    browser.openSettings = { [weak self] pages in self?.open(at: pages) }
     // Back from the phone's own Settings, Bay may be the default browser.
     watch = NotificationCenter.default.addObserver(forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main) { [weak self] _ in
       MainActor.assumeIsolated { if self?.visible == true { self?.objectWillChange.send() } }

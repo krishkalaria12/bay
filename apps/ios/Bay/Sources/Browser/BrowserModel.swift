@@ -53,7 +53,7 @@ final class BrowserModel: ObservableObject {
   /// The sheet open over the browser.
   enum Panel: Equatable {
     case translation
-    case page, spaceOverview, spaceEdit, spaceNew, history, save, downloads, siteSettings, link, pin, request, reader, inspect, `import`
+    case page, spaceOverview, spaceEdit, spaceNew, save, siteSettings, link, pin, request, reader, inspect, `import`
   }
 
   /// Ad and tracker blocking on the page showing: on, paused for its site, off for this visit only, or off in Settings.
@@ -120,8 +120,6 @@ final class BrowserModel: ObservableObject {
       if oldValue == .translation, panel != .translation, translations[app.activeTabId]?.status != .running {
         stopTranslation(app.activeTabId)
       }
-      if oldValue == .downloads, panel != .downloads { focusedDownload = nil }
-      if panel == .downloads { unseenDownloads = [] }
     }
   }
   /// What pages asked and wait on. A tab's questions wait until it is on screen with nothing over it.
@@ -133,11 +131,13 @@ final class BrowserModel: ObservableObject {
   @Published var covered = false
   @Published var toast: ToastMessage?
   @Published var topNote: TopNote?
-  /// The bookmarks drawer is out, opened on `drawerFolder` when it has one.
-  @Published var drawerOpen = false
-  var drawerFolder: String?
-  /// The drawer shows the space's archived tabs instead of its bookmarks.
-  @Published var drawerArchive = false
+  /// The Library is out over the page, and what it shows.
+  @Published var drawerOpen = false {
+    didSet { if !drawerOpen { focusedDownload = nil } }
+  }
+  let library = LibraryState()
+  /// Opens Settings with these pages over its index.
+  var openSettings: (([SettingsPage]) -> Void)?
   var topNoteTimer: Task<Void, Never>?
   /// The bar's place as the page scrolls, the swipe to the tabs beside it, and what holding its buttons opens: each
   /// moves every frame, so the views that draw it watch it alone.
@@ -208,11 +208,6 @@ final class BrowserModel: ObservableObject {
   /// Files that came in since the downloads were last looked at.
   @Published var unseenDownloads: Set<String> = []
   var downloadCue: String?
-
-  func showDownload(_ id: String) {
-    focusedDownload = id
-    panel = .downloads
-  }
 
   /// Consume at presentation, so progress ticks and remounting the toast never replay a flight.
   func takeDownloadCue(_ item: DownloadItem) -> Bool {
@@ -302,7 +297,6 @@ final class BrowserModel: ObservableObject {
   /// Session-only. A preview never unfolds the folder, even after its page becomes active.
   @Published var pinFolderToggles: [String: Bool] = [:]
   var pinPreviewReturn: (space: String, folder: String, anchor: CGFloat)?
-  var drawerOpenFolders: [String: Set<String>] = [:]
   @Published var folderOrigin: (tab: String, url: String, bookmarks: Bool)?
   /// Tabs and sites answered from a saved login whose server hasn't accepted it yet: asking again right after means the
   /// saved password is wrong, so that time the sheet asks.
@@ -570,20 +564,8 @@ final class BrowserModel: ObservableObject {
     topNote = nil
   }
 
-  /// Slides the bookmarks drawer out over the page, with `folder` open in it, or on the space's archive.
-  func openDrawer(folder: String? = nil, archive: Bool = false) {
-    panel = nil
-    drawerFolder = folder
-    drawerArchive = archive
-    drawerOpen = true
-  }
-
-  func closeDrawer() {
-    drawerOpen = false
-  }
-
   /// Switches space and says so at the top: for switching from a page, where nothing else shows which space it is.
-  /// `announce` false where the screen already shows the space (the bookmarks drawer).
+  /// `announce` false where the screen already shows the space (the Library).
   func switchSpace(_ id: String, announce: Bool = true) {
     guard id != app.activeSpaceId || inPrivate, let space = app.spaces.first(where: { $0.id == id }) else { return }
     selectSpace(id)
@@ -809,6 +791,7 @@ final class BrowserModel: ObservableObject {
   func openIncoming(_ value: String) -> Bool {
     if let command = bayCommand(value: value) {
       panel = nil
+      drawerOpen = false
       link = nil
       switch command {
       // The widget's search is a new search, so it doesn't take the page over: a new tab, as from the bar. Nor is it
@@ -824,6 +807,7 @@ final class BrowserModel: ObservableObject {
     guard let url = incomingLink(value: value) else { return false }
     overlay = .none
     panel = nil
+    drawerOpen = false
     link = nil
     // External URLs have no private opener. Never reuse a private blank tab.
     openPageLink(url, from: activeTab.flatMap { $0.private ? nil : $0 }, reuseBlank: true)

@@ -589,8 +589,8 @@ struct SearchCard: View {
     }
     dismiss()
     switch command.action {
-    case .downloads: browser.panel = .downloads
-    case .history: browser.panel = .history
+    case .downloads: browser.openDrawer(.downloads)
+    case .history: browser.openDrawer(.history)
     case .settings: onSettings()
     case .bookmarks: browser.openDrawer()
     case .reader: browser.openReader()
