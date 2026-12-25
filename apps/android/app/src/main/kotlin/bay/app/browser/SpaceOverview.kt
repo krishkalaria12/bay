@@ -43,6 +43,10 @@ internal fun SpaceOverview(browser: BrowserModel, strings: Strings) {
     val visible = browser.panel == Panel.SPACE_OVERVIEW
     var moving by remember(visible) { mutableStateOf<BrowserTab?>(null) }
     var destination by remember(visible) { mutableStateOf<BrowserSpace?>(null) }
+    // Kept here, since the list goes away while a tab is moved: Cancel comes back to the same spaces open. Cleared on
+    // the way in, not out, so the rows don't close while the sheet leaves.
+    val open = remember { mutableStateOf(emptySet<String>()) }
+    LaunchedEffect(visible) { if (visible) open.value = emptySet() }
     val tab = moving
     val target = destination
     val back = { if (destination != null) destination = null else moving = null }
@@ -73,7 +77,7 @@ internal fun SpaceOverview(browser: BrowserModel, strings: Strings) {
                 }
             }
         } else {
-            SpaceList(browser, strings, { position?.row(it) ?: Modifier }) { moving = it }
+            SpaceList(browser, strings, open, { position?.row(it) ?: Modifier }) { moving = it }
             browser.toast?.takeIf { it.editor == Panel.SPACE_OVERVIEW }?.let { Toast(it, browser::dismissToast) }
         }
     }
@@ -84,12 +88,14 @@ internal fun SpaceOverview(browser: BrowserModel, strings: Strings) {
  * another place: the rows close for that, so a space is only one row away from the next.
  */
 @Composable
-private fun SpaceList(browser: BrowserModel, strings: Strings, row: @Composable (String) -> Modifier, move: (BrowserTab) -> Unit) {
+private fun SpaceList(
+    browser: BrowserModel, strings: Strings, opened: MutableState<Set<String>>, row: @Composable (String) -> Modifier, move: (BrowserTab) -> Unit,
+) {
     val app = browser.app
     val view = LocalView.current
     val summaries = remember(app.revision) { app.store.spaceSummaries() }
     var order by remember(app.spaces) { mutableStateOf(app.spaces.map { it.id }) }
-    var open by remember { mutableStateOf(emptySet<String>()) }
+    var open by opened
     var dragged by remember { mutableStateOf<String?>(null) }
     var offset by remember { mutableFloatStateOf(0f) }
     val step = with(LocalDensity.current) { (SPACE_ROW + Space.sm).toPx() }
