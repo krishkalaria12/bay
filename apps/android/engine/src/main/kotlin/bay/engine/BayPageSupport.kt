@@ -34,13 +34,6 @@ internal fun activityFor(context: Context): Activity? {
 
 internal fun isWebUrl(url: Uri): Boolean = url.scheme?.lowercase() in listOf("http", "https") && !url.host.isNullOrEmpty()
 
-/** A scheme that belongs to another app (B5): tel:, mailto:, maps, an app's own scheme. Web and page data stay here. */
-internal fun isExternalUrl(url: Uri): Boolean {
-  val scheme = url.scheme?.lowercase() ?: return false
-  val inPage = setOf("http", "https", "about", "javascript", "data", "blob", "file", "ws", "wss", "chrome", "chrome-extension")
-  return scheme !in inPage && Regex("^[a-z][a-z0-9+.-]*$").matches(scheme)
-}
-
 /** Hands a link to the app that takes it (B5), once the person agreed; nothing happens when no app does. */
 internal fun openExternalUrl(context: Context, url: String) {
   val activity = activityFor(context) ?: return

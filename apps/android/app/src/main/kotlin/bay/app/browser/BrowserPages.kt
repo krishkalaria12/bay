@@ -10,6 +10,7 @@ import bay.app.AppModel
 import bay.core.Action
 import bay.core.BookmarkNode
 import bay.core.BrowserTab
+import bay.core.LoadOutcome
 import bay.core.PinKind
 import bay.core.TabUpdate
 import bay.core.cleanUrl
@@ -95,6 +96,19 @@ internal fun BrowserModel.dispose() {
     closeAllPages()
     scope.cancel()
     lifecycle.dispose()
+}
+
+/**
+ * Deletes the pictures and the saved page states of tabs that are gone from the tabs and the archive both. Done as Bay
+ * starts, while no private tab is open. When the tabs couldn't be read, everything stays.
+ */
+internal fun BrowserModel.sweepClosedTabs() {
+    if (app.store.loadOutcome() is LoadOutcome.Unreadable) return
+    val kept = app.allTabs + app.spaces.flatMap { space -> app.store.archive(space.id).map { it.tab } }
+    scope.launch(Dispatchers.IO) {
+        Engine.pruneSnapshots(context, kept.mapNotNull { it.snapshot })
+        Engine.pruneTabStates(context, kept.map { it.id })
+    }
 }
 
 /** Takes every page view off the screen and forgets what they reported, for clearing browsing data. */

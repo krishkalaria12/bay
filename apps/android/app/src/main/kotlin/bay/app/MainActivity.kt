@@ -64,6 +64,7 @@ import bay.app.browser.openIncoming
 import bay.app.browser.press
 import bay.app.browser.privateShowing
 import bay.app.browser.returnToPreviews
+import bay.app.browser.sweepClosedTabs
 import bay.app.browser.search
 import bay.app.settings.SettingsModel
 import bay.app.settings.SettingsScreen
@@ -234,6 +235,7 @@ class MainActivity : ComponentActivity(), EngineHost {
      */
     private fun launch() {
         launched = true
+        browser.sweepClosedTabs()
         val opened = model.store.startFresh(AppModel.now(), UUID.randomUUID().toString())
         if (!model.preferences.welcomed || !model.preferences.openSearchOnLaunch) return
         // Over a page, a new search starts a new tab and leaves the page as it was.
