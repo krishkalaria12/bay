@@ -22,6 +22,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     name: Detect changed areas
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -31,15 +32,30 @@ jobs:
       rust_desktop: ${{ steps.filter.outputs.rust_desktop }}
       telemetry: ${{ steps.filter.outputs.telemetry }}
       sync_relay: ${{ steps.filter.outputs.sync_relay }}
-      adblock: ${{ steps.filter.outputs.adblock }}
       content_blocker: ${{ steps.filter.outputs.content_blocker }}
     steps:
       - uses: actions/checkout@v7
+      - name: Find the last successful push
+        id: base
+        if: github.event_name == 'push' && !github.event.forced
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: bash .github/ci-base.sh ci.yml
+      # Only an explicit false skips a job. Run everything on manual or forced runs and missing push history.
       - uses: dorny/paths-filter@v3
         id: filter
+        if: github.event_name == 'pull_request' || steps.base.outputs.sha != ''
+        continue-on-error: ${{ github.event_name == 'push' }}
         with:
+          base: ${{ steps.base.outputs.sha }}
+          ref: ${{ steps.base.outputs.sha && github.sha || '' }}
           filters: |
             js_ts:
+              - "**/*.cjs"
+              - "**/*.jsx"
+              - "**/*.mts"
+              - "**/*.cts"
+              - "**/*.jsonc"
               - "**/*.js"
               - "**/*.mjs"
               - "**/*.ts"
@@ -64,11 +80,12 @@ jobs:
               - "tools/**"
               - ".githooks/**"
               - "scripts/**"
+              - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             python:
-              - "engine/patches/**"
-              - "engine/chromium/**"
+              - "engine/**"
               - "scripts/**"
+              - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             rust_desktop:
               - "Cargo.*"
@@ -76,12 +93,19 @@ jobs:
               - ".cargo/**"
               - "crates/**"
               - "third_party/**"
-              - "apps/sync-relay/src/**"
+              - "apps/sync-relay/**"
               - "packages/import/fixtures/**"
               - "packages/sync/fixtures/**"
               - "packages/platform/src/desktop-shortcuts.json"
               - "packages/platform/src/desktop-shortcuts-cases.json"
+              - ".config/nextest.toml"
+              - "apps/web/public/switches.*"
+              - "packages/plugin-sdk/**"
+              - "packages/plugin-catalog/**"
+              - "packages/mobile-pagescripts/src/elementRules.ts"
+              - "packaging/macos/Assets.xcassets/**"
               - "scripts/linux/install-gpui-rust-deps.sh"
+              - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             telemetry:
               - "apps/telemetry/**"
@@ -90,25 +114,36 @@ jobs:
               - "scripts/telemetry*/**"
               - "scripts/telemetry-sql*"
               - "Cargo.*"
+              - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             sync_relay:
               - "apps/sync-relay/**"
+              - ".cargo/**"
+              - "rust-toolchain.toml"
               - "crates/core/bay-sync-protocol/**"
               - "Cargo.*"
+              - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
             content_blocker:
               - "packages/chromium/**"
               - "crates/core/bay-adblock/**"
               - "Cargo.*"
+              - ".cargo/**"
+              - "rust-toolchain.toml"
+              - "third_party/adblock/**"
+              - "crates/core/bay-url/**"
+              - "crates/core/bay-import/**"
+              - "crates/core/bay-plugins/**"
               - "crates/ffi/bay-desktop/**"
               - "crates/core/bay-lists/**"
               - "engine/nncore/src/bay/core/public/**"
+              - ".github/ci-base.sh"
               - ".github/workflows/ci.yml"
 
   js-ts:
     name: JS/TS format, lint, types and tests
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.js_ts == 'true'
+    if: needs.changes.outputs.js_ts != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -141,7 +176,7 @@ jobs:
   telemetry:
     name: Telemetry schema, Worker and local D1
     needs: changes
-    if: needs.changes.outputs.telemetry == 'true'
+    if: needs.changes.outputs.telemetry != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -164,7 +199,7 @@ jobs:
   python-scripts:
     name: Engine and build script tests
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.python == 'true'
+    if: needs.changes.outputs.python != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -188,7 +223,7 @@ jobs:
   rust-desktop:
     name: Desktop Rust lint and tests
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.rust_desktop == 'true'
+    if: needs.changes.outputs.rust_desktop != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     env:
@@ -222,7 +257,7 @@ jobs:
   sync-relay:
     name: Sync relay Rust and WASM checks
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.sync_relay == 'true'
+    if: needs.changes.outputs.sync_relay != 'false'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -246,7 +281,7 @@ jobs:
   content-blocker-native:
     name: Native content blocker
     needs: changes
-    if: github.event_name == 'push' || needs.changes.outputs.content_blocker == 'true'
+    if: needs.changes.outputs.content_blocker != 'false'
     runs-on: macos-26
     timeout-minutes: 15
     env:
