@@ -6,6 +6,7 @@ import XCTest
 @MainActor
 final class AccessibilityAuditTests: XCTestCase {
   private let app = XCUIApplication()
+  private var startScreen: XCUIElement { app.buttons["start-screen"] }
 
   func testStartPage() throws {
     try startPage()
@@ -236,7 +237,7 @@ final class AccessibilityAuditTests: XCTestCase {
     retry.tap()
     sleep(2)
     XCTAssertTrue(retry.waitForExistence(timeout: 20))
-    XCTAssertFalse(app.buttons["start-screen"].exists)
+    XCTAssertFalse(startScreen.exists)
   }
 
   /// Holding a card offers what's done with a tab, Close nearest the thumb and its sleep last.
@@ -442,30 +443,113 @@ final class AccessibilityAuditTests: XCTestCase {
     let settings = app.buttons["page-settings"]
     XCTAssertTrue(settings.waitForExistence(timeout: 5))
     settings.tap()
+    // The menu goes down as Settings comes up: until both are at rest a tap lands on neither.
+    XCTAssertTrue(app.buttons["settings-screen-close"].waitForExistence(timeout: 5))
+    XCTAssertTrue(settings.waitForNonExistence(timeout: 5))
+    sleep(1)
   }
 
+  /// The index, each of its pages, and the swipe from the edge that comes back from one.
   func testSettings() throws {
     try startPage()
     try openSettings()
-    XCTAssertTrue(app.buttons["settings-general"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["settings-page-general"].waitForExistence(timeout: 5))
     try audit("settings")
+    for page in ["general", "appearance", "tabs", "search", "websites", "privacy", "passwords", "about"] {
+      let row = app.buttons["settings-page-\(page)"]
+      XCTAssertTrue(row.waitForExistence(timeout: 5))
+      for _ in 0..<6 where !row.isHittable { app.swipeUp() }
+      row.tap()
+      let screen = app.descendants(matching: .any)["settings-screen-\(page)"]
+      XCTAssertTrue(screen.waitForExistence(timeout: 5))
+      try audit(pictures: page == "appearance" ? Self.themes : [], "settings \(page)")
+      swipeBack()
+      // On a busy machine the first touch can arrive too far in to count as the edge.
+      if !screen.waitForNonExistence(timeout: 5) { swipeBack() }
+      XCTAssertTrue(screen.waitForNonExistence(timeout: 5), page)
+    }
+    app.buttons["settings-screen-close"].tap()
+    XCTAssertTrue(startScreen.waitForExistence(timeout: 5))
   }
 
-  /// Clearing browsing data asks first, and a second tap landing on the question answers nothing.
+  private func swipeBack() {
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0, dy: 0.5))
+      .press(forDuration: 0.05, thenDragTo: app.coordinate(withNormalizedOffset: CGVector(dx: 0.9, dy: 0.5)), withVelocity: .fast, thenHoldForDuration: 0)
+  }
+
+  /// The search finds the pages' own rows, looks inside their choices, and a row found works where it is.
+  func testSearchSettings() throws {
+    try startPage()
+    try openSettings()
+    let field = app.textFields["settings-search-field"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(field.frame.minY, app.frame.height * 0.7)
+    field.tap()
+    field.typeText("DuckDuckGo")
+    let engine = app.buttons["settings-engine"]
+    XCTAssertTrue(engine.waitForExistence(timeout: 5))
+    try audit("settings search")
+    engine.tap()
+    let duck = app.buttons["settings-engine-duckduckgo"]
+    XCTAssertTrue(duck.waitForExistence(timeout: 5))
+    try audit("search engines")
+    let google = app.buttons["settings-engine-google"]
+    let was = duck.isSelected ? duck : google
+    duck.tap()
+    XCTAssertTrue(duck.waitForNonExistence(timeout: 5))
+    XCTAssertEqual(app.staticTexts["settings-engine-value"].label, "DuckDuckGo")
+    engine.tap()
+    XCTAssertTrue(was.waitForExistence(timeout: 5))
+    was.tap()
+    XCTAssertTrue(was.waitForNonExistence(timeout: 5))
+    // Its path opens the page it's on.
+    app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'settings-path-'")).firstMatch.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["settings-screen-search"].waitForExistence(timeout: 5))
+    app.buttons["settings-screen-back"].tap()
+    app.buttons["settings-search-clear"].tap()
+    XCTAssertTrue(app.buttons["settings-page-general"].waitForExistence(timeout: 5))
+  }
+
+  private static let themes = ["system", "light", "dark"].map { "settings-theme-\($0)" }
+
+  func testThemeDrawings() throws {
+    try startPage()
+    try openSettings()
+    app.buttons["settings-page-appearance"].tap()
+    let dark = app.buttons["settings-theme-dark"]
+    XCTAssertTrue(dark.waitForExistence(timeout: 5))
+    dark.tap()
+    XCTAssertTrue(dark.isSelected)
+    try audit(pictures: Self.themes, "dark appearance")
+    app.buttons["settings-theme-system"].tap()
+    XCTAssertTrue(app.buttons["settings-theme-system"].isSelected)
+  }
+
+  /// Clearing asks first once it takes what would be missed, and a second tap landing on the question answers nothing.
   func testClearDataAsksFirst() throws {
     try startPage()
     try openSettings()
-    let privacy = app.buttons["settings-privacy"]
+    let privacy = app.buttons["settings-page-privacy"]
     XCTAssertTrue(privacy.waitForExistence(timeout: 5))
+    for _ in 0..<6 where !privacy.isHittable { app.swipeUp() }
     privacy.tap()
-    let clear = app.buttons["settings-clear-data"]
-    XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    let open = app.buttons["settings-clear-data"]
+    XCTAssertTrue(open.waitForExistence(timeout: 5))
+    for _ in 0..<6 where !open.isHittable { app.swipeUp() }
+    open.tap()
+    let cookies = app.switches["settings-clear-cookies"]
+    XCTAssertTrue(cookies.waitForExistence(timeout: 5))
+    try audit("clear data")
+    XCTAssertEqual((cookies.value as? String)?.hasPrefix("Off"), true)
+    for _ in 0..<6 where !cookies.isHittable { app.swipeUp() }
+    cookies.tap()
+    let clear = app.buttons["settings-clear-now"]
     for _ in 0..<6 where !clear.isHittable { app.swipeUp() }
     clear.doubleTap()
     let cancel = app.buttons["clear-data-cancel"]
     XCTAssertTrue(cancel.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["clear-data-confirm"].exists)
-    try audit("clear data")
+    try audit("clear data question")
     cancel.tap()
     XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
     XCTAssertTrue(clear.exists, "Settings stays open")
@@ -474,7 +558,7 @@ final class AccessibilityAuditTests: XCTestCase {
   func testWallpaperColorAndGrain() throws {
     try startPage()
     try openSettings()
-    for row in ["settings-appearance", "settings-wallpaper"] {
+    for row in ["settings-page-appearance", "settings-wallpaper"] {
       XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 5))
       app.buttons[row].tap()
     }
@@ -523,7 +607,9 @@ final class AccessibilityAuditTests: XCTestCase {
   }
 
   /// Audits what's on screen, leaving out what the audit gets wrong about Bay (`ignored`), and prints what's left.
-  private func audit(_ screen: String) throws {
+  /// `pictures`: buttons that are drawings with a name under them, whose drawn lines the audit takes for words. Their
+  /// names are measured from the screen instead.
+  private func audit(pictures: [String] = [], _ screen: String) throws {
     // Sheets and cards finish coming in first: the audit reads colours from the screen.
     sleep(1)
     let pixels = ScreenPixels(XCUIScreen.main.screenshot().image, width: app.windows.firstMatch.frame.width)
@@ -533,10 +619,16 @@ final class AccessibilityAuditTests: XCTestCase {
       // (a pin's name, a tile's word) and rows that wrap well when the text grows.
       try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.textClipped)) { issue in
         if self.ignored(issue, pixels: pixels, window: window) { return true }
+        if !pictures.isEmpty, issue.auditType == .contrast, issue.element == nil { return true }
         let element = issue.element.map { "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)" } ?? "no element"
         print("AUDIT [\(screen)] \(issue.compactDescription) · \(issue.detailedDescription) · \(element)")
         return false
       }
+    }
+    for id in pictures {
+      let frame = app.buttons[id].frame
+      let name = CGRect(x: frame.minX, y: frame.maxY - 20, width: frame.width, height: 20)
+      XCTAssertGreaterThanOrEqual(pixels?.contrast(in: name) ?? 0, 4.5, "\(id) on the \(screen)")
     }
   }
 
