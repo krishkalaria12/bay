@@ -25,8 +25,8 @@ pub struct Blocker {
 
 /// [`Blocker::serialize`]'s format: this tag, four lengths (u64, little-endian: main engine, popup engine,
 /// plain-exceptions engine, modifier spec JSON), then those pieces, each engine after the zero bytes of
-/// [`engine_padding`]. Earlier formats (`BAY6` and older) are rebuilt.
-const SERIALIZED_TAG: &[u8; 4] = b"BAY7";
+/// [`engine_padding`]. Earlier formats (`BAY7` and older) are rebuilt.
+const SERIALIZED_TAG: &[u8; 4] = b"BAY8";
 
 /// How many zero bytes put an engine written at `offset` where its rules start on an 8-byte boundary, for
 /// `Engine::deserialize_shared` to read them in place.
@@ -166,7 +166,7 @@ impl Blocker {
         let main = self.engine().serialize();
         let popups = self.popups.serialize();
         let exceptions = self.modifiers.serialize_exceptions();
-        let spec = serde_json::to_vec(self.modifiers.spec()).unwrap_or_default();
+        let spec = self.modifiers.serialize_spec();
         // At most 7 bytes of padding before each engine.
         let mut data = Vec::with_capacity(
             SERIALIZED_TAG.len()
@@ -1367,5 +1367,332 @@ mod tests {
         assert!(untrusted.contains("adsEnabled"));
         assert!(!untrusted.contains("consent"));
         std::fs::remove_dir_all(dir).ok();
+    }
+
+    #[test]
+    fn old_bay7_tag_is_rejected_and_round_trip_omits_dead_exceptions() {
+        let blocker = Blocker::from_lists(&[FilterList {
+            text: concat!(
+                "||ads.example^\n",
+                "@@||cdn.example/ok.js^$script\n",
+                "||cdn.example^$script,header=server:nginx\n",
+                "site.example##^script:has-text(/adServer/i)\n",
+                "#@#.generic-ad\n",
+            ),
+            hosts: false,
+            permissions: 1,
+        }]);
+        let bytes = blocker.serialize();
+        assert!(bytes.starts_with(b"BAY8"));
+
+        // Old BAY7 tag must be rejected so stale caches rebuild automatically.
+        let mut old_tag = bytes.clone();
+        old_tag[..4].copy_from_slice(b"BAY7");
+        assert!(Blocker::deserialize(Arc::new(old_tag)).is_none());
+
+        // Serialized spec JSON must omit dead `exceptions` strings while preserving plain
+        // exception behavior via the compiled binary `exceptions` engine.
+        let spec_json = blocker.modifiers.serialize_spec();
+        let spec_value: serde_json::Value = serde_json::from_slice(&spec_json).unwrap();
+        assert!(spec_value.get("exceptions").is_none());
+
+        let restored = Blocker::deserialize(Arc::new(bytes.clone())).expect("deserializes BAY8");
+        assert_eq!(restored.serialize(), bytes, "round-trip serialize parity");
+
+        let headers = [("Server".to_owned(), "nginx".to_owned())];
+        assert!(
+            restored
+                .response(
+                    "https://cdn.example/ad.js",
+                    "https://site.example/",
+                    "script",
+                    "GET",
+                    None,
+                    &headers,
+                )
+                .blocked
+        );
+        assert!(
+            !restored
+                .response(
+                    "https://cdn.example/ok.js",
+                    "https://site.example/",
+                    "script",
+                    "GET",
+                    None,
+                    &headers,
+                )
+                .blocked
+        );
+    }
+
+    #[test]
+    fn lazy_deserialized_blocker_is_thread_safe_and_matches_fresh_blocker() {
+        let rules = concat!(
+            "||ads.example^\n",
+            "@@||ads.example/ok^\n",
+            "||pop.example^$popup\n",
+            "||prune.example/p$doc,removeparam=/^utm_/\n",
+            "$removeparam=fbclid\n",
+            "@@||keep.example^$removeparam\n",
+            "||skip.example/r$doc,urlskip=/url=([^&]+)/ -uricomponent\n",
+            "||xf.example/old$doc,uritransform=/old/new/\n",
+            "||strict.example/x$script,strict3p\n",
+            "||hdr.example/a.js$script,header=server:/^openresty/\n",
+            "@@||hdr.example/allow.js$script\n",
+            "||ip.example^$doc,ipaddress=/^198\\.51\\.100\\./\n",
+            "*$doc,permissions=idle-detection=()\n",
+            "||rep.example/app.js$script,replace=/adInit\\(\\)/noop()/g\n",
+            "||reqhdr.example/x.js$script,requestheader=Cookie:*track*\n",
+            "@@||cname-ok.example^$cname\n",
+            "cookie.example##^responseheader(set-cookie)\n",
+            "html.example##^script:has-text(/trackerId/i)\n",
+            "/^re-html-[0-9]+\\.example$/##^div.promo\n",
+            "#@#.keep-me\n",
+        );
+        let fresh = Blocker::from_lists(&[FilterList {
+            text: rules,
+            hosts: false,
+            permissions: 1,
+        }]);
+        let bytes = Arc::new(fresh.serialize());
+        let cached = Arc::new(Blocker::deserialize(bytes).expect("deserializes"));
+
+        let verify = |blocker: &Blocker| {
+            // Network + popup
+            assert!(blocker.should_block(
+                "https://ads.example/a.js",
+                "https://site.example/",
+                "script",
+                "GET"
+            ));
+            assert!(!blocker.should_block(
+                "https://ads.example/ok/a.js",
+                "https://site.example/",
+                "script",
+                "GET"
+            ));
+            assert!(
+                blocker
+                    .match_request(
+                        "https://pop.example/x",
+                        "https://site.example/",
+                        "popup",
+                        "GET"
+                    )
+                    .blocked
+            );
+            // $removeparam (regex + name + exception)
+            assert_eq!(
+                blocker
+                    .match_request(
+                        "https://prune.example/p?utm_src=1&fbclid=2&id=3",
+                        "https://prune.example/",
+                        "document",
+                        "GET"
+                    )
+                    .rewrite
+                    .as_deref(),
+                Some("https://prune.example/p?id=3")
+            );
+            assert!(
+                blocker
+                    .match_request(
+                        "https://keep.example/?fbclid=2",
+                        "https://keep.example/",
+                        "document",
+                        "GET"
+                    )
+                    .rewrite
+                    .is_none()
+            );
+            // $urlskip + $uritransform + $strict3p
+            assert_eq!(
+                blocker
+                    .match_request(
+                        "https://skip.example/r?url=https%3A%2F%2Fdest.example%2F",
+                        "https://site.example/",
+                        "document",
+                        "GET"
+                    )
+                    .rewrite
+                    .as_deref(),
+                Some("https://dest.example/")
+            );
+            assert_eq!(
+                blocker
+                    .match_request(
+                        "https://xf.example/old",
+                        "https://xf.example/",
+                        "document",
+                        "GET"
+                    )
+                    .rewrite
+                    .as_deref(),
+                Some("https://xf.example/new")
+            );
+            assert!(blocker.should_block(
+                "https://strict.example/x",
+                "https://www.strict.example/",
+                "script",
+                "GET"
+            ));
+            // $header + plain exception + $ipaddress + $permissions + ##^responseheader
+            let nginx = [("Server".to_owned(), "openresty/1.2".to_owned())];
+            assert!(
+                blocker
+                    .response(
+                        "https://hdr.example/a.js",
+                        "https://site.example/",
+                        "script",
+                        "GET",
+                        None,
+                        &nginx
+                    )
+                    .blocked
+            );
+            assert!(
+                !blocker
+                    .response(
+                        "https://hdr.example/allow.js",
+                        "https://site.example/",
+                        "script",
+                        "GET",
+                        None,
+                        &nginx
+                    )
+                    .blocked
+            );
+            assert!(
+                blocker
+                    .response(
+                        "https://ip.example/",
+                        "https://ip.example/",
+                        "document",
+                        "GET",
+                        Some("198.51.100.7"),
+                        &[]
+                    )
+                    .blocked
+            );
+            assert_eq!(
+                blocker
+                    .response(
+                        "https://page.example/",
+                        "https://page.example/",
+                        "document",
+                        "GET",
+                        None,
+                        &[]
+                    )
+                    .headers,
+                [(
+                    "permissions-policy".to_owned(),
+                    "idle-detection=()".to_owned()
+                )]
+            );
+            assert!(blocker.discards_response_cookies("cookie.example"));
+            // $replace
+            assert!(blocker.body_filter_applies(
+                "https://rep.example/app.js",
+                "https://rep.example/",
+                "script",
+                "GET",
+                200,
+                "application/javascript",
+                ""
+            ));
+            assert_eq!(
+                blocker
+                    .filter_body(
+                        "https://rep.example/app.js",
+                        "https://rep.example/",
+                        "script",
+                        "GET",
+                        "application/javascript",
+                        b"adInit();keep();"
+                    )
+                    .as_deref(),
+                Some(b"noop();keep();".as_slice())
+            );
+            // $requestheader
+            assert_eq!(
+                blocker.request_header_names(
+                    "https://reqhdr.example/x.js",
+                    "https://site.example/",
+                    "script",
+                    "GET"
+                ),
+                ["cookie"]
+            );
+            assert!(blocker.request_headers_blocked(
+                "https://reqhdr.example/x.js",
+                "https://site.example/",
+                "script",
+                "GET",
+                &[("Cookie".to_owned(), "id=track123".to_owned())]
+            ));
+            // $cname
+            assert!(!blocker.cname_blocked(
+                "https://sub.cname-ok.example/a.js",
+                "ads.example",
+                "https://cname-ok.example/",
+                "script",
+                "GET"
+            ));
+            assert!(blocker.cname_blocked(
+                "https://sub.other.example/a.js",
+                "ads.example",
+                "https://other.example/",
+                "script",
+                "GET"
+            ));
+            // HTML ##^ (plain host + regex host)
+            let html_out = blocker
+                .filter_body(
+                    "https://html.example/",
+                    "https://html.example/",
+                    "document",
+                    "GET",
+                    "text/html",
+                    b"<html><script>var trackerId=1;</script><script>ok()</script></html>",
+                )
+                .unwrap();
+            let html_text = String::from_utf8(html_out).unwrap();
+            assert!(!html_text.contains("trackerId") && html_text.contains("ok()"));
+            let re_html_out = blocker
+                .filter_body(
+                    "https://re-html-42.example/",
+                    "https://re-html-42.example/",
+                    "document",
+                    "GET",
+                    "text/html",
+                    b"<html><div class=\"promo\">ad</div><p>keep</p></html>",
+                )
+                .unwrap();
+            let re_html_text = String::from_utf8(re_html_out).unwrap();
+            assert!(!re_html_text.contains("promo") && re_html_text.contains("keep"));
+            // Generic cosmetic exception
+            assert!(
+                blocker
+                    .page_resources("https://any.example/")
+                    .exceptions
+                    .contains(&".keep-me".to_owned())
+            );
+        };
+
+        verify(&fresh);
+        // Exercise concurrent lazy initialization of OnceLock matchers, regexes, AhoCorasick,
+        // and HTML procedures from 8 threads simultaneously.
+        std::thread::scope(|scope| {
+            for _ in 0..8 {
+                let blocker = cached.clone();
+                scope.spawn(move || {
+                    for _ in 0..10 {
+                        verify(&blocker);
+                    }
+                });
+            }
+        });
     }
 }

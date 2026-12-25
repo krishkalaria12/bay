@@ -51,8 +51,9 @@ pub struct Spec {
     #[serde(default)]
     pub html_rules: Vec<HtmlSpec>,
     /// Plain `@@` exceptions, for `$header`/`$ipaddress` rules: uBO's header check treats one as
-    /// an allow for the whole response. Kept in the main list too.
-    #[serde(default)]
+    /// an allow for the whole response. Kept in the main list too. Compiled into the binary
+    /// `exceptions` engine on build and omitted from the serialized JSON cache.
+    #[serde(skip)]
     pub exceptions: Vec<String>,
 }
 
@@ -117,15 +118,22 @@ struct Rule {
 enum RuleMatcher {
     /// An unconstrained `*$all` rule matches every supported request.
     All,
-    /// Common rule shapes (`""`, `"*"`, `||host^`, optional `1p`/`3p` and plain `domain=...`)
-    /// matched directly without constructing a per-rule FlatBuffer `adblock::Engine`.
+    /// Common rule shapes (`""`, `"*"`, `||host^`, `||host/literal`, optional `1p`/`3p` and
+    /// plain `domain=`/`from=`) matched directly without constructing a per-rule FlatBuffer
+    /// `adblock::Engine`.
     Simple {
         host: Option<String>,
+        path_prefix: Option<String>,
         mask: NetworkFilterMask,
         included: Option<Vec<adblock::utils::Hash>>,
         excluded: Option<Vec<adblock::utils::Hash>>,
     },
-    Engine(Box<Engine>),
+    /// Compiled lazily on first prefilter hit so cold launch never builds per-rule FlatBuffer
+    /// engines for rules whose domains are not visited.
+    Engine {
+        line: String,
+        engine: OnceLock<Box<Engine>>,
+    },
 }
 
 impl RuleMatcher {
@@ -134,6 +142,7 @@ impl RuleMatcher {
             Self::All => request.is_supported,
             Self::Simple {
                 host,
+                path_prefix,
                 mask,
                 included,
                 excluded,
@@ -157,6 +166,22 @@ impl RuleMatcher {
                     {
                         return false;
                     }
+                    if let Some(prefix) = path_prefix {
+                        // Mirror adblock-rust's `check_pattern_hostname_left_anchor_filter`:
+                        // find the first occurrence of `host` in the URL and compare the
+                        // immediately following bytes case-insensitively (non-match-case).
+                        let Some(pos) = request.url.find(host.as_str()) else {
+                            return false;
+                        };
+                        let after = pos + host.len();
+                        if !request
+                            .url
+                            .get(after..after + prefix.len())
+                            .is_some_and(|slice| slice.eq_ignore_ascii_case(prefix))
+                        {
+                            return false;
+                        }
+                    }
                 }
                 // The engine precomputes the source's suffix hashes and sorts each domain list.
                 let matches = |domains: &[adblock::utils::Hash]| {
@@ -171,7 +196,10 @@ impl RuleMatcher {
                 };
                 included.as_deref().is_none_or(matches) && !excluded.as_deref().is_some_and(matches)
             }
-            Self::Engine(engine) => engine.check_network_request(request).should_block(),
+            Self::Engine { line, engine } => engine
+                .get_or_init(|| Box::new(build_engine(line)))
+                .check_network_request(request)
+                .should_block(),
         }
     }
 }
@@ -222,7 +250,11 @@ impl BayFilterRequest {
 }
 
 pub struct Modifiers {
-    spec: Spec,
+    rule_specs: Vec<RuleSpec>,
+    response_header_specs: Vec<ResponseHeaderSpec>,
+    cosmetic_exceptions: Vec<String>,
+    #[cfg(test)]
+    has_exceptions: bool,
     rules: Vec<Rule>,
     /// Plain exceptions, as block rules: one matching means uBO's `matchHeaders` allows.
     exceptions: Engine,
@@ -403,13 +435,19 @@ pub fn take_max_prune_candidates() -> Option<usize> {
     }
 }
 
+enum LiteralMatcher {
+    Automaton(AhoCorasick),
+    /// An oversized custom list where `AhoCorasick::new` fails: fall back to checking all literal rules.
+    Fallback,
+}
+
 /// Exact prunes need a raw, case-sensitive query key. For other rules, search all
 /// mandatory literals together. A host prefilter can be a partial host (`||www.google.*`),
 /// so a suffix lookup alone would miss rules the engine accepts.
 #[derive(Default)]
 struct UrlIndex {
     names: HashMap<String, Vec<usize>>,
-    literals: Option<AhoCorasick>,
+    literals: OnceLock<LiteralMatcher>,
     literal_rules: Vec<usize>,
     fallback: Vec<usize>,
 }
@@ -417,7 +455,6 @@ struct UrlIndex {
 impl UrlIndex {
     fn new(rules: &[Rule], selected: Vec<usize>) -> Self {
         let mut index = Self::default();
-        let mut literals = Vec::new();
         for at in selected {
             let rule = &rules[at];
             if let Some(Prune::Name { name, not: false }) = &rule.removeparam {
@@ -426,19 +463,8 @@ impl UrlIndex {
             }
             match &rule.prefilter {
                 Prefilter::Always => index.fallback.push(at),
-                Prefilter::Host(text) | Prefilter::Contains(text) => {
-                    literals.push(text);
+                Prefilter::Host(_) | Prefilter::Contains(_) => {
                     index.literal_rules.push(at);
-                }
-            }
-        }
-        if !literals.is_empty() {
-            match AhoCorasick::new(literals) {
-                Ok(matcher) => index.literals = Some(matcher),
-                // An oversized custom list must still apply in list order.
-                Err(_) => {
-                    index.fallback.append(&mut index.literal_rules);
-                    index.fallback.sort_unstable();
                 }
             }
         }
@@ -446,15 +472,39 @@ impl UrlIndex {
     }
 
     fn is_empty(&self) -> bool {
-        self.names.is_empty() && self.literals.is_none() && self.fallback.is_empty()
+        self.names.is_empty() && self.literal_rules.is_empty() && self.fallback.is_empty()
     }
 
-    fn candidates(&self, lower: &str, prune_url: Option<&str>) -> Cow<'_, [usize]> {
+    fn matcher(&self, rules: &[Rule]) -> &LiteralMatcher {
+        self.literals.get_or_init(|| {
+            let patterns = self
+                .literal_rules
+                .iter()
+                .map(|&at| match &rules[at].prefilter {
+                    Prefilter::Host(text) | Prefilter::Contains(text) => text.as_str(),
+                    Prefilter::Always => "",
+                });
+            match AhoCorasick::new(patterns) {
+                Ok(matcher) => LiteralMatcher::Automaton(matcher),
+                // An oversized custom list must still apply in list order.
+                Err(_) => LiteralMatcher::Fallback,
+            }
+        })
+    }
+
+    fn candidates(&self, rules: &[Rule], lower: &str, prune_url: Option<&str>) -> Cow<'_, [usize]> {
         // Overlapping hosts and repeated keys can select the same rule more than once.
         let mut hits: Vec<usize> = Vec::new();
-        if let Some(matcher) = &self.literals {
-            for found in matcher.find_overlapping_iter(lower) {
-                hits.push(self.literal_rules[found.pattern().as_usize()]);
+        if !self.literal_rules.is_empty() {
+            match self.matcher(rules) {
+                LiteralMatcher::Automaton(matcher) => {
+                    for found in matcher.find_overlapping_iter(lower) {
+                        hits.push(self.literal_rules[found.pattern().as_usize()]);
+                    }
+                }
+                LiteralMatcher::Fallback => {
+                    hits.extend_from_slice(&self.literal_rules);
+                }
             }
         }
         if let Some(url) = prune_url
@@ -502,37 +552,58 @@ struct RuleIndex {
 
 impl RuleIndex {
     fn new(rules: &[Rule]) -> Self {
-        let select = |predicate: fn(&Rule) -> bool| {
-            rules
-                .iter()
-                .enumerate()
-                .filter(|(_, rule)| predicate(rule))
-                .map(|(at, _)| at)
-                .collect()
-        };
-        let replace_indices: Vec<usize> = select(|rule| rule.replaces);
-        let has_non_exception_replaces = replace_indices.iter().any(|&at| !rules[at].exception);
+        let mut transforms = Vec::new();
+        let mut removeparams = Vec::new();
+        let mut urlskips = Vec::new();
+        let mut urlskip_exceptions = Vec::new();
+        let mut blocks = Vec::new();
+        let mut responses = Vec::new();
+        let mut replaces = Vec::new();
+        let mut request_headers = Vec::new();
+        let mut cnames = Vec::new();
+        let mut has_non_exception_replaces = false;
+
+        for (at, rule) in rules.iter().enumerate() {
+            if rule.transform.is_some() && !rule.exception {
+                transforms.push(at);
+            }
+            if rule.removeparam.is_some() {
+                removeparams.push(at);
+            }
+            if rule.urlskip.is_some() && !rule.exception {
+                urlskips.push(at);
+            }
+            if rule.urlskip_exception {
+                urlskip_exceptions.push(at);
+            }
+            if rule.block {
+                blocks.push(at);
+            }
+            if rule.header.is_some() || rule.ip.is_some() || rule.permissions.is_some() {
+                responses.push(at);
+            }
+            if rule.replaces {
+                replaces.push(at);
+                has_non_exception_replaces |= !rule.exception;
+            }
+            if rule.request_header.is_some() {
+                request_headers.push(at);
+            }
+            if rule.cname {
+                cnames.push(at);
+            }
+        }
+
         Self {
-            transforms: UrlIndex::new(
-                rules,
-                select(|rule| rule.transform.is_some() && !rule.exception),
-            ),
-            removeparams: UrlIndex::new(rules, select(|rule| rule.removeparam.is_some())),
-            urlskips: UrlIndex::new(
-                rules,
-                select(|rule| rule.urlskip.is_some() && !rule.exception),
-            ),
-            urlskip_exceptions: UrlIndex::new(rules, select(|rule| rule.urlskip_exception)),
-            blocks: UrlIndex::new(rules, select(|rule| rule.block)),
-            responses: UrlIndex::new(
-                rules,
-                select(|rule| {
-                    rule.header.is_some() || rule.ip.is_some() || rule.permissions.is_some()
-                }),
-            ),
-            replaces: UrlIndex::new(rules, replace_indices),
-            request_headers: UrlIndex::new(rules, select(|rule| rule.request_header.is_some())),
-            cnames: select(|rule| rule.cname),
+            transforms: UrlIndex::new(rules, transforms),
+            removeparams: UrlIndex::new(rules, removeparams),
+            urlskips: UrlIndex::new(rules, urlskips),
+            urlskip_exceptions: UrlIndex::new(rules, urlskip_exceptions),
+            blocks: UrlIndex::new(rules, blocks),
+            responses: UrlIndex::new(rules, responses),
+            replaces: UrlIndex::new(rules, replaces),
+            request_headers: UrlIndex::new(rules, request_headers),
+            cnames,
             has_non_exception_replaces,
         }
     }
@@ -703,12 +774,11 @@ struct UrlSkip {
     allow_blocked: bool,
 }
 
-#[derive(Clone)]
 enum Step {
     Param(String),
     ParamAt(usize),
     Hash,
-    Regex(Pattern),
+    Regex(LazyPattern),
     Https,
     Base64,
     SafeBase64,
@@ -782,7 +852,7 @@ impl UrlSkip {
 }
 
 struct Transform {
-    re: Pattern,
+    re: LazyPattern,
     replacement: Template,
     global: bool,
 }
@@ -819,7 +889,7 @@ impl Transform {
 /// A `$replace` value: a JS-style regex and its replacement. uBO applies one directive per matching rule, first match
 /// only unless the regex has the `g` flag.
 struct TextReplace {
-    re: Pattern,
+    re: LazyPattern,
     replacement: Template,
     global: bool,
 }
@@ -851,7 +921,7 @@ impl TextReplace {
 enum Prune {
     All,
     Name { name: String, not: bool },
-    Regex { re: Pattern, not: bool },
+    Regex { re: LazyPattern, not: bool },
 }
 
 impl Prune {
@@ -895,7 +965,8 @@ impl Prune {
             // uBO tests the regex against `name=decodedValue` (percent-decoded, but `+` kept).
             Self::Regex { re, not } => {
                 let value = percent_decode_str(raw_value).decode_utf8_lossy();
-                re.is_match(&format!("{key}={value}")) != *not
+                re.try_is_match(&format!("{key}={value}"))
+                    .is_some_and(|matched| matched != *not)
             }
         }
     }
@@ -910,7 +981,7 @@ struct HeaderCheck {
 enum ValueCheck {
     Empty,
     Literal(String),
-    Regex(Pattern),
+    Regex(LazyPattern),
 }
 
 impl HeaderCheck {
@@ -940,7 +1011,7 @@ impl HeaderCheck {
             });
         }
         let value = if rest.contains(['*', '?']) {
-            ValueCheck::Regex(compile_glob(rest)?)
+            ValueCheck::Regex(compile_glob(rest))
         } else {
             ValueCheck::Literal(rest.to_ascii_lowercase())
         };
@@ -955,6 +1026,12 @@ impl HeaderCheck {
             .find(|(name, _)| name.eq_ignore_ascii_case(&self.name))
             .map(|(_, value)| value.as_str());
         let Some(value) = value else {
+            if self.not
+                && let ValueCheck::Regex(re) = &self.value
+                && !re.is_valid()
+            {
+                return false;
+            }
             return self.not;
         };
         if matches!(self.value, ValueCheck::Empty) {
@@ -963,7 +1040,10 @@ impl HeaderCheck {
         let matched = match &self.value {
             ValueCheck::Empty => true,
             ValueCheck::Literal(literal) => value.to_ascii_lowercase().contains(literal),
-            ValueCheck::Regex(re) => re.is_match(value),
+            ValueCheck::Regex(re) => match re.try_is_match(value) {
+                Some(matched) => matched,
+                None => return false,
+            },
         };
         matched != self.not
     }
@@ -974,7 +1054,7 @@ enum IpCheck {
     Prefix(String),
     Lan,
     Loopback,
-    Regex(Pattern),
+    Regex(LazyPattern),
 }
 
 impl IpCheck {
@@ -1165,6 +1245,23 @@ fn modifier_actions(line: &str) -> Option<Vec<Action>> {
     (!actions.is_empty()).then_some(actions)
 }
 
+struct HtmlSpecList<'a>(&'a HtmlRules);
+
+impl Serialize for HtmlSpecList<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.specs())
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SerializedSpec<'a> {
+    rules: &'a [RuleSpec],
+    response_headers: &'a [ResponseHeaderSpec],
+    cosmetic_exceptions: &'a [String],
+    html_rules: HtmlSpecList<'a>,
+}
+
 impl Modifiers {
     pub fn new(spec: Spec) -> Self {
         let exceptions = build_exceptions(&spec.exceptions);
@@ -1172,12 +1269,27 @@ impl Modifiers {
     }
 
     pub(crate) fn with_exceptions(spec: Spec, exceptions: Engine) -> Self {
-        let rules: Vec<Rule> = spec.rules.iter().filter_map(parse_rule).collect();
+        let Spec {
+            rules: rule_specs,
+            response_headers: response_header_specs,
+            cosmetic_exceptions,
+            html_rules,
+            exceptions: raw_exceptions,
+        } = spec;
+        #[cfg(test)]
+        let has_exceptions = !raw_exceptions.is_empty();
+        #[cfg(not(test))]
+        let _ = raw_exceptions;
+        let rules: Vec<Rule> = rule_specs.iter().filter_map(parse_rule).collect();
         let index = RuleIndex::new(&rules);
-        let html = HtmlRules::new(spec.html_rules.clone());
-        let response_headers = ResponseHeaderIndex::new(&spec.response_headers);
+        let html = HtmlRules::new(html_rules);
+        let response_headers = ResponseHeaderIndex::new(&response_header_specs);
         Self {
-            spec,
+            rule_specs,
+            response_header_specs,
+            cosmetic_exceptions,
+            #[cfg(test)]
+            has_exceptions,
             rules,
             exceptions,
             html,
@@ -1190,6 +1302,16 @@ impl Modifiers {
         self.exceptions.serialize()
     }
 
+    pub(crate) fn serialize_spec(&self) -> Vec<u8> {
+        serde_json::to_vec(&SerializedSpec {
+            rules: &self.rule_specs,
+            response_headers: &self.response_header_specs,
+            cosmetic_exceptions: &self.cosmetic_exceptions,
+            html_rules: HtmlSpecList(&self.html),
+        })
+        .unwrap_or_default()
+    }
+
     fn rules_at<'a>(&'a self, index: &'a [usize]) -> impl Iterator<Item = &'a Rule> {
         index.iter().map(|&at| &self.rules[at])
     }
@@ -1197,14 +1319,14 @@ impl Modifiers {
     #[cfg(test)]
     pub fn is_empty(&self) -> bool {
         self.rules.is_empty()
-            && self.spec.response_headers.is_empty()
-            && self.spec.cosmetic_exceptions.is_empty()
-            && self.spec.exceptions.is_empty()
+            && self.response_header_specs.is_empty()
+            && self.cosmetic_exceptions.is_empty()
+            && !self.has_exceptions
     }
 
     /// Whether [`Modifiers::response`] can change a response at all.
     pub fn has_response_rules(&self) -> bool {
-        !self.spec.response_headers.is_empty() || !self.index.responses.is_empty()
+        !self.response_header_specs.is_empty() || !self.index.responses.is_empty()
     }
 
     /// Match just the host rule before the request starts. No request parsing, header
@@ -1221,7 +1343,7 @@ impl Modifiers {
         );
         let mut discard = false;
         for at in candidates {
-            let rule = &self.spec.response_headers[at];
+            let rule = &self.response_header_specs[at];
             if domain_list_matches(&rule.domains, host) {
                 if rule.exception {
                     return false;
@@ -1326,7 +1448,10 @@ impl Modifiers {
         if self.index.replaces.is_empty() {
             return Vec::new();
         }
-        let candidates = self.index.replaces.candidates(&hop.lower, None);
+        let candidates = self
+            .index
+            .replaces
+            .candidates(&self.rules, &hop.lower, None);
         let matched: Vec<&'a Rule> = candidates
             .iter()
             .map(|&at| &self.rules[at])
@@ -1347,6 +1472,7 @@ impl Modifiers {
                             .any(|key| key.is_empty() || *key == rule.value_key))
             })
             .filter_map(|rule| rule.replace.as_ref())
+            .filter(|replace| replace.re.is_valid())
             .collect()
     }
 
@@ -1395,7 +1521,10 @@ impl Modifiers {
         if self.index.request_headers.is_empty() {
             return Vec::new();
         }
-        let candidates = self.index.request_headers.candidates(&hop.lower, None);
+        let candidates = self
+            .index
+            .request_headers
+            .candidates(&self.rules, &hop.lower, None);
         candidates
             .iter()
             .map(|&at| &self.rules[at])
@@ -1419,11 +1548,7 @@ impl Modifiers {
     }
 
     pub fn cosmetic_exceptions(&self) -> &[String] {
-        &self.spec.cosmetic_exceptions
-    }
-
-    pub fn spec(&self) -> &Spec {
-        &self.spec
+        &self.cosmetic_exceptions
     }
 
     /// Applies URL transformations and request-time rules the main engine no longer sees. `blocked` is the engine's
@@ -1446,7 +1571,11 @@ impl Modifiers {
 
         // uBO applies a URI transform first, then the query prune, and only skips a URL when neither changed it.
         if !blocked {
-            for rule in self.rules_at(&self.index.transforms.candidates(&hop.lower, None)) {
+            for rule in self.rules_at(&self.index.transforms.candidates(
+                &self.rules,
+                &hop.lower,
+                None,
+            )) {
                 let Some(transform) = &rule.transform else {
                     continue;
                 };
@@ -1462,10 +1591,11 @@ impl Modifiers {
             // $removeparam lookups for ordinary scripts, stylesheets and images.
             if url.contains('?') || rewrite.is_some() {
                 let ticket = prune_ticket();
-                let candidates = self
-                    .index
-                    .removeparams
-                    .candidates(&hop.lower, Some(rewrite.as_deref().unwrap_or(url)));
+                let candidates = self.index.removeparams.candidates(
+                    &self.rules,
+                    &hop.lower,
+                    Some(rewrite.as_deref().unwrap_or(url)),
+                );
                 if let Some(ticket) = ticket {
                     record_prune_peak(ticket, candidates.len());
                 }
@@ -1518,7 +1648,9 @@ impl Modifiers {
             "document" | "subdocument" | "image" | "media" | "object" | "other"
         );
         let skips = if skippable {
-            self.index.urlskips.candidates(&hop.lower, None)
+            self.index
+                .urlskips
+                .candidates(&self.rules, &hop.lower, None)
         } else {
             Cow::default()
         };
@@ -1539,7 +1671,9 @@ impl Modifiers {
             let excepted = !rule.important
                 && self
                     .rules_at(skip_exceptions.get_or_insert_with(|| {
-                        self.index.urlskip_exceptions.candidates(&hop.lower, None)
+                        self.index
+                            .urlskip_exceptions
+                            .candidates(&self.rules, &hop.lower, None)
                     }))
                     .any(|exception| {
                         exception.urlskip_exception
@@ -1560,7 +1694,8 @@ impl Modifiers {
         if !self.index.blocks.is_empty() {
             let mut strict_blocked = false;
             let mut strict_excepted = false;
-            for rule in self.rules_at(&self.index.blocks.candidates(&hop.lower, None)) {
+            for rule in self.rules_at(&self.index.blocks.candidates(&self.rules, &hop.lower, None))
+            {
                 if !hop.matches(rule) {
                     continue;
                 }
@@ -1580,7 +1715,7 @@ impl Modifiers {
     }
 
     pub(crate) fn removed_headers(&self, host: &str) -> Vec<String> {
-        if self.spec.response_headers.is_empty() {
+        if self.response_header_specs.is_empty() {
             return Vec::new();
         }
         // ##^responseheader(name): a removable set, less the names (or the whole site) an exception keeps.
@@ -1593,7 +1728,7 @@ impl Modifiers {
         let mut removed: Vec<String> = Vec::new();
         let mut header_exceptions: Vec<String> = Vec::new();
         for at in candidates {
-            let rule = &self.spec.response_headers[at];
+            let rule = &self.response_header_specs[at];
             if !domain_list_matches(&rule.domains, host) {
                 continue;
             }
@@ -1638,7 +1773,12 @@ impl Modifiers {
         let mut ip_blocked = false;
         let mut ip_excepted = false;
         let mut stand_in = None;
-        for rule in self.rules_at(&self.index.responses.candidates(&hop.lower, None)) {
+        for rule in self.rules_at(
+            &self
+                .index
+                .responses
+                .candidates(&self.rules, &hop.lower, None),
+        ) {
             if !hop.matches(rule)
                 || rule
                     .ip
@@ -1926,8 +2066,10 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
         RuleMatcher::All
     } else {
         let line = matcher_line(pattern, &kept, permissions.is_some());
-        try_simple_matcher(pattern, &kept, &line)
-            .unwrap_or_else(|| RuleMatcher::Engine(Box::new(build_engine(line))))
+        try_simple_matcher(pattern, &kept, &line).unwrap_or_else(|| RuleMatcher::Engine {
+            line,
+            engine: OnceLock::new(),
+        })
     };
     Some(Rule {
         matcher,
@@ -1979,20 +2121,38 @@ fn build_exceptions(lines: &[String]) -> Engine {
     Engine::new_with_filter_set(set)
 }
 
+fn is_plain_hostname(host: &str) -> bool {
+    !host.is_empty()
+        && !host.starts_with('.')
+        && !host.ends_with('.')
+        && host
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
+}
+
 fn try_simple_matcher(pattern: &str, kept: &[&str], line: &str) -> Option<RuleMatcher> {
-    if !matches!(pattern, "" | "*") {
-        let host = pattern.strip_prefix("||")?.strip_suffix('^')?;
-        // A leading dot is itself a boundary, and the engine treats a final dot specially.
-        if host.is_empty()
-            || host.starts_with('.')
-            || host.ends_with('.')
-            || !host
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-'))
-        {
-            return None;
+    let path_prefix = if matches!(pattern, "" | "*") {
+        None
+    } else {
+        let rest = pattern.strip_prefix("||")?;
+        if let Some(host) = rest.strip_suffix('^') {
+            if !is_plain_hostname(host) {
+                return None;
+            }
+            None
+        } else {
+            let slash = rest.find('/')?;
+            let host = &rest[..slash];
+            let path = &rest[slash..];
+            if !is_plain_hostname(host)
+                || !path.is_ascii()
+                || path.bytes().any(|b| matches!(b, b'*' | b'^' | b'|'))
+            {
+                return None;
+            }
+            Some(path.to_ascii_lowercase())
         }
-    }
+    };
     for &option in kept {
         let name = option.strip_prefix('~').unwrap_or(option);
         if !is_type_option(name)
@@ -2009,8 +2169,20 @@ fn try_simple_matcher(pattern: &str, kept: &[&str], line: &str) -> Option<RuleMa
     // Use the engine's option semantics once at list load. In particular, negated network
     // types don't imply documents, and unsupported types must never become "other".
     let filter = NetworkFilter::parse(line, false, ParseOptions::default()).ok()?;
+    if path_prefix.is_some()
+        && (!filter.mask.is_hostname_anchor()
+            || !filter.mask.is_left_anchor()
+            || filter.mask.is_right_anchor()
+            || filter.mask.is_regex()
+            || filter.mask.match_case()
+            || filter.mask.contains(NetworkFilterMask::IS_HOSTNAME_REGEX)
+            || filter.hostname.is_none())
+    {
+        return None;
+    }
     Some(RuleMatcher::Simple {
         host: filter.hostname.map(Cow::into_owned),
+        path_prefix,
         mask: filter.mask,
         included: filter.opt_domains,
         excluded: filter.opt_not_domains,
@@ -2040,9 +2212,9 @@ fn matcher_line(pattern: &str, kept: &[&str], permissions: bool) -> String {
     rule
 }
 
-fn build_engine(rule: String) -> Engine {
+fn build_engine(rule: &str) -> Engine {
     let mut set = FilterSet::new(false);
-    set.add_filter_list(rule, ParseOptions::default());
+    set.add_filter_list(rule.to_owned(), ParseOptions::default());
     Engine::new_with_filter_set(set)
 }
 
@@ -2310,15 +2482,59 @@ impl Template {
     }
 }
 
-fn compile_regex(pattern: &str, flags: &str) -> Option<Pattern> {
+/// Lazily compiles a [`Pattern`] on first use so cold launch skips compiling regexes for
+/// rules whose host or path prefilters never match during a session.
+pub(crate) struct LazyPattern {
+    pattern: String,
+    flags: String,
+    compiled: OnceLock<Option<Pattern>>,
+}
+
+impl LazyPattern {
+    pub(crate) fn new(pattern: impl Into<String>, flags: impl Into<String>) -> Self {
+        Self {
+            pattern: pattern.into(),
+            flags: flags.into(),
+            compiled: OnceLock::new(),
+        }
+    }
+
+    fn get(&self) -> Option<&Pattern> {
+        self.compiled
+            .get_or_init(|| Pattern::new(&self.pattern, &self.flags))
+            .as_ref()
+    }
+
+    fn is_valid(&self) -> bool {
+        self.get().is_some()
+    }
+
+    pub(crate) fn is_match(&self, text: &str) -> bool {
+        self.get().is_some_and(|re| re.is_match(text))
+    }
+
+    fn try_is_match(&self, text: &str) -> Option<bool> {
+        self.get().map(|re| re.is_match(text))
+    }
+
+    fn capture(&self, text: &str) -> Option<String> {
+        self.get()?.capture(text)
+    }
+
+    fn replace(&self, text: &str, template: &Template, all: bool) -> Option<String> {
+        self.get()?.replace(text, template, all)
+    }
+}
+
+fn compile_regex(pattern: &str, flags: &str) -> Option<LazyPattern> {
     // Reject malformed suffixes instead of treating option text as regex flags.
     if !flags.bytes().all(|flag| b"dgimsuvy".contains(&flag)) {
         return None;
     }
-    Pattern::new(pattern, flags)
+    Some(LazyPattern::new(pattern, flags))
 }
 
-fn compile_glob(value: &str) -> Option<Pattern> {
+fn compile_glob(value: &str) -> LazyPattern {
     let mut pattern = String::with_capacity(value.len() * 2);
     for c in value.chars() {
         match c {
@@ -2327,7 +2543,7 @@ fn compile_glob(value: &str) -> Option<Pattern> {
             c => pattern.push_str(&regex::escape(&c.to_string())),
         }
     }
-    Pattern::new(&pattern, "i")
+    LazyPattern::new(pattern, "i")
 }
 
 fn replacements(value: &str) -> String {
@@ -2597,7 +2813,7 @@ mod tests {
 
     #[test]
     fn unconstrained_matcher_preserves_engine_type_method_and_scheme_gates() {
-        let engine = build_engine(matcher_line("*", &[], false));
+        let engine = build_engine(&matcher_line("*", &[], false));
         for url in [
             "https://site.example/a?b=1",
             "http://site.example/",
@@ -2650,7 +2866,7 @@ mod tests {
         ] {
             let rules = modifiers(&format!("{pattern}${options},removeparam=token"));
             let kept: Vec<_> = options.split(',').filter(|o| *o != "all").collect();
-            let engine = build_engine(matcher_line(pattern, &kept, false));
+            let engine = build_engine(&matcher_line(pattern, &kept, false));
             for host in [
                 "site.example",
                 "www.site.example",
@@ -2900,9 +3116,17 @@ mod tests {
         let rules = modifiers(&lines);
         let index = &rules.index;
         let url = "https://skip42.example/old?key99=1&key2=2&key2=3&Key1=4&other=key4";
-        assert_eq!(&*index.removeparams.candidates(url, Some(url)), &[6, 297]);
-        assert_eq!(&*index.urlskips.candidates(url, None), &[127]);
-        assert!(index.transforms.candidates(url, None).is_empty());
+        assert_eq!(
+            &*index.removeparams.candidates(&rules.rules, url, Some(url)),
+            &[6, 297]
+        );
+        assert_eq!(&*index.urlskips.candidates(&rules.rules, url, None), &[127]);
+        assert!(
+            index
+                .transforms
+                .candidates(&rules.rules, url, None)
+                .is_empty()
+        );
     }
 
     #[test]
@@ -2939,7 +3163,7 @@ mod tests {
         ));
         let url = "https://sub.shop.example/old";
         assert_eq!(
-            &*rules.index.transforms.candidates(url, None),
+            &*rules.index.transforms.candidates(&rules.rules, url, None),
             &[0, 1, 2, 3]
         );
         assert_eq!(
@@ -3657,5 +3881,109 @@ mod tests {
         assert!(domain_matches("example.*", "www.example.com"));
         assert!(!domain_matches("example.*", "example.foo.com"));
         assert!(!domain_matches("example.*", "myexample.com"));
+    }
+
+    #[test]
+    fn simple_host_and_path_matcher_matches_adblock_engine_exactly() {
+        let cases = [
+            ("||youtube.com/youtubei/v1/get_watch?", "xhr,1p"),
+            ("||site.example/ads/banner.js", "script,3p"),
+            (
+                "||cdn.example/js/track",
+                "script,domain=news.example|~skip.news.example",
+            ),
+            ("||site.example/", "doc"),
+        ];
+        for (pattern, options) in cases {
+            let kept: Vec<&str> = options.split(',').collect();
+            let line = matcher_line(pattern, &kept, false);
+            let matcher = try_simple_matcher(pattern, &kept, &line)
+                .unwrap_or_else(|| panic!("expected Simple matcher for {line}"));
+            let engine = build_engine(&line);
+            let urls = [
+                "https://youtube.com/youtubei/v1/get_watch?v=1",
+                "https://www.youtube.com/YouTubeI/v1/get_watch?v=1",
+                "https://youtube.com./youtubei/v1/get_watch?v=1",
+                "https://youtube.com:443/youtubei/v1/get_watch?v=1",
+                "https://youtube.com.evil.com/youtubei/v1/get_watch?v=1",
+                "https://youtube.com.youtube.com/youtubei/v1/get_watch?v=1",
+                "https://notyoutube.com/youtubei/v1/get_watch?v=1",
+                "https://site.example/ads/banner.js?x=1",
+                "https://sub.site.example/ADS/BANNER.JS",
+                "https://site.example/other.js",
+                "https://cdn.example/js/track/pixel.js",
+                "https://site.example/",
+                "https://site.example/page",
+            ];
+            let sources = [
+                "https://youtube.com/",
+                "https://news.example/",
+                "https://skip.news.example/",
+                "https://site.example/",
+            ];
+            for url in urls {
+                for source in sources {
+                    for kind in ["document", "script", "xmlhttprequest", "image"] {
+                        let req = Request::new(url, source, kind, "GET").unwrap();
+                        assert_eq!(
+                            matcher.matches(&req),
+                            engine.check_network_request(&req).should_block(),
+                            "rule={line} url={url} source={source} kind={kind}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn invalid_lazy_regexes_never_falsely_match_or_apply() {
+        let rules = modifiers(concat!(
+            "||site.example^$removeparam=~/[unclosed/\n",
+            "||site.example^$removeparam=/[unclosed/\n",
+            "||site.example^$header=server:~/[unclosed/\n",
+            "||site.example^$header=server:/[unclosed/\n",
+            "||site.example^$replace=/[unclosed/replacement/\n",
+            "||site.example^$doc,urlskip=/[unclosed/\n",
+            "||site.example^$doc,uritransform=/[unclosed/replacement/\n",
+            "||site.example^$ipaddress=/[unclosed/\n",
+            "site.example##^script:has-text(/[unclosed/)\n",
+        ));
+        let hop = BayFilterRequest::new(
+            "https://site.example/?a=1&b=2",
+            "https://site.example/",
+            "document",
+            "GET",
+        );
+        assert_eq!(rules.request(&hop, false, None), (false, None, false));
+        // Header absent AND header present: negated invalid regex must never block.
+        assert!(!rules.test_response(&hop, Some("1.2.3.4"), &[]).blocked);
+        assert!(
+            !rules
+                .test_response(
+                    &hop,
+                    Some("1.2.3.4"),
+                    &[("Server".to_owned(), "nginx".to_owned())],
+                )
+                .blocked
+        );
+        // Invalid $replace regex must not report a matching replace directive or modify body.
+        let script_hop = BayFilterRequest::new(
+            "https://site.example/app.js",
+            "https://site.example/",
+            "script",
+            "GET",
+        );
+        assert!(!rules.body_filter_applies(&script_hop, 200, "application/javascript", ""));
+        assert!(
+            rules
+                .filter_body(&script_hop, "application/javascript", b"hello")
+                .is_none()
+        );
+        assert!(
+            rules
+                .filter_body(&hop, "text/html", b"<script>hello</script>")
+                .is_none()
+        );
     }
 }

@@ -6,11 +6,12 @@
 //! an operator we can't evaluate is skipped rather than applied with a different meaning.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
 use ego_tree::NodeId;
 use scraper::{ElementRef, Html, Selector};
 
-use crate::modifiers::{Pattern, domain_list_matches, entity_stem};
+use crate::modifiers::{LazyPattern, Pattern, domain_list_matches, entity_stem};
 
 /// One `domains##^selector` line. `exception` is `domains#@#^selector`.
 #[derive(Clone, Debug, serde::Serialize, serde::Deserialize)]
@@ -69,14 +70,25 @@ pub struct HtmlRules {
     rules: Vec<CompiledHtmlRule>,
     hosts: HashMap<String, Vec<usize>>,
     entities: HashMap<String, Vec<usize>>,
-    regexes: Vec<(usize, Pattern)>,
+    regexes: Vec<(usize, LazyPattern)>,
     /// Rules without a plain host or entity to index by: wildcards, and exceptions that apply everywhere.
     others: Vec<usize>,
 }
 
 pub struct CompiledHtmlRule {
     pub spec: HtmlSpec,
-    procedure: Option<Procedure>,
+    procedure: OnceLock<Option<Procedure>>,
+}
+
+impl CompiledHtmlRule {
+    fn procedure(&self) -> Option<&Procedure> {
+        if self.spec.exception {
+            return None;
+        }
+        self.procedure
+            .get_or_init(|| Procedure::parse(&self.spec.selector))
+            .as_ref()
+    }
 }
 
 impl HtmlRules {
@@ -96,9 +108,7 @@ impl HtmlRules {
                 .filter(|domain| !domain.starts_with('~'))
             {
                 if let Some(pattern) = host_regex(domain) {
-                    if let Some(pattern) = Pattern::new(pattern, "") {
-                        index.regexes.push((at, pattern));
-                    }
+                    index.regexes.push((at, LazyPattern::new(pattern, "")));
                 } else if let Some(entity) = domain
                     .strip_suffix(".*")
                     .filter(|entity| !entity.contains(NOT_INDEXABLE))
@@ -121,16 +131,16 @@ impl HtmlRules {
         }
         index.rules = rules
             .into_iter()
-            .map(|spec| {
-                let procedure = if spec.exception {
-                    None
-                } else {
-                    Procedure::parse(&spec.selector)
-                };
-                CompiledHtmlRule { spec, procedure }
+            .map(|spec| CompiledHtmlRule {
+                spec,
+                procedure: OnceLock::new(),
             })
             .collect();
         index
+    }
+
+    pub fn specs(&self) -> impl ExactSizeIterator<Item = &HtmlSpec> {
+        self.rules.iter().map(|rule| &rule.spec)
     }
 
     pub fn is_empty(&self) -> bool {
@@ -183,7 +193,7 @@ pub fn filter(document: &mut Html, rules: &[&CompiledHtmlRule]) -> bool {
     for rule in rules {
         if !rule.spec.exception
             && !exceptions.contains(rule.spec.selector.as_str())
-            && let Some(procedure) = &rule.procedure
+            && let Some(procedure) = rule.procedure()
         {
             changed |= apply_procedure(document, procedure);
         }
