@@ -414,7 +414,8 @@ class BuildTests(unittest.TestCase):
             built = Path(directory) / "x86_64-unknown-linux-gnu/app/libbay_desktop_app.a"
             built.parent.mkdir(parents=True)
             env = {"PATH": "x", "CARGO_TARGET_DIR": directory}
-            built.write_bytes(b"\0dev-eval.js\0")
+            # Split the marker across the archive scanner's chunk boundary.
+            built.write_bytes(b"\0" * (1024 * 1024 - 4) + b"dev-eval.js\0")
             with self.assertRaisesRegex(RuntimeError, "contains the dev harness"):
                 engine.build_rust(Path(directory) / "src", "out/Release", env, "linux")
             engine.build_rust(Path(directory) / "src", "out/Release", {**env, "BAY_HARNESS": "1"}, "linux")
@@ -450,12 +451,10 @@ class BuildTests(unittest.TestCase):
             engine.rename_personality(Path("src"), directory, "bay_desktop.lib", {})
             self.assertEqual(nm.call_args.args[0], ["llvm-nm", "-A", "bay_desktop.lib"])
             self.assertEqual([call.args[0] for call in run.call_args_list], [
-                command
-                for member in (defines, uses)
-                for command in (["llvm-ar", "x", "bay_desktop.lib", member],
-                                ["llvm-objcopy", "--redefine-sym",
-                                 "rust_eh_personality=bay_adblock_rust_eh_personality", member],
-                                ["llvm-ar", "r", "bay_desktop.lib", member])
+                ["llvm-ar", "x", "bay_desktop.lib", defines, uses],
+                ["llvm-objcopy", "--redefine-sym", "rust_eh_personality=bay_adblock_rust_eh_personality", defines],
+                ["llvm-objcopy", "--redefine-sym", "rust_eh_personality=bay_adblock_rust_eh_personality", uses],
+                ["llvm-ar", "r", "bay_desktop.lib", defines, uses],
             ])
             self.assertTrue(all(call.kwargs["cwd"] == directory for call in run.call_args_list))
             self.assertFalse((directory / defines).exists() or (directory / uses).exists())

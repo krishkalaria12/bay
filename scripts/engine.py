@@ -481,6 +481,18 @@ def rust_library(platform):
     return package, profile, name, library, target
 
 
+def contains_harness(path):
+    # The static library can be hundreds of MB. Keep enough of each chunk to catch a split marker.
+    marker = b"dev-eval.js"
+    tail = b""
+    with path.open("rb") as stream:
+        for chunk in iter(lambda: stream.read(1024 * 1024), b""):
+            if marker in chunk or marker in tail + chunk[:len(marker) - 1]:
+                return True
+            tail = chunk[1 - len(marker):]
+    return False
+
+
 def build_rust(src, output_directory, env, platform):
     """Build bay-desktop-app, the GPUI app with bay-desktop's functions, where gpui/app/BUILD.gn links it."""
     package, profile, name, library, target = rust_library(platform)
@@ -523,7 +535,7 @@ def build_rust(src, output_directory, env, platform):
         cargo_target = workspace / cargo_target
     built = cargo_target / target / profile / library
     # The harness is named by its request file.
-    if (b"dev-eval.js" in built.read_bytes()) != harness:
+    if contains_harness(built) != harness:
         raise RuntimeError(f"{built} has no dev harness, which BAY_HARNESS=1 asked for" if harness
                            else f"{built} contains the dev harness (dev-eval.js)")
     shutil.copy2(built, destination / library)
@@ -541,13 +553,20 @@ def rename_personality(src, directory, library, env):
     listing = subprocess.run([tools["llvm-nm"], "-A", library], cwd=directory, env=env,
                              check=True, capture_output=True, text=True).stdout
     # Each line reads "<library>:<member>: [address] <type> <symbol>".
-    members = [line.split(":")[1] for line in listing.splitlines() if line.endswith(" rust_eh_personality")]
-    for member in members:
-        run([tools["llvm-ar"], "x", library, member], cwd=directory, env=env)
-        run([tools["llvm-objcopy"], "--redefine-sym", "rust_eh_personality=bay_adblock_rust_eh_personality", member],
-            cwd=directory, env=env)
-        run([tools["llvm-ar"], "r", library, member], cwd=directory, env=env)
-        (directory / member).unlink()
+    members = list(dict.fromkeys(line.split(":")[1] for line in listing.splitlines()
+                                 if line.endswith(" rust_eh_personality")))
+    # Each llvm-ar replacement rewrites the whole archive. Batch members within Windows' command line limit.
+    for start in range(0, len(members), 100):
+        batch = members[start:start + 100]
+        try:
+            run([tools["llvm-ar"], "x", library, *batch], cwd=directory, env=env)
+            for member in batch:
+                run([tools["llvm-objcopy"], "--redefine-sym", "rust_eh_personality=bay_adblock_rust_eh_personality",
+                     member], cwd=directory, env=env)
+            run([tools["llvm-ar"], "r", library, *batch], cwd=directory, env=env)
+        finally:
+            for member in batch:
+                (directory / member).unlink(missing_ok=True)
 
 
 LLVM_TOOLS = ("llvm-ar", "llvm-nm", "llvm-objcopy")
