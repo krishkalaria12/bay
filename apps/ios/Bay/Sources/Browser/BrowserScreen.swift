@@ -202,7 +202,7 @@ struct BrowserScreen: View {
         case .link:
           if let link = browser.link { LinkMenu(browser: browser, link: link) }
         case .pin:
-          if let tab = browser.pinTab { PinPanel(browser: browser, tab: tab) }
+          if let tab = browser.pinTab { HeldTabSheet(browser: browser, tab: tab) }
         case .reader:
           ReaderPanel(browser: browser)
         case .inspect:

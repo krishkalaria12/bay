@@ -180,9 +180,9 @@ extension BrowserModel {
     }
   }
 
-  /// The pin sheet for a held tab card. Private and blank tabs have nothing to pin.
+  /// The sheet of a held tab card. A blank tab has nothing to do anything with.
   func showPinMenu(_ tab: BrowserTab) {
-    guard !tab.private, !tab.url.isEmpty else { return }
+    guard !tab.url.isEmpty else { return }
     pinTab = tab
     panel = .pin
   }

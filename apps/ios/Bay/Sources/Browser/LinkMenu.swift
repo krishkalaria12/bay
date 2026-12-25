@@ -74,54 +74,56 @@ struct LinkMenu: View {
         .padding(.horizontal, Space.xs)
         .padding(.bottom, Space.lg)
         .accessibilityIdentifier("link-menu-url")
-      RowGroup {
-        if link.image {
-          ActionRow(strings.t("linkMenu.openImage"), testID: "link-open-tab", icon: .add, action: { open(background: false) })
-          RowDivider()
-          ActionRow(strings.t("linkMenu.copyImage"), testID: "link-image-copy", icon: .copy, action: act { browser.copy(link.url) })
-          RowDivider()
-          ActionRow(strings.t("linkMenu.shareImage"), testID: "link-image-share", icon: .share, action: act { browser.share(link.url) })
-          RowDivider()
-          ActionRow(strings.t("linkMenu.saveImage"), testID: "link-image-save", icon: .download, action: act { browser.saveImage(link.url) })
-        } else {
-          ActionRow(
-            routed.map { strings.t("routes.open", ["name": $0]) } ?? strings.t("linkMenu.openTab"),
-            testID: "link-open-tab", icon: .add, detail: routed == nil ? nil : strings.t("routes.reload"),
-            action: { open(background: false, destination: destinationSpace?.id) })
-          RowDivider()
-          ActionRow(
-            routed.map { strings.t("routes.background", ["name": $0]) } ?? strings.t("linkMenu.openBackground"),
-            testID: "link-open-background", icon: .tabs,
-            action: { open(background: true, destination: destinationSpace?.id) })
-          if routeDomain != nil && app.spaces.count > 1 {
-            RowDivider()
-            ActionRow(strings.t("routes.choose"), testID: "link-choose-space", icon: .globe, choice: true) { choosingSpace = true }
-          }
-          RowDivider()
-          ActionRow(strings.t("linkMenu.copyLink"), testID: "link-copy", icon: .link, action: act { browser.copy(link.url) })
-          RowDivider()
-          ActionRow(strings.t("linkMenu.share"), testID: "link-share", icon: .share, action: act { browser.share(link.url) })
-          RowDivider()
-          ActionRow(
-            resolving ? strings.t("linkMenu.checking") : strings.t("linkMenu.where"), testID: "link-destination", icon: .forward,
-            disabled: resolving, action: resolve)
-        }
-      }
+      // Where the link ends, over the rows so that they stay under the finger that asked.
       if case .some(.some(let destination)) = answer {
         VStack(alignment: .leading, spacing: Space.xs) {
           BayText(strings.t("linkMenu.destination"), variant: .subhead, tone: .muted)
-          Text(verbatim: destination).font(.system(size: TextVariant.body.size)).foregroundColor(BayColor.foreground)
+          Text(verbatim: destination).fieldFont().foregroundColor(BayColor.foreground)
             .textSelection(.enabled)
             .accessibilityIdentifier("link-destination-result")
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(Space.lg)
         .background(BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
-        .padding(.top, Space.md)
+        .padding(.bottom, Space.md)
       } else if case .some(.none) = answer {
         BayText(strings.t("linkMenu.unreachable"), variant: .subhead, tone: .danger)
-          .padding(.top, Space.md)
+          .padding(.bottom, Space.md)
           .accessibilityIdentifier("link-destination-error")
+      }
+      // The likeliest is last, nearest the thumb.
+      RowGroup {
+        if link.image {
+          ActionRow(strings.t("linkMenu.saveImage"), testID: "link-image-save", icon: .download, action: act { browser.saveImage(link.url) })
+          RowDivider()
+          ActionRow(strings.t("linkMenu.shareImage"), testID: "link-image-share", icon: .share, action: act { browser.share(link.url) })
+          RowDivider()
+          ActionRow(strings.t("linkMenu.copyImage"), testID: "link-image-copy", icon: .copy, action: act { browser.copy(link.url) })
+          RowDivider()
+          ActionRow(strings.t("linkMenu.openImage"), testID: "link-open-tab", icon: .add, action: { open(background: false) })
+        } else {
+          ActionRow(
+            resolving ? strings.t("linkMenu.checking") : strings.t("linkMenu.where"), testID: "link-destination", icon: .forward,
+            disabled: resolving, action: resolve)
+          RowDivider()
+          ActionRow(strings.t("linkMenu.share"), testID: "link-share", icon: .share, action: act { browser.share(link.url) })
+          RowDivider()
+          ActionRow(strings.t("linkMenu.copyLink"), testID: "link-copy", icon: .link, action: act { browser.copy(link.url) })
+          if routeDomain != nil && app.spaces.count > 1 {
+            RowDivider()
+            ActionRow(strings.t("routes.choose"), testID: "link-choose-space", icon: .globe, choice: true) { choosingSpace = true }
+          }
+          RowDivider()
+          ActionRow(
+            routed.map { strings.t("routes.background", ["name": $0]) } ?? strings.t("linkMenu.openBackground"),
+            testID: "link-open-background", icon: .tabs,
+            action: { open(background: true, destination: destinationSpace?.id) })
+          RowDivider()
+          ActionRow(
+            routed.map { strings.t("routes.open", ["name": $0]) } ?? strings.t("linkMenu.openTab"),
+            testID: "link-open-tab", icon: .add, detail: routed == nil ? nil : strings.t("routes.reload"),
+            action: { open(background: false, destination: destinationSpace?.id) })
+        }
       }
     }
   }
