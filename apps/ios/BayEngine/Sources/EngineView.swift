@@ -10,7 +10,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// Everything the view reports, on the main thread.
   public var onEvent: ((EngineEvent) -> Void)?
 
-  private func emit(_ event: EngineEvent) {
+  func emit(_ event: EngineEvent) {
     onEvent?(event)
   }
 
@@ -22,29 +22,43 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// universal link; the browser keeps every link here.
   public var appLinks: AppLinks = .app
   /// Bay's own swipe across the page (C5, C6), beside WebKit's edge swipe.
-  private lazy var swipePan = UIPanGestureRecognizer(target: self, action: #selector(swipe(_:)))
+  lazy var swipePan = UIPanGestureRecognizer(target: self, action: #selector(swipe(_:)))
   /// Requests the blocker stopped on this page, each counted once (C2).
-  private var blockedRequests = Set<String>()
-  private lazy var blockedProxy = BayBlockedMessageProxy(view: self)
+  var blockedRequests = Set<String>()
+  lazy var blockedProxy = BayBlockedMessageProxy(view: self)
   /// The page on screen, offered to the user's other Apple devices (C14). Never a private page.
-  private var handoff: NSUserActivity?
-  private lazy var messageProxy = BayPageMessageProxy(view: self)
-  private let refreshControl = UIRefreshControl()
-  private let refreshDrop = RefreshDrop()
+  var handoff: NSUserActivity?
+  lazy var messageProxy = BayPageMessageProxy(view: self)
+  let refreshControl = UIRefreshControl()
+  let refreshDrop = RefreshDrop()
   /// When the current pull to refresh started: the spinner stays at least briefly, so a cached reload doesn't flash it.
-  private var refreshStartedAt: CFTimeInterval = 0
-  private var observations: [NSKeyValueObservation] = []
+  var refreshStartedAt: CFTimeInterval = 0
+  var observations: [NSKeyValueObservation] = []
   /// The page's offset at the last scroll, and how far the person has scrolled it since the last report.
-  private var seenScrollOffset: CGFloat = 0
-  private var userScroll: CGFloat = 0
-  private var lastScrollEmission: CFTimeInterval = 0
-  private var pendingScroll: DispatchWorkItem?
-  private var snapshotURL: URL?
-  private var startedLoading = false
-  private var pendingInitialURL: String?
+  var seenScrollOffset: CGFloat = 0
+  var userScroll: CGFloat = 0
+  var lastScrollEmission: CFTimeInterval = 0
+  var pendingScroll: DispatchWorkItem?
+  var snapshotURL: URL?
+  var startedLoading = false
+  var pendingInitialURL: String?
   public var isLinkPreview = false
   /// The sheet owns this press until it closes. WebKit can also deliver a link tap on finger-up.
   public var presentedLink: String?
+
+  /// One pending dialog, unified as (accepted, prompt value). Alert ignores both, confirm uses accepted, prompt uses both.
+  var pendingPageRequests: [String: (Bool, String?) -> Void] = [:]
+  /// HTTP Basic/Digest challenges held until the shared sheet answers; a nil credential cancels the challenge.
+  var pendingAuthRequests: [String: (URLCredential?) -> Void] = [:]
+  let recovery = RendererRecovery()
+  var recoveryNavigation: WKNavigation?
+  var recoveryToken: Int64?
+  var recoveryTimer: Task<Void, Never>?
+  var drawCheck: Task<Void, Never>?
+  var deferredLoss = false
+  var needsReload = false
+  var safeToRetry = false
+  var nextRequestSafe = false
 
   /// The tab's saved state (B6), restored before its first load; the tab id, or nil for private tabs.
   public var stateKey: String? {
@@ -53,15 +67,15 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
   /// A saved page came back, so `initialUrl` must not load over it.
-  private var restoredState = false
+  var restoredState = false
   /// The page's image long-press watcher (B13) reports `{ type: "image" }`: `ready` once armed, then one report per
   /// bare-image press, so WebKit's own image menu can be kept down while Bay's menu answers.
-  private var imageMenuReady = false
-  private var imagePressAt: Date?
+  var imageMenuReady = false
+  var imagePressAt: Date?
   /// The tab's first navigation became a download, so it has no page; reported as `blank` while that's still so.
-  private var firstNavigationBecameDownload = false
+  var firstNavigationBecameDownload = false
   /// Hosts this view moved from HTTP to HTTPS, with when; an HTTPS page that sends the view straight back keeps HTTP.
-  private var upgradedHosts: [String: Date] = [:]
+  var upgradedHosts: [String: Date] = [:]
 
   /// Private pages use the shared non-persistent store. Set before the first load (React sets props on creation).
   public var isPrivate = false {
@@ -93,7 +107,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
-  private func applyObscuredBottom() {
+  func applyObscuredBottom() {
     if #available(iOS 26, *) {
       webView.obscuredContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: obscuredBottom, right: 0)
     } else {
@@ -183,7 +197,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     fatalError("EngineView is made in code")
   }
 
-  private static func makeWebView(isPrivate: Bool, profile: String, desktopMode: Bool) -> WKWebView {
+  static func makeWebView(isPrivate: Bool, profile: String, desktopMode: Bool) -> WKWebView {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = isPrivate ? BayPrivateBrowsing.dataStore() : BaySpaceProfiles.dataStore(for: profile)
     // Video plays in the page when it asks to (playsinline), as in Safari.
@@ -201,14 +215,14 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// Safari on macOS, at the version this device's Safari shows: what a desktop browser presents (B12).
-  private static let macOSUserAgent: String = {
+  static let macOSUserAgent: String = {
     let parts = UIDevice.current.systemVersion.split(separator: ".")
     let version = "\(parts.first ?? "26").\(parts.count > 1 ? parts[1] : "0")"
     return "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/\(version) Safari/605.1.15"
   }()
 
   /// "Version/26.0 Mobile/15E148 Safari/604.1", with this iOS's major and minor version, as Safari sends.
-  private static let safariUserAgentSuffix: String = {
+  static let safariUserAgentSuffix: String = {
     let parts = UIDevice.current.systemVersion.split(separator: ".")
     let version = "\(parts.first ?? "26").\(parts.count > 1 ? parts[1] : "0")"
     return "Version/\(version) Mobile/15E148 Safari/604.1"
@@ -216,7 +230,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// The page's scriptlets (`##+js`), set before WebKit creates its document so they run in the page's own world ahead
   /// of its scripts. Replaced on every main-frame navigation.
-  private func applyScriptlets(for url: URL) {
+  func applyScriptlets(for url: URL) {
     let controller = webView.configuration.userContentController
     controller.removeAllUserScripts()
     controller.addUserScript(WKUserScript(source: "(async () => {\n\(PageScript.watchActivity.source())\n})();",
@@ -228,7 +242,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     controller.addUserScript(WKUserScript(source: "try{\(script)}catch(e){}", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))
   }
 
-  private func setUpWebView() {
+  func setUpWebView() {
     webView.navigationDelegate = self
     webView.uiDelegate = self
     webView.allowsBackForwardNavigationGestures = swipeMode != .off
@@ -268,7 +282,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     BayContentBlocker.shared.register(self)
   }
 
-  private func replaceWebView() {
+  func replaceWebView() {
     cancelRecovery()
     frames.removeAll()
     safeToRetry = false
@@ -341,7 +355,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// Restores the tab's back/forward history, scroll position and form text saved by a previous view (B6).
-  private func restoreState() {
+  func restoreState() {
     guard let key = stateKey, let state = BayEngineTabStates.load(key: key, profile: profile), !startedLoading else { return }
     webView.interactionState = state
     restoredState = true
@@ -368,7 +382,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
-  private func evaluate(_ script: String, completion: @escaping (Result<String, Error>) -> Void) {
+  func evaluate(_ script: String, completion: @escaping (Result<String, Error>) -> Void) {
     let body = """
       const post = (message) => window.webkit.messageHandlers.bay.postMessage(JSON.stringify(message));
       const value = await (async () => {
@@ -395,7 +409,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// Parses a page message as an image-watcher report (B13); nil for anything else.
-  private func imageMessage(_ text: String) -> [String: Any]? {
+  func imageMessage(_ text: String) -> [String: Any]? {
     guard
       let data = text.data(using: .utf8),
       let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
@@ -433,7 +447,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     webView.reload()
   }
 
-  @objc private func refresh() {
+  @objc func refresh() {
     guard pullToRefreshEnabled, webView.url != nil else {
       endRefresh()
       return
@@ -445,14 +459,14 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     webView.reload()
   }
 
-  private func endRefresh(completed: Bool = false) {
+  func endRefresh(completed: Bool = false) {
     refreshStartedAt = 0
     refreshDrop.finish(completed: completed)
     refreshControl.endRefreshing()
   }
 
   /// Ends a pull to refresh once the reload has run, after the spinner has shown for at least 0.45 s (Android's minimum).
-  private func endRefreshingWhenLoaded() {
+  func endRefreshingWhenLoaded() {
     let started = refreshStartedAt
     guard started > 0, refreshControl.isRefreshing, !webView.isLoading else { return }
     let remaining = 0.45 - (CACurrentMediaTime() - started)
@@ -497,11 +511,11 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// How wide the thumbnail is that the page's edge colours are read from, in points.
-  private static let edgeSampleWidth: CGFloat = 48
+  static let edgeSampleWidth: CGFloat = 48
 
   /// The colour most of two rows of RGBX pixels show, from `row` (the top row first): the pixels are put in coarse bins
   /// and the fullest bin's average is the answer, so a line of text or an icon along the edge doesn't tint it.
-  private static func edgeColor(_ pixels: [UInt8], width: Int, row: Int) -> [Double] {
+  static func edgeColor(_ pixels: [UInt8], width: Int, row: Int) -> [Double] {
     var bins: [Int: (count: Int, red: Int, green: Int, blue: Int)] = [:]
     for y in row..<(row + 2) {
       for x in 0..<width {
@@ -525,7 +539,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
-  private func snapshot(_ done: @escaping (Result<String?, Error>) -> Void) {
+  func snapshot(_ done: @escaping (Result<String?, Error>) -> Void) {
     guard !isSuspended, bounds.width > 0, bounds.height > 0, webView.url != nil else {
       done(.success(nil))
       return
@@ -574,19 +588,19 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
-  private func isWebURL(_ url: URL) -> Bool {
+  func isWebURL(_ url: URL) -> Bool {
     ["http", "https"].contains(url.scheme?.lowercased() ?? "") && url.host?.isEmpty == false
   }
 
   /// A scheme that belongs to another app: tel:, mailto:, maps, an app's own scheme. Web and data schemes stay here.
-  private func isExternalURL(_ url: URL) -> Bool {
+  func isExternalURL(_ url: URL) -> Bool {
     guard let scheme = url.scheme?.lowercased(), !scheme.isEmpty else { return false }
     let inPage: Set<String> = ["http", "https", "about", "javascript", "data", "blob", "file", "ws", "wss", "chrome", "chrome-extension"]
     return !inPage.contains(scheme) && scheme.range(of: "^[a-z][a-z0-9+.-]*$", options: .regularExpression) != nil
   }
 
   /// Asks whether to hand a link to another app, then cancels the page's navigation either way.
-  private func requestExternal(_ url: URL) {
+  func requestExternal(_ url: URL) {
     let id = UUID().uuidString
     pendingPageRequests[id] = { accepted, _ in
       guard accepted else { return }
@@ -595,7 +609,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     emitPageRequest(id: id, kind: .external, message: "", defaultValue: nil, externalUrl: url.absoluteString)
   }
 
-  private func emitState() {
+  func emitState() {
     endRefreshingWhenLoaded()
     updateHandoff()
     // A tab with no page yet whose navigation became a download (a download link typed into a new tab) says so, so it
@@ -639,7 +653,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
-  private func emitScroll() {
+  func emitScroll() {
     let delta = userScroll
     userScroll = 0
     lastScrollEmission = CACurrentMediaTime()
@@ -694,7 +708,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// The rest of a web navigation's policy: tracking parameters and HTTPS first, then the page's blocking rules.
-  private func allowNavigation(_ navigationAction: WKNavigationAction, to url: URL, preferences: WKWebpagePreferences,
+  func allowNavigation(_ navigationAction: WKNavigationAction, to url: URL, preferences: WKWebpagePreferences,
                                decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
     if navigationAction.targetFrame?.isMainFrame == true {
       if (navigationAction.request.httpMethod ?? "GET") == "GET", let replacement = BayTracking.clean(url) ?? httpsUpgrade(url) {
@@ -752,13 +766,13 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// The navigation never finishes as a page: the view stays on the page it started from, or none.
-  private func navigationBecameDownload() {
+  func navigationBecameDownload() {
     emit(.activityChanged)
     if webView.backForwardList.currentItem == nil { firstNavigationBecameDownload = true }
     emitState()
   }
 
-  private func httpsUpgrade(_ url: URL) -> URL? {
+  func httpsUpgrade(_ url: URL) -> URL? {
     guard url.scheme?.lowercased() == "http", let host = url.host?.lowercased(), !BayHTTPS.isLocal(host),
           !BayHTTPS.httpOnlyHosts.contains(host) else { return nil }
     if let upgraded = upgradedHosts[host], Date().timeIntervalSince(upgraded) < 5 {
@@ -775,7 +789,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   /// Falls back to HTTP when an upgraded HTTPS load can't connect; returns true when it did.
-  private func fallBackToHTTP(after error: NSError) -> Bool {
+  func fallBackToHTTP(after error: NSError) -> Bool {
     let failing = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url
     let insecureErrors = [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
                           NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorCannotConnectToHost,
@@ -827,107 +841,6 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     completionHandler(UIContextMenuConfiguration(identifier: nil, previewProvider: nil) { _ in UIMenu(children: []) })
   }
 
-  // MARK: Page requests (I3): alert/confirm/prompt held until the shared sheet answers.
-
-  /// One pending dialog, unified as (accepted, prompt value). Alert ignores both, confirm uses accepted, prompt uses both.
-  private var pendingPageRequests: [String: (Bool, String?) -> Void] = [:]
-  /// HTTP Basic/Digest challenges held until the shared sheet answers; a nil credential cancels the challenge.
-  private var pendingAuthRequests: [String: (URLCredential?) -> Void] = [:]
-
-  public func webView(_ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String,
-               initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping () -> Void) {
-    let id = UUID().uuidString
-    pendingPageRequests[id] = { _, _ in completionHandler() }
-    emitPageRequest(id: id, kind: .alert, message: message, defaultValue: nil)
-  }
-
-  public func webView(_ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String,
-               initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (Bool) -> Void) {
-    let id = UUID().uuidString
-    pendingPageRequests[id] = { accepted, _ in completionHandler(accepted) }
-    emitPageRequest(id: id, kind: .confirm, message: message, defaultValue: nil)
-  }
-
-  public func webView(_ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
-               initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping (String?) -> Void) {
-    let id = UUID().uuidString
-    // WebKit takes the text the page gets: nothing when the sheet is dismissed.
-    pendingPageRequests[id] = { accepted, value in
-      completionHandler(accepted ? (value ?? "") : nil)
-    }
-    emitPageRequest(id: id, kind: .prompt, message: prompt, defaultValue: defaultText)
-  }
-
-  private func emitPageRequest(id: String, kind: PageRequestKind, message: String, defaultValue: String?, realm: String? = nil,
-                               externalUrl: String? = nil, permission: String? = nil) {
-    emit(.pageRequest(PageRequest(
-      id: id, kind: kind, message: String(message.prefix(2000)), defaultValue: defaultValue.map { String($0.prefix(2000)) },
-      realm: realm.flatMap { $0.isEmpty ? nil : String($0.prefix(200)) }, externalUrl: externalUrl.map { String($0.prefix(2048)) },
-      permission: permission, url: webView.url?.absoluteString ?? ""
-    )))
-  }
-
-  /// The server's HTTP sign-in (Basic, Digest or NTLM), answered from the shared sheet. Server-trust challenges keep
-  /// WebKit's own certificate validation.
-  public func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-               completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-    let space = challenge.protectionSpace
-    let signInMethods = [NSURLAuthenticationMethodHTTPBasic, NSURLAuthenticationMethodHTTPDigest, NSURLAuthenticationMethodNTLM]
-    guard signInMethods.contains(space.authenticationMethod) else {
-      completionHandler(.performDefaultHandling, nil)
-      return
-    }
-    let id = UUID().uuidString
-    pendingAuthRequests[id] = { credential in
-      if let credential {
-        completionHandler(.useCredential, credential)
-      } else {
-        completionHandler(.cancelAuthenticationChallenge, nil)
-      }
-    }
-    emitPageRequest(id: id, kind: .auth, message: "", defaultValue: nil, realm: space.realm)
-  }
-
-  public func answerPageRequest(id: String, accepted: Bool, value: String?, username: String?, password: String?) {
-    if let pending = pendingAuthRequests.removeValue(forKey: id) {
-      // Kept for the session so the page's other requests don't ask again, never saved to disk.
-      let credential = accepted ? URLCredential(user: username ?? "", password: password ?? "", persistence: .forSession) : nil
-      pending(credential)
-      return
-    }
-    pendingPageRequests.removeValue(forKey: id)?(accepted, value)
-  }
-
-  /// Camera and microphone (B7): the shared sheet asks before WebKit grants the page access. Location is WebKit's own
-  /// system prompt, which uses the app's `NSLocationWhenInUseUsageDescription`.
-  public func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
-               initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
-               decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-    let permission: String
-
-    switch type {
-    case .camera: permission = "camera"
-    case .microphone: permission = "microphone"
-    case .cameraAndMicrophone: permission = "camera-microphone"
-    @unknown default:
-      decisionHandler(.deny)
-      return
-    }
-    let id = UUID().uuidString
-    pendingPageRequests[id] = { accepted, _ in decisionHandler(accepted ? .grant : .deny) }
-    emitPageRequest(id: id, kind: .permission, message: "", defaultValue: nil, permission: permission)
-  }
-
-  private func cancelPageRequests() {
-    let pending = pendingPageRequests
-    pendingPageRequests.removeAll()
-    for (_, handler) in pending { handler(false, nil) }
-
-    let pendingAuth = pendingAuthRequests
-    pendingAuthRequests.removeAll()
-    for (_, handler) in pendingAuth { handler(nil) }
-  }
-
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
     if fallBackToHTTP(after: error as NSError) { return }
     emitError(error)
@@ -958,7 +871,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     emit(.blockedCount(0))
   }
 
-  private func emitError(_ error: Error) {
+  func emitError(_ error: Error) {
     endRefresh()
     let nativeError = error as NSError
     guard recoveryToken == nil, !needsReload, !deferredLoss, nativeError.code != NSURLErrorCancelled else { return }
@@ -975,7 +888,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   /// Only flags from Bay's isolated world cross the bridge. Each frame owns its
   /// report, so an idle child frame cannot clear an edit in another document.
-  private struct Activity: OptionSet {
+  struct Activity: OptionSet {
     let rawValue: Int
     static let draft = Activity(rawValue: 1)
     static let transfer = Activity(rawValue: 2)
@@ -984,7 +897,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     static let media = Activity(rawValue: 16)
   }
 
-  private var frames: [String: Activity] = [:]
+  var frames: [String: Activity] = [:]
   public var hasDraft: Bool { frames.values.contains { $0.contains(.draft) } }
   public var hasTransfer: Bool { frames.values.contains { $0.contains(.transfer) } || BayDownloads.shared.hasTransfer(in: webView) }
   public var hasCall: Bool {
@@ -993,7 +906,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   public var hasPlayingMedia: Bool { frames.values.contains { $0.contains(.media) } }
   public var hasPictureInPicture: Bool { frames.values.contains { $0.contains(.pip) } }
 
-  private func reportActivity(_ message: WKScriptMessage) {
+  func reportActivity(_ message: WKScriptMessage) {
     guard message.webView === webView, let report = message.body as? [String: Any],
           let frame = report["frame"] as? String else { return }
     var flags: Activity = []
@@ -1007,136 +920,10 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     frames[frame] = flags.isEmpty ? nil : flags
     emit(.activityChanged)
   }
-
-  // MARK: Renderer recovery
-
-  private let recovery = RendererRecovery()
-  private var recoveryNavigation: WKNavigation?
-  private var recoveryToken: Int64?
-  private var recoveryTimer: Task<Void, Never>?
-  private var drawCheck: Task<Void, Never>?
-  private var deferredLoss = false
-  private var needsReload = false
-  private var safeToRetry = false
-  private var nextRequestSafe = false
-
-  private var uptime: Int64 { Int64(CACurrentMediaTime() * 1000) }
-
-  private func cancelRecovery() {
-    recovery.navigate()
-    recoveryTimer?.cancel()
-    drawCheck?.cancel()
-    recoveryNavigation = nil
-    if recoveryToken != nil || deferredLoss || needsReload {
-      recoveryToken = nil
-      deferredLoss = false
-      needsReload = false
-      emit(.renderer(.cancelled))
-    }
-  }
-
-  private func rendererLost() {
-    // WebKit may reclaim several hidden pages together. Do not reload them all
-    // behind the foreground page or run a draw watchdog on an invisible view.
-    if !isActive && !needsReload {
-      recoveryTimer?.cancel()
-      drawCheck?.cancel()
-      recoveryNavigation = nil
-      deferredLoss = true
-      emit(.renderer(.recovering))
-      return
-    }
-    deferredLoss = false
-    let safe = safeToRetry && !hasDraft && !hasTransfer && webView.url.map(isWebURL) == true
-    applyRecovery(recovery.lost(safe: safe, now: uptime))
-  }
-
-  private func applyRecovery(_ step: RendererStep) {
-    guard step.action != .ignore else { return }
-    recoveryTimer?.cancel()
-    switch step.action {
-    case .retry, .wait:
-      if step.action == .retry {
-        drawCheck?.cancel()
-        // A new GET cannot replay a POST, including one buried in restored history.
-        guard safeToRetry, !hasDraft, !hasTransfer, let url = webView.url, isWebURL(url) else {
-          applyRecovery(recovery.lost(safe: false, now: uptime))
-          return
-        }
-        recoveryToken = step.token
-        emit(.renderer(.recovering))
-        recoveryNavigation = webView.load(URLRequest(url: url))
-      }
-      recoveryTimer = Task { [weak self] in
-        do { try await Task.sleep(nanoseconds: UInt64(step.delayMs) * 1_000_000) } catch { return }
-        guard let self, self.recoveryToken == step.token else { return }
-        if !self.isActive {
-          self.deferredLoss = true
-          self.drawCheck?.cancel()
-          return
-        }
-        self.applyRecovery(self.recovery.check(token: step.token, drew: false, now: self.uptime))
-      }
-    case .recovered:
-      recoveryToken = nil
-      recoveryNavigation = nil
-      emit(.renderer(.recovered))
-    case .reload:
-      drawCheck?.cancel()
-      recoveryToken = nil
-      recoveryNavigation = nil
-      webView.stopLoading()
-      guard !needsReload else { return }
-      needsReload = true
-      emit(.renderer(.stopped))
-    case .ignore: break
-    }
-  }
-
-  /// didFinish and estimatedProgress can both succeed for a white, stalled page.
-  /// Require a composited thumbnail with visible contrast from the replacement
-  /// document. The watchdog runs independently if the snapshot itself stalls.
-  private func verifyDraw(_ navigation: WKNavigation) {
-    guard navigation === recoveryNavigation, let token = recoveryToken else { return }
-    drawCheck?.cancel()
-    drawCheck = Task { [weak self, weak navigation] in
-      while !Task.isCancelled {
-        do { try await Task.sleep(nanoseconds: 300_000_000) } catch { return }
-        guard let self, self.recoveryToken == token, self.recoveryNavigation === navigation else { return }
-        guard self.isActive, !self.webView.bounds.isEmpty else { continue }
-        let config = WKSnapshotConfiguration()
-        config.snapshotWidth = 96
-        config.afterScreenUpdates = true
-        guard let image = try? await self.webView.takeSnapshot(configuration: config).cgImage,
-              !Task.isCancelled, self.recoveryToken == token, self.recoveryNavigation === navigation,
-              Self.hasVisibleContent(image) else { continue }
-        self.applyRecovery(self.recovery.check(token: token, drew: true, now: self.uptime))
-        return
-      }
-    }
-  }
-
-  private static func hasVisibleContent(_ image: CGImage) -> Bool {
-    let side = 64
-    var bytes = [UInt8](repeating: 0, count: side * side)
-    return bytes.withUnsafeMutableBytes { buffer in
-      guard let context = CGContext(data: buffer.baseAddress, width: side, height: side, bitsPerComponent: 8,
-        bytesPerRow: side, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
-      context.draw(image, in: CGRect(x: 0, y: 0, width: side, height: side))
-      guard let min = buffer.min(), let max = buffer.max() else { return false }
-      return max - min >= 8
-    }
-  }
-
-  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    guard webView === self.webView else { return }
-    endRefresh()
-    rendererLost()
-  }
 }
 
 /// Holds the view weakly: WebKit's user content controller keeps its message handlers alive.
-private final class BayPageMessageProxy: NSObject, WKScriptMessageHandler {
+final class BayPageMessageProxy: NSObject, WKScriptMessageHandler {
   weak var view: EngineView?
 
   init(view: EngineView) {
@@ -1145,137 +932,5 @@ private final class BayPageMessageProxy: NSObject, WKScriptMessageHandler {
 
   func userContentController(_ userContentController: WKUserContentController, didReceive message: WKScriptMessage) {
     view?.receive(message)
-  }
-}
-
-// MARK: Swipes, Handoff and the blocked count (C5, C6, C14, C2)
-
-extension EngineView {
-  /// Whether `url` is on another site than the page at `current`: hosts without "www." that neither equal nor nest.
-  static func isAnotherSite(_ url: URL, from current: URL?) -> Bool {
-    guard let target = url.host?.lowercased(), !target.isEmpty else { return false }
-    guard let page = current?.host?.lowercased(), !page.isEmpty else { return true }
-    let strip: (String) -> String = { $0.hasPrefix("www.") ? String($0.dropFirst(4)) : $0 }
-    let (a, b) = (strip(target), strip(page))
-    return !(a == b || a.hasSuffix(".\(b)") || b.hasSuffix(".\(a)"))
-  }
-
-  /// Offers the page on screen to the user's other Apple devices (C14); a private page, a hidden tab or no page
-  /// offers nothing.
-  func updateHandoff() {
-    guard isActive, handoffFocused, !isPrivate, let url = webView.url, ["http", "https"].contains(url.scheme?.lowercased() ?? "") else {
-      handoff?.invalidate()
-      handoff = nil
-      return
-    }
-    if handoff == nil { handoff = NSUserActivity(activityType: NSUserActivityTypeBrowsingWeb) }
-    guard let handoff else { return }
-    if handoff.webpageURL != url {
-      handoff.webpageURL = url
-      handoff.title = webView.title
-    }
-    handoff.becomeCurrent()
-  }
-
-  /// Reports every element whose load failed (an image, a script, a frame, a stylesheet), from every frame, in Bay's
-  /// isolated world: DOM events reach every world, the page's own scripts can't see this one.
-  static let failedLoadScript = """
-    (() => {
-      const kinds = { IMG: "image", SCRIPT: "script", IFRAME: "subdocument", LINK: "stylesheet", VIDEO: "media", AUDIO: "media", SOURCE: "media" };
-      window.addEventListener("error", (event) => {
-        const node = event.target;
-        if (!node || node === window || !node.tagName) return;
-        const url = node.currentSrc || node.src || node.href;
-        if (!url) return;
-        try { window.webkit.messageHandlers.bayBlocked.postMessage(JSON.stringify({ url: String(url), type: kinds[node.tagName] || "other" })); } catch (e) {}
-      }, true);
-    })();
-    """
-
-  /// A failed load the filter lists account for is one the blocker stopped (C2); each is counted once per page.
-  func receiveBlocked(_ message: WKScriptMessage) {
-    guard
-      let text = message.body as? String,
-      let object = (try? JSONSerialization.jsonObject(with: Data(text.utf8))) as? [String: Any],
-      let address = object["url"] as? String,
-      let page = webView.url,
-      BayContentBlocker.shared.isBlocking(page),
-      !blockedRequests.contains(address),
-      BayContentBlocker.shared.blocks(address, source: page.absoluteString, type: object["type"] as? String ?? "other")
-    else { return }
-    blockedRequests.insert(address)
-    emit(.blockedCount(blockedRequests.count))
-  }
-
-  // Bay's swipe: anywhere on the page, and past the first and last page of the tab's history at the edges. WebKit's
-  // own edge swipe still moves through the history where there is one.
-
-  override public func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
-    guard recognizer === swipePan, let pan = recognizer as? UIPanGestureRecognizer else {
-      return super.gestureRecognizerShouldBegin(recognizer)
-    }
-    let velocity = pan.velocity(in: webView)
-    guard swipeMode != .off, abs(velocity.x) > abs(velocity.y) * 2 else { return false }
-    let start = pan.location(in: webView).x
-    let width = webView.bounds.width
-    let rightwards = velocity.x > 0
-    let fromEdge = rightwards ? start < 24 : start > width - 24
-    // At the edges, WebKit's own swipe takes over wherever there is a page to go to.
-    if fromEdge { return rightwards ? !webView.canGoBack : !webView.canGoForward }
-    return swipeMode == .anywhere
-  }
-
-  public func gestureRecognizer(_ recognizer: UIGestureRecognizer, shouldRecognizeSimultaneouslyWith other: UIGestureRecognizer) -> Bool {
-    recognizer === swipePan && other === webView.scrollView.panGestureRecognizer
-  }
-
-  @objc func swipe(_ pan: UIPanGestureRecognizer) {
-    let width = max(webView.bounds.width, 1)
-    let translation = pan.translation(in: self).x
-    let back = translation > 0
-    let possible = back ? webView.canGoBack : webView.canGoForward
-    switch pan.state {
-    case .changed:
-      // The page follows the finger, holding back where the swipe would leave the tab (or do nothing) rather than
-      // move through its history.
-      webView.transform = CGAffineTransform(translationX: possible ? translation : translation * 0.3, y: 0)
-    case .ended, .cancelled, .failed:
-      let velocity = pan.velocity(in: self).x
-      let far = abs(translation) > width * 0.35
-      let flicked = abs(translation) > 30 && abs(velocity) > 500 && translation * velocity > 0
-      let committed = pan.state == .ended && (far || flicked)
-      guard committed else {
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.webView.transform = .identity }
-        return
-      }
-      UIImpactFeedbackGenerator(style: .medium).impactOccurred()
-      if possible {
-        UIView.animate(withDuration: 0.18, animations: {
-          self.webView.transform = CGAffineTransform(translationX: back ? width : -width, y: 0)
-          self.webView.alpha = 0
-        }, completion: { _ in
-          _ = back ? self.webView.goBack() : self.webView.goForward()
-          self.webView.transform = .identity
-          UIView.animate(withDuration: 0.2) { self.webView.alpha = 1 }
-        })
-      } else {
-        UIView.animate(withDuration: 0.25, delay: 0, usingSpringWithDamping: 1, initialSpringVelocity: 0) { self.webView.transform = .identity }
-        emit(.swipedPast(back ? .firstPage : .lastPage))
-      }
-    default:
-      break
-    }
-  }
-}
-
-private final class BayBlockedMessageProxy: NSObject, WKScriptMessageHandler {
-  weak var view: EngineView?
-
-  init(view: EngineView) {
-    self.view = view
-  }
-
-  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
-    view?.receiveBlocked(message)
   }
 }
