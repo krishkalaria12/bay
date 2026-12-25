@@ -596,6 +596,11 @@ impl BrowserStore {
         super::pins::pin_badges(&lock(&self.state).data, &space_id)
     }
 
+    /// The pinned tabs at the top of the search sheet.
+    pub fn search_pins(&self, space_id: String) -> Vec<super::pins::SearchPin> {
+        super::pins::search_pins(&lock(&self.state).data, &space_id)
+    }
+
     pub fn folder_preview(
         &self,
         space_id: String,
