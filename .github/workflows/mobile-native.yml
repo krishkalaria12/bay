@@ -171,6 +171,9 @@ jobs:
       - name: Build
         working-directory: apps/android
         run: ./gradlew :app:assembleDebug --no-daemon
+      - name: Unit tests
+        working-directory: apps/android
+        run: ./gradlew :app:testDebugUnitTest :core:designsystem:testDebugUnitTest :engine:testDebugUnitTest --no-daemon
 
   ios:
     name: iOS app
