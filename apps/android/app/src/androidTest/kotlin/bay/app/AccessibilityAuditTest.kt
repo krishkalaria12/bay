@@ -61,7 +61,7 @@ class AccessibilityAuditTest {
         .setSuppressingResultMatcher(matchesViews(engineViews))
 
     @Test
-    fun shortSearchSheetEndsAtLastRow() {
+    fun bestMatchStandsOnTheField() {
         openSearchCard()
         // GitHub has no remote suggestion endpoint. With no matching history this leaves exactly one row.
         tag("address-input").performTextReplacement("!gh ")
@@ -70,8 +70,9 @@ class AccessibilityAuditTest {
         await("suggestion-0")
         tag("suggestion-1").assertDoesNotExist()
         val row = tag("suggestion-0").getUnclippedBoundsInRoot()
-        val sheet = tag("search-sheet").getUnclippedBoundsInRoot()
-        assertEquals(8f, (sheet.bottom - row.bottom).value, 1f)
+        // As tall as the field it ends.
+        val field = tag("private-toggle").getUnclippedBoundsInRoot()
+        assertEquals(8f, (field.top - row.bottom).value, 1f)
     }
 
     @Test
@@ -255,7 +256,7 @@ class AccessibilityAuditTest {
     }
 
     @Test
-    fun editingAddressRestoresSiteControlsOnClear() {
+    fun untouchedAddressOffersItsPage() {
         openSearchCard()
         tag("address-input").performTextReplacement("https://example.com")
         tag("address-input").performImeAction()
@@ -263,13 +264,16 @@ class AccessibilityAuditTest {
         tag("bar-more").performClick()
         await("page-menu-url")
         tag("page-menu-url").performClick()
-        await("search-site-settings")
-        await("page-zoom-in")
+        await("search-this-page")
+        tag("search-site-share").assertExists()
+        tag("search-site-copy").performClick()
+        tag("search-site-copy").assertContentDescriptionContains("Copied")
         tag("address-input").performTextReplacement(">reader")
         await("search-command-reader")
-        tag("search-site-settings").assertDoesNotExist()
+        tag("search-this-page").assertDoesNotExist()
         tag("clear-address").performClick()
-        await("search-site-settings")
+        rule.waitUntil(5_000) { !exists("search-command-reader") }
+        tag("search-this-page").assertDoesNotExist()
     }
 
     @Test
