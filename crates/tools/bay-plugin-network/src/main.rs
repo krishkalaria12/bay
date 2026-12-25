@@ -1,4 +1,4 @@
-//! The macOS app's network helper. bay-runtime's `plugin_net` starts one for each plugin stream.
+//! The macOS app's network helper. bay-runtime's `plugin_net` starts one persistent helper per plugin generation.
 
 fn main() {
     let args: Vec<_> = std::env::args_os().skip(1).collect();

@@ -1,51 +1,85 @@
-//! Per-generation pull streams. Each transport has its own trusted helper and
-//! two bounded queues. Dropping a handle closes the queues and kills the helper,
-//! including in-flight DNS/TLS and a writer blocked on a slow peer.
+//! Per-generation pull streams multiplexed over one persistent trusted helper.
+//! Stopping or dropping a generation kills and reaps its helper immediately,
+//! tearing down every active socket, keep-alive connection, and in-flight request.
 use crate::plugin_resources::caught;
 use bay_plugins::{
     lock,
     manifest::Manifest,
-    network::{self, MAX_FRAME, Open},
+    network::{
+        self, BrokerEvent, CREDIT_REPLENISH, Command as BrokerCommand, MAX_FRAME, MAX_SOCKETS,
+        MAX_STREAMS, Open, STREAM_WINDOW, WRITE_QUEUE,
+    },
 };
 use serde_json::{Value, json};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, VecDeque},
     io::{BufRead, BufReader, Read, Write},
     path::PathBuf,
     process::{Child, Command, Stdio},
     sync::{
-        Arc, Mutex, MutexGuard, TryLockError,
+        Arc, Condvar, Mutex, TryLockError,
         atomic::{AtomicBool, Ordering},
-        mpsc::{self, Receiver, SyncSender, TryRecvError},
+        mpsc::{self, SyncSender, TrySendError},
     },
     thread,
 };
+
+const MAX_QUEUED_EVENTS: usize = STREAM_WINDOW + 4;
+const WRITE_CHANNEL_CAPACITY: usize = MAX_STREAMS * (WRITE_QUEUE + 4);
 
 #[derive(Default)]
 pub struct Network {
     helper: Option<PathBuf>,
     stopped: AtomicBool,
-    streams: Mutex<Streams>,
+    state: Arc<Mutex<State>>,
+    broker_ready: Arc<Condvar>,
+}
+
+impl Drop for Network {
+    fn drop(&mut self) {
+        self.stop();
+    }
 }
 
 #[derive(Default)]
-struct Streams {
-    next: u64,
+struct State {
+    next_stream: u64,
+    next_broker: u64,
     opening: usize,
+    opening_sockets: usize,
+    launching_broker: bool,
+    broker: Option<Arc<Broker>>,
     active: HashMap<u64, Stream>,
 }
 
-struct Stream {
-    child: Arc<Mutex<Child>>,
-    events: Receiver<Value>,
-    writes: SyncSender<Vec<u8>>,
+struct Broker {
+    id: u64,
     pid: u32,
-    transport: &'static str,
-    readonly: bool,
+    child: Arc<Mutex<Child>>,
+    writes: SyncSender<Vec<u8>>,
+    alive: Arc<AtomicBool>,
 }
 
-impl Drop for Stream {
-    fn drop(&mut self) {
+impl Broker {
+    fn is_alive(&self) -> bool {
+        if !self.alive.load(Ordering::Acquire) {
+            return false;
+        }
+        let mut child = match self.child.try_lock() {
+            Ok(child) => child,
+            Err(TryLockError::Poisoned(e)) => e.into_inner(),
+            // The reader's Reaper or a concurrent kill is ending the helper.
+            Err(TryLockError::WouldBlock) => return false,
+        };
+        let running = matches!(child.try_wait(), Ok(None));
+        if !running {
+            self.alive.store(false, Ordering::Release);
+        }
+        running
+    }
+
+    fn kill(&self) {
+        self.alive.store(false, Ordering::Release);
         let mut child = match self.child.try_lock() {
             Ok(child) => child,
             Err(TryLockError::Poisoned(e)) => e.into_inner(),
@@ -53,6 +87,49 @@ impl Drop for Stream {
             Err(TryLockError::WouldBlock) => return,
         };
         let _ = child.kill();
+    }
+}
+
+impl Drop for Broker {
+    fn drop(&mut self) {
+        self.kill();
+    }
+}
+
+struct Stream {
+    broker_id: u64,
+    pid: u32,
+    transport: &'static str,
+    readonly: bool,
+    events: VecDeque<Value>,
+    disconnected: bool,
+    finished: bool,
+    consumed_since_credit: usize,
+    write_credits: usize,
+}
+
+impl Stream {
+    fn new(broker: &Broker, readonly: bool, transport: &'static str) -> Self {
+        Self {
+            broker_id: broker.id,
+            pid: broker.pid,
+            readonly,
+            transport,
+            events: VecDeque::new(),
+            disconnected: false,
+            finished: false,
+            consumed_since_credit: 0,
+            write_credits: WRITE_QUEUE,
+        }
+    }
+}
+
+fn transport_name(open: &Open) -> &'static str {
+    match open {
+        Open::Fetch { .. } => "HTTP stream",
+        Open::Tcp(_) => "TCP socket",
+        Open::Local(_) => "Local socket",
+        Open::WebSocket(_) => "WebSocket",
     }
 }
 
@@ -67,15 +144,54 @@ impl Drop for Reaper {
     }
 }
 
+struct DisconnectOnExit {
+    broker_id: u64,
+    alive: Arc<AtomicBool>,
+    state: Arc<Mutex<State>>,
+    ready: Arc<Condvar>,
+}
+
+impl Drop for DisconnectOnExit {
+    fn drop(&mut self) {
+        self.alive.store(false, Ordering::Release);
+        let mut state = lock(&self.state);
+        mark_broker_dead(&mut state, self.broker_id);
+        self.ready.notify_all();
+    }
+}
+
+fn mark_broker_dead(state: &mut State, broker_id: u64) {
+    if state.broker.as_ref().is_some_and(|b| b.id == broker_id) {
+        state.broker = None;
+    }
+    for stream in state.active.values_mut() {
+        if stream.broker_id == broker_id {
+            stream.disconnected = true;
+        }
+    }
+}
+
+fn encode_command(cmd: &BrokerCommand) -> Result<Vec<u8>, String> {
+    let mut frame = serde_json::to_vec(cmd).map_err(|_| "Invalid network request")?;
+    frame.push(b'\n');
+    if frame.len() as u64 > MAX_FRAME {
+        return Err("Network request too large".into());
+    }
+    Ok(frame)
+}
+
 impl Network {
     /// The app always uses the bundled helper. CLI integration tests can point at
     /// the exact cargo-built binary without consulting PATH or the environment.
     pub fn with_helper(helper: PathBuf) -> Self {
         Self {
             helper: Some(helper),
-            ..Self::default()
+            stopped: AtomicBool::new(false),
+            state: Arc::default(),
+            broker_ready: Arc::default(),
         }
     }
+
     fn executable(&self) -> Result<PathBuf, String> {
         if let Some(path) = &self.helper {
             return Ok(path.clone());
@@ -89,79 +205,205 @@ impl Network {
                 .join(if cfg!(windows) { "bay.exe" } else { "bay" })
         })
     }
+
     pub fn count(&self) -> usize {
-        lock(&self.streams).active.len()
+        lock(&self.state).active.len()
     }
+
     pub(crate) fn diagnostics(&self) -> Vec<String> {
-        let streams = lock(&self.streams);
-        let mut rows = streams
+        let state = lock(&self.state);
+        let mut rows = state
             .active
             .iter()
             .map(|(id, s)| format!("{} #{id} · helper PID {}", s.transport, s.pid))
             .collect::<Vec<_>>();
         rows.sort();
-        if streams.opening > 0 {
-            rows.push(format!("{} network helpers launching", streams.opening));
+        if state.opening > 0 {
+            rows.push(format!("{} network helpers launching", state.opening));
         }
         rows
     }
 
     pub fn stop(&self) {
         self.stopped.store(true, Ordering::Release);
-        lock(&self.streams).active.clear();
+        let broker = {
+            let mut state = lock(&self.state);
+            state.active.clear();
+            state.broker.take()
+        };
+        self.broker_ready.notify_all();
+        if let Some(broker) = broker {
+            broker.kill();
+        }
     }
 
     // Keep the UI free to stop the generation even during a slow process launch.
-    // A helper cannot make a connection until it receives the first frame.
-    fn open(
+    // A helper cannot make a connection until it receives an Open frame.
+    fn open_with(
         &self,
-        mut state: MutexGuard<'_, Streams>,
-        first: Vec<u8>,
-        start: impl FnOnce() -> Result<Stream, String>,
+        open: Open,
+        start_broker: impl Fn(u64, Arc<Mutex<State>>, Arc<Condvar>) -> Result<Arc<Broker>, String>,
     ) -> Result<Value, String> {
-        state.opening += 1;
-        drop(state);
-        let stream = caught(start);
-        let mut state = lock(&self.streams);
-        state.opening -= 1;
-        let stream = stream?;
-        if self.stopped.load(Ordering::Acquire) {
-            return Err("Network stopped".into());
+        let is_socket = !matches!(open, Open::Fetch { .. });
+        let (handle, frame, stream_template) = {
+            let mut state = lock(&self.state);
+            if self.stopped.load(Ordering::Acquire) {
+                return Err("Network stopped".into());
+            }
+            let active_sockets = state.active.values().filter(|s| !s.readonly).count();
+            if state.active.len() + state.opening >= MAX_STREAMS
+                || (is_socket && active_sockets + state.opening_sockets >= MAX_SOCKETS)
+            {
+                return Err("Too many network streams".into());
+            }
+            state.next_stream += 1;
+            let id = state.next_stream;
+            let readonly = !is_socket;
+            let transport = transport_name(&open);
+            let frame = encode_command(&BrokerCommand::Open { id, open })?;
+            state.opening += 1;
+            if is_socket {
+                state.opening_sockets += 1;
+            }
+            (id, frame, (readonly, transport))
+        };
+
+        let release_opening = |state: &mut State| {
+            state.opening -= 1;
+            if is_socket {
+                state.opening_sockets -= 1;
+            }
+        };
+
+        for attempt in 0..2 {
+            let mut state = lock(&self.state);
+            while state.launching_broker && !self.stopped.load(Ordering::Acquire) {
+                state = self
+                    .broker_ready
+                    .wait(state)
+                    .unwrap_or_else(|e| e.into_inner());
+            }
+            if self.stopped.load(Ordering::Acquire) {
+                release_opening(&mut state);
+                return Err("Network stopped".into());
+            }
+
+            let broker = if let Some(existing) = state.broker.clone() {
+                if existing.is_alive() {
+                    Some(existing)
+                } else {
+                    mark_broker_dead(&mut state, existing.id);
+                    None
+                }
+            } else {
+                None
+            };
+
+            let broker = match broker {
+                Some(broker) => broker,
+                None => {
+                    state.launching_broker = true;
+                    state.next_broker += 1;
+                    let broker_id = state.next_broker;
+                    drop(state);
+
+                    let started = caught(|| {
+                        start_broker(broker_id, self.state.clone(), self.broker_ready.clone())
+                    });
+
+                    state = lock(&self.state);
+                    state.launching_broker = false;
+                    self.broker_ready.notify_all();
+
+                    match started {
+                        Ok(broker) => {
+                            if self.stopped.load(Ordering::Acquire) {
+                                release_opening(&mut state);
+                                drop(state);
+                                broker.kill();
+                                return Err("Network stopped".into());
+                            }
+                            state.broker = Some(broker.clone());
+                            broker
+                        }
+                        Err(err) => {
+                            release_opening(&mut state);
+                            return Err(err);
+                        }
+                    }
+                }
+            };
+
+            let (readonly, transport) = stream_template;
+            state
+                .active
+                .insert(handle, Stream::new(&broker, readonly, transport));
+
+            match broker.writes.try_send(frame.clone()) {
+                Ok(()) => {
+                    release_opening(&mut state);
+                    return Ok(json!({"handle": handle}));
+                }
+                Err(TrySendError::Disconnected(_)) => {
+                    state.active.remove(&handle);
+                    mark_broker_dead(&mut state, broker.id);
+                    drop(state);
+                    broker.kill();
+                    if attempt == 0 {
+                        continue;
+                    }
+                    let mut state = lock(&self.state);
+                    release_opening(&mut state);
+                    return Err("Network helper stopped".into());
+                }
+                Err(TrySendError::Full(_)) => {
+                    state.active.remove(&handle);
+                    release_opening(&mut state);
+                    return Err("Network helper stopped".into());
+                }
+            }
         }
-        stream
-            .writes
-            .try_send(first)
-            .map_err(|_| "Network helper stopped")?;
-        state.next += 1;
-        let handle = state.next;
-        state.active.insert(handle, stream);
-        Ok(json!({"handle":handle}))
+
+        let mut state = lock(&self.state);
+        release_opening(&mut state);
+        Err("Network helper stopped".into())
     }
 
     pub fn call(&self, manifest: &Manifest, method: &str, args: Value) -> Result<Value, String> {
-        let mut state = lock(&self.streams);
         if self.stopped.load(Ordering::Acquire) {
             return Err("Network stopped".into());
         }
         if !matches!(method, "network.read" | "network.cancel" | "network.write") {
             let open = Open::check(manifest, method, args)?;
-            if state.active.len() + state.opening >= 4 {
-                return Err("Too many network streams".into());
-            }
-            let mut first = serde_json::to_vec(&open).map_err(|_| "Invalid network request")?;
-            first.push(b'\n');
-            if first.len() as u64 > MAX_FRAME {
-                return Err("Network request too large".into());
-            }
             let path = self.executable()?;
-            return self.open(state, first, || Stream::start(path, &open));
+            return self.open_with(open, |id, state, ready| {
+                Broker::start(id, path.clone(), state, ready)
+            });
         }
+
         let handle = args["handle"].as_u64().ok_or("Missing network handle")?;
-        let stream = state.active.get(&handle).ok_or("Unknown network handle")?;
+        let mut state = lock(&self.state);
+        if self.stopped.load(Ordering::Acquire) {
+            return Err("Network stopped".into());
+        }
+
         match method {
             "network.write" => {
-                if stream.readonly {
+                let (broker_id, readonly, disconnected, finished, write_credits) = {
+                    let stream = state.active.get(&handle).ok_or("Unknown network handle")?;
+                    (
+                        stream.broker_id,
+                        stream.readonly,
+                        stream.disconnected,
+                        stream.finished,
+                        stream.write_credits,
+                    )
+                };
+                if readonly {
                     return Err("Fetch streams are read-only".into());
+                }
+                if disconnected || finished || write_credits == 0 {
+                    return Err("Network write queue full or closed".into());
                 }
                 let data = args["data"].as_str().ok_or("Missing network data")?;
                 let text = args
@@ -172,40 +414,105 @@ impl Network {
                 if text && std::str::from_utf8(&bytes).is_err() {
                     return Err("Invalid UTF-8".into());
                 }
-                let mut frame = json!({"data":data,"text":text}).to_string().into_bytes();
-                frame.push(b'\n');
-                stream
+                let frame = encode_command(&BrokerCommand::Write {
+                    id: handle,
+                    data: data.to_owned(),
+                    text,
+                })?;
+                let broker = state
+                    .broker
+                    .as_ref()
+                    .filter(|b| b.id == broker_id)
+                    .ok_or("Network write queue full or closed")?;
+                broker
                     .writes
                     .try_send(frame)
                     .map_err(|_| "Network write queue full or closed")?;
+                if let Some(stream) = state.active.get_mut(&handle) {
+                    stream.write_credits -= 1;
+                }
                 Ok(json!(true))
             }
             "network.cancel" => {
-                state.active.remove(&handle);
+                let stream = state
+                    .active
+                    .remove(&handle)
+                    .ok_or("Unknown network handle")?;
+                if let Some(broker) = state.broker.as_ref().filter(|b| b.id == stream.broker_id)
+                    && let Ok(frame) = encode_command(&BrokerCommand::Close { id: handle })
+                    && matches!(broker.writes.try_send(frame), Err(TrySendError::Full(_)))
+                {
+                    // A wedged helper cannot process Close: kill it so cancellation always revokes sockets.
+                    let broker = state.broker.take();
+                    mark_broker_dead(&mut state, stream.broker_id);
+                    drop(state);
+                    if let Some(broker) = broker {
+                        broker.kill();
+                    }
+                }
                 Ok(json!(true))
             }
-            _ => match stream.events.try_recv() {
-                Ok(event) => {
-                    if event["done"] == true || event.get("error").is_some() {
+            _ => {
+                let (popped, disconnected, credit_to_send) = {
+                    let stream = state
+                        .active
+                        .get_mut(&handle)
+                        .ok_or("Unknown network handle")?;
+                    if let Some(event) = stream.events.pop_front() {
+                        let terminal = event["done"] == true || event.get("error").is_some();
+                        let credit = if !terminal && !stream.finished && !stream.disconnected {
+                            stream.consumed_since_credit += 1;
+                            if stream.consumed_since_credit >= CREDIT_REPLENISH {
+                                let n = stream.consumed_since_credit;
+                                stream.consumed_since_credit = 0;
+                                Some((stream.broker_id, n))
+                            } else {
+                                None
+                            }
+                        } else {
+                            None
+                        };
+                        (Some((event, terminal)), false, credit)
+                    } else {
+                        (None, stream.disconnected, None)
+                    }
+                };
+
+                if let Some((broker_id, n)) = credit_to_send
+                    && let Some(broker) = state.broker.as_ref().filter(|b| b.id == broker_id)
+                    && let Ok(frame) = encode_command(&BrokerCommand::Credit { id: handle, n })
+                {
+                    let _ = broker.writes.try_send(frame);
+                }
+
+                match popped {
+                    Some((event, terminal)) => {
+                        if terminal {
+                            state.active.remove(&handle);
+                        }
+                        if let Some(error) = event["error"].as_str() {
+                            return Err(error.to_string());
+                        }
+                        Ok(event)
+                    }
+                    None if disconnected => {
                         state.active.remove(&handle);
+                        Err("Network helper stopped".into())
                     }
-                    if let Some(error) = event["error"].as_str() {
-                        return Err(error.to_string());
-                    }
-                    Ok(event)
+                    None => Ok(json!({"pending": true})),
                 }
-                Err(TryRecvError::Empty) => Ok(json!({"pending":true})),
-                Err(TryRecvError::Disconnected) => {
-                    state.active.remove(&handle);
-                    Err("Network helper stopped".into())
-                }
-            },
+            }
         }
     }
 }
 
-impl Stream {
-    fn start(path: PathBuf, open: &Open) -> Result<Self, String> {
+impl Broker {
+    fn start(
+        id: u64,
+        path: PathBuf,
+        state: Arc<Mutex<State>>,
+        ready: Arc<Condvar>,
+    ) -> Result<Arc<Self>, String> {
         let mut cmd = Command::new(path);
         cmd.arg("--internal-plugin-network").env_clear();
         #[cfg(windows)]
@@ -227,25 +534,28 @@ impl Stream {
         let output = child.stdout.take().expect("piped output");
         let pid = child.id();
         let child = Arc::new(Mutex::new(child));
-        let (send, events) = mpsc::sync_channel(4);
-        let (writes, queue) = mpsc::sync_channel::<Vec<u8>>(4);
-        let stream = Self {
-            child: child.clone(),
-            events,
-            writes,
+        let alive = Arc::new(AtomicBool::new(true));
+        let (writes, queue) = mpsc::sync_channel::<Vec<u8>>(WRITE_CHANNEL_CAPACITY);
+        let broker = Arc::new(Self {
+            id,
             pid,
-            readonly: matches!(open, Open::Fetch { .. }),
-            transport: match open {
-                Open::Fetch { .. } => "HTTP stream",
-                Open::Tcp(_) => "TCP socket",
-                Open::Local(_) => "Local socket",
-                Open::WebSocket(_) => "WebSocket",
-            },
+            child: child.clone(),
+            writes,
+            alive: alive.clone(),
+        });
+
+        let disconnect = DisconnectOnExit {
+            broker_id: id,
+            alive: alive.clone(),
+            state: state.clone(),
+            ready,
         };
         let reaper = Reaper(child);
         thread::Builder::new()
             .name("plugin-network-read".into())
             .spawn(move || {
+                // Reverse drop order: Reaper kills & reaps first, then DisconnectOnExit notifies state.
+                let _disconnect = disconnect;
                 let _reaper = reaper;
                 let mut reader = BufReader::new(output);
                 loop {
@@ -257,26 +567,53 @@ impl Stream {
                     {
                         break;
                     }
-                    let Ok(value) = serde_json::from_slice::<Value>(&line) else {
+                    let Ok(event) = serde_json::from_slice::<BrokerEvent>(&line) else {
                         break;
                     };
-                    if send.send(value).is_err() {
-                        break;
+                    let mut guard = lock(&state);
+                    match event {
+                        BrokerEvent::WriteAck { id: stream_id } => {
+                            if let Some(stream) = guard.active.get_mut(&stream_id)
+                                && stream.broker_id == id
+                            {
+                                stream.write_credits = (stream.write_credits + 1).min(WRITE_QUEUE);
+                            }
+                        }
+                        BrokerEvent::Event {
+                            id: stream_id,
+                            payload,
+                        } => {
+                            if let Some(stream) = guard.active.get_mut(&stream_id)
+                                && stream.broker_id == id
+                            {
+                                if stream.events.len() >= MAX_QUEUED_EVENTS {
+                                    break;
+                                }
+                                if payload["done"] == true || payload.get("error").is_some() {
+                                    stream.finished = true;
+                                }
+                                stream.events.push_back(payload);
+                            }
+                        }
                     }
                 }
             })
             .map_err(|_| "Cannot start network reader")?;
+
+        let alive_writer = alive;
         thread::Builder::new()
             .name("plugin-network-write".into())
             .spawn(move || {
                 for frame in queue {
                     if input.write_all(&frame).is_err() {
+                        alive_writer.store(false, Ordering::Release);
                         return;
                     }
                 }
             })
             .map_err(|_| "Cannot start network writer")?;
-        Ok(stream)
+
+        Ok(broker)
     }
 }
 
@@ -286,7 +623,7 @@ mod tests {
     use crate::plugin_resources::tests::{assert_exits, poison};
     use std::time::{Duration, Instant};
 
-    /// A stand-in helper that answers its first frame, then runs until it is killed.
+    /// A stand-in helper that answers each multiplexed Open frame, then stays alive until killed.
     fn network() -> (tempfile::TempDir, Network, Manifest) {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("helper");
@@ -298,7 +635,9 @@ mod tests {
                 "test",
             ])
             .arg(&path)
-            .arg("#!/bin/sh\nread -r open; echo '{\"status\":200}'; exec /bin/sleep 30")
+            .arg(
+                "#!/bin/sh\nwhile IFS= read -r line; do id=$(printf '%s' \"$line\" | sed -n 's/.*\"id\":\\([0-9][0-9]*\\).*/\\1/p'); [ -n \"$id\" ] && printf '{\"kind\":\"event\",\"id\":%s,\"payload\":{\"status\":200}}\\n' \"$id\"; done",
+            )
             .status()
             .unwrap();
         assert!(written.success());
@@ -339,10 +678,11 @@ mod tests {
         let (_dir, network, manifest) = network();
         let first = fetch(&network, &manifest).unwrap();
         let (child, pid) = {
-            let state = lock(&network.streams);
-            (state.active[&1].child.clone(), state.active[&1].pid)
+            let state = lock(&network.state);
+            let broker = state.broker.as_ref().unwrap();
+            (broker.child.clone(), broker.pid)
         };
-        poison(&network.streams);
+        poison(&network.state);
         poison(&child);
         assert_eq!(network.count(), 1);
         assert_eq!(network.diagnostics().len(), 1);
@@ -350,6 +690,8 @@ mod tests {
         let second = fetch(&network, &manifest).unwrap();
         assert_answers(&network, &manifest, &second);
         assert_eq!(network.count(), 2);
+        // Both streams share the exact same persistent helper process.
+        assert_eq!(lock(&network.state).broker.as_ref().unwrap().pid, pid);
         network.stop();
         assert_eq!(network.count(), 0);
         assert_exits(pid);
@@ -359,10 +701,19 @@ mod tests {
     #[test]
     fn a_panic_while_launching_frees_the_slot() {
         let (_dir, network, manifest) = network();
-        for _ in 0..5 {
+        for _ in 0..=MAX_STREAMS {
             assert!(
                 network
-                    .open(lock(&network.streams), vec![], || panic!("while launching"))
+                    .open_with(
+                        Open::Fetch {
+                            url: "https://example.org".into(),
+                            method: "GET".into(),
+                            headers: vec![],
+                            data: None,
+                            hosts: vec!["https://example.org".into()],
+                        },
+                        |_, _, _| panic!("while launching"),
+                    )
                     .is_err()
             );
         }
@@ -387,14 +738,26 @@ mod tests {
     #[test]
     fn diagnostic_handles_omit_endpoints_and_vanish_on_stop() {
         let network = Network::default();
+        let broker = Broker::start(
+            1,
+            "/usr/bin/true".into(),
+            network.state.clone(),
+            network.broker_ready.clone(),
+        )
+        .unwrap();
         for (id, open) in [
             (1, Open::WebSocket("private".into())),
             (2, Open::Local("private".into())),
             (3, Open::Tcp("private".into())),
         ] {
-            // No request is sent. This stand-in exits without opening sockets.
-            let stream = Stream::start("/usr/bin/true".into(), &open).unwrap();
-            network.streams.lock().unwrap().active.insert(id, stream);
+            network.state.lock().unwrap().active.insert(
+                id,
+                Stream::new(
+                    &broker,
+                    matches!(open, Open::Fetch { .. }),
+                    transport_name(&open),
+                ),
+            );
         }
         let rows = network.diagnostics().join(" ");
         assert!(

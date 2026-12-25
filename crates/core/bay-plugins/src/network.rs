@@ -13,6 +13,16 @@ use url::Url;
 pub const CHUNK: usize = 32 * 1024;
 pub const MAX_FRAME: u64 = 256 * 1024;
 pub const MAX_RESPONSE: u64 = 16 * 1024 * 1024;
+/// Maximum concurrent streams multiplexed over one plugin generation's network helper.
+pub const MAX_STREAMS: usize = 16;
+/// Maximum concurrent bidirectional sockets (WebSocket, TCP, local) per generation.
+pub const MAX_SOCKETS: usize = 4;
+/// Per-stream event credits granted before the parent replenishes them.
+pub const STREAM_WINDOW: usize = 16;
+/// Parent replenishes credits once this many non-terminal events have been read.
+pub const CREDIT_REPLENISH: usize = STREAM_WINDOW / 2;
+/// Per-stream bounded in-flight write queue between parent and helper.
+pub const WRITE_QUEUE: usize = 4;
 
 #[derive(Serialize, Deserialize)]
 pub enum Open {
@@ -26,6 +36,35 @@ pub enum Open {
     WebSocket(String),
     Tcp(String),
     Local(String),
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", deny_unknown_fields)]
+pub enum Command {
+    Open {
+        id: u64,
+        open: Open,
+    },
+    Write {
+        id: u64,
+        data: String,
+        #[serde(default)]
+        text: bool,
+    },
+    Credit {
+        id: u64,
+        n: usize,
+    },
+    Close {
+        id: u64,
+    },
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
+pub enum BrokerEvent {
+    Event { id: u64, payload: Value },
+    WriteAck { id: u64 },
 }
 
 #[derive(Deserialize)]
