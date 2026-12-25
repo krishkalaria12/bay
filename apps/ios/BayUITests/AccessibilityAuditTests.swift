@@ -91,6 +91,7 @@ final class AccessibilityAuditTests: XCTestCase {
     func tap(_ id: String) throws {
       let button = app.buttons[id]
       guard button.waitForExistence(timeout: 8) else { XCTFail("Missing " + id); return }
+      for _ in 0..<6 where !button.isHittable { app.swipeUp() }
       button.tap()
     }
     try tap("bar-more")
@@ -148,11 +149,121 @@ final class AccessibilityAuditTests: XCTestCase {
     app.buttons["search-dismiss"].tap()
   }
 
+  /// The whole menu is in sight at once, on the bar's own row: the address doesn't move, and × is where ••• was.
   func testPageMenu() throws {
     try openPage()
+    let pill = app.buttons["bar-search"].frame
+    let more = app.buttons["bar-more"].frame
     app.buttons["bar-more"].tap()
-    XCTAssertTrue(app.buttons["page-settings"].waitForExistence(timeout: 5))
+    let address = app.buttons["page-menu-url"]
+    XCTAssertTrue(address.waitForExistence(timeout: 5))
+    sleep(1)
+    XCTAssertEqual(address.frame.minX, pill.minX, accuracy: 1)
+    XCTAssertEqual(address.frame.midY, pill.midY, accuracy: 1)
+    let close = app.buttons["page-menu-close"]
+    XCTAssertEqual(close.frame.midX, more.midX, accuracy: 1)
+    for id in ["page-bookmarks", "page-history", "page-downloads", "page-settings", "page-reader", "page-translate", "page-zoom-in", "page-site-settings",
+               "page-more-tools", "page-share", "page-bookmark", "page-find", "page-desktop", "page-reload"] {
+      XCTAssertTrue(app.buttons[id].isHittable, "\(id) needs scrolling")
+    }
     try audit("page menu")
+    for (step, page) in [("page-more-tools", "page-more"), ("page-reader-choices", "reader-choices"), ("page-translate-choices", "translate-choices")] {
+      app.buttons[step].tap()
+      let back = app.buttons["\(page)-back"]
+      XCTAssertTrue(back.waitForExistence(timeout: 5))
+      try audit(page)
+      back.tap()
+      XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+    }
+    close.tap()
+    XCTAssertTrue(address.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["bar-more"].isHittable)
+  }
+
+  /// Site settings slides in inside the menu, and says first whether the connection is safe.
+  func testSiteSettings() throws {
+    let fixture = try PreviewFixture()
+    defer { fixture.listener.cancel() }
+    let ready = expectation(description: "loopback fixture")
+    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+    fixture.listener.start(queue: fixture.queue)
+    wait(for: [ready], timeout: 5)
+    let port = try XCTUnwrap(fixture.listener.port)
+    app.launchArguments += ["-AppleLanguages", "(en)"]
+    try startPage()
+    app.buttons["bar-search"].tap()
+    let field = app.textFields["address-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("http://127.0.0.1:\(port.rawValue)/parent\n")
+    XCTAssertTrue(app.links["Preview fixture"].firstMatch.waitForExistence(timeout: 15))
+    app.buttons["bar-more"].tap()
+    XCTAssertTrue(app.buttons["page-site-settings"].waitForExistence(timeout: 5))
+    app.buttons["page-site-settings"].tap()
+    let connection = app.descendants(matching: .any)["site-connection"].firstMatch
+    XCTAssertTrue(connection.waitForExistence(timeout: 5))
+    XCTAssertEqual(connection.label, "Not secure")
+    XCTAssertTrue(connection.isHittable)
+    try audit("site settings")
+    for (row, page) in [("site-font", "site-settings"), ("site-repair", "site-repair-sheet"), ("site-repair-clear", "site-clear")] {
+      let button = app.buttons[row]
+      for _ in 0..<8 where !button.isHittable { app.swipeUp() }
+      button.tap()
+      // The page behind the row is as far in as the row's own, so what tells them apart is what's on it.
+      let inside = app.buttons[row == "site-font" ? "site-font-same" : row == "site-repair" ? "site-repair-reload" : "site-repair-cancel"]
+      XCTAssertTrue(inside.waitForExistence(timeout: 5), row)
+      try audit(row)
+      app.buttons["\(page)-back"].tap()
+      XCTAssertTrue(inside.waitForNonExistence(timeout: 5))
+    }
+    app.buttons["site-settings-back"].tap()
+    XCTAssertTrue(app.buttons["page-menu-close"].waitForExistence(timeout: 5))
+  }
+
+  /// A page that can't be reached says so in one sentence, with Try again in the lower third.
+  func testPageError() throws {
+    try startPage()
+    app.buttons["bar-search"].tap()
+    let field = app.textFields["address-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    field.typeText("http://127.0.0.1:1/\n")
+    let retry = app.buttons["page-error-retry"]
+    XCTAssertTrue(retry.waitForExistence(timeout: 20))
+    XCTAssertFalse(app.staticTexts["page-error-message"].label.isEmpty)
+    XCTAssertGreaterThan(retry.frame.minY, app.frame.height * 0.55)
+    XCTAssertTrue(retry.isHittable)
+    try audit("page error")
+    // Trying again opens the same address, which fails the same way, and not the start page.
+    retry.tap()
+    sleep(2)
+    XCTAssertTrue(retry.waitForExistence(timeout: 20))
+    XCTAssertFalse(app.buttons["start-screen"].exists)
+  }
+
+  /// Holding a card offers what's done with a tab, Close nearest the thumb and its sleep last.
+  func testHeldTab() throws {
+    try openPage()
+    app.buttons["bar-tabs"].tap()
+    let card = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-card-' AND selected == true")).firstMatch
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
+    card.press(forDuration: 0.8)
+    let close = app.buttons["pin-menu-close-tab"]
+    XCTAssertTrue(close.waitForExistence(timeout: 5))
+    XCTAssertGreaterThan(close.frame.minY, app.buttons["tab-sheet-pin"].frame.minY)
+    XCTAssertGreaterThan(app.buttons["tab-life"].frame.minY, close.frame.minY)
+    try audit("held tab")
+    for (row, page) in [("tab-sheet-pin", "tab-pin"), ("tab-sheet-group", "tab-group"), ("tab-sheet-more", "tab-more"), ("tab-life", "tab-life-page")] {
+      app.buttons[row].tap()
+      let back = app.buttons["\(page)-back"]
+      XCTAssertTrue(back.waitForExistence(timeout: 5), row)
+      try audit(page)
+      back.tap()
+      XCTAssertTrue(back.waitForNonExistence(timeout: 5))
+    }
+    close.tap()
+    XCTAssertTrue(close.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["toast-action"].waitForExistence(timeout: 5))
+    app.buttons["toast-action"].tap()
+    XCTAssertTrue(card.waitForExistence(timeout: 5))
   }
 
   func testTabSwitcher() throws {
@@ -421,7 +532,7 @@ final class AccessibilityAuditTests: XCTestCase {
       // Clipping is not audited here: the audit flags every one-line label
       // (a pin's name, a tile's word) and rows that wrap well when the text grows.
       try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.textClipped)) { issue in
-        if Self.ignored(issue, pixels: pixels, window: window) { return true }
+        if self.ignored(issue, pixels: pixels, window: window) { return true }
         let element = issue.element.map { "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)" } ?? "no element"
         print("AUDIT [\(screen)] \(issue.compactDescription) · \(issue.detailedDescription) · \(element)")
         return false
@@ -430,7 +541,7 @@ final class AccessibilityAuditTests: XCTestCase {
   }
 
   /// Issues that don't hold for Bay, each for the reason beside it.
-  private static func ignored(_ issue: XCUIAccessibilityAuditIssue, pixels: ScreenPixels?, window: CGRect) -> Bool {
+  private func ignored(_ issue: XCUIAccessibilityAuditIssue, pixels: ScreenPixels?, window: CGRect) -> Bool {
     guard let element = issue.element else { return false }
     let label = element.label
     switch issue.auditType {
@@ -439,6 +550,10 @@ final class AccessibilityAuditTests: XCTestCase {
       if !element.isHittable { return true }
       // A space's emoji is a picture somebody chose, in its own colours; the space's name stands beside it or is spoken.
       if !label.isEmpty, label.unicodeScalars.allSatisfy({ $0.properties.isEmoji && !$0.isASCII || $0 == "\u{FE0F}" || $0 == "\u{200D}" }) { return true }
+      // The letter on a little card in the tabs button is a picture of the tab, which the button speaks for.
+      if element.identifier == "tab-count", element.frame.minX < app.buttons["bar-tabs"].frame.midX { return true }
+      // A row that can't be used now is dimmed on purpose, as every phone control is.
+      if !element.isEnabled { return true }
       // The audit misreads text on Liquid Glass (sheets, cards, the bar), so the text is measured from the screen.
       guard let measured = pixels?.contrast(in: element.frame) else { return false }
       return measured >= 4.5
@@ -455,8 +570,9 @@ final class AccessibilityAuditTests: XCTestCase {
       // Only what can be tapped needs a finger's room; the audit also measures lines of text.
       return element.elementType != .button
     case .sufficientElementDescription:
-      // What is hidden from VoiceOver (the browser under Settings, the wallpaper) leaves an empty node the window's size.
-      if label.isEmpty, element.identifier.isEmpty, element.frame == window { return true }
+      // What is hidden from VoiceOver (the browser under Settings, the wallpaper, the strip under the clock) leaves an
+      // empty node of its size.
+      if label.isEmpty, element.identifier.isEmpty, element.frame.minY == 0, element.frame.width == window.width { return true }
       // A page's address, shown as written, is what it should read.
       return !label.contains(" ") && label.contains(".")
     default:
@@ -844,6 +960,10 @@ extension AccessibilityAuditTests {
     XCTAssertFalse(app.buttons["bar-new-tab"].exists, "The start page is the new tab")
     app.buttons["bar-more"].tap()
     XCTAssertTrue(app.buttons["page-settings"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["page-new-private"].isHittable)
+    XCTAssertFalse(app.buttons["page-more-tools"].exists, "There is no page to do more with")
     try audit("start page menu")
+    app.buttons["page-menu-close"].tap()
+    XCTAssertTrue(app.buttons["page-settings"].waitForNonExistence(timeout: 5))
   }
 }

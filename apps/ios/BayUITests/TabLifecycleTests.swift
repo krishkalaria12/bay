@@ -41,6 +41,7 @@ final class TabLifecycleTests: XCTestCase {
     XCTAssertTrue(target.waitForExistence(timeout: 12))
     XCTAssertFalse(target.isHittable)
     button("bar-more").tap()
+    button("page-more-tools").tap()
     button("page-outline").tap()
     let nested = button("outline-2")
     XCTAssertEqual(nested.label, "Topic (2)")
