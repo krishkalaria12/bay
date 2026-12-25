@@ -41,8 +41,8 @@ fn wikipedia_host(scope: &SearchScope) -> String {
     }
 }
 
-/// Where to ask the site for results for `query`, when Bay knows how to read its answer.
-#[uniffi::export]
+/// Where to ask the site for results for `query`, when Bay knows how to read its answer. The phones ask through
+/// `ffi.rs`, which keeps more on the phone.
 pub fn scope_suggest_request(scope: SearchScope, query: String) -> Option<String> {
     let query = super::engines::should_fetch_suggestions(&query)?;
     let q = js::encode_uri_component(query);

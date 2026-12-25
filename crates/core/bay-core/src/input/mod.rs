@@ -24,6 +24,7 @@ pub mod search_history;
 pub mod site_search;
 pub mod space_routes;
 pub mod suggest;
+pub mod suggest_privacy;
 pub mod url;
 
 use std::sync::LazyLock;
