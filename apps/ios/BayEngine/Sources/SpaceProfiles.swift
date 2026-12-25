@@ -35,19 +35,13 @@ enum BaySpaceProfiles {
     store.removeData(ofTypes: WKWebsiteDataStore.allWebsiteDataTypes(), modifiedSince: .distantPast, completionHandler: done)
   }
 
-  /// Clears every space's store, the default one included.
-  static func clearAll(_ done: @escaping () -> Void) {
-    clear(.default()) {
-      guard #available(iOS 17, *) else { return done() }
-      WKWebsiteDataStore.fetchAllDataStoreIdentifiers { identifiers in
-        let group = DispatchGroup()
-        for identifier in identifiers {
-          group.enter()
-          clear(WKWebsiteDataStore(forIdentifier: identifier)) { group.leave() }
-        }
-        group.notify(queue: .main, execute: done)
-      }
-    }
+  /// WebKit's names for what clearing takes: its caches, and everything else a site keeps.
+  static func types(cookies: Bool, cache: Bool) -> Set<String> {
+    let caches: Set<String> = [
+      WKWebsiteDataTypeDiskCache, WKWebsiteDataTypeMemoryCache, WKWebsiteDataTypeOfflineWebApplicationCache, WKWebsiteDataTypeFetchCache,
+    ]
+    let kept = WKWebsiteDataStore.allWebsiteDataTypes().subtracting(caches)
+    return (cookies ? kept : []).union(cache ? caches : [])
   }
 
   /// A deleted space's data goes with it: cleared at once, and the store itself once no page holds it.

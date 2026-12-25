@@ -3,7 +3,15 @@ import BayDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct PreferencesFile: FileDocument {
+/// Preferences on their way into or out of a file, each one to be kept or left.
+struct PreferenceReview {
+  let plan: PreferencePlan
+  let importing: Bool
+  let rows: [PreferenceRow]
+}
+
+/// A file of preferences, as the files app saves it.
+struct PreferencesFile: FileDocument {
   static var readableContentTypes: [UTType] { [.json] }
   let bytes: Data
 
@@ -18,125 +26,116 @@ private struct PreferencesFile: FileDocument {
   }
 }
 
-/// The file picker only builds a preview. The store applies the selected rows as one edit.
-struct PreferenceTransfer: View {
+/// What a file holds beside what is set now, each preference with a switch.
+struct PreferenceReviewSheet: View {
   @EnvironmentObject private var strings: Strings
-  @EnvironmentObject private var app: AppModel
-  @State private var choosing = false
-  @State private var saving = false
-  @State private var reading = false
-  @State private var document: PreferencesFile?
-  @State private var plan: PreferencePlan?
-  @State private var importing = false
-  @State private var rows: [PreferenceRow] = []
-  @State private var selected: Set<String> = []
-  @State private var status: String?
+  @ObservedObject var settings: SettingsModel
+  let review: PreferenceReview
+  let close: () -> Void
+  /// The ones left out.
+  @State private var left: Set<String> = []
 
   var body: some View {
-    VStack(spacing: Space.md) {
-      if let plan {
-        RowGroup(strings.t(importing ? "preferences.review" : "preferences.export")) {
-          ForEach(rows, id: \.key) { row in
+    let title = strings.t(review.importing ? "preferences.review" : "preferences.export")
+    let kept = review.rows.map(\.key).filter { !left.contains($0) }
+    PanelSheet(title: title, testID: "preferences-sheet", words: strings.sheetWords(title), onClose: close) {
+      if review.rows.isEmpty {
+        note("preferences.unchanged")
+      } else {
+        RowGroup {
+          ForEach(Array(review.rows.enumerated()), id: \.element.key) { index, row in
+            if index > 0 { RowDivider(afterIcon: false) }
             ActionRow(
-              row.label, testID: "preferences-choice-\(row.key)",
-              detail: row.before.map { "\($0) → \(row.value)" } ?? row.value,
-              toggle: selected.contains(row.key)
+              row.label, testID: "preferences-choice-\(row.key)", detail: row.before.map { "\($0) → \(row.value)" } ?? row.value,
+              toggle: !left.contains(row.key)
             ) {
-              if !selected.insert(row.key).inserted { selected.remove(row.key) }
+              if left.remove(row.key) == nil { left.insert(row.key) }
             }
           }
         }
-        if rows.isEmpty { BayText(strings.t("preferences.unchanged"), tone: .muted) }
-        if plan.skipped() > 0 {
-          BayText(strings.t("preferences.skipped", ["count": String(plan.skipped())]), variant: .footnote, tone: .muted)
+      }
+      if review.plan.skipped() > 0 { note("preferences.skipped", ["count": "\(review.plan.skipped())"]) }
+      VStack(spacing: Space.sm) {
+        if !review.rows.isEmpty {
+          SheetButton(strings.t(review.importing ? "preferences.apply" : "save.done")) { settings.finish(review, keys: kept) }
+            .disabled(kept.isEmpty)
+            .opacity(kept.isEmpty ? 0.4 : 1)
+            .accessibilityIdentifier("preferences-confirm")
         }
-        HStack {
-          PillButton(strings.t("save.cancel")) { self.plan = nil }
-            .accessibilityIdentifier("preferences-cancel")
-          if !rows.isEmpty {
-            PillButton(strings.t(importing ? "preferences.apply" : "save.done")) { finish(plan) }
-              .disabled(selected.isEmpty)
-              .accessibilityIdentifier("preferences-confirm")
-          }
-        }
+        SheetButton(strings.t("save.cancel"), action: close).accessibilityIdentifier("preferences-cancel")
+      }
+      .padding(.top, Space.section)
+    }
+  }
+
+  private func note(_ key: String, _ values: [String: String] = [:]) -> some View {
+    BayText(strings.t(key, values), variant: .footnote, tone: .muted).padding(.horizontal, Space.lg).padding(.top, Space.sm)
+  }
+}
+
+/// The files app's own screens, to choose a file of preferences and to save one.
+struct PreferenceFiles: ViewModifier {
+  @ObservedObject var settings: SettingsModel
+
+  func body(content: Content) -> some View {
+    content
+      .fileImporter(isPresented: $settings.choosingFile, allowedContentTypes: [.json]) { settings.importPreferences(try? $0.get()) }
+      .background(
+        // Two of these on one view and only the last one works, before iOS 17.
+        Color.clear.fileExporter(
+          isPresented: Binding(get: { settings.savingFile != nil }, set: { if !$0 { settings.savingFile = nil } }),
+          document: settings.savingFile, contentType: .json, defaultFilename: "Bay preferences"
+        ) { result in
+          if case .success = result { settings.exported(true) } else { settings.exported(false) }
+        })
+  }
+}
+
+/// Moving preferences: each step says in its own row how it went.
+extension SettingsModel {
+  /// Reads the file chosen and brings up what it would change. The store applies what is kept as one edit.
+  func importPreferences(_ url: URL?) {
+    guard let url else { return report("importPreferences", .failed, strings.t("preferences.invalid")) }
+    report("importPreferences", .busy)
+    Task {
+      let bytes = await Task.detached(priority: .userInitiated) { PreferencesFile.read(url) }.value
+      guard let bytes, let plan = app.store.preferencePreview(bytes: bytes) else {
+        return report("importPreferences", .failed, strings.t("preferences.invalid"))
+      }
+      report("importPreferences", nil)
+      review(plan, importing: true)
+    }
+  }
+
+  func finish(_ review: PreferenceReview, keys: [String]) {
+    leaveSheet { [weak self] in
+      guard let self else { return }
+      if !review.importing {
+        self.savingFile = review.plan.exportFile(keys: keys).map(PreferencesFile.init(bytes:))
+      } else if self.app.store.applyPreferences(plan: review.plan, keys: keys) {
+        self.report("importPreferences", .done, self.strings.t("preferences.applied"))
+        self.browser.count(.preferencesImported)
       } else {
-        RowGroup {
-          ActionRow(strings.t("preferences.import"), testID: "preferences-import", disabled: reading) {
-            status = nil
-            choosing = true
-          }
-          RowDivider(afterIcon: false)
-          ActionRow(strings.t("preferences.export"), testID: "preferences-export", disabled: reading) {
-            review(app.store.preferenceExport(), importing: false)
-          }
-        }
-        if reading { ProgressView() }
-      }
-      if let status {
-        BayText(strings.t(status), variant: .footnote, tone: .muted)
-          .accessibilityIdentifier("preferences-status")
-      }
-    }
-    .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { result in
-      guard case .success(let url) = result else {
-        status = "preferences.invalid"
-        return
-      }
-      reading = true
-      Task {
-        let bytes = await Task.detached(priority: .userInitiated) { Self.read(url) }.value
-        reading = false
-        guard let bytes, let preview = app.store.preferencePreview(bytes: bytes) else {
-          status = "preferences.invalid"
-          return
-        }
-        review(preview, importing: true)
-      }
-    }
-    .fileExporter(isPresented: $saving, document: document, contentType: .json, defaultFilename: "Bay preferences") { result in
-      document = nil
-      if case .success = result {
-        plan = nil
-        status = "preferences.saved"
-        record(.preferencesExported)
-      } else {
-        status = "preferences.failed"
+        self.report("importPreferences", .failed, self.strings.t("preferences.stale"))
       }
     }
   }
 
-  private func review(_ preview: PreferencePlan, importing: Bool) {
-    self.importing = importing
-    status = nil
-    rows = preview.rows(locale: strings.locale)
-    selected = Set(rows.map(\.key))
-    plan = preview
+  func exported(_ saved: Bool) {
+    report("exportPreferences", saved ? .done : .failed, strings.t(saved ? "preferences.saved" : "preferences.failed"))
+    if saved { browser.count(.preferencesExported) }
   }
+}
 
-  private func finish(_ preview: PreferencePlan) {
-    if importing {
-      let applied = app.store.applyPreferences(plan: preview, keys: Array(selected))
-      plan = nil
-      status = applied ? "preferences.applied" : "preferences.stale"
-      if applied { record(.preferencesImported) }
-    } else if let bytes = preview.exportFile(keys: Array(selected)) {
-      document = PreferencesFile(bytes: bytes)
-      saving = true
-    }
-  }
+extension PreferencesFile {
+  /// More than any file of Bay's own holds.
+  private static let limit = 64 * 1024
 
-  private func record(_ action: BrowserAction) {
-    if app.tabs.first(where: { $0.id == app.activeTabId })?.private == false {
-      app.telemetry.browserAction(action: action, nowMs: AppModel.now())
-    }
-  }
-
-  nonisolated private static func read(_ url: URL) -> Data? {
+  nonisolated fileprivate static func read(_ url: URL) -> Data? {
     let scoped = url.startAccessingSecurityScopedResource()
     defer { if scoped { url.stopAccessingSecurityScopedResource() } }
     guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
     defer { try? file.close() }
-    let limit = 64 * 1024
     var bytes = Data()
     do {
       while let part = try file.read(upToCount: limit + 1 - bytes.count), !part.isEmpty {
