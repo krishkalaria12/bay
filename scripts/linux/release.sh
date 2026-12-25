@@ -155,9 +155,15 @@ if want appimage; then
   artifacts+=("$image" "$image.zsync")
 fi
 
+# All three manifests describe the same tarball. Convert its hex digest to SRI without loading the archive.
+if want aur || want flatpak || want nixpkgs; then
+  checksum=$(sha256sum <"$tarball")
+  checksum=${checksum%% *}
+fi
+
 if want aur; then
   mkdir -p "$output/aur"
-  sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$(sha256sum "$tarball" | cut -d' ' -f1)/" -e "s/@GPUI_DEPENDS@/$aur_gpui/" \
+  sed -e "s/@VERSION@/$version/" -e "s/@SHA256@/$checksum/" -e "s/@GPUI_DEPENDS@/$aur_gpui/" \
     "$packaging/aur/PKGBUILD.in" >"$output/aur/PKGBUILD"
   srcinfo "$output/aur/PKGBUILD" >"$output/aur/.SRCINFO"
 fi
@@ -165,7 +171,7 @@ fi
 if want flatpak; then
   # The tarball's release URL and checksum, with the files the manifest names: flathub/in.baybrowser.bay's contents.
   mkdir -p "$output/flatpak"
-  sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$(sha256sum "$tarball" | cut -d' ' -f1)/" \
+  sed -e "s/@VERSION@/$version/g" -e "s/@SHA256@/$checksum/" \
     "$packaging/flatpak/in.baybrowser.bay.yaml.in" >"$output/flatpak/in.baybrowser.bay.yaml"
   cp "$packaging/flatpak/bay.sh" "$packaging/flatpak/cobalt.ini" "$packaging/flatpak/flathub.json" "$output/flatpak/"
 fi
@@ -173,28 +179,13 @@ fi
 if want nixpkgs; then
   # pkgs/by-name/ba/bay-browser/package.nix, with the release tarball's SRI hash.
   mkdir -p "$output/nixpkgs"
-  hash=$(python3 -c 'import base64, hashlib, sys; print("sha256-" + base64.b64encode(hashlib.sha256(open(sys.argv[1], "rb").read()).digest()).decode())' "$tarball")
+  hash=$(python3 -c 'import base64, sys; print("sha256-" + base64.b64encode(bytes.fromhex(sys.argv[1])).decode())' "$checksum")
   sed -e "s/@VERSION@/$version/" -e "s|@HASH@|$hash|" "$packaging/nix/package.nix" >"$output/nixpkgs/package.nix"
 fi
 
 if want snap; then
-  # snapcraft packs a project folder: snap/snapcraft.yaml, its launcher and icon, and the tarball the part unpacks.
-  project="$work/snap"
-  mkdir -p "$project/snap/gui" "$project/snap/local"
-  sed "s/@VERSION@/$version/g" "$packaging/snap/snapcraft.yaml.in" >"$project/snap/snapcraft.yaml"
-  install -m 0755 "$packaging/snap/local/bay" "$project/snap/local/bay"
-  cp "$root/usr/share/icons/hicolor/256x256/apps/bay.png" "$project/snap/gui/bay.png"
-  cp "$tarball" "$project/"
-  snap="bay-browser_${version}_amd64.snap"
-  # CI packs on the runner itself (SNAPCRAFT="sudo snapcraft", BAY_SNAPCRAFT_ARGS=--destructive-mode), which needs
-  # Ubuntu 24.04 to match core24; elsewhere snapcraft packs in its own container. snapcraft only writes the snap inside
-  # the project.
-  # shellcheck disable=SC2086
-  (cd "$project" && $snapcraft pack ${BAY_SNAPCRAFT_ARGS:-} --output "$snap")
-  mv "$project/$snap" "$output/$snap"
-  # sudo snapcraft leaves root-owned parts behind, which the cleanup couldn't remove.
-  [[ "$snapcraft" == "sudo "* ]] && sudo rm -rf "$project"
-  artifacts+=("$output/$snap")
+  "$repo/scripts/linux/pack-snap.sh" "$version" "$output"
+  artifacts+=("$output/bay-browser_${version}_amd64.snap")
 fi
 
 if want nix; then
