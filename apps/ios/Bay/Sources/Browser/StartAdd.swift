@@ -20,7 +20,7 @@ struct StartAdd: View {
     let pages = app.store.essentialOffers(spaceId: app.activeSpaceId, typed: typed, limit: Self.offered)
     PanelSheet(title: title, testID: "start-add-sheet", words: strings.sheetWords(title), onClose: close) {
       TextField(strings.t("start.addField"), text: $text)
-        .font(TextVariant.body.font())
+        .fieldFont()
         .keyboardType(.webSearch)
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)

@@ -60,12 +60,6 @@ struct LibraryDays<Entry, Row: View>: View {
   }
 }
 
-private struct KeyboardFollows: ViewModifier {
-  func body(content: Content) -> some View {
-    if #available(iOS 16, *) { content.scrollDismissesKeyboard(.immediately) } else { content }
-  }
-}
-
 /// Puts a list back where it was left and notes where it goes. SwiftUI can't do either before iOS 17, so this watches
 /// the scroll view it sits in, without taking its delegate.
 private struct KeepsPlace: UIViewRepresentable {

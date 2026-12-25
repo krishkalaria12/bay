@@ -207,7 +207,7 @@ private struct LibraryPanel: View {
     HStack(spacing: Space.sm) {
       BayIconView(.search, size: IconSize.small, color: BayColor.muted)
       TextField(strings.t(library.part.searchHint), text: $library.query)
-        .font(TextVariant.body.font())
+        .fieldFont()
         .focused($searching)
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)
