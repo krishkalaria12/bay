@@ -41,13 +41,15 @@ private final class FeedTransport: NSObject, URLSessionTaskDelegate, Sendable {
   }
 }
 
+/// The space's live folders, shown when it has one, and the field for another feed's address.
 struct FeedFolders: View {
   @EnvironmentObject private var app: AppModel
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let space: String
-  @State private var folders: [FeedFolder] = []
-  @State private var adding = false
+  let folders: [FeedFolder]
+  @Binding var adding: Bool
+  let reload: () -> Void
   @State private var address = ""
   @State private var invalid = false
 
@@ -65,7 +67,7 @@ struct FeedFolders: View {
         }.padding(.horizontal, Space.sm).frame(minHeight: 44).contentShape(Rectangle())
       }
       .accessibilityLabel(Text(verbatim: strings.t(adding ? "tabs.cancel" : "feeds.subscribe")))
-      .accessibilityIdentifier("feeds-add")
+      .accessibilityIdentifier("feeds-toggle")
       if adding {
         TextField(strings.t("feeds.address"), text: $address)
           .keyboardType(.URL).textInputAutocapitalization(.never).disableAutocorrection(true)
@@ -81,11 +83,6 @@ struct FeedFolders: View {
         FeedRow(browser: browser, folder: folder, reload: reload)
       }
     }
-    .onAppear(perform: reload)
-  }
-
-  private func reload() {
-    folders = app.store.feedFolders(space: space)
   }
 
   private func subscribe() {

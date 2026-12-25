@@ -4,10 +4,12 @@ import SwiftUI
 
 /// The tab view, its cards, pins and folders, and the tabs' pictures.
 extension BrowserModel {
-  /// The space's tabs the switcher's grid shows: a tab showing a pinned page is reached by its pin instead.
+  /// The space's tabs the switcher's grid shows: a tab showing a pinned page is reached by its pin instead, and an empty
+  /// start tab on its own is no open tab.
   var switcherTabs: [BrowserTab] {
     let pinned = Set(app.pinTabs.values)
-    return app.tabs.filter { !pinned.contains($0.id) }
+    let tabs = app.tabs.filter { !pinned.contains($0.id) }
+    return tabs.allSatisfy { $0.url.isEmpty && !$0.private } ? [] : tabs
   }
 
   func cardFrame(for id: String) -> CGRect? {
@@ -71,13 +73,16 @@ extension BrowserModel {
     return task
   }
 
-  /// Archives every tab in the switcher's grid; the pinned ones stay. A toast brings them back.
+  /// The space's open pages, those opened from its pins too.
+  private var spacePages: [String] { app.tabs.filter { !$0.private && !$0.url.isEmpty }.map(\.id) }
+  var canArchiveAll: Bool { !spacePages.isEmpty }
+
+  /// Archives every page of the space at once; the pins stay. Undo brings all of them back.
   func archiveAll() {
-    let tabs = switcherTabs
-    let count = tabs.filter { !$0.url.isEmpty && !$0.private }.count
-    let text = count == 1 ? strings.t("toast.oneTabArchived") : strings.t("toast.tabsArchived", ["count": "\(count)"])
-    closeCards(tabs.map(\.id), archive: true, text: text)
-    overlay = .none
+    let ids = spacePages
+    guard let close = app.archiveSpace() else { return }
+    let text = ids.count == 1 ? strings.t("toast.oneTabArchived") : strings.t("toast.tabsArchived", ["count": "\(ids.count)"])
+    closed(ids, close, text: text)
   }
 
   /// Switches to a space: the tab it was last on (or a fresh one) becomes current.

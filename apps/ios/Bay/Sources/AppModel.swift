@@ -160,6 +160,12 @@ final class AppModel: ObservableObject {
     return close
   }
 
+  func archiveSpace() -> TabClose? {
+    let close = store.archiveSpace(spaceId: activeSpaceId, newTabId: UUID().uuidString, now: Self.now())
+    refresh()
+    return close
+  }
+
   func undoClose(_ close: TabClose) {
     let count = store.undoClose(close: close)
     guard count > 0 else { return }

@@ -211,6 +211,10 @@ private struct SpaceActions: ViewModifier {
           Button(strings.t("tabs.switchSpace", ["name": spaceName(other, strings)])) { browser.switchSpace(other.id) }
         }
         Button(strings.t("tabsMenu.newSpace")) { browser.newSpace() }
+        // VoiceOver can't slide to the recent tabs either.
+        ForEach([false, true].filter { browser.app.store.canJumpTab(forward: $0) }, id: \.self) { forward in
+          Button(strings.t(forward ? "tabs.trailForward" : "tabs.trailBack")) { browser.jumpTab(forward: forward) }
+        }
       }
     } else {
       content

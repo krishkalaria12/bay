@@ -32,11 +32,16 @@ extension TextVariant {
     return min(scaled, size * maxScale)
   }
 
+  /// How tall one line stands at the phone's text size.
+  public func line(_ sizeCategory: DynamicTypeSize) -> CGFloat {
+    lineHeight * scaledSize(sizeCategory) / size
+  }
+
   /// The extra space between lines that gives the step its line height.
   func lineSpacing(_ sizeCategory: DynamicTypeSize) -> CGFloat {
     let scaledSize = scaledSize(sizeCategory)
     let natural = UIFont.systemFont(ofSize: scaledSize).lineHeight
-    return max(0, lineHeight * scaledSize / size - natural)
+    return max(0, line(sizeCategory) - natural)
   }
 }
 

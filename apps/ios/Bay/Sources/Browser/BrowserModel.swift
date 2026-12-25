@@ -493,11 +493,17 @@ final class BrowserModel: ObservableObject {
 
   func closeCards(_ ids: [String], archive: Bool, text: String) {
     let close = app.closeTabs(ids, fallback: Self.blankTab(spaceId: app.activeSpaceId), archive: archive)
+    closed(ids, close, text: text)
+  }
+
+  /// Forgets the pages of tabs that went, and offers them back.
+  func closed(_ ids: [String], _ close: TabClose?, text: String) {
     for id in ids { visited[id] = nil }
     refreshMounted()
     guard let close else { return }
     showToast(text, actionLabel: strings.t("toast.undo")) { [weak self] in
       guard let self else { return }
+      self.count(.cardUndo)
       self.app.undoClose(close)
       let restored = Set(ids)
       self.restoredCards = Dictionary(uniqueKeysWithValues: self.app.tabs.compactMap { tab in

@@ -2,15 +2,13 @@ import BayCore
 import BayDesign
 import SwiftUI
 
-/// The bar in the tab view: the archive, the spaces, and a new tab.
+/// The bar in the tab view: the spaces, and a new tab where the page's bar has it.
 struct TabViewBar: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
 
   var body: some View {
     HStack(spacing: BarSize.gap) {
-      BarButton(.archive, label: strings.t("bar.archive")) { browser.openDrawer(archive: true) }
-        .accessibilityIdentifier("bar-archive")
       SpacesCapsule(browser: browser)
         .frame(maxWidth: .infinity)
       let privately = browser.activeTab?.private ?? false
@@ -20,8 +18,8 @@ struct TabViewBar: View {
   }
 }
 
-/// The tab view's spaces between archive and new tab, in one capsule: each space's emoji or dot, the one showing
-/// larger, and a button for a new space. More spaces than fit scroll inside it.
+/// The tab view's spaces beside new tab, in one capsule: each space's emoji or dot, the one showing larger. More spaces
+/// than fit scroll inside it.
 struct SpacesCapsule: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
@@ -99,15 +97,6 @@ struct SpacesCapsule: View {
         .onAppear { reader.scrollTo(app.activeSpaceId, anchor: .center) }
         .onChange(of: app.activeSpaceId) { reader.scrollTo($0, anchor: .center) }
       }
-      Button {
-        browser.newSpace()
-      } label: {
-        Image(systemName: "plus").font(.system(size: 15)).foregroundColor(BayColor.muted).frame(width: 34, height: 34)
-          .contentShape(Rectangle())
-      }
-      .buttonStyle(.plain)
-      .accessibilityLabel(Text(verbatim: strings.t("tabsMenu.newSpace")))
-      .accessibilityIdentifier("bar-new-space")
     }
     .padding(.horizontal, 10)
     .frame(height: BarSize.height)

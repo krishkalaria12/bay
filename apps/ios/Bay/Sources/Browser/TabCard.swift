@@ -12,18 +12,19 @@ struct RestoredCardOpacity: AnimatableModifier {
   }
 }
 
-/// A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its site below. Swiped left
-/// it goes to the archive; swiped right it closes for good, as the close button does.
+/// A tab's card: its picture (or icon, or the wallpaper for a new tab), a close button, and its page's title below, with
+/// the site when another card has the same title. Swiped left it goes to the archive; swiped right it closes for good, as
+/// the close button does. The space it leaves says which.
 struct TabCard: View {
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var dismissing = false
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
   let tab: BrowserTab
+  let name: CardTitle?
   let index: Int
   let count: Int
-  let width: CGFloat
-  let height: CGFloat
+  let layout: TabGridLayout
   let active: Bool
   @ObservedObject var browser: BrowserModel
   @ObservedObject var lift: TabLift
@@ -31,12 +32,18 @@ struct TabCard: View {
   @ObservedObject var cardDrag: TabDrop
   @GestureState private var carrying = false
 
+  private var width: CGFloat { layout.card.width }
+  private var height: CGFloat { layout.card.height }
   private var selectable: Bool { !tab.private && !tab.url.isEmpty }
   private var selecting: Bool { browser.tabSelection != nil }
   private var marked: Bool { browser.tabSelection?.contains(tab.id) ?? active }
 
   /// How far the card has been swiped sideways, following the finger.
   @State private var slide: CGFloat = 0
+  /// How much of its width a card is swiped to go.
+  private static let away: CGFloat = 0.4
+  /// The swipe has come far enough for the card to go once let go.
+  @State private var past = false
   /// A sideways swipe is under way: its lift, which lands on the card that moved with the finger, isn't a tap.
   @State private var swiping = false
   @State private var held = false
@@ -56,10 +63,10 @@ struct TabCard: View {
   }
 
   var body: some View {
-    let title = tab.title.isEmpty ? (tab.url.isEmpty ? strings.t("tabs.newTab") : displayUrl(url: tab.url)) : tab.title
+    let title = named(name?.title)
+    let spoken = named(name?.spoken)
     let percent = browser.readingPercent(tab)
     let position = strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])
-    let site = tab.url.isEmpty ? title : String(displayUrl(url: tab.url).replacingOccurrences(of: "www.", with: "", options: .anchored).split(separator: "/").first ?? "")
     VStack(alignment: .leading, spacing: Space.xs) {
       ZStack(alignment: .topTrailing) {
         Button {
@@ -87,6 +94,8 @@ struct TabCard: View {
             }
             .background(tab.private ? PrivateColor.surface : BayColor.surface)
             .clipShape(RoundedRectangle(cornerRadius: Radius.tile, style: .continuous))
+            // A picture taller than the card is cut off, and so is its touch.
+            .contentShape(Rectangle())
             .overlay(
               RoundedRectangle(cornerRadius: Radius.tile, style: .continuous)
                 .stroke(marked ? BayColor.accent : groupColor ?? BayColor.hairline, lineWidth: marked ? 2.5 : groupColor == nil ? 1 / UIScreen.main.scale : 2))
@@ -97,17 +106,17 @@ struct TabCard: View {
               }
             }
         }
-        .buttonStyle(.plain)
+        .buttonStyle(CardStyle())
         .simultaneousGesture(hold)
         // A hold whose lift never reached the card (the finger slid off) doesn't eat the next tap.
         .onChange(of: browser.panel) { if $0 == nil { held = false } }
         .scaleEffect(held && carried == nil ? 1.03 : 1)
         .elevation(carried == nil ? .floating : .lifted)
-        .accessibilityLabel(Text(verbatim: selecting ? title : strings.t("tabs.openLabel", ["title": title])))
+        .accessibilityLabel(Text(verbatim: selecting ? spoken : strings.t(active ? "tabs.current" : "tabs.openLabel", ["title": spoken])))
         .accessibilityValue(Text(verbatim: percent > 0 ? position + ", " + strings.t("reading.percent", ["percent": "\(percent)"]) : position))
         .accessibilityAddTraits(marked ? .isSelected : [])
         // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
-        .modifier(TabSelectAction(tab: tab, title: title, browser: browser) { dismiss(archive: true) })
+        .modifier(TabSelectAction(tab: tab, title: spoken, browser: browser) { dismiss(archive: true) })
         .modifier(MoveToSpaceActions(tab: tab, browser: browser))
         .accessibilityIdentifier("tab-card-\(index)")
         #if BAY_LAB
@@ -129,14 +138,15 @@ struct TabCard: View {
         } else {
           Button { dismiss(archive: false) } label: {
             BayIconView(.close, size: 12, color: .white)
-              .frame(width: 22, height: 22)
+              .frame(width: 24, height: 24)
               .background(Color.black.opacity(0.45), in: Circle())
-              // The badge stays small on the card; the finger gets the room round it.
-              .frame(width: 34, height: 34)
+              .padding(6)
+              // The badge stays small in the card's corner; the finger gets the room beside it.
+              .frame(width: BarSize.target, height: BarSize.target, alignment: .topTrailing)
               .contentShape(Rectangle())
           }
           .buttonStyle(.plain)
-          .accessibilityLabel(Text(verbatim: strings.t("tabs.closeLabel", ["title": title])))
+          .accessibilityLabel(Text(verbatim: strings.t("tabs.closeLabel", ["title": spoken])))
           .accessibilityIdentifier("tab-close-\(index)")
         }
         // The card says it's private already; the badge shows it.
@@ -150,16 +160,23 @@ struct TabCard: View {
             .accessibilityIdentifier("tab-private-\(index)")
         }
       }
-      HStack(spacing: 4) {
+      HStack(alignment: .top, spacing: Space.xs) {
         if let groupColor { Circle().fill(groupColor).frame(width: 8, height: 8) }
-        if !tab.url.isEmpty { SiteIcon(url: tab.url, size: 14) }
-        BayText(site, variant: .caption, tone: .muted).lineLimit(1)
+        if !tab.url.isEmpty { SiteIcon(url: tab.url, size: IconSize.inline) }
+        VStack(alignment: .leading, spacing: 0) {
+          BayText(title, variant: .caption, tone: .overWallpaper).lineLimit(1)
+          if let site = name?.site { BayText(site, variant: .caption, tone: .overWallpaper).lineLimit(1) }
+        }
       }
+      .frame(width: width, height: layout.caption, alignment: .topLeading)
       .accessibilityHidden(true)
     }
     .scaleEffect(carried == nil || reduceMotion ? 1 : (carryingOverTarget ? 0.6 : 0.86), anchor: .center)
     .scaleEffect(dismissing && slide == 0 && !reduceMotion ? 0.9 : 1)
     .offset(offset)
+    .background(alignment: .top) {
+      if slide != 0 { SwipeWords(slide: slide, away: width * Self.away, past: past).frame(width: width, height: height) }
+    }
     .zIndex(carried != nil || slide != 0 ? 1 : 0)
     .opacity(dismissing ? 0 : selecting && !selectable ? 0.45 : carryingOverTarget ? 0.72 : 1)
     .disabled(selecting && !selectable)
@@ -200,6 +217,11 @@ struct TabCard: View {
           guard !selecting, !dismissing, !held, abs(value.translation.width) > abs(value.translation.height) else { return }
           swiping = true
           slide = value.translation.width
+          let far = abs(slide) > width * Self.away
+          if far != past {
+            past = far
+            if far { Haptics.tick() }
+          }
         }
         .onEnded { value in
           guard !selecting, !dismissing, !held, slide != 0 else { return }
@@ -208,16 +230,24 @@ struct TabCard: View {
           let dx = value.translation.width
           let flung = value.predictedEndTranslation.width
           guard abs(dx) > abs(value.translation.height),
-                abs(dx) > width * 0.4 || (abs(flung) > width && flung * dx > 0) else {
+                past || (abs(flung) > width && flung * dx > 0) else {
+            past = false
             withAnimation(reduceMotion ? nil : Motion.settle.animation) { slide = 0 }
             return
           }
           // Carry the release momentum out on the same side, even after a drag longer than the usual exit.
           let travel = max(width * 1.6, abs(dx) + width * 0.35)
           let momentum = max(0, (flung - dx) * (dx > 0 ? 1 : -1)) / width
-          Haptics.commit()
+          // A flick never came to the point where the tick is.
+          if !past { Haptics.tick() }
+          past = true
           dismiss(archive: dx < 0, target: dx > 0 ? travel : -travel, duration: max(0.1, 0.18 - Double(momentum) * 0.04))
         })
+  }
+
+  private func named(_ words: String?) -> String {
+    guard let words, !words.isEmpty else { return strings.t("tabs.newTab") }
+    return words
   }
 
   @ViewBuilder private var picture: some View {
@@ -287,6 +317,35 @@ struct TabCard: View {
         // The lift's tap, if it reached the card, is the hold's.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { held = false }
       }
+  }
+}
+
+/// A card as it is under the finger too: dimmed, the cards behind would show through one being swiped.
+private struct CardStyle: ButtonStyle {
+  func makeBody(configuration: Configuration) -> some View { configuration.label }
+}
+
+/// What letting go would do, in the space a swiped card leaves: at its end the archive, at its start closing.
+private struct SwipeWords: View {
+  @EnvironmentObject private var strings: Strings
+  let slide: CGFloat
+  let away: CGFloat
+  let past: Bool
+
+  var body: some View {
+    let archive = slide < 0
+    VStack(spacing: Space.xs) {
+      BayIconView(archive ? .archive : .close, size: IconSize.row, color: BayColor.foreground)
+        .scaleEffect(past ? 1.15 : 1)
+      BayText(strings.t(archive ? "bar.archive" : "tabSheet.close"), variant: .caption, weight: past ? .semibold : .medium)
+        .lineLimit(1).fixedSize()
+    }
+    .animation(Motion.snap.animation, value: past)
+    // In the middle of the space at the point where the card goes, so it stands still on the way there.
+    .frame(width: away)
+    .opacity(past ? 1 : Double(min(1, abs(slide) / away)) * 0.7)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: archive ? .trailing : .leading)
+    .accessibilityHidden(true)
   }
 }
 
