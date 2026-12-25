@@ -359,10 +359,17 @@ struct TabSwipeLayer: View {
 struct TabCoverLayer: View {
   let browser: BrowserModel
   @ObservedObject var swipe: TabSwipe
+  let safeTop: CGFloat
 
   var body: some View {
     if let tab = swipe.cover {
-      TabPicture(tab: tab, color: browser.pageColors[tab.id]).opacity(swipe.coverShown ? 1 : 0)
+      let color = browser.pageColors[tab.id]
+      TabPicture(tab: tab, color: color)
+        .padding(.top, safeTop)
+        .background(TabPicture.back(color))
+        .opacity(swipe.coverShown ? 1 : 0)
+        .lifted(browser)
+        .ignoresSafeArea(edges: [.top, .bottom])
     }
   }
 }

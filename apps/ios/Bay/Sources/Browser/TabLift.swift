@@ -24,8 +24,8 @@ final class TabLift: ObservableObject {
   let place = SpringValue(0, nearEnough: 0.002)
   /// What moves, while something does.
   @Published private(set) var carried: Carried?
-  /// The tab view stands behind the page. It comes a frame after the page has begun to move, so laying out the cards
-  /// never holds back the first one.
+  /// The tab view stands behind the page. It comes with the finger's second move, so laying out the cards never holds
+  /// back the first one.
   @Published private(set) var revealed = false
   /// The screen, and the status bar's part of it, which a page's picture leaves out; set by the screen.
   var screen = CGSize(width: 1, height: 1)
@@ -73,6 +73,8 @@ final class TabLift: ObservableObject {
       speed = FingerSpeed()
       from = place.value * distance
       carryPage()
+    } else if !revealed {
+      revealed = true
     }
     speed.moved(to: up, at: time)
     place.set(min(1, max(0, (from + up) / distance)))
@@ -158,13 +160,7 @@ final class TabLift: ObservableObject {
   private func carryPage() {
     landing?.cancel()
     guard let tab = browser.activeTab else { return }
-    if carried == nil {
-      picture = browser.captureTask(tab.id)
-      DispatchQueue.main.async { [weak self] in
-        guard let self, self.carried != nil, !self.revealed else { return }
-        self.revealed = true
-      }
-    }
+    if carried == nil { picture = browser.captureTask(tab.id) }
     if carried != .page(tab) { carried = .page(tab) }
   }
 
@@ -245,9 +241,10 @@ private struct Lifted: ViewModifier {
       .opacity(at?.opacity ?? 1)
   }
 
+  /// A quick finger carries the spring a little past the card; the page stops at it.
   private var current: LiftPlace? {
     guard case .page(let tab) = lift.carried else { return nil }
-    return LiftPlace(place: place.value, card: browser.cardFrame(for: tab.id), screen: lift.screen, safeTop: lift.safeTop)
+    return LiftPlace(place: min(1, place.value), card: browser.cardFrame(for: tab.id), screen: lift.screen, safeTop: lift.safeTop)
   }
 }
 
@@ -275,13 +272,13 @@ struct LiftedPicture: View {
   var body: some View {
     let lift = browser.lift
     let at = LiftPlace(
-      place: place.value, card: browser.cardFrame(for: tab.id),
+      place: min(1, place.value), card: browser.cardFrame(for: tab.id),
       screen: CGSize(width: lift.screen.width, height: lift.screen.height - lift.safeTop), safeTop: 0)
     // The card is measured on the screen, the picture from under the status bar.
     let top = at.frame.minY + lift.safeTop * (1 - place.value)
     content(width: at.frame.width)
       .frame(width: at.frame.width, height: at.frame.height, alignment: .top)
-      .clipShape(RoundedRectangle(cornerRadius: Radius.tile * place.value, style: .continuous))
+      .clipShape(RoundedRectangle(cornerRadius: at.radius * at.scale, style: .continuous))
       .opacity(at.opacity)
       .offset(x: at.frame.minX, y: top)
       .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

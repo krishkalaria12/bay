@@ -111,7 +111,7 @@ struct BrowserScreen: View {
           .offset(x: browser.spaceSlide)
       }
       if browser.overlay == .none {
-        TabCoverLayer(browser: browser, swipe: browser.tabSwipe).lifted(browser).offset(x: browser.spaceSlide)
+        TabCoverLayer(browser: browser, swipe: browser.tabSwipe, safeTop: safeTop).offset(x: browser.spaceSlide)
         TabSwipeLayer(browser: browser, wallpaperScheme: wallpaperScheme, safeTop: safeTop)
       }
       if case .picture(let tab) = lift.carried {
