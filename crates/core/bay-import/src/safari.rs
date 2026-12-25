@@ -3,10 +3,13 @@
 //! extensions and payment cards JSON). Both answer `{bookmarks?, credentials, profiles, tabs, warnings, cookieCount,
 //! cardCount}`, with the cookies and cards kept apart for the engine.
 
+use std::borrow::Cow;
 use std::cell::Cell;
+use std::collections::BTreeMap;
 use std::io::Read;
 use std::path::Path;
 
+use serde::Deserialize;
 use serde_json::{Value, json};
 use zeroize::{Zeroize, Zeroizing};
 
@@ -619,31 +622,8 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                     sensitive.cards.extend(cards?);
                 }
                 _ => {
-                    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(&data) else {
-                        return Err(Failure::new("unreadable", "The file isn’t valid JSON"));
-                    };
-                    let kind = top
-                        .get("metadata")
-                        .and_then(|m| m["data_type"].as_str())
-                        .unwrap_or(if top.contains_key("history") {
-                            "history"
-                        } else if top.contains_key("extensions") {
-                            "extensions"
-                        } else {
-                            ""
-                        });
-                    let (field, items) = match kind {
-                        "history" => ("history", history_entries(&top["history"])),
-                        "extensions" => (
-                            "extensions",
-                            top["extensions"]
-                                .as_array()
-                                .into_iter()
-                                .flatten()
-                                .filter_map(|e| e["display_name"].as_str().map(|n| json!(n)))
-                                .collect(),
-                        ),
-                        _ => return Ok(()),
+                    let Some((field, items)) = profile_items(&data)? else {
+                        return Ok(());
                     };
                     recognised = true;
                     let profile = profile_name(&name);
@@ -702,23 +682,134 @@ fn profile_name(file: &str) -> Option<String> {
     })
 }
 
+// Borrow ordinary history strings from the export until the output rows are built.
+// Flatten keeps unknown fields subject to the same JSON validation as the Value reader.
+#[derive(Deserialize)]
+struct HistoryFile<'a> {
+    #[serde(default)]
+    metadata: Value,
+    #[serde(borrow)]
+    history: Vec<HistoryRow<'a>>,
+    #[serde(flatten)]
+    _other: BTreeMap<String, Value>,
+}
+
+// Keep borrowing unescaped strings even inside Option (null or missing fields).
+#[derive(Default, Deserialize)]
+struct HistoryText<'a>(#[serde(borrow)] Cow<'a, str>);
+
+#[derive(Deserialize)]
+struct HistoryRow<'a> {
+    #[serde(borrow)]
+    url: Option<HistoryText<'a>>,
+    #[serde(borrow)]
+    title: Option<HistoryText<'a>>,
+    time_usec: Option<i64>,
+    visit_count: Option<i64>,
+    visits_count: Option<i64>,
+    #[serde(flatten, deserialize_with = "has_destination")]
+    redirected: bool,
+}
+
+// Validate extra fields one row at a time, keeping only the presence of the
+// redirect marker. Even a null destination excludes the visit.
+fn has_destination<'de, D: serde::Deserializer<'de>>(
+    fields: D,
+) -> std::result::Result<bool, D::Error> {
+    Ok(BTreeMap::<String, Value>::deserialize(fields)?.contains_key("destination_url"))
+}
+
+fn profile_items(data: &[u8]) -> Result<Option<(&'static str, Vec<Value>)>> {
+    if let Ok(file) = serde_json::from_slice::<HistoryFile>(data)
+        && file.metadata["data_type"]
+            .as_str()
+            .is_none_or(|kind| kind == "history")
+    {
+        let rows = file
+            .history
+            .into_iter()
+            .filter(|row| !row.redirected)
+            .filter_map(|row| {
+                history_entry(
+                    &row.url?.0,
+                    &row.title.unwrap_or_default().0,
+                    row.time_usec.unwrap_or_default(),
+                    row.visit_count.or(row.visits_count).unwrap_or(1),
+                )
+            });
+        return Ok(Some(("history", sorted_history(rows))));
+    }
+    // Extensions, mixed row shapes and duplicate fields retain the original tolerant reader.
+    profile_values(data)
+}
+
+fn profile_values(data: &[u8]) -> Result<Option<(&'static str, Vec<Value>)>> {
+    let Ok(Value::Object(top)) = serde_json::from_slice::<Value>(data) else {
+        return Err(Failure::new("unreadable", "The file isn’t valid JSON"));
+    };
+    let kind = top
+        .get("metadata")
+        .and_then(|m| m["data_type"].as_str())
+        .unwrap_or(if top.contains_key("history") {
+            "history"
+        } else if top.contains_key("extensions") {
+            "extensions"
+        } else {
+            ""
+        });
+    let (field, items) = match kind {
+        "history" | "extensions" if !top.contains_key(kind) => {
+            return Err(Failure::new("unreadable", "The export is missing its data"));
+        }
+        "history" => ("history", history_entries(&top["history"])),
+        "extensions" => (
+            "extensions",
+            top["extensions"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|e| e["display_name"].as_str().map(|n| json!(n)))
+                .collect(),
+        ),
+        _ => return Ok(None),
+    };
+    Ok(Some((field, items)))
+}
+
+fn history_entry(url: &str, title: &str, micros: i64, visits: i64) -> Option<Value> {
+    if !web(url) {
+        return None;
+    }
+    let visit = if micros > 0 {
+        (micros / 1000) as f64
+    } else {
+        0.0
+    };
+    Some(json!({"url": url, "title": title, "visits": visits.max(1), "lastVisit": visit}))
+}
+
 fn history_entries(rows: &Value) -> Vec<Value> {
-    let mut entries: Vec<Value> = rows
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter(|row| row.get("destination_url").is_none())
-        .filter_map(|row| {
-            let url = row["url"].as_str().filter(|u| web(u))?;
-            let micros = row["time_usec"].as_i64().unwrap_or(0);
-            let visits = row["visit_count"]
-                .as_i64()
-                .or_else(|| row["visits_count"].as_i64())
-                .unwrap_or(1);
-            let visit = if micros > 0 { (micros / 1000) as f64 } else { 0.0 };
-            Some(json!({"url": url, "title": row["title"].as_str().unwrap_or_default(), "visits": visits.max(1), "lastVisit": visit}))
-        })
-        .collect();
+    sorted_history(
+        rows.as_array()
+            .into_iter()
+            .flatten()
+            .filter(|row| row.get("destination_url").is_none())
+            .filter_map(|row| {
+                history_entry(
+                    row["url"].as_str()?,
+                    row["title"].as_str().unwrap_or_default(),
+                    row["time_usec"].as_i64().unwrap_or(0),
+                    row["visit_count"]
+                        .as_i64()
+                        .or_else(|| row["visits_count"].as_i64())
+                        .unwrap_or(1),
+                )
+            }),
+    )
+}
+
+fn sorted_history(rows: impl Iterator<Item = Value>) -> Vec<Value> {
+    let mut entries: Vec<_> = rows.collect();
     entries.sort_by(|a, b| {
         b["lastVisit"]
             .as_f64()
@@ -905,6 +996,55 @@ mod tests {
                 .map(|e| e.code),
             Some("unreadable")
         );
+    }
+
+    #[test]
+    fn history_reader_preserves_mixed_exports_and_errors() {
+        let ordinary = r#"{"metadata":{"data_type":"history"},"history":[
+            {"url":"https://hidden/","destination_url":null},{"url":null},{},
+            {"url":"https://end/","title":null,"time_usec":null},
+            {"url":"https://b/","time_usec":2001,"visits_count":3,"title":"café \\ \\u2603"},
+            {"url":"https://a/","time_usec":2999,"visit_count":0,"visits_count":4},
+            {"url":"file:///skip"},{"url":"https://first/","time_usec":9000,"extra":[1,2]}
+        ]}"#;
+        let file = serde_json::from_str::<HistoryFile>(ordinary).unwrap();
+        assert!(matches!(
+            file.history[0].url.as_ref().unwrap().0,
+            Cow::Borrowed(_)
+        ));
+        let (_, rows) = profile_items(ordinary.as_bytes()).unwrap().unwrap();
+        assert_eq!(rows.len(), 4);
+        assert_eq!(rows[3]["title"], "");
+        assert_eq!(rows[0]["url"], "https://first/");
+        assert_eq!(rows[1]["visits"], 3);
+        assert_eq!(rows[2]["visits"], 1);
+        for kind in ["history", "extensions"] {
+            let data = json!({"metadata":{"data_type":kind}}).to_string();
+            assert_eq!(
+                profile_items(data.as_bytes()).unwrap_err().code,
+                "unreadable"
+            );
+        }
+        for text in [
+            ordinary,
+            r#"{"history":[{"url":"http://one/","url":"http://two/"}]}"#,
+            r#"{"history":[],"history":[{"url":"http://two/"}]}"#,
+            r#"{"history":[null,false,{},{"url":"https://ok/","title":null,"time_usec":"n/a","visit_count":false,"visits_count":2}]}"#,
+            r#"{"metadata":{"data_type":"extensions"},"history":[],"extensions":[{"display_name":"X"}]}"#,
+            r#"{"metadata":{"data_type":"other"},"history":[]}"#,
+            r#"{"history":null}"#,
+            r#"[{},[]]"#,
+            r#"{"history":[["https://ignored/"]]}"#,
+            r#"{"history":[{"url":"https://a/","other":1e400}]}"#,
+            r#"{"history":[{"url":"https://a/"}"#,
+            r#"{"history":[]} extra"#,
+        ] {
+            assert_eq!(
+                profile_items(text.as_bytes()),
+                profile_values(text.as_bytes()),
+                "{text}"
+            );
+        }
     }
 
     #[test]
