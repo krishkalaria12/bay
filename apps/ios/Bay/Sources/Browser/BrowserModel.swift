@@ -99,7 +99,7 @@ final class BrowserModel: ObservableObject {
   @Published var panel: Panel? {
     didSet {
       // The prompts sheet swiped away (or covered by another): the page's question is cancelled.
-      if oldValue == .request, panel != .request, !pageRequests.isEmpty { answerPageRequest(accepted: false) }
+      if oldValue == .request, panel != .request, shownRequest != nil { answerPageRequest(accepted: false) }
       if oldValue == .link, panel != .link {
         linkOwner?.presentedLink = nil
         linkOwner = nil
@@ -118,8 +118,11 @@ final class BrowserModel: ObservableObject {
       if oldValue == .downloads, panel != .downloads { focusedDownload = nil }
     }
   }
-  /// What pages asked and wait on, oldest first; the prompts sheet shows the first.
-  @Published private(set) var pageRequests: [(tabId: String, request: PageRequest)] = []
+  /// What pages asked and wait on. A tab's questions wait until it is on screen with nothing over it.
+  private var pageRequests = PageRequestQueue()
+  /// The question the prompts sheet shows.
+  @Published private(set) var shownRequest: PageRequestQueue.Entry?
+  private var requestTimer: Task<Void, Never>?
   /// A screen of its own (Settings) is over the browser: no page is active, and VoiceOver skips them.
   @Published var covered = false
   /// A card growing into its page: the tab and where its card sat on screen.
@@ -389,7 +392,8 @@ final class BrowserModel: ObservableObject {
     return PageActivity(
       id: id, visible: id == app.activeTabId || id == companionId, resident: view != nil || admitted,
       loading: recovering.contains(id) || (view?.webView.isLoading ?? false) || (admitted && navigation[id] == nil && !failed.contains(id)),
-      draft: view?.hasDraft == true, transfer: view?.hasTransfer == true, call: view?.hasCall == true,
+      // A page waiting on an answer stays loaded: asleep, its question would be gone.
+      draft: view?.hasDraft == true || pageRequests.waits(id), transfer: view?.hasTransfer == true, call: view?.hasCall == true,
       media: media[id]?.report.playing == true || view?.hasPlayingMedia == true, pip: view?.hasPictureInPicture == true,
       kept: keptAwake.contains(id), recent: tab.lastVisit)
   }
@@ -436,8 +440,8 @@ final class BrowserModel: ObservableObject {
     view.saveState()
     view.stop()
     view.removeFromSuperview()
-    views[id] = nil
     forgetReports(id)
+    views[id] = nil
   }
 
   private func forgetReports(_ id: String) {
@@ -450,10 +454,7 @@ final class BrowserModel: ObservableObject {
     colorReads.removeValue(forKey: id)?.cancel()
     if recovering.contains(id) { recovering.remove(id) }
     if rendererStopped.contains(id) { rendererStopped.remove(id) }
-    if pageRequests.contains(where: { $0.tabId == id }) {
-      pageRequests.removeAll { $0.tabId == id }
-      if pageRequests.isEmpty, panel == .request { panel = nil }
-    }
+    dropRequests(id)
     if media[id] != nil {
       media[id] = nil
       updateMediaSession()
@@ -501,6 +502,7 @@ final class BrowserModel: ObservableObject {
   func closeAllPages() {
     parkedPreviews.forEach { $0.cancel() }
     parkedPreviews.removeAll()
+    for id in views.keys { dropRequests(id) }
     overlay = .none
     panel = nil
     retirement?.cancel()
@@ -590,6 +592,7 @@ final class BrowserModel: ObservableObject {
     }
     app.dispatch(.updateTab(id: tabId, update: TabUpdate(url: url, title: nil, favicon: nil, lastVisit: nil, snapshot: nil)))
     if let view = views[tabId] {
+      dropRequests(tabId)
       try? view.load(url)
     }
     refreshMounted()
@@ -1623,16 +1626,69 @@ final class BrowserModel: ObservableObject {
     }
   }
 
-  /// Answers the page question on show, then shows the next one waiting, if any. `save` files the sign-in typed into
-  /// the server's HTTP sign-in, never from a private tab.
+  /// Something over the page may have gone: a held preview or a waiting question can come up. A question waits out the
+  /// last sheet's leaving, which a new one would otherwise be lost in.
+  func screenCleared() {
+    resumePreview()
+    guard !pageRequests.entries.isEmpty else { return }
+    requestTimer?.cancel()
+    requestTimer = Task { [weak self] in
+      try? await Task.sleep(nanoseconds: 500_000_000)
+      if !Task.isCancelled { self?.showRequest() }
+    }
+  }
+
+  /// Asks the next question of the tab on screen, once nothing is over its page.
+  private func showRequest() {
+    guard shownRequest == nil, panel == nil, overlay == .none, !covered, !drawerOpen, !tabChoicesLocked,
+          let next = nextRequest() else { return }
+    shownRequest = next
+    panel = .request
+  }
+
+  /// The tab on screen's oldest question, past the sign-ins a saved login answers.
+  private func nextRequest() -> PageRequestQueue.Entry? {
+    while let entry = pageRequests.next(for: app.activeTabId) {
+      guard entry.request.kind == .auth, signInSilently(entry.tabId, entry.request) else { return entry }
+      pageRequests.remove(entry)
+    }
+    return nil
+  }
+
+  /// Another tab came up under the prompts sheet: its question waits for its own tab again.
+  func leaveRequest() {
+    guard let shown = shownRequest, shown.tabId != app.activeTabId else { return }
+    shownRequest = nil
+    if panel == .request { panel = nil }
+  }
+
+  /// Refuses everything a tab has asked: it is closing, or going somewhere else.
+  private func dropRequests(_ tabId: String) {
+    let dropped = pageRequests.drop(tabId)
+    if shownRequest?.tabId == tabId {
+      shownRequest = nil
+      if panel == .request { panel = nil }
+    }
+    for entry in dropped { refuse(entry.request, in: tabId) }
+  }
+
+  private func refuse(_ request: PageRequest, in tabId: String) {
+    views[tabId]?.answerPageRequest(id: request.id, accepted: false, value: nil, username: nil, password: nil)
+  }
+
+  /// Answers the page question on show, then shows the tab's next one waiting, if any. `save` files the sign-in typed
+  /// into the server's HTTP sign-in, never from a private tab.
   func answerPageRequest(accepted: Bool, value: String? = nil, username: String? = nil, password: String? = nil, save: Bool = false) {
-    guard !pageRequests.isEmpty else { return }
-    let current = pageRequests.removeFirst()
+    guard let current = shownRequest else { return }
+    pageRequests.remove(current)
+    shownRequest = nil
     views[current.tabId]?.answerPageRequest(id: current.request.id, accepted: accepted, value: value, username: username, password: password)
     if save, accepted, current.request.kind == .auth, let username, let password, !isPrivate(current.tabId) {
       _ = app.logins.save(url: current.request.url, username: username, password: password, now: AppModel.now())
     }
-    panel = pageRequests.isEmpty ? (panel == .request ? nil : panel) : .request
+    guard panel == .request else { return }
+    shownRequest = nextRequest()
+    if shownRequest == nil { panel = nil }
   }
 
   /// Tabs and sites answered from a saved login whose server hasn't accepted it yet: asking again right after means the
@@ -1947,15 +2003,10 @@ final class BrowserModel: ObservableObject {
     case .scroll(let offsetY, let deltaY):
       scrolled(tabId, offsetY: offsetY, deltaY: deltaY)
     case .pageRequest(let request):
-      // A page admitted in the background must not take over a foreground
-      // sheet, present a prompt for the wrong site or use a saved sign-in.
-      guard tabId == app.activeTabId else {
-        views[tabId]?.answerPageRequest(id: request.id, accepted: false, value: nil, username: nil, password: nil)
-        return
-      }
-      if request.kind == .auth, signInSilently(tabId, request) { break }
-      pageRequests.append((tabId, request))
-      panel = .request
+      // A page in the background must not take over a foreground sheet, ask for the wrong site or use a saved sign-in:
+      // its question waits until its tab is visited.
+      pageRequests.add(request, from: tabId)
+      showRequest()
     default:
       break
     }
@@ -1980,6 +2031,11 @@ final class BrowserModel: ObservableObject {
       guard !Task.isCancelled else { return }
       await self?.readPageColors(tabId, view)
     }
+  }
+
+  /// Bay changed between light and dark, and pages that follow it changed too: the strip above each takes its new colour.
+  func schemeChanged() {
+    for (tabId, view) in views { refreshPageColors(tabId, view) }
   }
 
   private func navigated(_ tabId: String, _ state: NavigationState) {

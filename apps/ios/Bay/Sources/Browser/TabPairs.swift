@@ -77,6 +77,7 @@ struct PairPages: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let shown: Bool
+  let readable: Bool
   let coveredBottom: CGFloat
   @GestureState private var drag: CGFloat = 0
 
@@ -92,7 +93,7 @@ struct PairPages: View {
         if let pair, shown {
           PairHeader(browser: browser, pair: pair, width: width, ratio: current)
         }
-        PagesHost(browser: browser, shown: shown, coveredBottom: coveredBottom, split: layout)
+        PagesHost(browser: browser, shown: shown, readable: readable, coveredBottom: coveredBottom, split: layout)
           .overlay {
             if let pair, shown {
               let ids = wide ? [pair.leftId, pair.rightId] : [app.activeTabId]

@@ -7,6 +7,7 @@ import SwiftUI
 private struct ReadingPages: View, Animatable {
   let browser: BrowserModel
   let shown: Bool
+  let readable: Bool
   nonisolated var coveredBottom: CGFloat
 
   nonisolated var animatableData: CGFloat {
@@ -15,7 +16,7 @@ private struct ReadingPages: View, Animatable {
   }
 
   var body: some View {
-    PairPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
+    PairPages(browser: browser, shown: shown, readable: readable, coveredBottom: coveredBottom)
   }
 }
 
@@ -27,7 +28,7 @@ struct BrowserScreen: View {
   @ObservedObject var browser: BrowserModel
   let onSettings: () -> Void
   /// The stand-in check screens, for testing.
-  var onChecks: () -> Void = {}
+  var onChecks: (() -> Void)?
 
   private static let barHeight: CGFloat = 52
   /// The screen's bottom safe area (the home indicator), which the bar sits above.
@@ -74,7 +75,7 @@ struct BrowserScreen: View {
       // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
         let shown = browser.hasPage && browser.overlay != .tabs && !browser.covered
-        ReadingPages(browser: browser, shown: shown, coveredBottom: coveredBottom)
+        ReadingPages(browser: browser, shown: shown, readable: browser.overlay != .search && !browser.tabChoicesLocked, coveredBottom: coveredBottom)
           .animation(reduceMotion ? nil : barAnimation, value: reading)
           // Give Find the actual visible viewport so even the last line can clear the keyboard.
           .padding(.bottom, browser.find == nil ? 0 : FindBar.height + Space.xs)
@@ -242,7 +243,7 @@ struct BrowserScreen: View {
         case .inspect:
           if let element = browser.inspected { InspectPanel(browser: browser, element: element) }
         case .request:
-          if let request = browser.pageRequests.first?.request { PageRequestPanel(browser: browser, request: request).id(request.id) }
+          if let request = browser.shownRequest?.request { PageRequestPanel(browser: browser, request: request).id(request.id) }
         case nil:
           EmptyView()
         }
@@ -250,9 +251,10 @@ struct BrowserScreen: View {
       .environmentObject(strings)
       .environmentObject(app)
     }
-    .onChange(of: browser.locked) { _ in browser.resumePreview() }
-    .onChange(of: browser.covered) { _ in browser.resumePreview() }
-    .onChange(of: browser.panel) { _ in browser.resumePreview() }
+    .onChange(of: scheme) { _ in browser.schemeChanged() }
+    .onChange(of: browser.locked) { _ in browser.screenCleared() }
+    .onChange(of: browser.covered) { _ in browser.screenCleared() }
+    .onChange(of: browser.panel) { _ in browser.screenCleared() }
     .onChange(of: app.preferences) { _ in browser.preferencesChanged() }
     .onChange(of: browser.tip) { browser.tipShown($0) }
     .onAppear {
@@ -263,16 +265,17 @@ struct BrowserScreen: View {
       browser.selection = nil
       browser.resetBarScroll()
       browser.refreshMounted()
-      browser.resumePreview()
+      browser.leaveRequest()
+      browser.screenCleared()
       browser.pauseMediaLeft()
     }
     .onChange(of: browser.overlay) { _ in
-      browser.resumePreview()
+      browser.screenCleared()
       browser.forgetFolderOrigin()
       browser.pauseMediaLeft()
     }
     .onChange(of: browser.drawerOpen) { _ in
-      browser.resumePreview()
+      browser.screenCleared()
       browser.forgetFolderOrigin()
     }
     .statusBarHidden(browser.fullscreen)

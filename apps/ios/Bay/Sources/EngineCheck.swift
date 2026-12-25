@@ -1,3 +1,4 @@
+#if DEBUG
 import BayCore
 import BayEngine
 import SwiftUI
@@ -198,3 +199,4 @@ struct EngineCheckView: View {
     }
   }
 }
+#endif

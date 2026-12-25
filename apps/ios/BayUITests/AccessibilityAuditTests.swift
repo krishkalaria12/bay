@@ -292,6 +292,26 @@ final class AccessibilityAuditTests: XCTestCase {
     try audit("settings")
   }
 
+  /// Clearing browsing data asks first, and a second tap landing on the question answers nothing.
+  func testClearDataAsksFirst() throws {
+    try startPage()
+    app.buttons["bar-settings"].tap()
+    let privacy = app.buttons["settings-privacy"]
+    XCTAssertTrue(privacy.waitForExistence(timeout: 5))
+    privacy.tap()
+    let clear = app.buttons["settings-clear-data"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    for _ in 0..<6 where !clear.isHittable { app.swipeUp() }
+    clear.doubleTap()
+    let cancel = app.buttons["clear-data-cancel"]
+    XCTAssertTrue(cancel.waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["clear-data-confirm"].exists)
+    try audit("clear data")
+    cancel.tap()
+    XCTAssertTrue(cancel.waitForNonExistence(timeout: 5))
+    XCTAssertTrue(clear.exists, "Settings stays open")
+  }
+
   func testWallpaperColorAndGrain() throws {
     try startPage()
     app.buttons["bar-settings"].tap()

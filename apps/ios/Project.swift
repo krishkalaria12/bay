@@ -233,6 +233,17 @@ let project = Project(
         "SWIFT_STRICT_CONCURRENCY": "minimal",
       ])
     ),
+    // The app's own logic, away from its screens. The tests run inside the app.
+    .target(
+      name: "BayTests",
+      destinations: [.iPhone, .iPad],
+      product: .unitTests,
+      bundleId: "\(bundleId).tests",
+      deploymentTargets: deploymentTargets,
+      infoPlist: .default,
+      sources: ["BayTests/**"],
+      dependencies: [.target(name: "Bay")]
+    ),
     // Accessibility audits of the main screens (XCUIApplication.performAccessibilityAudit, iOS 17+), run with the Bay
     // scheme's test action on a simulator.
     .target(
@@ -251,7 +262,7 @@ let project = Project(
     .scheme(
       name: "Bay",
       buildAction: .buildAction(targets: ["Bay"]),
-      testAction: .targets(["BayUITests"], configuration: .debug),
+      testAction: .targets(["BayTests", "BayUITests"], configuration: .debug),
       runAction: .runAction(configuration: .debug, executable: "Bay"),
       archiveAction: .archiveAction(configuration: .release)
     ),

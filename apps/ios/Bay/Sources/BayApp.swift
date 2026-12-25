@@ -1,4 +1,5 @@
 import BayCore
+import BayDesign
 import SwiftUI
 
 @main
@@ -8,7 +9,10 @@ struct BayApp: App {
   @StateObject private var model: AppModel
   @StateObject private var browser: BrowserModel
   @StateObject private var settings: SettingsModel
+  #if DEBUG
   @State private var showsChecks = false
+  #endif
+  private let theme: AppTheme
   /// The first run, while it's on screen.
   @State private var welcome: FirstRun?
   @State private var launched = false
@@ -22,6 +26,7 @@ struct BayApp: App {
     let model = AppModel(barTitle: strings.t("sync.bar"))
     _strings = StateObject(wrappedValue: strings)
     _model = StateObject(wrappedValue: model)
+    theme = AppTheme(model.preferences.theme, changes: model.$preferences.map(\.theme))
     let browser = BrowserModel(app: model, strings: strings)
     _browser = StateObject(wrappedValue: browser)
     _settings = StateObject(wrappedValue: SettingsModel(app: model, browser: browser, strings: strings))
@@ -40,7 +45,11 @@ struct BayApp: App {
   }
 
   private var browserScreen: some View {
+    #if DEBUG
     BrowserScreen(browser: browser, onSettings: settings.open, onChecks: { showsChecks = true })
+    #else
+    BrowserScreen(browser: browser, onSettings: settings.open)
+    #endif
   }
 
   var body: some Scene {
@@ -63,14 +72,17 @@ struct BayApp: App {
       }
       .animation(.easeOut(duration: 0.35), value: settings.visible)
       .onChange(of: settings.visible) { browser.covered = $0 }
-        // The stand-in screens (the engine check, the store check) behind a long press on Settings, for testing.
-        .sheet(isPresented: $showsChecks) {
-          StoreCheckView()
-            .environmentObject(strings)
-            .environmentObject(model)
-        }
-        .environmentObject(strings)
-        .environmentObject(model)
+      #if DEBUG
+      // The stand-in screens (the engine check, the store check) behind a long press on Settings, for testing.
+      .sheet(isPresented: $showsChecks) {
+        StoreCheckView()
+          .environmentObject(strings)
+          .environmentObject(model)
+      }
+      #endif
+      .environmentObject(strings)
+      .environmentObject(model)
+      .environment(\.switchWords, SwitchWords(on: strings.t("preferences.on"), off: strings.t("settings.swipe.off")))
     }
     .onChange(of: scenePhase) { phase in
       switch phase {
@@ -148,6 +160,7 @@ extension BayApp {
   }
 }
 
+#if DEBUG
 /// The stand-in screen behind Settings until it lands (plan N5): the space's tabs from the core's store, a button that
 /// adds one, sync, the link resolver and the engine check, to prove each works end to end.
 private struct StoreCheckView: View {
@@ -233,3 +246,4 @@ private struct SyncCheckView: View {
     }
   }
 }
+#endif

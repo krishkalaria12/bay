@@ -10,6 +10,8 @@ struct PagesHost: UIViewRepresentable {
   @ObservedObject var browser: BrowserModel
   /// False under the tab switcher: no page is active, and VoiceOver skips them all.
   var shown = true
+  /// False while search or the private lock lies over a page that stays active: VoiceOver skips the page.
+  var readable = true
   /// How much of a page's bottom the floating bar covers, in points: WebKit keeps what a page pins to its bottom above
   /// it, while content still scrolls under the bar. 0 on a fullscreen site.
   var coveredBottom: CGFloat = 0
@@ -39,12 +41,13 @@ struct PagesHost: UIViewRepresentable {
   func updateUIView(_ container: Container, context: Context) {
     let browser = browser
     let shown = shown
+    let readable = readable
     let covered = coveredBottom
     // SwiftUI's accessibilityHidden stops at the representable; the page views are UIKit's. Hidden, the pages stay in
     // the window and keep playing; the switcher covers them anyway.
     container.isHidden = !shown
     // WebKit's page content answers VoiceOver from its own process, so hiding the views alone can leave it reachable.
-    container.accessibilityElementsHidden = !shown
+    container.accessibilityElementsHidden = !shown || !readable
     if let split {
       if container.paneTouch.view == nil { container.addGestureRecognizer(container.paneTouch) }
       container.paneTouch.focus = { [weak browser, weak container] x in
@@ -59,12 +62,12 @@ struct PagesHost: UIViewRepresentable {
     }
     container.sync = { [weak container] in
       guard let container else { return }
-      MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, covered: covered, split: split) }
+      MainActor.assumeIsolated { Self.sync(container, browser, shown: shown, readable: readable, covered: covered, split: split) }
     }
     container.sync?()
   }
 
-  @MainActor private static func sync(_ container: Container, _ browser: BrowserModel, shown: Bool, covered: CGFloat, split: PaneLayout?) {
+  @MainActor private static func sync(_ container: Container, _ browser: BrowserModel, shown: Bool, readable: Bool, covered: CGFloat, split: PaneLayout?) {
     guard container.window != nil else { return }
     // Every space's: a page kept loaded from the space switched away from still gets hidden here.
     let tabs = browser.app.allTabs
@@ -84,7 +87,7 @@ struct PagesHost: UIViewRepresentable {
       view.isHidden = !showing
       let blocked = browser.needsRecovery(id)
       view.isUserInteractionEnabled = !blocked
-      view.accessibilityElementsHidden = !showing || blocked
+      view.accessibilityElementsHidden = !showing || !readable || blocked
       view.handoffFocused = id == browser.app.activeTabId
       if view.isActive != showing { view.isActive = showing }
     }
@@ -255,7 +258,8 @@ struct BrowserBar: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let onSettings: () -> Void
-  var onChecks: () -> Void = {}
+  /// The stand-in check screens behind a hold on Settings, in debug builds.
+  var onChecks: (() -> Void)?
   /// Which way the drag on the bar went once it could tell: sideways slides between tabs, up opens the tab view.
   @State private var swipeAxis: Axis?
   /// When a hold on Tabs last let go, so the tap the lift also makes doesn't open the tab view.
@@ -268,6 +272,7 @@ struct BrowserBar: View {
   @State private var previews: [BrowserTab] = []
   @State private var targets: [SlideTarget: CGRect] = [:]
   @Environment(\.layoutDirection) private var direction
+  @Environment(\.colorScheme) private var scheme
   @State private var tabsFrame: CGRect = .zero
 
   var body: some View {
@@ -279,13 +284,16 @@ struct BrowserBar: View {
         GlassIconButton(.add, label: strings.t("bar.newTab")) { browser.search(inNewTab: true, privately: browser.activeTab?.private ?? false) }
           .accessibilityIdentifier("bar-search")
       } else {
-        barCapsule
+        // A private tab's bar is dark in either theme, so the tab is known without reading anything.
+        barCapsule.environment(\.colorScheme, privately ? .dark : scheme)
       }
     }
     // Above the buttons' own taps: a tap never travels the drag's 16 points, so taps still reach them. Off while a held
     // Tabs slides across the spaces.
     .highPriorityGesture(browser.hasPage && browser.overlay == .none && !sliding ? tabSwipe : nil)
   }
+
+  private var privately: Bool { browser.activeTab?.private ?? false }
 
   private static let barHeight: CGFloat = 52
   private static let segmentWidth: CGFloat = 64
@@ -313,7 +321,7 @@ struct BrowserBar: View {
       } else {
         // A new tab keeps Tabs where a page has it, the way back to the others; the archive is in the drawer.
         segment(.settings, label: strings.t("bar.settings"), action: onSettings)
-          .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in onChecks() })
+          .simultaneousGesture(onChecks.map { open in LongPressGesture(minimumDuration: 0.8).onEnded { _ in open() } })
           .accessibilityIdentifier("bar-settings")
       }
     }
@@ -485,19 +493,20 @@ struct BrowserBar: View {
   private var capsule: some View {
     let site = browser.hasPage ? hostOf(url: browser.activeTab?.url ?? "").replacingOccurrences(of: "www.", with: "", options: .anchored) : ""
     let insecure = browser.activeTab?.url.hasPrefix("http:") ?? false
-    let label =
+    let action =
       site.isEmpty
       ? strings.t("bar.search") : strings.t(insecure ? "bar.searchOrEnterInsecure" : "bar.searchOrEnter", ["site": site])
+    let label = privately ? "\(strings.t("tabs.private")), \(action)" : action
     return Button {
       browser.searchFromBar()
     } label: {
-      // Just the magnifying glass: the page's address is at the top of the page menu. A page that isn't sent encrypted
-      // says so with a mark beside it.
+      // Just the magnifying glass, or a private tab's glasses: the page's address is at the top of the page menu. A page
+      // that isn't sent encrypted says so with a mark beside it.
       HStack(spacing: Space.xs) {
         if insecure, !site.isEmpty {
           Image(systemName: "exclamationmark.triangle.fill").font(.system(size: 13)).foregroundColor(.red)
         }
-        Image(systemName: "magnifyingglass").font(.system(size: 17, weight: .medium))
+        Image(systemName: (privately ? BayIcon.private : .search).symbol).font(.system(size: 17, weight: .medium))
       }
       .foregroundColor(BayColor.foreground)
       .frame(width: Self.searchWidth, height: Self.barHeight)
