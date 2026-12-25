@@ -968,8 +968,9 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
         if (announce) showTopNote(TopNote(System.nanoTime(), spaceName(space, strings), space))
     }
 
-    /** Closes Settings when something opens over the page instead (the drawer); Settings sets it. */
+    /** Closes Settings when something opens over the page instead (the drawer), and opens it at a page; Settings sets both. */
     var leaveSettings: () -> Unit = {}
+    var openSettings: (List<bay.core.SettingsPage>) -> Unit = {}
 
     /** Slides the bookmarks drawer out over the page, with `folder` open in it, or on the space's archive. */
     fun openDrawer(folder: String? = null, archive: Boolean = false) {

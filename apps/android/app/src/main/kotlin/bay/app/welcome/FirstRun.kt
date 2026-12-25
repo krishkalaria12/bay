@@ -6,10 +6,6 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
-import android.os.Build
-import android.os.CancellationSignal
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -115,6 +111,7 @@ import androidx.compose.ui.unit.em
 import bay.app.AppModel
 import bay.app.R
 import bay.app.Strings
+import bay.app.askPhoneLock
 import bay.core.Action
 import bay.core.PreferencesUpdate
 import bay.core.StageRect
@@ -649,12 +646,12 @@ private fun SettingRow(parts: Run, app: AppModel) {
                 }
                 .pressFeedback {
                     if (keyboard) {
-                        app.dispatch(Action.Preferences(PreferencesUpdate(null, null, null, null, null, null, null, null, !on, null, null, null)))
+                        app.dispatch(Action.Preferences(PreferencesUpdate(openSearchOnLaunch = !on)))
                     } else if (on) {
                         app.dispatch(Action.LockPrivateTabs(false))
                     } else {
                         // Turning the lock on proves the fingerprint, face or screen lock works before relying on it.
-                        (context as? Activity)?.let { prove(it, strings) { app.dispatch(Action.LockPrivateTabs(true)) } }
+                        (context as? Activity)?.let { askPhoneLock(it, strings.t("lock.prompt")) { app.dispatch(Action.LockPrivateTabs(true)) } }
                     }
                 }
                 .padding(start = Space.section, end = Space.lg, top = Space.sm + 2.dp, bottom = Space.sm + 2.dp),
@@ -668,19 +665,6 @@ private fun SettingRow(parts: Run, app: AppModel) {
             BayToggle(on)
         }
     }
-}
-
-private fun prove(activity: Activity, strings: Strings, then: () -> Unit) {
-    val builder = BiometricPrompt.Builder(activity).setTitle(strings.t("lock.prompt"))
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-    } else {
-        @Suppress("DEPRECATION")
-        builder.setDeviceCredentialAllowed(true)
-    }
-    builder.build().authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) = then()
-    })
 }
 
 /** The page's one button, in ink. */

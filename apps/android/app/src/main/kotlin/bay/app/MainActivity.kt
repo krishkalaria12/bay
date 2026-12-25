@@ -134,7 +134,7 @@ class MainActivity : ComponentActivity(), EngineHost {
                         "engine" -> EngineCheck(model, close = { checks = "store" })
                         else -> {
                             BrowserScreen(browser, strings, onSettings = settings::open)
-                            if (settings.visible) SettingsScreen(settings)
+                            SettingsScreen(settings)
                             ListPanels(browser, strings)
                             // The first run, until it's done; Settings › General › Show welcome again brings it back.
                             if (!model.preferences.welcomed) {
@@ -145,7 +145,7 @@ class MainActivity : ComponentActivity(), EngineHost {
                                     onDispose { browser.covered = settings.visible }
                                 }
                                 FirstRunScreen(model, strings, isSystemInDarkTheme()) { openField ->
-                                    model.dispatch(Action.Preferences(PreferencesUpdate(null, null, null, null, null, null, null, true, null, null, null, null)))
+                                    model.dispatch(Action.Preferences(PreferencesUpdate(welcomed = true)))
                                     // Skipped early: the plate hands over to the real field.
                                     if (openField) browser.search(inNewTab = false)
                                     openIncoming(welcomed = true)

@@ -232,6 +232,14 @@ class AppModel(context: Context, barTitle: String) {
         return store.dispatch(action).also { changed -> if (changed) refresh() }
     }
 
+    /** Clears what the store keeps of [choice] in every space. The engine's part, which is returned, is still to be done. */
+    fun clearBrowsingData(choice: bay.core.ClearChoice): bay.core.EngineClear {
+        val left = store.clearBrowsingData(choice, UUID.randomUUID().toString(), now())
+        if (left.reading) reading.clearSpace(null)
+        refresh()
+        return left
+    }
+
     fun importTabs(tabs: List<bay.core.ImportedTab>, archive: Boolean): Int =
         store.importTabs(tabs, archive, now()).toInt().also { if (it != 0) refresh() }
 

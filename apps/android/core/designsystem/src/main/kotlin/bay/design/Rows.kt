@@ -103,6 +103,8 @@ fun ActionRow(
     selected: Boolean = false,
     destructive: Boolean = false,
     enabled: Boolean = true,
+    /** The most lines [detail] takes before it is cut. */
+    detailLines: Int = 2,
     /** Takes the icon's place: another app's own icon, say. */
     leading: (@Composable () -> Unit)? = null,
     /** Its sides and the space after the icon: a card's by default, a list's own where it sits under list rows. */
@@ -140,7 +142,7 @@ fun ActionRow(
         val stacked = value != null && LocalDensity.current.fontScale >= STACK_SCALE
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(1.dp)) {
             BayText(label, tone = if (destructive) TextTone.DANGER else TextTone.DEFAULT)
-            if (detail != null) BayText(detail, Modifier.testTag("$testID-detail"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = 2)
+            if (detail != null) BayText(detail, Modifier.testTag("$testID-detail"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = detailLines)
             if (stacked) BayText(value, Modifier.testTag("$testID-value"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
         }
         // Beside the label, at most two fifths of the screen: a long translation wraps itself rather than the label.

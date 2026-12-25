@@ -45,6 +45,8 @@ internal class PanelScroll(private val saved: PanelPosition, private val focus: 
     private var content: LayoutCoordinates? = null
     private val rows = mutableMapOf<Int, LayoutCoordinates>()
     private val changes = Channel<Unit>(Channel.CONFLATED)
+    /** How far down the list is. */
+    val offset: Int get() = scroll.value
     val modifier = Modifier.verticalScroll(scroll).onPlaced { content = it }
 
     @Composable

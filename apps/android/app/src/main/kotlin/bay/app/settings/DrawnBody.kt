@@ -12,17 +12,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -44,13 +40,10 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import bay.app.browser.Wallpaper
 import bay.core.Action
 import bay.core.Pairing
-import bay.core.PreferencesUpdate
 import bay.core.SettingsPage
 import bay.core.SyncStatus
 import bay.core.WallpaperId
@@ -59,7 +52,6 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.Radius
-import bay.design.RowGroup
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -68,22 +60,13 @@ import bay.design.pressFeedback
 import bay.design.style
 import kotlinx.coroutines.launch
 
-/** An update that changes only the page zoom. */
-private fun textSizeUpdate(value: Double) = PreferencesUpdate(null, value, null, null, null, null, null, null, null, null, null, null)
-
-private const val TEXT_MIN = 80
-private const val TEXT_MAX = 200
-private const val TEXT_STEP = 10
-
-/** What a page draws below its rows: the custom engine's field, the wallpapers, the page zoom, joining sync. */
+/** The pages that aren't rows: the wallpapers, the app's icons, the site shortcuts and joining sync. */
 @Composable
 fun DrawnBody(settings: SettingsModel, page: SettingsPage) {
     when (page) {
         SettingsPage.WALLPAPER -> WallpaperPicker(settings)
         SettingsPage.APP_ICON -> AppIconPicker(settings)
-        SettingsPage.TEXT_SIZE -> TextSizeBody(settings)
-        SettingsPage.SEARCH -> SiteSearchSettings(settings)
-        SettingsPage.CUSTOM_ENGINE -> CustomEngineBody(settings)
+        SettingsPage.SITE_SHORTCUTS -> SiteSearchSettings(settings)
         SettingsPage.SYNC_JOIN -> SyncJoinBody(settings)
         SettingsPage.SYNC_PHRASE -> SyncPhraseBody(settings)
         else -> {}
@@ -173,71 +156,6 @@ private fun AppIconPicker(settings: SettingsModel) {
     }
 }
 
-/** The page zoom: a preview at the zoom, smaller and larger, and back to 100%. */
-@Composable
-private fun TextSizeBody(settings: SettingsModel) {
-    val app = settings.app
-    val strings = settings.strings
-    val value = app.preferences.textSize.toInt()
-    val scale = value / 100f
-    Column(verticalArrangement = Arrangement.spacedBy(Space.lg)) {
-        Column(Modifier.fillMaxWidth().background(Theme.colors.surface, RoundedCornerShape(Radius.card)).padding(Space.lg), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            BayText("example.com", tone = TextTone.MUTED, variant = TextVariant.FOOTNOTE)
-            androidx.compose.foundation.text.BasicText(strings.t("settings.zoom.previewTitle"), style = TextVariant.TITLE.style(FontWeight.SemiBold, Theme.colors.foreground).copy(fontSize = (20 * scale).sp, lineHeight = (26 * scale).sp))
-            androidx.compose.foundation.text.BasicText(strings.t("settings.zoom.previewBody"), style = TextVariant.BODY.style(color = Theme.colors.foreground).copy(fontSize = (16 * scale).sp, lineHeight = (23 * scale).sp))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.md), verticalAlignment = Alignment.CenterVertically) {
-            ZoomButton(settings, "text-size-smaller", strings.t("settings.zoom.out"), 16, value, -TEXT_STEP, Modifier.weight(1f))
-            BayText(strings.percent(value), Modifier.width(64.dp).testTag("text-size-value"), variant = TextVariant.HEADLINE, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-            ZoomButton(settings, "text-size-larger", strings.t("settings.zoom.in"), 26, value, TEXT_STEP, Modifier.weight(1f))
-        }
-        if (value != 100) {
-            RowGroup { ActionRow(strings.t("settings.zoom.reset"), "text-size-reset") { app.dispatch(Action.Preferences(textSizeUpdate(100.0))) } }
-        }
-    }
-}
-
-@Composable
-private fun ZoomButton(settings: SettingsModel, id: String, label: String, size: Int, value: Int, delta: Int, modifier: Modifier) {
-    val next = (value + delta).coerceIn(TEXT_MIN, TEXT_MAX)
-    Box(
-        modifier.height(48.dp).alpha(if (next == value) 0.35f else 1f).testTag(id)
-            .clearAndSetSemantics { contentDescription = label; role = Role.Button }
-            .pressFeedback(enabled = next != value) { settings.app.dispatch(Action.Preferences(textSizeUpdate(next.toDouble()))) }
-            .background(Theme.colors.surface, CircleShape),
-        contentAlignment = Alignment.Center,
-    ) { BayIconView(BayIcon.TEXT_SIZE, size = size.dp) }
-}
-
-/** The custom search engine's address: https with `%s` where the words go. */
-@Composable
-private fun CustomEngineBody(settings: SettingsModel) {
-    val app = settings.app
-    val strings = settings.strings
-    var url by remember { mutableStateOf(app.preferences.customSearchUrl.orEmpty()) }
-    val trimmed = url.trim()
-    val valid = trimmed.startsWith("https://") && "%s" in trimmed
-    Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-        BasicTextField(
-            url,
-            { url = it },
-            Modifier.fillMaxWidth().background(Theme.colors.surface, RoundedCornerShape(Radius.card)).padding(horizontal = Space.lg, vertical = 12.dp)
-                .testTag("settings-custom-engine-url").semantics { contentDescription = strings.t("settings.customEngine") },
-            singleLine = true,
-            textStyle = TextVariant.BODY.style(color = Theme.colors.foreground),
-            cursorBrush = SolidColor(Theme.colors.accent),
-            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri),
-        )
-        BayText(strings.t("settings.customEngine.note"), Modifier.padding(horizontal = Space.sm), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
-        RowGroup(modifier = Modifier.padding(top = Space.sm)) {
-            ActionRow(strings.t("settings.customEngine.use"), "settings-custom-engine-save", enabled = valid) {
-                app.dispatch(Action.SearchEngine("custom", trimmed))
-                settings.back()
-            }
-        }
-    }
-}
-
 /** Joining sync by a code the computer shows: the phone asks every two seconds whether it has been let in. */
 @Composable
 private fun SyncJoinBody(settings: SettingsModel) {
@@ -268,9 +186,11 @@ private fun SyncJoinBody(settings: SettingsModel) {
         }
         val pairing = app.syncView.pairing
         if (pairing is Pairing.Expired || pairing is Pairing.Failed) {
-            RowGroup { ActionRow(strings.t("sync.code.again"), "sync-code-again") { app.pair() } }
+            SettingsGroup(tiles = listOf { index, count ->
+                TileBox(index, count) { ActionRow(strings.t("sync.code.again"), "sync-code-again") { app.pair() } }
+            })
         }
-        BayText(strings.t("sync.join.note"), Modifier.padding(horizontal = Space.sm), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+        SmallPrint(strings.t("sync.join.note"))
     }
 }
 
@@ -292,9 +212,9 @@ private fun SyncPhraseBody(settings: SettingsModel) {
             textStyle = TextVariant.BODY.style(color = Theme.colors.foreground),
             cursorBrush = SolidColor(Theme.colors.accent),
         )
-        problem?.let { BayText(it, Modifier.padding(horizontal = Space.sm).testTag("sync-phrase-problem"), variant = TextVariant.FOOTNOTE, tone = TextTone.DANGER) }
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            RowGroup {
+        problem?.let { SmallPrint(it, "sync-phrase-problem", TextTone.DANGER) }
+        SettingsGroup(footer = strings.t("sync.phrase.note"), tiles = listOf { index, count ->
+            TileBox(index, count) {
                 ActionRow(strings.t("sync.phrase.join"), "sync-phrase-join", enabled = !running && text.isNotBlank()) {
                     running = true
                     scope.launch {
@@ -304,7 +224,6 @@ private fun SyncPhraseBody(settings: SettingsModel) {
                     }
                 }
             }
-            BayText(strings.t("sync.phrase.note"), Modifier.padding(horizontal = Space.sm), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
-        }
+        })
     }
 }
