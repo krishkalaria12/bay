@@ -119,7 +119,8 @@ test("Find centers an offscreen result in its panel, remeasures, then clears the
 
   assert.deepEqual(page.find("needle"), { count: 1, index: 0 });
   assert.deepEqual(calls, ["panel", "window"]);
-  assert.equal(top, 150);
+  // Its middle rests a third of the way down the 320 the keyboard leaves.
+  assert.equal(Math.round(top + 10), 107);
   page.clear();
 });
 

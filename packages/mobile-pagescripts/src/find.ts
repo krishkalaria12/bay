@@ -41,10 +41,10 @@ const current = state.ranges[state.index];
 if (current) {
   // Work outwards, measuring again after each scroll. A match inside a panel can look onscreen
   // in window coordinates even while the panel clips it.
-  const reveal = (target, left, top, width, height) => {
+  const reveal = (target, left, top, width, height, lowest = height, rest = height / 2) => {
     const rect = current.getBoundingClientRect();
     const dx = rect.left < left || rect.right > left + width ? rect.left + (rect.width - width) / 2 - left : 0;
-    const dy = rect.top < top || rect.bottom > top + height ? rect.top + (rect.height - height) / 2 - top : 0;
+    const dy = rect.top < top || rect.bottom > top + lowest ? rect.top + rect.height / 2 - top - rest : 0;
     if (dx || dy) target.scrollBy({ left: dx, top: dy, behavior: "instant" });
   };
   let child = current.startContainer;
@@ -56,7 +56,9 @@ if (current) {
     reveal(child, rect.left + child.clientLeft, rect.top + child.clientTop, child.clientWidth, child.clientHeight);
   }
   const viewport = window.visualViewport;
-  reveal(window, viewport?.offsetLeft ?? 0, viewport?.offsetTop ?? 0, viewport?.width ?? innerWidth, viewport?.height ?? innerHeight);
+  const height = viewport?.height ?? innerHeight;
+  // Find's bar and the keyboard are at the foot, so the page brings a match into the upper half.
+  reveal(window, viewport?.offsetLeft ?? 0, viewport?.offsetTop ?? 0, viewport?.width ?? innerWidth, height, height / 2, height / 3);
   if (highlights) {
     clearTimeout(state.flash);
     CSS.highlights.delete("bay-find-flash");
