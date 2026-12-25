@@ -9,6 +9,7 @@ import androidx.compose.ui.test.ExperimentalTestApi
 import androidx.compose.ui.test.SemanticsNodeInteraction
 import androidx.compose.ui.test.assertContentDescriptionContains
 import androidx.compose.ui.test.assertIsNotSelected
+import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.assertIsSelected
 import androidx.compose.ui.test.getUnclippedBoundsInRoot
 import androidx.compose.ui.test.hasTestTag
@@ -564,6 +565,15 @@ class AccessibilityAuditTest {
         tag("bar-more").performClick()
         await("page-menu")
         check("page menu")
+        // All of it is there at once: the lists at the top, what's done to the page at the bottom, and the bar's row.
+        for (id in listOf("page-bookmarks", "page-more-tools", "page-bookmark", "page-menu-url", "page-menu-close")) tag(id).assertIsDisplayed()
+        for ((row, page) in listOf("page-more-tools" to "page-more", "page-site-settings" to "site-settings")) {
+            tag(row).performClick()
+            await(page)
+            check(page)
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitUntil(5_000) { !exists(page) }
+        }
 
         // Sheets have no close button: Back closes them.
         androidx.test.espresso.Espresso.pressBack()
