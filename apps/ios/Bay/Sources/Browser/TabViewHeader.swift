@@ -66,28 +66,25 @@ struct TabViewHeader: View {
       .contentShape(Circle())
   }
 
+  /// Divided by lines, not sections: a menu's section takes its rows' ids away.
   @ViewBuilder private var choices: some View {
     let privately = browser.activeTab?.private == true
-    Section {
-      row("spaces.overview", symbol: "square.grid.2x2", id: "space-overview-open") { browser.showSpaceOverview() }
-      row("tabsMenu.newSpace", symbol: BayIcon.add.symbol, id: "bar-new-space") { browser.newSpace() }
-      row("tabs.editSpace", symbol: "pencil", id: "space-edit-open") { browser.panel = .spaceEdit }
+    row("spaces.overview", symbol: "square.grid.2x2", id: "space-overview-open") { browser.showSpaceOverview() }
+    row("tabsMenu.newSpace", symbol: BayIcon.add.symbol, id: "bar-new-space") { browser.newSpace() }
+    row("tabs.editSpace", symbol: "pencil", id: "space-edit-open") { browser.panel = .spaceEdit }
+    Divider()
+    row("tabs.select", symbol: BayIcon.check.symbol, id: "tab-select") { browser.tabSelection = [] }
+      .disabled(browser.selectableTabs.isEmpty)
+    row("tabs.archiveAllTabs", symbol: BayIcon.archive.symbol, id: "tab-switcher-archive-all") { browser.archiveAll() }
+      .disabled(!browser.canArchiveAll)
+    row("tabs.archiveAndClosed", symbol: BayIcon.history.symbol, id: "bar-archive") { browser.openDrawer(archive: true) }
+    Divider()
+    if !privately {
+      Menu { reading } label: { Label(strings.t("reading.options"), systemImage: BayIcon.reader.symbol) }
+        .accessibilityIdentifier("reading-options")
+      row("feeds.title", symbol: "dot.radiowaves.up.forward", id: "feeds-add", action: onFeed)
     }
-    Section {
-      row("tabs.select", symbol: BayIcon.check.symbol, id: "tab-select") { browser.tabSelection = [] }
-        .disabled(browser.selectableTabs.isEmpty)
-      row("tabs.archiveAllTabs", symbol: BayIcon.archive.symbol, id: "tab-switcher-archive-all") { browser.archiveAll() }
-        .disabled(!browser.canArchiveAll)
-      row("tabs.archiveAndClosed", symbol: BayIcon.history.symbol, id: "bar-archive") { browser.openDrawer(archive: true) }
-    }
-    Section {
-      if !privately {
-        Menu { reading } label: { Label(strings.t("reading.options"), systemImage: BayIcon.reader.symbol) }
-          .accessibilityIdentifier("reading-options")
-        row("feeds.title", symbol: "dot.radiowaves.up.forward", id: "feeds-add", action: onFeed)
-      }
-      row("bar.settings", symbol: BayIcon.settings.symbol, id: "tab-switcher-settings", action: onSettings)
-    }
+    row("bar.settings", symbol: BayIcon.settings.symbol, id: "tab-switcher-settings", action: onSettings)
   }
 
   private func row(_ words: String, symbol: String, id: String, action: @escaping () -> Void) -> some View {

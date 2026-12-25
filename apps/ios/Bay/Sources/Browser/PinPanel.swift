@@ -105,39 +105,35 @@ struct PinPanel: View {
     let index = tabs.firstIndex { $0.id == tab.id }
     let reason = browser.reason(for: tab)
     return Menu {
-      Section {
-        item("pageMenu.share", .share, id: "tab-sheet-share") {
-          close()
-          browser.share(tab.url)
-        }
-        item("tabSheet.duplicate", .copy, id: "tab-sheet-duplicate") {
-          close()
-          browser.duplicate(tab)
-        }
+      item("pageMenu.share", .share, id: "tab-sheet-share") {
+        close()
+        browser.share(tab.url)
+      }
+      item("tabSheet.duplicate", .copy, id: "tab-sheet-duplicate") {
+        close()
+        browser.duplicate(tab)
       }
       if tabs.count > 1, let index {
-        Section {
-          item("pin.earlier", .back, id: "tab-earlier") {
-            close()
-            browser.reorderTab(tab.id, beside: tabs[index - 1].id, after: false)
-          }
-          .disabled(index == 0)
-          item("pin.later", .forward, id: "tab-later") {
-            close()
-            browser.reorderTab(tab.id, beside: tabs[index + 1].id, after: true)
-          }
-          .disabled(index + 1 == tabs.count)
+        Divider()
+        item("pin.earlier", .back, id: "tab-earlier") {
+          close()
+          browser.reorderTab(tab.id, beside: tabs[index - 1].id, after: false)
         }
+        .disabled(index == 0)
+        item("pin.later", .forward, id: "tab-later") {
+          close()
+          browser.reorderTab(tab.id, beside: tabs[index + 1].id, after: true)
+        }
+        .disabled(index + 1 == tabs.count)
       }
-      Section {
-        if reason == "sleeping" {
-          item("tabLife.wake", .play, id: "tab-life-wake") { browser.wake(tab) }
-        } else if reason == "warm" {
-          item("tabLife.sleep", .dark, id: "tab-life-sleep") { browser.sleep(tab) }
-        }
-        item(browser.keptAwake.contains(tab.id) ? "tabLife.allowSleep" : "tabLife.keep", .shield, id: "tab-life-keep") {
-          browser.toggleKeepAwake(tab)
-        }
+      Divider()
+      if reason == "sleeping" {
+        item("tabLife.wake", .play, id: "tab-life-wake") { browser.wake(tab) }
+      } else if reason == "warm" {
+        item("tabLife.sleep", .dark, id: "tab-life-sleep") { browser.sleep(tab) }
+      }
+      item(browser.keptAwake.contains(tab.id) ? "tabLife.allowSleep" : "tabLife.keep", .shield, id: "tab-life-keep") {
+        browser.toggleKeepAwake(tab)
       }
     } label: {
       BayIconView(.more, size: IconSize.small).frame(width: 36, height: 36).background(BayColor.fill, in: Circle())
