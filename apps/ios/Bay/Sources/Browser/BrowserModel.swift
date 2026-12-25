@@ -734,7 +734,7 @@ final class BrowserModel: ObservableObject {
   /// first page that finishes loading with it on, then the bar's swipe once two pages are open. It goes after a while
   /// unanswered.
   var tip: TipId? {
-    guard overlay == .none, panel == nil, !locked, !covered, link == nil, find == nil else { return nil }
+    guard app.preferences.welcomed, overlay == .none, panel == nil, !locked, !covered, link == nil, find == nil else { return nil }
     let seen = app.preferences.tipsSeen
     if !seen.contains(.blocking), hasPage, !activeNavigation.isLoading, blocking == .on, case .ready = app.blockerStatus {
       return .blocking

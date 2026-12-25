@@ -48,10 +48,15 @@ struct BarStack: View {
     } else if let selection = browser.shownSelection {
       SelectionActions(browser: browser, selection: selection)
     } else if browser.tip == .bar {
-      TipCard(title: strings.t("tip.bar.title"), body_: strings.t("tip.bar.body")) { app.dispatch(.tipSeen(id: .bar)) }
+      tip(.bar, title: "tip.bar.title", words: "tip.bar.body")
     } else if browser.tip == .blocking {
-      TipCard(title: strings.t("tip.blocking.title"), body_: strings.t("tip.blocking.body")) { app.dispatch(.tipSeen(id: .blocking)) }
+      tip(.blocking, title: "tip.blocking.title", words: "tip.blocking.body")
     }
+  }
+
+  private func tip(_ id: TipId, title: String, words: String) -> some View {
+    let done: () -> Void = { app.dispatch(.tipSeen(id: id)) }
+    return TipCard(title: strings.t(title), body_: strings.t(words), onDone: done).dragsAway(done)
   }
 }
 
