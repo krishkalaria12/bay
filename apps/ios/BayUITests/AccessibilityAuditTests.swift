@@ -6,7 +6,6 @@ import XCTest
 @MainActor
 final class AccessibilityAuditTests: XCTestCase {
   private let app = XCUIApplication()
-  private var startScreen: XCUIElement { app.buttons["start-screen"] }
 
   private var startScreen: XCUIElement { app.descendants(matching: .any)["start-page"] }
 
@@ -40,7 +39,7 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     try audit("add to the start page")
     field.tap()
-    let host = "added-\(Int.random(in: 1000...9999)).example"
+    let host = "added-\(Int.random(in: 1000...9999)).example.com"
     field.typeText(host)
     XCTAssertTrue(app.buttons["start-add-address"].waitForExistence(timeout: 3))
     app.buttons["start-add-address"].tap()
@@ -57,12 +56,12 @@ final class AccessibilityAuditTests: XCTestCase {
     let history = app.buttons["page-history"]
     XCTAssertTrue(history.waitForExistence(timeout: 5))
     history.tap()
-    let row = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'history-open-https://example.com'")).firstMatch
+    let row = app.buttons["history-open-https://example.com/"].firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 5))
-    try audit("library history")
+    try audit(beside: true, "library history")
     row.press(forDuration: 0.8)
     XCTAssertTrue(app.staticTexts["library-selected"].waitForExistence(timeout: 3))
-    try audit("library selecting")
+    try audit(beside: true, "library selecting")
     app.buttons["library-select-remove"].tap()
     XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     app.buttons["toast-action"].tap()
@@ -71,7 +70,7 @@ final class AccessibilityAuditTests: XCTestCase {
       app.buttons["library-\(part)"].tap()
       XCTAssertTrue(app.descendants(matching: .any)[list].waitForExistence(timeout: 5))
       XCTAssertTrue(app.buttons["library-\(part)"].isSelected)
-      try audit("library \(part)")
+      try audit(beside: true, "library \(part)")
     }
     // Dragging it right puts it away.
     let panel = app.descendants(matching: .any)["library"]
@@ -622,6 +621,32 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(clear.exists, "Settings stays open")
   }
 
+  /// The last hour's history goes at once, and the row says so.
+  func testClearTheLastHour() throws {
+    try openPage()
+    app.buttons["bar-more"].tap()
+    let history = app.buttons["page-history"]
+    XCTAssertTrue(history.waitForExistence(timeout: 5))
+    history.tap()
+    let row = app.buttons["history-open-https://example.com/"].firstMatch
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    app.buttons["history-clear"].tap()
+    let clear = app.buttons["settings-clear-now"]
+    XCTAssertTrue(clear.waitForExistence(timeout: 5))
+    for _ in 0..<6 where !clear.isHittable { app.swipeUp() }
+    clear.tap()
+    sleep(1)
+    app.buttons["settings-screen-back"].tap()
+    XCTAssertTrue(app.buttons["settings-clear-data"].waitForExistence(timeout: 5))
+    app.buttons["settings-screen-back"].tap()
+    app.buttons["settings-screen-close"].tap()
+    app.buttons["bar-more"].tap()
+    XCTAssertTrue(history.waitForExistence(timeout: 5))
+    history.tap()
+    XCTAssertTrue(app.descendants(matching: .any)["library"].waitForExistence(timeout: 5))
+    XCTAssertFalse(row.exists)
+  }
+
   func testWallpaperColorAndGrain() throws {
     try startPage()
     try openSettings()
@@ -674,19 +699,22 @@ final class AccessibilityAuditTests: XCTestCase {
   }
 
   /// Audits what's on screen, leaving out what the audit gets wrong about Bay (`ignored`), and prints what's left.
+  /// `beside`: the page still shows, dimmed, at the side of the library, and is kept from VoiceOver there.
   /// `pictures`: buttons that are drawings with a name under them, whose drawn lines the audit takes for words. Their
   /// names are measured from the screen instead.
-  private func audit(pictures: [String] = [], _ screen: String) throws {
+  private func audit(beside: Bool = false, pictures: [String] = [], _ screen: String) throws {
     // Sheets and cards finish coming in first: the audit reads colours from the screen.
     sleep(1)
     let pixels = ScreenPixels(XCUIScreen.main.screenshot().image, width: app.windows.firstMatch.frame.width)
     let window = app.windows.firstMatch.frame
+    let covering = beside ? app.descendants(matching: .any)["library"].frame.minX : 0
     try XCTContext.runActivity(named: "Audit the \(screen)") { _ in
       // Clipping is not audited here: the audit flags every one-line label
       // (a pin's name, a tile's word) and rows that wrap well when the text grows.
       try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.textClipped)) { issue in
         if self.ignored(issue, pixels: pixels, window: window) { return true }
         if !pictures.isEmpty, issue.auditType == .contrast, issue.element == nil { return true }
+        if beside, issue.element.map({ $0.frame.midX < covering }) ?? (issue.auditType == .elementDetection) { return true }
         let element = issue.element.map { "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)" } ?? "no element"
         print("AUDIT [\(screen)] \(issue.compactDescription) · \(issue.detailedDescription) · \(element)")
         return false
