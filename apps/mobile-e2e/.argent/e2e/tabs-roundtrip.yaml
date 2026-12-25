@@ -1,4 +1,4 @@
-# Tabs: open a second tab from the switcher, switch back, close a tab into the archive and restore it.
+# Tabs: open a second tab from the switcher, switch back, close a tab and reopen it.
 # Needs network access to example.com and example.org.
 steps:
   - run: ../flows/fresh-start
@@ -11,7 +11,7 @@ steps:
   # A search from the switcher opens a new tab.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.org" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
@@ -29,18 +29,20 @@ steps:
   - run: ../flows/close-sheet
   - await: { hidden: { id: page-menu-url }, timeout: 10000 }
 
-  # Closing a tab archives it; the archive restores it.
+  # The close button closes a tab for good, and "Reopen closed tab" in the menu under a held + brings it back.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
   - scroll-to: { target: { id: tab-close-1 }, direction: right }
   - tap: { id: tab-close-1 }
   - await: { hidden: { id: tab-card-1 }, timeout: 10000 }
-  - tap: { id: bar-archive }
-  # Only the closed page is in the archive. Its row is labelled "Open <title>"; the site and time below are the row's
-  # state, which the tree doesn't list.
-  - await: { visible: { text: "Open Example Domain" }, timeout: 10000 }
-  - tap: { text: "Open Example Domain" }
-  - await: { visible: { id: bar-more }, timeout: 15000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: tab-card-0 }
+  - await: { visible: { id: bar-new-tab }, timeout: 15000 }
+  - await: { idle: true, timeout: 15000 }
+  - long-press: { id: bar-new-tab }
+  - await: { visible: { id: hold-reopen }, timeout: 10000 }
+  - tap: { id: hold-reopen }
+  - await: { hidden: { id: hold-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-more }
   - await: { text: { in: { id: page-menu-url }, contains: "https://example.org/" }, timeout: 30000 }

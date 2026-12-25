@@ -33,23 +33,12 @@ steps:
     steps:
       - tap: { id: page-request-cancel }
       - await: { hidden: { id: page-request-cancel }, timeout: 10000 }
-  - when: { visible: { id: bar-more } }
-    steps:
-      - tap: { id: bar-more }
-      - await: { visible: { id: page-menu-url }, timeout: 10000 }
-      - await: { idle: true, timeout: 15000 }
-      # Settings is the page menu's last row, below its fold.
-      - scroll-to: { target: { id: page-settings }, direction: down }
-      - tap: { id: page-settings }
-  - when: { visible: { id: bar-settings } }
-    steps:
-      - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
-  # "Clear browsing data" is in Settings › Privacy.
+  - run: open-settings
+  # "Clear browsing data" is in Settings › Privacy, below what's sent.
   - tap: { id: settings-privacy }
-  - await: { visible: { id: settings-clear-data }, timeout: 10000 }
+  - await: { visible: { id: settings-block-content }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
+  - scroll-to: { target: { id: settings-clear-data }, direction: down }
   - tap: { id: settings-clear-data }
   # The sheet's button ignores its first half second, so a double tap on the row can't confirm.
   - await: { visible: { id: clear-data-confirm }, timeout: 10000 }

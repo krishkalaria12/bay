@@ -14,7 +14,7 @@ steps:
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "127.0.0.1:8099/.argent/pages/second.html" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }

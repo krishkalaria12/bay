@@ -4,9 +4,12 @@ steps:
   - run: ../flows/fresh-start
 
   # The blocker is running with every filter list (the first run downloads them).
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
+  - run: ../flows/open-settings
   - tap: { id: settings-privacy }
+  - await: { visible: { id: settings-screen-back }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  # Settings opens where it was left, and clearing the data left it lower down.
+  - scroll-to: { target: { id: settings-block-content-detail }, direction: up }
   - await: { text: { in: { id: settings-block-content-detail }, contains: "8 lists active" }, timeout: 90000 }
   # Settings closes from its index: ‹ first.
   - tap: { id: settings-screen-back }
@@ -42,7 +45,7 @@ steps:
   - await: { hidden: { id: page-blocking }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # An HTTP address opens over HTTPS (in a new tab: search over a page is for one).
+  # An HTTP address opens over HTTPS, in the tab whose address is tapped.
   - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "http://example.org/" }
@@ -55,7 +58,7 @@ steps:
   # A private tab: dark search card, marked in the switcher, and gone without a trace when closed.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
   - await: { visible: { id: private-notice }, timeout: 10000 }

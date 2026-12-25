@@ -14,9 +14,7 @@ steps:
   # The file is checked in Downloads, opened from Settings. The toast also opens it, but it animates while the file
   # comes in and hides six seconds after, and on the emulator it was often gone between the runner finding it and the
   # tap landing. Clearing browsing data keeps the list, so earlier runs' files may follow the newest.
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
   - tap: { id: settings-downloads }
   - await: { visible: { id: downloads-panel }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }

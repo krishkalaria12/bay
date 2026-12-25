@@ -5,9 +5,7 @@
 steps:
   - run: ../flows/fresh-start
 
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
 
   # Tabs.
   - tap: { id: settings-tabs }
@@ -80,14 +78,7 @@ steps:
   - await: { hidden: { id: page-menu-url }, timeout: 10000 }
 
   # Put the engine back, so the next run starts as it did.
-  - tap: { id: bar-more }
-  - await: { visible: { id: page-menu-url }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
-  # Settings is the page menu's last row, below its fold.
-  - scroll-to: { target: { id: page-settings }, direction: down }
-  - tap: { id: page-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
   - tap: { id: settings-search }
   - await: { visible: { id: settings-engine-google }, timeout: 10000 }
   - tap: { id: settings-engine-google }

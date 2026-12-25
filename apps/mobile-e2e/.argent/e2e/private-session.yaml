@@ -14,7 +14,7 @@ steps:
   # A private tab sets a cookie.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
   - await: { visible: { id: private-notice }, timeout: 10000 }
@@ -42,28 +42,31 @@ steps:
   # Four newer tabs leave the private tab's page unmounted.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
-  - await: { visible: { id: address-input }, timeout: 10000 }
+  - tap: { id: bar-new-tab }
+  - await: { visible: { id: private-toggle }, timeout: 10000 }
+  # A new tab from a private one starts private: these four are normal ones.
+  - tap: { id: private-toggle }
+  - await: { hidden: { id: private-notice }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.org" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.net" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "https://example.com/?tab=4" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "https://example.org/?tab=5" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
@@ -71,10 +74,17 @@ steps:
 
   # Back in the private tab, its page loads again in the same session.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: tab-switcher-count }, timeout: 10000 }
-  - scroll-to: { target: { id: tab-private-1 }, direction: left }
+  - await: { visible: { id: bar-archive }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  # The tab view opens on the tab in front, below (on iOS to the right of) the private one.
+  - when: { platform: android }
+    steps:
+      - scroll-to: { target: { id: tab-private-1 }, direction: up }
+  - when: { platform: ios }
+    steps:
+      - scroll-to: { target: { id: tab-private-1 }, direction: left }
   - tap: { id: tab-card-1 }
-  - await: { hidden: { id: tab-switcher-count }, timeout: 10000 }
+  - await: { hidden: { id: bar-archive }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-more }
   - await: { text: { in: { id: page-menu-url }, contains: "httpbin.org/cookies" }, timeout: 30000 }
@@ -96,11 +106,18 @@ steps:
 
   # Closing the last private tab ends the session.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: tab-switcher-count }, timeout: 10000 }
-  - scroll-to: { target: { id: tab-private-1 }, direction: left }
+  - await: { visible: { id: bar-archive }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  # The tab view opens on the tab in front, below (on iOS to the right of) the private one.
+  - when: { platform: android }
+    steps:
+      - scroll-to: { target: { id: tab-private-1 }, direction: up }
+  - when: { platform: ios }
+    steps:
+      - scroll-to: { target: { id: tab-private-1 }, direction: left }
   - tap: { id: tab-close-1 }
   - await: { hidden: { id: tab-private-1 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
   - await: { visible: { id: private-notice }, timeout: 10000 }

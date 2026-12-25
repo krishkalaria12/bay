@@ -5,9 +5,7 @@
 steps:
   - run: ../flows/fresh-start
 
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
   - tap: { id: settings-appearance }
   - await: { visible: { id: settings-wallpaper }, timeout: 10000 }
 
@@ -54,9 +52,7 @@ steps:
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
   - await: { visible: { id: start-screen }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
   - tap: { id: settings-appearance }
   - await: { text: { in: { id: settings-wallpaper-value }, equals: "Plain" }, timeout: 10000 }
 

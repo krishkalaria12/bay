@@ -4,9 +4,7 @@ steps:
   - run: ../flows/fresh-start
 
   # Settings opens on its first page, where the theme is chosen from.
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
   - await: { visible: { id: settings-appearance }, timeout: 10000 }
 
   # The Appearance page holds the theme, the wallpaper and the page zoom.
@@ -45,9 +43,7 @@ steps:
   - tap: { id: settings-screen-close }
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
   - await: { visible: { id: start-screen }, timeout: 10000 }
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
+  - run: ../flows/open-settings
   - await: { text: { in: { id: settings-appearance-value }, equals: "Light" }, timeout: 10000 }
 
   # Put the theme back to the one the phone follows, so the next run starts as it did.
