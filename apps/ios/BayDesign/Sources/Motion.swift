@@ -62,7 +62,8 @@ public final class SpringValue: ObservableObject {
 
   private var spring = Motion.settle
   private var link: CADisplayLink?
-  private var started: CFTimeInterval = 0
+  /// When its first frame was drawn, so what kept the app busy before that isn't jumped over.
+  private var started: CFTimeInterval?
   private var from: (distance: Double, velocity: Double) = (0, 0)
   private var arrived: (() -> Void)?
 
@@ -99,15 +100,17 @@ public final class SpringValue: ObservableObject {
       return
     }
     self.arrived = arrived
-    started = CACurrentMediaTime()
+    started = nil
     let link = CADisplayLink(target: Ticker(self), selector: #selector(Ticker.tick))
     link.preferredFrameRateRange = CAFrameRateRange(minimum: 60, maximum: 120, preferred: 120)
     link.add(to: .main, forMode: .common)
     self.link = link
   }
 
-  fileprivate func step(at time: CFTimeInterval) {
-    let now = spring.state(distance: from.distance, velocity: from.velocity, after: max(0, time - started))
+  fileprivate func step(from frame: CFTimeInterval, to next: CFTimeInterval) {
+    let start = started ?? frame
+    started = start
+    let now = spring.state(distance: from.distance, velocity: from.velocity, after: max(0, next - start))
     guard abs(now.distance) > nearEnough || abs(now.velocity) > nearEnough * 20 else {
       let done = arrived
       set(target)
@@ -136,6 +139,6 @@ private final class Ticker: NSObject {
 
   @objc func tick(_ link: CADisplayLink) {
     guard let value else { return link.invalidate() }
-    value.step(at: link.targetTimestamp)
+    value.step(from: link.timestamp, to: link.targetTimestamp)
   }
 }
