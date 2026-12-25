@@ -55,55 +55,6 @@ public struct PillButton: View {
   }
 }
 
-/// A round icon button in the bar: glass on iOS 26 (prominent in `tint` when given), material before it.
-public struct GlassIconButton: View {
-  private let icon: BayIcon
-  private let label: String
-  private let tint: Color?
-  private let action: () -> Void
-
-  /// The symbol's box: as tall as the search capsule's text line, so every button stands as tall as the capsule.
-  private static let symbolBox: CGFloat = 20
-
-  public init(_ icon: BayIcon, label: String, tint: Color? = nil, action: @escaping () -> Void) {
-    self.icon = icon
-    self.label = label
-    self.tint = tint
-    self.action = action
-  }
-
-  public var body: some View {
-    let symbol = Image(systemName: icon.symbol)
-      .font(.system(size: 17, weight: .medium))
-      .frame(width: Self.symbolBox, height: Self.symbolBox)
-    if #available(iOS 26, *) {
-      if let tint {
-        Button(action: action) { symbol }
-          .buttonStyle(.glassProminent)
-          .tint(tint)
-          .buttonBorderShape(.circle)
-          .controlSize(.large)
-          .accessibilityLabel(Text(verbatim: label))
-      } else {
-        Button(action: action) { symbol }
-          .buttonStyle(.glass)
-          .buttonBorderShape(.circle)
-          .controlSize(.large)
-          .accessibilityLabel(Text(verbatim: label))
-      }
-    } else {
-      Button(action: action) {
-        symbol
-          .foregroundColor(tint == nil ? BayColor.foreground : BayColor.accentForeground)
-          .frame(width: 48, height: 48)
-          .background(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.regularMaterial), in: Circle())
-      }
-      .buttonStyle(.pressFeedback)
-      .accessibilityLabel(Text(verbatim: label))
-    }
-  }
-}
-
 /// A full-width action at the foot of a sheet; one that ends something is written in the danger colour.
 public struct SheetButton: View {
   public enum Tone: Sendable { case `default`, danger }

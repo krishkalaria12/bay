@@ -17,7 +17,11 @@ struct PageMenu: View {
   @EnvironmentObject private var app: AppModel
   @ObservedObject var browser: BrowserModel
   let onSettings: () -> Void
+  /// The stand-in check screens behind a hold on Settings, in debug builds.
+  var onChecks: (() -> Void)?
   @State private var page = Page.main
+  /// A hold on Settings opened the check screens, so letting go doesn't open Settings too.
+  @State private var checking = false
   @State private var outline: BrowserModel.Outline?
 
   private enum Page { case main, tools, outline }
@@ -26,7 +30,8 @@ struct PageMenu: View {
     let shown = page == .outline && outline == nil ? .main : page
     SheetLevels(shown, depth: shown == .main ? 0 : 1) {
       switch shown {
-      case .main: mainPage
+      case .main:
+        if browser.hasPage { mainPage } else { startPage }
       case .tools: toolsPage
       case .outline: outlinePage
       }
@@ -126,23 +131,58 @@ struct PageMenu: View {
             browser.panel = .siteSettings
           }
           RowDivider()
-          ActionRow(strings.t("pageMenu.privateTab"), testID: "page-new-private", icon: .private, action: act { browser.search(inNewTab: true, privately: true) })
+          privateTabRow
         }
-        RowGroup {
-          ActionRow(strings.t("pageMenu.bookmarks"), testID: "page-bookmarks", icon: .bookmark, chevron: true) { browser.openDrawer() }
-          RowDivider()
-          ActionRow(strings.t("pageMenu.history"), testID: "page-history", icon: .history, chevron: true) { browser.panel = .history }
-          RowDivider()
-          ActionRow(strings.t("pageMenu.downloads"), testID: "page-downloads", icon: .download, chevron: true) { browser.panel = .downloads }
-          RowDivider()
-          ActionRow(strings.t("pageMenu.settings"), testID: "page-settings", icon: .settings, chevron: true, action: act(onSettings))
-        }
+        appRows
         RowGroup {
           ActionRow(strings.t("pageMenu.tools"), testID: "page-more-tools", icon: .tools, chevron: true) { page = .tools }
         }
       }
       .padding(.top, Space.md)
     }
+  }
+
+  /// Bay's own places, the same from a page and from the start page.
+  private var appRows: some View {
+    RowGroup {
+      ActionRow(strings.t("pageMenu.bookmarks"), testID: "page-bookmarks", icon: .bookmark, chevron: true) { browser.openDrawer() }
+      RowDivider()
+      ActionRow(strings.t("pageMenu.history"), testID: "page-history", icon: .history, chevron: true) { browser.panel = .history }
+      RowDivider()
+      ActionRow(strings.t("pageMenu.downloads"), testID: "page-downloads", icon: .download, chevron: true) { browser.panel = .downloads }
+      RowDivider()
+      ActionRow(strings.t("pageMenu.settings"), testID: "page-settings", icon: .settings, chevron: true, action: openSettings)
+        #if DEBUG
+          .simultaneousGesture(LongPressGesture(minimumDuration: 0.8).onEnded { _ in openChecks() })
+        #endif
+    }
+  }
+
+  private func openSettings() {
+    // A hold on the row has opened the check screens instead.
+    guard !checking else { return }
+    act(onSettings)()
+  }
+
+  private func openChecks() {
+    guard let onChecks else { return }
+    checking = true
+    act(onChecks)()
+  }
+
+  /// The start page has no page to act on: its menu is Bay's own places and a private tab.
+  private var startPage: some View {
+    let title = strings.t("bar.menu")
+    return PanelSheet(title: title, testID: "page-menu", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
+      VStack(spacing: Space.md) {
+        appRows
+        RowGroup { privateTabRow }
+      }
+    }
+  }
+
+  private var privateTabRow: some View {
+    ActionRow(strings.t("pageMenu.privateTab"), testID: "page-new-private", icon: .private, action: act { browser.search(inNewTab: true, privately: true) })
   }
 
   /// What blocking did here, under the site's row: the thing its sheet is most often opened to see.
@@ -209,7 +249,7 @@ private struct AddressRow: View {
       icon(.back, id: "page-back", label: strings.t("pageMenu.back"), disabled: !navigation.canGoBack && !browser.canReturnToFolder, action: act(browser.goBack))
       icon(.forward, id: "page-forward", label: strings.t("pageMenu.forward"), disabled: !navigation.canGoForward, action: act(browser.goForward))
       Button(action: act { browser.search(inNewTab: false) }) {
-        // As Arc Search writes it: the words searched on a results page, else just the site, with its lock. The whole
+        // The words searched on a results page, else just the site, with its lock. The whole
         // address is what's read out, copied, and edited on a tap.
         HStack(spacing: Space.xs) {
           if label == siteName(url: url) || insecure {
@@ -364,7 +404,7 @@ struct BlockingCard: View {
   }
 }
 
-private extension View {
+extension View {
   func loadOutline(_ browser: BrowserModel, into outline: Binding<BrowserModel.Outline?>) -> some View {
     let identity = [browser.activeTab?.id, browser.activeUrl, browser.readerTab, String(browser.activeNavigation.isLoading)]
     return task(id: identity) {
@@ -372,92 +412,5 @@ private extension View {
       let headings = await browser.pageOutline()
       if !Task.isCancelled { outline.wrappedValue = headings }
     }
-  }
-}
-
-/// Find on page: sits above the keyboard in place of the bar, like Safari's.
-struct FindBar: View {
-  static let height: CGFloat = 44 + 2 * Space.sm
-  @EnvironmentObject private var strings: Strings
-  @ObservedObject var browser: BrowserModel
-  @FocusState private var focused: Bool
-  @State private var outline: BrowserModel.Outline?
-
-  var body: some View {
-    let find = browser.find ?? .init()
-    let matches = (find.count ?? 0) > 0
-    let status =
-      find.query.isEmpty || find.count == nil
-      ? "" : find.count == 0 ? strings.t("find.noMatches") : strings.t("find.matchCount", ["index": "\(find.index + 1)", "count": "\(find.count ?? 0)"])
-    HStack(spacing: Space.xs) {
-      HStack(spacing: Space.xs) {
-        options(find)
-        // A closure, not the method itself: Xcode 26's compiler crashes converting a main-actor method to the setter.
-        TextField(strings.t("find.placeholder"), text: Binding(get: { browser.find?.query ?? "" }, set: { browser.findChanged($0) }))
-          .focused($focused)
-          .textInputAutocapitalization(.never)
-          .disableAutocorrection(true)
-          .submitLabel(.search)
-          .onSubmit { browser.findStep(1) }
-          .accessibilityLabel(Text(verbatim: strings.t("find.placeholder")))
-          .accessibilityIdentifier("find-input")
-        BayText(status, variant: .footnote, tone: .muted)
-          .lineLimit(1).minimumScaleFactor(0.8).accessibilityIdentifier("find-count")
-      }
-      .padding(.trailing, Space.md)
-      .frame(height: 44)
-      .background(BayColor.fill, in: Capsule())
-      findButton(.up, id: "find-previous", label: strings.t("find.previous"), disabled: !matches) { browser.findStep(-1) }
-      findButton(.down, id: "find-next", label: strings.t("find.next"), disabled: !matches) { browser.findStep(1) }
-      findButton(.close, id: "find-done", label: strings.t("find.done"), disabled: false) { browser.endFind() }
-    }
-    .padding(Space.sm)
-    .baySurface(radius: Radius.card)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("find-bar")
-    .onAppear { focused = true }
-    .loadOutline(browser, into: $outline)
-  }
-
-  private func options(_ find: BrowserModel.FindState) -> some View {
-    let active = find.matchCase || find.wholeWords
-    return Menu {
-      Toggle(isOn: Binding(get: { find.matchCase }, set: { browser.findOptions(matchCase: $0, wholeWords: find.wholeWords) })) {
-        Text(verbatim: strings.t("find.matchCase"))
-      }
-      .accessibilityIdentifier("find-match-case")
-      Toggle(isOn: Binding(get: { find.wholeWords }, set: { browser.findOptions(matchCase: find.matchCase, wholeWords: $0) })) {
-        Text(verbatim: strings.t("find.wholeWords"))
-      }
-      .accessibilityIdentifier("find-whole-words")
-      if let outline {
-        Menu(strings.t("pageMenu.outline")) {
-          ForEach(outline.rows.indices, id: \.self) { index in
-            let row = outline.rows[index]
-            Button(String(repeating: "　", count: max(0, min(row.depth, 5))) + row.label) {
-              browser.jumpToHeading(outline, index: index)
-            }
-            .accessibilityIdentifier("outline-\(index)")
-          }
-        }
-        .accessibilityIdentifier("find-outline")
-      }
-    } label: {
-      BayIconView(.tune, size: 22, color: active ? BayColor.accent : BayColor.muted).frame(width: 44, height: 44)
-    }
-    .accessibilityLabel(Text(verbatim: strings.t("find.options")))
-    .accessibilityAddTraits(active ? .isSelected : [])
-    .accessibilityIdentifier("find-options")
-  }
-
-  private func findButton(_ icon: BayIcon, id: String, label: String, disabled: Bool, action: @escaping () -> Void) -> some View {
-    Button(action: action) {
-      BayIconView(icon, size: 22).frame(width: 40, height: 44)
-    }
-    .buttonStyle(.pressFeedback)
-    .disabled(disabled)
-    .opacity(disabled ? 0.35 : 1)
-    .accessibilityLabel(Text(verbatim: label))
-    .accessibilityIdentifier(id)
   }
 }

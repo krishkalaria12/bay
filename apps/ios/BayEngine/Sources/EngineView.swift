@@ -34,11 +34,10 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   /// When the current pull to refresh started: the spinner stays at least briefly, so a cached reload doesn't flash it.
   var refreshStartedAt: CFTimeInterval = 0
   var observations: [NSKeyValueObservation] = []
-  /// The page's offset at the last scroll, and how far the person has scrolled it since the last report.
+  /// The page's offset at the last scroll.
   var seenScrollOffset: CGFloat = 0
-  var userScroll: CGFloat = 0
-  var lastScrollEmission: CFTimeInterval = 0
-  var pendingScroll: DispatchWorkItem?
+  /// Told of every scroll as it happens, on the frame it happens: the bar moves with the finger.
+  public var onScroll: ((PageScroll) -> Void)?
   var snapshotURL: URL?
   var startedLoading = false
   var pendingInitialURL: String?
@@ -98,22 +97,35 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     }
   }
 
-  /// How much of the page's bottom the app's floating bar covers. On iOS 26+ WebKit shrinks the layout viewport by it,
-  /// so what a page pins to its bottom sits above the bar while content still scrolls under the glass; earlier, the
-  /// scroll view is inset so the last of the page can scroll clear of it.
-  public var obscuredBottom: CGFloat = 0 {
+  /// What the app's floating bar covers of the page's bottom.
+  public struct Cover: Equatable, Sendable {
+    /// What a page pins to its bottom sits above this much. Changing it lays the page out again.
+    public var pinned: CGFloat
+    /// How far past its end the page scrolls, so its last lines come clear of the bar.
+    public var end: CGFloat
+
+    public init(pinned: CGFloat, end: CGFloat) {
+      self.pinned = pinned
+      self.end = end
+    }
+
+    public static let none = Cover(pinned: 0, end: 0)
+  }
+
+  /// On iOS 26+ WebKit shrinks the layout viewport by the pinned part, while content still scrolls under the glass;
+  /// earlier, only the scroll view's inset keeps the end of the page clear of the bar.
+  public var cover = Cover.none {
     didSet {
-      if obscuredBottom != oldValue { applyObscuredBottom() }
+      if cover != oldValue { applyCover() }
     }
   }
 
-  func applyObscuredBottom() {
+  func applyCover() {
     if #available(iOS 26, *) {
-      webView.obscuredContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: obscuredBottom, right: 0)
-    } else {
-      webView.scrollView.contentInset.bottom = obscuredBottom
-      webView.scrollView.verticalScrollIndicatorInsets.bottom = obscuredBottom
+      webView.obscuredContentInsets = UIEdgeInsets(top: 0, left: 0, bottom: cover.pinned, right: 0)
     }
+    webView.scrollView.contentInset.bottom = cover.end
+    webView.scrollView.verticalScrollIndicatorInsets.bottom = cover.end
   }
 
   /// Both split views are visible to WebKit. Only the focused one can publish Handoff.
@@ -257,7 +269,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     webView.isHidden = isSuspended
     webView.scrollView.delegate = self
     webView.scrollView.contentInsetAdjustmentBehavior = .never
-    applyObscuredBottom()
+    applyCover()
     webView.scrollView.alwaysBounceVertical = true
     webView.scrollView.refreshControl = pullToRefreshEnabled ? refreshControl : nil
     // Page scripts run in this isolated world (see evaluate), so only they can post to the app.
@@ -310,7 +322,6 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   deinit {
-    pendingScroll?.cancel()
     recoveryTimer?.cancel()
     drawCheck?.cancel()
     cancelPageRequests()
@@ -634,30 +645,27 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     // Ignore the rubber-band return at the bottom, including any inset released by the bar.
     let travel = max(0, scrollView.contentSize.height - scrollView.bounds.height)
     let offset = min(travel, max(0, scrollView.contentOffset.y))
-    if scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating {
-      userScroll += offset - min(travel, seenScrollOffset)
-    }
+    let moved = scrollView.isTracking || scrollView.isDragging || scrollView.isDecelerating
+    onScroll?(PageScroll(offset: offset, delta: moved ? offset - min(travel, seenScrollOffset) : 0, travel: travel, resting: false))
     seenScrollOffset = offset
-    let elapsed = CACurrentMediaTime() - lastScrollEmission
-    if elapsed >= 0.05 {
-      pendingScroll?.cancel()
-      pendingScroll = nil
-      emitScroll()
-    } else if pendingScroll == nil {
-      let pending = DispatchWorkItem { [weak self] in
-        self?.pendingScroll = nil
-        self?.emitScroll()
-      }
-      pendingScroll = pending
-      DispatchQueue.main.asyncAfter(deadline: .now() + (0.05 - elapsed), execute: pending)
-    }
   }
 
-  func emitScroll() {
-    let delta = userScroll
-    userScroll = 0
-    lastScrollEmission = CACurrentMediaTime()
-    emit(.scroll(offsetY: Double(max(0, webView.scrollView.contentOffset.y)), deltaY: Double(delta)))
+  public func scrollViewDidEndDragging(_ scrollView: UIScrollView, willDecelerate decelerate: Bool) {
+    if !decelerate { scrollRested(scrollView) }
+  }
+
+  public func scrollViewDidEndDecelerating(_ scrollView: UIScrollView) {
+    scrollRested(scrollView)
+  }
+
+  private func scrollRested(_ scrollView: UIScrollView) {
+    let travel = max(0, scrollView.contentSize.height - scrollView.bounds.height)
+    onScroll?(PageScroll(offset: min(travel, max(0, scrollView.contentOffset.y)), delta: 0, travel: travel, resting: true))
+  }
+
+  /// A field in the page has the keyboard, rather than one of Bay's.
+  public var ownsKeyboard: Bool {
+    webView.scrollView.subviews.contains(where: \.isFirstResponder)
   }
 
   public func webView(_ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,

@@ -162,7 +162,6 @@ struct DownloadToast: View {
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
   let item: DownloadItem
-  let compact: Bool
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var travel: CGFloat = 0
   @State private var flying = false
@@ -173,7 +172,7 @@ struct DownloadToast: View {
     let heading = finished ? strings.t("downloadToast.downloaded", ["filename": item.filename]) : item.filename
     VStack(alignment: .leading, spacing: Space.sm) {
       HStack(spacing: Space.md) {
-        let inFlight = flying && !compact && !reduceMotion && (finished || item.state == .downloading)
+        let inFlight = flying && !reduceMotion && (finished || item.state == .downloading)
         BayIconView(inFlight ? .file : finished ? .check : item.state == .downloading ? .download : .error, size: IconSize.row,
           color: item.state == .failed ? BayColor.danger : BayColor.accent)
           .background(Circle().fill(BayColor.surface).padding(-Space.sm).opacity(inFlight ? 1 : 0))
@@ -199,12 +198,13 @@ struct DownloadToast: View {
             .accessibilityIdentifier("download-toast-open")
         }
       }
-      if !compact, item.state == .downloading { DownloadProgress(item: item) }
+      if item.state == .downloading { DownloadProgress(item: item) }
     }
-    .padding(compact ? Space.sm : Space.md)
+    .padding(Space.md)
     .baySurface(radius: Radius.card)
+    .dragsAway(browser.dismissDownloadToast)
     .task {
-      guard browser.takeDownloadCue(item), !compact, !reduceMotion else { return }
+      guard browser.takeDownloadCue(item), !reduceMotion else { return }
       travel = 1
       flying = true
       defer { flying = false }
@@ -212,6 +212,5 @@ struct DownloadToast: View {
       withAnimation(.easeOut(duration: 0.34)) { travel = 0 }
       try? await Task.sleep(nanoseconds: 340_000_000)
     }
-    .transition(.opacity)
   }
 }

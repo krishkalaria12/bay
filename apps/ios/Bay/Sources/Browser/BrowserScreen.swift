@@ -3,21 +3,32 @@ import BayDesign
 import BayEngine
 import SwiftUI
 
-/// Interpolate the inset before handing it to UIKit. A representable alone gets only the final value.
-private struct ReadingPages: View, Animatable {
+/// The pages under the bar, told how much of their foot it covers.
+private struct ReadingPages: View {
   let browser: BrowserModel
+  @ObservedObject var bar: BarMotion
   let shown: Bool
   let readable: Bool
-  nonisolated var coveredBottom: CGFloat
-
-  nonisolated var animatableData: CGFloat {
-    get { coveredBottom }
-    set { coveredBottom = newValue }
-  }
+  let stays: Bool
+  /// The screen's bottom safe area (the home indicator), which the bar sits above.
+  let safeBottom: CGFloat
 
   var body: some View {
-    PairPages(browser: browser, shown: shown, readable: readable, coveredBottom: coveredBottom)
+    PairPages(browser: browser, shown: shown, readable: readable, cover: cover)
   }
+
+  /// The page is never laid out again while it scrolls: how far its end comes clear of the bar stays the same, and what
+  /// it pins to its foot moves (on iOS 26) once the bar has gone or come back and the page is still.
+  private var cover: EngineView.Cover {
+    guard !browser.fullscreen, browser.find == nil else { return .none }
+    let bar = BarSize.clearance(above: safeBottom) + BarSize.height + Space.sm
+    return EngineView.Cover(pinned: self.bar.settled && !stays ? safeBottom : bar, end: bar)
+  }
+}
+
+extension BarSize {
+  /// How far above the screen's edge the bar stands: a little over the home indicator, and never too near the edge.
+  static func clearance(above safeBottom: CGFloat) -> CGFloat { max(safeBottom + bottom, minBottom) }
 }
 
 /// Bay's one screen: the page showing (or the start page), the floating bar, and what opens over them.
@@ -30,39 +41,18 @@ struct BrowserScreen: View {
   /// The stand-in check screens, for testing.
   var onChecks: (() -> Void)?
 
-  private static let barHeight: CGFloat = 52
   /// The screen's bottom safe area (the home indicator), which the bar sits above.
   @State private var safeBottom: CGFloat = 0
+  /// The status bar's part of the screen, which pages stay under.
+  @State private var safeTop: CGFloat = 0
   /// The switcher has come up: from a page it fades in behind the page shrinking into its card.
   @State private var switcherRevealed = true
 
   /// How small the switcher goes as a card grows back into its page.
   private static let switcherFrom: CGFloat = 0.94
 
-  @Environment(\.accessibilityReduceMotion) private var reduceMotion
-  @Environment(\.accessibilityVoiceOverEnabled) private var voiceOver
-  @Environment(\.accessibilitySwitchControlEnabled) private var switchControl
-
   private var wallpaperScheme: ColorScheme {
     app.wallpaperDark.map { $0 ? ColorScheme.dark : .light } ?? scheme
-  }
-
-  private var reading: Bool {
-    browser.barHidden && browser.hasPage && browser.overlay == .none && !browser.fullscreen &&
-      browser.find == nil && browser.picking == nil && browser.tip == nil &&
-      browser.failure?.tabId != app.activeTabId && !voiceOver && !switchControl
-  }
-
-  private var barAnimation: Animation {
-    if reduceMotion { return .linear(duration: 0.12) }
-    return reading ? .easeIn(duration: 0.14) : .spring(response: 0.25, dampingFraction: 0.88)
-  }
-
-  /// Fixed site controls follow the bar's visibility and always clear the home indicator.
-  private var coveredBottom: CGFloat {
-    guard !browser.fullscreen, browser.find == nil else { return 0 }
-    if reading { return safeBottom }
-    return max(safeBottom, Space.md) + Space.xs + Self.barHeight + Space.sm
   }
 
   var body: some View {
@@ -71,23 +61,22 @@ struct BrowserScreen: View {
       if #available(iOS 18, *), let page = browser.translations[app.activeTabId] {
         TranslationWorker(browser: browser, page: page).id(page.id)
       }
-      if browser.hasPage && browser.overlay != .tabs { statusStrip }
       // The pages stay in place under the switcher, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
         let shown = browser.hasPage && browser.overlay != .tabs && !browser.covered
-        ReadingPages(browser: browser, shown: shown, readable: browser.overlay != .search && !browser.tabChoicesLocked, coveredBottom: coveredBottom)
-          .animation(reduceMotion ? nil : barAnimation, value: reading)
+        ReadingPages(
+          browser: browser, bar: browser.bar, shown: shown, readable: browser.overlay != .search && !browser.tabChoicesLocked,
+          stays: browser.barStays, safeBottom: safeBottom)
           // Give Find the actual visible viewport so even the last line can clear the keyboard.
-          .padding(.bottom, browser.find == nil ? 0 : FindBar.height + Space.xs)
-          .ignoresSafeArea(browser.find == nil ? .all : [], edges: .bottom)
-          .offset(x: browser.spaceSlide + browser.swipeOffset)
+          .padding(.bottom, browser.find == nil ? 0 : BarSize.height + BarSize.bottom + Space.sm)
+          .padding(.top, safeTop)
+          // The strip over the page goes with it, so a page giving way takes its whole screen along.
+          .overlay(alignment: .top) { if shown { statusStrip } }
+          .givesWay(to: browser.tabSwipe)
+          .ignoresSafeArea(edges: browser.find == nil ? [.top, .bottom] : .top)
+          .offset(x: browser.spaceSlide)
           .opacity(shown ? 1 : 0)
           .allowsHitTesting(shown)
-        if shown { swipePictures }
-      }
-      if let tab = browser.swipeCover, browser.overlay == .none {
-        TabPicture(tab: tab, color: browser.pageColors[tab.id]).opacity(browser.swipeCoverShown ? 1 : 0)
-          .offset(x: browser.spaceSlide)
       }
       if browser.overlay == .tabs {
         // In from a page, the page shrinks into its card as the switcher comes up behind it; back to a page, the card
@@ -112,7 +101,16 @@ struct BrowserScreen: View {
           PageRecovery(browser: browser, tab: tab)
         }
       } else if browser.overlay == .none {
-        startScreen.environment(\.colorScheme, wallpaperScheme).offset(x: browser.spaceSlide)
+        startScreen.environment(\.colorScheme, wallpaperScheme)
+          .padding(.top, safeTop)
+          .padding(.bottom, safeBottom)
+          .givesWay(to: browser.tabSwipe) { WallpaperView(id: app.preferences.wallpaper) }
+          .ignoresSafeArea(edges: [.top, .bottom])
+          .offset(x: browser.spaceSlide)
+      }
+      if browser.overlay == .none {
+        TabCoverLayer(browser: browser, swipe: browser.tabSwipe).offset(x: browser.spaceSlide)
+        TabSwipeLayer(browser: browser, wallpaperScheme: wallpaperScheme, safeTop: safeTop)
       }
       if let zoom = browser.zoom {
         TabMorph(
@@ -123,52 +121,14 @@ struct BrowserScreen: View {
         PrivateLockView(onUnlock: browser.unlock)
       }
       if browser.overlay != .search {
-        VStack(spacing: Space.md) {
-          if let player = browser.player {
-            MiniPlayer(browser: browser, tab: player.tab, media: player.media)
-          }
-          if let item = browser.downloadToast {
-            DownloadToast(browser: browser, item: item, compact: reading).id(item.id)
-          }
-          if let selection = browser.selection, selection.tabId == app.activeTabId, browser.overlay == .none,
-             browser.panel == nil, !browser.covered, !browser.fullscreen, browser.find == nil,
-             browser.picking == nil, !(browser.locked && browser.activeTab?.private == true) {
-            SelectionActions(browser: browser, selection: selection)
-          }
-          if let toast = browser.toast, toast.editor == nil || toast.editor != browser.panel {
-            ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
-          }
-          if browser.tip == .bar {
-            TipCard(title: strings.t("tip.bar.title"), body_: strings.t("tip.bar.body")) { app.dispatch(.tipSeen(id: .bar)) }
-          } else if browser.tip == .blocking {
-            TipCard(title: strings.t("tip.blocking.title"), body_: strings.t("tip.blocking.body")) { app.dispatch(.tipSeen(id: .blocking)) }
-          }
-          // The picker's card sits over the bar, which stays: Settings and the page menu are still in reach.
-          if let mode = browser.picking, browser.hasPage {
-            PickerCard(browser: browser, mode: mode)
-          }
-          if browser.find != nil, browser.hasPage {
-            FindBar(browser: browser)
-          } else if browser.overlay == .tabs, browser.tabSelection != nil {
-            TabSelectionBar(browser: browser)
-          } else if !reading {
-            BrowserBar(browser: browser, onSettings: onSettings, onChecks: onChecks)
-              .transition(reduceMotion ? .opacity : .scale(scale: 0.94, anchor: .center).combined(with: .opacity))
-          }
-        }
-        .animation(barAnimation, value: reading)
-        .padding(.horizontal, Space.edge)
-        .padding(.bottom, Space.xs)
-        // Fullscreen also moves the toast and player out of the way.
-        .offset(y: browser.fullscreen ? 140 : 0)
-        .animation(.easeOut(duration: 0.2), value: browser.fullscreen)
-        .animation(.easeOut(duration: 0.2), value: browser.toast?.id)
+        BarStack(browser: browser)
+          .padding(.bottom, browser.find == nil ? BarSize.clearance(above: safeBottom) - safeBottom : BarSize.bottom)
       }
       if browser.fullscreen {
         // The screen's bottom edge on a fullscreen site: a tap brings the bar back for a moment.
         Color.clear
           // The bar's own height at the screen's foot; the bottom inset grows with the keyboard, so it isn't used.
-          .frame(height: Self.barHeight)
+          .frame(height: BarSize.height)
           .contentShape(Rectangle())
           .onTapGesture(perform: browser.peekBar)
           .ignoresSafeArea(edges: .bottom)
@@ -183,7 +143,7 @@ struct BrowserScreen: View {
           browser: browser, initialText: browser.searchInNewTab ? "" : (browser.activeTab?.url ?? ""),
           // A new tab starts as a normal one unless asked for private; editing a private tab's address stays private.
           privately: browser.searchPrivately || (!browser.searchInNewTab && (browser.activeTab?.private ?? false)),
-          page: browser.searchOverPage, onSettings: onSettings)
+          onSettings: onSettings)
         .environment(\.colorScheme, searchOverDarkPage ? .dark : scheme)
       }
       Group {
@@ -194,6 +154,7 @@ struct BrowserScreen: View {
       }
       .zIndex(4)
       .animation(Motion.settle.animation, value: browser.drawerOpen)
+      HoldMenuLayer(menu: browser.holdMenu).zIndex(3)
       VStack {
         if let note = browser.topNote {
           TopPill(note: note, onDone: browser.dismissTopNote).id(note.id).padding(.top, Space.xs)
@@ -207,11 +168,15 @@ struct BrowserScreen: View {
         Color.clear
           .onAppear {
             safeBottom = proxy.safeAreaInsets.bottom
-            browser.updatePairWidth(proxy.size.width)
+            safeTop = proxy.safeAreaInsets.top
+            measured(proxy.size.width)
           }
-          .onChange(of: proxy.size.width) { browser.updatePairWidth($0) }
+          .onChange(of: proxy.size.width) { measured($0) }
           .onChange(of: proxy.safeAreaInsets.bottom) { safeBottom = $0 }
+          .onChange(of: proxy.safeAreaInsets.top) { safeTop = $0 }
       }
+      // The keyboard is no part of the screen's own edge.
+      .ignoresSafeArea(.keyboard, edges: .bottom)
     )
     .baySheet(isPresented: Binding(get: { browser.panel != nil }, set: { if !$0 { browser.panel = nil } }), maxFraction: browser.panel == .link || browser.panel == .spaceOverview ? 0.9 : 0.62) {
       Group {
@@ -219,7 +184,7 @@ struct BrowserScreen: View {
         case .translation:
           if let page = browser.translations[app.activeTabId] { TranslationPanel(browser: browser, page: page).id(page.id) }
         case .page:
-          PageMenu(browser: browser, onSettings: onSettings)
+          PageMenu(browser: browser, onSettings: onSettings, onChecks: onChecks)
         case .spaceOverview:
           SpaceOverview(browser: browser)
         case .spaceEdit:
@@ -263,7 +228,8 @@ struct BrowserScreen: View {
     .onChange(of: app.activeTabId) { _ in
       browser.forgetFolderOrigin()
       browser.selection = nil
-      browser.resetBarScroll()
+      browser.bar.show()
+      browser.holdMenu.close()
       browser.refreshMounted()
       browser.leaveRequest()
       browser.screenCleared()
@@ -282,6 +248,11 @@ struct BrowserScreen: View {
     .onChange(of: app.tabs.map(\.url)) { _ in browser.refreshMounted() }
   }
 
+  private func measured(_ width: CGFloat) {
+    browser.updatePairWidth(width)
+    browser.tabSwipe.width = width
+  }
+
   /// The switcher comes up behind the page shrinking into its card; opened any other way it's simply there.
   private func revealSwitcher() {
     guard browser.opening != nil else {
@@ -294,37 +265,6 @@ struct BrowserScreen: View {
     }
   }
 
-
-
-  /// A swipe along the bar: the tab coming in beside the moving page.
-  @ViewBuilder private var swipePictures: some View {
-    if let tab = browser.swipeIncoming {
-      let width = UIScreen.main.bounds.width + Self.swipeGap
-      TabPicture(tab: tab, color: browser.pageColors[tab.id])
-        .offset(x: browser.swipeOffset + (browser.swipeOffset < 0 ? width : -width))
-    }
-    if browser.swipeIncomingNew {
-      newTabPicture.environment(\.colorScheme, wallpaperScheme).offset(x: browser.swipeOffset + UIScreen.main.bounds.width + Self.swipeGap)
-    }
-  }
-
-  /// The new tab coming in past the last tab: the start page's wallpaper, and what it's for.
-  private var newTabPicture: some View {
-    ZStack {
-      WallpaperView(id: app.preferences.wallpaper)
-      VStack(spacing: Space.md) {
-        BayIconView(.add, size: 40, color: BayColor.foreground.opacity(0.7))
-        BayText(strings.t("tabs.newTab"), variant: .headline, tone: .overWallpaper)
-      }
-    }
-    .ignoresSafeArea()
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
-  }
-
-  /// The gap between the page and the tab coming in beside it.
-  private static let swipeGap: CGFloat = 12
-
   /// Search opened over a dark page is dark too, so the sheet doesn't glare over it.
   private var searchOverDarkPage: Bool {
     guard browser.searchKeepsPage, let rgb = browser.pageColors[app.activeTabId], rgb.count >= 3 else { return false }
@@ -335,13 +275,7 @@ struct BrowserScreen: View {
   private var statusStrip: some View {
     let rgb = browser.pageColors[app.activeTabId]
     let color = rgb.map { Color(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) } ?? BayColor.background
-    // A line at the top of the safe area whose background reaches up under the status bar.
-    return VStack(spacing: 0) {
-      Color.clear.frame(height: 0).background(color.ignoresSafeArea(edges: .top))
-      Spacer(minLength: 0)
-    }
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
+    return color.frame(height: safeTop).allowsHitTesting(false).accessibilityHidden(true)
   }
 
   /// The start page: the whole screen opens search, with the pins and recent pages beside it.
@@ -362,7 +296,7 @@ struct BrowserScreen: View {
           searchHint
         }
       }
-      .padding(.bottom, Self.barHeight + Space.xxl)
+      .padding(.bottom, BarSize.height + Space.xxl)
     }
   }
 
@@ -438,9 +372,8 @@ struct TabPicture: View {
   }
 
   var body: some View {
-    let back = color.flatMap { $0.count >= 3 ? Color(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil } ?? BayColor.background
     ZStack(alignment: .top) {
-      back
+      Self.back(color)
       if let image {
         // Across the width, top at the top, as the page lies: zoomed to fill, it didn't line up with the page.
         GeometryReader { geometry in
@@ -460,6 +393,11 @@ struct TabPicture: View {
     .ignoresSafeArea(edges: .bottom)
     .allowsHitTesting(false)
     .accessibilityHidden(true)
+  }
+
+  /// The page's own colour behind its picture, else the theme's.
+  static func back(_ color: [Double]?) -> Color {
+    color.flatMap { $0.count >= 3 ? Color(red: $0[0] / 255, green: $0[1] / 255, blue: $0[2] / 255) : nil } ?? BayColor.background
   }
 
   /// A tab's picture at screen size, decoded now the first time (it must show in this frame) and kept by FileImages.

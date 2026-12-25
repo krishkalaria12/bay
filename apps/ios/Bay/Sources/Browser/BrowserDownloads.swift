@@ -46,6 +46,21 @@ extension BrowserModel {
     presenter.present(alert, animated: true)
   }
 
+  /// What ••• says about downloads: one coming in, with how much of it when its size is known, or one that came and
+  /// hasn't been seen yet.
+  enum DownloadMark: Equatable {
+    case coming(Double?)
+    case came
+  }
+
+  var downloadMark: DownloadMark? {
+    let coming = app.downloads.filter { $0.state == .downloading && !(locked && $0.private) }
+    guard !coming.isEmpty else { return unseenDownloads.isEmpty ? nil : .came }
+    guard coming.allSatisfy({ $0.total > 0 }) else { return .coming(nil) }
+    let total = coming.reduce(0) { $0 + $1.total }
+    return .coming(min(1, Double(coming.reduce(0) { $0 + $1.received }) / Double(total)))
+  }
+
   /// The download toast's item, while it has one.
   var downloadToast: DownloadItem? {
     downloadToastId.flatMap { id in app.downloads.first { $0.id == id && !(locked && $0.private) } }
@@ -68,6 +83,7 @@ extension BrowserModel {
       }
       UIAccessibility.post(notification: .announcement, argument: status)
     }
+    if update.state == .finished { unseenDownloads.insert(update.id) }
     downloadToastId = update.id
     downloadToastTimer?.cancel()
     if update.state == .finished, opensWhenFinished(filename: update.filename), let item = app.downloads.first(where: { $0.id == update.id }) {
@@ -81,9 +97,15 @@ extension BrowserModel {
     }
   }
 
+  func dismissDownloadToast() {
+    downloadToastTimer?.cancel()
+    downloadToastId = nil
+  }
+
   /// Opens a finished download in the phone's viewer for its kind.
   func openDownload(_ item: DownloadItem) {
     guard item.state == .finished, let path = item.path else { return }
+    unseenDownloads.remove(item.id)
     do {
       try Engine.openDownload(path)
     } catch {

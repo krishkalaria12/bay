@@ -99,7 +99,7 @@ extension BrowserModel {
     guard zoom == nil else { return }
     guard !UIAccessibility.isReduceMotionEnabled else {
       activate(tab.id)
-      if !tab.url.isEmpty { cover(tab) }
+      if !tab.url.isEmpty { tabSwipe.cover(tab) }
       return
     }
     zoom = (tab, frame)
@@ -109,6 +109,6 @@ extension BrowserModel {
     guard let zoom else { return }
     self.zoom = nil
     activate(zoom.tab.id)
-    if !zoom.tab.url.isEmpty { cover(zoom.tab) }
+    if !zoom.tab.url.isEmpty { tabSwipe.cover(zoom.tab) }
   }
 }

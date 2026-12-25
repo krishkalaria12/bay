@@ -39,7 +39,8 @@ extension BrowserModel {
   }
 
   func findChanged(_ query: String) {
-    guard var request = find else { return }
+    // The field writes its text again as it lets go of the keyboard; that isn't a new search.
+    guard var request = find, request.query != query else { return }
     request.query = query
     search(request, debounce: true)
   }

@@ -116,6 +116,7 @@ final class BrowserModel: ObservableObject {
         stopTranslation(app.activeTabId)
       }
       if oldValue == .downloads, panel != .downloads { focusedDownload = nil }
+      if panel == .downloads { unseenDownloads = [] }
     }
   }
   /// What pages asked and wait on. A tab's questions wait until it is on screen with nothing over it.
@@ -135,8 +136,14 @@ final class BrowserModel: ObservableObject {
   /// The drawer shows the space's archived tabs instead of its bookmarks.
   @Published var drawerArchive = false
   var topNoteTimer: Task<Void, Never>?
-  /// The bar is scrolled away while the page scrolls down.
-  @Published var barHidden = false
+  /// The bar's place as the page scrolls, the swipe to the tabs beside it, and what holding its buttons opens: each
+  /// moves every frame, so the views that draw it watch it alone.
+  let bar = BarMotion()
+  let holdMenu = HoldMenu()
+  private(set) lazy var tabSwipe = TabSwipe(self)
+  /// A field in the page has the keyboard: the bar steps aside until it closes.
+  @Published private(set) var pageTyping = false
+  private var keyboard: Set<AnyCancellable> = []
   /// Tabs whose page wouldn't take Bay's font, and shows in the phone's instead.
   @Published var fontBlocked: Set<String> = []
   /// The bar is back for a moment on a site that keeps it hidden, after a tap on the screen's bottom edge.
@@ -149,10 +156,10 @@ final class BrowserModel: ObservableObject {
   /// The search was started for a new tab (from the switcher) rather than for the page on screen.
   @Published var searchInNewTab = false
   @Published var searchPrivately = false
-  /// The page the bar's search opened over, for a new tab: the sheet's first row edits its address instead.
-  @Published var searchOverPage: BrowserTab?
-  /// The search sheet is about the page on screen (editing it, or from its bar), so the page stays frosted behind.
-  var searchKeepsPage: Bool { !searchInNewTab || searchOverPage != nil }
+  /// The search opened over a page, which stays frosted behind it.
+  @Published var searchKeepsPage = false
+  /// The tab a swipe past the last one left, and the empty one it made: going nowhere from there takes it away again.
+  private var swipedFrom: (tab: String, new: String)?
   /// The search card starts listening as it opens: the widget's microphone (C7).
   @Published var searchListening = false
   /// What each loaded page last reported.
@@ -195,6 +202,8 @@ final class BrowserModel: ObservableObject {
   @Published var downloadToastId: String?
   var downloadToastTimer: Task<Void, Never>?
   @Published var focusedDownload: String?
+  /// Files that came in since the downloads were last looked at.
+  @Published var unseenDownloads: Set<String> = []
   var downloadCue: String?
 
   func showDownload(_ id: String) {
@@ -250,6 +259,12 @@ final class BrowserModel: ObservableObject {
     pressureSource.activate()
     powerWatch = NotificationCenter.default.publisher(for: .NSProcessInfoPowerStateDidChange)
       .receive(on: RunLoop.main).sink { [weak self] _ in self?.refreshMounted() }
+    watchKeyboard()
+    // Back after a scroll: the page has moved under the bar, so what's along its edges may have changed.
+    bar.cameBack = { [weak self] in
+      guard let self, let view = self.views[self.app.activeTabId] else { return }
+      self.refreshPageColors(self.app.activeTabId, view)
+    }
     app.mediaControl = { [weak self] control in self?.mediaControl(control) }
     app.downloadUpdated = { [weak self] update in self?.downloadUpdated(update) }
     Engine.checkDownload = { [weak self] address, profile, isPrivate, decide in
@@ -339,38 +354,73 @@ final class BrowserModel: ObservableObject {
     searchInNewTab = inNewTab
     searchPrivately = privately
     searchListening = listening
-    searchOverPage = nil
+    searchKeepsPage = !inNewTab || (overlay == .none && hasPage)
     overlay = .search
   }
 
-  /// The bar's search. Over a page it's for a new tab, so searching never loses the page (a private page's new tab is
-  /// private too), and the page stays frosted behind; the sheet's first row edits the page's address instead
-  /// (`editPageAddress`). Over a new tab, it searches in that tab.
+  /// The address in the bar: over a page it's that page's to edit, and going somewhere stays in its tab. Over the start
+  /// page it searches in that tab.
   func searchFromBar() {
-    guard hasPage, let page = activeTab else { return search(inNewTab: false) }
-    search(inNewTab: true, privately: page.private)
-    searchOverPage = page
+    if hasPage { count(.addressEdit) }
+    search(inNewTab: false)
   }
 
-  /// The sheet's "this page" row: the search goes back to the page on screen, its address to edit.
-  func editPageAddress() {
-    searchInNewTab = false
-    searchOverPage = nil
+  /// + searches for a new tab, which is only made on going somewhere.
+  func searchNewTab(privately: Bool) {
+    if !privately { count(.newTabSearch) }
+    search(inNewTab: true, privately: privately)
+  }
+
+  /// Swiped to the tab beside this one, or gone there by its name.
+  func swiped(to tab: BrowserTab) {
+    app.dispatch(.tipSeen(id: .bar))
+    capture(app.activeTabId)
+    activate(tab.id)
   }
 
   /// Swiped past the last tab: a new tab, its search up.
   func swipedToNewTab() {
+    app.dispatch(.tipSeen(id: .bar))
+    let before = app.activeTabId
     let privately = activeTab?.private ?? false
+    capture(before)
     openTab("", privately: privately)
     search(inNewTab: false, privately: privately)
+    swipedFrom = (before, app.activeTabId)
   }
 
   func dismissSearch() {
     overlay = .none
+    if !searchInNewTab, hasPage { count(.addressDismissed) }
+    guard let swipedFrom else { return }
+    self.swipedFrom = nil
+    guard app.activeTabId == swipedFrom.new, activeTab?.url.isEmpty == true else { return }
+    activate(swipedFrom.tab)
+    close(swipedFrom.new)
   }
+
+  /// Counts how the bar is used, never from a private tab.
+  private func count(_ action: BrowserAction) {
+    guard activeTab?.private != true else { return }
+    app.telemetry.browserAction(action: action, nowMs: AppModel.now())
+  }
+
+  /// There is something to paste. Asking this doesn't read it, so iOS doesn't ask either.
+  var clipboardHasText: Bool { UIPasteboard.general.hasStrings || UIPasteboard.general.hasURLs }
+
+  /// Goes to the copied address in this tab, or searches for the copied words.
+  func pasteAndGo() {
+    guard let text = UIPasteboard.general.string ?? UIPasteboard.general.url?.absoluteString, let tab = activeTab,
+          let url = addressFor(input: text, engine: engine) else { return }
+    navigate(tab.id, url)
+  }
+
+  /// The tab closed last in this space.
+  var lastClosed: String? { app.store.archive(spaceId: app.activeSpaceId).max { $0.closedAt < $1.closedAt }?.tab.id }
 
   func open(_ target: OpenTarget, privately: Bool) {
     overlay = .none
+    swipedFrom = nil
     switch target {
     case .tab(let id): activate(id)
     case .archived(let id): restore(id)
@@ -418,7 +468,7 @@ final class BrowserModel: ObservableObject {
   func pickRecent(_ id: String) {
     guard let tab = recentChoices.first(where: { $0.id == id }) else { return }
     if overlay == .none { capture(app.activeTabId) }
-    if tab.snapshot != nil { cover(tab) }
+    if tab.snapshot != nil { tabSwipe.cover(tab) }
     activate(id)
     if activeTab?.private == false {
       app.telemetry.browserAction(action: .recentTabPicked, nowMs: AppModel.now())
@@ -430,7 +480,7 @@ final class BrowserModel: ObservableObject {
     if overlay == .none { capture(app.activeTabId) }
     leaveCurrentTab()
     guard app.jumpTab(forward: forward) else { return }
-    if let activeTab, activeTab.snapshot != nil { cover(activeTab) }
+    if let activeTab, activeTab.snapshot != nil { tabSwipe.cover(activeTab) }
     didSelectTab()
     if activeTab?.private == false {
       app.telemetry.browserAction(action: .tabJump, nowMs: AppModel.now())
@@ -445,7 +495,7 @@ final class BrowserModel: ObservableObject {
 
   func didSelectTab() {
     overlay = .none
-    resetBarScroll()
+    bar.show()
     refreshMounted()
   }
 
@@ -530,9 +580,6 @@ final class BrowserModel: ObservableObject {
     }
   }
 
-  /// How long a toast with Undo stays.
-  static let undoNanoseconds: UInt64 = 8_000_000_000
-
   /// Takes a pin away, with a toast to put it back where it was.
   func unpin(_ site: PinnedSite) {
     editTabs(.removePin(id: site.id), strings.t("toast.unpinned"))
@@ -602,137 +649,23 @@ final class BrowserModel: ObservableObject {
     UIAccessibility.post(notification: .announcement, argument: message.actionLabel.map { "\(message.text). \($0)" } ?? message.text)
     toastTimer?.cancel()
     toastTimer = Task { [weak self] in
-      try? await Task.sleep(nanoseconds: message.notice ? 4_000_000_000 : message.action == nil ? 2_500_000_000 : Self.undoNanoseconds)
+      try? await Task.sleep(nanoseconds: Self.stay(message))
       guard !Task.isCancelled, self?.toast?.id == message.id else { return }
       self?.toast = nil
     }
+  }
+
+  /// How long a message stays: longer with Undo, and longer still for someone who has to hear it first.
+  private static func stay(_ message: ToastMessage) -> UInt64 {
+    let seconds = message.action == nil ? 2.5 : 8
+    return UInt64((UIAccessibility.isVoiceOverRunning ? max(10, seconds * 3) : seconds) * 1_000_000_000)
   }
 
   func dismissToast() {
     toast = nil
   }
 
-  // MARK: Sliding between tabs
-
-  /// Sliding the bar sideways, as Arc Search does: the page follows the finger and the tab beside it comes in as its
-  /// picture; let go far or fast enough and it carries on to that tab, else it springs back. The picture stays over the
-  /// page it became for a moment, while a page that wasn't loaded draws. Past the last tab a new tab comes in, its search
-  /// up as it lands (Safari's way to a new tab).
-  @Published var swipeOffset: CGFloat = 0
-  /// The tab coming in beside the page, while there is one that way.
-  @Published var swipeIncoming: BrowserTab?
-  /// A new tab is coming in, past the last tab.
-  @Published var swipeIncomingNew = false
-  /// The tab just swiped or zoomed to, its picture over its page until the page draws (`cover`).
-  @Published var swipeCover: BrowserTab?
-  @Published var swipeCoverShown = false
-  var swipeSettling: DispatchWorkItem?
-
-  /// The tab the other side of the page, in the switcher's order: left of it for a drag right, and so on.
-  func neighbour(towards: CGFloat) -> BrowserTab? {
-    guard towards != 0, let index = app.tabs.firstIndex(where: { $0.id == app.activeTabId }) else { return nil }
-    let next = index + (towards < 0 ? 1 : -1)
-    return app.tabs.indices.contains(next) ? app.tabs[next] : nil
-  }
-
-  /// A drag left from the last tab, which brings a new tab.
-  func towardsNew(_ towards: CGFloat) -> Bool {
-    towards < 0 && app.tabs.last?.id == app.activeTabId
-  }
-
-  /// The finger has moved `distance` along the bar since the drag began.
-  func swipeMoved(_ distance: CGFloat) {
-    swipeSettling?.cancel()
-    if swipeCover != nil {
-      coverTask?.cancel()
-      swipeCover = nil
-      swipeCoverShown = false
-    }
-    let next = neighbour(towards: distance)
-    if next?.id != swipeIncoming?.id { swipeIncoming = next }
-    let toNew = next == nil && towardsNew(distance)
-    if toNew != swipeIncomingNew { swipeIncomingNew = toNew }
-    // Before the first tab the page gives a little, and comes back.
-    swipeOffset = next == nil && !toNew ? distance * 0.18 : distance
-  }
-
-  /// The finger left after `distance`, heading for `predicted`: on to the tab coming in, or back.
-  func swipeEnded(_ distance: CGFloat, predicted: CGFloat, width: CGFloat) {
-    let target = neighbour(towards: distance)
-    let toNew = target == nil && towardsNew(distance)
-    let flicked = abs(predicted - distance) > 120 && (predicted - distance).sign == distance.sign
-    guard target != nil || toNew, abs(distance) > width * 0.28 || flicked else {
-      withAnimation(.spring(response: 0.32, dampingFraction: 0.86)) { swipeOffset = 0 }
-      settle(after: 0.32) { [weak self] in
-        self?.swipeIncoming = nil
-        self?.swipeIncomingNew = false
-      }
-      return
-    }
-    guard let target else {
-      Haptics.commit()
-      withAnimation(.spring(response: 0.26, dampingFraction: 1)) { swipeOffset = -width }
-      settle(after: 0.24) { [weak self] in
-        guard let self else { return }
-        self.app.dispatch(.tipSeen(id: .bar))
-        self.capture(self.app.activeTabId)
-        self.swipedToNewTab()
-        self.swipeIncomingNew = false
-        self.swipeOffset = 0
-      }
-      return
-    }
-    Haptics.commit()
-    withAnimation(.spring(response: 0.26, dampingFraction: 1)) { swipeOffset = distance < 0 ? -width : width }
-    settle(after: 0.24) { [weak self] in
-      guard let self else { return }
-      self.cover(target)
-      self.swipeIncoming = nil
-      self.swipeOffset = 0
-      self.app.dispatch(.tipSeen(id: .bar))
-      self.capture(self.app.activeTabId)
-      self.activate(target.id)
-    }
-  }
-
-  /// Holds `tab`'s picture over its page until the page has drawn (most of the way loaded), so a tab coming back from
-  /// its saved state never shows white. A page already drawn gets none.
-  func cover(_ tab: BrowserTab) {
-    coverTask?.cancel()
-    // WebKit keeps every loaded page drawn: one that's there already needs no picture, which would only ghost over it.
-    guard !drawn(tab.id) else {
-      swipeCover = nil
-      swipeCoverShown = false
-      return
-    }
-    swipeCover = tab
-    swipeCoverShown = true
-    coverTask = Task { [weak self] in
-      let start = Date()
-      try? await Task.sleep(nanoseconds: 140_000_000)
-      while !Task.isCancelled, let self, self.app.activeTabId == tab.id, !self.drawn(tab.id), Date().timeIntervalSince(start) < 4 {
-        try? await Task.sleep(nanoseconds: 50_000_000)
-      }
-      guard !Task.isCancelled, let self else { return }
-      withAnimation(.easeOut(duration: 0.18)) { self.swipeCoverShown = false }
-      try? await Task.sleep(nanoseconds: 180_000_000)
-      if !Task.isCancelled { self.swipeCover = nil }
-    }
-  }
-
-  var coverTask: Task<Void, Never>?
-
-  /// The page has something on screen: it finished loading, or is most of the way there.
-  func drawn(_ id: String) -> Bool {
-    guard let state = navigation[id], !state.url.isEmpty else { return false }
-    return !state.isLoading || state.progress >= 0.5
-  }
-
-  func settle(after seconds: Double, _ work: @escaping @MainActor () -> Void) {
-    let item = DispatchWorkItem { MainActor.assumeIsolated { work() } }
-    swipeSettling = item
-    DispatchQueue.main.asyncAfter(deadline: .now() + seconds, execute: item)
-  }
+  // MARK: The bar
 
   /// The page showing is on a site that keeps the bar and status bar hidden, and the bar isn't back for a moment. Find
   /// and the element picker bring it back while they're open.
@@ -747,15 +680,10 @@ final class BrowserModel: ObservableObject {
     return others.isEmpty ? (activeTab.map { [$0] } ?? []) : Array(others)
   }
 
-  func resetBarScroll() {
-    scrollRun = 0
-    if barHidden { barHidden = false }
-  }
-
   /// A tap on the bottom edge of a fullscreen site: the bar for a few seconds.
   func peekBar() {
     fullscreenPeek = true
-    resetBarScroll()
+    bar.show()
     peekTimer?.cancel()
     peekTimer = Task { [weak self] in
       try? await Task.sleep(nanoseconds: 4_000_000_000)
@@ -764,34 +692,40 @@ final class BrowserModel: ObservableObject {
     }
   }
 
-  /// How far the person has scrolled the page one way since it last turned: down positive, up negative.
-  var scrollRun = 0.0
-
-  /// Ignore bounce on pages that fit without the bar. Require a deliberate scroll to hide it,
-  /// but only a small reversal to regain access to tabs and search.
-  func scrolled(_ tabId: String, offsetY: Double, deltaY: Double) {
-    guard tabId == app.activeTabId, let scroll = views[tabId]?.webView.scrollView else { return }
-    let travel = Double(scroll.contentSize.height - scroll.bounds.height)
-    guard travel >= 48, offsetY > 0, overlay == .none, !covered, !fullscreen, !fullscreenPeek,
-          find == nil, picking == nil, tip == nil, !UIAccessibility.isVoiceOverRunning,
-          !UIAccessibility.isSwitchControlRunning else {
-      scrollRun = 0
-      if barHidden { barCameBack(tabId) }
-      return
-    }
-    guard deltaY != 0 else { return }
-    scrollRun = (deltaY > 0) == (scrollRun > 0) ? scrollRun + deltaY : deltaY
-    if !barHidden, scrollRun >= 48 {
-      barHidden = true
-    } else if barHidden, scrollRun <= -14 || offsetY < 12 {
-      barCameBack(tabId)
-    }
+  /// Something needs the bar, whatever the page does.
+  var barStays: Bool {
+    !hasPage || overlay != .none || covered || fullscreen || fullscreenPeek || find != nil || picking != nil || tip != nil ||
+      failures[app.activeTabId] != nil || UIAccessibility.isVoiceOverRunning || UIAccessibility.isSwitchControlRunning
   }
 
-  /// Back after a scroll: the page has moved under the bar, so what's along its edges may have changed.
-  func barCameBack(_ tabId: String) {
-    resetBarScroll()
-    if let view = views[tabId] { refreshPageColors(tabId, view) }
+  /// The page scrolled: the bar goes and comes with it. A page that fits without the bar, or bounces, leaves it alone.
+  func pageScrolled(_ tabId: String, _ step: PageScroll) {
+    guard tabId == app.activeTabId else { return }
+    guard step.travel >= BarScroll.hideTravel, !barStays else { return bar.show() }
+    bar.scrolled(step)
+  }
+
+  /// The words selected on the page showing, while nothing else has the screen's foot.
+  var shownSelection: PageSelection? {
+    guard let selection, selection.tabId == app.activeTabId, overlay == .none, panel == nil, !covered, !fullscreen, find == nil,
+          picking == nil, !tabChoicesLocked else { return nil }
+    return selection
+  }
+
+  /// Watches the keyboard for one a page's own field opened.
+  private func watchKeyboard() {
+    let center = NotificationCenter.default
+    center.publisher(for: UIResponder.keyboardWillShowNotification).sink { [weak self] _ in
+      guard let self else { return }
+      let typing = self.overlay == .none && self.panel == nil && self.find == nil && !self.covered && !self.drawerOpen &&
+        self.views.values.contains { $0.ownsKeyboard }
+      if typing != self.pageTyping { self.pageTyping = typing }
+    }
+    .store(in: &keyboard)
+    center.publisher(for: UIResponder.keyboardWillHideNotification).sink { [weak self] _ in
+      if self?.pageTyping == true { self?.pageTyping = false }
+    }
+    .store(in: &keyboard)
   }
 
   // MARK: Tips

@@ -140,7 +140,7 @@ extension BrowserModel {
     app.dispatch(.selectSpace(id: id, blankTab: hasTab ? nil : Self.blankTab(spaceId: id)))
     refreshMounted()
     // A tab that wasn't kept loaded shows its picture until its page has drawn, rather than white.
-    if overlay == .none, let tab = activeTab, !tab.url.isEmpty { cover(tab) }
+    if overlay == .none, let tab = activeTab, !tab.url.isEmpty { tabSwipe.cover(tab) }
     if spaceSlide != 0 {
       DispatchQueue.main.async { [weak self] in
         withAnimation(Motion.settle.animation) { self?.spaceSlide = 0 }

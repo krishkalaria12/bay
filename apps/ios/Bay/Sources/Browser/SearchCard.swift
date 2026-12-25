@@ -107,14 +107,11 @@ struct SearchCard: View {
   @FocusState private var focused: Bool
   /// The address being edited, which the field starts with; empty for a new search.
   @State private var address: String
-  /// Opened from a page's bar for a new tab, that page: its row comes first, and tapping it edits its address instead.
-  private let page: BrowserTab?
   private let onSettings: () -> Void
   @State private var confirmSpace: String?
 
-  init(browser: BrowserModel, initialText: String, privately: Bool, page: BrowserTab? = nil, onSettings: @escaping () -> Void) {
+  init(browser: BrowserModel, initialText: String, privately: Bool, onSettings: @escaping () -> Void) {
     self.browser = browser
-    self.page = page
     self.onSettings = onSettings
     _address = State(initialValue: initialText)
     _remote = StateObject(wrappedValue: TypingFetch(http: browser.app.http))
@@ -153,7 +150,7 @@ struct SearchCard: View {
       return (app.store.localSuggestions(scope: search.scope, query: search.query, privately: privately), "")
     }
     let result = app.store.suggestions(
-      query: untouched ? "" : query, remote: search.localOnly ? [] : remote.items, currentUrl: address.isEmpty ? page?.url : address,
+      query: untouched ? "" : query, remote: search.localOnly ? [] : remote.items, currentUrl: address.isEmpty ? pageBehind : address,
       now: Double(AppModel.now()), privately: privately)
     return (result.items, suppressed || !search.commands.isEmpty ? "" : result.completion)
   }
@@ -168,8 +165,8 @@ struct SearchCard: View {
   /// The field still holds the page's address it opened with.
   private var untouched: Bool { !address.isEmpty && query == address }
 
-  /// The page under a new tab's search, until something is typed.
-  private var pageRow: BrowserTab? { address.isEmpty && scope == nil && query.isEmpty && page?.private == privately ? page : nil }
+  /// The page under a new tab's search, which its suggestions leave out.
+  private var pageBehind: String? { overPage && browser.activeTab?.private == privately ? browser.activeTab?.url : nil }
 
   private var showsShortcuts: Bool { !privately && !showsSite && scope == nil && query.isEmpty && !shortcuts.isEmpty }
 
@@ -177,7 +174,7 @@ struct SearchCard: View {
   @State private var resultsHeight: CGFloat = SearchSheet.bottomInset
   @State private var movingRemoteResults = false
 
-  /// Search was opened over a page: to edit its address, or from its bar for a new tab.
+  /// Search was opened over a page: to edit its address, or for a new tab.
   private var overPage: Bool { browser.hasPage && browser.searchKeepsPage }
 
   private var text: Color { privately ? PrivateColor.ink : BayColor.foreground }
@@ -189,7 +186,7 @@ struct SearchCard: View {
     let spaces = matchingSpaces(search)
     let syncEligible = !privately && scope == nil && !search.query.isEmpty && (search.scope == .tabs || search.scope == .web)
     let remoteTabs = syncEligible ? app.syncedTabMatches(query: search.query) : []
-    let hasResults = showsSite || !rows.isEmpty || showsShortcuts || pageRow != nil || privately
+    let hasResults = showsSite || !rows.isEmpty || showsShortcuts || privately
       || !remoteTabs.isEmpty || search.scope != .web || !search.commands.isEmpty
     ZStack(alignment: .bottom) {
       // The page stays where it is, blurred and dimmed behind the sheet.
@@ -266,7 +263,7 @@ struct SearchCard: View {
     .onAppear {
       focused = true
       withAnimation(Motion.settle.animation) { grown = true }
-      // A prefilled address starts selected, so typing replaces it (as in Safari and Lens).
+      // A prefilled address starts selected, so typing replaces it.
       if !address.isEmpty { selectAll(after: 0.35) }
       // Opened from the widget's microphone: listening at once, as if the mic had been tapped.
       if browser.searchListening { listen() }
@@ -307,7 +304,6 @@ struct SearchCard: View {
     } else if showsSite, let siteHost {
       siteCard(siteHost)
     } else {
-      if let pageRow { pageButton(pageRow) }
       if showsShortcuts { shortcutRow }
       ForEach(search.commands, id: \.keyword) { command in
         commandButton(command)
@@ -650,44 +646,6 @@ struct SearchCard: View {
       guard focused, untouched else { return }
       UIApplication.shared.sendAction(#selector(UIResponder.selectAll(_:)), to: nil, from: nil, for: nil)
     }
-  }
-
-  /// The page a new tab's search was opened over: its address, and a tap to edit it in its own tab instead.
-  private func pageButton(_ page: BrowserTab) -> some View {
-    let hint = strings.t("search.editPage")
-    return Button {
-      editPage(page)
-    } label: {
-      HStack(spacing: Space.md) {
-        SiteIcon(url: page.url).frame(width: 28)
-        VStack(alignment: .leading, spacing: 0) {
-          BayText(pageTitle(title: page.title, url: page.url), color: text).lineLimit(1)
-          BayText(hint, variant: .footnote, color: secondary).lineLimit(1)
-        }
-        .padding(.vertical, 6)
-        Spacer(minLength: 0)
-        BayIconView(.fill, size: IconSize.small, color: secondary).frame(width: 44, height: 44)
-      }
-      .padding(.leading, Space.sm)
-      .frame(minHeight: SearchSheet.rowHeight)
-      .contentShape(Rectangle())
-    }
-    .buttonStyle(.pressFeedback)
-    .accessibilityElement(children: .combine)
-    .accessibilityLabel(Text(verbatim: "\(hint), \(displayUrl(url: page.url))"))
-    .accessibilityAddTraits(.isButton)
-    .accessibilityIdentifier("search-edit-page")
-  }
-
-  /// The page's row: the field takes its address, selected, and what's chosen opens in its tab.
-  private func editPage(_ page: BrowserTab) {
-    browser.editPageAddress()
-    address = page.url
-    privately = page.private
-    suppressed = true
-    query = page.url
-    focused = true
-    selectAll(after: 0.05)
   }
 
   private func fill(_ text: String) {

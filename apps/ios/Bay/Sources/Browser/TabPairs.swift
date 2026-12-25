@@ -1,5 +1,6 @@
 import BayCore
 import BayDesign
+import BayEngine
 import SwiftUI
 import UIKit
 
@@ -78,7 +79,7 @@ struct PairPages: View {
   @ObservedObject var browser: BrowserModel
   let shown: Bool
   let readable: Bool
-  let coveredBottom: CGFloat
+  let cover: EngineView.Cover
   @GestureState private var drag: CGFloat = 0
 
   var body: some View {
@@ -93,7 +94,7 @@ struct PairPages: View {
         if let pair, shown {
           PairHeader(browser: browser, pair: pair, width: width, ratio: current)
         }
-        PagesHost(browser: browser, shown: shown, readable: readable, coveredBottom: coveredBottom, split: layout)
+        PagesHost(browser: browser, shown: shown, readable: readable, cover: cover, split: layout)
           .overlay {
             if let pair, shown {
               let ids = wide ? [pair.leftId, pair.rightId] : [app.activeTabId]

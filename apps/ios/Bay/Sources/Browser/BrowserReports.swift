@@ -76,8 +76,6 @@ extension BrowserModel {
       if tabId == app.activeTabId { showLinkMenu(press) }
     case .blockedCount(let count):
       blocked[tabId] = count
-    case .scroll(let offsetY, let deltaY):
-      scrolled(tabId, offsetY: offsetY, deltaY: deltaY)
     case .pageRequest(let request):
       // A page in the background must not take over a foreground sheet, ask for the wrong site or use a saved sign-in:
       // its question waits until its tab is visited.
@@ -130,7 +128,7 @@ extension BrowserModel {
     }
     if started {
       stopTranslation(tabId)
-      if tabId == app.activeTabId { resetBarScroll() }
+      if tabId == app.activeTabId { bar.show() }
       blocked[tabId] = nil
       if tabId == app.activeTabId { endFind() }
       if readerTab == tabId { readerTab = nil }

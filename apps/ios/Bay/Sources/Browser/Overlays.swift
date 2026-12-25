@@ -57,7 +57,8 @@ struct ToastView: View {
     .padding(.trailing, toast.action == nil ? Space.lg : Space.xs + 2)
     .padding(.vertical, toast.action == nil ? Space.md : Space.xs + 2)
     .baySurface(radius: Radius.card)
-    .transition(.move(edge: .bottom).combined(with: .opacity))
+    .elevation(.floating)
+    .dragsAway(onDone)
   }
 }
 

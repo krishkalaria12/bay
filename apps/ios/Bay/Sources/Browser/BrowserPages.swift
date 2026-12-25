@@ -19,6 +19,9 @@ extension BrowserModel {
       // EngineView reports on the main thread.
       MainActor.assumeIsolated { self?.receive(id, event) }
     }
+    view.onScroll = { [weak self] step in
+      MainActor.assumeIsolated { self?.pageScrolled(id, step) }
+    }
     views[tab.id] = view
     configure(view, url: tab.url)
     view.loadInitial(tab.url.isEmpty ? nil : tab.url)

@@ -106,15 +106,15 @@ final class AccessibilityAuditTests: XCTestCase {
 
   func testEditingAddressRestoresSiteControlsOnClear() throws {
     try openPage()
-    app.buttons["bar-more"].tap()
-    let address = app.buttons["page-menu-url"]
-    XCTAssertTrue(address.waitForExistence(timeout: 5))
-    address.tap()
+    app.buttons["bar-search"].tap()
+    let field = app.textFields["address-input"]
+    XCTAssertTrue(field.waitForExistence(timeout: 5))
+    XCTAssertTrue((field.value as? String)?.contains("example.com") == true, "The address opens filled in")
     let site = app.buttons["search-site-settings"]
     XCTAssertTrue(site.waitForExistence(timeout: 5))
     XCTAssertTrue(app.buttons["page-zoom-in"].exists)
     app.buttons["clear-address"].tap()
-    app.textFields["address-input"].typeText(">reader")
+    field.typeText(">reader")
     XCTAssertTrue(app.buttons["search-command-reader"].waitForExistence(timeout: 5))
     XCTAssertFalse(site.exists)
     app.buttons["clear-address"].tap()
@@ -171,7 +171,7 @@ final class AccessibilityAuditTests: XCTestCase {
     // Keep two children in the same Space. The second preview has an empty form.
     app.buttons["link-show-tabs"].tap()
     XCTAssertTrue(app.buttons["tab-switcher-settings"].waitForExistence(timeout: 5))
-    app.buttons["bar-search"].tap()
+    app.buttons["bar-new-tab"].tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     field.typeText("http://127.0.0.1:\(port.rawValue)/second\n")
     XCTAssertTrue(link.waitForExistence(timeout: 15))
@@ -195,7 +195,7 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertEqual(fixture.requestCount, 3, "Returning to a preview and promoting it must not reload.")
 
     // The same origin must start clean in private, then share its private store with the preview.
-    app.buttons["bar-search"].tap()
+    app.buttons["bar-new-tab"].tap()
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     app.buttons["private-toggle"].tap()
     XCTAssertTrue(app.staticTexts["private-notice"].waitForExistence(timeout: 5))
@@ -285,9 +285,17 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertTrue(selected.waitForExistence(timeout: 3))
   }
 
+  /// Settings from the start page: a row of its menu.
+  private func openSettings() throws {
+    app.buttons["bar-more"].tap()
+    let settings = app.buttons["page-settings"]
+    XCTAssertTrue(settings.waitForExistence(timeout: 5))
+    settings.tap()
+  }
+
   func testSettings() throws {
     try startPage()
-    app.buttons["bar-settings"].tap()
+    try openSettings()
     XCTAssertTrue(app.buttons["settings-general"].waitForExistence(timeout: 5))
     try audit("settings")
   }
@@ -295,7 +303,7 @@ final class AccessibilityAuditTests: XCTestCase {
   /// Clearing browsing data asks first, and a second tap landing on the question answers nothing.
   func testClearDataAsksFirst() throws {
     try startPage()
-    app.buttons["bar-settings"].tap()
+    try openSettings()
     let privacy = app.buttons["settings-privacy"]
     XCTAssertTrue(privacy.waitForExistence(timeout: 5))
     privacy.tap()
@@ -314,7 +322,7 @@ final class AccessibilityAuditTests: XCTestCase {
 
   func testWallpaperColorAndGrain() throws {
     try startPage()
-    app.buttons["bar-settings"].tap()
+    try openSettings()
     for row in ["settings-appearance", "settings-wallpaper"] {
       XCTAssertTrue(app.buttons[row].waitForExistence(timeout: 5))
       app.buttons[row].tap()
@@ -532,7 +540,7 @@ extension AccessibilityAuditTests {
     app.buttons["bar-new-space"].tap()
     let field = app.textFields["address-input"]
     for index in 0..<count {
-      app.buttons["bar-search"].tap()
+      app.buttons["bar-new-tab"].tap()
       XCTAssertTrue(field.waitForExistence(timeout: 5))
       field.typeText("https://example.com/?grid-\(index)\n")
       XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 10))
@@ -640,8 +648,7 @@ extension AccessibilityAuditTests {
     pin.tap()
     let more = app.buttons["bar-more"]
     XCTAssertTrue(more.waitForExistence(timeout: 5))
-    more.tap()
-    app.buttons["page-menu-url"].tap()
+    app.buttons["bar-search"].tap()
     let field = app.textFields["address-input"]
     XCTAssertTrue(field.waitForExistence(timeout: 5))
     app.buttons["clear-address"].tap()
@@ -683,5 +690,53 @@ extension AccessibilityAuditTests {
     XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 5))
     app.buttons[id].tap()
     XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 5))
+  }
+}
+
+extension AccessibilityAuditTests {
+  func testHeldBarButtonsOpenTheirMenus() throws {
+    try openPage()
+    app.buttons["bar-search"].press(forDuration: 0.8)
+    for id in ["hold-share", "hold-reload", "hold-copy"] {
+      XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 3), "Missing \(id)")
+    }
+    try audit("address menu")
+    app.buttons["hold-menu-close"].tap()
+    XCTAssertTrue(app.buttons["hold-copy"].waitForNonExistence(timeout: 3))
+    // Slide to a line and let go there, in one movement: a line is just above the button.
+    let add = app.buttons["bar-new-tab"].coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
+    add.press(forDuration: 0.8, thenDragTo: add.withOffset(CGVector(dx: -30, dy: -64)), withVelocity: .slow, thenHoldForDuration: 0.1)
+    XCTAssertTrue(app.textFields["address-input"].waitForExistence(timeout: 5))
+  }
+
+  func testSwipingTheBarGoesBetweenTabs() throws {
+    try openGrid(2)
+    app.buttons["tab-card-1"].tap()
+    let address = app.buttons["bar-search"]
+    XCTAssertTrue(address.waitForExistence(timeout: 5))
+    let tabs = app.buttons["bar-tabs"].label
+    let right = address.coordinate(withNormalizedOffset: CGVector(dx: 0.95, dy: 0.5))
+    let left = address.coordinate(withNormalizedOffset: CGVector(dx: 0.05, dy: 0.5))
+    // Past the last tab: a new one, gone again when its search is closed without going anywhere.
+    right.press(forDuration: 0.05, thenDragTo: left, withVelocity: .fast, thenHoldForDuration: 0)
+    XCTAssertTrue(app.textFields["address-input"].waitForExistence(timeout: 5))
+    app.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.12)).tap()
+    XCTAssertTrue(address.waitForExistence(timeout: 5))
+    XCTAssertTrue(address.label.contains("example.com"))
+    XCTAssertEqual(app.buttons["bar-tabs"].label, tabs)
+    // Back to the tab before.
+    left.press(forDuration: 0.05, thenDragTo: right, withVelocity: .fast, thenHoldForDuration: 0)
+    sleep(1)
+    app.buttons["bar-tabs"].tap()
+    XCTAssertTrue(app.buttons["tab-card-0"].waitForExistence(timeout: 5))
+    XCTAssertTrue(app.buttons["tab-card-0"].isSelected)
+  }
+
+  func testStartPageMenu() throws {
+    try startPage()
+    XCTAssertFalse(app.buttons["bar-new-tab"].exists, "The start page is the new tab")
+    app.buttons["bar-more"].tap()
+    XCTAssertTrue(app.buttons["page-settings"].waitForExistence(timeout: 5))
+    try audit("start page menu")
   }
 }
