@@ -19,6 +19,7 @@ bay-live.workspace = true
 bay-state.workspace = true
 bay-telemetry.workspace = true
 base64 = "0.22"
+base64-simd = "0.8"
 sha2.workspace = true
 getrandom.workspace = true
 ed25519-dalek = { version = "2", default-features = false, features = ["std"] }
