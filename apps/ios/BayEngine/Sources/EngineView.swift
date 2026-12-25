@@ -886,7 +886,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     // 102: the response became a download. 204: a media file is playing in its own document. Neither is a failure.
     if nativeError.domain == "WebKitErrorDomain" && [102, 204].contains(nativeError.code) { return }
     emit(.failure(NavigationFailure(
-      url: nativeError.userInfo[NSURLErrorFailingURLStringErrorKey] as? String ?? webView.url?.absoluteString ?? "",
+      url: ((nativeError.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url)?.absoluteString ?? "",
       code: "\(nativeError.domain):\(nativeError.code)",
       message: nativeError.localizedDescription
     )))

@@ -30,8 +30,9 @@ extension BrowserModel {
     case .failure(let error):
       failed.insert(tabId)
       scheduleRefresh()
-      let url = error.url.isEmpty ? (navigation[tabId]?.url ?? "") : error.url
-      failures[tabId] = (tabId, url, error.message, networkSignIn(url: url, code: error.code, captive: false))
+      // The web view is on no page by now, so the tab says what was being opened.
+      let url = error.url.isEmpty ? (app.allTabs.first { $0.id == tabId }?.url ?? "") : error.url
+      failures[tabId] = (tabId, url, error.message, networkSignIn(url: url, code: error.code, captive: false), Date())
     case .newWindow(let url, let isPrivate, let directLink):
       guard isWebUrl(value: url), let opener = app.allTabs.first(where: { $0.id == tabId && $0.private == isPrivate }) else { return }
       openPageLink(url, from: opener, route: directLink, background: tabId != app.activeTabId)

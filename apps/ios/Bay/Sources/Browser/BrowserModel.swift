@@ -166,7 +166,7 @@ final class BrowserModel: ObservableObject {
   /// What each loaded page last reported.
   @Published var navigation: [String: NavigationState] = [:]
   /// Two panes can fail independently, including while the other one has focus.
-  typealias PageFailure = (tabId: String, url: String, message: String, portal: Bool)
+  typealias PageFailure = (tabId: String, url: String, message: String, portal: Bool, at: Date)
   @Published var failures: [String: PageFailure] = [:]
   var failure: PageFailure? { failures[app.activeTabId] }
   /// A split protects both WebKit pages from retirement, even under memory pressure.

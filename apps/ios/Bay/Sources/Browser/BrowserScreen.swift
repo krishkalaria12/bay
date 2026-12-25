@@ -331,9 +331,7 @@ struct PageRecovery: View {
     if browser.recovering.contains(tab.id) || browser.rendererStopped.contains(tab.id) {
       rendererCover
     } else if let failure = browser.failures[tab.id] {
-      PageErrorView(message: failure.message, portal: failure.portal, retry: {
-        browser.retry(tab.id)
-      }) {
+      PageErrorView(failure: failure, retry: { browser.retry(tab.id) }) {
         if !tab.private {
           browser.app.telemetry.browserAction(action: .networkSignIn, nowMs: AppModel.now())
         }

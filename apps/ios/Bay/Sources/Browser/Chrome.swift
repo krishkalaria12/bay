@@ -252,33 +252,6 @@ enum Grain {
   }()
 }
 
-/// A page that failed to load, in plain words, and a way to try again.
-struct PageErrorView: View {
-  @EnvironmentObject private var strings: Strings
-  let message: String
-  let portal: Bool
-  let retry: () -> Void
-  let opened: () -> Void
-
-  var body: some View {
-    let id = pageErrorId(message: message)
-    let key = portal ? "portal" : String(describing: id)
-    VStack(spacing: Space.md) {
-      BayIconView(describePageError(message: message).kind == .offline ? .offline : .error, size: 40, color: BayColor.muted)
-      BayText(strings.t("pageError.\(key).title"), variant: .headline).multilineTextAlignment(.center)
-      BayText(portal || id != .unknown ? strings.t("pageError.\(key).detail") : message, variant: .callout, tone: .muted)
-        .multilineTextAlignment(.center)
-      if portal { NetworkSignIn(opened: opened) }
-      PillButton(strings.t("pageError.tryAgain"), action: retry).accessibilityIdentifier("page-error-retry")
-    }
-    .padding(Space.xl)
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .background(BayColor.background)
-    .accessibilityElement(children: .contain)
-    .accessibilityIdentifier("page-error")
-  }
-}
-
 /// A shape with only some corners rounded, the top ones unless told (iOS 15 has no UnevenRoundedRectangle).
 struct RoundedCornerShape: Shape {
   let radius: CGFloat
