@@ -294,6 +294,20 @@ impl SiteShortcuts {
         self.save(&profiles);
     }
 
+    /// Drops the shortcuts of sites `visited` (a space, a host) no longer knows.
+    pub(crate) fn keep_visited(&self, visited: impl Fn(&str, &str) -> bool) {
+        let mut profiles = self.lock();
+        let mut dropped = false;
+        for (space, profile) in profiles.iter_mut() {
+            let before = profile.sites.len();
+            profile.sites.retain(|site| visited(space, site.host()));
+            dropped |= profile.sites.len() < before;
+        }
+        if dropped {
+            self.save(&profiles);
+        }
+    }
+
     pub fn remove(&self, profile: &str, host: &str) {
         let mut profiles = self.lock();
         let Some(p) = profiles.get_mut(profile) else {

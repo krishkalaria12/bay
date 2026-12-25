@@ -802,6 +802,20 @@ fn is_address_title(title: &str, url: &str) -> bool {
         || title.strip_prefix("www.") == Some(bare.trim_end_matches('/'))
 }
 
+/// Keeps the icons of the sites a tab, the archive, a pin or the history that is left still shows.
+pub(super) fn forget_unseen_icons(data: &mut BrowserData) {
+    let shown: HashSet<String> = data
+        .tabs
+        .iter()
+        .map(|tab| &tab.url)
+        .chain(data.archive.iter().map(|tab| &tab.tab.url))
+        .chain(data.pinned_sites.iter().map(|site| &site.url))
+        .chain(data.history.iter().map(|entry| &entry.url))
+        .map(|url| js::site_host(url))
+        .collect();
+    data.favicons.retain(|host, _| shown.contains(host));
+}
+
 /// Applies an engine's news of a tab. Whether anything differed.
 pub(super) fn update_tab(tab: &mut BrowserTab, update: &TabUpdate) -> bool {
     fn set<T: Clone + PartialEq>(field: &mut T, value: Option<&T>) -> bool {
@@ -1732,17 +1746,7 @@ fn reduce_spaces(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             if next.history.len() == data.history.len() {
                 return None;
             }
-            // Icons stay for sites a tab, the archive, a pin or another space's history still shows.
-            let shown: HashSet<String> = data
-                .tabs
-                .iter()
-                .map(|tab| &tab.url)
-                .chain(data.archive.iter().map(|tab| &tab.tab.url))
-                .chain(data.pinned_sites.iter().map(|site| &site.url))
-                .chain(next.history.iter().map(|entry| &entry.url))
-                .map(|url| js::site_host(url))
-                .collect();
-            next.favicons.retain(|host, _| shown.contains(host));
+            forget_unseen_icons(&mut next);
         }
 
         Action::Favicon { host, uri } => {

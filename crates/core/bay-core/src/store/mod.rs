@@ -2,12 +2,14 @@
 
 pub mod bookmarks;
 mod cards;
+mod clear;
 mod close;
 mod edit;
 mod feeds;
 mod grid;
 mod pairs;
 pub use cards::{CardTitle, TabGridPlacement, card_titles, tab_grid_columns, tab_grid_placement};
+pub use clear::{ClearChoice, ClearKind, ClearRange, EngineClear, clear_choice};
 pub use close::TabClose;
 pub use edit::TabEdit;
 pub mod handle;

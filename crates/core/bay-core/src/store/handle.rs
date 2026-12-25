@@ -250,6 +250,16 @@ impl BrowserStore {
         true
     }
 
+    /// `edit` for a change that can't be taken back: an Undo already on screen no longer works.
+    pub(super) fn edit_for_good(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
+        {
+            let mut state = lock(&self.state);
+            state.latest_close = Default::default();
+            state.latest_edit = Default::default();
+        }
+        self.edit(change)
+    }
+
     pub(crate) fn discovery_tab(&self, id: &str) -> Option<BrowserTab> {
         lock(&self.state)
             .data
