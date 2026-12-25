@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 // Inspect a running scratch instance through its own AccessKit tree, without OS input or accessibility access.
-import { mkdir, readFile, realpath, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { setTimeout as delay } from "node:timers/promises";
-import { checkedBuild, launchDesktop, temporaryFixture } from "./desktop-platform.mjs";
+import { checkedBuild, gpuiRequest, launchDesktop, temporaryFixture } from "./desktop-platform.mjs";
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), "../..");
 let target;
@@ -74,33 +74,7 @@ const allowed = new Set([
 
 for (const pane of panes) if (!allowed.has(pane)) throw new Error(`Pane ${pane} needs a separate fixture to avoid personal integrations`);
 
-let sequence = 0;
-
-async function ask(command, timeout = 15000) {
-  const id = `a11y-${process.pid}-${++sequence}`;
-  const temporary = join(data, "a11y-request.tmp");
-  await writeFile(temporary, `// ${id}\n${JSON.stringify(command)}\n`);
-  await rename(temporary, join(data, "dev-eval.js"));
-  const deadline = Date.now() + timeout;
-
-  while (Date.now() < deadline) {
-    try {
-      const answer = JSON.parse(await readFile(join(data, "dev-eval-result.json"), "utf8"));
-
-      if (answer.id === id) {
-        if (answer.error || answer.result?.error) throw new Error(answer.error ?? answer.result.error);
-
-        return answer.result;
-      }
-    } catch (error) {
-      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-    }
-
-    await delay(50);
-  }
-
-  throw new Error(`No response from scratch app for ${JSON.stringify(command)}`);
-}
+const ask = (command, timeout) => gpuiRequest(data, command, { timeout });
 
 async function capture(name, expectedTitle) {
   const before = await ask({ app: "a11y", enabled: true });
@@ -158,7 +132,7 @@ try {
       await ask({ app: "a11y" }, 500);
       ready = true;
     } catch (error) {
-      if (!error.message.startsWith("No response from scratch app")) throw error;
+      if (error.message !== "GPUI harness timed out") throw error;
     }
   }
 
