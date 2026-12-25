@@ -1,11 +1,8 @@
 # Releasing the phone apps
 
-Bay for iPhone is `apps/ios` (SwiftUI, a Tuist project) and Bay for Android is `apps/android` (Kotlin and Compose),
-both on the Rust core in `crates/core/bay-core` ([the plan](mobile-native-plan.html)). The desktop app's release is
-separate: `docs/releasing.md` covers the Mac build, this file covers the two stores.
-
-Android renders with Bay's own Chromium ([the Chromium implementation plan](android-chromium-plan.html)); iOS keeps
-WebKit. The engine and the Android APK are built on GitHub's Linux runners: see [Android builds](#android-builds).
+The [iPhone app](../apps/ios) uses SwiftUI and WebKit. The [Android app](../apps/android) uses
+Compose and Bay's Chromium build. They share [bay-core](../crates/core/bay-core) and ship
+independently of [desktop releases](releasing.md).
 
 ## Versions
 
@@ -32,8 +29,8 @@ xcodebuild -workspace Bay.xcworkspace -scheme Bay -configuration Release -destin
   -archivePath build/Bay.xcarchive archive
 ```
 
-Upload the archive from Xcode's Organizer (or `xcodebuild -exportArchive` with an App Store export options file) to
-TestFlight. Apple reviews it (usually a day or two), then it can be submitted to the App Store from App Store Connect.
+Upload the archive to TestFlight from Xcode's Organizer or with `xcodebuild -exportArchive` and an App Store
+export options file. Submit the reviewed build through App Store Connect.
 
 ## Android builds
 
@@ -54,28 +51,16 @@ use) and run `node apps/android/scripts/fetch-engine.mjs`; a built engine on dis
 Android build stops if no engine is installed. For the Play Store, build the bundle with `./gradlew :app:bundleRelease`
 in `apps/android` and sign it with the same key.
 
-If the Play account is new, Google requires a closed test with 12 testers for 14 days before an app can go to
-production, so start the closed test early: it is the long pole, not the build.
-
-Before 22 December 2026, the app should be installable from a link: Android users lose Arc Search for Android from the
-Play Store on that date, and the switch guide on the site says so (`apps/web/src/pages/switch-from-arc.astro`).
+Check the Play account's closed testing requirements before scheduling production.
 
 ## Checks before a build
 
-The build is not the place to find a broken tree:
-
 ```bash
+export PATH="$HOME/.cargo/bin:$PATH"
 cargo test -p bay-core -p bay-sync -p bay-adblock
 pnpm --filter @bay/mobile-pagescripts test
 apps/mobile-e2e/run        # every Argent flow on the Android emulator
 ```
 
-`apps/mobile-e2e/run` needs the debug build installed. Argent's runner can't drive the iPhone app's flows yet (the
-plan's Known gaps), so check them there by hand: the app is one design on two platforms, and each platform's own UI
-breaks on its own.
-
-## What is not automated yet
-
-- The iOS archive and upload, and both store submissions, are done by hand.
-- The version bump and the release notes for the stores are written by hand.
-- The Mac app's nightly (`docs/releasing.md`) does not cover the phone apps: they release on their own schedule.
+Install the Android debug build before running [the flows](../apps/mobile-e2e/run). Check the same flows
+manually on iPhone. Prepare the version bump, store release notes and both store submissions by hand.

@@ -9,6 +9,8 @@ Return to the original window and profile or reload the plugin to bind a differe
 calls cannot use these APIs. Disabling, restarting or removing a plugin drops its handles, selected
 folders, timers and workers. Keep handles in memory. Only persist data needed across launches.
 
+See [scratch testing](build.md#scratch-testing) for the resources available offline.
+
 ## Local data
 
 `bay.storage` needs no extra grant. Each plugin has a local store and can request a separate one
@@ -168,9 +170,3 @@ from 10 ms to 24 hours. `sleep({ name, ms })` waits 1–100 ms within the curren
 Each worker runs a function expression in a fresh QuickJS child with JSON input and no host API
 access or captured variables. Source, input and returned JSON are limited to 64 KiB each. Bay permits
 up to two active workers per plugin. Keep work short because the caller's deadline still applies.
-
-## Scratch testing
-
-`bay plugins test` uses disposable storage and files, a simulated picker, clipboard and secret store.
-It checks the declared grants and treats module startup as a user invocation. Real desktop resources,
-network connections, processes, timers and workers require desktop testing.

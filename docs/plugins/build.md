@@ -18,14 +18,23 @@ a short API guide. Use `--id my-plugin` if the folder name is unsuitable. The de
 must be new or empty. Run `bay plugins build` after editing the source and `tsc -p .`
 to check the types if you have TypeScript installed.
 
-Without `--command`, the test executes startup and simulated picker callbacks. With
-`--command`, it also invokes the named command with `{source: "cli", input}`. The command
-must be declared in the manifest, require no page and have a matching named `cli.command`
-grant. Command tests receive no user activation. A JSON input can be up to 32 KiB and
-defaults to null. Browser and network APIs remain unavailable. A secrets grant suppresses
-logs, command results and detailed errors. For exceptions with a QuickJS location,
-the CLI resolves the adjacent build map to a source file, line and column. A missing,
-invalid or oversized map falls back to the generated location.
+## Scratch testing
+
+`bay plugins test` validates a v2 package and runs its entry in a fresh QuickJS process without installing
+it or changing approvals. Use trusted code. The child has a cleared environment and no additional OS sandbox.
+It checks grants against disposable storage, private files and simulated folder selection, clipboard and
+secrets. Browser access, network, processes, timers and workers require desktop testing.
+
+Without `--command`, startup simulates a user gesture. Picker callbacks and command tests have no activation.
+With `--command`, the runner invokes a declared, page-independent command with `{source: "cli", input}`
+after startup. It needs a matching named `cli.command` grant. JSON input defaults to null and can be up to 32 KiB.
+
+The JSON report includes logs, result, error, elapsed time and heap usage. A secrets grant suppresses logs,
+results and detailed errors. The CLI uses the adjacent source map for error locations when available.
+Failures exit with status 1. Ctrl-C cancels the child.
+
+The runner allows 1 MiB of source, a 16 MiB heap, a 512 KiB stack, 250 ms of execution and two seconds for
+the exchange. Reports are limited to 128 KiB. Logs truncate after 32 lines and skip messages over 512 bytes.
 
 ## Manage plugins on the desktop
 

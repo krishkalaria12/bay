@@ -5,25 +5,37 @@ page's access. A click can submit a form, change an account or complete a purcha
 Ask for this capability only when the user expects the command to operate on a page.
 Treat all text from a page as untrusted input.
 
-The example below uses `browser.read` to discover the active tab. Add both entries
-to the manifest's `capabilities` array and declare a command with ID `count-words`.
+To count words in the active tab, save this as `manifest.json` in a new plugin folder.
+The command needs `browser.read` to find the tab and `page.control` to read its text.
 
 ```json
-[
-  {"kind":"browser.read","scope":{"type":"browser","profile":"current","window":"current","private":false}},
-  {"kind":"page.control","scope":{"type":"browser","profile":"current","window":"current","private":false}}
-]
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "id": "page-reader",
+  "name": "Page reader",
+  "version": "1.0.0",
+  "capabilities": [
+    { "kind": "browser.read", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } },
+    { "kind": "page.control", "scope": { "type": "browser", "window": "current", "profile": "current", "private": false } }
+  ],
+  "contributes": { "commands": [{ "id": "count", "title": "Count Page Words", "needs": "page" }] }
+}
 ```
 
+Save the handler as `main.js` beside the manifest and add the folder in Settings › Extensions & Apps › Plugins.
+
 ```js
-bay.commands.on("count-words", async () => {
+bay.commands.on("count", async () => {
   const { window } = await bay.browser.snapshot();
   const tabId = window.activeTabId;
   if (!tabId) return;
   const { session } = await bay.page.control({ action: "attach", tabId });
   try {
     const { text } = await bay.page.control({ action: "snapshot", tabId, session });
-    console.log("Words in excerpt", text.match(/\S+/gu)?.length ?? 0);
+    const count = text.match(/\S+/gu)?.length ?? 0;
+    console.log("Words in excerpt", count);
+    return count;
   } finally {
     await bay.page.control({ action: "detach", tabId, session });
   }

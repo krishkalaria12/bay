@@ -91,16 +91,15 @@ picks return a string or null. A response carries no new user activation.
 
 ## Whole windows
 
-Only `ui.replace` with the named scope `root` can replace the window. Bay keeps a restore
-control and reserves **Ctrl + Alt + Shift + Esc** to enter Plugin Safe Mode. The first root
-arms a 15-second startup guard. An interruption during that period starts the next session
-in Safe Mode. Disable the suspect plugin before resuming. A failed root action stops its
-owner. Another eligible replacement can take over, otherwise Bay displays its normal layout.
+Only `ui.replace` with the named scope `root` can replace the window. A failed root action stops
+its owner. Another eligible replacement can take over, otherwise Bay displays its normal layout.
+Use **Ctrl + Alt + Shift + Esc** to restore Bay and enter [Safe Mode](../plugins.md#safe-mode).
 
 [The tiling example](tiling/) shows how to present an existing split, stack panes and add
 an HTTPS frame. A live tab needs a separate `viewport` grant. Embedded content needs an
-`embed` origin. A layout supports up to four distinct surfaces. Browser prompts, page
-crashes and fullscreen take priority. The browser owns tab lifetime and split state.
+`embed` origin. The [runtime](../../crates/app/bay-runtime/src/plugin_viewport.rs) supports up to four
+distinct surfaces. The signed example's README still lists the earlier limit of three.
+Browser prompts, page crashes and fullscreen take priority. The browser owns tab lifetime and split state.
 
 See the [SDK types](../../packages/plugin-sdk/runtime.d.ts) for supported fields and events.
 
@@ -113,7 +112,6 @@ build with its own temporary profile and a loopback page. It seeds approvals onl
 for its test packages. It exercises keyboard navigation, the accessibility tree,
 two tiled windows, conflicting replacements, script and style activation, disable,
 failure recovery and restart. A failed run prints the scratch directory for inspection.
-
 
 ## Run the plugin suite and capture Orbit
 

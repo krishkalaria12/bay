@@ -8,8 +8,8 @@ Follow the [authoring guide](plugins/build.md) to create a typed starter, test i
 install it and invoke a named command from the terminal. Settings › Extensions & Apps › Plugins also offers the bundled
 Focus dashboard and Tiling shell. Both are available offline.
 
-Start with [a v2 organizer](plugins/organizer) or [the original v1 example](plugins/hello-bay).
-For the current API, see [Desktop v2 runtime](#desktop-v2-runtime).
+For v2, see [declarations](#static-checking-and-v2-declarations), the [desktop runtime](#desktop-v2-runtime)
+and [approval and updates](#approval-and-updates). The [Hello Bay example](plugins/hello-bay) uses v1.
 
 ## Where v1 runs
 
@@ -21,7 +21,7 @@ workers, no storage of its own. Everything else goes through `bay`, which Bay ch
 The page loads Bay's runtime and then the manifest's `main` script. There's no DOM to show; register handlers at the
 top level, and Bay runs them when the person uses what the plugin adds.
 
-## manifest.json
+## v1 manifest.json
 
 ```json
 {
@@ -72,7 +72,7 @@ Each is `{ "key", "title", "type", "description"?, "default"? }`, shown in the p
 
 Icons are symbol names, like `star`, `tray.full` or `hand.wave`. Up to 20 of each.
 
-## The `bay` object
+## The v1 `bay` object
 
 Everything is a promise; a call Bay refuses rejects with the reason.
 
@@ -103,50 +103,24 @@ left out when it's added. Bay can turn plugins off for a release with a kill swi
 
 ## Static checking and v2 declarations
 
-`bay plugins check ./my-plugin` checks a package offline. It reads no browser data and never runs the script.
-Use `--json` for a report containing `valid`, the manifest/API versions, the package SHA-256 and whether the existing
-runtime supports it. Exit status is 0 for a valid static package, 1 for a refusal or unreadable package. A valid
-package still needs host consent before installation. Checking includes contribution references, safe relative
-paths, main-script presence, symlinks, file-count/size limits and typed capabilities. It does not compile JavaScript,
-verify a publisher signature, prove runtime behavior or exercise a future API.
+`bay plugins check ./my-plugin --json` validates the manifest, contribution references, paths and package
+limits offline without running the script. It reports the versions, package SHA-256 and whether the v1
+host can run it (`legacyRuntime`). A valid package still needs approval. Use the
+[scratch runner](plugins/build.md#scratch-testing) to exercise v2 code.
 
-The original format remains `manifestVersion: 1`. Its defaults, permissions and bridge are retained. The normalized
-v1 manifest passed to native consumers still omits `manifestVersion`. Existing enabled v1 installations acquire a
-host approval record on their next start, using their existing permission choices. If that write fails, startup stops
-until the host can save the approval. The plugin enable/settings document keeps its existing shape.
+V2 uses `manifestVersion: 2`, `apiVersion: 1` and a `capabilities` array in place of v1 permissions.
+Each capability specifies a `kind` and a typed `scope`. See the [organizer manifest](plugins/organizer/manifest.json)
+for a working example. [v2-declarations](plugins/v2-declarations/) is a static validation fixture that
+deliberately throws if executed.
 
-`manifestVersion: 2` opts into declarations and requires the separate `apiVersion: 1`. It uses `capabilities` instead
-of `permissions`. An example is [`v2-declarations`](plugins/v2-declarations/manifest.json). These packages can be
-checked, reviewed and installed in Settings › Extensions & Apps › Plugins. Approved v2 entries run in a dedicated QuickJS process.
-The v1 host page, file bridge and host-call validator still reject v2. The declaration example intentionally throws
-when executed. Use [Workspace organizer](plugins/organizer/manifest.json) or [Page reader](plugins/page-reader/manifest.json)
-for runnable examples.
+- [Browser actions](plugins/browser.md) and [page control](plugins/page.md) require separate grants.
+  Scope each to a public window and profile. Private browsing is unavailable.
+- The [resource guide](plugins/resources.md) covers files, secrets, clipboard, network, timers and workers.
+  [Local programs](plugins/resources.md#local-programs) require separate approval and run with your account's access.
+- The [native views guide](plugins/views.md) covers shortcuts, controls and window replacement.
+- [Page integration](plugins/page-integration/) covers reviewed origins, scripts, styles and execution worlds.
 
-Each capability has a `kind` and a typed `scope`:
-
-```json
-{
-  "kind": "browser.read",
-  "scope": { "type": "browser", "profile": "current", "window": "current", "private": false }
-}
-```
-
-Browser read, mutation and page control are separate declarations. Browser scopes name a profile and window and
-require an explicit private-access boolean. Other scopes name network origins, file roots and operations, trusted
-executables, clipboard operations, secrets, workers, shortcuts or UI replacement targets. A process request must
-say `trusted: true`. This records the request for executable authority; it does not promise a process sandbox.
-Bay asks separately before granting process trust. A program can use your account’s files and network
-outside the plugin API. Re-add plugins with older process declarations to review this authority.
-See [Local data, streams and background work](plugins/resources.md) for the resource APIs.
-Private browsing scopes remain unavailable. See [Native views and window layouts](plugins/views.md) for
-shortcuts, native controls and replacement permissions. The [page integration example](plugins/page-integration/)
-covers separately reviewed origins, scripts, styles and execution worlds.
-
-[`packages/plugin-sdk/contract.json`](../packages/plugin-sdk/contract.json) is the declaration source. Run
-`python3 packages/plugin-sdk/generate.py` to regenerate the editor schema, TypeScript declarations, Rust types,
-host-method catalog and denial fixtures. `--check` detects drift and is included in `cargo xtask check`.
-The generated catalog marks availability per method. The schema helps editors; `bay plugins check` remains the authoritative
-static validator, including contribution references and canonical origin checks.
+See the [SDK](../packages/plugin-sdk/README.md) for the schema, generated types and method catalog.
 
 ## Desktop v2 runtime
 
@@ -162,8 +136,12 @@ QuickJS has a 16 MiB heap, 512 KiB stack and 250 ms wall-clock budget, including
 allows two seconds to start and one second per ordinary turn. A stalled child is terminated. Idle children sleep.
 
 In Settings › Extensions & Apps › Plugins, expand a plugin for recent logs, errors, denied calls, heap and resource counts.
-Reload starts a new generation. Safe Mode stops every plugin while preserving enable choices. Start with
-`BAY_PLUGIN_SAFE_MODE=1` to force it on for a launch. An unreadable Safe Mode preference pauses plugins.
+Reload starts a new generation. Mute a contribution in the inspector to isolate it while keeping the rest of the plugin active.
+
+### Safe Mode
+
+Safe Mode stops every plugin while preserving enable choices. Start with `BAY_PLUGIN_SAFE_MODE=1` to force it
+on for a launch. An unreadable Safe Mode preference pauses plugins.
 
 Press **Ctrl + Alt + Shift + Esc** (Control + Option + Shift + Esc on macOS) in Bay to restore the
 standard window and enter Safe Mode. A replacement window also has a **Restore Bay** button.
@@ -174,9 +152,6 @@ If Bay cannot write the marker, it keeps the standard window.
 
 ### Browser events and integrations
 
-- [Browser actions](plugins/browser.md) address the public window and profile bound at start. Reload to bind
-  another window or profile. Mutations and [page control](plugins/page.md) require a user-started invocation.
-  Page control can read authenticated content and perform actions with the user's access.
 - `bay.events.on("browser.changed", listener)` requires `browser.read`. Notifications contain a cursor.
   Busy subscribers receive a coalesced notification. `await bay.events.since(cursor)` returns up to 64
   invalidations. On expiry, restart or first use, `resync` requests a new snapshot. Store the returned cursor.
@@ -195,27 +170,6 @@ If Bay cannot write the marker, it keeps the standard window.
   grant for `sort`. Callers need a named `tools.call` grant for `sorter.sort` to use
   `await bay.tools.call("sorter", "sort", args)`. Tool calls have 200 ms, no activation and no nested host
   access. Only pass data you intend to share with the other plugin.
-
-## Run a v2 scratch test
-
-Run `bay plugins test docs/plugins/v2-scratch` from the repository root. The example logs `Answer 42`.
-The command validates the package, captures the exact JavaScript entry used in its digest and sends only those
-bytes to a fresh QuickJS process. It neither installs the plugin nor changes approvals. Use a self-contained
-JavaScript module. The frozen `bay` bridge supports disposable storage, private files and simulated folder
-selection, clipboard and secrets. It checks the manifest grants. The initial module simulates a user gesture
-and the folder callback runs without one. The scratch profile disappears when the command exits.
-Real browser access, network, processes, timers and workers are unavailable. The child runs with a cleared
-environment in a temporary directory. Plugins with secret access have their logs and custom errors suppressed.
-This prototype has no OS-level sandbox. Use it for development with code you trust.
-
-The JSON report includes logs, an error or null, elapsed milliseconds, and QuickJS heap usage at the end of the
-run. The command exits with status 1 on failure. Package or process failures go to stderr. An unresolved
-top-level await fails immediately when there are no runnable jobs. Ctrl-C cancels the child.
-
-Initial limits are 1 MiB of source, a 16 MiB QuickJS heap, a 512 KiB JavaScript stack, a 250 ms execution
-budget and a two-second parent timeout for the exchange. The final report is limited to 128 KiB.
-The runner drops messages longer than 512 bytes or beyond 32 lines and marks the report as truncated.
-These are development defaults. The heap limit does not cap total process memory.
 
 ## Approval and updates
 
@@ -242,23 +196,10 @@ a stable save and periodically hashes the contents again. An invalid save leaves
 Fixing the files resumes reload. Run `bay plugins dev` again to review expanded access. Disable the plugin
 to pause watching or install a regular copy through Add Plugin to end the registration.
 
-The plugin inspector shows resource counts, recent access activity and view timings. Its bounded, redacted
-history is intended for diagnosis. Mute a contribution to isolate it while keeping the rest of the plugin active.
+If an update stops midway, Bay checks the pending approval before accepting the new copy or restores the
+previously approved copy. Startup and native file requests check the approved hashes. If a managed plugin
+was edited in place, restore the approved copy and update from the source folder. Hidden staging and
+backup folders never authorize execution.
 
-A versioned journal keeps the old approval during replacement. On startup, a candidate already at its final path
-must match its durable pending approval before recovery can finish it. If replacement stopped after moving the
-previous copy aside, recovery restores that approved copy. Staging alone never authorizes execution. Recovery and
-retries are idempotent. Malformed approval files, unavailable storage and changed managed packages fail closed.
-Restore the approved package or host-owned journal backup before retrying a managed package that was edited in
-place. Keep release copies immutable and add updates from their source folder.
-
-Desktop startup also binds native file loading to the verified package's per-file hashes. Every returned script or
-asset must match its approved bytes; newly added files are refused. Stopping the plugin releases the hashes and
-denies late native file requests until the next approved start. Existing native hosts that own their own consent
-flow retain the legacy file API until they opt into this binding.
-
-The legacy installer API remains available for hosts that own their own consent flow. The desktop Add flow uses the
-new approval transaction. Older Bay versions can continue reading installed v1 code and `plugins.json`; they ignore
-the separate approval journals and reject v2 manifests. After rolling forward again, changes made by an older host
-to a managed package need review/restoration. Hidden interrupted staging or backup folders are inert and excluded
-from plugin discovery. They are not grants.
+Enabled v1 plugins retain their permission choices when Bay first records approval. Older hosts ignore the
+approval journal and reject v2 manifests. Changes made by an older host may require review or restoration.

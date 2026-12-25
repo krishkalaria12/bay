@@ -1,6 +1,8 @@
 # Releasing
 
-Bay has two channels, both built, signed, notarized and published by `.github/workflows/release.yml`:
+For other platforms, see [Linux](#linux), [Windows](#windows) and [mobile releases](mobile-releasing.md).
+
+The [macOS workflow](../.github/workflows/release.yml) builds, signs, notarizes and publishes two channels.
 
 - **Nightly**, every night at 02:30 IST, of `main`, when the app, CLI, packaging, engine or release inputs changed since
   the last release. For testers: fast, tested less. Nobody needs to do anything.
@@ -41,11 +43,9 @@ Nightly allows `nightly` (`allowedChannels(for:)` in `packages/desktop/macos/Upd
 1. Write `release-notes/mac/<version>.md` (`date:` and `headline:` frontmatter), set `MARKETING_VERSION` to `<version>`
    and bump `CURRENT_PROJECT_VERSION` by one in `scripts/gpui/version.env`, commit
    (`chore: prepare bay <version>`) and push to `main`.
-2. If `engine/` changed since the last published engine, publish it (below).
-   On each platform, record native startup, browser-feature and scratch-profile migration acceptance, then go through
-   the web features checklist, `python3 scripts/web-features.py checklist`. The former automated acceptance launcher
-   was removed; retained unit and contract checks do not establish these runtime results. An engine build already
-   stops when a new Chromium reaches pages in a way that `engine/web-features.json` does not cover.
+2. If `engine/` changed since the last published engine, [publish it](#engines).
+   Record native startup, browser feature and scratch-profile migration results on each platform.
+   Run `python3 scripts/web-features.py checklist` and verify each item on the candidate.
 3. Run it: Actions › Release › Run workflow › channel `stable`, version `<version>`, or
 
    ```bash
@@ -76,10 +76,8 @@ profile. Ship the fix forward as the next version.
 
 ## GPUI distribution preparation
 
-GPUI is the desktop runtime for both nightly and stable releases. The workflow selects it directly; there is no
-runtime input or `BAY_NIGHTLY_RUNTIME` switch. Check the affected platform's native launch, sign-in and update paths
-before shipping it. Keep the version, signing, notarization,
-content-blocker and Sparkle signature checks enabled.
+Check sign-in, screen readers and a signed Sparkle installation and rollback on the candidate.
+Keep the version, signing, notarization, content-blocker and Sparkle signature checks enabled.
 
 The GPUI archive uses `scripts/gpui/build-app.sh --distribution`, with the same `Bay.app`, executable `Bay`,
 `in.krishkalaria.bay` identity, document handlers, URL schemes, update key and feed. Its plist comes from
@@ -105,6 +103,18 @@ On a signed candidate with the grant, use a test account and check both paths in
 - Allow passkeys in Settings, then register and sign in with a passkey in Chromium and WebKit. Cancel a request
   and check the site can offer another sign-in method. Change access in System Settings and check Bay updates on return.
 
+### Protected playback on macOS
+
+In Settings › Advanced, select automatic engine selection, enable streaming in WebKit and remove any
+Netflix override. Play a full episode or film in Bay, check that the tab uses WebKit and verify audio
+and video after seeking and resuming. Record the Bay and macOS versions, engine and outcome without
+account details.
+
+The [streaming site list](../crates/core/bay-state/src/store/engines.rs) controls routing.
+For other sites, the [fallback](../crates/app/bay-runtime/src/page_engines/mod.rs) can switch to WebKit,
+ask first or leave stalled protected video in Chromium. Explicit Chromium choices take precedence.
+[Routing tests](../crates/app/bay-runtime/tests/integration/page_engines.rs) cannot verify subscription playback.
+
 ### Local candidate
 
 Build a local ad-hoc candidate without publishing, using an available NNCore engine. The distribution builder fetches
@@ -115,16 +125,12 @@ BAY_VERSION=1.7.1-nightly.1 BAY_BUILD=46.1 BAY_UPDATE_CHANNEL=nightly \
   scripts/gpui/build-app.sh --distribution --out target/p5-nightly-release
 ```
 
-The cross-runtime state-roundtrip harness was removed. Record scratch-profile migration and native launch results
-explicitly; current portable checks do not supply that evidence. Real sign-ins, passkeys, screen readers and a signed
-Sparkle installation/rollback remain distribution acceptance checks.
-
 ## CI
 
 - **plan** works out the version (the next nightly, or checks a stable's against `MARKETING_VERSION`, its notes and
   that it isn't out yet), skips a nightly when nothing changed, and fails at once if `engine/`'s tree has no prebuilt
   engine.
-- **checks**: format, lint, types, release shell syntax and the retained mobile page-script tests.
+- **checks** covers formatting, lint, types, release shell syntax, the telemetry worker and mobile page scripts.
 - **build**, on `macos-26` with the newest released Xcode, with no secrets: fetches the engine for this exact
   `engine/` tree, installs the pinned Rust toolchain, fetches Sparkle, and runs
   `scripts/release.sh <version> --channel <channel> --phase build` (the
@@ -204,7 +210,7 @@ requests: `flatpak/` and `nixpkgs/package.nix`.
 The site serves both repositories at `baybrowser.in/linux/` (`apps/web/public/_redirects`): indexes and keys
 redirect to `linux-repo`, and each package to its release, so `apt`, `dnf` and `zypper` download from GitHub. The
 repositories list only the newest release. The redirects deploy with the site from `main`, so they have to be there
-before the first Linux release. Users set it up with `docs/linux-install.md`.
+before the first Linux release. See [Installing Bay on Linux](linux-install.md) for setup instructions.
 
 The site's download page, `baybrowser.in/downloads/`, links each Linux file by version, because a Linux release is never
 GitHub's latest. After publishing, set `linuxVersion` in `apps/web/src/downloads.ts` to the new version and push `main`.
