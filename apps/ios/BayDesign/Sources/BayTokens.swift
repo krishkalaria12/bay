@@ -286,6 +286,21 @@ public enum BayIcon: CaseIterable, Sendable {
   case fullscreen
   case dark
   case swipe
+  case lockOpen
+  case drawer
+  case undo
+  case paste
+  case fillDown
+  case outline
+  case home
+  case edit
+  case contrast
+  case reorder
+  case unselected
+  case laptop
+  case camera
+  case location
+  case notifications
 
   /// The icon a name from the core stands for ("palette", "chevron").
   public init?(name: String) {
@@ -353,6 +368,21 @@ public enum BayIcon: CaseIterable, Sendable {
     case "fullscreen": self = .fullscreen
     case "dark": self = .dark
     case "swipe": self = .swipe
+    case "lockOpen": self = .lockOpen
+    case "drawer": self = .drawer
+    case "undo": self = .undo
+    case "paste": self = .paste
+    case "fillDown": self = .fillDown
+    case "outline": self = .outline
+    case "home": self = .home
+    case "edit": self = .edit
+    case "contrast": self = .contrast
+    case "reorder": self = .reorder
+    case "unselected": self = .unselected
+    case "laptop": self = .laptop
+    case "camera": self = .camera
+    case "location": self = .location
+    case "notifications": self = .notifications
     default: return nil
     }
   }
@@ -423,6 +453,21 @@ public enum BayIcon: CaseIterable, Sendable {
     case .fullscreen: return "arrow.up.left.and.arrow.down.right"
     case .dark: return "moon"
     case .swipe: return "hand.draw"
+    case .lockOpen: return "lock.open"
+    case .drawer: return "sidebar.right"
+    case .undo: return "arrow.uturn.backward"
+    case .paste: return "doc.on.clipboard"
+    case .fillDown: return "arrow.down.left"
+    case .outline: return "list.bullet"
+    case .home: return "house"
+    case .edit: return "pencil"
+    case .contrast: return "circle.lefthalf.filled"
+    case .reorder: return "line.3.horizontal"
+    case .unselected: return "circle"
+    case .laptop: return "laptopcomputer"
+    case .camera: return "video"
+    case .location: return "location"
+    case .notifications: return "bell"
     }
   }
 }
