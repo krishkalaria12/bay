@@ -211,7 +211,7 @@ private fun Upkeep(browser: BrowserModel, strings: Strings, url: String, open: (
     RowGroup {
         if (downloaded > 0u) {
             ActionRow(strings.t("site.downloaded"), "site-downloaded", icon = BayIcon.DOWNLOAD, value = "$downloaded", chevron = true) {
-                browser.panel = Panel.DOWNLOADS
+                browser.openLibrary(LibraryPart.DOWNLOADS)
             }
             RowDivider()
         }

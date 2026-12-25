@@ -111,7 +111,7 @@ sealed interface OpenTarget {
 enum class Overlay { NONE, SEARCH, TABS }
 
 /** The sheet open over the browser. */
-enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, SPACE_NEW, HISTORY, SAVE, DOWNLOADS, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
+enum class Panel { TRANSLATION, PAGE, SPACE_OVERVIEW, SPACE_EDIT, SPACE_NEW, SAVE, SITE_SETTINGS, LINK, PIN, REQUEST, READER, INSPECT, IMPORT }
 
 /** What the element picker does with a tap on the page: hide the element, or describe it. */
 enum class PickMode { HIDE, INSPECT }
@@ -162,8 +162,6 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
         set(value) {
             val before = panelState
             panelState = value
-            // The list shows them all, so none is news any more.
-            if (value == Panel.DOWNLOADS) freshDownloads = emptySet()
             if (before == Panel.LINK && value != Panel.LINK) {
                 link = null
                 preview?.let { page ->
@@ -179,7 +177,6 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
             if (before == Panel.TRANSLATION && value != Panel.TRANSLATION && translations[app.activeTabId]?.running != true) {
                 stopTranslation(app.activeTabId)
             }
-            if (before == Panel.DOWNLOADS && value != Panel.DOWNLOADS) focusedDownload = null
         }
 
     /** What pages asked and wait on; the prompts sheet shows them while their tab is on screen. */
@@ -189,7 +186,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
     internal var folderPreview by mutableStateOf<FolderPreview?>(null)
 
     /** A sheet is open over the browser, which steps back behind it. */
-    val sheetOpen: Boolean get() = organizer.task != null || panel != null || folderPreview != null
+    val sheetOpen: Boolean get() = organizer.task != null || panel != null || folderPreview != null || library.edit != null
 
     /** The element picker on the page showing, while it runs. */
     var picking by mutableStateOf<PickMode?>(null)
@@ -232,19 +229,21 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
             return downloadMark(app.downloads.filter { it.private == privately }, freshDownloads)
         }
 
+    /** The list of downloads is open. It shows them all, so none is news any more. */
+    internal val downloadsShow: Boolean get() = drawerOpen && library.part == LibraryPart.DOWNLOADS
+
+    internal fun downloadsSeen() {
+        freshDownloads = emptySet()
+    }
+
     fun dismissDownload() {
         downloadToastTimer?.cancel()
         downloadToastId = null
     }
 
-    var focusedDownload by mutableStateOf<String?>(null)
-        private set
     private var downloadCue: String? = null
 
-    fun showDownload(id: String) {
-        focusedDownload = id
-        panel = Panel.DOWNLOADS
-    }
+    fun showDownload(id: String) = openLibrary(LibraryPart.DOWNLOADS, download = id)
 
     /** Consume at presentation, so progress ticks and remounting the toast never replay a flight. */
     fun takeDownloadCue(item: DownloadItem): Boolean {
@@ -276,13 +275,10 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
     var topNote by mutableStateOf<TopNote?>(null)
         private set
     private var topNoteTimer: Job? = null
-    /** The bookmarks drawer is out, opened on `drawerFolder` when it has one. */
+    /** The Library's drawer is out. */
     var drawerOpen by mutableStateOf(false)
         private set
-    var drawerFolder: String? = null
-        private set
-    /** The drawer shows the space's archived tabs instead of its bookmarks. */
-    var drawerArchive by mutableStateOf(false)
+    internal val library = LibraryState()
 
     /** Chromium moves the viewport. Compose removes the controls when the scroll is deliberate. */
     private val readingBar = ReadingBar()
@@ -968,16 +964,16 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
         if (announce) showTopNote(TopNote(System.nanoTime(), spaceName(space, strings), space))
     }
 
-    /** Closes Settings when something opens over the page instead (the drawer), and opens it at a page; Settings sets both. */
+    /** Closes Settings when something opens over the page instead (the Library), and opens it at a page; Settings sets both. */
     var leaveSettings: () -> Unit = {}
     var openSettings: (List<bay.core.SettingsPage>) -> Unit = {}
 
-    /** Slides the bookmarks drawer out over the page, with `folder` open in it, or on the space's archive. */
-    fun openDrawer(folder: String? = null, archive: Boolean = false) {
+    /** Slides the Library out over the page at one of its lists, with a bookmark folder open or a download in view. */
+    fun openLibrary(part: LibraryPart = LibraryPart.BOOKMARKS, folder: String? = null, download: String? = null) {
         if (covered) leaveSettings()
         panel = null
-        drawerFolder = folder
-        drawerArchive = archive
+        library.show(part, download)
+        if (folder != null && folder != BOOKMARKS_TOP) unfold(folder)
         drawerOpen = true
     }
 
@@ -1490,7 +1486,6 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
     /** Session-only. A preview never unfolds the folder when its page becomes active. */
     val pinFolderToggles = mutableStateMapOf<String, Boolean>()
     internal var tabPlace: TabPlace? = null
-    val drawerOpenFolders = mutableMapOf<String, Set<String>>()
 
     private data class FolderOrigin(val tab: String, val url: String, val bookmarks: Boolean)
     private var folderOrigin by mutableStateOf<FolderOrigin?>(null)
@@ -1669,7 +1664,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
         if (update.state == DownloadEventState.FINISHED && opensWhenFinished(update.filename)) {
             app.downloads.firstOrNull { it.id == update.id }?.let(::openDownload)
         }
-        if (update.state == DownloadEventState.FINISHED && panel != Panel.DOWNLOADS) freshDownloads += update.id
+        if (update.state == DownloadEventState.FINISHED && !downloadsShow) freshDownloads += update.id
         // The ring on the bar's menu goes on saying how far a file is once its message is gone.
         downloadToastTimer = scope.launch {
             delay(DOWNLOAD_TOAST_MS)
@@ -1999,7 +1994,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
             return
         }
         folderOrigin = null
-        if (origin.bookmarks) openDrawer() else overlay = Overlay.TABS
+        if (origin.bookmarks) openLibrary() else overlay = Overlay.TABS
     }
 
     fun goForward() = activeView?.goForward()
@@ -2065,7 +2060,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
         if (bookmarked) {
             showToast(strings.t("toast.unbookmarked"))
         } else {
-            showToast(strings.t("toast.bookmarked"), strings.t("toast.showBookmarks")) { openDrawer() }
+            showToast(strings.t("toast.bookmarked"), strings.t("toast.showBookmarks")) { openLibrary() }
         }
     }
 

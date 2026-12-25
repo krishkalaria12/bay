@@ -43,7 +43,7 @@ internal class FolderPreview(
     val onRename: () -> Unit,
     val onDelete: () -> Unit,
     val onMove: (() -> Unit)? = null,
-    val savePosition: () -> Unit,
+    val savePosition: () -> Unit = {},
 )
 
 @Composable

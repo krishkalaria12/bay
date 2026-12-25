@@ -213,7 +213,7 @@ private fun SpaceChoices(
     val organizer = browser.organizer
     ActionRow(strings.t("tabs.select"), "tab-select", icon = BayIcon.CHECK, enabled = organizer.eligible.isNotEmpty()) { choose { organizer.begin() } }
     ActionRow(strings.t("tabs.archiveAllTabs"), "tab-switcher-archive-all", icon = BayIcon.ARCHIVE, enabled = browser.canArchiveAll) { choose(browser::archiveAll) }
-    ActionRow(strings.t("tabs.archiveAndClosed"), "bar-archive", icon = BayIcon.HISTORY) { choose { browser.openDrawer(archive = true) } }
+    ActionRow(strings.t("tabs.archiveAndClosed"), "bar-archive", icon = BayIcon.HISTORY) { choose { browser.openLibrary(LibraryPart.ARCHIVE) } }
     RowDivider()
     ActionRow(strings.t("reading.options"), "reading-options", icon = BayIcon.READER, chevron = true, onClick = onReading)
     ActionRow(strings.t("feeds.title"), "feeds-add", icon = BayIcon.FOLDER) { choose { feeds.adding = true } }

@@ -145,9 +145,9 @@ private fun Tiles(browser: BrowserModel, strings: Strings, entries: List<PageMen
             Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                 line.forEach { entry ->
                     when (entry.item) {
-                        PageMenuItem.BOOKMARKS -> MenuTile(entry.id, BayIcon.BOOKMARK, strings.t("pageMenu.bookmarks"), onClick = { browser.openDrawer() })
-                        PageMenuItem.HISTORY -> MenuTile(entry.id, BayIcon.HISTORY, strings.t("pageMenu.history"), onClick = { browser.panel = Panel.HISTORY })
-                        PageMenuItem.DOWNLOADS -> MenuTile(entry.id, BayIcon.DOWNLOAD, strings.t("pageMenu.downloads"), onClick = { browser.panel = Panel.DOWNLOADS })
+                        PageMenuItem.BOOKMARKS -> MenuTile(entry.id, BayIcon.BOOKMARK, strings.t("pageMenu.bookmarks"), onClick = act { browser.openLibrary() })
+                        PageMenuItem.HISTORY -> MenuTile(entry.id, BayIcon.HISTORY, strings.t("pageMenu.history"), onClick = act { browser.openLibrary(LibraryPart.HISTORY) })
+                        PageMenuItem.DOWNLOADS -> MenuTile(entry.id, BayIcon.DOWNLOAD, strings.t("pageMenu.downloads"), onClick = act { browser.openLibrary(LibraryPart.DOWNLOADS) })
                         PageMenuItem.SETTINGS -> MenuTile(entry.id, BayIcon.SETTINGS, strings.t("pageMenu.settings"), onClick = act(onSettings))
                         PageMenuItem.SHARE -> MenuTile(entry.id, BayIcon.SHARE, strings.t("pageMenu.share"), onClick = act(browser::share))
                         PageMenuItem.SAVE -> {

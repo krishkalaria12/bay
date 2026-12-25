@@ -46,17 +46,16 @@ private fun grounds(browser: BrowserModel): Grounds {
     val wallpaper = !browser.inPrivate && !(browser.app.wallpaperDark ?: dark)
     val page = browser.pageShows
     val top = when {
-        // The bookmarks drawer dims the whole screen, status bar included, in any theme.
+        // The Library dims the whole screen, status bar included, in any theme.
         browser.drawerOpen -> false
         page -> browser.topColor?.isLight() ?: !dark
         browser.covered -> !system
         else -> wallpaper
     }
     val bottom = when {
-        browser.drawerOpen -> false
-        // Sheets and Settings reach the screen's foot in the theme's own colours.
+        // The Library, sheets and Settings reach the screen's foot in the theme's own colours.
         browser.covered -> !system
-        browser.sheetOpen -> !dark
+        browser.drawerOpen || browser.sheetOpen -> !dark
         browser.overlay == Overlay.SEARCH -> !system && browser.searching?.privately != true
         page -> browser.bottomColor?.isLight() ?: !dark
         else -> wallpaper

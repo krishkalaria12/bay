@@ -1,22 +1,62 @@
 package bay.app.browser
 
+import android.view.View
+import android.view.ViewTreeObserver
 import android.view.accessibility.AccessibilityManager
 import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.core.LinearOutSlowInEasing
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imeAnimationTarget
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsTopHeight
 import androidx.compose.foundation.layout.wrapContentWidth
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
-import android.view.View
-import android.view.ViewTreeObserver
-import bay.engine.BayEngineView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import bay.app.Strings
 import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
@@ -28,47 +68,7 @@ import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.overWallpaper
 import bay.design.reducedMotion
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxScope
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.navigationBars
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBars
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.windowInsetsTopHeight
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.unit.dp
-import bay.app.Strings
+import bay.engine.BayEngineView
 
 /** How small the switcher starts as it comes up behind the shrinking page, and goes as the page grows back. */
 private const val SWITCHER_FROM = 0.94f
@@ -165,7 +165,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
     // A page's question comes up once its tab is on screen with nothing over it.
     LaunchedEffect(browser.canAsk, app.activeTabId) { browser.presentRequest() }
     // While a sheet or Settings is open, the browser behind it steps out of TalkBack's way, as iOS does under its sheets.
-    val behind = browser.sheetOpen || browser.covered
+    val behind = browser.sheetOpen || browser.covered || browser.drawerOpen
     // The picker's card stays above the sheet it opened (Inspect's details), so it's reachable there.
     val pickerOnTop = browser.picking != null && browser.panel == Panel.INSPECT
     // Over a page the status bar's strip is the colour at the page's top. The bar follows the theme, as its sheets do.
@@ -205,8 +205,8 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
                 val selecting = onPage && !browser.covered && browser.panel == null && browser.find == null && picking == null &&
                     !browser.fullscreen && !browser.tabChoicesLocked
                 MessageSlot(browser, strings, barMessage(
-                    // Under Settings the toast shows on Settings instead (SettingsScreen).
-                    browser.toast?.takeIf { !browser.covered && (it.editor == null || it.editor != browser.panel) },
+                    // Under Settings or the Library the toast shows there instead (SettingsScreen, Library).
+                    browser.toast?.takeIf { !browser.covered && !browser.drawerOpen && (it.editor == null || it.editor != browser.panel) },
                     browser.selection?.takeIf { selecting && it.tabId == app.activeTabId },
                     browser.downloadToast?.id, tip,
                 ))
@@ -327,11 +327,6 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
         }
         browser.searching?.let { SearchCard(browser, strings, it, onSettings) }
         androidx.compose.animation.AnimatedVisibility(
-            browser.drawerOpen,
-            enter = androidx.compose.animation.slideInHorizontally { it } + androidx.compose.animation.fadeIn(),
-            exit = androidx.compose.animation.slideOutHorizontally { it } + androidx.compose.animation.fadeOut(),
-        ) { BookmarksDrawer(browser, strings) { browser.folderPreview = it } }
-        androidx.compose.animation.AnimatedVisibility(
             browser.topNote != null,
             Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(top = Space.xs),
             enter = androidx.compose.animation.slideInVertically { -it } + androidx.compose.animation.fadeIn(),
@@ -340,6 +335,7 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
             browser.topNote?.let { TopPill(it, browser::dismissTopNote) }
         }
         }
+        Library(browser, strings)
         SpaceEditPanel(browser, strings, browser.activeSpace, browser.panel == Panel.SPACE_EDIT)
         SpaceNewPanel(browser, strings, browser.panel == Panel.SPACE_NEW)
         browser.translations[app.activeTabId]?.let { TranslationPanel(browser, strings, it) }

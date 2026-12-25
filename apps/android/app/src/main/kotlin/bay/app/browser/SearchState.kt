@@ -439,10 +439,10 @@ internal class SearchState(
             AddressAction.SEARCH_TABS, AddressAction.SEARCH_HISTORY, AddressAction.SEARCH_SPACES -> fill(command.keyword + " ")
             AddressAction.COMMANDS -> fill(">")
             AddressAction.CLEAR_HISTORY -> clearing = app.activeSpaceId
-            AddressAction.DOWNLOADS -> leaveFor { browser.panel = Panel.DOWNLOADS }
-            AddressAction.HISTORY -> leaveFor { browser.panel = Panel.HISTORY }
+            AddressAction.DOWNLOADS -> leaveFor { browser.openLibrary(LibraryPart.DOWNLOADS) }
+            AddressAction.HISTORY -> leaveFor { browser.openLibrary(LibraryPart.HISTORY) }
             AddressAction.SETTINGS -> leaveFor(onSettings)
-            AddressAction.BOOKMARKS -> leaveFor { browser.openDrawer() }
+            AddressAction.BOOKMARKS -> leaveFor { browser.openLibrary() }
             AddressAction.READER -> leaveFor(browser::openReader)
             AddressAction.TRANSLATE -> leaveFor(browser::translate)
             AddressAction.FIND -> leaveFor(browser::startFind)

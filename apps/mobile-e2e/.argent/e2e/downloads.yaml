@@ -3,7 +3,7 @@
 steps:
   - run: ../flows/fresh-start
 
-  - tap: { id: start-screen }
+  - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "proof.ovh.net/files/1Mb.dat" }
   - await: { visible: { id: download-toast }, timeout: 30000 }
@@ -11,30 +11,39 @@ steps:
   - when: { visible: { text: "Allow" } }
     steps:
       - tap: { text: "Allow" }
-  # The file is checked in Downloads, opened from Settings. The toast also opens it, but it animates while the file
+  # The file is checked in the Library, opened from the menu. The toast also opens it, but it animates while the file
   # comes in and hides six seconds after, and on the emulator it was often gone between the runner finding it and the
   # tap landing. Clearing browsing data keeps the list, so earlier runs' files may follow the newest.
-  - run: ../flows/open-settings
-  - tap: { id: settings-downloads }
+  - tap: { id: bar-more }
+  - await: { visible: { id: page-menu }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - scroll-to: { target: { id: page-downloads }, direction: down }
+  - tap: { id: page-downloads }
   - await: { visible: { id: downloads-panel }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - await: { text: { in: { id: download-0 }, contains: "1Mb" }, timeout: 10000 }
-  # A finished download shows its size and a Remove button (one still downloading shows Cancel).
+  # A finished download shows its size (one still downloading shows Cancel beside it).
   - await: { text: { in: { id: download-0-status }, equals: "1.0 MB" }, timeout: 60000 }
-  - await: { visible: { id: download-0-remove }, timeout: 10000 }
-  - tap: { id: download-0-remove }
+  # A swipe to the left takes it off the list, and Undo brings it back.
+  - swipe: { from: { id: download-0 }, direction: left }
+  - await: { text: { in: { id: toast }, contains: "Removed" }, timeout: 10000 }
+  - tap: { id: toast-action }
+  - await: { text: { in: { id: download-0 }, contains: "1Mb" }, timeout: 10000 }
+  # Held, it's picked, and removed with the button at the foot.
+  - long-press: { id: download-0 }
+  - await: { visible: { id: library-selected }, timeout: 10000 }
+  - tap: { id: library-select-remove }
+  - await: { hidden: { id: library-selected }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - when: { visible: { id: downloads-clear } }
     steps:
       - tap: { id: downloads-clear }
   - await: { visible: { id: downloads-empty }, timeout: 10000 }
-  - run: ../flows/close-sheet
+  # The Library took Settings' place: closed, it leaves the page showing.
+  - tap: { id: drawer-close }
   - await: { hidden: { id: downloads-panel }, timeout: 10000 }
-  # Downloads opened over Settings, which is still there.
-  - tap: { id: settings-screen-close }
-  - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
   # The navigation that became a download isn't an error and doesn't keep loading: the tab is back on the start page.
-  # (Checked once Downloads is closed: an open sheet hides what is behind it from the tree.)
-  - await: { visible: { id: start-screen }, timeout: 10000 }
+  # (Checked once Downloads is closed: the open Library hides what is behind it from the tree.)
+  - await: { visible: { id: start-page }, timeout: 10000 }
   - assert: { hidden: { id: navigation-error } }
   - assert: { hidden: { id: page-progress } }

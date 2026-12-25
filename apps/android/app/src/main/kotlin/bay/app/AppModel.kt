@@ -256,6 +256,15 @@ class AppModel(context: Context, barTitle: String) {
         }
     }
 
+    fun removeListed(kind: bay.core.ListedKind, ids: List<String>): bay.core.ListedRemoval? =
+        store.removeListed(kind, activeSpaceId, ids)?.also { refresh() }
+
+    fun undoRemoval(removal: bay.core.ListedRemoval): Boolean = store.undoRemoval(removal).also { if (it) refresh() }
+
+    /** Puts a page on the start page, after the Essentials there are. */
+    fun addEssential(url: String, title: String): TabEdit? =
+        store.addEssential(activeSpaceId, UUID.randomUUID().toString(), url, title)?.also { refresh() }
+
     fun closeTabs(ids: List<String>, fallback: BrowserTab, archive: Boolean): TabClose? =
         store.closeTabs(ids, fallback, archive, now()).also { refresh() }
 
