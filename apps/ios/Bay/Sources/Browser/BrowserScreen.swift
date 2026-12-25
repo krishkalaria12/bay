@@ -101,9 +101,7 @@ struct BrowserScreen: View {
           PageRecovery(browser: browser, tab: tab)
         }
       } else if pageOut {
-        startScreen.environment(\.colorScheme, wallpaperScheme)
-          .padding(.top, safeTop)
-          .padding(.bottom, safeBottom)
+        startPage.environment(\.colorScheme, wallpaperScheme)
           .givesWay(to: browser.tabSwipe) { SideBackground() }
           .background { if lift.carried != nil { SideBackground() } }
           .lifted(browser)
@@ -149,14 +147,7 @@ struct BrowserScreen: View {
           .equatable()
           .transition(.identity)
       }
-      Group {
-        if browser.drawerOpen {
-          BookmarksDrawer(browser: browser)
-            .transition(.move(edge: .trailing))
-        }
-      }
-      .zIndex(4)
-      .animation(Motion.settle.animation, value: browser.drawerOpen)
+      LibraryDrawer(browser: browser).zIndex(4)
       HoldMenuLayer(menu: browser.holdMenu).zIndex(3)
       VStack {
         if let note = browser.topNote {
@@ -189,12 +180,8 @@ struct BrowserScreen: View {
           if let space = browser.activeSpace { SpaceEditPanel(browser: browser, space: space) }
         case .spaceNew:
           SpaceNewPanel(browser: browser)
-        case .history:
-          HistoryPanel(browser: browser)
         case .save:
           SavePanel(browser: browser)
-        case .downloads:
-          DownloadsPanel(browser: browser)
         case .import:
           ImportPanel(browser: browser)
         case .siteSettings:
@@ -284,40 +271,15 @@ struct BrowserScreen: View {
     return color.frame(height: safeTop).allowsHitTesting(false).accessibilityHidden(true)
   }
 
-  /// The start page: the whole screen opens search, with the pins and recent pages beside it.
-  private var startScreen: some View {
-    ZStack(alignment: .bottom) {
-      Color.clear.contentShape(Rectangle())
-        .onTapGesture { browser.search(inNewTab: false) }
-        .accessibilityElement()
-        .accessibilityAddTraits(.isButton)
-        .accessibilityLabel(Text(verbatim: strings.t("start.tapToSearch")))
-        .accessibilityIdentifier("start-screen")
-      VStack(spacing: Space.xl) {
-        if app.showingPrivate {
-          PrivateStart()
-        } else {
-          StartPage(onOpen: { browser.open(.url($0), privately: false) }, browser: browser)
-        }
-        // The bar's tip covers it, keeping its place.
-        if browser.tip == .bar {
-          searchHint.hidden()
-        } else {
-          searchHint
-        }
-      }
-      .padding(.bottom, BarSize.height + Space.xxl)
+  /// What a tab without a site shows: the space's start page, or Private's own words.
+  @ViewBuilder private var startPage: some View {
+    if app.showingPrivate {
+      PrivateStart()
+        .padding(.top, safeTop)
+        .padding(.bottom, BarSize.clearance(above: safeBottom) + BarSize.height)
+    } else {
+      StartPage(browser: browser, safeTop: safeTop, safeBottom: safeBottom)
     }
-  }
-
-  /// "Tap to search", pointing down at the bar.
-  private var searchHint: some View {
-    VStack(spacing: 2) {
-      BayText(strings.t("start.tapToSearch"), variant: .subhead, weight: .medium, tone: .overWallpaper)
-      BayIconView(.down, size: IconSize.small, color: BayColor.foreground.opacity(0.7))
-    }
-    .allowsHitTesting(false)
-    .accessibilityHidden(true)
   }
 }
 
