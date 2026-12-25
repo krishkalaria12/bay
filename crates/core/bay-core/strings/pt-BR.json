@@ -812,6 +812,7 @@
   "tabLife.warm": "Na memória",
   "tabSheet.close": "Fechar",
   "tabSheet.duplicate": "Duplicar",
+  "tabSheet.moveToSpace": "Mover para outro espaço",
   "tabs.all": "Todas",
   "tabs.archiveAll": "Arquivar tudo",
   "tabs.archiveAllCount": "Arquivar as {count} abas",

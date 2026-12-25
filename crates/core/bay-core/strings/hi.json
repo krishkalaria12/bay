@@ -812,6 +812,7 @@
   "tabLife.warm": "मेमोरी में तैयार",
   "tabSheet.close": "बंद करें",
   "tabSheet.duplicate": "डुप्लिकेट",
+  "tabSheet.moveToSpace": "दूसरे स्पेस में ले जाएँ",
   "tabs.all": "सभी",
   "tabs.archiveAll": "सभी संग्रहित करें",
   "tabs.archiveAllCount": "सभी {count} टैब संग्रहित करें",

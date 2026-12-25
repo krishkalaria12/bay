@@ -812,6 +812,7 @@
   "tabLife.warm": "メモリに保持中",
   "tabSheet.close": "閉じる",
   "tabSheet.duplicate": "複製",
+  "tabSheet.moveToSpace": "別のスペースに移動",
   "tabs.all": "すべて",
   "tabs.archiveAll": "すべてアーカイブ",
   "tabs.archiveAllCount": "{count}個のタブをすべてアーカイブ",
