@@ -57,6 +57,9 @@ steps:
   - tap: { id: page-settings }
   - await: { visible: { id: settings-screen }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
+  - tap: { id: settings-page-general }
+  - await: { visible: { id: settings-pull-refresh }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
   - scroll-to: { target: { id: settings-import }, direction: down }
   - tap: { id: settings-import }
   - await: { visible: { id: import-browser-other }, timeout: 10000 }
