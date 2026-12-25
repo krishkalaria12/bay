@@ -4,8 +4,8 @@
 use std::collections::{HashMap, HashSet};
 
 use super::Action;
-use super::model::archive_tabs;
-use super::types::{BrowserData, BrowserTab};
+use super::model::{ARCHIVE_LIMIT, archive_tabs};
+use super::types::{ArchivedTab, BrowserData, BrowserTab};
 
 #[derive(uniffi::Object)]
 pub struct TabClose {
@@ -16,6 +16,8 @@ pub struct TabClose {
     replacement: String,
     fallback: BrowserTab,
     archived: bool,
+    /// Older archive entries the close pushed out, each with its place then.
+    displaced: Vec<(usize, ArchivedTab)>,
     links: super::grid::Links,
 }
 
@@ -44,13 +46,19 @@ impl TabClose {
         } else {
             data.active_tab_ids.get(space)
         };
+        let privately = data
+            .tabs
+            .iter()
+            .any(|tab| tab.private && Some(&tab.id) == selected);
         let mut before = None;
         let mut after = None;
         let mut seen_selection = false;
         for tab in data.tabs.iter().filter(|tab| &tab.space_id == space) {
             seen_selection |= Some(&tab.id) == selected;
             if !closing(tab) {
-                if seen_selection {
+                if tab.private && !privately {
+                    // Closing pages never lands on a private one.
+                } else if seen_selection {
                     after.get_or_insert(&tab.id);
                 } else {
                     before = Some(&tab.id);
@@ -85,8 +93,16 @@ impl TabClose {
         if &data.active_space_id == space {
             data.active_tab_id = replacement.clone();
         }
+        let mut displaced = Vec::new();
         if archive && !tabs.is_empty() {
-            data.archive = archive_tabs(&data.archive, &tabs, now);
+            let next = archive_tabs(&data.archive, &tabs, now);
+            let kept: HashSet<_> = next.iter().map(|entry| &entry.tab.id).collect();
+            displaced = std::mem::take(&mut data.archive)
+                .into_iter()
+                .enumerate()
+                .filter(|(_, entry)| !kept.contains(&entry.tab.id))
+                .collect();
+            data.archive = next;
         }
         Some(Self {
             tabs,
@@ -95,6 +111,7 @@ impl TabClose {
             replacement,
             fallback,
             archived: archive,
+            displaced,
             links: before.diff(data),
         })
     }
@@ -108,9 +125,13 @@ impl TabClose {
             Action::DeleteSpace { id, .. } => *id == self.fallback.space_id,
             Action::ClearArchive { space_id } => {
                 self.archived
-                    && space_id
-                        .as_ref()
-                        .is_none_or(|s| *s == self.fallback.space_id)
+                    && space_id.as_ref().is_none_or(|s| {
+                        *s == self.fallback.space_id
+                            || self
+                                .displaced
+                                .iter()
+                                .any(|(_, entry)| entry.tab.space_id == *s)
+                    })
             }
             Action::RemoveArchived { id } | Action::RestoreTab { id, .. } => {
                 self.archived && self.tabs.iter().any(|tab| tab.id == *id)
@@ -184,6 +205,7 @@ impl TabClose {
         if self.archived {
             data.archive
                 .retain(|entry| !restored.contains(&entry.tab.id));
+            self.restore_displaced(data);
         }
         // Respect a new selection or a Space switch made while Undo was visible.
         let still_on_replacement = data.active_tab_ids.get(space) == Some(&self.replacement);
@@ -201,6 +223,27 @@ impl TabClose {
             }
         }
         true
+    }
+
+    /// Puts back the older copies of the closed pages, below anything archived since.
+    fn restore_displaced(&self, data: &mut BrowserData) {
+        for (index, entry) in &self.displaced {
+            let known = data
+                .archive
+                .iter()
+                .any(|other| other.tab.id == entry.tab.id || other.tab.url == entry.tab.url);
+            if known || !data.spaces.iter().any(|s| s.id == entry.tab.space_id) {
+                continue;
+            }
+            let newer = data
+                .archive
+                .iter()
+                .take_while(|other| other.closed_at > entry.closed_at)
+                .count();
+            data.archive
+                .insert((*index).max(newer).min(data.archive.len()), entry.clone());
+        }
+        data.archive.truncate(ARCHIVE_LIMIT);
     }
 }
 
@@ -389,5 +432,152 @@ mod tests {
         store.reset("fresh".into(), 4);
         assert_eq!(store.undo_close(latest), 0);
         assert_eq!(store.tabs().len(), 1);
+    }
+
+    fn space_ids(store: &BrowserStore) -> Vec<String> {
+        store
+            .space_tabs(PERSONAL_SPACE_ID.into())
+            .into_iter()
+            .map(|tab| tab.id)
+            .collect()
+    }
+
+    #[test]
+    fn archiving_a_space_leaves_a_start_tab_and_one_undo_brings_everything_back() {
+        let (_dir, store) = setup();
+        store.dispatch(Action::CloseTab {
+            id: "first".into(),
+            now: 1,
+            fallback: blank(),
+        });
+        // An older copy of a page that is open again, which archiving replaces and Undo must not lose.
+        let old = tab("old");
+        let copy = BrowserTab {
+            url: tab("left").url,
+            ..tab("copy")
+        };
+        store.dispatch(Action::ImportArchive {
+            tabs: vec![old, copy],
+            now: 1,
+        });
+        for id in ["far", "home"] {
+            store.dispatch(Action::NewTab {
+                tab: tab(id),
+                background: true,
+            });
+        }
+        store.dispatch(Action::GroupTabs {
+            ids: vec!["left".into(), "far".into()],
+            group_id: "stack".into(),
+            title: "Stack".into(),
+            color: crate::store::SpaceColor::Red,
+            collapsed: false,
+        });
+        store.dispatch(Action::PairTabs {
+            left_id: "middle".into(),
+            right_id: "right".into(),
+        });
+        store.dispatch(Action::PinSite {
+            tab_id: "home".into(),
+            pin_id: "pin".into(),
+            kind: crate::store::PinKind::Essential,
+            folder_id: None,
+        });
+        store.dispatch(Action::ActivateTab {
+            id: "middle".into(),
+            now: 2,
+        });
+        store.dispatch(Action::NewTab {
+            tab: BrowserTab {
+                private: true,
+                ..tab("secret")
+            },
+            background: true,
+        });
+        let before = store.snapshot();
+        let close = store
+            .archive_space(PERSONAL_SPACE_ID.into(), "start".into(), 9)
+            .unwrap();
+        let after = store.snapshot();
+        assert_eq!(after.active_tab_id, "start");
+        assert_eq!(after.pinned_sites, before.pinned_sites);
+        assert!(after.pin_tabs.is_empty() && after.tab_groups.is_empty());
+        assert_eq!(after.archive.len(), 6);
+        assert!(after.archive.iter().all(|entry| entry.tab.id != "copy"));
+        assert!(after.tabs.iter().any(|tab| tab.id == "secret"));
+        assert_eq!(store.undo_close(close), 5);
+        assert_eq!(store.snapshot(), before);
+    }
+
+    #[test]
+    fn an_open_start_tab_is_kept_and_a_space_without_pages_has_nothing_to_archive() {
+        let (_dir, store) = setup();
+        store.dispatch(Action::ActivateTab {
+            id: "first".into(),
+            now: 2,
+        });
+        let before = store.snapshot();
+        let archive = || store.archive_space(PERSONAL_SPACE_ID.into(), "start".into(), 9);
+        let close = archive().unwrap();
+        assert_eq!(space_ids(&store), ["first"]);
+        let revision = store.revision();
+        assert!(archive().is_none());
+        assert_eq!(store.revision(), revision);
+        assert_eq!(store.undo_close(close), 3);
+        assert_eq!(store.snapshot(), before);
+        assert!(
+            store
+                .archive_space("gone".into(), "start".into(), 9)
+                .is_none()
+        );
+    }
+
+    #[test]
+    fn a_space_archived_from_another_one_leaves_the_screen_alone() {
+        let (_dir, store) = setup();
+        store.dispatch(Action::CreateSpace {
+            space: store.new_space("other".into(), "Other".into()),
+            blank_tab: create_tab("other-tab", 4, "", false, "other"),
+        });
+        let before = store.snapshot();
+        let close = store
+            .archive_space(PERSONAL_SPACE_ID.into(), "start".into(), 9)
+            .unwrap();
+        assert_eq!(store.active_tab_id(), "other-tab");
+        assert_eq!(space_ids(&store), ["first"]);
+        assert_eq!(store.undo_close(close), 3);
+        assert_eq!(store.snapshot(), before);
+    }
+
+    #[test]
+    fn clearing_an_archive_also_forgets_what_undo_would_put_back_into_it() {
+        let (_dir, store) = setup();
+        store.dispatch(Action::CreateSpace {
+            space: store.new_space("other".into(), "Other".into()),
+            blank_tab: create_tab("other-tab", 4, "", false, "other"),
+        });
+        let mut copy = tab("copy");
+        copy.url = tab("left").url;
+        copy.space_id = "other".into();
+        store.dispatch(Action::ImportArchive {
+            tabs: vec![copy],
+            now: 1,
+        });
+        let close = store
+            .close_tabs(vec!["left".into()], blank(), true, 5)
+            .unwrap();
+        store.dispatch(Action::ArchiveDays { days: None });
+        store.dispatch(Action::ImportArchive {
+            tabs: vec![BrowserTab {
+                space_id: "other".into(),
+                ..tab("new")
+            }],
+            now: 6,
+        });
+        assert!(store.dispatch(Action::ClearArchive {
+            space_id: Some("other".into())
+        }));
+        assert_eq!(store.undo_close(close), 0);
+        assert!(store.archive("other".into()).is_empty());
     }
 }

@@ -428,6 +428,26 @@ impl BrowserStore {
         (close.count() > 0).then_some(close)
     }
 
+    /// Archives every page open in a space together, those opened from its pins too; the pins stay. What is left is
+    /// the space's start tab: the one it has, else a new one (`new_tab_id`). `undo_close` brings all of it back, in
+    /// its order, groups and pairs. `None` when the space has no page open.
+    pub fn archive_space(
+        &self,
+        space_id: String,
+        new_tab_id: String,
+        now: i64,
+    ) -> Option<Arc<TabClose>> {
+        let ids: Vec<String> = lock(&self.state)
+            .data
+            .tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id && !tab.private && !tab.url.is_empty())
+            .map(|tab| tab.id.clone())
+            .collect();
+        let start = create_tab(&new_tab_id, now, "", false, &space_id);
+        self.close_tabs(ids, start, true, now)
+    }
+
     /// Restore the original session keys in one change. A stale Undo is a no-op.
     pub fn undo_close(&self, close: Arc<TabClose>) -> u32 {
         let revision = {

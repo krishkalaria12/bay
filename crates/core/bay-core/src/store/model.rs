@@ -26,7 +26,8 @@ const DAY: f64 = 24.0 * 60.0 * 60.0 * 1000.0;
 
 /// How many pages each space's history keeps.
 pub const HISTORY_LIMIT: usize = 1000;
-pub const ARCHIVE_LIMIT: usize = 200;
+/// Room for every tab of a busy phone, so archiving a whole space keeps each one.
+pub const ARCHIVE_LIMIT: usize = 1000;
 pub const DOWNLOAD_LIMIT: usize = 100;
 pub const FAVICON_LIMIT: usize = 500;
 const NAME_LIMIT: usize = 40;
