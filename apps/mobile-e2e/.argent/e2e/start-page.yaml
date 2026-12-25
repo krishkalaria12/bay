@@ -89,24 +89,24 @@ steps:
   # When the start page comes back: never, after an hour, four or twelve hours away. The row says which.
   - await: { hidden: { id: toast }, timeout: 15000 }
   - run: ../flows/open-settings
-  - tap: { id: settings-tabs }
+  - tap: { id: settings-page-tabs }
   - await: { visible: { id: settings-start-page }, timeout: 10000 }
   - tap: { id: settings-start-page }
   - await: { visible: { id: settings-start-page-never }, timeout: 10000 }
   - await: { visible: { id: settings-start-page-1 }, timeout: 10000 }
   - await: { visible: { id: settings-start-page-12 }, timeout: 10000 }
   # Never is the default: pick it, so the test starts from a known choice.
-  - tap: { id: settings-start-page-never }
   - await: { idle: true, timeout: 10000 }
-  - tap: { id: settings-screen-back }
+  - tap: { id: settings-start-page-never }
+  - await: { hidden: { id: settings-start-page-never }, timeout: 10000 }
   - await: { text: { in: { id: settings-start-page-value }, equals: "Never" }, timeout: 10000 }
-  # Four hours away: back in Tabs, the row says so.
+  # Four hours away: the row says so.
   - tap: { id: settings-start-page }
   - await: { visible: { id: settings-start-page-4 }, timeout: 10000 }
-  - tap: { id: settings-start-page-4 }
   - await: { idle: true, timeout: 10000 }
-  - tap: { id: settings-screen-back }
-  - await: { text: { in: { id: settings-start-page-value }, equals: "4 h away" }, timeout: 10000 }
+  - tap: { id: settings-start-page-4 }
+  - await: { hidden: { id: settings-start-page-4 }, timeout: 10000 }
+  - await: { text: { in: { id: settings-start-page-value }, equals: "After 4 hours away" }, timeout: 10000 }
   # It's kept: close Settings and open it again.
   # Settings closes from its index: ‹ first.
   - tap: { id: settings-screen-back }
@@ -115,14 +115,14 @@ steps:
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
   - await: { visible: { id: start-screen }, timeout: 10000 }
   - run: ../flows/open-settings
-  - tap: { id: settings-tabs }
-  - await: { text: { in: { id: settings-start-page-value }, equals: "4 h away" }, timeout: 10000 }
+  - tap: { id: settings-page-tabs }
+  - await: { text: { in: { id: settings-start-page-value }, equals: "After 4 hours away" }, timeout: 10000 }
   # Never again, so the next run starts as this one did.
   - tap: { id: settings-start-page }
   - await: { visible: { id: settings-start-page-never }, timeout: 10000 }
-  - tap: { id: settings-start-page-never }
   - await: { idle: true, timeout: 10000 }
-  - tap: { id: settings-screen-back }
+  - tap: { id: settings-start-page-never }
+  - await: { hidden: { id: settings-start-page-never }, timeout: 10000 }
   - await: { text: { in: { id: settings-start-page-value }, equals: "Never" }, timeout: 10000 }
   # Settings closes from its index: ‹ first.
   - tap: { id: settings-screen-back }

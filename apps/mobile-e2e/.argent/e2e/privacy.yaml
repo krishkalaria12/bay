@@ -5,7 +5,7 @@ steps:
 
   # The blocker is running with every filter list (the first run downloads them).
   - run: ../flows/open-settings
-  - tap: { id: settings-privacy }
+  - tap: { id: settings-page-privacy }
   - await: { visible: { id: settings-screen-back }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   # Settings opens where it was left, and clearing the data left it lower down.
@@ -19,7 +19,7 @@ steps:
   - await: { idle: true, timeout: 15000 }
 
   # Tracking parameters are dropped before the page loads; other parameters stay.
-  - tap: { id: start-screen }
+  - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "https://example.com/?utm_source=bay&id=1&fbclid=x" }
   - await: { visible: { id: bar-more }, timeout: 30000 }

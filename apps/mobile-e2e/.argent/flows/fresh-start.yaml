@@ -34,17 +34,44 @@ steps:
       - tap: { id: page-request-cancel }
       - await: { hidden: { id: page-request-cancel }, timeout: 10000 }
   - run: open-settings
-  # "Clear browsing data" is in Settings › Privacy, below what's sent.
-  - tap: { id: settings-privacy }
-  - await: { visible: { id: settings-block-content }, timeout: 10000 }
+  # "Clear browsing data" is a page in Settings › Privacy. It starts on the last hour, without what is missed when gone.
+  - tap: { id: settings-page-privacy }
+  - await: { visible: { id: settings-clear-data }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - scroll-to: { target: { id: settings-clear-data }, direction: down }
   - tap: { id: settings-clear-data }
+  - await: { visible: { id: settings-clear-range }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: settings-clear-range }
+  - await: { visible: { id: settings-clear-range-all }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: settings-clear-range-all }
+  - await: { hidden: { id: settings-clear-range-all }, timeout: 10000 }
+  - scroll-to: { target: { id: settings-clear-cookies }, direction: down }
+  - tap: { id: settings-clear-cookies }
+  - scroll-to: { target: { id: settings-clear-tabs }, direction: down }
+  - tap: { id: settings-clear-tabs }
+  - scroll-to: { target: { id: settings-clear-pins }, direction: down }
+  - tap: { id: settings-clear-pins }
+  - scroll-to: { target: { id: settings-clear-bookmarks }, direction: down }
+  - tap: { id: settings-clear-bookmarks }
+  - scroll-to: { target: { id: settings-clear-now }, direction: down }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: settings-clear-now }
   # The sheet's button ignores its first half second, so a double tap on the row can't confirm.
   - await: { visible: { id: clear-data-confirm }, timeout: 10000 }
   - await: { idle: true, timeout: 15000, stableFor: 1000 }
   - tap: { id: clear-data-confirm }
-  # Settings closes itself once the data is gone.
-  - await: { hidden: { id: settings-screen-close }, timeout: 20000 }
-  - await: { visible: { id: start-screen }, timeout: 10000 }
+  - await: { hidden: { id: clear-data-confirm }, timeout: 10000 }
+  - await: { idle: true, timeout: 20000, stableFor: 1000 }
+  # Settings closes from its index: ‹ twice first.
+  - tap: { id: settings-screen-back }
+  - await: { visible: { id: settings-clear-data }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: settings-screen-back }
+  - await: { visible: { id: settings-screen-close }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: settings-screen-close }
+  - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
+  - await: { visible: { id: start-page }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }

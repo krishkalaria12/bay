@@ -6,7 +6,7 @@ steps:
   - run: ../flows/fresh-start
 
   - run: ../flows/open-settings
-  - tap: { id: settings-appearance }
+  - tap: { id: settings-page-appearance }
   - await: { visible: { id: settings-wallpaper }, timeout: 10000 }
 
   # The picker shows Bay's wallpapers and a tile for a photo.
@@ -53,7 +53,7 @@ steps:
   - await: { visible: { id: start-screen }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - run: ../flows/open-settings
-  - tap: { id: settings-appearance }
+  - tap: { id: settings-page-appearance }
   - await: { text: { in: { id: settings-wallpaper-value }, equals: "Plain" }, timeout: 10000 }
 
   # Sea mist again, so the next run starts as this one did.

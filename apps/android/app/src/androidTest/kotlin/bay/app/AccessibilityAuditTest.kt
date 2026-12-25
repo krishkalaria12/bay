@@ -586,20 +586,33 @@ class AccessibilityAuditTest {
         await("tab-switcher-settings")
         check("tab view menu")
         tag("tab-switcher-settings").performScrollTo().performClick()
-        await("settings-general")
+        await("settings-page-general")
         check("Settings")
+        for (page in listOf("general", "appearance", "websites")) {
+            tag("settings-page-$page").performScrollTo().performClick()
+            await("settings-screen-$page")
+            check("Settings $page")
+            androidx.test.espresso.Espresso.pressBack()
+            rule.waitUntil(5_000) { !exists("settings-screen-$page") }
+        }
 
-        // Clearing asks first. Back takes the question away, then the page, and nothing is cleared.
-        tag("settings-privacy").performScrollTo().performClick()
+        // Clearing what is missed asks first. Back takes the question away, then the pages, and nothing is cleared.
+        tag("settings-page-privacy").performScrollTo().performClick()
         await("settings-clear-data")
         tag("settings-clear-data").performScrollTo().performClick()
+        await("settings-clear-bookmarks")
+        tag("settings-clear-bookmarks").performScrollTo().performClick()
+        check("clear data page")
+        tag("settings-clear-now").performScrollTo().performClick()
         await("clear-data-confirm")
         check("clear data question")
         androidx.test.espresso.Espresso.pressBack()
         rule.waitUntil(5_000) { !exists("clear-data-confirm") }
-        tag("settings-clear-data").assertExists()
+        tag("settings-clear-now").assertExists()
         androidx.test.espresso.Espresso.pressBack()
-        await("settings-general")
+        await("settings-clear-data")
+        androidx.test.espresso.Espresso.pressBack()
+        rule.waitUntil(5_000) { !exists("settings-clear-data") }
 
         tag("settings-screen-close").performClick()
         // Other tests leave their tabs behind. With every page gone the tab view has no cards; leaving it goes to the start page.
