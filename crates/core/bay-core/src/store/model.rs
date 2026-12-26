@@ -7,8 +7,9 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use serde::{Deserialize, Serialize};
 
 use super::bookmarks::{
-    BOOKMARKS_ROOT, add_bookmarks, empty_bookmarks, folder_children, is_bookmarked, move_bookmark,
-    remove_bookmark, remove_bookmarks_of, rename_bookmark, save_bookmark,
+    BOOKMARKS_ROOT, add_bookmarks_in_place, empty_bookmarks, folder_children, is_bookmarked,
+    move_bookmark_in_place, remove_bookmark_in_place, remove_bookmarks_of_in_place,
+    rename_bookmark_in_place, save_bookmark_in_place,
 };
 use super::parse::{
     parse_preferences, parse_reader_settings, parse_selectors, parse_site_setting_input,
@@ -755,23 +756,22 @@ fn has_space(data: &BrowserData, id: &str) -> bool {
     data.spaces.iter().any(|space| space.id == id)
 }
 
-fn space_bookmarks(data: &BrowserData, space_id: &str) -> Bookmarks {
-    data.bookmarks
-        .get(space_id)
-        .cloned()
-        .unwrap_or_else(empty_bookmarks)
-}
-
-/// Replaces one space's bookmark tree.
-fn with_space_bookmarks(
-    data: &BrowserData,
+/// Mutates one space's bookmark tree in-place, creating it only if the operation changes it.
+fn update_space_bookmarks(
+    data: &mut BrowserData,
     space_id: &str,
-    bookmarks: Option<Bookmarks>,
-) -> Option<BrowserData> {
-    let bookmarks = bookmarks?;
-    let mut next = data.clone();
-    next.bookmarks.insert(space_id.into(), bookmarks);
-    Some(next)
+    update: impl FnOnce(&mut Bookmarks) -> bool,
+) -> bool {
+    if let Some(tree) = data.bookmarks.get_mut(space_id) {
+        return update(tree);
+    }
+    let mut tree = empty_bookmarks();
+    if update(&mut tree) {
+        data.bookmarks.insert(space_id.into(), tree);
+        true
+    } else {
+        false
+    }
 }
 
 /// Whether a bookmark's title is only its page's address (nothing, the address, or the address without its scheme or
@@ -788,38 +788,38 @@ fn is_address_title(title: &str, url: &str) -> bool {
 
 /// The next state after `action`, or `None` when it changes nothing.
 pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
-    // Fast-path actions that either return via `with_space_bookmarks(data, ...)` (which clones once
-    // internally) or frequently return `None` without modifying `data`.
+    let mut next = data.clone();
+    apply_in_place(&mut next, action).then_some(next)
+}
+
+/// Applies `action` directly to `data`, returning whether anything changed.
+/// When this returns `false`, `data` is guaranteed to be unmodified.
+pub fn apply_in_place(data: &mut BrowserData, action: &Action) -> bool {
     match action {
         Action::AddBookmarks { space_id, nodes } => {
             if !has_space(data, space_id) {
-                return None;
+                return false;
             }
-            return with_space_bookmarks(
-                data,
-                space_id,
-                add_bookmarks(&space_bookmarks(data, space_id), nodes),
-            );
+            return update_space_bookmarks(data, space_id, |tree| {
+                add_bookmarks_in_place(tree, nodes)
+            });
         }
         Action::RemoveBookmark { space_id, id } => {
-            return with_space_bookmarks(
-                data,
-                space_id,
-                remove_bookmark(&space_bookmarks(data, space_id), id),
-            );
+            let Some(tree) = data.bookmarks.get_mut(space_id) else {
+                return false;
+            };
+            return remove_bookmark_in_place(tree, id);
         }
         Action::SaveBookmark { space_id, bookmark } => {
             let BookmarkNode::Url { url, .. } = bookmark else {
-                return None;
+                return false;
             };
             if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
+                return false;
             }
-            return with_space_bookmarks(
-                data,
-                space_id,
-                save_bookmark(&space_bookmarks(data, space_id), bookmark),
-            );
+            return update_space_bookmarks(data, space_id, |tree| {
+                save_bookmark_in_place(tree, bookmark)
+            });
         }
         Action::MoveBookmark {
             space_id,
@@ -828,11 +828,10 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             index,
         } => {
             let index = index.and_then(|index| usize::try_from(index).ok());
-            return with_space_bookmarks(
-                data,
-                space_id,
-                move_bookmark(&space_bookmarks(data, space_id), id, parent_id, index),
-            );
+            let Some(tree) = data.bookmarks.get_mut(space_id) else {
+                return false;
+            };
+            return move_bookmark_in_place(tree, id, parent_id, index);
         }
         Action::RenameBookmark {
             space_id,
@@ -840,30 +839,31 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             title,
             url,
         } => {
-            return with_space_bookmarks(
-                data,
-                space_id,
-                rename_bookmark(&space_bookmarks(data, space_id), id, title, url.as_deref()),
-            );
+            return update_space_bookmarks(data, space_id, |tree| {
+                rename_bookmark_in_place(tree, id, title, url.as_deref())
+            });
         }
         Action::ToggleBookmark { space_id, bookmark } => {
             // A page bookmarked anywhere in the space is unbookmarked there; otherwise it joins the top of its tree, last.
             let BookmarkNode::Url { url, .. } = bookmark else {
-                return None;
+                return false;
             };
             if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
+                return false;
             }
-            let tree = space_bookmarks(data, space_id);
-            let changed = if is_bookmarked(&tree, url) {
-                Some(remove_bookmarks_of(&tree, url))
-            } else {
-                add_bookmarks(&tree, std::slice::from_ref(bookmark))
-            };
-            return with_space_bookmarks(data, space_id, changed);
+            return update_space_bookmarks(data, space_id, |tree| {
+                if is_bookmarked(tree, url) {
+                    remove_bookmarks_of_in_place(tree, url);
+                    true
+                } else {
+                    add_bookmarks_in_place(tree, std::slice::from_ref(bookmark))
+                }
+            });
         }
         Action::UpdateTab { id, update } => {
-            let pos = data.tabs.iter().position(|entry| &entry.id == id)?;
+            let Some(pos) = data.tabs.iter().position(|entry| &entry.id == id) else {
+                return false;
+            };
             let current = &data.tabs[pos];
             let unchanged = update.url.as_ref().is_none_or(|v| v == &current.url)
                 && update.title.as_ref().is_none_or(|v| v == &current.title)
@@ -877,29 +877,28 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                     .as_ref()
                     .is_none_or(|v| v == &current.snapshot);
             if unchanged {
-                return None;
+                return false;
             }
-            let mut next = data.clone();
-            let tab = &mut next.tabs[pos];
+            let tab = &mut data.tabs[pos];
             if let Some(url) = &update.url {
-                tab.url = url.clone();
+                tab.url.clone_from(url);
             }
             if let Some(title) = &update.title {
-                tab.title = title.clone();
+                tab.title.clone_from(title);
             }
             if let Some(favicon) = &update.favicon {
-                tab.favicon = favicon.clone();
+                tab.favicon.clone_from(favicon);
             }
             if let Some(last_visit) = update.last_visit {
                 tab.last_visit = last_visit;
             }
             if let Some(snapshot) = &update.snapshot {
-                tab.snapshot = snapshot.clone();
+                tab.snapshot.clone_from(snapshot);
             }
             if update.url.as_deref() == Some("") {
-                super::pairs::normalize(&mut next);
+                super::pairs::normalize(data);
             }
-            return Some(next);
+            return true;
         }
         Action::Visit {
             space_id,
@@ -909,16 +908,15 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             now,
         } => {
             if !js::is_web_address(url) || !has_space(data, space_id) {
-                return None;
+                return false;
             }
-            let mut next = data.clone();
-            let existing_pos = next
+            let existing_pos = data
                 .history
                 .iter()
                 .position(|entry| &entry.space_id == space_id && &entry.url == url);
             let visit = match existing_pos {
                 Some(idx) => {
-                    let prev = next.history.remove(idx);
+                    let prev = data.history.remove(idx);
                     HistoryEntry {
                         space_id: prev.space_id,
                         url: prev.url,
@@ -940,14 +938,14 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             // `data.history` is already maintained newest-first and capped per space; insert in
             // descending `last_visit` order and enforce `HISTORY_LIMIT` for `space_id` in O(N)
             // without sorting or allocating deduplication maps.
-            let insert_at = next
+            let insert_at = data
                 .history
                 .iter()
                 .position(|entry| entry.last_visit <= visit.last_visit)
-                .unwrap_or(next.history.len());
-            next.history.insert(insert_at, visit);
+                .unwrap_or(data.history.len());
+            data.history.insert(insert_at, visit);
             let mut space_count = 0usize;
-            next.history.retain(|entry| {
+            data.history.retain(|entry| {
                 if &entry.space_id == space_id {
                     if space_count >= HISTORY_LIMIT {
                         return false;
@@ -956,22 +954,25 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 }
                 true
             });
-            return Some(next);
+            return true;
         }
         _ => {}
     }
 
-    let mut next = data.clone();
+    let prev_tabs_len = data.tabs.len();
+    let prev_pins_len = data.pinned_sites.len();
+    let prev_active = (!data.tab_pairs.is_empty()).then(|| data.active_tab_id.clone());
+
     match action {
         Action::NewTab { tab, background } => {
             if data.tabs.iter().any(|entry| entry.id == tab.id) {
-                return None;
+                return false;
             }
-            next.tabs.push(tab.clone());
+            data.tabs.push(tab.clone());
             if !background {
-                next.active_space_id.clone_from(&tab.space_id);
-                next.active_tab_id = tab.id.clone();
-                next.active_tab_ids
+                data.active_space_id.clone_from(&tab.space_id);
+                data.active_tab_id.clone_from(&tab.id);
+                data.active_tab_ids
                     .insert(tab.space_id.clone(), tab.id.clone());
             }
         }
@@ -985,9 +986,9 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .cloned()
                 .collect();
             if fresh.is_empty() {
-                return None;
+                return false;
             }
-            next.tabs.extend(fresh);
+            data.tabs.extend(fresh);
         }
 
         Action::ImportArchive { tabs, now } => {
@@ -997,12 +998,17 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .cloned()
                 .collect();
             if tabs.is_empty() {
-                return None;
+                return false;
             }
-            next.archive = archive_tabs(&data.archive, &tabs, *now);
+            data.archive = archive_tabs(&data.archive, &tabs, *now);
         }
 
-        Action::ImportHistory { entries } => next.history = merge_history(&data.history, entries)?,
+        Action::ImportHistory { entries } => {
+            let Some(merged) = merge_history(&data.history, entries) else {
+                return false;
+            };
+            data.history = merged;
+        }
 
         Action::ImportPins { sites } => {
             // Pins come after the ones already there; a site pinned already keeps its place.
@@ -1023,16 +1029,17 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 |site| site.url.clone(),
             );
             if sites.is_empty() {
-                return None;
+                return false;
             }
             // Another browser's favourites become the current space's Essentials.
-            next.pinned_sites
+            let active_space_id = data.active_space_id.clone();
+            data.pinned_sites
                 .extend(sites.into_iter().map(|site| PinnedSite {
                     id: site.id,
                     url: site.url,
                     title: site.title,
                     favicon: site.favicon,
-                    space_id: data.active_space_id.clone(),
+                    space_id: active_space_id.clone(),
                     kind: PinKind::Essential,
                     folder_id: None,
                 }));
@@ -1049,8 +1056,10 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
 
         Action::ReplaceBookmarks { bookmarks } => {
             // A tree without its root isn't one: the store keeps what it has.
-            folder_children(bookmarks, BOOKMARKS_ROOT)?;
-            next.bookmarks
+            if folder_children(bookmarks, BOOKMARKS_ROOT).is_none() {
+                return false;
+            }
+            data.bookmarks
                 .insert(PERSONAL_SPACE_ID.into(), bookmarks.clone());
         }
 
@@ -1091,109 +1100,133 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .cloned()
                 .collect();
             history.extend(order.into_iter().filter_map(|url| pages.remove(&url)));
-            next.history = cap_history(history);
+            data.history = cap_history(history);
         }
 
         Action::PairTabs { left_id, right_id } => {
-            super::pairs::create(&mut next, left_id, right_id)?
+            if super::pairs::create(data, left_id, right_id).is_none() {
+                return false;
+            }
         }
         Action::ChangeTabPair {
             left_id,
             right_id,
             ratio,
-        } => super::pairs::change(&mut next, left_id, right_id, *ratio)?,
+        } => {
+            if super::pairs::change(data, left_id, right_id, *ratio).is_none() {
+                return false;
+            }
+        }
         Action::ActivateTab { id, now } => {
-            let tab = next.tabs.iter_mut().find(|entry| &entry.id == id)?;
-            tab.last_visit = *now;
-            let space = tab.space_id.clone();
-            // A tab picked from address search can be in a different space.
-            next.active_space_id = space.clone();
-            next.active_tab_id = id.clone();
-            next.active_tab_ids.insert(space, id.clone());
+            let Some(pos) = data.tabs.iter().position(|entry| &entry.id == id) else {
+                return false;
+            };
+            let tab = &data.tabs[pos];
+            let already_active = data.active_tab_id == *id
+                && data.active_space_id == tab.space_id
+                && data.active_tab_ids.get(&tab.space_id).map(String::as_str) == Some(id.as_str());
+            if already_active && tab.last_visit == *now {
+                return false;
+            }
+            data.tabs[pos].last_visit = *now;
+            if !already_active {
+                let space = data.tabs[pos].space_id.clone();
+                // A tab picked from address search can be in a different space.
+                data.active_space_id.clone_from(&space);
+                data.active_tab_id.clone_from(id);
+                data.active_tab_ids.insert(space, id.clone());
+            }
         }
 
         Action::PageTitle { url, title } => {
             // Titles often arrive after the load finishes and the visit is saved, or after the page is bookmarked; a
             // bookmark saved before then holds the address in place of a title, and takes the page's. A title someone
             // gave it stays.
-            let stale = |entry: &HistoryEntry| &entry.url == url && &entry.title != title;
-            let placeholder = |node: &BookmarkNode| {
-                matches!(node, BookmarkNode::Url { url: saved, title: named, .. }
-                    if saved == url && named != title && is_address_title(named, url))
-            };
-            let renames = data
-                .bookmarks
-                .values()
-                .any(|tree| tree.values().any(placeholder));
-            if title.is_empty() || (!data.history.iter().any(stale) && !renames) {
-                return None;
+            if title.is_empty() {
+                return false;
             }
-            for entry in next.history.iter_mut().filter(|entry| stale(entry)) {
-                entry.title = title.clone();
+            let mut changed = false;
+            for entry in &mut data.history {
+                if &entry.url == url && &entry.title != title {
+                    entry.title.clone_from(title);
+                    changed = true;
+                }
             }
-            for tree in next.bookmarks.values_mut() {
+            for tree in data.bookmarks.values_mut() {
                 for node in tree.values_mut() {
-                    if placeholder(node)
-                        && let BookmarkNode::Url { title: named, .. } = node
+                    if let BookmarkNode::Url {
+                        url: saved,
+                        title: named,
+                        ..
+                    } = node
+                        && saved == url
+                        && named != title
+                        && is_address_title(named, url)
                     {
-                        *named = title.clone();
+                        named.clone_from(title);
+                        changed = true;
                     }
                 }
+            }
+            if !changed {
+                return false;
             }
         }
 
         Action::CloseTab { id, now, fallback } => {
-            let index = data.tabs.iter().position(|tab| &tab.id == id)?;
-            let tab = &data.tabs[index];
-            let remaining: Vec<BrowserTab> = data
-                .tabs
-                .iter()
-                .filter(|entry| &entry.id != id)
-                .cloned()
-                .collect();
-            let tabs = if remaining.is_empty() {
-                vec![fallback.clone()]
-            } else {
-                remaining.clone()
+            let Some(index) = data.tabs.iter().position(|tab| &tab.id == id) else {
+                return false;
             };
+            let tab = data.tabs.remove(index);
+            data.tabs.retain(|entry| &entry.id != id);
+            let was_space_active = data.active_tab_ids.get(&tab.space_id) == Some(id);
+            let was_active = data.active_tab_id == *id;
             // The space's own current pointer follows whichever neighbour is closest in list order.
-            if data.active_tab_ids.get(&tab.space_id) == Some(id) {
-                let in_space: Vec<&BrowserTab> = remaining
+            if was_space_active {
+                let in_space: Vec<&str> = data
+                    .tabs
                     .iter()
                     .filter(|entry| entry.space_id == tab.space_id)
+                    .map(|entry| entry.id.as_str())
                     .collect();
                 if in_space.is_empty() {
-                    next.active_tab_ids.remove(&tab.space_id);
+                    data.active_tab_ids.remove(&tab.space_id);
                 } else {
-                    next.active_tab_ids.insert(
-                        tab.space_id.clone(),
-                        in_space[index.min(in_space.len() - 1)].id.clone(),
-                    );
+                    let pick = in_space[index.min(in_space.len() - 1)].to_owned();
+                    data.active_tab_ids.insert(tab.space_id.clone(), pick);
                 }
             }
+            if data.tabs.is_empty() {
+                data.tabs.push(fallback.clone());
+            }
             // When the tab on screen closes, its space is next in line; without a same-space tab left, find any tab.
-            if &data.active_tab_id == id {
-                next.active_tab_id = tabs
+            if was_active {
+                data.active_tab_id = data
+                    .tabs
                     .iter()
                     .find(|entry| entry.space_id == tab.space_id)
-                    .unwrap_or(&tabs[index.min(tabs.len() - 1)])
+                    .unwrap_or(&data.tabs[index.min(data.tabs.len() - 1)])
                     .id
                     .clone();
             }
-            if let Some(other) = data.tab_pairs.iter().find_map(|pair| pair.other(id)) {
-                if data.active_tab_ids.get(&tab.space_id) == Some(id) {
-                    next.active_tab_ids
+            if let Some(other) = data
+                .tab_pairs
+                .iter()
+                .find_map(|pair| pair.other(id))
+                .cloned()
+            {
+                if was_space_active {
+                    data.active_tab_ids
                         .insert(tab.space_id.clone(), other.clone());
                 }
-                if &data.active_tab_id == id {
-                    next.active_tab_id.clone_from(other);
+                if was_active {
+                    data.active_tab_id = other;
                 }
             }
             // Private tabs leave nothing behind.
             if !tab.url.is_empty() && !tab.private {
-                next.archive = archive_tabs(&data.archive, std::slice::from_ref(tab), *now);
+                data.archive = archive_tabs(&data.archive, std::slice::from_ref(&tab), *now);
             }
-            next.tabs = tabs;
         }
 
         Action::RestoreTab {
@@ -1201,49 +1234,55 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             restored_id,
             now,
         } => {
-            let archived = data.archive.iter().find(|tab| &tab.tab.id == id)?;
-            let mut restored = archived.tab.clone();
-            restored.id = restored_id.clone();
+            let Some(pos) = data.archive.iter().position(|tab| &tab.tab.id == id) else {
+                return false;
+            };
+            let mut restored = data.archive.remove(pos).tab;
+            data.archive.retain(|entry| &entry.tab.id != id);
+            restored.id.clone_from(restored_id);
             if !has_space(data, &restored.space_id) {
                 restored.space_id = PERSONAL_SPACE_ID.into();
             }
             restored.last_visit = *now;
-            next.active_tab_id = restored.id.clone();
-            next.active_tab_ids
+            data.active_tab_id.clone_from(&restored.id);
+            data.active_tab_ids
                 .insert(restored.space_id.clone(), restored.id.clone());
-            next.tabs.push(restored);
-            next.archive.retain(|entry| &entry.tab.id != id);
+            data.tabs.push(restored);
         }
 
         Action::CreateSpace { space, blank_tab } => {
-            next.spaces.push(space.clone());
-            next.tabs.push(blank_tab.clone());
-            next.active_space_id = space.id.clone();
-            next.active_tab_ids
+            data.spaces.push(space.clone());
+            data.tabs.push(blank_tab.clone());
+            data.active_space_id.clone_from(&space.id);
+            data.active_tab_ids
                 .insert(space.id.clone(), blank_tab.id.clone());
-            next.active_tab_id = blank_tab.id.clone();
+            data.active_tab_id.clone_from(&blank_tab.id);
         }
 
         Action::RenameSpace { id, name } => {
             let name = js::trim(name);
             if !has_space(data, id) || name.is_empty() {
-                return None;
+                return false;
             }
-            for space in next.spaces.iter_mut().filter(|space| &space.id == id) {
-                space.name = js::slice(name, NAME_LIMIT);
+            let clipped = js::slice(name, NAME_LIMIT);
+            for space in data.spaces.iter_mut().filter(|space| &space.id == id) {
+                space.name.clone_from(&clipped);
             }
         }
 
         Action::SetSpaceIcon { id, icon } => {
             // Every space wears an emoji: none isn't a choice.
-            let icon = icon
+            let Some(icon) = icon
                 .as_deref()
                 .map(|icon| js::slice(js::trim(icon), SPACE_ICON_LENGTH))
-                .filter(|icon| !icon.is_empty())?;
+                .filter(|icon| !icon.is_empty())
+            else {
+                return false;
+            };
             if !has_space(data, id) {
-                return None;
+                return false;
             }
-            for space in next.spaces.iter_mut().filter(|space| &space.id == id) {
+            for space in data.spaces.iter_mut().filter(|space| &space.id == id) {
                 space.icon = Some(icon.clone());
             }
         }
@@ -1254,11 +1293,11 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .iter()
                 .any(|space| &space.id == id && space.color != *color)
             {
-                return None;
+                return false;
             }
-            for space in next.spaces.iter_mut().filter(|space| &space.id == id) {
+            for space in data.spaces.iter_mut().filter(|space| &space.id == id) {
                 space.color = *color;
-                if let Some(details) = next.portable_details.get_mut(id) {
+                if let Some(details) = data.portable_details.get_mut(id) {
                     details.color = None;
                     details.theme = None;
                 }
@@ -1266,42 +1305,46 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         }
 
         Action::ReorderSpace { id, to } => {
-            let from = data.spaces.iter().position(|space| &space.id == id)?;
+            let Some(from) = data.spaces.iter().position(|space| &space.id == id) else {
+                return false;
+            };
             let to = (*to).clamp(0, data.spaces.len() as i64 - 1) as usize;
             if from == to {
-                return None;
+                return false;
             }
-            let moved = next.spaces.remove(from);
-            next.spaces.insert(to, moved);
+            let moved = data.spaces.remove(from);
+            data.spaces.insert(to, moved);
         }
 
         Action::DeleteSpace { id, blank_tab } => {
             // As on the desktop, a space goes with everything it kept. The personal space syncs, so it stays.
-            let index = data.spaces.iter().position(|space| &space.id == id)?;
+            let Some(index) = data.spaces.iter().position(|space| &space.id == id) else {
+                return false;
+            };
             if id == PERSONAL_SPACE_ID || data.spaces.len() < 2 {
-                return None;
+                return false;
             }
-            next.spaces.retain(|space| &space.id != id);
-            next.link_routes.retain(|_, target| target != id);
-            next.portable_details.remove(id);
+            data.spaces.retain(|space| &space.id != id);
+            data.link_routes.retain(|_, target| target != id);
+            data.portable_details.remove(id);
             // The space before it in the bar takes the screen, as the desktop's does.
             let active_space_id = if &data.active_space_id == id {
-                next.spaces[index.saturating_sub(1)].id.clone()
+                data.spaces[index.saturating_sub(1)].id.clone()
             } else {
                 data.active_space_id.clone()
             };
-            next.tabs.retain(|tab| &tab.space_id != id);
-            next.active_tab_ids.remove(id);
-            let mut active_tab_id = if next.tabs.iter().any(|tab| tab.id == data.active_tab_id) {
+            data.tabs.retain(|tab| &tab.space_id != id);
+            data.active_tab_ids.remove(id);
+            let mut active_tab_id = if data.tabs.iter().any(|tab| tab.id == data.active_tab_id) {
                 data.active_tab_id.clone()
             } else {
-                next.active_tab_ids
+                data.active_tab_ids
                     .get(&active_space_id)
                     .cloned()
                     .unwrap_or_default()
             };
-            if active_tab_id.is_empty() || !next.tabs.iter().any(|tab| tab.id == active_tab_id) {
-                active_tab_id = next
+            if active_tab_id.is_empty() || !data.tabs.iter().any(|tab| tab.id == active_tab_id) {
+                active_tab_id = data
                     .tabs
                     .iter()
                     .rev()
@@ -1311,82 +1354,97 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             }
             if active_tab_id.is_empty() {
                 let mut blank = blank_tab.clone();
-                blank.space_id = active_space_id.clone();
-                active_tab_id = blank.id.clone();
-                next.tabs.push(blank);
+                blank.space_id.clone_from(&active_space_id);
+                active_tab_id.clone_from(&blank.id);
+                data.tabs.push(blank);
             }
-            next.folders.retain(|folder| &folder.space_id != id);
-            next.pinned_sites.retain(|site| &site.space_id != id);
-            next.history.retain(|entry| &entry.space_id != id);
-            next.bookmarks.remove(id);
-            next.archive.retain(|tab| &tab.tab.space_id != id);
-            next.active_tab_ids
+            data.folders.retain(|folder| &folder.space_id != id);
+            data.pinned_sites.retain(|site| &site.space_id != id);
+            data.history.retain(|entry| &entry.space_id != id);
+            data.bookmarks.remove(id);
+            data.archive.retain(|tab| &tab.tab.space_id != id);
+            data.active_tab_ids
                 .insert(active_space_id.clone(), active_tab_id.clone());
-            next.active_space_id = active_space_id;
-            next.active_tab_id = active_tab_id;
+            data.active_space_id = active_space_id;
+            data.active_tab_id = active_tab_id;
         }
 
         Action::SelectSpace { id, blank_tab } => {
             if !has_space(data, id) {
-                return None;
+                return false;
             }
-            let in_space: Vec<&BrowserTab> =
-                data.tabs.iter().filter(|tab| &tab.space_id == id).collect();
-            let retained = data
-                .active_tab_ids
-                .get(id)
-                .filter(|retained| in_space.iter().any(|tab| &&tab.id == retained));
-            let active_tab_id = match retained.or_else(|| in_space.last().map(|tab| &tab.id)) {
-                Some(tab_id) => tab_id.clone(),
+            let retained = data.active_tab_ids.get(id).filter(|retained| {
+                data.tabs
+                    .iter()
+                    .any(|tab| &tab.space_id == id && &tab.id == *retained)
+            });
+            let found = retained.cloned().or_else(|| {
+                data.tabs
+                    .iter()
+                    .rev()
+                    .find(|tab| &tab.space_id == id)
+                    .map(|tab| tab.id.clone())
+            });
+            let active_tab_id = match found {
+                Some(tab_id) => tab_id,
                 None => {
-                    let blank = blank_tab.clone()?;
+                    let Some(blank) = blank_tab.clone() else {
+                        return false;
+                    };
                     let tab_id = blank.id.clone();
-                    next.tabs.push(blank);
+                    data.tabs.push(blank);
                     tab_id
                 }
             };
-            next.active_space_id = id.clone();
-            next.active_tab_ids
+            data.active_space_id.clone_from(id);
+            data.active_tab_ids
                 .insert(id.clone(), active_tab_id.clone());
-            next.active_tab_id = active_tab_id;
+            data.active_tab_id = active_tab_id;
         }
 
         Action::NewFolder { folder } => {
             if !has_space(data, &folder.space_id) {
-                return None;
+                return false;
             }
-            next.folders.push(folder.clone());
+            data.folders.push(folder.clone());
         }
 
         Action::RenameFolder { id, name } => {
             let name = js::trim(name);
             if !data.folders.iter().any(|folder| &folder.id == id) || name.is_empty() {
-                return None;
+                return false;
             }
-            for folder in next.folders.iter_mut().filter(|folder| &folder.id == id) {
-                folder.name = js::slice(name, NAME_LIMIT);
+            let clipped = js::slice(name, NAME_LIMIT);
+            for folder in data.folders.iter_mut().filter(|folder| &folder.id == id) {
+                folder.name.clone_from(&clipped);
             }
         }
 
         Action::MoveFolder { id, beside, after } => {
             if id == beside {
-                return None;
+                return false;
             }
-            let at = next.folders.iter().position(|folder| &folder.id == id)?;
-            let folder = next.folders.remove(at);
-            let place = next
+            let Some(at) = data.folders.iter().position(|folder| &folder.id == id) else {
+                return false;
+            };
+            if !data.folders.iter().any(|folder| &folder.id == beside) {
+                return false;
+            }
+            let folder = data.folders.remove(at);
+            let place = data
                 .folders
                 .iter()
-                .position(|folder| &folder.id == beside)?;
-            next.folders.insert(place + usize::from(*after), folder);
+                .position(|folder| &folder.id == beside)
+                .expect("checked above");
+            data.folders.insert(place + usize::from(*after), folder);
         }
 
         Action::DeleteFolder { id } => {
             if !data.folders.iter().any(|folder| &folder.id == id) {
-                return None;
+                return false;
             }
-            next.folders.retain(|folder| &folder.id != id);
-            for tab in next
+            data.folders.retain(|folder| &folder.id != id);
+            for tab in data
                 .tabs
                 .iter_mut()
                 .filter(|tab| tab.folder_id.as_ref() == Some(id))
@@ -1394,7 +1452,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 tab.folder_id = None;
             }
             // Its pinned rows stay pinned, loose in the space.
-            for site in next
+            for site in data
                 .pinned_sites
                 .iter_mut()
                 .filter(|site| site.folder_id.as_ref() == Some(id))
@@ -1407,38 +1465,56 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         | Action::UngroupTabs { .. }
         | Action::MoveTabs { .. }
         | Action::PinTabs { .. }
-        | Action::BindPin { .. } => super::grid::apply(&mut next, action)?,
+        | Action::BindPin { .. } => {
+            if super::grid::apply(data, action).is_none() {
+                return false;
+            }
+        }
 
         Action::ReorderTab { id, beside, after } => {
-            let from = next
+            let Some(from) = data
                 .tabs
                 .iter()
-                .position(|tab| &tab.id == id && !tab.private)?;
-            let tab = next.tabs.remove(from);
+                .position(|tab| &tab.id == id && !tab.private)
+            else {
+                return false;
+            };
             // A stack is a single neighbor from outside. Keep an internal reorder inside the stack.
-            let mut anchor = beside;
-            for group in &mut next.tab_groups {
-                if group.tab_ids.contains(beside) {
-                    if !group.tab_ids.contains(id) {
-                        anchor = if *after {
-                            group.tab_ids.last()?
-                        } else {
-                            group.tab_ids.first()?
-                        };
-                    }
-                } else {
+            let mut anchor = beside.as_str();
+            for group in &data.tab_groups {
+                if group.tab_ids.contains(beside) && !group.tab_ids.contains(id) {
+                    let Some(edge) = (if *after {
+                        group.tab_ids.last()
+                    } else {
+                        group.tab_ids.first()
+                    }) else {
+                        return false;
+                    };
+                    anchor = edge.as_str();
+                }
+            }
+            let space_id = data.tabs[from].space_id.as_str();
+            let Some(beside_raw) = data.tabs.iter().enumerate().find_map(|(i, other)| {
+                (i != from && other.id == anchor && other.space_id == space_id).then_some(i)
+            }) else {
+                return false;
+            };
+            let beside_pos = if beside_raw > from {
+                beside_raw - 1
+            } else {
+                beside_raw
+            };
+            let target = beside_pos + usize::from(*after);
+            if target == from {
+                return false;
+            }
+            for group in &mut data.tab_groups {
+                if !group.tab_ids.contains(beside) {
                     group.tab_ids.retain(|member| member != id);
                 }
             }
-            let beside = next
-                .tabs
-                .iter()
-                .position(|other| &other.id == anchor && other.space_id == tab.space_id)?;
-            let target = beside + usize::from(*after);
-            if target == from {
-                return None;
-            }
-            next.tabs.insert(target, tab);
+            let tab = data.tabs.remove(from);
+            data.tabs.insert(target, tab);
         }
 
         Action::MoveTab {
@@ -1446,36 +1522,37 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             space_id,
             folder_id,
         } => {
-            let tab = data.tabs.iter().find(|entry| &entry.id == id)?;
+            let Some(tab) = data.tabs.iter().find(|entry| &entry.id == id) else {
+                return false;
+            };
             if !has_space(data, space_id)
                 || (&tab.space_id == space_id && &tab.folder_id == folder_id)
             {
-                return None;
+                return false;
             }
+            let old_space_id = tab.space_id.clone();
             // The space left behind keeps its own current tab (nearest remaining in list order).
-            if data.active_tab_ids.get(&tab.space_id) == Some(id) {
+            if data.active_tab_ids.get(&old_space_id) == Some(id) {
                 match data
                     .tabs
                     .iter()
                     .rev()
-                    .find(|entry| entry.space_id == tab.space_id && &entry.id != id)
+                    .find(|entry| entry.space_id == old_space_id && &entry.id != id)
                 {
-                    Some(left) => next
-                        .active_tab_ids
-                        .insert(tab.space_id.clone(), left.id.clone()),
-                    None => next.active_tab_ids.remove(&tab.space_id),
+                    Some(left) => data.active_tab_ids.insert(old_space_id, left.id.clone()),
+                    None => data.active_tab_ids.remove(&old_space_id),
                 };
             }
-            for entry in next.tabs.iter_mut().filter(|entry| &entry.id == id) {
+            for entry in data.tabs.iter_mut().filter(|entry| &entry.id == id) {
                 if entry.space_id != *space_id {
                     entry.snapshot = None;
                 }
-                entry.space_id = space_id.clone();
-                entry.folder_id = folder_id.clone();
+                entry.space_id.clone_from(space_id);
+                entry.folder_id.clone_from(folder_id);
             }
             // If the tab on screen moves, its space follows it.
             if &data.active_tab_id == id && space_id != &data.active_space_id {
-                next.active_space_id = space_id.clone();
+                data.active_space_id.clone_from(space_id);
             }
         }
 
@@ -1486,25 +1563,41 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             folder_id,
         } => {
             // Pins a tab's page in its space, or unpins it there when it is pinned already the same way.
-            let tab = data
+            let Some(tab) = data
                 .tabs
                 .iter()
                 .find(|entry| &entry.id == tab_id)
-                .filter(|tab| !tab.private && !tab.url.is_empty())?;
+                .filter(|tab| !tab.private && !tab.url.is_empty())
+            else {
+                return false;
+            };
+            let tab_space_id = tab.space_id.clone();
+            let tab_url = tab.url.clone();
+            let tab_title = tab.title.clone();
+            let tab_favicon = tab.favicon.clone();
             let folder_id = valid_pin_folder(data, *kind, folder_id.as_deref());
-            let same = |site: &PinnedSite| site.space_id == tab.space_id && site.url == tab.url;
-            let existing = data.pinned_sites.iter().find(|site| same(site));
-            next.pinned_sites.retain(|site| !same(site));
-            if existing.is_some_and(|site| site.kind == *kind && site.folder_id == folder_id) {
-                super::grid::normalize(&mut next);
-                return Some(next);
+            let existing = data
+                .pinned_sites
+                .iter()
+                .find(|site| site.space_id == tab_space_id && site.url == tab_url)
+                .map(|site| {
+                    (
+                        site.id.clone(),
+                        site.kind == *kind && site.folder_id == folder_id,
+                    )
+                });
+            data.pinned_sites
+                .retain(|site| !(site.space_id == tab_space_id && site.url == tab_url));
+            if existing.as_ref().is_some_and(|(_, same)| *same) {
+                super::grid::normalize(data);
+                return true;
             }
-            next.pinned_sites.push(PinnedSite {
-                id: existing.map_or_else(|| pin_id.clone(), |site| site.id.clone()),
-                url: tab.url.clone(),
-                title: tab.title.clone(),
-                favicon: tab.favicon.clone(),
-                space_id: tab.space_id.clone(),
+            data.pinned_sites.push(PinnedSite {
+                id: existing.map_or_else(|| pin_id.clone(), |(id, _)| id),
+                url: tab_url,
+                title: tab_title,
+                favicon: tab_favicon,
+                space_id: tab_space_id,
                 kind: *kind,
                 folder_id,
             });
@@ -1517,7 +1610,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         } => {
             // The chain's pins for a space take the place of the phone's: they were made from the phone's last time round.
             if !has_space(data, space_id) {
-                return None;
+                return false;
             }
             let mut favicons: HashMap<&str, Option<&String>> = HashMap::new();
             for site in &data.pinned_sites {
@@ -1547,10 +1640,10 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                         ..site.clone()
                     })
                     .collect();
-            next.pinned_sites.retain(|site| &site.space_id != space_id);
-            next.pinned_sites.extend(pins);
-            next.folders.retain(|folder| &folder.space_id != space_id);
-            next.folders.extend(folders);
+            data.pinned_sites.retain(|site| &site.space_id != space_id);
+            data.pinned_sites.extend(pins);
+            data.folders.retain(|folder| &folder.space_id != space_id);
+            data.folders.extend(folders);
         }
 
         Action::SyncSpaces { added, changed } => {
@@ -1590,7 +1683,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                     .filter(|space| !known.contains(space.id.as_str()))
                     .cloned(),
             );
-            next.spaces = with_space_emoji(spaces);
+            data.spaces = with_space_emoji(spaces);
         }
 
         Action::MovePin {
@@ -1601,19 +1694,21 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             after,
         } => {
             let folder_id = valid_pin_folder(data, *kind, folder_id.as_deref());
-            let at = next.pinned_sites.iter().position(|site| &site.id == id)?;
-            let mut site = next.pinned_sites.remove(at);
+            let Some(at) = data.pinned_sites.iter().position(|site| &site.id == id) else {
+                return false;
+            };
+            let mut site = data.pinned_sites.remove(at);
             site.kind = *kind;
             site.folder_id = folder_id;
             let place = beside
                 .as_ref()
                 .filter(|beside| *beside != id)
-                .and_then(|beside| next.pinned_sites.iter().position(|site| &site.id == beside))
+                .and_then(|beside| data.pinned_sites.iter().position(|site| &site.id == beside))
                 .map_or(at, |place| place + usize::from(*after));
-            next.pinned_sites.insert(place, site);
+            data.pinned_sites.insert(place, site);
         }
 
-        Action::RemovePin { id } => next.pinned_sites.retain(|site| &site.id != id),
+        Action::RemovePin { id } => data.pinned_sites.retain(|site| &site.id != id),
 
         Action::AddPin { site, index } => {
             if data
@@ -1621,30 +1716,31 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .iter()
                 .any(|entry| entry.space_id == site.space_id && entry.url == site.url)
             {
-                return None;
+                return false;
             }
-            next.pinned_sites
-                .insert(splice_index(*index, data.pinned_sites.len()), site.clone());
+            let pos = splice_index(*index, data.pinned_sites.len());
+            data.pinned_sites.insert(pos, site.clone());
         }
 
-        Action::RemoveHistory { space_id, url } => next
+        Action::RemoveHistory { space_id, url } => data
             .history
             .retain(|entry| !(&entry.space_id == space_id && &entry.url == url)),
 
         Action::RemoveArchived { id } => {
             if !data.archive.iter().any(|tab| &tab.tab.id == id) {
-                return None;
+                return false;
             }
-            next.archive.retain(|tab| &tab.tab.id != id);
+            data.archive.retain(|tab| &tab.tab.id != id);
         }
 
         Action::ClearArchive { space_id } => {
+            let before = data.archive.len();
             match space_id {
-                Some(space_id) => next.archive.retain(|tab| &tab.tab.space_id != space_id),
-                None => next.archive.clear(),
+                Some(space_id) => data.archive.retain(|tab| &tab.tab.space_id != space_id),
+                None => data.archive.clear(),
             }
-            if next.archive.len() == data.archive.len() {
-                return None;
+            if data.archive.len() == before {
+                return false;
             }
         }
 
@@ -1657,40 +1753,43 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 current.clone()
             };
             if *id == WallpaperId::Photo && !photo.as_deref().is_some_and(js::is_file_uri) {
-                return None;
+                return false;
             }
             if *id == data.preferences.wallpaper && &photo == current {
-                return None;
+                return false;
             }
-            next.preferences.wallpaper = *id;
-            next.preferences.wallpaper_photo = photo;
+            data.preferences.wallpaper = *id;
+            data.preferences.wallpaper_photo = photo;
         }
 
         Action::WallpaperColor { hue, saturation } => {
-            let color = wallpaper_color(*hue, *saturation)?;
+            let Some(color) = wallpaper_color(*hue, *saturation) else {
+                return false;
+            };
             let current = &data.preferences;
             if current.wallpaper == WallpaperId::Color && current.wallpaper_color == color {
-                return None;
+                return false;
             }
-            next.preferences.wallpaper = WallpaperId::Color;
-            next.preferences.wallpaper_color = color;
+            data.preferences.wallpaper = WallpaperId::Color;
+            data.preferences.wallpaper_color = color;
         }
 
         Action::WallpaperGrain { level } => {
             let level = (*level).clamp(0, 100);
             if level == data.preferences.wallpaper_grain {
-                return None;
+                return false;
             }
-            next.preferences.wallpaper_grain = level;
+            data.preferences.wallpaper_grain = level;
         }
 
         Action::ClearHistory { space_id } => {
+            let before = data.history.len();
             match space_id {
-                Some(space_id) => next.history.retain(|entry| &entry.space_id != space_id),
-                None => next.history.clear(),
+                Some(space_id) => data.history.retain(|entry| &entry.space_id != space_id),
+                None => data.history.clear(),
             }
-            if next.history.len() == data.history.len() {
-                return None;
+            if data.history.len() == before {
+                return false;
             }
             // Icons stay for sites a tab, the archive, a pin or another space's history still shows.
             let shown: HashSet<String> = data
@@ -1699,43 +1798,43 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .map(|tab| &tab.url)
                 .chain(data.archive.iter().map(|tab| &tab.tab.url))
                 .chain(data.pinned_sites.iter().map(|site| &site.url))
-                .chain(next.history.iter().map(|entry| &entry.url))
+                .chain(data.history.iter().map(|entry| &entry.url))
                 .map(|url| js::site_host(url))
                 .collect();
-            next.favicons.retain(|host, _| shown.contains(host));
+            data.favicons.retain(|host, _| shown.contains(host));
         }
 
         Action::Favicon { host, uri } => {
             if data.favicons.get(host) == uri.as_ref() {
-                return None;
+                return false;
             }
-            next.favicons.shift_remove(host);
+            data.favicons.shift_remove(host);
             if let Some(uri) = uri {
                 // Oldest first, so the cap drops the icons fetched longest ago.
-                next.favicons.insert(host.clone(), uri.clone());
-                let excess = next.favicons.len().saturating_sub(FAVICON_LIMIT);
-                next.favicons.drain(..excess);
+                data.favicons.insert(host.clone(), uri.clone());
+                let excess = data.favicons.len().saturating_sub(FAVICON_LIMIT);
+                data.favicons.drain(..excess);
             }
         }
 
         Action::SearchEngine { id, custom_url } => {
             if id.is_empty() {
-                return None;
+                return false;
             }
             match custom_url {
                 Some(custom_url) => {
                     let custom_url = js::trim(custom_url);
                     if !js::is_custom_search_url(custom_url) {
-                        return None;
+                        return false;
                     }
-                    next.preferences.search_engine_id = id.clone();
-                    next.preferences.custom_search_url = Some(custom_url.to_owned());
+                    data.preferences.search_engine_id.clone_from(id);
+                    data.preferences.custom_search_url = Some(custom_url.to_owned());
                 }
                 None => {
                     if id == &data.preferences.search_engine_id {
-                        return None;
+                        return false;
                     }
-                    next.preferences.search_engine_id = id.clone();
+                    data.preferences.search_engine_id.clone_from(id);
                 }
             }
         }
@@ -1743,36 +1842,36 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
         Action::ArchiveDays { days } => {
             let allowed = [None, Some(0.5), Some(1.0), Some(7.0), Some(30.0)];
             if !allowed.contains(days) || *days == data.preferences.archive_after_days {
-                return None;
+                return false;
             }
-            next.preferences.archive_after_days = *days;
+            data.preferences.archive_after_days = *days;
         }
 
         Action::BlockContent { enabled } => {
             if *enabled == data.preferences.block_content {
-                return None;
+                return false;
             }
-            next.preferences.block_content = *enabled;
+            data.preferences.block_content = *enabled;
         }
 
         Action::TipSeen { id } => {
             if data.preferences.tips_seen.contains(id) {
-                return None;
+                return false;
             }
-            next.preferences.tips_seen.push(*id);
+            data.preferences.tips_seen.push(*id);
         }
 
         Action::WelcomeAgain => {
-            next.preferences.welcomed = false;
-            next.preferences.tips_seen.clear();
+            data.preferences.welcomed = false;
+            data.preferences.tips_seen.clear();
         }
 
         Action::PauseBlocking { host, paused } => {
             let lower = host.to_lowercase();
             let host = lower.strip_prefix("www.").unwrap_or(&lower);
-            let hosts = &mut next.preferences.blocking_paused_hosts;
+            let hosts = &mut data.preferences.blocking_paused_hosts;
             if host.is_empty() || hosts.iter().any(|entry| entry == host) == *paused {
-                return None;
+                return false;
             }
             if *paused {
                 hosts.push(host.to_owned());
@@ -1783,12 +1882,12 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
 
         Action::LockPrivateTabs { enabled } => {
             if *enabled == data.preferences.lock_private_tabs {
-                return None;
+                return false;
             }
-            next.preferences.lock_private_tabs = *enabled;
+            data.preferences.lock_private_tabs = *enabled;
         }
 
-        Action::Left { now } => next.left_at = Some(*now),
+        Action::Left { now } => data.left_at = Some(*now),
 
         Action::Preferences { update } => {
             // Only the updated keys come from the parse, so untouched preferences stay as they are.
@@ -1796,7 +1895,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             let serde_json::Value::Object(changes) =
                 serde_json::to_value(update).unwrap_or_default()
             else {
-                return None;
+                return false;
             };
             merged.extend(changes.clone());
             let parsed = preferences_json(&parse_preferences(&merged));
@@ -1805,7 +1904,7 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .keys()
                 .all(|key| parsed.get(key) == current.get(key))
             {
-                return None;
+                return false;
             }
             let mut updated = current;
             for key in changes.keys() {
@@ -1813,7 +1912,10 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                     updated.insert(key.clone(), value.clone());
                 }
             }
-            next.preferences = serde_json::from_value(serde_json::Value::Object(updated)).ok()?;
+            let Ok(next_prefs) = serde_json::from_value(serde_json::Value::Object(updated)) else {
+                return false;
+            };
+            data.preferences = next_prefs;
         }
 
         Action::ReaderSettingsChange { settings } => {
@@ -1822,50 +1924,48 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 data.preferences.reader,
             );
             if reader == data.preferences.reader {
-                return None;
+                return false;
             }
-            next.preferences.reader = reader;
+            data.preferences.reader = reader;
         }
 
         Action::HiddenElements { host, selectors } => {
-            let host = js::normalize_host(host)?;
+            let Some(host) = js::normalize_host(host) else {
+                return false;
+            };
             let selectors = parse_selectors(&serde_json::to_value(selectors).unwrap_or_default());
-            let previous = data
-                .preferences
-                .hidden_elements
-                .get(&host)
-                .cloned()
-                .unwrap_or_default();
-            if selectors == previous {
-                return None;
+            let unchanged = match data.preferences.hidden_elements.get(&host) {
+                Some(previous) => *previous == selectors,
+                None => selectors.is_empty(),
+            };
+            if unchanged {
+                return false;
             }
             if selectors.is_empty() {
-                next.preferences.hidden_elements.remove(&host);
+                data.preferences.hidden_elements.remove(&host);
             } else {
-                next.preferences.hidden_elements.insert(host, selectors);
+                data.preferences.hidden_elements.insert(host, selectors);
             }
         }
 
         Action::SiteSettings { host, update } => {
-            let host = js::normalize_host(host)?;
+            let Some(host) = js::normalize_host(host) else {
+                return false;
+            };
             let setting = parse_site_setting_input(update);
             if data.preferences.site_settings.get(&host) == Some(&setting) {
-                return None;
+                return false;
             }
             // An entry with nothing of its own left adds nothing; the site follows the globals again.
             if setting.is_default() {
-                next.preferences.site_settings.remove(&host);
+                data.preferences.site_settings.remove(&host);
             } else {
-                next.preferences.site_settings.insert(host, setting);
+                data.preferences.site_settings.insert(host, setting);
             }
         }
 
         Action::Download { update, now } => {
-            let previous = data.downloads.iter().find(|item| item.id == update.id);
-            // The engine says nothing more after a final state; a late progress update can't revive it.
-            if previous.is_some_and(|item| item.state != DownloadState::Downloading) {
-                return None;
-            }
+            let existing_pos = data.downloads.iter().position(|item| item.id == update.id);
             let state = match update.state {
                 DownloadEventState::Started | DownloadEventState::Progress => {
                     DownloadState::Downloading
@@ -1874,71 +1974,133 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 DownloadEventState::Failed => DownloadState::Failed,
                 DownloadEventState::Cancelled => DownloadState::Cancelled,
             };
-            let non_empty =
-                |value: &Option<String>| value.clone().filter(|value| !value.is_empty());
-            let item = DownloadItem {
-                id: update.id.clone(),
-                url: if update.url.is_empty() {
-                    previous.map(|item| item.url.clone()).unwrap_or_default()
+            fn non_empty_ref(value: &Option<String>) -> Option<&str> {
+                value.as_deref().filter(|value| !value.is_empty())
+            }
+            if let Some(pos) = existing_pos {
+                let previous = &data.downloads[pos];
+                // The engine says nothing more after a final state; a late progress update can't revive it.
+                if previous.state != DownloadState::Downloading {
+                    return false;
+                }
+                let next_url = if update.url.is_empty() {
+                    previous.url.as_str()
                 } else {
-                    update.url.clone()
-                },
+                    update.url.as_str()
+                };
                 // The engine knows the real name once the response arrives; a cancelled update may not.
-                filename: if !update.filename.is_empty() && update.filename != "download" {
-                    update.filename.clone()
+                let next_filename = if !update.filename.is_empty() && update.filename != "download"
+                {
+                    update.filename.as_str()
                 } else {
-                    previous.map_or_else(|| update.filename.clone(), |item| item.filename.clone())
-                },
-                state,
-                received: update.received,
-                total: if update.total != 0 {
+                    previous.filename.as_str()
+                };
+                let next_total = if update.total != 0 {
                     update.total
                 } else {
-                    previous.map_or(0, |item| item.total)
-                },
-                path: non_empty(&update.path)
-                    .or_else(|| previous.and_then(|item| item.path.clone())),
-                error: non_empty(&update.error),
-                waiting: non_empty(&update.waiting).filter(|_| state == DownloadState::Downloading),
-                started_at: previous.map_or(*now, |item| item.started_at),
-                private: update.private,
-                profile: previous
-                    .map_or_else(|| non_empty(&update.profile), |item| item.profile.clone()),
-            };
-            // Engines repeat unchanged progress; keep the same state so nothing re-renders.
-            if previous == Some(&item) {
-                return None;
+                    previous.total
+                };
+                let next_path = non_empty_ref(&update.path).or(previous.path.as_deref());
+                let next_error = non_empty_ref(&update.error);
+                let next_waiting =
+                    non_empty_ref(&update.waiting).filter(|_| state == DownloadState::Downloading);
+                // Engines repeat unchanged progress; keep the same state so nothing re-renders.
+                if previous.url == next_url
+                    && previous.filename == next_filename
+                    && previous.state == state
+                    && previous.received == update.received
+                    && previous.total == next_total
+                    && previous.path.as_deref() == next_path
+                    && previous.error.as_deref() == next_error
+                    && previous.waiting.as_deref() == next_waiting
+                    && previous.private == update.private
+                {
+                    return false;
+                }
+                let entry = &mut data.downloads[pos];
+                if !update.url.is_empty() && entry.url != update.url {
+                    entry.url.clone_from(&update.url);
+                }
+                if !update.filename.is_empty()
+                    && update.filename != "download"
+                    && entry.filename != update.filename
+                {
+                    entry.filename.clone_from(&update.filename);
+                }
+                entry.state = state;
+                entry.received = update.received;
+                if update.total != 0 {
+                    entry.total = update.total;
+                }
+                if let Some(path) = non_empty_ref(&update.path)
+                    && entry.path.as_deref() != Some(path)
+                {
+                    entry.path = Some(path.to_owned());
+                }
+                let error_ref = non_empty_ref(&update.error);
+                if entry.error.as_deref() != error_ref {
+                    entry.error = error_ref.map(str::to_owned);
+                }
+                let waiting_ref =
+                    non_empty_ref(&update.waiting).filter(|_| state == DownloadState::Downloading);
+                if entry.waiting.as_deref() != waiting_ref {
+                    entry.waiting = waiting_ref.map(str::to_owned);
+                }
+                entry.private = update.private;
+            } else {
+                let item = DownloadItem {
+                    id: update.id.clone(),
+                    url: update.url.clone(),
+                    filename: update.filename.clone(),
+                    state,
+                    received: update.received,
+                    total: update.total,
+                    path: non_empty_ref(&update.path).map(str::to_owned),
+                    error: non_empty_ref(&update.error).map(str::to_owned),
+                    waiting: non_empty_ref(&update.waiting)
+                        .filter(|_| state == DownloadState::Downloading)
+                        .map(str::to_owned),
+                    started_at: *now,
+                    private: update.private,
+                    profile: non_empty_ref(&update.profile).map(str::to_owned),
+                };
+                data.downloads.insert(0, item);
             }
-            match next
-                .downloads
-                .iter_mut()
-                .find(|entry| entry.id == update.id)
-            {
-                Some(entry) => *entry = item,
-                None => next.downloads.insert(0, item),
-            }
-            next.downloads.truncate(DOWNLOAD_LIMIT);
+            data.downloads.truncate(DOWNLOAD_LIMIT);
         }
 
         Action::RemoveDownload { id } => {
             if !data.downloads.iter().any(|item| &item.id == id) {
-                return None;
+                return false;
             }
-            next.downloads.retain(|item| &item.id != id);
+            data.downloads.retain(|item| &item.id != id);
         }
 
         Action::ClearDownloads => {
             // Downloads still running stay listed.
-            next.downloads
+            let before = data.downloads.len();
+            data.downloads
                 .retain(|item| item.state == DownloadState::Downloading);
-            if next.downloads.len() == data.downloads.len() {
-                return None;
+            if data.downloads.len() == before {
+                return false;
             }
         }
 
         Action::ArchiveStale { now } => {
-            let days = data.preferences.archive_after_days?;
+            let Some(days) = data.preferences.archive_after_days else {
+                return false;
+            };
             let cutoff = *now as f64 - days * DAY;
+            // Fast path: if no tab is even old enough to archive, skip allocating pinned/stale sets.
+            let any_candidate = data.tabs.iter().any(|tab| {
+                !tab.private
+                    && tab.id != data.active_tab_id
+                    && !tab.url.is_empty()
+                    && (tab.last_visit as f64) < cutoff
+            });
+            if !any_candidate {
+                return false;
+            }
             let pinned: HashSet<&str> = data
                 .pinned_sites
                 .iter()
@@ -1963,13 +2125,13 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
                 .cloned()
                 .collect();
             if stale.is_empty() {
-                return None;
+                return false;
             }
             let ids: HashSet<&str> = stale.iter().map(|tab| tab.id.as_str()).collect();
-            next.active_tab_ids
+            data.active_tab_ids
                 .retain(|space_id, tab_id| !ids.contains(tab_id.as_str()) && !space_id.is_empty());
-            next.tabs.retain(|tab| !ids.contains(tab.id.as_str()));
-            next.archive = archive_tabs(&data.archive, &stale, *now);
+            data.tabs.retain(|tab| !ids.contains(tab.id.as_str()));
+            data.archive = archive_tabs(&data.archive, &stale, *now);
         }
     }
     if matches!(
@@ -1985,18 +2147,18 @@ pub fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
             | Action::MoveTabs { .. }
             | Action::PinTabs { .. }
             | Action::BindPin { .. }
-    ) || next.tabs.len() < data.tabs.len()
-        || next.pinned_sites.len() < data.pinned_sites.len()
+    ) || data.tabs.len() < prev_tabs_len
+        || data.pinned_sites.len() < prev_pins_len
     {
-        super::grid::normalize(&mut next);
-    } else if matches!(action, Action::UpdateTab { update, .. } if update.url.as_deref() == Some(""))
+        super::grid::normalize(data);
+    }
+    if prev_active
+        .as_deref()
+        .is_some_and(|old| old != data.active_tab_id)
     {
-        super::pairs::normalize(&mut next);
+        super::pairs::focus(data);
     }
-    if next.active_tab_id != data.active_tab_id {
-        super::pairs::focus(&mut next);
-    }
-    Some(next)
+    true
 }
 
 /// A pinned row's folder, when it names one the state has; Essentials have none.
@@ -2018,4 +2180,814 @@ fn splice_index(index: i64, len: usize) -> usize {
     } else {
         index.min(len)
     }) as usize
+}
+
+#[cfg(test)]
+mod parity_tests {
+    use super::*;
+    use crate::store::bookmarks::BOOKMARKS_ROOT;
+
+    fn tab(id: &str, url: &str, space: &str, private: bool) -> BrowserTab {
+        create_tab(id, 100, url, private, space)
+    }
+
+    fn rich_state() -> BrowserData {
+        let mut data = initial_browser_data(
+            tab("t1", "https://one.example/", PERSONAL_SPACE_ID, false),
+            BrowserPreferences::default(),
+        );
+        let setup_actions = vec![
+            Action::NewTab {
+                tab: tab("t2", "https://two.example/", PERSONAL_SPACE_ID, false),
+                background: false,
+            },
+            Action::NewTab {
+                tab: tab("t3", "https://three.example/", PERSONAL_SPACE_ID, false),
+                background: true,
+            },
+            Action::NewTab {
+                tab: tab("priv", "https://secret.example/", PERSONAL_SPACE_ID, true),
+                background: true,
+            },
+            Action::CreateSpace {
+                space: BrowserSpace {
+                    id: "work".into(),
+                    name: "Work".into(),
+                    color: SpaceColor::Green,
+                    icon: Some("💼".into()),
+                },
+                blank_tab: tab("w1", "https://work.example/", "work", false),
+            },
+            Action::SelectSpace {
+                id: PERSONAL_SPACE_ID.into(),
+                blank_tab: None,
+            },
+            Action::NewFolder {
+                folder: BrowserFolder {
+                    id: "f1".into(),
+                    space_id: PERSONAL_SPACE_ID.into(),
+                    name: "Reads".into(),
+                },
+            },
+            Action::NewFolder {
+                folder: BrowserFolder {
+                    id: "f2".into(),
+                    space_id: PERSONAL_SPACE_ID.into(),
+                    name: "Refs".into(),
+                },
+            },
+            Action::Visit {
+                space_id: PERSONAL_SPACE_ID.into(),
+                url: "https://one.example/".into(),
+                title: "One".into(),
+                favicon: None,
+                now: 150,
+            },
+            Action::AddBookmarks {
+                space_id: PERSONAL_SPACE_ID.into(),
+                nodes: vec![
+                    BookmarkNode::Folder {
+                        id: "bf1".into(),
+                        parent_id: Some(BOOKMARKS_ROOT.into()),
+                        title: "Sub".into(),
+                        children: vec!["bm1".into()],
+                        added_at: 1,
+                    },
+                    BookmarkNode::Url {
+                        id: "bm1".into(),
+                        parent_id: "bf1".into(),
+                        title: "https://one.example/".into(),
+                        url: "https://one.example/".into(),
+                        added_at: 2,
+                    },
+                ],
+            },
+            Action::PinSite {
+                tab_id: "t1".into(),
+                pin_id: "p1".into(),
+                kind: PinKind::Row,
+                folder_id: Some("f1".into()),
+            },
+            Action::PairTabs {
+                left_id: "t1".into(),
+                right_id: "t2".into(),
+            },
+            Action::GroupTabs {
+                ids: vec!["t2".into(), "t3".into()],
+                group_id: "g1".into(),
+                title: "Stack".into(),
+                color: SpaceColor::Violet,
+                collapsed: false,
+            },
+            Action::Favicon {
+                host: "one.example".into(),
+                uri: Some("file:///fav/one.png".into()),
+            },
+            Action::Download {
+                update: DownloadEvent {
+                    id: "d1".into(),
+                    url: "https://one.example/file.zip".into(),
+                    filename: "file.zip".into(),
+                    state: DownloadEventState::Started,
+                    received: 10,
+                    total: 100,
+                    path: None,
+                    error: None,
+                    waiting: Some("Starting".into()),
+                    private: false,
+                    profile: Some("prof".into()),
+                },
+                now: 200,
+            },
+        ];
+        for action in &setup_actions {
+            assert!(
+                super::super::grid::apply_in_place(&mut data, action),
+                "setup failed on {action:?}"
+            );
+        }
+        data
+    }
+
+    fn assert_action_parity(base: &BrowserData, action: &Action, expect_changed: bool) {
+        let mut in_place = base.clone();
+        let changed = apply_in_place(&mut in_place, action);
+        let reduced = reduce(base, action);
+        assert_eq!(
+            changed, expect_changed,
+            "unexpected changed flag for {action:?}"
+        );
+        assert_eq!(
+            reduced.is_some(),
+            changed,
+            "reduce vs apply_in_place mismatch for {action:?}"
+        );
+        if changed {
+            assert_eq!(in_place, reduced.unwrap(), "state mismatch for {action:?}");
+        } else {
+            assert_eq!(
+                in_place, *base,
+                "apply_in_place mutated data on no-op {action:?}"
+            );
+        }
+
+        let mut grid_in_place = base.clone();
+        let grid_changed = super::super::grid::apply_in_place(&mut grid_in_place, action);
+        let grid_reduced = super::super::grid::reduce(base, action);
+        assert_eq!(
+            grid_reduced.is_some(),
+            grid_changed,
+            "grid::reduce vs grid::apply_in_place mismatch for {action:?}"
+        );
+        if grid_changed {
+            assert_eq!(grid_in_place, grid_reduced.unwrap());
+        } else {
+            assert_eq!(
+                grid_in_place, *base,
+                "grid::apply_in_place mutated data on no-op {action:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn apply_in_place_matches_reduce_across_all_actions_and_never_mutates_on_noop() {
+        let base = rich_state();
+
+        // No-op / invalid actions that must NEVER partially mutate `base`
+        let noops = vec![
+            Action::NewTab {
+                tab: tab("t1", "https://dup.example/", PERSONAL_SPACE_ID, false),
+                background: false,
+            },
+            Action::ImportTabs { tabs: vec![] },
+            Action::ImportArchive {
+                tabs: vec![],
+                now: 300,
+            },
+            Action::ImportHistory { entries: vec![] },
+            Action::ImportPins { sites: vec![] },
+            Action::AddBookmarks {
+                space_id: "missing".into(),
+                nodes: vec![],
+            },
+            Action::ReplaceBookmarks {
+                bookmarks: HashMap::new(),
+            },
+            Action::RemoveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: BOOKMARKS_ROOT.into(),
+            },
+            Action::ToggleBookmark {
+                space_id: "missing".into(),
+                bookmark: BookmarkNode::Url {
+                    id: "x".into(),
+                    parent_id: BOOKMARKS_ROOT.into(),
+                    title: "X".into(),
+                    url: "https://x.example/".into(),
+                    added_at: 1,
+                },
+            },
+            Action::SaveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                bookmark: BookmarkNode::Url {
+                    id: "dup".into(),
+                    parent_id: "bf1".into(),
+                    title: "https://one.example/".into(),
+                    url: "https://one.example/".into(),
+                    added_at: 3,
+                },
+            },
+            Action::MoveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: "bf1".into(),
+                parent_id: "bf1".into(),
+                index: None,
+            },
+            Action::MoveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: "bm1".into(),
+                parent_id: "bf1".into(),
+                index: Some(0),
+            },
+            Action::RenameBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: "bm1".into(),
+                title: "   ".into(),
+                url: None,
+            },
+            Action::PairTabs {
+                left_id: "t1".into(),
+                right_id: "t1".into(),
+            },
+            Action::ChangeTabPair {
+                left_id: "t1".into(),
+                right_id: "t2".into(),
+                ratio: Some(0.5),
+            },
+            Action::ActivateTab {
+                id: "t2".into(),
+                now: 100,
+            },
+            Action::ActivateTab {
+                id: "missing".into(),
+                now: 100,
+            },
+            Action::UpdateTab {
+                id: "t1".into(),
+                update: TabUpdate {
+                    url: Some("https://one.example/".into()),
+                    ..Default::default()
+                },
+            },
+            Action::Visit {
+                space_id: "missing".into(),
+                url: "https://one.example/".into(),
+                title: "One".into(),
+                favicon: None,
+                now: 300,
+            },
+            Action::PageTitle {
+                url: "https://missing.example/".into(),
+                title: "Nope".into(),
+            },
+            Action::CloseTab {
+                id: "missing".into(),
+                now: 300,
+                fallback: tab("fb", "", PERSONAL_SPACE_ID, false),
+            },
+            Action::RestoreTab {
+                id: "missing".into(),
+                restored_id: "r1".into(),
+                now: 300,
+            },
+            Action::RenameSpace {
+                id: "work".into(),
+                name: "   ".into(),
+            },
+            Action::SetSpaceIcon {
+                id: "work".into(),
+                icon: None,
+            },
+            Action::SetSpaceColor {
+                id: "work".into(),
+                color: SpaceColor::Green,
+            },
+            Action::ReorderSpace {
+                id: "work".into(),
+                to: 1,
+            },
+            Action::DeleteSpace {
+                id: PERSONAL_SPACE_ID.into(),
+                blank_tab: tab("fb", "", PERSONAL_SPACE_ID, false),
+            },
+            Action::SelectSpace {
+                id: "missing".into(),
+                blank_tab: None,
+            },
+            Action::NewFolder {
+                folder: BrowserFolder {
+                    id: "f9".into(),
+                    space_id: "missing".into(),
+                    name: "Nope".into(),
+                },
+            },
+            Action::RenameFolder {
+                id: "f1".into(),
+                name: " ".into(),
+            },
+            Action::DeleteFolder {
+                id: "missing".into(),
+            },
+            // Tricky partial-mutation hazards: missing `beside` / `target == from`
+            Action::MoveFolder {
+                id: "f1".into(),
+                beside: "missing".into(),
+                after: true,
+            },
+            Action::ReorderTab {
+                id: "t2".into(),
+                beside: "missing".into(),
+                after: true,
+            },
+            Action::ReorderTab {
+                id: "t2".into(),
+                beside: "t3".into(),
+                after: false,
+            },
+            Action::GroupTabs {
+                ids: vec!["t1".into()],
+                group_id: "g2".into(),
+                title: "TooSmall".into(),
+                color: SpaceColor::Blue,
+                collapsed: false,
+            },
+            Action::UngroupTabs {
+                ids: vec!["missing".into()],
+            },
+            Action::MoveTabs {
+                ids: vec!["t1".into()],
+                space_id: PERSONAL_SPACE_ID.into(),
+            },
+            Action::PinTabs {
+                ids: vec!["t2".into()],
+                pin_ids: vec![],
+                kind: PinKind::Essential,
+                folder_id: None,
+                beside: None,
+                after: false,
+            },
+            Action::BindPin {
+                id: "p1".into(),
+                tab_id: "t2".into(),
+            },
+            Action::MoveTab {
+                id: "t1".into(),
+                space_id: PERSONAL_SPACE_ID.into(),
+                folder_id: None,
+            },
+            Action::PinSite {
+                tab_id: "priv".into(),
+                pin_id: "px".into(),
+                kind: PinKind::Essential,
+                folder_id: None,
+            },
+            Action::MovePin {
+                id: "missing".into(),
+                kind: PinKind::Essential,
+                folder_id: None,
+                beside: None,
+                after: false,
+            },
+            Action::SyncSpacePins {
+                space_id: "missing".into(),
+                pins: vec![],
+                folders: vec![],
+            },
+            Action::AddPin {
+                site: PinnedSite {
+                    id: "dup".into(),
+                    url: "https://one.example/".into(),
+                    title: "One".into(),
+                    favicon: None,
+                    space_id: PERSONAL_SPACE_ID.into(),
+                    kind: PinKind::Essential,
+                    folder_id: None,
+                },
+                index: 0,
+            },
+            Action::Favicon {
+                host: "one.example".into(),
+                uri: Some("file:///fav/one.png".into()),
+            },
+            Action::RemoveArchived {
+                id: "missing".into(),
+            },
+            Action::ClearArchive { space_id: None },
+            Action::ClearHistory {
+                space_id: Some("work".into()),
+            },
+            Action::Wallpaper {
+                id: WallpaperId::Bay,
+                photo: None,
+            },
+            Action::WallpaperColor {
+                hue: f64::NAN,
+                saturation: 0.5,
+            },
+            Action::WallpaperGrain {
+                level: WALLPAPER_GRAIN,
+            },
+            Action::SearchEngine {
+                id: "google".into(),
+                custom_url: None,
+            },
+            Action::ArchiveDays { days: Some(7.0) },
+            Action::ArchiveStale { now: 200 },
+            Action::BlockContent { enabled: true },
+            Action::PauseBlocking {
+                host: "one.example".into(),
+                paused: false,
+            },
+            Action::LockPrivateTabs { enabled: false },
+            Action::Preferences {
+                update: PreferencesUpdate {
+                    theme: Some(ThemeChoice::System),
+                    ..Default::default()
+                },
+            },
+            Action::ReaderSettingsChange {
+                settings: ReaderSettingsInput {
+                    theme: ReaderTheme::Paper,
+                    font: ReaderFont::Serif,
+                    size: 19.0,
+                },
+            },
+            Action::HiddenElements {
+                host: "one.example".into(),
+                selectors: vec![],
+            },
+            Action::SiteSettings {
+                host: String::new(),
+                update: SiteSettingInput {
+                    text_size: None,
+                    reader: false,
+                    desktop_mode: false,
+                    block_off: vec![],
+                    swipe: None,
+                    font: None,
+                    fullscreen: false,
+                    force_dark: false,
+                    mini_player: true,
+                    hide_unread: false,
+                },
+            },
+            // Identical download progress tick (NO-OP)
+            Action::Download {
+                update: DownloadEvent {
+                    id: "d1".into(),
+                    url: "https://one.example/file.zip".into(),
+                    filename: "file.zip".into(),
+                    state: DownloadEventState::Progress,
+                    received: 10,
+                    total: 100,
+                    path: None,
+                    error: None,
+                    waiting: Some("Starting".into()),
+                    private: false,
+                    profile: Some("prof".into()),
+                },
+                now: 999,
+            },
+            Action::RemoveDownload {
+                id: "missing".into(),
+            },
+            Action::ClearDownloads,
+        ];
+        for action in &noops {
+            assert_action_parity(&base, action, false);
+        }
+
+        // Changing actions covering every mutating arm
+        let changes = vec![
+            Action::NewTab {
+                tab: tab("t4", "https://four.example/", PERSONAL_SPACE_ID, false),
+                background: false,
+            },
+            Action::ImportTabs {
+                tabs: vec![tab(
+                    "ti",
+                    "https://import.example/",
+                    PERSONAL_SPACE_ID,
+                    false,
+                )],
+            },
+            Action::ImportArchive {
+                tabs: vec![tab("ta", "https://arch.example/", PERSONAL_SPACE_ID, false)],
+                now: 500,
+            },
+            Action::ImportHistory {
+                entries: vec![HistoryEntry {
+                    space_id: PERSONAL_SPACE_ID.into(),
+                    url: "https://hist.example/".into(),
+                    title: "Hist".into(),
+                    favicon: None,
+                    visits: 2,
+                    last_visit: 400,
+                }],
+            },
+            Action::ImportPins {
+                sites: vec![PinDraft {
+                    id: "ip1".into(),
+                    url: "https://pin.example/".into(),
+                    title: "Pin".into(),
+                    favicon: None,
+                }],
+            },
+            Action::AddBookmarks {
+                space_id: "work".into(),
+                nodes: vec![BookmarkNode::Url {
+                    id: "wb1".into(),
+                    parent_id: BOOKMARKS_ROOT.into(),
+                    title: "Work Bm".into(),
+                    url: "https://wb.example/".into(),
+                    added_at: 5,
+                }],
+            },
+            Action::ReplaceBookmarks {
+                bookmarks: empty_bookmarks(),
+            },
+            Action::SyncHistory {
+                entries: vec![SyncedVisit {
+                    url: "https://synced.example/".into(),
+                    title: "Synced".into(),
+                    favicon: None,
+                    visits: 3,
+                    last_visit: 600,
+                }],
+                removed: vec!["https://one.example/".into()],
+            },
+            Action::RemoveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: "bm1".into(),
+            },
+            Action::ToggleBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                bookmark: BookmarkNode::Url {
+                    id: "bm2".into(),
+                    parent_id: BOOKMARKS_ROOT.into(),
+                    title: "Two".into(),
+                    url: "https://two.example/".into(),
+                    added_at: 6,
+                },
+            },
+            Action::SaveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                bookmark: BookmarkNode::Url {
+                    id: "s1".into(),
+                    parent_id: BOOKMARKS_ROOT.into(),
+                    title: "Renamed One".into(),
+                    url: "https://one.example/".into(),
+                    added_at: 7,
+                },
+            },
+            Action::MoveBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: "bm1".into(),
+                parent_id: BOOKMARKS_ROOT.into(),
+                index: Some(0),
+            },
+            Action::RenameBookmark {
+                space_id: PERSONAL_SPACE_ID.into(),
+                id: "bm1".into(),
+                title: "Custom".into(),
+                url: Some("https://one.example/new".into()),
+            },
+            Action::ChangeTabPair {
+                left_id: "t1".into(),
+                right_id: "t2".into(),
+                ratio: Some(0.6),
+            },
+            Action::ActivateTab {
+                id: "t1".into(),
+                now: 500,
+            },
+            Action::UpdateTab {
+                id: "t1".into(),
+                update: TabUpdate {
+                    title: Some("New Title".into()),
+                    url: Some(String::new()),
+                    ..Default::default()
+                },
+            },
+            Action::Visit {
+                space_id: PERSONAL_SPACE_ID.into(),
+                url: "https://one.example/".into(),
+                title: "One Revisited".into(),
+                favicon: None,
+                now: 600,
+            },
+            Action::PageTitle {
+                url: "https://one.example/".into(),
+                title: "Real Page Title".into(),
+            },
+            Action::CloseTab {
+                id: "t2".into(),
+                now: 700,
+                fallback: tab("fb", "", PERSONAL_SPACE_ID, false),
+            },
+            Action::RenameSpace {
+                id: "work".into(),
+                name: "Office".into(),
+            },
+            Action::SetSpaceIcon {
+                id: "work".into(),
+                icon: Some("🚀".into()),
+            },
+            Action::SetSpaceColor {
+                id: "work".into(),
+                color: SpaceColor::Orange,
+            },
+            Action::ReorderSpace {
+                id: "work".into(),
+                to: 0,
+            },
+            Action::DeleteSpace {
+                id: "work".into(),
+                blank_tab: tab("fb", "", PERSONAL_SPACE_ID, false),
+            },
+            Action::SelectSpace {
+                id: "work".into(),
+                blank_tab: None,
+            },
+            Action::RenameFolder {
+                id: "f1".into(),
+                name: "Renamed".into(),
+            },
+            Action::MoveFolder {
+                id: "f2".into(),
+                beside: "f1".into(),
+                after: false,
+            },
+            Action::DeleteFolder { id: "f1".into() },
+            Action::ReorderTab {
+                id: "t3".into(),
+                beside: "t2".into(),
+                after: false,
+            },
+            Action::UngroupTabs {
+                ids: vec!["t2".into()],
+            },
+            Action::MoveTabs {
+                ids: vec!["t2".into()],
+                space_id: "work".into(),
+            },
+            Action::PinTabs {
+                ids: vec!["t2".into()],
+                pin_ids: vec!["p2".into()],
+                kind: PinKind::Essential,
+                folder_id: None,
+                beside: None,
+                after: false,
+            },
+            Action::MoveTab {
+                id: "t2".into(),
+                space_id: "work".into(),
+                folder_id: None,
+            },
+            Action::PinSite {
+                tab_id: "t1".into(),
+                pin_id: "p1".into(),
+                kind: PinKind::Row,
+                folder_id: Some("f1".into()),
+            },
+            Action::MovePin {
+                id: "p1".into(),
+                kind: PinKind::Essential,
+                folder_id: None,
+                beside: None,
+                after: false,
+            },
+            Action::SyncSpacePins {
+                space_id: PERSONAL_SPACE_ID.into(),
+                pins: vec![],
+                folders: vec![],
+            },
+            Action::SyncSpaces {
+                added: vec![BrowserSpace {
+                    id: "extra".into(),
+                    name: "Extra".into(),
+                    color: SpaceColor::Red,
+                    icon: None,
+                }],
+                changed: vec![SpaceChange {
+                    id: "work".into(),
+                    name: "Work2".into(),
+                    color: SpaceColor::Blue,
+                    icon: Some("🎯".into()),
+                }],
+            },
+            Action::RemovePin { id: "p1".into() },
+            Action::AddPin {
+                site: PinnedSite {
+                    id: "p9".into(),
+                    url: "https://nine.example/".into(),
+                    title: "Nine".into(),
+                    favicon: None,
+                    space_id: PERSONAL_SPACE_ID.into(),
+                    kind: PinKind::Essential,
+                    folder_id: None,
+                },
+                index: -1,
+            },
+            Action::RemoveHistory {
+                space_id: PERSONAL_SPACE_ID.into(),
+                url: "https://one.example/".into(),
+            },
+            Action::ClearHistory {
+                space_id: Some(PERSONAL_SPACE_ID.into()),
+            },
+            Action::Favicon {
+                host: "two.example".into(),
+                uri: Some("file:///fav/two.png".into()),
+            },
+            Action::Wallpaper {
+                id: WallpaperId::Dusk,
+                photo: None,
+            },
+            Action::WallpaperColor {
+                hue: 120.0,
+                saturation: 0.8,
+            },
+            Action::WallpaperGrain { level: 80 },
+            Action::SearchEngine {
+                id: "custom".into(),
+                custom_url: Some("https://search.example/?q=%s".into()),
+            },
+            Action::ArchiveDays { days: Some(1.0) },
+            Action::ArchiveStale {
+                now: 20 * 86_400_000,
+            },
+            Action::BlockContent { enabled: false },
+            Action::PauseBlocking {
+                host: "one.example".into(),
+                paused: true,
+            },
+            Action::TipSeen { id: TipId::Bar },
+            Action::WelcomeAgain,
+            Action::LockPrivateTabs { enabled: true },
+            Action::Preferences {
+                update: PreferencesUpdate {
+                    theme: Some(ThemeChoice::Dark),
+                    ..Default::default()
+                },
+            },
+            Action::Left { now: 12345 },
+            Action::ReaderSettingsChange {
+                settings: ReaderSettingsInput {
+                    theme: ReaderTheme::Dark,
+                    font: ReaderFont::Mono,
+                    size: 22.0,
+                },
+            },
+            Action::HiddenElements {
+                host: "one.example".into(),
+                selectors: vec![".banner".into()],
+            },
+            Action::SiteSettings {
+                host: "one.example".into(),
+                update: SiteSettingInput {
+                    text_size: Some(130.0),
+                    reader: true,
+                    desktop_mode: false,
+                    block_off: vec![SiteBlockGroup::Ads],
+                    swipe: Some(SwipeMode::Edges),
+                    font: Some(SiteFont::Inter),
+                    fullscreen: false,
+                    force_dark: true,
+                    mini_player: true,
+                    hide_unread: false,
+                },
+            },
+            Action::Download {
+                update: DownloadEvent {
+                    id: "d1".into(),
+                    url: "https://one.example/file.zip".into(),
+                    filename: "file.zip".into(),
+                    state: DownloadEventState::Finished,
+                    received: 100,
+                    total: 100,
+                    path: Some("file:///Downloads/file.zip".into()),
+                    error: None,
+                    waiting: None,
+                    private: false,
+                    profile: Some("prof".into()),
+                },
+                now: 800,
+            },
+            Action::RemoveDownload { id: "d1".into() },
+        ];
+        for action in &changes {
+            assert_action_parity(&base, action, true);
+        }
+    }
 }

@@ -2,7 +2,7 @@
 //! tells the app what changed, and saves `browser.json`: written to a
 //! temporary file and moved over the saved one, once the store has been still for a moment, and at once on `flush`.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
@@ -10,6 +10,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread;
 use std::time::Duration;
 
+use indexmap::IndexMap;
+use serde::Serialize;
 use serde_json::Value;
 
 use super::bookmarks::{
@@ -17,8 +19,7 @@ use super::bookmarks::{
     bookmark_of, empty_bookmarks, folder_children, is_bookmarked,
 };
 use super::model::{
-    PERSONAL_SPACE_ID, create_tab, initial_browser_data, persisted_browser_data, reduce,
-    unused_space_icon,
+    PERSONAL_SPACE_ID, apply_in_place, create_tab, initial_browser_data, unused_space_icon,
 };
 use super::parse::parse_browser_data;
 use super::types::*;
@@ -80,6 +81,7 @@ struct State {
     trails: HashMap<(String, bool), TabTrail>,
     revision: u64,
     saved_revision: u64,
+    last_saved_bytes: usize,
 }
 
 impl State {
@@ -130,6 +132,7 @@ impl State {
 pub struct BrowserStore {
     pub(super) feeds: super::feeds::Feeds,
     pub(crate) sites: crate::input::discovery::SiteShortcuts,
+    pub(crate) search_cache: Mutex<crate::input::search_field::SearchCache>,
     state: Arc<Mutex<State>>,
     file: PathBuf,
     /// Held by whoever writes the file: the save thread, or a flush.
@@ -176,24 +179,130 @@ fn load(file: &Path, fallback: &BrowserData) -> (BrowserData, LoadOutcome) {
     }
 }
 
-/// Writes the state as the version-2 document, atomically.
-fn write(file: &Path, data: &BrowserData) -> Result<(), StoreError> {
-    let fail = |error: &dyn std::fmt::Display| StoreError::Save {
+struct NonPrivateTabs<'a>(&'a [BrowserTab]);
+
+impl Serialize for NonPrivateTabs<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().filter(|tab| !tab.private))
+    }
+}
+
+struct NonPrivateDownloads<'a>(&'a [DownloadItem]);
+
+impl Serialize for NonPrivateDownloads<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_seq(self.0.iter().filter(|item| !item.private))
+    }
+}
+
+struct PersistedActiveTabIds<'a> {
+    map: &'a BTreeMap<String, String>,
+    tabs: &'a [BrowserTab],
+    filter_private: bool,
+}
+
+impl Serialize for PersistedActiveTabIds<'_> {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        if !self.filter_private {
+            return self.map.serialize(serializer);
+        }
+        serializer.collect_map(self.map.iter().filter(|(_, tab_id)| {
+            self.tabs
+                .iter()
+                .any(|tab| !tab.private && &tab.id == *tab_id)
+        }))
+    }
+}
+
+/// Borrowing view of the version-2 `browser.json` document: streams directly to JSON without
+/// cloning `BrowserData` or materializing a `serde_json::Value` DOM tree.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PersistedDocument<'a> {
+    tabs: NonPrivateTabs<'a>,
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    tab_groups: &'a [TabGroup],
+    #[serde(skip_serializing_if = "slice_is_empty")]
+    tab_pairs: &'a [TabPair],
+    /// Always serialized (even when empty): a missing table means legacy pre-binding pins, while
+    /// an empty table means every pin is intentionally unbound.
+    pin_tabs: &'a BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    portable_details: &'a BTreeMap<String, super::portable::SpaceDetails>,
+    spaces: &'a [BrowserSpace],
+    active_space_id: &'a str,
+    active_tab_ids: PersistedActiveTabIds<'a>,
+    folders: &'a [BrowserFolder],
+    active_tab_id: &'a str,
+    history: &'a [HistoryEntry],
+    pinned_sites: &'a [PinnedSite],
+    bookmarks: &'a BTreeMap<String, Bookmarks>,
+    archive: &'a [ArchivedTab],
+    downloads: NonPrivateDownloads<'a>,
+    preferences: &'a BrowserPreferences,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    link_routes: &'a BTreeMap<String, String>,
+    favicons: &'a IndexMap<String, String>,
+    left_at: Option<i64>,
+    version: u64,
+}
+
+fn slice_is_empty<T>(slice: &[T]) -> bool {
+    slice.is_empty()
+}
+
+/// Serializes `data` directly to the version-2 JSON bytes without cloning `BrowserData` or
+/// building an intermediate `serde_json::Value` DOM.
+pub(super) fn serialize_document(
+    data: &BrowserData,
+    capacity_hint: usize,
+) -> Result<Vec<u8>, StoreError> {
+    let has_private_tabs = data.tabs.iter().any(|tab| tab.private);
+    let active_tab_id = if !has_private_tabs
+        || data
+            .tabs
+            .iter()
+            .any(|tab| !tab.private && tab.id == data.active_tab_id)
+    {
+        data.active_tab_id.as_str()
+    } else {
+        data.tabs
+            .iter()
+            .rev()
+            .find(|tab| !tab.private)
+            .map_or("", |tab| tab.id.as_str())
+    };
+    let document = PersistedDocument {
+        tabs: NonPrivateTabs(&data.tabs),
+        tab_groups: &data.tab_groups,
+        tab_pairs: &data.tab_pairs,
+        pin_tabs: &data.pin_tabs,
+        portable_details: &data.portable_details,
+        spaces: &data.spaces,
+        active_space_id: &data.active_space_id,
+        active_tab_ids: PersistedActiveTabIds {
+            map: &data.active_tab_ids,
+            tabs: &data.tabs,
+            filter_private: has_private_tabs,
+        },
+        folders: &data.folders,
+        active_tab_id,
+        history: &data.history,
+        pinned_sites: &data.pinned_sites,
+        bookmarks: &data.bookmarks,
+        archive: &data.archive,
+        downloads: NonPrivateDownloads(&data.downloads),
+        preferences: &data.preferences,
+        link_routes: &data.link_routes,
+        favicons: &data.favicons,
+        left_at: data.left_at,
+        version: VERSION,
+    };
+    let mut bytes = Vec::with_capacity(capacity_hint);
+    serde_json::to_writer(&mut bytes, &document).map_err(|error| StoreError::Save {
         reason: error.to_string(),
-    };
-    let mut document = match serde_json::to_value(persisted_browser_data(data)) {
-        Ok(Value::Object(map)) => map,
-        Ok(_) => return Err(fail(&"the state isn't an object")),
-        Err(error) => return Err(fail(&error)),
-    };
-    document.insert("version".into(), VERSION.into());
-    // A missing table means the document predates stable pin IDs. An empty one means every
-    // pin is intentionally unbound, even if an ordinary tab happens to share its address.
-    document
-        .entry("pinTabs")
-        .or_insert_with(|| Value::Object(Default::default()));
-    let text = serde_json::to_vec(&document).map_err(|error| fail(&error))?;
-    crate::disk::replace_file(file, &text).map_err(|error| fail(&error))
+    })?;
+    Ok(bytes)
 }
 
 /// Saves the newest state when it changed since the last save. `saving` is held throughout, so a slower save of an
@@ -204,16 +313,20 @@ fn save_if_changed(
     file: &Path,
 ) -> Result<(), StoreError> {
     let _saving = lock(saving);
-    let (data, revision) = {
+    let (bytes, revision) = {
         let state = lock(state);
         if state.revision == state.saved_revision {
             return Ok(());
         }
-        (state.data.clone(), state.revision)
+        let bytes = serialize_document(&state.data, state.last_saved_bytes)?;
+        (bytes, state.revision)
     };
-    write(file, &data)?;
+    crate::disk::replace_file(file, &bytes).map_err(|error| StoreError::Save {
+        reason: error.to_string(),
+    })?;
     let mut state = lock(state);
     state.saved_revision = state.saved_revision.max(revision);
+    state.last_saved_bytes = bytes.len();
     Ok(())
 }
 
@@ -251,6 +364,12 @@ impl BrowserStore {
     pub(crate) fn snapshot(&self) -> BrowserData {
         lock(&self.state).data.clone()
     }
+
+    /// Reads the state and its current revision under the store lock without cloning `BrowserData`.
+    pub(crate) fn read_state<R>(&self, read: impl FnOnce(&BrowserData, u64) -> R) -> R {
+        let state = lock(&self.state);
+        read(&state.data, state.revision)
+    }
 }
 
 #[uniffi::export]
@@ -271,6 +390,7 @@ impl BrowserStore {
             data,
             revision: 0,
             saved_revision: 0,
+            last_saved_bytes: 0,
             trails: HashMap::new(),
         };
         state.record_visit();
@@ -299,6 +419,7 @@ impl BrowserStore {
         Arc::new(Self {
             feeds: super::feeds::Feeds::new(&file),
             sites: crate::input::discovery::SiteShortcuts::open(file.parent()),
+            search_cache: Mutex::new(Default::default()),
             state,
             file,
             saving,
@@ -317,9 +438,9 @@ impl BrowserStore {
     pub fn dispatch(&self, action: Action) -> bool {
         let revision = {
             let mut state = lock(&self.state);
-            let Some(next) = super::grid::reduce(&state.data, &action) else {
+            if !super::grid::apply_in_place(&mut state.data, &action) {
                 return false;
-            };
+            }
             if state
                 .latest_close
                 .upgrade()
@@ -331,7 +452,6 @@ impl BrowserStore {
                 self.sites.clear(Some(id));
                 self.feeds.clear(id);
             }
-            state.data = next;
             state.did_change();
             state.revision
         };
@@ -357,10 +477,9 @@ impl BrowserStore {
             else {
                 return false;
             };
-            let Some(next) = reduce(&state.data, &Action::ActivateTab { id, now }) else {
+            if !apply_in_place(&mut state.data, &Action::ActivateTab { id, now }) {
                 return false;
-            };
-            state.data = next;
+            }
             state.did_change();
             state.revision
         };
@@ -971,35 +1090,39 @@ impl BrowserStore {
     /// nothing changes when "start page after" is off, Bay never left, it wasn't away long enough, or the start page
     /// is showing already.
     pub fn start_fresh(&self, now: i64, new_tab_id: String) -> bool {
-        let data = self.snapshot();
-        let (Some(hours), Some(left)) = (data.preferences.start_page_after_hours, data.left_at)
-        else {
-            return false;
+        let action = {
+            let state = lock(&self.state);
+            let data = &state.data;
+            let (Some(hours), Some(left)) = (data.preferences.start_page_after_hours, data.left_at)
+            else {
+                return false;
+            };
+            if now - left < hours * 60 * 60 * 1000 {
+                return false;
+            }
+            if data
+                .tabs
+                .iter()
+                .any(|tab| tab.id == data.active_tab_id && tab.url.is_empty())
+            {
+                return false;
+            }
+            match data
+                .tabs
+                .iter()
+                .find(|tab| tab.url.is_empty() && !tab.private)
+            {
+                Some(empty) => Action::ActivateTab {
+                    id: empty.id.clone(),
+                    now,
+                },
+                None => Action::NewTab {
+                    tab: create_tab(&new_tab_id, now, "", false, &data.active_space_id),
+                    background: false,
+                },
+            }
         };
-        if now - left < hours * 60 * 60 * 1000 {
-            return false;
-        }
-        if data
-            .tabs
-            .iter()
-            .any(|tab| tab.id == data.active_tab_id && tab.url.is_empty())
-        {
-            return false;
-        }
-        match data
-            .tabs
-            .iter()
-            .find(|tab| tab.url.is_empty() && !tab.private)
-        {
-            Some(empty) => self.dispatch(Action::ActivateTab {
-                id: empty.id.clone(),
-                now,
-            }),
-            None => self.dispatch(Action::NewTab {
-                tab: create_tab(&new_tab_id, now, "", false, &data.active_space_id),
-                background: false,
-            }),
-        };
+        self.dispatch(action);
         true
     }
 }
@@ -1464,5 +1587,109 @@ mod tests {
             fs::read_to_string(dir.join(STATE_FILE)).unwrap(),
             "{ not json"
         );
+    }
+
+    #[test]
+    fn streaming_document_serialization_matches_legacy_persisted_json() {
+        use super::super::model::{DownloadEvent, DownloadEventState, persisted_browser_data};
+
+        let reference_doc = |data: &BrowserData| -> Value {
+            let mut document = match serde_json::to_value(persisted_browser_data(data)) {
+                Ok(Value::Object(map)) => map,
+                other => panic!("expected JSON object, got {other:?}"),
+            };
+            document.insert("version".into(), VERSION.into());
+            document
+                .entry("pinTabs")
+                .or_insert_with(|| Value::Object(Default::default()));
+            Value::Object(document)
+        };
+
+        let assert_equiv = |label: &str, data: &BrowserData| {
+            let bytes = serialize_document(data, 0).unwrap();
+            let actual: Value = serde_json::from_slice(&bytes).unwrap();
+            let expected = reference_doc(data);
+            assert_eq!(actual, expected, "JSON mismatch for {label}");
+            let actual_favs: Vec<&String> =
+                actual["favicons"].as_object().unwrap().keys().collect();
+            let expected_favs: Vec<&String> =
+                expected["favicons"].as_object().unwrap().keys().collect();
+            assert_eq!(
+                actual_favs, expected_favs,
+                "favicon order mismatch for {label}"
+            );
+        };
+
+        // 1. Fresh state (empty pinTabs must still be serialized)
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 5);
+        assert_equiv("fresh", &store.snapshot());
+
+        // 2. Populated state with private active tab, private download, pairs, groups, pinTabs, linkRoutes, favicons
+        store.dispatch(Action::NewTab {
+            tab: tab("t2", "https://two.example/"),
+            background: false,
+        });
+        store.dispatch(Action::NewTab {
+            tab: tab("t3", "https://three.example/"),
+            background: false,
+        });
+        store.dispatch(Action::PinSite {
+            tab_id: "t2".into(),
+            pin_id: "pin-2".into(),
+            kind: PinKind::Essential,
+            folder_id: None,
+        });
+        store.dispatch(Action::PairTabs {
+            left_id: "t2".into(),
+            right_id: "t3".into(),
+        });
+        store.dispatch(Action::NewTab {
+            tab: tab("t4", "https://four.example/"),
+            background: false,
+        });
+        store.dispatch(Action::GroupTabs {
+            ids: vec!["t3".into(), "t4".into()],
+            group_id: "g1".into(),
+            title: "Stack".into(),
+            color: SpaceColor::Blue,
+            collapsed: true,
+        });
+        store.set_space_route("example.org".into(), Some(PERSONAL_SPACE_ID.into()));
+        for host in ["z.example", "a.example", "m.example"] {
+            store.dispatch(Action::Favicon {
+                host: host.into(),
+                uri: Some(format!("file:///fav/{host}.png")),
+            });
+        }
+        for (id, private) in [("dl-pub", false), ("dl-priv", true)] {
+            store.dispatch(Action::Download {
+                update: DownloadEvent {
+                    id: id.into(),
+                    url: "https://two.example/f.zip".into(),
+                    filename: "f.zip".into(),
+                    state: DownloadEventState::Finished,
+                    received: 5,
+                    total: 5,
+                    path: Some("file:///f.zip".into()),
+                    error: None,
+                    waiting: None,
+                    private,
+                    profile: Some("p".into()),
+                },
+                now: 20,
+            });
+        }
+        assert_equiv("populated-no-private-tabs", &store.snapshot());
+
+        // Now add a private tab and make it active (triggers private tab filtering + activeTabId fallback)
+        store.dispatch(Action::NewTab {
+            tab: BrowserTab {
+                private: true,
+                ..tab("secret", "https://secret.example/")
+            },
+            background: false,
+        });
+        assert_equiv("populated-with-private-active-tab", &store.snapshot());
     }
 }
