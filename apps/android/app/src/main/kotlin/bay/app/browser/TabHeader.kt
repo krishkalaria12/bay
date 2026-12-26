@@ -32,7 +32,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
+import bay.core.BrowserTab
 import bay.core.PinKind
+import bay.core.ReadingPage
+import bay.core.ReadingProgress
 import bay.design.ActionRow
 import bay.design.BarSize
 import bay.design.BayIcon
@@ -220,17 +223,25 @@ private fun SpaceChoices(
     ActionRow(strings.t("bar.settings"), "tab-switcher-settings", icon = BayIcon.SETTINGS) { choose(onSettings) }
 }
 
+internal fun continueReadingTabs(tabs: List<BrowserTab>, reading: ReadingProgress): List<Pair<BrowserTab, Int>> {
+    val pages = tabs.map { ReadingPage(it.id, it.url, it.private) }
+    return reading.percents(pages, unfinishedOnly = true)
+        .mapIndexedNotNull { index, percent -> if (percent > 0) tabs[index] to percent else null }
+        .sortedByDescending { (tab, _) -> tab.lastVisit }
+        .take(3)
+}
+
 /** Pages left part of the way through, and whether Bay keeps how far. */
 @Composable
 private fun ReadingChoices(browser: BrowserModel, strings: Strings, onDone: () -> Unit) {
-    val unfinished = browser.app.tabs.filter { browser.readingPercent(it, unfinishedOnly = true) > 0 }
+    val unfinished = continueReadingTabs(browser.app.tabs, browser.app.reading)
     if (unfinished.isNotEmpty()) {
         BayText(strings.t("reading.continue"), Modifier.padding(horizontal = Space.lg, vertical = Space.sm),
             variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
-        unfinished.sortedByDescending { it.lastVisit }.take(3).forEach { tab ->
+        unfinished.forEach { (tab, percent) ->
             ActionRow(
                 tab.title.ifEmpty { displayUrl(tab.url) }, "reading-continue-${tab.id}",
-                detail = strings.t("reading.percent", mapOf("percent" to "${browser.readingPercent(tab)}")),
+                detail = strings.t("reading.percent", mapOf("percent" to "$percent")),
             ) {
                 onDone()
                 browser.continueReading(tab)
