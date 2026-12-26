@@ -84,7 +84,7 @@ struct LibraryDrawer: View {
       let width = min(area.size.width * Self.share, Self.maxWidth)
       ZStack(alignment: .trailing) {
         if browser.drawerOpen {
-          Color.black.opacity(0.45)
+          Paint.overPicture
             .contentShape(Rectangle())
             .onTapGesture(perform: browser.closeDrawer)
             .accessibilityElement()

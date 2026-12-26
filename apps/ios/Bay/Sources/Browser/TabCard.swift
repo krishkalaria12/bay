@@ -86,7 +86,7 @@ struct TabCard: View {
               if percent > 0 {
                 Capsule().fill(BayColor.accent)
                   .frame(width: (width - 2 * Space.md) * CGFloat(percent) / 100, height: 3)
-                  .background(Color.black.opacity(0.12), in: Capsule())
+                  .background(Paint.progressTrack, in: Capsule())
                   .padding(Space.md)
                   .allowsHitTesting(false)
               }
@@ -101,7 +101,7 @@ struct TabCard: View {
             .overlay {
               if cardDrag.target == .card(tab.id) {
                 RoundedRectangle(cornerRadius: Radius.tile).fill(BayColor.accent.opacity(0.26))
-                  .overlay(Image(systemName: "square.stack.fill").font(.title).foregroundColor(.white).elevation(.floating))
+                  .overlay(Image(systemName: "square.stack.fill").font(.title).foregroundColor(Paint.onColor).elevation(.floating))
               }
             }
         }
@@ -131,15 +131,15 @@ struct TabCard: View {
         if selecting {
           if tab.pickable {
             Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-              .font(.title2).foregroundColor(marked ? BayColor.accent : .white)
-              .background(Color.black.opacity(0.42), in: Circle())
+              .font(.title2).foregroundColor(marked ? BayColor.accent : Paint.onColor)
+              .background(Paint.overPicture, in: Circle())
               .padding(Space.sm).allowsHitTesting(false).accessibilityHidden(true)
           }
         } else {
           Button { dismiss(archive: false) } label: {
-            BayIconView(.close, size: 12, color: .white)
+            BayIconView(.close, size: 12, color: Paint.onColor)
               .frame(width: 24, height: 24)
-              .background(Color.black.opacity(0.45), in: Circle())
+              .background(Paint.overPicture, in: Circle())
               .padding(6)
               // The badge stays small in the card's corner; the finger gets the room beside it.
               .frame(width: BarSize.target, height: BarSize.target, alignment: .topTrailing)

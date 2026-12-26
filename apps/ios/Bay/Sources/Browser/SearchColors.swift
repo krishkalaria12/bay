@@ -23,6 +23,6 @@ struct ScopeColors {
     let red = Double((value >> 16) & 0xFF), green = Double((value >> 8) & 0xFF), blue = Double(value & 0xFF)
     fill = Color(RGBA(red, green, blue))
     light = !isDarkColor(red: red, green: green, blue: blue)
-    ink = light ? .black : .white
+    ink = Paint.ground(dark: light)
   }
 }

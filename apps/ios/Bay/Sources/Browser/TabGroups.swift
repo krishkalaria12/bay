@@ -192,7 +192,7 @@ struct TabGroupEditor: View {
         ForEach(spaceColors(), id: \.self) { choice in
           Button { color = choice } label: {
             Circle().fill(spaceColor(choice)).frame(width: 28, height: 28)
-              .overlay { if color == choice { BayIconView(.check, size: IconSize.inline, color: .white) } }
+              .overlay { if color == choice { BayIconView(.check, size: IconSize.inline, color: Paint.onColor) } }
               .frame(maxWidth: .infinity, minHeight: 44)
           }
           .buttonStyle(.pressFeedback)

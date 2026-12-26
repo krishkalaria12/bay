@@ -128,6 +128,6 @@ private struct TabStackCard: View {
     .frame(width: size.width, height: size.height)
     .clipShape(shape)
     .overlay(shape.stroke(BayColor.foreground.opacity(0.18), lineWidth: 1))
-    .shadow(color: .black.opacity(0.25), radius: 1.5, y: 1)
+    .shadow(color: Paint.cardShadow, radius: 1.5, y: 1)
   }
 }

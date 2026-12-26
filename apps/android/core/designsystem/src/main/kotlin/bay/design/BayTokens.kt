@@ -146,6 +146,20 @@ val DarkColors = BayColors(
     hairline = Color(0x1AFFFFFF),
 )
 
+object SpaceTint {
+    val gray = Color(0xFF9CA3AF)
+    val blue = Color(0xFF3B82F6)
+    val green = Color(0xFF22C55E)
+    val orange = Color(0xFFF97316)
+    val red = Color(0xFFEF4444)
+    val violet = Color(0xFF8B5CF6)
+}
+
+object LetterTile {
+    val letter = Color(0xFF26313D)
+    val tints = listOf(Color(0xFFDCE8F5), Color(0xFFF3E2D6), Color(0xFFE3EEDF), Color(0xFFECE1F2), Color(0xFFF5E9C9), Color(0xFFDDEEEE))
+}
+
 /** Private's own colours, the same in both themes: on its bar, search and cards. */
 object PrivateColor {
     val surface = Color(0xFF171717)

@@ -145,6 +145,20 @@ public enum BayColor {
   public static let hairline = Color(light: RGBA(0, 0, 0, 0.1), dark: RGBA(255, 255, 255, 0.1))
 }
 
+public enum SpaceTint {
+  public static let gray = Color(RGBA(156, 163, 175, 1))
+  public static let blue = Color(RGBA(59, 130, 246, 1))
+  public static let green = Color(RGBA(34, 197, 94, 1))
+  public static let orange = Color(RGBA(249, 115, 22, 1))
+  public static let red = Color(RGBA(239, 68, 68, 1))
+  public static let violet = Color(RGBA(139, 92, 246, 1))
+}
+
+public enum LetterTile {
+  public static let letter = Color(RGBA(38, 49, 61, 1))
+  public static let tints = [Color(RGBA(220, 232, 245, 1)), Color(RGBA(243, 226, 214, 1)), Color(RGBA(227, 238, 223, 1)), Color(RGBA(236, 225, 242, 1)), Color(RGBA(245, 233, 201, 1)), Color(RGBA(221, 238, 238, 1))]
+}
+
 /// Private's own colours, the same in both themes: on its bar, search and cards.
 public enum PrivateColor {
   public static let surface = Color(RGBA(23, 23, 23, 1))

@@ -5,12 +5,12 @@ import SwiftUI
 /// A space's colour: its glyph, its dot in the bar and the wash at the top of its page.
 func spaceColor(_ color: SpaceColor) -> Color {
   switch color {
-  case .gray: return Color(RGBA(0x9C, 0xA3, 0xAF))
-  case .blue: return Color(RGBA(0x3B, 0x82, 0xF6))
-  case .green: return Color(RGBA(0x22, 0xC5, 0x5E))
-  case .orange: return Color(RGBA(0xF9, 0x73, 0x16))
-  case .red: return Color(RGBA(0xEF, 0x44, 0x44))
-  case .violet: return Color(RGBA(0x8B, 0x5C, 0xF6))
+  case .gray: return SpaceTint.gray
+  case .blue: return SpaceTint.blue
+  case .green: return SpaceTint.green
+  case .orange: return SpaceTint.orange
+  case .red: return SpaceTint.red
+  case .violet: return SpaceTint.violet
   }
 }
 
@@ -32,7 +32,7 @@ struct SpaceGlyph: View {
       } else {
         Text(verbatim: String(name.trimmingCharacters(in: .whitespaces).first ?? "•").uppercased())
           .font(.system(size: size * 0.5, weight: .bold))
-          .foregroundColor(.white)
+          .foregroundColor(Paint.onColor)
           .frame(width: size, height: size)
           .background(spaceColor(space.color), in: RoundedRectangle(cornerRadius: size * 0.3, style: .continuous))
       }

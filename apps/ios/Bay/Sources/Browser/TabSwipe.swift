@@ -286,7 +286,7 @@ private struct GivesWay<Backdrop: View>: ViewModifier {
     let progress = swipe.progress(at: travel.value)
     content
       .background { if swipe.incoming != nil { backdrop } }
-      .overlay(Color.black.opacity(TabSwipe.dim * progress).allowsHitTesting(false))
+      .overlay(Paint.dim.opacity(TabSwipe.dim * progress).allowsHitTesting(false))
       .scaleEffect(1 - TabSwipe.shrink * progress)
       .offset(x: swipe.incoming == nil ? travel.value : travel.value * TabSwipe.pageSpeed)
   }

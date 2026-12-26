@@ -150,6 +150,15 @@ public enum BayColor {
 ${lines(tokens.colors, ([name, value]) => `  public static let ${camel(name)} = Color(light: ${swiftRgba(color(value.light))}, dark: ${swiftRgba(color(value.dark))})`)}
 }
 
+public enum SpaceTint {
+${lines(tokens.spaceTint, ([name, value]) => `  public static let ${name} = Color(${swiftRgba(hex(value))})`)}
+}
+
+public enum LetterTile {
+  public static let letter = Color(${swiftRgba(hex(tokens.letterTile.letter))})
+  public static let tints = [${tokens.letterTile.tints.map((value) => `Color(${swiftRgba(hex(value))})`).join(", ")}]
+}
+
 /// Private's own colours, the same in both themes: on its bar, search and cards.
 public enum PrivateColor {
 ${lines(tokens.private, ([name, value]) => `  public static let ${name} = Color(${swiftRgba(hex(value))})`)}
@@ -299,6 +308,15 @@ ${lines(tokens.colors, ([name, value]) => `    ${camel(name)} = Color(${argb(col
 val DarkColors = BayColors(
 ${lines(tokens.colors, ([name, value]) => `    ${camel(name)} = Color(${argb(color(value.dark))}),`)}
 )
+
+object SpaceTint {
+${lines(tokens.spaceTint, ([name, value]) => `    val ${name} = Color(${argb(hex(value))})`)}
+}
+
+object LetterTile {
+    val letter = Color(${argb(hex(tokens.letterTile.letter))})
+    val tints = listOf(${tokens.letterTile.tints.map((value) => `Color(${argb(hex(value))})`).join(", ")})
+}
 
 /** Private's own colours, the same in both themes: on its bar, search and cards. */
 object PrivateColor {

@@ -34,22 +34,6 @@ object Paint {
     fun ink(dark: Boolean) = ground(!dark)
 }
 
-/** The tiles of sites without an icon, picked by the site's name, and the letter on them. */
-object LetterTile {
-    val tints = listOf(0xFFDCE8F5, 0xFFF3E2D6, 0xFFE3EEDF, 0xFFECE1F2, 0xFFF5E9C9, 0xFFDDEEEE).map { Color(it) }
-    val letter = Color(0xFF26313D)
-}
-
-/** The colors a space can have: its sign, its dot in the bar and the wash at the top of its page. */
-object SpaceTint {
-    val gray = Color(0xFF9CA3AF)
-    val blue = Color(0xFF3B82F6)
-    val green = Color(0xFF22C55E)
-    val orange = Color(0xFFF97316)
-    val red = Color(0xFFEF4444)
-    val violet = Color(0xFF8B5CF6)
-}
-
 /** A color written as `#RRGGBB`, or null when it's written any other way. */
 fun hexColor(hex: String): Color? =
     hex.takeIf { it.length == 7 && it.startsWith("#") }?.drop(1)?.toLongOrNull(16)?.let { Color(0xFF000000 or it) }

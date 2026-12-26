@@ -181,7 +181,7 @@ struct SearchField: View {
       .padding(.trailing, Space.md)
       .frame(height: 32)
       .background(colors?.fill ?? (privately ? PrivateColor.fill : BayColor.background), in: Capsule())
-      .overlay(Capsule().stroke(Color.black.opacity(edged ? 0.1 : 0), lineWidth: 1))
+      .overlay { if edged { Capsule().stroke(BayColor.hairline, lineWidth: 1) } }
     }
     .buttonStyle(.plain)
     .padding(.leading, Space.sm)
@@ -201,7 +201,7 @@ struct SearchField: View {
     typed.foregroundColor = .clear
     var rest = AttributedString(completion)
     rest.foregroundColor = text
-    rest.backgroundColor = privately ? Color.white.opacity(0.18) : BayColor.accent.opacity(0.22)
+    rest.backgroundColor = privately ? PrivateColor.muted.opacity(0.3) : BayColor.accent.opacity(0.22)
     return typed + rest
   }
 

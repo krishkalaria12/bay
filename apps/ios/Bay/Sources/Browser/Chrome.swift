@@ -111,11 +111,6 @@ struct SiteIcon: View {
   /// Already on a tile of its own (a pin): the icon or the letter alone.
   var bare = false
 
-  private static let tints: [RGBA] = [
-    RGBA(0xDC, 0xE8, 0xF5), RGBA(0xF3, 0xE2, 0xD6), RGBA(0xE3, 0xEE, 0xDF), RGBA(0xEC, 0xE1, 0xF2), RGBA(0xF5, 0xE9, 0xC9),
-    RGBA(0xDD, 0xEE, 0xEE),
-  ]
-
   var body: some View {
     let host = hostOf(url: url)
     Group {
@@ -146,7 +141,7 @@ struct SiteIcon: View {
     .accessibilityHidden(true)
   }
 
-  private var tile: Color { scheme == .dark ? Color(RGBA(0x2C, 0x2C, 0x2E)) : .white }
+  private var tile: Color { scheme == .dark ? BayColor.surfaceSecondary : BayColor.surface }
 
   @ViewBuilder private func monogram(_ host: String) -> some View {
     let letter = host.first(where: { $0.isLetter || $0.isNumber }).map { String($0).uppercased() } ?? "•"
@@ -155,9 +150,9 @@ struct SiteIcon: View {
         .frame(width: size, height: size)
     } else {
       let hash = host.unicodeScalars.reduce(Int32(0)) { ($0 &* 31) &+ Int32(truncatingIfNeeded: $1.value) }
-      Text(verbatim: letter).font(.system(size: size * 0.48, weight: .semibold)).foregroundColor(Color(RGBA(0x26, 0x31, 0x3D)))
+      Text(verbatim: letter).font(.system(size: size * 0.48, weight: .semibold)).foregroundColor(LetterTile.letter)
         .frame(width: size, height: size)
-        .background(Color(Self.tints[Int(hash.magnitude) % Self.tints.count]), in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
+        .background(LetterTile.tints[Int(hash.magnitude) % LetterTile.tints.count], in: RoundedRectangle(cornerRadius: size * 0.28, style: .continuous))
     }
   }
 }
@@ -189,7 +184,7 @@ struct WallpaperView: View {
   var body: some View {
     Group {
       if id == .photo, let photo = app.wallpaperPhoto {
-        let paper = photo.contrast.darkSurface ? Color.black : Color.white
+        let paper = Paint.ground(dark: photo.contrast.darkSurface)
         paper.overlay(
           Image(uiImage: photo.image).resizable().scaledToFill()
             .opacity(1 - Double(photo.contrast.wash))

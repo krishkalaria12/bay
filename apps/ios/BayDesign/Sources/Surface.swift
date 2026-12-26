@@ -1,5 +1,18 @@
 import SwiftUI
 
+/// Marks over photos and custom colours keep the same contrast in either appearance.
+public enum Paint {
+  public static let onColor = Color.white
+  public static let overPicture = Color.black.opacity(0.45)
+  public static let progressTrack = Color.black.opacity(0.12)
+  public static let cardShadow = Color.black.opacity(0.25)
+  public static let knob = Color.white
+  public static let knobShade = Color.black.opacity(0.18)
+  public static let dim = Color.black
+
+  public static func ground(dark: Bool) -> Color { dark ? .black : .white }
+}
+
 extension View {
   /// The shadow under something that floats; none while `shown` is false (a row nobody has picked up).
   public func elevation(_ elevation: Elevation, shown: Bool = true) -> some View {
