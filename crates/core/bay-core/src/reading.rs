@@ -1,5 +1,6 @@
 //! Local, bounded reading positions. Tabs keep their own trail even for repeated visits to the same URL.
 //! Keys contain a digest of the tab and address. We never save page text, HTML, titles or raw addresses.
+use std::collections::HashMap;
 use std::fs;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, mpsc};
@@ -30,6 +31,23 @@ struct Position {
     row: Option<u32>,
     offset: f64,
     article: bool,
+}
+
+impl Position {
+    fn percent(&self, unfinished_only: bool) -> i32 {
+        if self.fraction == 0.0 || (unfinished_only && (!self.article || self.fraction >= 0.98)) {
+            return 0;
+        }
+        (self.fraction * 100.0).round().clamp(1.0, 100.0) as i32
+    }
+}
+
+/// Only the fields needed to match a tab to its current reading position.
+#[derive(uniffi::Record)]
+pub struct ReadingPage {
+    pub tab_id: String,
+    pub url: String,
+    pub private_tab: bool,
 }
 
 #[derive(Deserialize)]
@@ -329,11 +347,33 @@ impl ReadingProgress {
         let Some(mark) = state.marks.iter().rev().find(|m| m.page == page) else {
             return 0;
         };
-        let pos = &mark.position;
-        if pos.fraction == 0.0 || (unfinished_only && (!pos.article || pos.fraction >= 0.98)) {
-            return 0;
+        mark.position.percent(unfinished_only)
+    }
+
+    /// One percentage per page, in input order, from a single snapshot of saved progress.
+    pub fn percents(&self, pages: Vec<ReadingPage>, unfinished_only: bool) -> Vec<i32> {
+        let state = self.state();
+        if state.disabled || state.marks.is_empty() {
+            return vec![0; pages.len()];
         }
-        (pos.fraction * 100.0).round().clamp(1.0, 100.0) as i32
+        // The newest entry wins even when its zero hides an earlier unfinished article.
+        let mut latest = HashMap::with_capacity(state.marks.len());
+        for mark in &state.marks {
+            latest.insert(mark.page.clone(), mark.position.percent(unfinished_only));
+        }
+        drop(state);
+        pages
+            .iter()
+            .map(|page| {
+                if page.private_tab {
+                    return 0;
+                }
+                latest
+                    .get(&page_key(&page.tab_id, &page.url))
+                    .copied()
+                    .unwrap_or(0)
+            })
+            .collect()
     }
 }
 
@@ -502,6 +542,46 @@ mod tests {
         reading.set_enabled(true);
         assert!(!reading.observe("space", "tab", URL, false, &mark.to_string()));
         assert_eq!(options(&reading)["saved"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn batch_matches_individual_pages_in_order_including_hidden_history() {
+        let reading = ReadingProgress::new(String::new());
+        let page = |tab: &str, url: &str, private_tab| ReadingPage {
+            tab_id: tab.into(),
+            url: url.into(),
+            private_tab,
+        };
+        let pages = || {
+            vec![
+                page("tab", URL, false),
+                page("tiny", URL, true),
+                page("tiny", URL, false),
+                page("tab", "https://example.test/other", false),
+                page("tab", URL, false),
+            ]
+        };
+        assert!(reading.percents(vec![], true).is_empty());
+        assert_eq!(reading.percents(pages(), true), [0; 5]);
+        assert!(reading.observe("s", "tiny", URL, false, &report("a", 0.001, true)));
+        assert!(reading.observe("s", "tab", URL, false, &report("a", 0.34, true)));
+        for (fraction, article, percent, unfinished) in [
+            (0.979, true, 98, 98),
+            (0.98, true, 98, 0),
+            (0.42, false, 42, 0),
+            (0.0, true, 0, 0),
+        ] {
+            assert!(reading.observe("s", "tab", URL, false, &report("b", fraction, article)));
+            for (only, expected) in [(false, percent), (true, unfinished)] {
+                assert_eq!(reading.percent("tab", URL, false, only), expected);
+                assert_eq!(
+                    reading.percents(pages(), only),
+                    [expected, 0, 1, 0, expected]
+                );
+            }
+        }
+        reading.set_enabled(false);
+        assert_eq!(reading.percents(pages(), false), [0; 5]);
     }
 
     #[test]
