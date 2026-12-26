@@ -76,21 +76,36 @@ impl BrowserStore {
     pub fn space_summaries(&self) -> Vec<SpaceSummary> {
         self.read(|data| {
             let bound: HashSet<&String> = data.pin_tabs.values().collect();
-            data.spaces
+            let pages = data
+                .tabs
                 .iter()
-                .map(|space| SpaceSummary {
-                    space: space.clone(),
-                    tabs: data
-                        .tabs
-                        .iter()
-                        .filter(|tab| {
-                            tab.space_id == space.id
-                                && !tab.url.is_empty()
-                                && !bound.contains(&tab.id)
-                        })
-                        .count() as u32,
-                })
-                .collect()
+                .filter(|tab| !tab.url.is_empty() && !bound.contains(&tab.id));
+            let mut summaries: Vec<_> = data
+                .spaces
+                .iter()
+                .cloned()
+                .map(|space| SpaceSummary { space, tabs: 0 })
+                .collect();
+            // For a handful of spaces, direct comparisons are cheaper than hashing each tab's space ID.
+            if summaries.len() <= 8 {
+                for tab in pages {
+                    for summary in &mut summaries {
+                        summary.tabs += u32::from(summary.space.id == tab.space_id);
+                    }
+                }
+            } else {
+                let mut counts = HashMap::with_capacity(summaries.len());
+                for tab in pages {
+                    *counts.entry(tab.space_id.as_str()).or_default() += 1;
+                }
+                for summary in &mut summaries {
+                    summary.tabs = counts
+                        .get(summary.space.id.as_str())
+                        .copied()
+                        .unwrap_or_default();
+                }
+            }
+            summaries
         })
     }
 
@@ -205,33 +220,61 @@ mod tests {
     }
 
     #[test]
-    fn all_spaces_counts_pages_and_a_swipe_stops_at_the_ends_and_in_private() {
+    fn summaries_count_only_open_pages_in_space_order() {
         let (_dir, store) = open();
-        create(&store, "a");
-        create(&store, "b");
+        assert_eq!(store.space_summaries()[0].tabs, 0);
         for (id, url, private) in [
             ("one", "https://one.example/", false),
             ("two", "https://two.example/", false),
             ("secret", "https://secret.example/", true),
         ] {
-            store.dispatch(Action::NewTab {
-                tab: create_tab(id, 2, url, private, "b"),
+            assert!(store.dispatch(Action::NewTab {
+                tab: create_tab(id, 2, url, private, HOME),
                 background: true,
-            });
+            }));
         }
-        store.dispatch(Action::PinSite {
+        assert!(store.dispatch(Action::PinSite {
             tab_id: "two".into(),
             pin_id: "pin".into(),
             kind: PinKind::Row,
             folder_id: None,
-        });
-        let counts: Vec<_> = store
-            .space_summaries()
-            .into_iter()
-            .map(|summary| (summary.space.id, summary.tabs))
-            .collect();
-        assert_eq!(counts, [(HOME.into(), 0), ("a".into(), 0), ("b".into(), 1)]);
+        }));
+        assert_eq!(store.space_summaries()[0].tabs, 1);
 
+        assert!(create(&store, "a"));
+        assert!(create(&store, "b"));
+        for id in ["three", "four"] {
+            assert!(store.dispatch(Action::NewTab {
+                tab: create_tab(id, 3, "https://two.example/", false, "b"),
+                background: true,
+            }));
+        }
+        assert!(store.dispatch(Action::ReorderSpace {
+            id: "b".into(),
+            to: 0,
+        }));
+        // Exercise both sides of the direct-count cutoff with the same open pages.
+        for size in [8, 9] {
+            for n in store.spaces().len()..size {
+                assert!(create(&store, &format!("empty-{n}")));
+            }
+            store.show_private();
+            let summaries = store.space_summaries();
+            assert_eq!(summaries.len(), size);
+            let counts: Vec<_> = summaries[..3]
+                .iter()
+                .map(|summary| (summary.space.id.as_str(), summary.tabs))
+                .collect();
+            assert_eq!(counts, [("b", 2), (HOME, 1), ("a", 0)]);
+            assert!(summaries[3..].iter().all(|summary| summary.tabs == 0));
+        }
+    }
+
+    #[test]
+    fn a_swipe_stops_at_the_ends_and_in_private() {
+        let (_dir, store) = open();
+        create(&store, "a");
+        create(&store, "b");
         let beside = |forward| store.adjacent_space(forward).map(|space| space.id);
         assert_eq!((beside(false), beside(true)), (Some("a".into()), None));
         store.show_private();
