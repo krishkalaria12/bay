@@ -280,6 +280,18 @@ final class AppModel: ObservableObject {
     Task { [sync] in await sync.leave() }
   }
 
+  /// Deletes the pictures and saved page states of tabs that are gone from the tabs and the archive both. When the tabs
+  /// couldn't be read, everything stays.
+  func sweepClosedTabs() {
+    if case .unreadable = store.loadOutcome() { return }
+    let kept = store.tabs() + spaces.flatMap { store.archive(spaceId: $0.id).map(\.tab) }
+    let (pictures, states) = (kept.compactMap(\.snapshot), kept.map(\.id))
+    Task.detached(priority: .utility) {
+      Engine.pruneSnapshots(keeping: pictures)
+      Engine.pruneTabStates(keeping: states)
+    }
+  }
+
   // MARK: Changes
 
   fileprivate func storeChanged() {

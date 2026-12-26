@@ -291,9 +291,7 @@ final class SettingsModel: ObservableObject {
     if choice.kinds.contains(.tabs) || choice.kinds.contains(.cookies) { browser.closeAllPages() }
     let engine = app.store.clearBrowsingData(choice: choice, newTabId: UUID().uuidString, now: AppModel.now())
     if engine.reading { app.reading.clearSpace(space: nil) }
-    let open = app.store.tabs()
-    Engine.pruneSnapshots(keeping: open.compactMap(\.snapshot))
-    Engine.pruneTabStates(keeping: open.map(\.id))
+    app.sweepClosedTabs()
     Task {
       do {
         // A suspended tab's list of pages is history, and its typed text is site data.

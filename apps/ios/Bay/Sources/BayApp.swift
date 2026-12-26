@@ -122,6 +122,7 @@ extension BayApp {
   private func launch() {
     guard !launched else { return }
     launched = true
+    model.sweepClosedTabs()
     let opened = model.store.startFresh(now: AppModel.now(), newTabId: UUID().uuidString)
     guard model.preferences.welcomed else {
       showWelcome()
