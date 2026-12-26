@@ -8,6 +8,27 @@ extension TabPair {
   func contains(_ id: String) -> Bool { leftId == id || rightId == id }
 
   var preferred: String { focusedRight ? rightId : leftId }
+
+  /// The same choices as canPair, in grid order, without rebuilding selectableTabs for each card.
+  static func choices(for held: String, tabs: [BrowserTab], pinTabs: [String: String], pairs: [TabPair]) -> [BrowserTab] {
+    var excluded = Set(pinTabs.values)
+    for pair in pairs {
+      excluded.insert(pair.leftId)
+      excluded.insert(pair.rightId)
+    }
+    guard !excluded.contains(held) else { return [] }
+
+    var foundHeld = false
+    var choices: [BrowserTab] = []
+    for tab in tabs where tab.pickable && !excluded.contains(tab.id) {
+      if tab.id == held {
+        foundHeld = true
+      } else {
+        choices.append(tab)
+      }
+    }
+    return foundHeld ? choices : []
+  }
 }
 
 extension BrowserModel {

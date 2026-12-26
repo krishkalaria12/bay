@@ -28,6 +28,29 @@ final class TabGridTests: XCTestCase {
     XCTAssertEqual(layout.leading(cards: 0, above: 0, room: 700), 0)
   }
 
+  func testPairChoicesKeepGridOrderAndSkipPinsEmptyCardsAndBothSidesOfPairs() {
+    let tabs = [
+      card("z"), card("pin"), card("left"), card("held"), card("empty", url: ""),
+      card("right"), card("a"),
+    ]
+    let pair = TabPair(spaceId: "", leftId: "left", rightId: "right", focusedRight: false, ratio: 0.5)
+    let choices = TabPair.choices(for: "held", tabs: tabs, pinTabs: ["site": "pin"], pairs: [pair])
+    XCTAssertEqual(choices.map(\.id), ["z", "a"])
+  }
+
+  func testPairChoicesRequireTheHeldCardToStillBeSelectableAndUnpaired() {
+    let tabs = [card("other"), card("pin"), card("empty", url: ""), card("left"), card("right")]
+    let pair = TabPair(spaceId: "", leftId: "left", rightId: "right", focusedRight: false, ratio: 0.5)
+    for held in ["missing", "pin", "empty", "left", "right", "other"] {
+      XCTAssertTrue(TabPair.choices(for: held, tabs: tabs, pinTabs: ["site": "pin"], pairs: [pair]).isEmpty, held)
+    }
+  }
+
+  private func card(_ id: String, url: String = "https://example.org/") -> BrowserTab {
+    BrowserTab(
+      id: id, url: url, title: id, favicon: nil, createdAt: 0, lastVisit: 0, snapshot: nil, private: false, spaceId: "", folderId: nil)
+  }
+
   func testASiteIsNamedOnlyWhenTwoTitlesMatch() {
     let tab = { (id: String, title: String, url: String) in
       BrowserTab(
