@@ -1,5 +1,7 @@
 //! The app's launch: the saved session read, migrated and loaded as lib/persist.ts `loadSession` does.
 
+use std::collections::{HashMap, HashSet};
+
 use serde_json::Value;
 
 use super::model::snapshot_tab;
@@ -80,14 +82,15 @@ impl Browser {
             self.load_downloads(dir);
             return Ok(false);
         };
-        let mut order: Vec<String> = Vec::new();
+        let mut order: Vec<String> = Vec::with_capacity(session.spaces.len());
+        let mut seen_spaces: HashSet<&str> = HashSet::with_capacity(session.spaces.len());
         for id in session
             .space_order
             .iter()
             .filter(|id| session.spaces.contains_key(*id))
             .chain(session.spaces.keys())
         {
-            if !order.contains(id) {
+            if seen_spaces.insert(id.as_str()) {
                 order.push(id.clone());
             }
         }
@@ -129,31 +132,54 @@ impl Browser {
     /// Recently Closed, one window's worth per space (where a window showed it).
     fn put_away_loose_tabs(&self, session: &mut Session) {
         let now = JsNumber(self.now());
-        let pinned = |t: &Tab| {
-            t.pinned_page()
-                || session
-                    .groups
-                    .iter()
-                    .any(|g| g.pinned && g.tab_ids.contains(&t.id))
-        };
-        let loose: Vec<&Tab> = session.tabs.iter().filter(|t| !pinned(t)).collect();
+        let pinned_group_tabs: HashSet<&str> = session
+            .groups
+            .iter()
+            .filter(|g| g.pinned)
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect();
         let mut by_space: Vec<(String, Vec<&Tab>)> = Vec::new();
-        for t in &loose {
-            match by_space.iter_mut().find(|(s, _)| *s == t.space_id) {
-                Some((_, tabs)) => tabs.push(t),
-                None => by_space.push((t.space_id.clone(), vec![t])),
+        let mut space_idx: HashMap<&str, usize> = HashMap::new();
+        for t in &session.tabs {
+            if t.pinned_page() || pinned_group_tabs.contains(t.id.as_str()) {
+                continue;
+            }
+            if let Some(&idx) = space_idx.get(t.space_id.as_str()) {
+                by_space[idx].1.push(t);
+            } else {
+                let idx = by_space.len();
+                space_idx.insert(t.space_id.as_str(), idx);
+                by_space.push((t.space_id.clone(), vec![t]));
             }
         }
-        let mut closed: Vec<ClosedWindow> = Vec::new();
+        let mut shown_by_space: HashMap<&str, &crate::model::BrowserWindow> =
+            HashMap::with_capacity(session.windows.len());
+        for w in &session.windows {
+            shown_by_space.entry(w.space_id.as_str()).or_insert(w);
+        }
+        let active_pairs: HashSet<(&str, &str)> = session
+            .windows
+            .iter()
+            .flat_map(|w| {
+                w.active_tab_ids
+                    .iter()
+                    .map(|(space, tab)| (space.as_str(), tab.as_str()))
+            })
+            .collect();
+        let first_window = session.windows.first();
+        let mut closed: Vec<ClosedWindow> = Vec::with_capacity(by_space.len());
         for (space_id, tabs) in by_space {
-            let shown_at = session
-                .windows
-                .iter()
-                .find(|w| w.space_id == space_id)
-                .or(session.windows.first());
+            let id = self.new_id("cw");
+            if !tabs.iter().any(|t| !t.url.is_empty()) {
+                continue;
+            }
+            let shown_at = shown_by_space
+                .get(space_id.as_str())
+                .copied()
+                .or(first_window);
             let entry = ClosedWindow {
                 kind: "window".to_owned(),
-                id: self.new_id("cw"),
+                id,
                 window: ClosedWindowPlacement {
                     space_id: space_id.clone(),
                     sidebar_open: shown_at.is_none_or(|w| w.sidebar_open),
@@ -167,10 +193,7 @@ impl Browser {
                     .iter()
                     .map(|t| ClosedWindowTab {
                         tab: snapshot_tab(t),
-                        active: session
-                            .windows
-                            .iter()
-                            .any(|w| w.active_tab_ids.get(&space_id) == Some(&t.id)),
+                        active: active_pairs.contains(&(space_id.as_str(), t.id.as_str())),
                         tab_id: None,
                     })
                     .collect(),
@@ -178,15 +201,112 @@ impl Browser {
                 closed_at: now,
                 extra: Default::default(),
             };
-            if entry.tabs.iter().any(|t| !t.tab.url.is_empty()) {
-                closed.push(entry);
-            }
+            closed.push(entry);
         }
         session.closed_windows.extend(closed);
         keep_last(&mut session.closed_windows, MAX_CLOSED_WINDOWS);
-        let gone: Vec<String> = loose.iter().map(|t| t.id.clone()).collect();
         session.windows.clear();
         session.window_order.clear();
-        session.tabs.retain(|t| !gone.contains(&t.id));
+        session
+            .tabs
+            .retain(|t| t.pinned_page() || pinned_group_tabs.contains(t.id.as_str()));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::model::TabGroup;
+    use crate::store::{Clock, CreateWindow, resolve_typed};
+
+    #[test]
+    fn put_away_loose_tabs_preserves_pinned_pages_pinned_groups_space_order_and_active_flags() {
+        let mut b =
+            Browser::with_clock(resolve_typed, Clock::Manual(Cell::new(1_760_000_000_000.0)));
+        let w1 = b.create_window(CreateWindow::default());
+        let s1 = b.windows[&w1].space_id.clone();
+        let s2 = b.create_space("Work", None, None, None, None);
+        let s3 = b.create_space("BlankOnly", None, None, None, None);
+        let mut sess = b.to_session();
+        sess.tabs.clear();
+        let mk_tab = |id: &str, space: &str, url: &str, pinned: bool| -> Tab {
+            serde_json::from_value(json!({
+                "id": id,
+                "windowId": w1,
+                "spaceId": space,
+                "url": url,
+                "title": id,
+                "pinned": pinned,
+                "createdAt": 1.0,
+                "lastActiveAt": 1.0,
+            }))
+            .unwrap()
+        };
+        sess.tabs = vec![
+            mk_tab("pin-1", &s1, "https://pin.test", true),
+            mk_tab("pgrp-1", &s1, "https://pgrp.test", false),
+            mk_tab("loose-s2-a", &s2, "https://s2a.test", false),
+            mk_tab("loose-s1-a", &s1, "https://s1a.test", false),
+            mk_tab("blank-s3", &s3, "", false),
+            mk_tab("loose-s2-b", &s2, "https://s2b.test", false),
+            mk_tab("unpinned-grp", &s1, "https://ug.test", false),
+        ];
+        sess.groups = vec![
+            serde_json::from_value::<TabGroup>(json!({
+                "id": "g-pinned",
+                "spaceId": s1,
+                "name": "PinnedG",
+                "collapsed": false,
+                "pinned": true,
+                "tabIds": ["pgrp-1"],
+                "createdAt": 1.0,
+            }))
+            .unwrap(),
+            serde_json::from_value::<TabGroup>(json!({
+                "id": "g-regular",
+                "spaceId": s1,
+                "name": "RegG",
+                "collapsed": false,
+                "pinned": false,
+                "tabIds": ["unpinned-grp"],
+                "createdAt": 1.0,
+            }))
+            .unwrap(),
+        ];
+        sess.windows[0]
+            .active_tab_ids
+            .insert(s2.clone(), "loose-s2-b".into());
+
+        b.put_away_loose_tabs(&mut sess);
+
+        // Only pinned page + pinned group member remain in session.tabs.
+        let kept_ids: Vec<&str> = sess.tabs.iter().map(|t| t.id.as_str()).collect();
+        assert_eq!(kept_ids, vec!["pin-1", "pgrp-1"]);
+        assert!(sess.windows.is_empty());
+        assert!(sess.window_order.is_empty());
+
+        // Closed windows preserve first-seen space order (s2 before s1) and skip blank-only s3.
+        assert_eq!(sess.closed_windows.len(), 2);
+        assert_eq!(sess.closed_windows[0].window.space_id, s2);
+        let s2_tabs: Vec<(&str, bool)> = sess.closed_windows[0]
+            .tabs
+            .iter()
+            .map(|t| (t.tab.url.as_str(), t.active))
+            .collect();
+        assert_eq!(
+            s2_tabs,
+            vec![("https://s2a.test", false), ("https://s2b.test", true)]
+        );
+        assert_eq!(sess.closed_windows[1].window.space_id, s1);
+        let s1_urls: Vec<&str> = sess.closed_windows[1]
+            .tabs
+            .iter()
+            .map(|t| t.tab.url.as_str())
+            .collect();
+        assert_eq!(s1_urls, vec!["https://s1a.test", "https://ug.test"]);
     }
 }

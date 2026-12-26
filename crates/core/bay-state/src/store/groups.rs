@@ -1,7 +1,7 @@
 //! Tab groups: making, joining, closing and keeping them together in their list (store/groups.ts and the group
 //! parts of store/tabTidying.ts).
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
 
@@ -22,19 +22,46 @@ pub struct GroupPatch {
 
 /// The groups' members, in the list's order.
 pub(crate) fn sync_group_order(groups: &mut IndexMap<String, TabGroup>, list: &TabList) {
-    let in_list: HashSet<&String> = list.tab_ids.iter().collect();
+    sync_group_order_ids(groups, &list.tab_ids);
+}
+
+/// The groups' members, in `tab_ids`'s order.
+pub(crate) fn sync_group_order_ids(groups: &mut IndexMap<String, TabGroup>, tab_ids: &[String]) {
+    if groups.is_empty() || tab_ids.is_empty() {
+        return;
+    }
+    let pos: HashMap<&str, usize> = tab_ids
+        .iter()
+        .enumerate()
+        .map(|(i, id)| (id.as_str(), i))
+        .collect();
     for g in groups.values_mut() {
-        if !g.tab_ids.iter().any(|id| in_list.contains(id)) {
+        let mut any_in_list = false;
+        let mut all_in_list = true;
+        let mut prev_pos: Option<usize> = None;
+        let mut strictly_increasing = true;
+        for id in &g.tab_ids {
+            if let Some(&p) = pos.get(id.as_str()) {
+                any_in_list = true;
+                if prev_pos.is_some_and(|prev| p <= prev) {
+                    strictly_increasing = false;
+                }
+                prev_pos = Some(p);
+            } else {
+                all_in_list = false;
+            }
+        }
+        if !any_in_list || (all_in_list && strictly_increasing) {
             continue;
         }
-        let members: HashSet<&String> = g.tab_ids.iter().collect();
-        let tab_ids: Vec<String> = list
+        let mut ordered: Vec<(usize, String)> = g
             .tab_ids
             .iter()
-            .filter(|id| members.contains(id))
-            .cloned()
+            .filter_map(|id| pos.get(id.as_str()).map(|&p| (p, id.clone())))
             .collect();
-        g.tab_ids = tab_ids;
+        ordered.sort_unstable_by_key(|(p, _)| *p);
+        ordered.dedup_by_key(|(p, _)| *p);
+        g.tab_ids = ordered.into_iter().map(|(_, id)| id).collect();
     }
 }
 
@@ -45,24 +72,78 @@ pub(crate) fn order_sections(
     groups: &IndexMap<String, TabGroup>,
     folders: &IndexMap<String, PinnedFolder>,
 ) -> Vec<String> {
-    let pinned_group: HashSet<&String> = groups
-        .values()
-        .filter(|g| g.pinned)
-        .flat_map(|g| &g.tab_ids)
-        .collect();
+    let has_pinned_group = groups.values().any(|g| g.pinned);
+    let pinned_group: HashSet<&str> = if has_pinned_group {
+        groups
+            .values()
+            .filter(|g| g.pinned)
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect()
+    } else {
+        HashSet::new()
+    };
     let rank = |id: &String| match tabs.get(id) {
         Some(t) if t.pinned => 0,
         Some(t) if t.is_row() => 1,
-        _ if pinned_group.contains(id) => 2,
+        _ if !pinned_group.is_empty() && pinned_group.contains(id.as_str()) => 2,
         _ => 3,
     };
     let mut out = ids.to_vec();
     out.sort_by_key(rank);
-    place_folders(&out, tabs, folders)
+    place_folders_owned(out, tabs, folders)
 }
 
-/// Keeps each folder's rows together, its own rows free to sit before and after its child folders.
-pub(crate) fn place_folders(
+enum FolderSlot {
+    Item(usize),
+    Child(usize),
+}
+
+fn emit_folder_level<'a>(
+    items: &[usize],
+    depth: usize,
+    tab_paths: &[Option<usize>],
+    paths: &[Vec<&'a str>],
+    out: &mut Vec<usize>,
+) {
+    let mut slots: Vec<FolderSlot> = Vec::with_capacity(items.len());
+    let mut child_idx_by_folder: HashMap<&'a str, usize> = HashMap::new();
+    let mut children: Vec<Vec<usize>> = Vec::new();
+    for &item in items {
+        let folder_at_depth = tab_paths[item].and_then(|pid| paths[pid].get(depth).copied());
+        match folder_at_depth {
+            None => slots.push(FolderSlot::Item(item)),
+            Some(fid) => {
+                if let Some(&cidx) = child_idx_by_folder.get(fid) {
+                    children[cidx].push(item);
+                } else {
+                    let cidx = children.len();
+                    child_idx_by_folder.insert(fid, cidx);
+                    children.push(vec![item]);
+                    slots.push(FolderSlot::Child(cidx));
+                }
+            }
+        }
+    }
+    for slot in slots {
+        match slot {
+            FolderSlot::Item(item) => out.push(item),
+            FolderSlot::Child(cidx) => {
+                let child = &children[cidx];
+                if child.len() == 1
+                    || !child.iter().any(|&item| {
+                        tab_paths[item].is_some_and(|pid| paths[pid].len() > depth + 1)
+                    })
+                {
+                    out.extend_from_slice(child);
+                } else {
+                    emit_folder_level(child, depth + 1, tab_paths, paths, out);
+                }
+            }
+        }
+    }
+}
+
+fn place_folders_fallback(
     ids: &[String],
     tabs: &IndexMap<String, Tab>,
     folders: &IndexMap<String, PinnedFolder>,
@@ -102,6 +183,97 @@ pub(crate) fn place_folders(
         out = place_block(&out, &block, None);
     }
     out
+}
+
+/// Computes the permutation of `ids` that keeps each folder's rows together in O(T + F).
+/// Returns `Ok(None)` if no reordering is needed, `Ok(Some(order))` for an acyclic folder tree,
+/// or `Err(())` if a corrupt parent cycle requires the legacy fallback.
+fn place_folders_order(
+    ids: &[String],
+    tabs: &IndexMap<String, Tab>,
+    folders: &IndexMap<String, PinnedFolder>,
+) -> Result<Option<Vec<usize>>, ()> {
+    if ids.len() <= 1 {
+        return Ok(None);
+    }
+    let mut tab_paths: Vec<Option<usize>> = vec![None; ids.len()];
+    let mut path_cache: HashMap<(&str, &str), usize> = HashMap::new();
+    let mut paths: Vec<Vec<&str>> = Vec::new();
+    let mut any_folder_tab = false;
+    for (idx, id) in ids.iter().enumerate() {
+        let Some(tab) = tabs.get(id) else {
+            continue;
+        };
+        let Some(folder) = tab.folder_id.as_deref().filter(|_| tab.is_row()) else {
+            continue;
+        };
+        any_folder_tab = true;
+        let cache_key = (folder, tab.space_id.as_str());
+        let pid = if let Some(&pid) = path_cache.get(&cache_key) {
+            pid
+        } else {
+            let mut path: Vec<&str> = Vec::new();
+            let mut at = Some(folder);
+            while let Some(f) = at.take() {
+                if path.contains(&f) {
+                    return Err(());
+                }
+                let parent = folders
+                    .get(f)
+                    .and_then(|x| x.parent_id.as_deref())
+                    .filter(|p| folders.get(*p).is_some_and(|x| x.space_id == tab.space_id));
+                at = parent;
+                path.push(f);
+            }
+            path.reverse();
+            let pid = paths.len();
+            paths.push(path);
+            path_cache.insert(cache_key, pid);
+            pid
+        };
+        tab_paths[idx] = Some(pid);
+    }
+    if !any_folder_tab {
+        return Ok(None);
+    }
+    let root_items: Vec<usize> = (0..ids.len()).collect();
+    let mut order = Vec::with_capacity(ids.len());
+    emit_folder_level(&root_items, 0, &tab_paths, &paths, &mut order);
+    if order.iter().enumerate().all(|(i, &idx)| i == idx) {
+        return Ok(None);
+    }
+    Ok(Some(order))
+}
+
+fn place_folders_owned(
+    ids: Vec<String>,
+    tabs: &IndexMap<String, Tab>,
+    folders: &IndexMap<String, PinnedFolder>,
+) -> Vec<String> {
+    match place_folders_order(&ids, tabs, folders) {
+        Ok(None) => ids,
+        Ok(Some(order)) => {
+            let mut slots: Vec<Option<String>> = ids.into_iter().map(Some).collect();
+            order
+                .into_iter()
+                .map(|i| slots[i].take().expect("valid permutation index"))
+                .collect()
+        }
+        Err(()) => place_folders_fallback(&ids, tabs, folders),
+    }
+}
+
+/// Keeps each folder's rows together, its own rows free to sit before and after its child folders.
+pub(crate) fn place_folders(
+    ids: &[String],
+    tabs: &IndexMap<String, Tab>,
+    folders: &IndexMap<String, PinnedFolder>,
+) -> Vec<String> {
+    match place_folders_order(ids, tabs, folders) {
+        Ok(None) => ids.to_vec(),
+        Ok(Some(order)) => order.into_iter().map(|i| ids[i].clone()).collect(),
+        Err(()) => place_folders_fallback(ids, tabs, folders),
+    }
 }
 
 /// The block together, where its first tab in the list is, or where `anchor` is.
@@ -671,5 +843,123 @@ impl Browser {
             self.closed_groups.push(entry);
             keep_last(&mut self.closed_groups, MAX_CLOSED_GROUPS);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    fn mk_row(id: &str, space: &str, folder: Option<&str>) -> (String, Tab) {
+        let t: Tab = serde_json::from_value(json!({
+            "id": id,
+            "windowId": "w1",
+            "spaceId": space,
+            "url": format!("https://{id}.test"),
+            "title": id,
+            "pinned": false,
+            "pinnedRow": true,
+            "folderId": folder,
+            "createdAt": 1.0,
+            "lastActiveAt": 1.0,
+        }))
+        .unwrap();
+        (id.to_owned(), t)
+    }
+
+    fn mk_folder(id: &str, space: &str, parent: Option<&str>) -> (String, PinnedFolder) {
+        let f: PinnedFolder = serde_json::from_value(json!({
+            "id": id,
+            "spaceId": space,
+            "name": id,
+            "collapsed": false,
+            "parentId": parent,
+            "createdAt": 1.0,
+        }))
+        .unwrap();
+        (id.to_owned(), f)
+    }
+
+    #[test]
+    fn place_folders_matches_legacy_for_nested_and_interleaved_rows() {
+        let folders: IndexMap<String, PinnedFolder> = [
+            mk_folder("f1", "s1", None),
+            mk_folder("c1", "s1", Some("f1")),
+            mk_folder("c2", "s1", Some("f1")),
+            mk_folder("g1", "s1", Some("c1")),
+            mk_folder("f2", "s1", None),
+        ]
+        .into_iter()
+        .collect();
+        let tabs: IndexMap<String, Tab> = [
+            mk_row("r0", "s1", None),
+            mk_row("f1_a", "s1", Some("f1")),
+            mk_row("r1", "s1", None),
+            mk_row("f2_a", "s1", Some("f2")),
+            mk_row("g1_a", "s1", Some("g1")),
+            mk_row("f1_b", "s1", Some("f1")),
+            mk_row("c2_a", "s1", Some("c2")),
+            mk_row("c1_a", "s1", Some("c1")),
+            mk_row("f2_b", "s1", Some("f2")),
+            mk_row("g1_b", "s1", Some("g1")),
+            mk_row("c2_b", "s1", Some("c2")),
+            mk_row("orphan_a", "s1", Some("missing")),
+            mk_row("r2", "s1", None),
+            mk_row("orphan_b", "s1", Some("missing")),
+        ]
+        .into_iter()
+        .collect();
+        let ids: Vec<String> = tabs.keys().cloned().collect();
+        let fast = place_folders(&ids, &tabs, &folders);
+        let legacy = place_folders_fallback(&ids, &tabs, &folders);
+        assert_eq!(fast, legacy);
+        assert_eq!(place_folders_owned(ids.clone(), &tabs, &folders), legacy);
+    }
+
+    #[test]
+    fn place_folders_handles_corrupt_parent_cycle_identically() {
+        let folders: IndexMap<String, PinnedFolder> = [
+            mk_folder("a", "s1", Some("b")),
+            mk_folder("b", "s1", Some("a")),
+        ]
+        .into_iter()
+        .collect();
+        let tabs: IndexMap<String, Tab> = [
+            mk_row("t1", "s1", Some("a")),
+            mk_row("t2", "s1", None),
+            mk_row("t3", "s1", Some("b")),
+            mk_row("t4", "s1", Some("a")),
+        ]
+        .into_iter()
+        .collect();
+        let ids: Vec<String> = tabs.keys().cloned().collect();
+        assert_eq!(
+            place_folders(&ids, &tabs, &folders),
+            place_folders_fallback(&ids, &tabs, &folders)
+        );
+    }
+
+    #[test]
+    fn sync_group_order_ids_orders_and_deduplicates_members() {
+        let mut groups: IndexMap<String, TabGroup> = [(
+            "g1".to_owned(),
+            serde_json::from_value(json!({
+                "id": "g1",
+                "spaceId": "s1",
+                "name": "G1",
+                "collapsed": false,
+                "pinned": false,
+                "tabIds": ["t3", "t1", "t3", "missing", "t2"],
+                "createdAt": 1.0,
+            }))
+            .unwrap(),
+        )]
+        .into_iter()
+        .collect();
+        let list: Vec<String> = ["t1", "t2", "t3"].into_iter().map(str::to_owned).collect();
+        sync_group_order_ids(&mut groups, &list);
+        assert_eq!(groups["g1"].tab_ids, vec!["t1", "t2", "t3"]);
     }
 }
