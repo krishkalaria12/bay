@@ -73,3 +73,34 @@ sys.exit(1 if Path('offline').exists() else 0)
     def test_missing_profile_stops_before_generation(self):
         (self.src / "offline").touch()
         self.assertEqual(self.build("--optimized", success=False), ["profile"])
+
+    def test_framework_freshness_checks_mac_and_shared_inputs(self):
+        check = self.root / "scripts/lib/engine-fresh.sh"
+        check.parent.mkdir()
+        shutil.copy(REPO / "scripts/lib/engine-fresh.sh", check)
+        framework = self.src / STANDARD / "Chromium Framework.framework"
+        binary = framework / "Versions/Current/Chromium Framework"
+        binary.parent.mkdir(parents=True)
+        binary.touch()
+        os.utime(binary, (100, 100))
+
+        def freshness():
+            return subprocess.run([check, framework, self.src], capture_output=True, text=True)
+
+        # Syncing the Windows/Linux host leaves the macOS binary untouched.
+        for name in ("chrome/browser/bay/gpui/gpui_window.cc", "bay/core/nn_main_delegate_desktop.cc",
+                     "bay/core/public/nncore_gpui_host.h"):
+            path = self.src / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.touch()
+        result = freshness()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        for name in ("bay/core/nn_browser.mm", "bay/filter/shared.cc", "chrome/browser/bay/BUILD.gn"):
+            with self.subTest(name=name):
+                path = self.src / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.touch()
+                result = freshness()
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn(f"{name} is newer", result.stderr)
+                path.unlink()
