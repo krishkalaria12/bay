@@ -67,6 +67,7 @@ inline constexpr Method methods[] = {
   {"BayCEF", "tabStripCommand", true, 2, 2},
   {"BayCEF", "tabStrips", true, 0, 0},
   {"BayCEF", "components", true, 0, 0},
+  {"BayCEF", "widevine", true, 1, 1},
   {"BayCEF", "setDisplayMediaPicker", true, 1, 1},
   {"BayCEF", "setAutoPictureInPicture", true, 1, 1},
   {"BayCEF", "setBoosts", true, 1, 1},

@@ -16,6 +16,13 @@ SPEC.loader.exec_module(series)
 
 
 class PlatformRoutingTests(unittest.TestCase):
+    def test_widevine_route_is_linux_only(self):
+        name = "chromium-linux-widevine.patch"
+        selected = [step.name for step in series.read_series("linux")]
+        self.assertLess(selected.index("chromium-extension-updates.patch"), selected.index(name))
+        for platform in ("mac", "win", "android"):
+            self.assertNotIn(name, {step.name for step in series.read_series(platform)})
+
     def test_crashpad_handler_patch_is_linux_only(self):
         name = "chromium-crashpad-handler-linux.patch"
         self.assertIn(name, {step.name for step in series.read_series("linux")})

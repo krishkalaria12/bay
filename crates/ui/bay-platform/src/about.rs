@@ -73,3 +73,27 @@ mod chromium {
         });
     }
 }
+
+/// Browser-wide protected playback component. An older host cannot install it.
+pub fn widevine(
+    action: &'static str,
+    done: impl FnOnce(bay_runtime::page_engines::widevine::Status) + 'static,
+) {
+    use bay_runtime::page_engines::widevine::Status;
+    #[cfg(any(target_os = "linux", feature = "chromium-host-tests"))]
+    bay_engine::chromium::services::call(
+        "BayCEF",
+        "widevine",
+        &serde_json::json!([action]),
+        move |answer| {
+            done(Status::from_host(
+                answer.ok().as_ref().and_then(|s| s.as_str()),
+            ));
+        },
+    );
+    #[cfg(not(any(target_os = "linux", feature = "chromium-host-tests")))]
+    {
+        let _ = action;
+        done(Status::Unavailable);
+    }
+}

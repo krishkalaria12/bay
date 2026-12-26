@@ -215,6 +215,21 @@ before the first Linux release. See [Installing Bay on Linux](linux-install.md) 
 The site's download page, `baybrowser.in/downloads/`, links each Linux file by version, because a Linux release is never
 GitHub's latest. After publishing, set `linuxVersion` in `apps/web/src/downloads.ts` to the new version and push `main`.
 
+### Protected playback on Linux
+
+Check a regular package and Flatpak with fresh data directories and normal sandboxing. Use the default
+Flatpak profile in a test account so Cobalt exposes the same directory Bay uses.
+
+1. Before opting in, check that the component updater makes no request to `update.googleapis.com`.
+   Try protected playback, decline the offer and verify there is still no Widevine download.
+2. Install from Settings › Advanced › Components. Check that only Widevine
+   (`oimompecagnajdejgnnjijobebaeigek`) appears in the component request. Choose Later and verify that
+   `Bay/WidevineCdm/latest-component-updated-widevine-cdm` points to the installed version.
+3. Restart from Settings. Play a licensed Widevine test stream, seek and resume. Check for both sound
+   and moving video, including on NVIDIA with Wayland. Verify the version in Settings.
+4. Remove Widevine, restart and confirm that the component stays uninstalled. Repeat on a fresh profile
+   with component updates disabled and check that Bay offers no installation.
+
 ### One-time setup
 
 1. **Signing key.** Every installed copy trusts this key from then on, so keep it backed up with the other signing files

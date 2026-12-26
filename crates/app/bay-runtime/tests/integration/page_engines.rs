@@ -506,3 +506,46 @@ fn a_carry_limits_source_cookies_and_keeps_removals_within_the_same_budget() {
     assert_eq!(plan.set.len() + plan.remove.len(), MAX_CARRIED);
     assert_eq!(plan.remove[0].name, "signed-out");
 }
+
+#[test]
+fn widevine_offers_are_scoped_to_the_focused_regular_https_page() {
+    use bay_runtime::page_engines::widevine::can_offer;
+
+    let mut s = setup(json!({}));
+    let tab = s.first();
+    s.b.ui.focused_window_id = Some(s.w.clone());
+    let background = s.open("https://other.example/", "chromium");
+    assert!(can_offer(&s.b, &tab));
+    assert!(!can_offer(&s.b, &background));
+    s.b.ui.focused_window_id = None;
+    assert!(!can_offer(&s.b, &tab));
+    s.b.ui.focused_window_id = Some(s.w.clone());
+    s.b.windows.get_mut(&s.w).unwrap().incognito = true;
+    assert!(!can_offer(&s.b, &tab));
+    s.b.windows.get_mut(&s.w).unwrap().incognito = false;
+    s.b.tabs.get_mut(&tab).unwrap().url = "http://example.com/".into();
+    assert!(!can_offer(&s.b, &tab));
+}
+
+#[test]
+fn widevine_waits_for_registration_and_keeps_external_copies_read_only() {
+    use bay_runtime::page_engines::widevine::{Action, Status};
+
+    for response in [None, Some("unavailable"), Some("unknown")] {
+        assert_eq!(Status::from_host(response).action(), Some(Action::Check));
+    }
+    for (reply, action) in [
+        ("missing", Some(Action::Install)),
+        ("failed", Some(Action::Install)),
+        ("active", Some(Action::Remove)),
+        ("external", None),
+        ("restart", Some(Action::Restart)),
+        ("removed", Some(Action::Restart)),
+    ] {
+        assert_eq!(Status::from_host(Some(reply)).action(), action);
+    }
+    for state in [Status::Installing, Status::Removing] {
+        assert!(state.busy());
+        assert_eq!(state.action(), None);
+    }
+}

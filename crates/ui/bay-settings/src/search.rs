@@ -86,6 +86,7 @@ fn id_of(found: Found) -> &'static str {
 fn offered(only: Only) -> bool {
     match only {
         Only::Mac => CURRENT.mac_integration,
+        Only::Linux => cfg!(target_os = "linux"),
         Only::AppIcon => CURRENT.app_icon,
         Only::LittleBay => CURRENT.little_bay_global,
         Only::WebKit => CURRENT.webkit_pages,

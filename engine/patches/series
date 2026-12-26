@@ -53,6 +53,7 @@ chromium win,linux chromium-context-menu-items-webui.patch
 chromium win,linux chromium-chrome-dialogs-webui.patch
 chromium win,linux chromium-bay-document-file-drop.patch
 chromium all chromium-extension-updates.patch
+chromium linux chromium-linux-widevine.patch
 chromium all chromium-extension-import.patch
 chromium all chromium-extension-window-hidden.patch
 chromium all chromium-branding.patch

@@ -276,6 +276,7 @@ impl SettingsHost for ShellHost {
             Place::Sync => sync::section(view, roles, cx),
             Place::Boosts => apps::boosts(roles, cx),
             Place::Automation => apps::automation(view, roles, cx),
+            Place::Widevine => vec![crate::page_engines::widevine::row(view, roles, cx)],
         }
     }
 

@@ -94,6 +94,22 @@ source_set("portable") {
     "//ui/gfx/codec",
     "//url",
   ]
+  if (is_linux) {
+    sources += [
+      "nn_widevine_linux.cc",
+      "nn_widevine_linux.h",
+    ]
+    deps += [
+      "//chrome/browser:browser_process",
+      "//chrome/browser/component_updater",
+      "//chrome/browser/lifetime",
+      "//chrome/common",
+      "//chrome/common:non_code_constants",
+      "//components/component_updater",
+      "//components/prefs",
+      "//components/update_client",
+    ]
+  }
   if (!is_mac) {
     sources += [
       "nn_extension_view.cc",
