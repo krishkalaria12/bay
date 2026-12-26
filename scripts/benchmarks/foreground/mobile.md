@@ -53,6 +53,21 @@ collect_android --motion > "$out/android-motion.json"
 node scripts/benchmarks/foreground/report.mjs "$out/android.json" "$out/android-motion.json"
 ```
 
+### Android Library and tab bar
+
+Run this separately after collecting the frame reports above.
+
+```sh
+(
+  cd apps/android
+  ./gradlew -PbayLab=true :app:connectedDebugAndroidTest \
+    '-Pandroid.testInstrumentationRunnerArguments.class=bay.app.LibraryPerformanceTest'
+  rg 'BayBenchmark: (Library|Toolbar)' app/build/outputs/androidTest-results/connected/debug -g 'logcat-*.txt'
+)
+```
+
+The lab starts with 100 tabs in the current Space, opens 100 History entries in the background and restores 100 archived tabs. The two timings cover the synchronous button handlers on the main thread. They exclude page loads and drawing the next frame. The test checks selection order, which page stays active, and that only the last restored page mounts. It also checks that the tab bar follows changes to Private and measures 100 reads of the tab count and recent cards with 300 unchanged tabs. Compare medians across runs on the same device and build type.
+
 ## What the tests measure
 
 Both apps use the real page host in both modes. Full mode adds the normal browser UI. Two matched repetitions alternate mode order. A cold pass is the first sequence in a fresh browser session. A warm pass repeats it with the same engine and views. This measures interaction cost after startup. The runner navigates to a fresh local path, scrolls 1,536 CSS pixels, activates the other tab, then switches Spaces. It checks the active page and scroll position before accepting samples. The clocks are CADisplayLink on iOS and Choreographer on Android. They measure main-thread frame cadence. GPU presentation time is outside the measurement. Memory samples are app-process RSS on iOS and PSS on Android. They exclude some renderer allocations and are never shown as per-tab estimates.
