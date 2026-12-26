@@ -28,7 +28,6 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
-import bay.app.settings.hexColor
 import bay.core.ReaderFont
 import bay.core.ReaderSettings
 import bay.core.readerSizeSteps
@@ -43,6 +42,7 @@ import bay.design.SectionLabel
 import bay.design.Space
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.hexColor
 import bay.design.pressFeedback
 
 private val FONTS = listOf(ReaderFont.SERIF to "reader.fontSerif", ReaderFont.SANS to "reader.fontSans", ReaderFont.MONO to "reader.fontMono")
@@ -82,19 +82,19 @@ fun ReaderPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                 val chosen = settings.theme == theme.id
                 Box(
                     Modifier.size(44.dp).testTag("reader-theme-$name")
+                        .pressFeedback { change(settings.copy(theme = theme.id)) }
                         .clearAndSetSemantics {
                             contentDescription = strings.t("reader.theme${name.replaceFirstChar { it.uppercase() }}")
                             role = Role.Button
                             selected = chosen
                         }
-                        .pressFeedback { change(settings.copy(theme = theme.id)) }
                         .border(2.dp, if (chosen) Theme.colors.accent else Color.Transparent, CircleShape),
                     contentAlignment = Alignment.Center,
                 ) {
                     Box(
-                        Modifier.size(36.dp).background(hexColor(theme.background), CircleShape).border(1.dp, Color.Gray.copy(alpha = 0.35f), CircleShape),
+                        Modifier.size(36.dp).background(hexColor(theme.background) ?: Theme.colors.fill, CircleShape).border(1.dp, Theme.colors.separator, CircleShape),
                         contentAlignment = Alignment.Center,
-                    ) { BayText("Aa", variant = TextVariant.SUBHEAD, color = hexColor(theme.text)) }
+                    ) { BayText("Aa", variant = TextVariant.SUBHEAD, color = hexColor(theme.text) ?: Theme.colors.foreground) }
                 }
             }
         }
@@ -107,13 +107,13 @@ private fun RowScope.Choice(id: String, label: String, selected: Boolean = false
     val shape = RoundedCornerShape(Radius.tile)
     Box(
         Modifier.weight(1f).heightIn(min = 44.dp).alpha(if (enabled) 1f else 0.4f).testTag(id)
+            .pressFeedback(enabled = enabled, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
                 if (selected) this.selected = true
                 if (!enabled) disabled()
             }
-            .pressFeedback(enabled = enabled, onClick = onClick)
             .background(Theme.colors.fill, shape)
             .border(2.dp, if (selected) Theme.colors.accent else Color.Transparent, shape)
             .padding(horizontal = Space.md),

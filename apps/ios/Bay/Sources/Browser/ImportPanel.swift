@@ -15,6 +15,16 @@ struct ImportPanel: View {
     case paste
     case review(PhoneBrowser, ChosenExport, ImportChoice)
     case done(ImportCounts)
+
+    /// How many steps from the list.
+    var place: Int {
+      switch self {
+      case .sources: return 0
+      case .guide, .paste: return 1
+      case .review: return 2
+      case .done: return 3
+      }
+    }
   }
 
   /// "Another browser": any that can save its bookmarks as a file.
@@ -29,7 +39,7 @@ struct ImportPanel: View {
   @State private var readError: String?
 
   var body: some View {
-    content
+    SheetLevels(step.place, depth: step.place) { content }
       // Each opening starts at the list, which looks at the phone again: a browser may have been installed meanwhile.
       .onAppear {
         let queryable = iosQueryableBrowsers()

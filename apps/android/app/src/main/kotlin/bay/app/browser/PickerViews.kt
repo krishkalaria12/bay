@@ -43,8 +43,8 @@ import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.FontKind
 import bay.core.InspectedFont
-import bay.core.fontOrigin
 import bay.core.elementRuleLabel
+import bay.core.fontOrigin
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -57,6 +57,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.hexColor
 import bay.design.pressFeedback
 import bay.design.style
 
@@ -154,12 +155,12 @@ private fun RowScope.ToolButton(id: String, label: String, icon: BayIcon? = null
     val content = if (primary) colors.accentForeground else colors.foreground
     Row(
         Modifier.weight(1f).heightIn(min = 44.dp).alpha(if (enabled) 1f else 0.4f).testTag(id)
+            .pressFeedback(enabled = enabled, onClick = onClick)
             .clearAndSetSemantics {
                 contentDescription = label
                 role = Role.Button
                 if (!enabled) disabled()
             }
-            .pressFeedback(enabled = enabled, onClick = onClick)
             .background(if (primary) colors.accentFill else colors.fill, CircleShape)
             .padding(horizontal = Space.md),
         horizontalArrangement = Arrangement.spacedBy(6.dp, Alignment.CenterHorizontally),
@@ -176,7 +177,7 @@ fun InspectPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val element = browser.inspected
     val title = strings.t("inspect.title")
     val colors = Theme.colors
-    PanelSheet(visible && element != null, title, "inspect-panel", strings.sheetWords(title), { browser.panel = null }, maxFraction = 0.7f) {
+    PanelSheet(visible && element != null, title, "inspect-panel", strings.sheetWords(title), { browser.panel = null }) {
         if (element == null) return@PanelSheet
         val font = element.font
         browser.picked?.label?.let { label ->
@@ -270,7 +271,7 @@ private fun Swatch(css: String) {
 
 /** A swatch's colour from the inspector's sRGB value: `#rrggbb`, or `rgb()`/`rgba()`. */
 private fun cssColor(value: String): Color {
-    if (value.startsWith("#") && value.length == 7) return Color(0xFF000000 or value.substring(1).toLong(16))
+    hexColor(value)?.let { return it }
     val numbers = Regex("[0-9.]+").findAll(value).mapNotNull { it.value.toFloatOrNull() }.toList()
     if (numbers.size < 3) return Color.Transparent
     return Color(numbers[0] / 255f, numbers[1] / 255f, numbers[2] / 255f, numbers.getOrElse(3) { 1f })

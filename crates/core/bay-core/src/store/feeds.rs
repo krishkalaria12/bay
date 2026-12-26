@@ -246,7 +246,7 @@ mod tests {
                 .subscribe_feed(space.clone(), "https://other.example/".into(), 1)
                 .is_none()
         );
-        store.reset("fresh".into(), 2);
+        store.clear_everything("fresh", 2);
         store.finish_feed(request, Some(b"<feed/>".to_vec()), 3);
         assert!(store.feed_folders(space).is_empty());
         assert!(store.start_feed(id, feed::INTERVAL_MS, false).is_none());
@@ -267,7 +267,7 @@ mod tests {
                 .is_none()
         );
         assert_eq!(fs::read_to_string(&file).unwrap(), "{broken");
-        store.reset("fresh".into(), 1);
+        store.clear_everything("fresh", 1);
         assert!(!file.exists());
         assert!(
             store

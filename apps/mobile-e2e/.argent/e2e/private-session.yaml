@@ -5,7 +5,7 @@
 # Needs network access to example.com, example.org, example.net and httpbin.org.
 steps:
   - run: ../flows/fresh-start
-  - tap: { id: start-screen }
+  - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.com" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
@@ -14,7 +14,7 @@ steps:
   # A private tab sets a cookie.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
   - await: { visible: { id: private-notice }, timeout: 10000 }
@@ -39,31 +39,35 @@ steps:
   - tap: { id: find-done }
   - await: { hidden: { id: find-bar }, timeout: 10000 }
 
-  # Four newer tabs leave the private tab's page unmounted.
+  # Four newer tabs leave the private tab's page unmounted. Private's tab view has its own card and none of the space's.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
-  - await: { visible: { id: address-input }, timeout: 10000 }
+  - await: { visible: { id: tab-private-0 }, timeout: 10000 }
+  - await: { hidden: { id: tab-card-0 }, timeout: 10000 }
+  - tap: { id: bar-new-tab }
+  - await: { visible: { id: private-toggle }, timeout: 10000 }
+  # A new tab from a private one starts private: these four are normal ones.
+  - tap: { id: private-toggle }
+  - await: { hidden: { id: private-notice }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.org" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "example.net" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "https://example.com/?tab=4" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "https://example.org/?tab=5" }
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
@@ -71,10 +75,15 @@ steps:
 
   # Back in the private tab, its page loads again in the same session.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: tab-switcher-count }, timeout: 10000 }
-  - scroll-to: { target: { id: tab-private-1 }, direction: left }
-  - tap: { id: tab-card-1 }
-  - await: { hidden: { id: tab-switcher-count }, timeout: 10000 }
+  - await: { visible: { id: tab-view-menu }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  # The private tab isn't among the space's: the glasses lead to it.
+  - await: { hidden: { id: tab-private-0 }, timeout: 10000 }
+  - tap: { id: bar-private }
+  - await: { visible: { id: tab-private-0 }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  - tap: { id: tab-private-0 }
+  - await: { hidden: { id: tab-view-menu }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-more }
   - await: { text: { in: { id: page-menu-url }, contains: "httpbin.org/cookies" }, timeout: 30000 }
@@ -96,11 +105,13 @@ steps:
 
   # Closing the last private tab ends the session.
   - tap: { id: bar-tabs }
-  - await: { visible: { id: tab-switcher-count }, timeout: 10000 }
-  - scroll-to: { target: { id: tab-private-1 }, direction: left }
-  - tap: { id: tab-close-1 }
-  - await: { hidden: { id: tab-private-1 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - await: { visible: { id: tab-view-menu }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  # Closing it goes back to the space.
+  - tap: { id: tab-close-0 }
+  - await: { hidden: { id: tab-private-0 }, timeout: 10000 }
+  - await: { visible: { id: bar-spaces }, timeout: 10000 }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
   - await: { visible: { id: private-notice }, timeout: 10000 }

@@ -197,6 +197,9 @@ internal class TabLifecycle(
         renderers.remove(id)
     }
 
+    /** Awake for now: it couldn't say it's idle, or its page waits on an answer that only a visit to the tab gives. */
+    private fun held(id: String) = probes.blocks(id) || browser.requests.asks(id)
+
     private fun activity(tab: BrowserTab): PageActivity {
         val id = tab.id
         val work = views[id]?.work
@@ -206,7 +209,7 @@ internal class TabLifecycle(
             loading = resident && (renderers[id] == RendererState.RECOVERING || (browser.navigation[id]?.isLoading ?: true)),
             draft = work?.draft == true, transfer = work?.transfer == true || id in pending || id in transfers.values,
             call = work?.call == true, media = work?.media == true || browser.media[id]?.report?.playing == true,
-            pip = work?.pip == true, kept = kept(id) || probes.blocks(id), recent = tab.lastVisit,
+            pip = work?.pip == true, kept = kept(id) || held(id), recent = tab.lastVisit,
         )
     }
 
@@ -223,9 +226,7 @@ internal class TabLifecycle(
         }
         val pages = app.allTabs.filter { it.url.isNotEmpty() }.map(::activity)
         val plan = scheduler.plan(pages, pressure, memoryMb, power?.isPowerSaveMode == true, now)
-        reasons = if (probes.pending()) plan.reasons.mapValues { (id, reason) ->
-            if (reason == "kept" && probes.blocks(id) && !kept(id)) "protected" else reason
-        } else plan.reasons
+        reasons = plan.reasons.mapValues { (id, reason) -> if (reason == "kept" && held(id) && !kept(id)) "protected" else reason }
         val active = app.activeTabId
         for (id in plan.live) {
             if (id != active && id !in browser.mounted && id !in views) count(id, BrowserAction.BACKGROUND_LOAD)

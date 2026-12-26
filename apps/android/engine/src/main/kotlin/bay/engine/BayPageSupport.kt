@@ -14,7 +14,7 @@ import android.view.WindowInsets
 import android.view.WindowInsetsController
 import android.widget.FrameLayout
 import androidx.activity.OnBackPressedCallback
-import androidx.appcompat.app.AppCompatActivity
+import androidx.activity.OnBackPressedDispatcherOwner
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -33,13 +33,6 @@ internal fun activityFor(context: Context): Activity? {
 }
 
 internal fun isWebUrl(url: Uri): Boolean = url.scheme?.lowercase() in listOf("http", "https") && !url.host.isNullOrEmpty()
-
-/** A scheme that belongs to another app (B5): tel:, mailto:, maps, an app's own scheme. Web and page data stay here. */
-internal fun isExternalUrl(url: Uri): Boolean {
-  val scheme = url.scheme?.lowercase() ?: return false
-  val inPage = setOf("http", "https", "about", "javascript", "data", "blob", "file", "ws", "wss", "chrome", "chrome-extension")
-  return scheme !in inPage && Regex("^[a-z][a-z0-9+.-]*$").matches(scheme)
-}
 
 /** Hands a link to the app that takes it (B5), once the person agreed; nothing happens when no app does. */
 internal fun openExternalUrl(context: Context, url: String) {
@@ -126,20 +119,11 @@ internal class BayFullscreen(private val context: Context) {
   }
 
   private fun registerBack(activity: Activity, onBack: () -> Unit) {
-    val appCompat = activity as? AppCompatActivity
+    val dispatcher = (activity as? OnBackPressedDispatcherOwner)?.onBackPressedDispatcher ?: return
     val back = object : OnBackPressedCallback(true) {
-      override fun handleOnBackPressed() {
-        if (view != null) {
-          onBack()
-        } else {
-          isEnabled = false
-          appCompat?.onBackPressedDispatcher?.onBackPressed()
-          isEnabled = true
-        }
-      }
+      override fun handleOnBackPressed() = onBack()
     }
-    // AppCompatActivity exposes the dispatcher; without it fullscreen still exits via the site's own control.
-    appCompat?.onBackPressedDispatcher?.addCallback(activity, back)
+    dispatcher.addCallback(back)
     backCallback = back
   }
 

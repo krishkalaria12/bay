@@ -86,11 +86,11 @@ private struct ColorWheel: View {
       let turn = color.hue * .pi / 180
       ZStack {
         Circle().fill(AngularGradient(colors: Self.hues, center: .center))
-        Circle().fill(RadialGradient(colors: [.white, .white.opacity(0)], center: .center, startRadius: 0, endRadius: side / 2))
+        Circle().fill(RadialGradient(colors: [Paint.knob, Paint.knob.opacity(0)], center: .center, startRadius: 0, endRadius: side / 2))
         Circle().strokeBorder(BayColor.foreground.opacity(0.1), lineWidth: 1)
         Circle().fill(Color(hue: color.hue / 360, saturation: color.saturation, brightness: 1))
-          .overlay(Circle().strokeBorder(.white, lineWidth: 3))
-          .overlay(Circle().stroke(.black.opacity(0.18), lineWidth: 1))
+          .overlay(Circle().strokeBorder(Paint.knob, lineWidth: 3))
+          .overlay(Circle().stroke(Paint.knobShade, lineWidth: 1))
           .frame(width: Self.knob, height: Self.knob)
           .offset(x: cos(turn) * color.saturation * reach, y: sin(turn) * color.saturation * reach)
       }

@@ -25,6 +25,9 @@ internal data class TabTask(
 
 internal val BrowserTab.organizable: Boolean get() = !private && url.isNotEmpty()
 
+/** Whether its card can be picked. Private's can, to be closed together; nothing else is done with them. */
+internal val BrowserTab.pickable: Boolean get() = private || organizable
+
 /** Keep IDs across rotation and layout changes. Read live cards in visual order just before each command. */
 internal class TabOrganizer(private val browser: BrowserModel, private val strings: Strings) {
     private val app get() = browser.app
@@ -33,7 +36,7 @@ internal class TabOrganizer(private val browser: BrowserModel, private val strin
     var task by mutableStateOf<TabTask?>(null)
         private set
     val selecting get() = picked != null
-    val eligible get() = browser.switcherTabs.filter { it.organizable }
+    val eligible get() = browser.switcherTabs.filter { it.pickable }
     val selection get() = eligible.filter { picked?.contains(it.id) == true }.map { it.id }
 
     fun begin(ids: List<String> = emptyList()) {

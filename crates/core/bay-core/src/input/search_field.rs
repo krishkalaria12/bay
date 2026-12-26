@@ -4,27 +4,34 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
-use indexmap::IndexMap;
-
 use super::address::engine_for;
 use super::bangs::{bang_named, current_bangs, find_bang};
-use super::engines::{SearchEngine, built_in_engines};
+use super::engines::{SearchEngine, built_in_engines, search_url};
 use super::site_search::{
-    SearchScope, bang_scope, find_scope, is_on_site, offered_scope, scope_for_host,
-    scoped_search_url,
+    SearchScope, bang_scope, find_scope, is_on_site, offered_scope, scoped_search_url,
 };
 use super::suggest::{
     BookmarkPlace, SuggestArchived, SuggestBookmark, SuggestEngine, SuggestHistory, SuggestOptions,
     SuggestTab, Suggestion, SuggestionIndex, SuggestionResult, SuggestionSource,
+    dedupe_suggestions,
 };
+use super::suggest_privacy::may_send_for_suggestions;
 use super::url::host_of;
 use crate::js;
 use crate::store::bookmarks::{BOOKMARKS_ROOT, link_nodes};
 use crate::store::handle::BrowserStore;
-use crate::store::types::{BookmarkNode, BrowserData, PinKind};
+use crate::store::types::{BookmarkNode, BrowserData};
 
 /// How many rows the search card shows.
-const LIMIT: u32 = 7;
+const LIMIT: usize = 8;
+/// Of those, how many this phone's own rows may take while the engine's suggestions can still arrive. The rest wait
+/// for them, so a late answer adds rows at the end and moves none.
+const LOCAL_ROWS: usize = 5;
+/// Open tabs shown before pages, while there are pages to show.
+const TABS_AHEAD: usize = 2;
+/// How many rows are ranked before they are put in the card's order: more than it shows, so that a matching tab far
+/// down still comes up.
+const RANKED: u32 = 32;
 /// Recent pages shown before anything is typed.
 const RECENT: usize = 4;
 /// Pages of the site shown inside its chip, before its own results.
@@ -68,6 +75,8 @@ pub(crate) struct CachedSearch {
     privately: bool,
     index: SuggestionIndex,
     history_hosts: Vec<String>,
+    pinned: HashSet<String>,
+    search_suggestions: bool,
     engine: SearchEngine,
     engines: Vec<SearchEngine>,
     bookmark_places: BookmarkPlaces,
@@ -131,7 +140,7 @@ fn spaces_showing_first(data: &BrowserData) -> Vec<&str> {
         .collect()
 }
 
-/// Lazily annotates only the <= 7 `Suggestion::Page` rows with where they are bookmarked, without
+/// Lazily annotates only the visible `Suggestion::Page` rows with where they are bookmarked, without
 /// building a map over the entire bookmark tree.
 fn fill_bookmark_places(data: &BrowserData, items: &mut [Suggestion]) {
     let mut results: Vec<Option<BookmarkPlace>> = vec![None; items.len()];
@@ -200,8 +209,12 @@ fn build_source(
 ) -> (SuggestionSource, BookmarkPlaces) {
     let space = &data.active_space_id;
     let keep = |url: &str| host.is_none_or(|host| on_host(url, host));
-    let tabs: Vec<SuggestTab> = data
-        .tabs
+    let tabs = if privately {
+        &data.private.tabs
+    } else {
+        &data.tabs
+    };
+    let tabs: Vec<SuggestTab> = tabs
         .iter()
         .filter(|tab| tab.private == privately && !tab.url.is_empty() && keep(&tab.url))
         .map(|tab| SuggestTab {
@@ -316,9 +329,25 @@ fn build_source(
     )
 }
 
+fn search_tab_id(data: &BrowserData, privately: bool) -> &str {
+    if privately {
+        data.private.active.as_deref().unwrap_or_default()
+    } else {
+        &data.active_tab_id
+    }
+}
+
 fn build_cached_search(data: &BrowserData, revision: u64, privately: bool) -> CachedSearch {
-    let (source, bookmark_places) = build_source(data, privately, None, !privately);
-    let index = SuggestionIndex::new(&source, Some(data.active_tab_id.as_str()), |_| None);
+    let (mut source, bookmark_places) = build_source(data, privately, None, !privately);
+    let pinned: HashSet<String> = if privately {
+        HashSet::new()
+    } else {
+        data.pin_tabs.values().cloned().collect()
+    };
+    // Of two tabs on one page, the row goes to the pinned one.
+    source.tabs.sort_by_key(|tab| !pinned.contains(&tab.id));
+    let active_tab_id = search_tab_id(data, privately);
+    let index = SuggestionIndex::new(&source, Some(active_tab_id), |_| None);
     let history_hosts = if privately {
         Vec::new()
     } else {
@@ -332,10 +361,12 @@ fn build_cached_search(data: &BrowserData, revision: u64, privately: bool) -> Ca
     CachedSearch {
         revision,
         active_space_id: data.active_space_id.clone(),
-        active_tab_id: data.active_tab_id.clone(),
+        active_tab_id: active_tab_id.to_owned(),
         privately,
         index,
         history_hosts,
+        pinned,
+        search_suggestions: data.preferences.search_suggestions,
         engine,
         engines,
         bookmark_places,
@@ -349,7 +380,8 @@ fn build_cached_scoped_search(
     host: &str,
 ) -> CachedScopedSearch {
     let (source, _) = build_source(data, privately, Some(host), false);
-    let index = SuggestionIndex::new(&source, Some(data.active_tab_id.as_str()), |_| None);
+    let active_tab_id = search_tab_id(data, privately);
+    let index = SuggestionIndex::new(&source, Some(active_tab_id), |_| None);
     let engine = engine_for(
         &data.preferences.search_engine_id,
         data.preferences.custom_search_url.as_deref(),
@@ -357,7 +389,7 @@ fn build_cached_scoped_search(
     CachedScopedSearch {
         revision,
         active_space_id: data.active_space_id.clone(),
-        active_tab_id: data.active_tab_id.clone(),
+        active_tab_id: active_tab_id.to_owned(),
         privately,
         host: host.to_owned(),
         index,
@@ -376,6 +408,65 @@ fn recent_page(url: &str, title: &str) -> Suggestion {
         visited: true,
         location: None,
     }
+}
+
+/// The phone's order: the best match and the search, then open tabs, the pinned ones first, then history, bookmarks
+/// and archived tabs. Each keeps its rank within its group.
+fn in_card_order(
+    ranked: Vec<Suggestion>,
+    pinned: &HashSet<String>,
+    room: usize,
+) -> Vec<Suggestion> {
+    let mut items = Vec::new();
+    let mut tabs = Vec::new();
+    let mut pages = Vec::new();
+    for (at, row) in ranked.into_iter().enumerate() {
+        match &row {
+            Suggestion::Page {
+                tab_id: Some(id), ..
+            } if at > 0 => tabs.push((!pinned.contains(id.as_str()), row)),
+            Suggestion::Page { .. } if at > 0 => pages.push(row),
+            _ => items.push(row),
+        }
+    }
+    tabs.sort_by_key(|(loose, _)| *loose);
+    let left = room.saturating_sub(items.len());
+    let ahead = left.saturating_sub(pages.len()).max(TABS_AHEAD);
+    items.extend(tabs.into_iter().take(ahead).map(|(_, row)| row));
+    items.extend(pages);
+    items.truncate(room);
+    items
+}
+
+/// The engine's suggestions after the phone's own rows, as far as the card has room.
+fn add_engine_rows(
+    items: &mut Vec<Suggestion>,
+    remote: &[String],
+    query: &str,
+    engine: &SearchEngine,
+) {
+    let typed = js::trim(query);
+    let words = js::trim(typed.strip_prefix('?').unwrap_or(typed));
+    let known: HashSet<String> = items
+        .iter()
+        .filter_map(|item| match item {
+            Suggestion::Search { query, .. } => Some(query.to_lowercase()),
+            _ => None,
+        })
+        .collect();
+    let room = LIMIT.saturating_sub(items.len());
+    items.extend(
+        dedupe_suggestions(remote, words)
+            .into_iter()
+            .filter(|words| !known.contains(&js::trim(words).to_lowercase()))
+            .take(room)
+            .map(|words| Suggestion::Search {
+                url: search_url(&engine.url, &words),
+                query: words,
+                engine: engine.name.clone(),
+                suggested: true,
+            }),
+    );
 }
 
 impl BrowserStore {
@@ -450,6 +541,8 @@ impl BrowserStore {
 impl BrowserStore {
     /// The rows under the search field. Before typing: recent pages of the space showing. After: its open tabs,
     /// history, bookmarks and archived tabs, ranked, the search, the calculator, and the engine's `remote` suggestions.
+    /// Nearest the field first: the best match and the search, open tabs with the pinned ones first, other pages, and
+    /// last the engine's, which only ever add rows at the end.
     pub fn suggestions(
         &self,
         query: String,
@@ -486,8 +579,8 @@ impl BrowserStore {
         }
         let cached = self.cached_search(privately);
         let options = SuggestOptions {
-            limit: LIMIT,
-            remote_limit: 4,
+            limit: RANKED,
+            remote_limit: 0,
             pages_ahead: 3,
             now,
             engine: SuggestEngine {
@@ -495,7 +588,7 @@ impl BrowserStore {
                 url: cached.engine.url.clone(),
             },
             website_first: true,
-            remote,
+            remote: Vec::new(),
             current_tab_id: Some(cached.active_tab_id.clone()),
             current_url,
             calculator_enabled: true,
@@ -508,6 +601,12 @@ impl BrowserStore {
                 Suggestion::Page { .. } | Suggestion::Search { .. } | Suggestion::Calc { .. }
             )
         });
+        let asks_engine = !privately
+            && cached.search_suggestions
+            && cached.engine.suggest_url.is_some()
+            && may_send_for_suggestions(&query);
+        let room = if asks_engine { LOCAL_ROWS } else { LIMIT };
+        result.items = in_card_order(result.items, &cached.pinned, room);
         // A bang searches its site at once, first. "!yt" alone, or a site's name, offers the site's chip: first, or
         // second under the page the field is completing to, so typing a site's address still goes there.
         if let Some(found) =
@@ -547,7 +646,10 @@ impl BrowserStore {
             let at = usize::from(!result.completion.is_empty()).min(result.items.len());
             result.items.insert(at, Suggestion::Scope { scope });
         }
-        result.items.truncate(LIMIT as usize);
+        result.items.truncate(room);
+        if asks_engine {
+            add_engine_rows(&mut result.items, &remote, &query, &cached.engine);
+        }
         if !privately {
             cached.bookmark_places.apply(&mut result.items);
         }
@@ -639,7 +741,7 @@ impl BrowserStore {
         if let Some(cached) = &cached_scoped {
             let _ = &cached.active_space_id;
             let options = SuggestOptions {
-                limit: LIMIT,
+                limit: LIMIT as u32,
                 remote_limit: 0,
                 pages_ahead: SITE_PAGES as u32,
                 now,
@@ -678,7 +780,7 @@ impl BrowserStore {
                 items.push(result);
             }
         }
-        items.truncate(LIMIT as usize);
+        items.truncate(LIMIT);
         if !privately
             && items
                 .iter()
@@ -704,43 +806,6 @@ impl BrowserStore {
         }
         items
     }
-
-    /// The sites under the empty search field: the space's pinned sites that have a search, then the sites with one
-    /// that it visits most. Each opens the site's chip.
-    pub fn scope_shortcuts(&self, limit: u32) -> Vec<SearchScope> {
-        let (space, pin_hosts, sorted_visit_hosts) = self.read_state(|data, _| {
-            let space = data.active_space_id.clone();
-            let mut visit_map: IndexMap<String, i64> = IndexMap::new();
-            for entry in data.history.iter().filter(|entry| entry.space_id == space) {
-                let host = host_of(&entry.url);
-                *visit_map.entry(host).or_insert(0) += entry.visits;
-            }
-            let mut visits: Vec<(String, i64)> = visit_map.into_iter().collect();
-            visits.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-            let mut pins: Vec<_> = data
-                .pinned_sites
-                .iter()
-                .filter(|pin| pin.space_id == space)
-                .collect();
-            pins.sort_by_key(|pin| pin.kind != PinKind::Essential);
-            let pin_hosts: Vec<String> = pins.iter().map(|pin| host_of(&pin.url)).collect();
-            let visit_hosts: Vec<String> = visits.into_iter().map(|(host, _)| host).collect();
-            (space, pin_hosts, visit_hosts)
-        });
-        let mut seen = HashSet::new();
-        let sites = self.sites.list(&space);
-        pin_hosts
-            .into_iter()
-            .chain(sorted_visit_hosts)
-            .chain(sites.iter().map(|site| site.host.clone()))
-            .filter_map(|host| {
-                scope_for_host(&host)
-                    .or_else(|| sites.iter().find(|site| site.host == host).cloned())
-            })
-            .filter(|scope| seen.insert(scope.host.clone()))
-            .take(limit as usize)
-            .collect()
-    }
 }
 
 #[cfg(test)]
@@ -748,6 +813,7 @@ mod tests {
     use super::*;
     use crate::store::Action;
     use crate::store::model::{PERSONAL_SPACE_ID, create_tab};
+    use crate::store::types::PinKind;
 
     #[test]
     fn the_search_field_ranks_the_space_showing() {
@@ -799,6 +865,82 @@ mod tests {
                 .iter()
                 .any(|item| matches!(item, Suggestion::Emoji { .. }))
         );
+    }
+
+    fn urls(items: &[Suggestion]) -> Vec<&str> {
+        items
+            .iter()
+            .map(|item| match item {
+                Suggestion::Page { url, .. } => url.as_str(),
+                Suggestion::Search { suggested, .. } if *suggested => "engine",
+                Suggestion::Search { .. } => "search",
+                _ => "other",
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rows_go_from_the_best_match_to_the_engine_and_a_late_answer_moves_none() {
+        let dir = std::env::temp_dir().join(format!("bay-search-order-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 1);
+        for (at, page) in ["tides", "tide-pools", "tide-tables"].iter().enumerate() {
+            store.dispatch(Action::Visit {
+                space_id: PERSONAL_SPACE_ID.into(),
+                url: format!("https://sea.example/{page}"),
+                title: format!("Tide {page}"),
+                favicon: None,
+                now: 1_000 + at as i64,
+            });
+        }
+        for (id, url) in [
+            ("loose", "https://news.example/tide"),
+            ("other", "https://maps.example/tide"),
+            ("pinned", "https://harbour.example/tide"),
+        ] {
+            store.dispatch(Action::NewTab {
+                tab: create_tab(id, 3, url, false, PERSONAL_SPACE_ID),
+                background: true,
+            });
+        }
+        store.dispatch(Action::PinSite {
+            pin_id: "pin".into(),
+            tab_id: "pinned".into(),
+            kind: PinKind::Row,
+            folder_id: None,
+        });
+        let rows = |remote: &[&str], privately: bool| {
+            let remote = remote.iter().map(|&words| words.to_owned()).collect();
+            store
+                .suggestions("tide".into(), remote, None, 5_000.0, privately)
+                .items
+        };
+
+        let early = rows(&[], false);
+        assert_eq!(early.len(), LOCAL_ROWS);
+        assert_eq!(urls(&early)[1], "search");
+        assert_eq!(
+            urls(&early)[2..4],
+            ["https://harbour.example/tide", "https://news.example/tide"]
+        );
+        assert!(urls(&early)[4].starts_with("https://sea.example/"));
+
+        let words = ["Tide", "tide times", "tide pool", "tide app", "tide pods"];
+        let late = rows(&words, false);
+        assert_eq!(late[..early.len()], early);
+        assert_eq!(urls(&late)[early.len()..], ["engine"; 3]);
+        assert_eq!(late.len(), LIMIT);
+
+        // Nothing is waited for when the engine isn't asked: this phone's rows take the card.
+        assert!(!urls(&rows(&words, true)).contains(&"engine"));
+        store.dispatch(Action::Preferences {
+            update: crate::store::model::PreferencesUpdate {
+                search_suggestions: Some(false),
+                ..Default::default()
+            },
+        });
+        let alone = rows(&words, false);
+        assert!(alone.len() > LOCAL_ROWS && !urls(&alone).contains(&"engine"));
     }
 
     #[test]
@@ -919,13 +1061,6 @@ mod tests {
         let found = store.suggestions("aftersun".into(), Vec::new(), None, 5_000.0, false);
         assert!(found.items.iter().any(|item| matches!(item, Suggestion::Page { url, location: Some(place), .. }
             if url == "https://www.imdb.com/title/tt4/" && place.space_id == "work" && place.folder == "Watchlist")));
-
-        let shortcuts: Vec<String> = store
-            .scope_shortcuts(5)
-            .into_iter()
-            .map(|scope| scope.name)
-            .collect();
-        assert_eq!(shortcuts, ["YouTube", "IMDb", "Wikipedia"]);
     }
 
     #[test]
@@ -975,6 +1110,16 @@ mod tests {
         assert!(!priv_rust.items.iter().any(
             |item| matches!(item, Suggestion::Page { url, .. } if url == "https://rust-lang.org/learn")
         ));
+        // The first private tab is current even when opened in the background.
+        let current = store.suggestions("secret-project".into(), vec![], None, 5_000.0, true);
+        assert!(!current.items.iter().any(
+            |item| matches!(item, Suggestion::Page { tab_id: Some(id), .. } if id == "priv-1")
+        ));
+        // Switching tabs must invalidate the private cache and offer the previous tab.
+        store.dispatch(Action::NewTab {
+            tab: create_tab("priv-2", 3_000, "", true, PERSONAL_SPACE_ID),
+            background: false,
+        });
         let priv_secret = store.suggestions("secret-project".into(), vec![], None, 5_000.0, true);
         assert!(priv_secret.items.iter().any(
             |item| matches!(item, Suggestion::Page { url, .. } if url == "https://secret-project.example/")

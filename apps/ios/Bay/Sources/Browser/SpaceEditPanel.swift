@@ -7,6 +7,11 @@ extension Strings {
   func sheetWords(_ title: String) -> SheetWords {
     SheetWords(close: t("sheet.close", ["title": title]), back: t("sheet.back"), selected: t("sheet.selected"))
   }
+
+  /// The zoom control's words where it changes one site's zoom; the percentage goes back to Bay's own.
+  func zoomWords(usual: Int) -> ZoomWords {
+    ZoomWords(smaller: t("site.zoom.out"), larger: t("site.zoom.in"), reset: t("site.zoom.reset", ["size": "\(usual)"]))
+  }
 }
 
 /// Everything about a space in one sheet, as the desktop's space settings: its name, its colour, its emoji (from the
@@ -14,14 +19,10 @@ extension Strings {
 struct SpaceEditPanel: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
-  @Environment(\.dynamicTypeSize) private var sizeCategory
   @ObservedObject var browser: BrowserModel
   let space: BrowserSpace
   @State private var name: String
   @State private var confirmingDelete = false
-
-  private static let emoji = spaceEmoji()
-  private static let colors = spaceColors()
 
   init(browser: BrowserModel, space: BrowserSpace) {
     self.browser = browser
@@ -35,52 +36,9 @@ struct SpaceEditPanel: View {
     let index = app.spaces.firstIndex { $0.id == space.id } ?? 0
     let personal = space.id == "personal"
     PanelSheet(title: title, testID: "space-edit", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
-      SectionLabel(strings.t("space.edit.name"))
-      TextField(strings.t("space.edit.name"), text: $name)
-        .font(TextVariant.body.font(sizeCategory: sizeCategory))
-        .submitLabel(.done)
-        .onSubmit(saveName)
-        .padding(.horizontal, Space.lg)
-        .padding(.vertical, 10)
-        .background(BayColor.fill, in: Capsule())
-        .accessibilityIdentifier("space-edit-name")
-
-      SectionLabel(strings.t("space.edit.color"))
-      HStack(spacing: Space.sm) {
-        ForEach(Self.colors, id: \.self) { color in
-          let chosen = color == space.color
-          Button {
-            browser.setSpaceColor(space.id, color)
-          } label: {
-            Circle().fill(spaceColor(color)).frame(width: 28, height: 28)
-              .frame(width: 40, height: 40)
-              .overlay(Circle().stroke(chosen ? spaceColor(color) : .clear, lineWidth: 2))
-          }
-          .buttonStyle(.pressFeedback)
-          .accessibilityLabel(Text(verbatim: strings.t("space.color.\(color)")))
-          .accessibilityAddTraits(chosen ? .isSelected : [])
-          .accessibilityIdentifier("space-edit-color-\(color)")
-        }
-      }
-
-      SectionLabel(strings.t("space.edit.icon"))
-      LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 7), spacing: Space.xs) {
-        ForEach(Array(Self.emoji.enumerated()), id: \.offset) { at, emoji in
-          let chosen = emoji == space.icon
-          Button {
-            browser.setSpaceIcon(space.id, emoji)
-          } label: {
-            Text(verbatim: emoji).font(.system(size: 24))
-              .frame(maxWidth: .infinity)
-              .aspectRatio(1, contentMode: .fit)
-              .background(chosen ? BayColor.accent.opacity(0.2) : BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
-          }
-          .buttonStyle(.pressFeedback)
-          .accessibilityLabel(Text(verbatim: emoji))
-          .accessibilityAddTraits(chosen ? .isSelected : [])
-          .accessibilityIdentifier("space-icon-\(at)")
-        }
-      }
+      SpaceLook(
+        name: $name, color: space.color, icon: space.icon, onNamed: saveName, onColor: { browser.setSpaceColor(space.id, $0) },
+        onIcon: { browser.setSpaceIcon(space.id, $0) })
 
       VStack(spacing: Space.lg) {
         RowGroup(strings.t("space.edit.order")) {
@@ -92,7 +50,7 @@ struct SpaceEditPanel: View {
             browser.moveSpace(space.id, by: 1)
           }
         }
-        if browser.activeTab?.private == false { SpaceTransfer(spaceID: space.id) }
+        if !browser.inPrivate { SpaceTransfer(spaceID: space.id) }
         if let toast = browser.toast, toast.editor == .spaceEdit {
           ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id)
         }
@@ -150,5 +108,106 @@ struct TipCard: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("tip-capsule")
     .onAppear { UIAccessibility.post(notification: .announcement, argument: "\(title). \(body_)") }
+  }
+}
+
+/// A new space, with a name, a colour and an icon ready that no other space has. The keyboard waits for a tap on the name.
+struct SpaceNewPanel: View {
+  @EnvironmentObject private var strings: Strings
+  let browser: BrowserModel
+  @State private var space: BrowserSpace
+
+  init(browser: BrowserModel) {
+    self.browser = browser
+    _space = State(initialValue: browser.suggestSpace())
+  }
+
+  var body: some View {
+    let title = strings.t("tabsMenu.newSpace")
+    let name = space.name.trimmingCharacters(in: .whitespaces)
+    PanelSheet(title: title, testID: "space-new", words: strings.sheetWords(title), onClose: { browser.panel = nil }) {
+      SpaceLook(
+        name: $space.name, color: space.color, icon: space.icon, onNamed: {}, onColor: { space.color = $0 }, onIcon: { space.icon = $0 })
+      Button {
+        var made = space
+        made.name = name
+        browser.createSpace(made)
+      } label: {
+        BayText(strings.t("spaces.create"), weight: .semibold, color: BayColor.accentForeground)
+          .frame(maxWidth: .infinity, minHeight: BarSize.height)
+          .background(BayColor.accentFill, in: Capsule())
+          .contentShape(Capsule())
+      }
+      .buttonStyle(.pressFeedback)
+      .disabled(name.isEmpty)
+      .opacity(name.isEmpty ? 0.4 : 1)
+      .padding(.top, Space.lg)
+      .accessibilityIdentifier("space-new-create")
+    }
+  }
+}
+
+/// What tells a space from the others: its name, its colour and its emoji.
+private struct SpaceLook: View {
+  @EnvironmentObject private var strings: Strings
+  @Environment(\.dynamicTypeSize) private var sizeCategory
+  @Binding var name: String
+  let color: SpaceColor
+  let icon: String?
+  let onNamed: () -> Void
+  let onColor: (SpaceColor) -> Void
+  let onIcon: (String) -> Void
+
+  private static let emoji = spaceEmoji()
+  private static let colors = spaceColors()
+  /// The longest name a space has.
+  private static let nameLength = 40
+
+  var body: some View {
+    SectionLabel(strings.t("space.edit.name"))
+    TextField(strings.t("space.edit.name"), text: $name)
+      .font(TextVariant.body.font(sizeCategory: sizeCategory))
+      .submitLabel(.done)
+      .onSubmit(onNamed)
+      .onChange(of: name) { if $0.count > Self.nameLength { name = String($0.prefix(Self.nameLength)) } }
+      .padding(.horizontal, Space.lg)
+      .padding(.vertical, 10)
+      .background(BayColor.fill, in: Capsule())
+      .accessibilityIdentifier("space-edit-name")
+
+    SectionLabel(strings.t("space.edit.color"))
+    HStack(spacing: 0) {
+      ForEach(Self.colors, id: \.self) { choice in
+        let chosen = choice == color
+        Button { onColor(choice) } label: {
+          Circle().fill(spaceColor(choice)).frame(width: 28, height: 28)
+            .frame(width: 40, height: 40)
+            .overlay(Circle().stroke(chosen ? spaceColor(choice) : .clear, lineWidth: 2))
+            .frame(maxWidth: .infinity, minHeight: BarSize.target)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.pressFeedback)
+        .accessibilityLabel(Text(verbatim: strings.t("space.color.\(choice)")))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("space-edit-color-\(choice)")
+      }
+    }
+
+    SectionLabel(strings.t("space.edit.icon"))
+    LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: Space.xs), count: 7), spacing: Space.xs) {
+      ForEach(Array(Self.emoji.enumerated()), id: \.offset) { at, emoji in
+        let chosen = emoji == icon
+        Button { onIcon(emoji) } label: {
+          Text(verbatim: emoji).font(.system(size: 24))
+            .frame(maxWidth: .infinity)
+            .aspectRatio(1, contentMode: .fit)
+            .background(chosen ? BayColor.accent.opacity(0.2) : BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.control, style: .continuous))
+        }
+        .buttonStyle(.pressFeedback)
+        .accessibilityLabel(Text(verbatim: emoji))
+        .accessibilityAddTraits(chosen ? .isSelected : [])
+        .accessibilityIdentifier("space-icon-\(at)")
+      }
+    }
   }
 }

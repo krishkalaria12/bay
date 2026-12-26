@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Bay test audio</title>
+    <style>
+      button {
+        position: fixed;
+        inset: 0;
+        font: 24px system-ui;
+      }
+    </style>
+  </head>
+  <body>
+    <audio loop src="tone.wav"></audio>
+    <button>Play test audio</button>
+    <script>
+      const audio = document.querySelector("audio");
+      const button = document.querySelector("button");
+      button.onclick = () => (audio.paused ? audio.play() : audio.pause());
+      audio.onplaying = () => (button.textContent = "Pause test audio");
+      audio.onpause = () => (button.textContent = "Play test audio");
+    </script>
+  </body>
+</html>

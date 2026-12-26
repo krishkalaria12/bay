@@ -81,7 +81,6 @@ gpui_platform = "0.3.0"
 gpui_platform_linux = "0.3.0"
 gpui_renderer_wgpu = "0.3.0"
 hex = "0.4"
-icu_collator = "2.4.0"
 indexmap = { version = "2", features = ["serde"] }
 libm = "0.2"
 memmap2 = "0.9"

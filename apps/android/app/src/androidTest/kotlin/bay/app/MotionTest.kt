@@ -27,6 +27,7 @@ import kotlin.coroutines.resume
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import bay.app.browser.search
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
@@ -138,7 +139,7 @@ private class Capture(private val activity: MainActivity) {
         while (stable < 4) {
             val now = frame()
             val current = card.boundsInWindow
-            stable = if (browser.opening == null && !current.isEmpty && current == last &&
+            stable = if (!browser.lift.moving && !current.isEmpty && current == last &&
                 now - prior < 65_000_000 && current.height + dp >= card.rect().height
             ) stable + 1 else 0
             check(now - start < 12_000_000_000L) { "Grid still moving or clipped at $current" }
@@ -232,10 +233,11 @@ private class Capture(private val activity: MainActivity) {
         replace(await("address-input"), "!gh ")
         await("scope-chip")
         replace(await("address-input"), "baylayoutfixture")
-        val row = await("suggestion-0")
+        await("suggestion-0")
         check(nodes()["suggestion-1"] == null)
-        await("search-sheet")
-        // Wait for the IME and content-size animation before measuring the final clearance.
+        // As tall as the field it ends.
+        val field = await("private-toggle")
+        // Wait for the keyboard to come up before measuring the final clearance.
         delay(500)
         val start = frame()
         val frames = JSONArray()
@@ -243,7 +245,7 @@ private class Capture(private val activity: MainActivity) {
             val ms = (frame() - start) / 1_000_000.0
             val insets = checkNotNull(ViewCompat.getRootWindowInsets(window))
             val bottom = insets.getInsets(WindowInsetsCompat.Type.ime() or WindowInsetsCompat.Type.navigationBars()).bottom
-            val gap = (window.height - bottom - row.boundsInWindow.bottom) / dp - 8f
+            val gap = (window.height - bottom - field.boundsInWindow.bottom) / dp - 8f
             frames.put(JSONObject().put("ms", ms).put("gap", gap))
         }
         return report("sheet", frames)

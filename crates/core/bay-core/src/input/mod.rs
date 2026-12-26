@@ -8,6 +8,7 @@ pub mod address;
 pub mod app_urls;
 pub mod bang_list;
 pub mod bangs;
+pub mod bar_address;
 pub mod calc;
 pub mod clean;
 pub mod discovery;
@@ -23,6 +24,7 @@ pub mod search_history;
 pub mod site_search;
 pub mod space_routes;
 pub mod suggest;
+pub mod suggest_privacy;
 pub mod url;
 
 use std::sync::LazyLock;

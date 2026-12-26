@@ -43,7 +43,7 @@ internal class FolderPreview(
     val onRename: () -> Unit,
     val onDelete: () -> Unit,
     val onMove: (() -> Unit)? = null,
-    val savePosition: () -> Unit,
+    val savePosition: () -> Unit = {},
 )
 
 @Composable
@@ -58,12 +58,12 @@ internal fun FolderPreviewSheet(browser: BrowserModel, strings: Strings, preview
     if (current != null) androidx.compose.runtime.SideEffect { displayed = current }
     val (title, items) = current ?: displayed ?: return
     LaunchedEffect(preview) {
-        if (preview != null && browser.activeTab?.private != true) {
+        if (preview != null && !browser.inPrivate) {
             app.telemetry.browserAction(BrowserAction.FOLDER_PREVIEW, AppModel.now())
         }
     }
     PanelSheet(
-        preview != null, title, "folder-preview", strings.sheetWords(title), close, maxFraction = 0.58f,
+        preview != null, title, "folder-preview", strings.sheetWords(title), close,
         accessory = {
             var menu by remember { mutableStateOf(false) }
             Box {

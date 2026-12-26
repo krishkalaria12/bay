@@ -28,27 +28,10 @@ struct SpaceRoutes: View {
             }
           }
         }
-        RowGroup {
-          if open == nil {
-            ActionRow(
-              inherited.map { strings.t("routes.inherit", ["domain": $0.domain]) } ?? strings.t("routes.current"),
-              testID: "route-current", selected: exact == nil
-            ) {
-              _ = app.store.setSpaceRoute(domain: domain, spaceId: nil)
-              back()
-            }
-          }
-          ForEach(app.spaces, id: \.id) { space in
-            if open == nil || space.id != app.spaces.first?.id { RowDivider(afterIcon: false) }
-            let name = spaceName(space, strings)
-            ActionRow(name, testID: "route-space-\(space.id)", selected: exact?.spaceId == space.id,
-                      leading: AnyView(SpaceGlyph(space: space, name: name, size: 24))) {
-              if open == nil || remember {
-                _ = app.store.setSpaceRoute(domain: domain, spaceId: space.id)
-              }
-              if let open { open(space.id) } else { back() }
-            }
-          }
+        ChoiceList(choices(inherited), selected: exact?.spaceId ?? (open == nil ? Self.current : nil)) { id in
+          let space = id == Self.current ? nil : id
+          if open == nil || remember { _ = app.store.setSpaceRoute(domain: domain, spaceId: space) }
+          if let open, let space { open(space) } else { back() }
         }
         if open == nil && !saved.isEmpty {
           RowGroup(strings.t("routes.saved")) {
@@ -68,5 +51,19 @@ struct SpaceRoutes: View {
       }
     }
     .onAppear { saved = app.store.spaceRoutes() }
+  }
+
+  /// Stands for no space of its own: the site opens in the space showing.
+  private static let current = "current"
+
+  /// The spaces, under following the space showing where a rule is being set.
+  private func choices(_ inherited: SpaceRoute?) -> [Choice] {
+    let follow = Choice(
+      id: Self.current, label: inherited.map { strings.t("routes.inherit", ["domain": $0.domain]) } ?? strings.t("routes.current"), testID: "route-current")
+    let spaces = app.spaces.map { space in
+      let name = spaceName(space, strings)
+      return Choice(id: space.id, label: name, testID: "route-space-\(space.id)", leading: AnyView(SpaceGlyph(space: space, name: name, size: 24)))
+    }
+    return open == nil ? [follow] + spaces : spaces
   }
 }

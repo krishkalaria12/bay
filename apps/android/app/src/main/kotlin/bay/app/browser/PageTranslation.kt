@@ -238,10 +238,10 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
         } else {
             RowGroup {
                 if (Build.VERSION.SDK_INT >= 31) {
-                    ActionRow(strings.t("translation.source"), "translation-source", value = name(page.source), chevron = true) { choosing = "source" }
+                    ActionRow(strings.t("translation.source"), "translation-source", value = name(page.source), choice = true) { choosing = "source" }
                     RowDivider()
                 }
-                ActionRow(strings.t("translation.target"), "translation-target", value = name(page.target), chevron = true) { choosing = "target" }
+                ActionRow(strings.t("translation.target"), "translation-target", value = name(page.target), choice = true) { choosing = "target" }
             }
             when (page.status) {
                 PageTranslation.Status.CHECKING -> BayText(strings.t("tabLife.loading"), Modifier.padding(vertical = Space.md))

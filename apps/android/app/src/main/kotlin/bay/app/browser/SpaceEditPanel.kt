@@ -38,6 +38,13 @@ import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.font.FontWeight
+import bay.core.SpaceColor
+import bay.design.BarSize
 import bay.app.Strings
 import bay.core.BrowserSpace
 import bay.core.spaceColors
@@ -63,6 +70,9 @@ fun Strings.sheetWords(title: String) = SheetWords(t("sheet.close", mapOf("title
 private val EMOJI = spaceEmoji()
 private val COLORS = spaceColors()
 
+/** The longest name a space has. */
+private const val NAME_LENGTH = 40
+
 /**
  * Everything about a space in one sheet, as the desktop's space settings: its name, its colour, its emoji (from the
  * desktop's set, which it syncs as), its place in the bar, and deleting it with what it kept.
@@ -73,57 +83,16 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
     val context = LocalContext.current
     val shownName = space?.let { spaceName(it, strings) }.orEmpty()
     val title = strings.t("space.edit.title", mapOf("name" to shownName))
-    PanelSheet(visible && space != null, title, "space-edit", strings.sheetWords(title), onClose = { browser.panel = null }, maxFraction = 0.85f) {
+    PanelSheet(visible && space != null, title, "space-edit", strings.sheetWords(title), onClose = { browser.panel = null }) {
         if (space == null) return@PanelSheet
         var name by remember(space.id) { mutableStateOf(space.name) }
         fun saveName() {
             val trimmed = name.trim()
             if (trimmed.isNotEmpty() && trimmed != space.name) browser.renameSpace(space.id, trimmed) else name = space.name
         }
-        SectionLabel(strings.t("space.edit.name"))
-        BasicTextField(
-            name,
-            { name = it.take(40) },
-            Modifier.fillMaxWidth().background(Theme.colors.fill, CircleShape).padding(horizontal = Space.lg, vertical = 12.dp)
-                .testTag("space-edit-name").onFocusChanged { if (!it.isFocused) saveName() },
-            singleLine = true,
-            textStyle = TextVariant.BODY.style(color = Theme.colors.foreground),
-            cursorBrush = SolidColor(Theme.colors.accent),
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-            keyboardActions = KeyboardActions(onDone = { saveName() }),
-        )
-
-        SectionLabel(strings.t("space.edit.color"))
-        Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-            COLORS.forEach { color ->
-                val chosen = color == space.color
-                Box(
-                    Modifier.size(40.dp).testTag("space-edit-color-${color.name.lowercase()}")
-                        .clearAndSetSemantics { contentDescription = strings.t("space.color.${color.name.lowercase()}"); role = Role.RadioButton; selected = chosen }
-                        .pressFeedback { browser.setSpaceColor(space.id, color) }
-                        .border(2.dp, if (chosen) spaceColor(color) else Color.Transparent, CircleShape),
-                    contentAlignment = Alignment.Center,
-                ) { Box(Modifier.size(28.dp).background(spaceColor(color), CircleShape)) }
-            }
-        }
-
-        SectionLabel(strings.t("space.edit.icon"))
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-            val gap = Space.xs
-            val cell = (maxWidth - gap * 6) / 7 - 0.5.dp
-            FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap), maxItemsInEachRow = 7) {
-                EMOJI.forEachIndexed { at, emoji ->
-                    val chosen = emoji == space.icon
-                    Box(
-                        Modifier.width(cell).aspectRatio(1f).testTag("space-icon-$at")
-                            .clearAndSetSemantics { contentDescription = emoji; role = Role.RadioButton; selected = chosen }
-                            .pressFeedback { browser.setSpaceIcon(space.id, emoji) }
-                            .background(if (chosen) Theme.colors.accent.copy(alpha = 0.2f) else Theme.colors.fill, RoundedCornerShape(Radius.control)),
-                        contentAlignment = Alignment.Center,
-                    ) { BayText(emoji, variant = TextVariant.TITLE) }
-                }
-            }
-        }
+        SpaceName(strings, name, onChange = { name = it }, onDone = ::saveName)
+        SpaceColors(strings, space.color) { browser.setSpaceColor(space.id, it) }
+        SpaceIcons(strings, space.icon) { browser.setSpaceIcon(space.id, it) }
 
         val index = app.spaces.indexOfFirst { it.id == space.id }
         val personal = space.id == "personal"
@@ -153,6 +122,82 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
                         .setPositiveButton(strings.t("space.edit.delete.action")) { _, _ -> browser.deleteSpace(space.id) }
                         .show()
                 }
+            }
+        }
+    }
+}
+
+/** A new space, with a name, a colour and an icon ready that no other space has. The keyboard waits for a tap on the name. */
+@Composable
+internal fun SpaceNewPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
+    val title = strings.t("tabsMenu.newSpace")
+    var space by remember { mutableStateOf<BrowserSpace?>(null) }
+    LaunchedEffect(visible) { if (visible) space = browser.suggestSpace() }
+    PanelSheet(visible && space != null, title, "space-new", strings.sheetWords(title), onClose = { browser.panel = null }) {
+        val made = space ?: return@PanelSheet
+        SpaceName(strings, made.name, onChange = { space = made.copy(name = it) }, onDone = {})
+        SpaceColors(strings, made.color) { space = made.copy(color = it) }
+        SpaceIcons(strings, made.icon) { space = made.copy(icon = it) }
+        val ready = made.name.isNotBlank()
+        Box(
+            Modifier.padding(top = Space.lg).fillMaxWidth().heightIn(min = BarSize.target).alpha(if (ready) 1f else 0.4f).testTag("space-new-create")
+                .pressFeedback(enabled = ready) { browser.createSpace(made.copy(name = made.name.trim())) }
+                .background(Theme.colors.accentFill, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) { BayText(strings.t("spaces.create"), weight = FontWeight.SemiBold, color = Theme.colors.accentForeground) }
+    }
+}
+
+@Composable
+private fun SpaceName(strings: Strings, name: String, onChange: (String) -> Unit, onDone: () -> Unit) {
+    val focus = LocalFocusManager.current
+    SectionLabel(strings.t("space.edit.name"))
+    BasicTextField(
+        name,
+        { onChange(it.take(NAME_LENGTH)) },
+        Modifier.fillMaxWidth().background(Theme.colors.fill, CircleShape).padding(horizontal = Space.lg, vertical = 12.dp)
+            .testTag("space-edit-name").onFocusChanged { if (!it.isFocused) onDone() },
+        singleLine = true,
+        textStyle = TextVariant.BODY.style(color = Theme.colors.foreground),
+        cursorBrush = SolidColor(Theme.colors.accent),
+        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { focus.clearFocus() }),
+    )
+}
+
+@Composable
+private fun SpaceColors(strings: Strings, chosen: SpaceColor, onChoose: (SpaceColor) -> Unit) {
+    SectionLabel(strings.t("space.edit.color"))
+    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+        COLORS.forEach { color ->
+            val on = color == chosen
+            Box(
+                Modifier.size(BarSize.target).testTag("space-edit-color-${color.name.lowercase()}")
+                    .pressFeedback(role = Role.RadioButton) { onChoose(color) }
+                    .clearAndSetSemantics { contentDescription = strings.t("space.color.${color.name.lowercase()}"); selected = on }
+                    .padding(Space.xs).border(2.dp, if (on) spaceColor(color) else Color.Transparent, CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Box(Modifier.size(28.dp).background(spaceColor(color), CircleShape)) }
+        }
+    }
+}
+
+@Composable
+private fun SpaceIcons(strings: Strings, chosen: String?, onChoose: (String) -> Unit) {
+    SectionLabel(strings.t("space.edit.icon"))
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        val gap = Space.xs
+        val cell = (maxWidth - gap * 6) / 7 - 0.5.dp
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(gap), verticalArrangement = Arrangement.spacedBy(gap), maxItemsInEachRow = 7) {
+            EMOJI.forEachIndexed { at, emoji ->
+                val on = emoji == chosen
+                Box(
+                    Modifier.width(cell).aspectRatio(1f).testTag("space-icon-$at")
+                        .pressFeedback(role = Role.RadioButton) { onChoose(emoji) }
+                        .clearAndSetSemantics { contentDescription = emoji; selected = on }
+                        .background(if (on) Theme.colors.accent.copy(alpha = 0.2f) else Theme.colors.fill, RoundedCornerShape(Radius.control)),
+                    contentAlignment = Alignment.Center,
+                ) { BayText(emoji, variant = TextVariant.TITLE) }
             }
         }
     }

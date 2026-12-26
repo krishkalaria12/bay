@@ -1,4 +1,5 @@
 import BayCore
+import BayDesign
 import SwiftUI
 
 @main
@@ -8,7 +9,10 @@ struct BayApp: App {
   @StateObject private var model: AppModel
   @StateObject private var browser: BrowserModel
   @StateObject private var settings: SettingsModel
+  #if DEBUG
   @State private var showsChecks = false
+  #endif
+  private let theme: AppTheme
   /// The first run, while it's on screen.
   @State private var welcome: FirstRun?
   @State private var launched = false
@@ -23,6 +27,10 @@ struct BayApp: App {
     _strings = StateObject(wrappedValue: strings)
     _model = StateObject(wrappedValue: model)
     let browser = BrowserModel(app: model, strings: strings)
+    // Settings keeps the look of the rest of the phone, opened from Private too.
+    theme = AppTheme(
+      model.preferences.theme, changes: model.$preferences.map(\.theme),
+      night: model.$showingPrivate.combineLatest(browser.$covered).map { $0 && !$1 })
     _browser = StateObject(wrappedValue: browser)
     _settings = StateObject(wrappedValue: SettingsModel(app: model, browser: browser, strings: strings))
   }
@@ -40,14 +48,18 @@ struct BayApp: App {
   }
 
   private var browserScreen: some View {
+    #if DEBUG
     BrowserScreen(browser: browser, onSettings: settings.open, onChecks: { showsChecks = true })
+    #else
+    BrowserScreen(browser: browser, onSettings: settings.open)
+    #endif
   }
 
   var body: some Scene {
     WindowGroup {
       ZStack {
         content
-          .accessibilityHidden(settings.visible || welcome != nil)
+          .unspoken(settings.visible || welcome != nil)
         if settings.visible {
           SettingsScreen(settings: settings).transition(.move(edge: .bottom))
         }
@@ -63,15 +75,19 @@ struct BayApp: App {
       }
       .animation(.easeOut(duration: 0.35), value: settings.visible)
       .onChange(of: settings.visible) { browser.covered = $0 }
-        // The stand-in screens (the engine check, the store check) behind a long press on Settings, for testing.
-        .sheet(isPresented: $showsChecks) {
-          StoreCheckView()
-            .environmentObject(strings)
-            .environmentObject(model)
-        }
-        .environmentObject(strings)
-        .environmentObject(model)
+      #if DEBUG
+      // The stand-in screens (the engine check, the store check) behind a long press on Settings, for testing.
+      .sheet(isPresented: $showsChecks) {
+        StoreCheckView()
+          .environmentObject(strings)
+          .environmentObject(model)
+      }
+      #endif
+      .environmentObject(strings)
+      .environmentObject(model)
+      .environment(\.switchWords, SwitchWords(on: strings.t("preferences.on"), off: strings.t("settings.swipe.off")))
     }
+    .commands { BrowserCommands(strings: strings, browser: browser) }
     .onChange(of: scenePhase) { phase in
       switch phase {
       case .active:
@@ -82,6 +98,8 @@ struct BayApp: App {
         model.startSyncing()
         model.refreshBangs()
         if launched { cameBack() }
+        // The phone's theme may have changed, which a private page is told of rather than seeing it.
+        if browser.inPrivate { browser.preferencesChanged() }
         browser.returnToPreviews()
       case .inactive:
         // On the way to the app switcher (or under Control Center): its picture of Bay leaves out a private page.
@@ -105,6 +123,7 @@ extension BayApp {
   private func launch() {
     guard !launched else { return }
     launched = true
+    model.sweepClosedTabs()
     let opened = model.store.startFresh(now: AppModel.now(), newTabId: UUID().uuidString)
     guard model.preferences.welcomed else {
       showWelcome()
@@ -148,12 +167,14 @@ extension BayApp {
   }
 }
 
+#if DEBUG
 /// The stand-in screen behind Settings until it lands (plan N5): the space's tabs from the core's store, a button that
 /// adds one, sync, the link resolver and the engine check, to prove each works end to end.
 private struct StoreCheckView: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var model: AppModel
   @State private var showsEngine = false
+  @State private var showsGallery = false
 
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -190,6 +211,12 @@ private struct StoreCheckView: View {
         Text(verbatim: "Engine check")
       }
       .accessibilityIdentifier("engine-check")
+      Button {
+        showsGallery = true
+      } label: {
+        Text(verbatim: "Design gallery")
+      }
+      .accessibilityIdentifier("design-gallery-open")
       Text("Core \(BayCore.version()) · \(strings.locale)")
         .font(.footnote)
         .foregroundStyle(.secondary)
@@ -197,6 +224,7 @@ private struct StoreCheckView: View {
     }
     .padding()
     .fullScreenCover(isPresented: $showsEngine) { EngineCheckView().environmentObject(model) }
+    .fullScreenCover(isPresented: $showsGallery) { DesignGallery().environmentObject(strings) }
   }
 }
 
@@ -233,3 +261,4 @@ private struct SyncCheckView: View {
     }
   }
 }
+#endif

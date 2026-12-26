@@ -18,9 +18,7 @@ use super::bookmarks::{
     BOOKMARKS_ROOT, BookmarkFolderChoice, BookmarkListing, bookmark_folders, bookmark_listing,
     bookmark_of, empty_bookmarks, folder_children, is_bookmarked,
 };
-use super::model::{
-    PERSONAL_SPACE_ID, apply_in_place, create_tab, initial_browser_data, unused_space_icon,
-};
+use super::model::{PERSONAL_SPACE_ID, apply_in_place, create_tab, initial_browser_data};
 use super::parse::parse_browser_data;
 use super::types::*;
 use super::{Action, TabClose, TabEdit};
@@ -77,6 +75,8 @@ struct State {
     // Only the latest toast can undo a close. The store never owns the closed pages.
     latest_close: std::sync::Weak<TabClose>,
     latest_edit: std::sync::Weak<TabEdit>,
+    /// Moves on when something is cleared for good: what was taken off a list before can't come back.
+    era: u64,
     data: BrowserData,
     trails: HashMap<(String, bool), TabTrail>,
     revision: u64,
@@ -86,27 +86,23 @@ struct State {
 
 impl State {
     fn context(&self) -> Option<(String, bool)> {
-        let data = &self.data;
-        let tab = data
-            .tabs
-            .iter()
-            .find(|tab| tab.id == data.active_tab_id && tab.space_id == data.active_space_id)?;
-        Some((tab.space_id.clone(), tab.private))
+        let tab = self.data.shown_tab()?;
+        // An empty Private shows no tab, so there is nowhere to jump from.
+        (tab.private == self.data.private.showing).then(|| (tab.space_id.clone(), tab.private))
     }
 
     fn record_visit(&mut self) {
-        // The last private tab leaving a Space destroys that session's history.
+        // The last private tab closing destroys that session's history.
         self.trails.retain(|(space, private), _| {
             self.data
-                .tabs
-                .iter()
+                .all_tabs()
                 .any(|tab| tab.space_id == *space && tab.private == *private)
         });
         if let Some(context) = self.context() {
             self.trails
                 .entry(context)
                 .or_default()
-                .record(&self.data.active_tab_id);
+                .record(self.data.shown_tab_id());
         }
     }
 
@@ -120,8 +116,7 @@ impl State {
         let context = self.context()?;
         let index = self.trails.get(&context)?.destination(forward, |id| {
             self.data
-                .tabs
-                .iter()
+                .all_tabs()
                 .any(|tab| tab.id == id && tab.space_id == context.0 && tab.private == context.1)
         })?;
         Some((context, index))
@@ -351,6 +346,41 @@ impl BrowserStore {
         }
     }
 
+    pub(super) fn read<T>(&self, of: impl FnOnce(&BrowserData) -> T) -> T {
+        of(&lock(&self.state).data)
+    }
+
+    /// Changes the state in place and tells the observers. `change` says whether it did.
+    pub(super) fn edit(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
+        self.edit_in_era(|data, _| change(data))
+    }
+
+    /// `edit` that also hears the era.
+    pub(super) fn edit_in_era(&self, change: impl FnOnce(&mut BrowserData, u64) -> bool) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            let era = state.era;
+            if !change(&mut state.data, era) {
+                return false;
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
+    }
+
+    /// `edit` for a change that can't be taken back: an Undo already on screen no longer works.
+    pub(super) fn edit_for_good(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
+        {
+            let mut state = lock(&self.state);
+            state.latest_close = Default::default();
+            state.latest_edit = Default::default();
+            state.era += 1;
+        }
+        self.edit(change)
+    }
+
     pub(crate) fn discovery_tab(&self, id: &str) -> Option<BrowserTab> {
         lock(&self.state)
             .data
@@ -387,6 +417,7 @@ impl BrowserStore {
         let mut state = State {
             latest_close: Default::default(),
             latest_edit: Default::default(),
+            era: 0,
             data,
             revision: 0,
             saved_revision: 0,
@@ -447,6 +478,9 @@ impl BrowserStore {
                 .is_some_and(|close| close.invalidated_by(&action))
             {
                 state.latest_close = Default::default();
+            }
+            if matches!(action, Action::ClearHistory { .. }) {
+                state.era += 1;
             }
             if let Action::DeleteSpace { id, .. } = &action {
                 self.sites.clear(Some(id));
@@ -518,7 +552,8 @@ impl BrowserStore {
         true
     }
 
-    /// Close one Space’s cards together. Only normal pages produce an Undo handle.
+    /// Closes cards together: those of the fallback's space, and any private ones, which leave nothing behind. Only
+    /// normal pages produce an Undo handle.
     pub fn close_tabs(
         &self,
         ids: Vec<String>,
@@ -528,23 +563,42 @@ impl BrowserStore {
     ) -> Option<Arc<TabClose>> {
         let (close, revision) = {
             let mut state = lock(&self.state);
-            let close = Arc::new(TabClose::apply(
-                &mut state.data,
-                &ids,
-                fallback,
-                archive,
-                now,
-            )?);
+            let private = state.data.private.close(&ids);
+            let close = TabClose::apply(&mut state.data, &ids, fallback, archive, now);
+            if private == 0 && close.is_none() {
+                return None;
+            }
             // Blank and private closes don't replace the current Undo toast.
-            if close.count() > 0 {
-                state.latest_close = Arc::downgrade(&close);
+            let close = close.filter(|close| close.count() > 0).map(Arc::new);
+            if let Some(close) = &close {
+                state.latest_close = Arc::downgrade(close);
                 state.latest_edit = Default::default();
             }
             state.did_change();
             (close, state.revision)
         };
         self.changed(revision);
-        (close.count() > 0).then_some(close)
+        close
+    }
+
+    /// Archives every page open in a space together, those opened from its pins too; the pins stay. What is left is
+    /// the space's start tab: the one it has, else a new one (`new_tab_id`). `undo_close` brings all of it back, in
+    /// its order, groups and pairs. `None` when the space has no page open.
+    pub fn archive_space(
+        &self,
+        space_id: String,
+        new_tab_id: String,
+        now: i64,
+    ) -> Option<Arc<TabClose>> {
+        let ids: Vec<String> = lock(&self.state)
+            .data
+            .tabs
+            .iter()
+            .filter(|tab| tab.space_id == space_id && !tab.url.is_empty())
+            .map(|tab| tab.id.clone())
+            .collect();
+        let start = create_tab(&new_tab_id, now, "", false, &space_id);
+        self.close_tabs(ids, start, true, now)
     }
 
     /// Restore the original session keys in one change. A stale Undo is a no-op.
@@ -564,28 +618,6 @@ impl BrowserStore {
         close.count()
     }
 
-    /// Forgets every tab, page, pin and space and starts afresh on one blank tab; the preferences stay, less the
-    /// elements hidden on sites. What clearing browsing data does to the store.
-    pub fn reset(&self, new_tab_id: String, now: i64) {
-        let revision = {
-            let mut state = lock(&self.state);
-            let mut preferences = state.data.preferences.clone();
-            preferences.hidden_elements.clear();
-            state.latest_close = Default::default();
-            state.latest_edit = Default::default();
-            state.trails.clear();
-            self.sites.clear(None);
-            self.feeds.reset();
-            state.data = initial_browser_data(
-                create_tab(&new_tab_id, now, "", false, PERSONAL_SPACE_ID),
-                preferences,
-            );
-            state.did_change();
-            state.revision
-        };
-        self.changed(revision);
-    }
-
     /// Writes the newest state now, when it changed since the last write: as the app leaves the foreground.
     pub fn flush(&self) -> Result<(), StoreError> {
         save_if_changed(&self.state, &self.saving, &self.file)
@@ -600,18 +632,6 @@ impl BrowserStore {
         lock(&self.state).revision
     }
 
-    /// A new space to add after the others (`Action::CreateSpace`): `name`, the next colour in turn and an emoji no
-    /// space wears yet.
-    pub fn new_space(&self, id: String, name: String) -> BrowserSpace {
-        let spaces = &lock(&self.state).data.spaces;
-        BrowserSpace {
-            id,
-            name,
-            color: SPACE_COLORS[spaces.len() % SPACE_COLORS.len()],
-            icon: Some(unused_space_icon(spaces)),
-        }
-    }
-
     pub fn spaces(&self) -> Vec<BrowserSpace> {
         lock(&self.state).data.spaces.clone()
     }
@@ -620,16 +640,18 @@ impl BrowserStore {
         lock(&self.state).data.active_space_id.clone()
     }
 
+    /// The tab on screen. An empty Private has none: then it is the space's, underneath.
     pub fn active_tab_id(&self) -> String {
-        lock(&self.state).data.active_tab_id.clone()
+        self.read(|data| data.shown_tab_id().to_owned())
     }
 
-    /// Every tab, private ones included, in list order.
+    /// Every space's tabs in list order, then the private ones: for finding a tab by its id. What people see comes from
+    /// `side_tabs`, which never mixes the two.
     pub fn tabs(&self) -> Vec<BrowserTab> {
-        lock(&self.state).data.tabs.clone()
+        self.read(|data| data.all_tabs().cloned().collect())
     }
 
-    /// A space's tabs, in list order.
+    /// A space's tabs, in list order. Never a private one.
     pub fn space_tabs(&self, space_id: String) -> Vec<BrowserTab> {
         lock(&self.state)
             .data
@@ -713,6 +735,11 @@ impl BrowserStore {
         space_id: String,
     ) -> std::collections::HashMap<String, super::pins::PinBadge> {
         super::pins::pin_badges(&lock(&self.state).data, &space_id)
+    }
+
+    /// The pinned tabs at the top of the search sheet.
+    pub fn search_pins(&self, space_id: String) -> Vec<super::pins::SearchPin> {
+        super::pins::search_pins(&lock(&self.state).data, &space_id)
     }
 
     pub fn folder_preview(
@@ -1081,10 +1108,6 @@ impl BrowserStore {
             .collect()
     }
 
-    pub fn left_at(&self) -> Option<i64> {
-        lock(&self.state).data.left_at
-    }
-
     /// Back after a long time away (or launched again after it): a fresh start page, like a new day, while the tabs
     /// stay in the switcher. Takes an empty tab when there is one, else opens one (`new_tab_id`). Says whether it did;
     /// nothing changes when "start page after" is off, Bay never left, it wasn't away long enough, or the start page
@@ -1100,17 +1123,13 @@ impl BrowserStore {
             if now - left < hours * 60 * 60 * 1000 {
                 return false;
             }
-            if data
-                .tabs
-                .iter()
-                .any(|tab| tab.id == data.active_tab_id && tab.url.is_empty())
-            {
+            if data.shown_tab().is_some_and(|tab| tab.url.is_empty()) {
                 return false;
             }
             match data
                 .tabs
                 .iter()
-                .find(|tab| tab.url.is_empty() && !tab.private)
+                .find(|tab| tab.url.is_empty() && tab.space_id == data.active_space_id)
             {
                 Some(empty) => Action::ActivateTab {
                     id: empty.id.clone(),
@@ -1209,7 +1228,7 @@ mod tests {
             blank_tab: None,
         });
         assert!(store.can_jump_tab(false));
-        store.reset("fresh".into(), 17);
+        store.clear_everything("fresh", 17);
         assert!(!store.can_jump_tab(false));
         assert!(!store.can_jump_tab(true));
     }
@@ -1446,6 +1465,29 @@ mod tests {
                 .hidden_selectors("https://other.org/".into())
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_start_pages_parts_are_kept_and_can_go_back_to_how_they_came() {
+        let dir = tempfile::tempdir().unwrap();
+        let open = || BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 5);
+        let came = StartPageParts::default();
+        let mine = StartPageParts {
+            recent: false,
+            bookmarks: true,
+            ..came
+        };
+        for parts in [mine, came] {
+            let store = open();
+            assert!(store.dispatch(Action::Preferences {
+                update: PreferencesUpdate {
+                    start_page: Some(parts),
+                    ..Default::default()
+                },
+            }));
+            store.flush().unwrap();
+            assert_eq!(open().preferences().start_page, parts);
+        }
     }
 
     #[test]

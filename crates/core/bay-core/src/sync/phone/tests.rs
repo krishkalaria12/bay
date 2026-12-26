@@ -337,6 +337,15 @@ fn a_phone_leaving_the_chain_takes_its_name_and_tabs_with_it() {
 fn only_public_tabs_in_the_active_profile_carry_reading_progress() {
     use super::adapters::DeviceTabsAdapter;
     let store = phone(100);
+    store.dispatch(Action::SyncSpaces {
+        added: vec![crate::store::BrowserSpace {
+            id: "work".into(),
+            name: "Work".into(),
+            color: crate::store::SpaceColor::Violet,
+            icon: None,
+        }],
+        changed: vec![],
+    });
     for tab in [
         create_tab(
             "article",
@@ -373,6 +382,66 @@ fn only_public_tabs_in_the_active_profile_carry_reading_progress() {
             {"u": "https://phone.example/", "t": "On the phone", "at": 100},
         ])
     );
+}
+
+/// Removing rows from the Library and undoing it, with a cycle after each: the computer loses them, then has them again.
+#[test]
+fn a_removal_and_its_undo_reach_the_computer() {
+    use crate::store::ListedKind;
+    use crate::store::removal::Taken;
+
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    let store = phone(mac.now);
+    let deps = deps(&chain, &store, mac.now);
+    let mut doc = SyncDoc::new("phone");
+    mac.sync(&chain);
+    for _ in 0..2 {
+        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    }
+    mac.sync(&chain);
+
+    let before = store.data();
+    let everything = mac.sees();
+    let listed = |kind| -> Vec<String> {
+        match kind {
+            ListedKind::History => before.history.iter().map(|page| page.url.clone()).collect(),
+            _ => before.bookmarks["personal"].keys().cloned().collect(),
+        }
+    };
+    for kind in [ListedKind::Bookmarks, ListedKind::History] {
+        let ids = listed(kind);
+        let taken = {
+            let mut data = store.0.lock().unwrap();
+            Taken::take(&mut data, kind, "personal", &ids).unwrap()
+        };
+        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+        let gone = store.data();
+        match kind {
+            ListedKind::History => assert!(gone.history.is_empty()),
+            _ => assert_eq!(gone.bookmarks["personal"].len(), 1),
+        }
+        assert!(taken.put_back(&mut store.0.lock().unwrap()));
+        for _ in 0..2 {
+            pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+        }
+        assert_eq!(store.data().bookmarks, before.bookmarks);
+        assert_eq!(store.data().history, before.history);
+    }
+    let keys = |seen: &Value| -> std::collections::BTreeSet<String> {
+        seen.as_object()
+            .unwrap()
+            .values()
+            .flat_map(|records| records.as_object().unwrap().keys().cloned())
+            .filter(|key| key.starts_with("bm:") || key.starts_with("h:"))
+            .collect()
+    };
+    // The stand-in computer publishes its own records again on its next sync, so read the chain with a new one.
+    let mut other = Computer::new();
+    other.scopes.values_mut().for_each(IndexMap::clear);
+    other.sync(&chain);
+    assert!(keys(&everything).len() > 4);
+    assert_eq!(keys(&other.sees()), keys(&everything));
 }
 
 #[test]

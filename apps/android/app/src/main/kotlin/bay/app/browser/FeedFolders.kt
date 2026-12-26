@@ -66,6 +66,10 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.runtime.saveable.rememberSaveable
+import bay.design.BarSize
 
 // Use a fresh, uncredentialed connection, separate from Chromium's profiles.
 // Never follow a redirect or buffer a response past the limit, including gzip.
@@ -105,39 +109,51 @@ private suspend fun fetchFeed(request: FeedRequest): ByteArray? = withContext(Di
     }
 }
 
-@Composable
-internal fun FeedFolders(browser: BrowserModel, strings: Strings) {
-    val app = browser.app
-    val space = app.activeSpaceId
-    val colors = Theme.colors
-    var folders by remember(space) { mutableStateOf(app.store.feedFolders(space)) }
-    var adding by remember(space) { mutableStateOf(false) }
-    var address by remember(space) { mutableStateOf("") }
-    var invalid by remember(space) { mutableStateOf(false) }
-    fun reload() { folders = app.store.feedFolders(space) }
-    fun subscribe() {
-        if (app.store.subscribeFeed(space, address, AppModel.now()) == null) {
-            invalid = true
-            return
-        }
+/** A space's live folders, and whether another is being added. */
+internal class FeedList(private val app: AppModel, private val space: String) {
+    var folders by mutableStateOf(app.store.feedFolders(space))
+        private set
+    var adding by mutableStateOf(false)
+    val shown get() = adding || folders.isNotEmpty()
+
+    fun reload() {
+        folders = app.store.feedFolders(space)
+    }
+
+    /** Whether there was a feed to follow at `address`. */
+    fun subscribe(address: String): Boolean {
+        if (app.store.subscribeFeed(space, address, AppModel.now()) == null) return false
         app.telemetry.feedSubscribed(AppModel.now())
         adding = false
-        address = ""
         reload()
+        return true
+    }
+}
+
+/** The space's live folders, under their name with a + for another. It's there only once there is one, or one is being added. */
+@Composable
+internal fun FeedFolders(browser: BrowserModel, strings: Strings, feeds: FeedList) {
+    val colors = Theme.colors
+    var address by remember(feeds.adding) { mutableStateOf("") }
+    var invalid by remember(feeds.adding) { mutableStateOf(false) }
+    val focus = remember { FocusRequester() }
+    LaunchedEffect(feeds.adding) { if (feeds.adding) focus.requestFocus() }
+    fun subscribe() {
+        invalid = !feeds.subscribe(address)
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(Space.xs)) {
         Row(
-            Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("feeds-add")
-                .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (adding) "tabs.cancel" else "feeds.subscribe") }
-                .pressFeedback { adding = !adding; address = ""; invalid = false }
+            Modifier.fillMaxWidth().heightIn(min = BarSize.target).testTag("feeds-add-here")
+                .pressFeedback { feeds.adding = !feeds.adding }
+                .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (feeds.adding) "tabs.cancel" else "feeds.subscribe") }
                 .padding(horizontal = Space.sm),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             BayText(strings.t("feeds.title"), Modifier.weight(1f), variant = TextVariant.FOOTNOTE, weight = FontWeight.Medium, color = colors.overWallpaper)
-            BayIconView(if (adding) BayIcon.CLOSE else BayIcon.ADD, size = IconSize.inline, color = colors.muted)
+            BayIconView(if (feeds.adding) BayIcon.CLOSE else BayIcon.ADD, size = IconSize.inline, color = colors.muted)
         }
-        if (adding) {
+        if (feeds.adding) {
             Box(
                 Modifier.fillMaxWidth().heightIn(min = 44.dp).background(colors.fill, RoundedCornerShape(Radius.control))
                     .padding(horizontal = Space.sm),
@@ -146,7 +162,7 @@ internal fun FeedFolders(browser: BrowserModel, strings: Strings) {
                 if (address.isEmpty()) BayText(strings.t("feeds.address"), variant = TextVariant.CALLOUT, color = colors.muted)
                 BasicTextField(
                     address, { address = it },
-                    Modifier.fillMaxWidth().testTag("feeds-address").semantics { contentDescription = strings.t("feeds.address") },
+                    Modifier.fillMaxWidth().focusRequester(focus).testTag("feeds-address").semantics { contentDescription = strings.t("feeds.address") },
                     textStyle = TextVariant.CALLOUT.style(color = colors.foreground),
                     cursorBrush = SolidColor(colors.accent), singleLine = true,
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
@@ -156,7 +172,7 @@ internal fun FeedFolders(browser: BrowserModel, strings: Strings) {
             if (invalid) BayText(strings.t("feeds.invalid"), variant = TextVariant.FOOTNOTE, color = colors.danger)
             BayText(strings.t("feeds.subscribe"), Modifier.testTag("feeds-subscribe").pressFeedback { subscribe() }.padding(Space.md), variant = TextVariant.CALLOUT, color = colors.accent)
         }
-        folders.forEach { folder -> key(folder.id) { FeedRow(browser, strings, folder, ::reload) } }
+        feeds.folders.forEach { folder -> key(folder.id) { FeedRow(browser, strings, folder, feeds::reload) } }
     }
 }
 
@@ -165,7 +181,7 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
     val app = browser.app
     val id = folder.id
     val colors = Theme.colors
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by rememberSaveable { mutableStateOf(false) }
     var menu by remember { mutableStateOf(false) }
     var refreshing by remember { mutableStateOf(false) }
     var retry by remember { mutableIntStateOf(0) }
@@ -199,10 +215,11 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
     Row(verticalAlignment = Alignment.CenterVertically) {
         Row(
             Modifier.weight(1f).heightIn(min = 44.dp).testTag("feed-$id")
+                .pressFeedback { expanded = !expanded }
                 .clearAndSetSemantics {
                     role = Role.Button
                     contentDescription = strings.t("pin.count", mapOf("name" to folder.name, "count" to unread.toString()))
-                }.pressFeedback { expanded = !expanded },
+                },
             verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(Space.sm),
         ) {
             BayIconView(BayIcon.FOLDER, size = IconSize.small)
@@ -211,8 +228,8 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
             BayIconView(BayIcon.CHEVRON, Modifier.graphicsLayer { rotationZ = if (expanded) 90f else 0f }, size = IconSize.inline)
         }
         Box(
-            Modifier.size(44.dp).testTag("feed-menu-$id").clearAndSetSemantics { role = Role.Button; contentDescription = strings.t("bar.more") }
-                .pressFeedback { menu = true },
+            Modifier.size(44.dp).testTag("feed-menu-$id").pressFeedback { menu = true }
+                .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t("bar.more") },
             contentAlignment = Alignment.Center,
         ) {
             BayIconView(BayIcon.MORE, size = IconSize.small)
@@ -254,8 +271,8 @@ private fun FeedRow(browser: BrowserModel, strings: Strings, folder: FeedFolder,
             )
             Box(
                 Modifier.size(44.dp).testTag("feed-save-$id-${entry.id}")
-                    .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (saved) "pin.pinned" else "pin.pinAs") }
-                    .pressFeedback(enabled = !saved) { app.store.pinFeedEntry(id, entry.id) },
+                    .pressFeedback(enabled = !saved) { app.store.pinFeedEntry(id, entry.id) }
+                    .clearAndSetSemantics { role = Role.Button; contentDescription = strings.t(if (saved) "pin.pinned" else "pin.pinAs") },
                 contentAlignment = Alignment.Center,
             ) { BayIconView(if (saved) BayIcon.CHECK else BayIcon.PIN, size = IconSize.small) }
         }

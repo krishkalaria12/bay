@@ -256,6 +256,18 @@ pub fn parse_preferences(saved: &Map<String, Value>) -> BrowserPreferences {
             AppLinks::App
         },
         site_font: enum_value(get("siteFont")).unwrap_or(defaults.site_font),
+        start_page: {
+            let saved = record(get("startPage"));
+            let part = |key: &str, default: bool| {
+                saved.get(key).and_then(Value::as_bool).unwrap_or(default)
+            };
+            StartPageParts {
+                essentials: part("essentials", defaults.start_page.essentials),
+                recent: part("recent", defaults.start_page.recent),
+                bookmarks: part("bookmarks", defaults.start_page.bookmarks),
+                devices: part("devices", defaults.start_page.devices),
+            }
+        },
     }
 }
 
@@ -506,9 +518,11 @@ pub fn parse_browser_data(
     downloads.truncate(DOWNLOAD_LIMIT);
 
     let active_tab = string(get("activeTabId")).and_then(|id| tabs.iter().find(|tab| tab.id == id));
-    let active_space_id = string(get("activeSpaceId"))
+    let saved_space = string(get("activeSpaceId"))
         .filter(|id| space_ids.contains(*id))
         .map_or(first_space, str::to_owned);
+    // The space showing is the one the tab on screen is in.
+    let active_space_id = active_tab.map_or(saved_space, |tab| tab.space_id.clone());
     let mut active_tab_ids: BTreeMap<String, String> = record(get("activeTabIds"))
         .iter()
         .filter_map(|(space_id, tab_id)| {
@@ -580,6 +594,7 @@ pub fn parse_browser_data(
             .collect(),
         favicons,
         left_at: number(get("leftAt")).map(|at| at as i64),
+        private: Default::default(),
     };
     super::grid::normalize(&mut data);
     super::pairs::focus(&mut data);

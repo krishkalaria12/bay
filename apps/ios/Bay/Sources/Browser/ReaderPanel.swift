@@ -45,7 +45,7 @@ struct ReaderPanel: View {
             Text(verbatim: "Aa").font(.system(size: TextVariant.subhead.size)).foregroundColor(hexColor(theme.text))
               .frame(width: 36, height: 36)
               .background(hexColor(theme.background), in: Circle())
-              .overlay(Circle().stroke(Color.gray.opacity(0.35), lineWidth: 1))
+              .overlay(Circle().stroke(BayColor.separator, lineWidth: 1))
               .padding(3)
               .overlay(Circle().stroke(selected ? BayColor.accent : .clear, lineWidth: 2))
           }

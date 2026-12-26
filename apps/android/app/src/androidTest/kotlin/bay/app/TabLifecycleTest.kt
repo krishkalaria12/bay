@@ -30,6 +30,12 @@ import org.junit.Assume.assumeTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import bay.app.browser.activate
+import bay.app.browser.close
+import bay.app.browser.goBack
+import bay.app.browser.navigate
+import bay.app.browser.showPinMenu
+import bay.app.browser.view
 
 /** The application has no test control endpoint. Use the real page and inject losses only from the test APK. */
 @RunWith(AndroidJUnit4::class)
@@ -68,6 +74,8 @@ class TabLifecycleTest {
         val visible = "const r = document.querySelector('h3').getBoundingClientRect(); return r.top >= -1 && r.bottom < innerHeight;"
         assertEquals("false", script(view, visible))
         rule.onNodeWithTag("bar-more").performClick()
+        rule.waitUntil(10_000) { rule.onNodeWithTag("page-more-tools").isDisplayed() }
+        rule.onNodeWithTag("page-more-tools").performClick()
         rule.waitUntil(10_000) { rule.onNodeWithTag("page-outline").isDisplayed() }
         rule.onNodeWithTag("page-outline").performScrollTo().performClick()
         rule.onNodeWithTag("outline-2").assertTextEquals("Topic (2)").performClick()
@@ -179,6 +187,8 @@ class TabLifecycleTest {
         }
         await { browser.lifecycle.reason("bay-4") == "warm" }
         fun press(action: String) = rule.onNodeWithTag("tab-life-$action").performScrollTo().performClick()
+        rule.onNodeWithTag("tab-life").performScrollTo().performClick()
+        rule.waitUntil(10_000) { rule.onNodeWithTag("tab-life-status").isDisplayed() }
         press("keep")
         await { browser.lifecycle.reason("bay-4") == "kept" }
         press("allow")

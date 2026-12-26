@@ -23,7 +23,6 @@ import bay.core.BrowserTab
 import bay.core.CrashLog
 import bay.core.DownloadEvent
 import bay.core.DownloadItem
-import bay.core.HistoryEntry
 import bay.core.Pairing
 import bay.core.PhoneSync
 import bay.core.PinnedSite
@@ -73,15 +72,22 @@ class AppModel(context: Context, barTitle: String) {
         private set
     var activeSpaceId by mutableStateOf("")
         private set
+    /** The tab showing; empty while Private shows and has none open. */
     var activeTabId by mutableStateOf("")
         private set
 
-    /** The tabs of the space showing, in list order. */
+    /** Private is on screen in place of a space. [activeSpaceId] is then the space underneath, which leaving goes back to. */
+    var showingPrivate by mutableStateOf(false)
+        private set
+    var privateTabCount by mutableStateOf(0)
+        private set
+
+    /** The tabs of the side showing, a space's or Private's, in list order. */
     var tabs by mutableStateOf(emptyList<BrowserTab>())
         private set
 
     /**
-     * Every space's tabs, read once a change: decoding them from the store costs a pass over every tab, which code that
+     * Every space's tabs and then the private ones, read once a change: decoding them from the store costs a pass over every tab, which code that
      * asks often (a page's events, the mini player) shouldn't pay each time.
      */
     var allTabs = emptyList<BrowserTab>()
@@ -117,10 +123,6 @@ class AppModel(context: Context, barTitle: String) {
 
     /** The space's folders of pinned rows. */
     var folders by mutableStateOf(emptyList<BrowserFolder>())
-        private set
-
-    /** The space's latest history, newest first, for the start page. */
-    var recentHistory by mutableStateOf(emptyList<HistoryEntry>())
         private set
 
     /** Saved site icons (local file addresses) by host. */
@@ -225,6 +227,14 @@ class AppModel(context: Context, barTitle: String) {
         return store.dispatch(action).also { changed -> if (changed) refresh() }
     }
 
+    /** Clears what the store keeps of [choice] in every space. The engine's part, which is returned, is still to be done. */
+    fun clearBrowsingData(choice: bay.core.ClearChoice): bay.core.EngineClear {
+        val left = store.clearBrowsingData(choice, UUID.randomUUID().toString(), now())
+        if (left.reading) reading.clearSpace(null)
+        refresh()
+        return left
+    }
+
     fun importTabs(tabs: List<bay.core.ImportedTab>, archive: Boolean): Int =
         store.importTabs(tabs, archive, now()).toInt().also { if (it != 0) refresh() }
 
@@ -241,8 +251,23 @@ class AppModel(context: Context, barTitle: String) {
         }
     }
 
+    fun removeListed(kind: bay.core.ListedKind, ids: List<String>): bay.core.ListedRemoval? =
+        store.removeListed(kind, activeSpaceId, ids)?.also { refresh() }
+
+    fun undoRemoval(removal: bay.core.ListedRemoval): Boolean = store.undoRemoval(removal).also { if (it) refresh() }
+
+    /** Puts a page on the start page, after the Essentials there are. */
+    fun addEssential(url: String, title: String): TabEdit? =
+        store.addEssential(activeSpaceId, UUID.randomUUID().toString(), url, title)?.also { refresh() }
+
     fun closeTabs(ids: List<String>, fallback: BrowserTab, archive: Boolean): TabClose? =
         store.closeTabs(ids, fallback, archive, now()).also { refresh() }
+
+    /** The pages open in a space, those opened from its pins too. */
+    fun spacePages(id: String): List<BrowserTab> = allTabs.filter { it.spaceId == id && !it.private && it.url.isNotEmpty() }
+
+    fun archiveSpace(id: String): TabClose? =
+        store.archiveSpace(id, UUID.randomUUID().toString(), now()).also { refresh() }
 
     fun undoClose(close: TabClose) {
         val count = store.undoClose(close)
@@ -250,6 +275,18 @@ class AppModel(context: Context, barTitle: String) {
         refresh()
         telemetry.tabsReopened(count, now())
     }
+
+    /** Private's tab view or the private tab last shown, in place of the space. */
+    fun showPrivate(): Boolean = store.showPrivate().also { if (it) refresh() }
+
+    /** Back to the space and the tab underneath. The private tabs stay open. */
+    fun leavePrivate(): Boolean = store.leavePrivate().also { if (it) refresh() }
+
+    /** Closes private tabs for good, and says how many there were: nothing is kept to bring them back. */
+    fun closePrivateTabs(ids: List<String>): Int = store.closePrivateTabs(ids).toInt().also { if (it > 0) refresh() }
+
+    /** Opens `tab` on its own side in place of the empty tab `leaving`, in one change. */
+    fun openAcross(tab: BrowserTab, leaving: String): Boolean = store.openAcross(tab, leaving).also { if (it) refresh() }
 
     /** Saves at once: as the app leaves the foreground. */
     fun flush() {
@@ -334,18 +371,21 @@ class AppModel(context: Context, barTitle: String) {
         val seen = store.revision()
         spaces = store.spaces()
         activeSpaceId = store.activeSpaceId()
-        activeTabId = store.activeTabId()
-        tabs = store.spaceTabs(activeSpaceId)
+        showingPrivate = store.showingPrivate()
+        tabs = store.sideTabs()
+        // An empty Private has no tab. The store then still names the space's, whose page has no place on this side.
+        activeTabId = store.activeTabId().takeIf { id -> !showingPrivate || tabs.any { it.id == id } }.orEmpty()
         preferences = store.preferences()
         blocker.follow(preferences)
         downloads = store.downloads()
-        pins = store.pinnedSites(activeSpaceId)
-        pinTabs = if (pins.isEmpty()) emptyMap() else store.pinTabs(activeSpaceId)
-        tabPairs = store.tabPairs(activeSpaceId)
-        tabGroups = store.tabGroups(activeSpaceId)
-        pinBadges = if (pins.isEmpty()) emptyMap() else store.pinBadges(activeSpaceId)
-        folders = store.folders(activeSpaceId)
-        recentHistory = store.history(activeSpaceId, "", 0u, 24u)
+        // Private shows nothing of the space underneath.
+        val space = activeSpaceId.takeUnless { showingPrivate }
+        pins = space?.let(store::pinnedSites).orEmpty()
+        pinTabs = if (space == null || pins.isEmpty()) emptyMap() else store.pinTabs(space)
+        tabPairs = space?.let(store::tabPairs).orEmpty()
+        tabGroups = space?.let(store::tabGroups).orEmpty()
+        pinBadges = if (space == null || pins.isEmpty()) emptyMap() else store.pinBadges(space)
+        folders = space?.let(store::folders).orEmpty()
         val icons = store.favicons()
         // Clearing history or browsing data drops icons: their files go too.
         if (icons.size < favicons.size) iconFetcher.forgetDropped()
@@ -359,7 +399,8 @@ class AppModel(context: Context, barTitle: String) {
             if (previous != null && previous != tab.spaceId) Engine.discardTabState(application, tab.id)
             tab.id to tab.spaceId
         }
-        val hasPrivate = allTabs.any { it.private }
+        privateTabCount = store.privateTabCount().toInt()
+        val hasPrivate = privateTabCount > 0
         if (hasPrivate != privateSession) {
             privateSession = hasPrivate
             Engine.setPrivateSessionActive(hasPrivate)

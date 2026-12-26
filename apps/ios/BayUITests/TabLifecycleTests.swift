@@ -41,6 +41,7 @@ final class TabLifecycleTests: XCTestCase {
     XCTAssertTrue(target.waitForExistence(timeout: 12))
     XCTAssertFalse(target.isHittable)
     button("bar-more").tap()
+    button("page-more-tools").tap()
     button("page-outline").tap()
     let nested = button("outline-2")
     XCTAssertEqual(nested.label, "Topic (2)")
@@ -100,13 +101,20 @@ final class TabLifecycleTests: XCTestCase {
     defer { fixture.listener.cancel() }
     button("bar-tabs").tap()
     button("tab-card-13").press(forDuration: 0.8)
+    let more = button("tab-sheet-more")
+    more.tap()
     button("tab-life-wake").tap()
+    more.tap()
     XCTAssertTrue(button("tab-life-sleep").isEnabled)
     button("tab-life-keep").tap()
-    XCTAssertFalse(app.buttons["tab-life-sleep"].exists)
     XCTAssertEqual(app.staticTexts["tab-life-status"].label, "Kept awake")
+    more.tap()
+    XCTAssertTrue(button("tab-life-keep").exists)
+    XCTAssertFalse(app.buttons["tab-life-sleep"].exists)
     button("tab-life-keep").tap()
+    more.tap()
     button("tab-life-sleep").tap()
+    more.tap()
     XCTAssertTrue(button("tab-life-wake").isEnabled)
   }
 
@@ -125,6 +133,8 @@ final class TabLifecycleTests: XCTestCase {
     button("tab-card-14").press(forDuration: 0.8)
     XCTAssertTrue(app.staticTexts["tab-life-status"].waitForExistence(timeout: 5))
     XCTAssertEqual(app.staticTexts["tab-life-status"].label, "Unsaved changes")
+    button("tab-sheet-more").tap()
+    XCTAssertTrue(button("tab-life-keep").exists)
     XCTAssertFalse(app.buttons["tab-life-sleep"].exists)
   }
 

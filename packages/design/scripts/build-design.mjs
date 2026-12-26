@@ -53,6 +53,9 @@ function hex(text) {
   return { red: (value >> 16) & 255, green: (value >> 8) & 255, blue: value & 255, alpha: 1 };
 }
 
+// A theme colour is written either way.
+const color = (text) => (text.startsWith("#") ? hex(text) : oklch(text));
+
 const argb = ({ red, green, blue, alpha }) =>
   "0x" + [Math.round(alpha * 255), red, green, blue].map((channel) => channel.toString(16).padStart(2, "0").toUpperCase()).join("");
 
@@ -65,10 +68,20 @@ const upper = (name) =>
     .replace(/([A-Z])/g, "_$1")
     .toUpperCase();
 
-const lines = (entries, render) => Object.entries(entries).map(render).join("\n");
+const lines = (entries, render) =>
+  Object.entries(entries)
+    .filter(([name]) => name !== "$comment")
+    .map(render)
+    .join("\n");
+
+// A size both phones share is a number; one that differs has a value for each.
+const forPhone = (value, phone) => (typeof value === "number" ? value : value[phone]);
 
 const swiftWeights = { regular: ".regular", medium: ".medium", semibold: ".semibold", bold: ".bold" };
 const kotlinWeights = { regular: "FontWeight.Normal", medium: "FontWeight.Medium", semibold: "FontWeight.SemiBold", bold: "FontWeight.Bold" };
+
+// The bar's lengths: all of it but the text's scale.
+const { textMaxScale: _, ...barSizes } = tokens.bar;
 
 const swift = `// ${header}
 import SwiftUI
@@ -91,6 +104,13 @@ ${lines(tokens.iconSize, ([name, value]) => `  public static let ${name}: CGFloa
 /// The height of every tappable row.
 public enum Row {
   public static let height: CGFloat = ${tokens.rowHeight}
+}
+
+/// The bar at the foot of the screen, and what takes its place: search, the menu's foot, Find and the tab view's row.
+public enum BarSize {
+  /// How far text in the bar follows the phone's text size.
+  public static let textMaxScale: CGFloat = ${tokens.bar.textMaxScale}
+${lines(barSizes, ([name, value]) => `  public static let ${name}: CGFloat = ${forPhone(value, "ios")}`)}
 }
 
 /// A step of the type scale: every piece of text in Bay is one of these.
@@ -127,7 +147,29 @@ ${lines(tokens.typeScale, ([name, step]) => `    case .${name}: return ${step.ma
 
 /// The theme's colours, each with its light and dark value.
 public enum BayColor {
-${lines(tokens.colors, ([name, value]) => `  public static let ${camel(name)} = Color(light: ${swiftRgba(oklch(value.light))}, dark: ${swiftRgba(oklch(value.dark))})`)}
+${lines(tokens.colors, ([name, value]) => `  public static let ${camel(name)} = Color(light: ${swiftRgba(color(value.light))}, dark: ${swiftRgba(color(value.dark))})`)}
+}
+
+public enum SpaceTint {
+${lines(tokens.spaceTint, ([name, value]) => `  public static let ${name} = Color(${swiftRgba(hex(value))})`)}
+}
+
+public enum LetterTile {
+  public static let letter = Color(${swiftRgba(hex(tokens.letterTile.letter))})
+  public static let tints = [${tokens.letterTile.tints.map((value) => `Color(${swiftRgba(hex(value))})`).join(", ")}]
+}
+
+/// Private's own colours, the same in both themes: on its bar, search and cards.
+public enum PrivateColor {
+${lines(tokens.private, ([name, value]) => `  public static let ${name} = Color(${swiftRgba(hex(value))})`)}
+}
+
+/// A black shadow under something that floats. \`radius\` is what SwiftUI's shadow and a layer's shadowRadius take.
+public struct Elevation: Sendable {
+  public let opacity: Double
+  public let radius: CGFloat, y: CGFloat
+
+${lines(tokens.elevation, ([name, { ios }]) => `  public static let ${name} = Elevation(opacity: ${ios.opacity}, radius: ${ios.blur / 2}, y: ${ios.y})`)}
 }
 
 /// The colours settings rows put their icons on, one per kind of setting.
@@ -141,8 +183,16 @@ public enum Motion {
   public static let settle = BaySpring(response: ${tokens.motion.settleSpring.response}, dampingRatio: ${tokens.motion.settleSpring.dampingRatio})
   /// A card growing into its page.
   public static let open = BaySpring(response: ${tokens.motion.openSpring.response}, dampingRatio: ${tokens.motion.openSpring.dampingRatio})
+  /// Small shapes changing into each other: the pill growing into the field, a sheet's levels.
+  public static let snap = BaySpring(response: ${tokens.motion.snapSpring.response}, dampingRatio: ${tokens.motion.snapSpring.dampingRatio})
+  /// Something leaving: the bar hiding, a message going, a card removed.
+  public static let exit = Animation.easeIn(duration: exitDuration)
+  /// A colour or highlight changing.
+  public static let tint = Animation.easeOut(duration: tintDuration)
   public static let tap: Double = ${tokens.motion.tapMs / 1000}
   public static let settleDuration: Double = ${tokens.motion.settleMs / 1000}
+  public static let exitDuration: Double = ${tokens.motion.exitMs / 1000}
+  public static let tintDuration: Double = ${tokens.motion.tintMs / 1000}
 }
 
 /// A start-page wallpaper: a wash from top to bottom under fine grain, as desktop Bay's window (grain: its opacity).
@@ -196,8 +246,13 @@ ${lines(icons, ([name, icon]) => `    case .${name}: return "${icon.sf}"`)}
 const kotlin = `// ${header}
 package bay.design
 
+import androidx.compose.animation.core.EaseIn
+import androidx.compose.animation.core.EaseOut
+import androidx.compose.animation.core.TweenSpec
+import androidx.compose.animation.core.tween
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
@@ -221,6 +276,13 @@ object Row {
     val height = ${tokens.rowHeight}.dp
 }
 
+/** The bar at the foot of the screen, and what takes its place: search, the menu's foot, Find and the tab view's row. */
+object BarSize {
+    /** How far text in the bar follows the phone's text size. */
+    const val TEXT_MAX_SCALE = ${tokens.bar.textMaxScale}f
+${lines(barSizes, ([name, value]) => `    val ${name} = ${forPhone(value, "android")}.dp`)}
+}
+
 /** A step of the type scale: every piece of text in Bay is one of these, in Inter. \`tracking\` matches how San Francisco tracks itself. */
 enum class TextVariant(val size: Float, val lineHeight: Float, val weight: FontWeight, val tracking: Float, val maxScale: Float) {
 ${Object.entries(tokens.typeScale)
@@ -240,12 +302,33 @@ ${Object.keys(tokens.colors)
 )
 
 val LightColors = BayColors(
-${lines(tokens.colors, ([name, value]) => `    ${camel(name)} = Color(${argb(oklch(value.light))}),`)}
+${lines(tokens.colors, ([name, value]) => `    ${camel(name)} = Color(${argb(color(value.light))}),`)}
 )
 
 val DarkColors = BayColors(
-${lines(tokens.colors, ([name, value]) => `    ${camel(name)} = Color(${argb(oklch(value.dark))}),`)}
+${lines(tokens.colors, ([name, value]) => `    ${camel(name)} = Color(${argb(color(value.dark))}),`)}
 )
+
+object SpaceTint {
+${lines(tokens.spaceTint, ([name, value]) => `    val ${name} = Color(${argb(hex(value))})`)}
+}
+
+object LetterTile {
+    val letter = Color(${argb(hex(tokens.letterTile.letter))})
+    val tints = listOf(${tokens.letterTile.tints.map((value) => `Color(${argb(hex(value))})`).join(", ")})
+}
+
+/** Private's own colours, the same in both themes: on its bar, search and cards. */
+object PrivateColor {
+${lines(tokens.private, ([name, value]) => `    val ${name} = Color(${argb(hex(value))})`)}
+}
+
+/** A black shadow under something that floats. [blur] is what a Compose [androidx.compose.ui.graphics.shadow.Shadow] takes as its radius. */
+class Elevation(val alpha: Float, val blur: Dp, val y: Dp) {
+    companion object {
+${lines(tokens.elevation, ([name, { android }]) => `        val ${name} = Elevation(alpha = ${android.opacity}f, blur = ${android.blur}.dp, y = ${android.y}.dp)`)}
+    }
+}
 
 /** The colours settings rows put their icons on, one per kind of setting. */
 object RowTint {
@@ -259,8 +342,20 @@ object Motion {
 
     /** A card growing into its page. */
     val open = BaySpring(response = ${tokens.motion.openSpring.response}f, dampingRatio = ${tokens.motion.openSpring.dampingRatio}f)
+
+    /** Small shapes changing into each other: the pill growing into the field, a sheet's levels. */
+    val snap = BaySpring(response = ${tokens.motion.snapSpring.response}f, dampingRatio = ${tokens.motion.snapSpring.dampingRatio}f)
+
+    /** Something leaving: the bar hiding, a message going, a card removed. */
+    fun <T> exit(): TweenSpec<T> = tween(EXIT_MS, easing = EaseIn)
+
+    /** A colour or highlight changing. */
+    fun <T> tint(): TweenSpec<T> = tween(TINT_MS, easing = EaseOut)
+
     const val TAP_MS = ${tokens.motion.tapMs}
     const val SETTLE_MS = ${tokens.motion.settleMs}
+    const val EXIT_MS = ${tokens.motion.exitMs}
+    const val TINT_MS = ${tokens.motion.tintMs}
 }
 
 /** A start-page wallpaper: a wash from top to bottom under fine grain, as desktop Bay's window (grain: its opacity). */

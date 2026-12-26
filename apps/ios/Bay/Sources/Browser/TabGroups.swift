@@ -12,6 +12,13 @@ struct TabMove {
   let destination: BrowserSpace
 }
 
+extension BrowserTab {
+  /// Whether it can be grouped, pinned and moved: Private's tabs belong to no space, and an empty tab has nothing to keep.
+  var organizable: Bool { !self.private && !url.isEmpty }
+  /// Whether its card can be picked. Private's can, to be closed together; nothing else is done with them.
+  var pickable: Bool { self.private || organizable }
+}
+
 extension BrowserModel {
   func pinForTab(_ tab: BrowserTab) -> PinnedSite? {
     guard !tab.private else { return nil }
@@ -33,7 +40,7 @@ extension BrowserModel {
     app.telemetry.browserAction(action: .pinHome, nowMs: AppModel.now())
   }
 
-  var selectableTabs: [BrowserTab] { switcherTabs.filter { !$0.private && !$0.url.isEmpty } }
+  var selectableTabs: [BrowserTab] { switcherTabs.filter(\.pickable) }
 
   /// Always order a batch from the live grid, never by tap order or array offsets.
   func selectedIDs(_ chosen: Set<String>) -> [String] {
@@ -65,7 +72,6 @@ extension BrowserModel {
                                   title: title, color: color, collapsed: collapsed)
     if editTabs(action, strings.t("tabGroup.updated")) {
       tabSelection = nil
-      Haptics.tick()
       app.telemetry.browserAction(action: .tabGroupEdit, nowMs: AppModel.now())
     }
   }
@@ -87,7 +93,6 @@ extension BrowserModel {
                                 folderId: folder, beside: beside, after: after)
     guard editTabs(action, text) else { return }
     if let folder { pinFolderToggles[folder] = true }
-    Haptics.tick()
     tabSelection = nil
     app.telemetry.browserAction(action: dropped ? .pinDrop : .tabBatchEdit, nowMs: AppModel.now())
   }
@@ -187,7 +192,7 @@ struct TabGroupEditor: View {
         ForEach(spaceColors(), id: \.self) { choice in
           Button { color = choice } label: {
             Circle().fill(spaceColor(choice)).frame(width: 28, height: 28)
-              .overlay { if color == choice { BayIconView(.check, size: IconSize.inline, color: .white) } }
+              .overlay { if color == choice { BayIconView(.check, size: IconSize.inline, color: Paint.onColor) } }
               .frame(maxWidth: .infinity, minHeight: 44)
           }
           .buttonStyle(.pressFeedback)
@@ -332,25 +337,34 @@ struct TabSelectionBar: View {
       }
       .accessibilityIdentifier("tab-selection-all")
       Spacer(minLength: 0)
-      Menu {
-        TabActions(browser: browser, ids: ids)
-      } label: {
-        HStack(spacing: Space.xs) {
-          BayText(strings.t("tabGroup.menu"), variant: .subhead, weight: .medium, color: BayColor.accentForeground)
-          BayIconView(.more, size: IconSize.inline, color: BayColor.accentForeground)
+      Group {
+        // Private's cards can only be closed.
+        if browser.inPrivate {
+          Button { browser.closePrivateCards(ids) } label: { action("tabSheet.close", icon: .close) }
+            .accessibilityIdentifier("tab-selection-close")
+        } else {
+          Menu { TabActions(browser: browser, ids: ids) } label: { action("tabGroup.menu", icon: .more) }
+            .accessibilityIdentifier("tab-select-actions")
         }
-        .padding(.horizontal, Space.md).frame(minHeight: 44)
-        .background(BayColor.accentFill, in: Capsule())
       }
       .disabled(ids.isEmpty)
       .opacity(ids.isEmpty ? 0.45 : 1)
-      .accessibilityIdentifier("tab-select-actions")
     }
     .padding(Space.xs)
     .bayCapsule()
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("tab-selection")
     .accessibilityAction(.escape) { browser.tabSelection = nil }
+  }
+
+  private func action(_ words: String, icon: BayIcon) -> some View {
+    HStack(spacing: Space.xs) {
+      BayText(strings.t(words), variant: .subhead, weight: .medium, color: BayColor.accentForeground)
+      BayIconView(icon, size: IconSize.inline, color: BayColor.accentForeground)
+    }
+    .padding(.horizontal, Space.md)
+    .frame(minHeight: BarSize.target)
+    .background(BayColor.accentFill, in: Capsule())
   }
 }
 

@@ -37,6 +37,21 @@ public enum Row {
   public static let height: CGFloat = 52
 }
 
+/// The bar at the foot of the screen, and what takes its place: search, the menu's foot, Find and the tab view's row.
+public enum BarSize {
+  /// How far text in the bar follows the phone's text size.
+  public static let textMaxScale: CGFloat = 1.35
+  public static let height: CGFloat = 48
+  public static let maxWidth: CGFloat = 560
+  public static let margin: CGFloat = 16
+  public static let bottom: CGFloat = 4
+  public static let minBottom: CGFloat = 12
+  public static let padding: CGFloat = 0
+  public static let gap: CGFloat = 8
+  public static let button: CGFloat = 48
+  public static let target: CGFloat = 44
+}
+
 /// A step of the type scale: every piece of text in Bay is one of these.
 public enum TextVariant: CaseIterable, Sendable {
   case display
@@ -122,11 +137,43 @@ public enum BayColor {
   public static let accentForeground = Color(light: RGBA(252, 252, 252, 1), dark: RGBA(252, 252, 252, 1))
   public static let success = Color(light: RGBA(23, 201, 100, 1), dark: RGBA(23, 201, 100, 1))
   public static let warning = Color(light: RGBA(245, 165, 36, 1), dark: RGBA(247, 183, 80, 1))
-  public static let danger = Color(light: RGBA(255, 56, 60, 1), dark: RGBA(219, 59, 62, 1))
+  public static let danger = Color(light: RGBA(200, 35, 43, 1), dark: RGBA(255, 107, 110, 1))
+  public static let switchOff = Color(light: RGBA(133, 133, 140, 1), dark: RGBA(119, 119, 126, 1))
   public static let border = Color(light: RGBA(222, 222, 224, 1), dark: RGBA(40, 40, 44, 1))
   public static let separator = Color(light: RGBA(170, 170, 173, 1), dark: RGBA(71, 71, 75, 1))
   public static let flatSurface = Color(light: RGBA(255, 255, 255, 0.9), dark: RGBA(23, 23, 23, 0.9))
   public static let hairline = Color(light: RGBA(0, 0, 0, 0.1), dark: RGBA(255, 255, 255, 0.1))
+}
+
+public enum SpaceTint {
+  public static let gray = Color(RGBA(156, 163, 175, 1))
+  public static let blue = Color(RGBA(59, 130, 246, 1))
+  public static let green = Color(RGBA(34, 197, 94, 1))
+  public static let orange = Color(RGBA(249, 115, 22, 1))
+  public static let red = Color(RGBA(239, 68, 68, 1))
+  public static let violet = Color(RGBA(139, 92, 246, 1))
+}
+
+public enum LetterTile {
+  public static let letter = Color(RGBA(38, 49, 61, 1))
+  public static let tints = [Color(RGBA(220, 232, 245, 1)), Color(RGBA(243, 226, 214, 1)), Color(RGBA(227, 238, 223, 1)), Color(RGBA(236, 225, 242, 1)), Color(RGBA(245, 233, 201, 1)), Color(RGBA(221, 238, 238, 1))]
+}
+
+/// Private's own colours, the same in both themes: on its bar, search and cards.
+public enum PrivateColor {
+  public static let surface = Color(RGBA(23, 23, 23, 1))
+  public static let fill = Color(RGBA(42, 42, 48, 1))
+  public static let ink = Color(RGBA(252, 252, 252, 1))
+  public static let muted = Color(RGBA(161, 161, 170, 1))
+}
+
+/// A black shadow under something that floats. `radius` is what SwiftUI's shadow and a layer's shadowRadius take.
+public struct Elevation: Sendable {
+  public let opacity: Double
+  public let radius: CGFloat, y: CGFloat
+
+  public static let floating = Elevation(opacity: 0.13, radius: 7, y: 4)
+  public static let lifted = Elevation(opacity: 0.22, radius: 15, y: 10)
 }
 
 /// The colours settings rows put their icons on, one per kind of setting.
@@ -155,8 +202,16 @@ public enum Motion {
   public static let settle = BaySpring(response: 0.34, dampingRatio: 1)
   /// A card growing into its page.
   public static let open = BaySpring(response: 0.26, dampingRatio: 1)
+  /// Small shapes changing into each other: the pill growing into the field, a sheet's levels.
+  public static let snap = BaySpring(response: 0.2, dampingRatio: 1)
+  /// Something leaving: the bar hiding, a message going, a card removed.
+  public static let exit = Animation.easeIn(duration: exitDuration)
+  /// A colour or highlight changing.
+  public static let tint = Animation.easeOut(duration: tintDuration)
   public static let tap: Double = 0.16
   public static let settleDuration: Double = 0.24
+  public static let exitDuration: Double = 0.14
+  public static let tintDuration: Double = 0.14
 }
 
 /// A start-page wallpaper: a wash from top to bottom under fine grain, as desktop Bay's window (grain: its opacity).
@@ -245,6 +300,21 @@ public enum BayIcon: CaseIterable, Sendable {
   case fullscreen
   case dark
   case swipe
+  case lockOpen
+  case drawer
+  case undo
+  case paste
+  case fillDown
+  case outline
+  case home
+  case edit
+  case contrast
+  case reorder
+  case unselected
+  case laptop
+  case camera
+  case location
+  case notifications
 
   /// The icon a name from the core stands for ("palette", "chevron").
   public init?(name: String) {
@@ -312,6 +382,21 @@ public enum BayIcon: CaseIterable, Sendable {
     case "fullscreen": self = .fullscreen
     case "dark": self = .dark
     case "swipe": self = .swipe
+    case "lockOpen": self = .lockOpen
+    case "drawer": self = .drawer
+    case "undo": self = .undo
+    case "paste": self = .paste
+    case "fillDown": self = .fillDown
+    case "outline": self = .outline
+    case "home": self = .home
+    case "edit": self = .edit
+    case "contrast": self = .contrast
+    case "reorder": self = .reorder
+    case "unselected": self = .unselected
+    case "laptop": self = .laptop
+    case "camera": self = .camera
+    case "location": self = .location
+    case "notifications": self = .notifications
     default: return nil
     }
   }
@@ -382,6 +467,21 @@ public enum BayIcon: CaseIterable, Sendable {
     case .fullscreen: return "arrow.up.left.and.arrow.down.right"
     case .dark: return "moon"
     case .swipe: return "hand.draw"
+    case .lockOpen: return "lock.open"
+    case .drawer: return "sidebar.right"
+    case .undo: return "arrow.uturn.backward"
+    case .paste: return "doc.on.clipboard"
+    case .fillDown: return "arrow.down.left"
+    case .outline: return "list.bullet"
+    case .home: return "house"
+    case .edit: return "pencil"
+    case .contrast: return "circle.lefthalf.filled"
+    case .reorder: return "line.3.horizontal"
+    case .unselected: return "circle"
+    case .laptop: return "laptopcomputer"
+    case .camera: return "video"
+    case .location: return "location"
+    case .notifications: return "bell"
     }
   }
 }

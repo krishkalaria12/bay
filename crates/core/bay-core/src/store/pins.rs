@@ -3,6 +3,7 @@ use std::collections::{HashMap, HashSet};
 
 use super::bookmarks::link_nodes;
 use super::types::*;
+use crate::input::suggest::display_url;
 use crate::js::site_host;
 use crate::unread::{Unread, pin_title, unread_from_title, unread_label};
 
@@ -60,6 +61,49 @@ pub(super) fn pin_badges(data: &BrowserData, space: &str) -> HashMap<String, Pin
             )
         })
         .collect()
+}
+
+/// A pinned tab in the search sheet's row.
+#[derive(Debug, PartialEq, Eq, uniffi::Record)]
+pub struct SearchPin {
+    /// What the apps open a pin with: it switches to the pin's own tab, or opens one and binds it.
+    pub site: PinnedSite,
+    /// The saved name without a stale unread indicator, or the address when it has none.
+    pub name: String,
+    /// The pin's own tab, awake or asleep, wherever it has gone since. Another tab on the same address isn't it.
+    pub tab_id: Option<String>,
+}
+
+/// The space's Essentials, then its loose pinned rows, as the tab view orders them. Pins in folders stay there.
+pub(super) fn search_pins(data: &BrowserData, space: &str) -> Vec<SearchPin> {
+    let pins = |kind: PinKind| {
+        data.pinned_sites
+            .iter()
+            .filter(move |pin| pin.space_id == space && pin.kind == kind && pin.folder_id.is_none())
+    };
+    pins(PinKind::Essential)
+        .chain(pins(PinKind::Row))
+        .map(|site| {
+            let title = pin_title(&site.url, &site.title);
+            SearchPin {
+                name: if title.is_empty() {
+                    display_url(&site.url)
+                } else {
+                    title
+                },
+                tab_id: bound_tab(data, site).map(|tab| tab.id.clone()),
+                site: site.clone(),
+            }
+        })
+        .collect()
+}
+
+/// The tab a pin is bound to, while it is open in the pin's space.
+fn bound_tab<'a>(data: &'a BrowserData, pin: &PinnedSite) -> Option<&'a BrowserTab> {
+    let id = data.pin_tabs.get(&pin.id)?;
+    data.tabs
+        .iter()
+        .find(|tab| tab.id == *id && !tab.private && tab.space_id == pin.space_id)
 }
 
 #[derive(Debug, PartialEq, Eq, uniffi::Record)]
@@ -150,15 +194,7 @@ pub(super) fn folder_preview(
             .iter()
             .filter(|p| p.space_id == space && p.folder_id.as_deref() == Some(folder))
         {
-            let tab = data
-                .pin_tabs
-                .get(&pin.id)
-                .and_then(|id| {
-                    data.tabs
-                        .iter()
-                        .find(|t| t.id == *id && !t.private && t.space_id == space)
-                })
-                .or_else(|| tabs.get(pin.url.as_str()).copied());
+            let tab = bound_tab(data, pin).or_else(|| tabs.get(pin.url.as_str()).copied());
             if let Some(tab) = tab {
                 represented.insert(&tab.id);
             }
@@ -273,6 +309,58 @@ mod tests {
         assert_eq!(folder_preview(&data, SPACE, "work", false)[0].tab_id, None);
         assert_eq!(pin_badges(&data, SPACE)["pin"].label, None);
         assert!(folder_preview(&data, "second", "work", false).is_empty());
+    }
+
+    #[test]
+    fn search_shows_essentials_then_loose_rows_with_their_own_tabs() {
+        let mut data = inbox();
+        let mut pin = |id: &str, title: &str, kind: PinKind, space: &str| {
+            data.pinned_sites.push(PinnedSite {
+                id: id.into(),
+                url: format!("https://{id}.example/"),
+                title: title.into(),
+                favicon: None,
+                space_id: space.into(),
+                kind,
+                folder_id: None,
+            });
+        };
+        pin("row", "", PinKind::Row, SPACE);
+        pin("chat", "(3) Chat", PinKind::Essential, SPACE);
+        pin("news", "News", PinKind::Row, SPACE);
+        pin("away", "Away", PinKind::Essential, "second");
+        // The row's own tab has moved on; another tab on the news pin's address is not that pin's.
+        for (id, url, private) in [
+            ("t-row", "https://elsewhere.example/", false),
+            ("t-news", "https://news.example/", false),
+            ("t-chat", "https://chat.example/", true),
+        ] {
+            data.tabs.push(create_tab(id, 5, url, private, SPACE));
+        }
+        for (pin, tab) in [("row", "t-row"), ("chat", "t-chat"), ("gone", "t-news")] {
+            data.pin_tabs.insert(pin.into(), tab.into());
+        }
+        let pins = search_pins(&data, SPACE);
+        let seen: Vec<_> = pins
+            .iter()
+            .map(|pin| {
+                (
+                    pin.site.id.as_str(),
+                    pin.name.as_str(),
+                    pin.tab_id.as_deref(),
+                )
+            })
+            .collect();
+        assert_eq!(
+            seen,
+            [
+                ("chat", "Chat", None),
+                ("row", "row.example", Some("t-row")),
+                ("news", "News", None),
+            ]
+        );
+        assert_eq!(search_pins(&data, "second").len(), 1);
+        assert!(search_pins(&data, "none").is_empty());
     }
 
     #[test]

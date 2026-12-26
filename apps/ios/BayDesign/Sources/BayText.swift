@@ -32,11 +32,21 @@ extension TextVariant {
     return min(scaled, size * maxScale)
   }
 
+  /// How tall one line stands at the phone's text size.
+  public func line(_ sizeCategory: DynamicTypeSize) -> CGFloat {
+    lineHeight * scaledSize(sizeCategory) / size
+  }
+
+  /// How wide a line of `text` is in this step.
+  func width(of text: String, _ sizeCategory: DynamicTypeSize) -> CGFloat {
+    ceil((text as NSString).size(withAttributes: [.font: UIFont.systemFont(ofSize: scaledSize(sizeCategory))]).width) + 1
+  }
+
   /// The extra space between lines that gives the step its line height.
   func lineSpacing(_ sizeCategory: DynamicTypeSize) -> CGFloat {
     let scaledSize = scaledSize(sizeCategory)
     let natural = UIFont.systemFont(ofSize: scaledSize).lineHeight
-    return max(0, lineHeight * scaledSize / size - natural)
+    return max(0, line(sizeCategory) - natural)
   }
 }
 
@@ -82,4 +92,16 @@ public struct BayText: View {
       .lineSpacing(variant.lineSpacing(sizeCategory))
       .foregroundColor(color)
   }
+}
+
+/// A field's words in one of the steps, growing with the phone's text as `BayText` does.
+private struct FieldFont: ViewModifier {
+  let variant: TextVariant
+  @Environment(\.dynamicTypeSize) private var sizeCategory
+
+  func body(content: Content) -> some View { content.font(variant.font(sizeCategory: sizeCategory)) }
+}
+
+extension View {
+  public func fieldFont(_ variant: TextVariant = .body) -> some View { modifier(FieldFont(variant: variant)) }
 }

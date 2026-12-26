@@ -12,10 +12,6 @@ public enum EngineEvent {
   case navigation(NavigationState)
   /// A main-frame load failed. Native certificate validation is never bypassed.
   case failure(NavigationFailure)
-  /// The page scrolled, in points: at most every 50 ms, with a trailing update. Overscroll is clamped to zero. `deltaY`
-  /// is only how far the person moved it since the last report, with a finger or its fling: a page shifting itself as
-  /// it loads, or after a resize, counts for nothing.
-  case scroll(offsetY: Double, deltaY: Double)
   /// A long press on a web link, which the app's own menu answers.
   case linkPress(LinkPress)
   /// A message a page script sent with `post(message)`, as JSON text.
@@ -125,5 +121,24 @@ public enum EngineError: LocalizedError {
     case .photosDenied: return "Bay needs Photos access to save images."
     case .photosSave: return "The image couldn't be saved."
     }
+  }
+}
+
+/// One step of a page's scroll, in points. Overscroll is clamped to the page's ends.
+public struct PageScroll: Sendable {
+  public let offset: CGFloat
+  /// How far the person moved it, with a finger or its fling: a page shifting itself as it loads, or after a resize,
+  /// counts for nothing.
+  public let delta: CGFloat
+  /// How far the page can scroll in all.
+  public let travel: CGFloat
+  /// The finger is off and the page has stopped.
+  public let resting: Bool
+
+  public init(offset: CGFloat, delta: CGFloat, travel: CGFloat, resting: Bool) {
+    self.offset = offset
+    self.delta = delta
+    self.travel = travel
+    self.resting = resting
   }
 }

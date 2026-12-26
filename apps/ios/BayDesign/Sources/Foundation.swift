@@ -28,25 +28,3 @@ extension Color {
     self.init(uiColor: UIColor { $0.userInterfaceStyle == .dark ? dark.uiColor : light.uiColor })
   }
 }
-
-/// A spring by how long one period takes and how damped it is; 1 is critically damped (no overshoot).
-public struct BaySpring: Sendable {
-  public let response: Double
-  public let dampingRatio: Double
-
-  public init(response: Double, dampingRatio: Double) {
-    self.response = response
-    self.dampingRatio = dampingRatio
-  }
-
-  public var animation: Animation {
-    .spring(response: response, dampingFraction: dampingRatio, blendDuration: 0)
-  }
-}
-
-extension Motion {
-  /// A tap: quick, and eased out. With reduced motion every animation is a short fade instead.
-  public static func tapAnimation(reduced: Bool) -> Animation {
-    reduced ? .easeOut(duration: 0.12) : .easeOut(duration: tap)
-  }
-}

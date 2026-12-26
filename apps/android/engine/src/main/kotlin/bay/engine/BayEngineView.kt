@@ -13,8 +13,10 @@ import android.os.Build
 import android.os.SystemClock
 import android.provider.OpenableColumns
 import android.util.Log
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.View
+import android.view.ViewConfiguration
 import android.webkit.MimeTypeMap
 import android.widget.FrameLayout
 import org.bay.engine.BayTab
@@ -145,6 +147,8 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       }
       // Leaving the screen is a good moment to save (B6): the tab may be the next one unmounted for memory.
       if (was && !value) {
+        // A video that fills the screen belongs to the page: another tab never opens under it.
+        if (fullscreen.isShowing) tab?.exitFullscreen()
         saveState()
         checkFrames()
       }
@@ -153,14 +157,27 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /**
    * Puts the page on the window's compositor. A page that has finished loading sends no new frame of its own, so the
    * new surface would stay blank until it next changed: hiding and showing it again makes its renderer draw one, as a
-   * tab switch does in Chrome.
+   * tab switch does in Chrome. The surface has no size until it's laid out, and a page that hears of that is left zoomed
+   * all the way out, so it's given its own size while hidden. One stopped in a dialog can't draw: it waits for the answer.
    */
   private fun takeSurface() {
     val current = tab ?: return
-    current.showPage()
-    if (isSuspended) return
+    drawsOnAnswer = pendingDialogs.isNotEmpty()
+    if (drawsOnAnswer) return
+    if (isSuspended) return current.showPage()
     current.setVisible(false)
+    current.showPage()
+    val page = current.view
+    if (page.width > 0 && page.height > 0) current.webContents.setSize(page.width, page.height)
     current.setVisible(true)
+  }
+
+  /** The page came on screen stopped in a dialog: it draws once the last one is answered. */
+  private var drawsOnAnswer = false
+
+  private fun dialogAnswered() {
+    // The page may ask again right away; it runs on for a moment first.
+    if (drawsOnAnswer) postDelayed({ if (drawsOnAnswer && isActive && pendingDialogs.isEmpty()) takeSurface() }, DIALOG_SETTLE_MS)
   }
 
   /** Hidden tabs that aren't playing media stop drawing, and their timers slow. */
@@ -238,6 +255,40 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   /** Brings the bar back with the page's room for it, as a new page does. */
   fun showBar() {
     tab?.showBrowserControls(true)
+  }
+
+  /** Brings the bar back over a page left at its end, and the end up from under it. */
+  fun showBarAtEnd() {
+    liftingEnd = true
+    showBar()
+  }
+
+  /** The page's end is still to follow the bar up, unless a finger takes the page first. */
+  private var liftingEnd = false
+
+  /**
+   * Scrolls the page by the room the bar took, once the bar is all there: the page takes one step while it still moves
+   * and no more. As the wheel's scroll, because that is the one kind that leaves the bar where it is, and the page's own
+   * scripts don't know of the room under the bar. At the page's edge, where no scrolling box of its own is likely to be.
+   */
+  private fun liftEnd() {
+    liftingEnd = false
+    val view = tab?.view ?: return
+    val notch = ViewConfiguration.get(context).scaledVerticalScrollFactor
+    if (notch <= 0f) return
+    val pointer = MotionEvent.PointerProperties().apply { toolType = MotionEvent.TOOL_TYPE_MOUSE }
+    val at = MotionEvent.PointerCoords().apply {
+      x = 1f
+      y = view.height / 2f
+      setAxisValue(MotionEvent.AXIS_VSCROLL, -slidingBar / notch)
+    }
+    val now = SystemClock.uptimeMillis()
+    val event = MotionEvent.obtain(
+      now, now, MotionEvent.ACTION_SCROLL, 1, arrayOf(pointer), arrayOf(at), 0, 0, 1f, 1f, 0, 0,
+      InputDevice.SOURCE_MOUSE, 0,
+    )
+    view.dispatchGenericMotionEvent(event)
+    event.recycle()
   }
 
   /** Blink's own forced dark mode for this tab: pages without a dark look of their own are drawn dark. */
@@ -536,6 +587,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     }
     pendingDialogs.remove(id)?.let { request ->
       current?.answerDialog(request, accepted, value ?: "")
+      dialogAnswered()
       return
     }
     pendingAuth.remove(id)?.let { request ->
@@ -563,10 +615,12 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   }
 
   private fun forgetPageRequests() {
+    if (pendingDialogs.isEmpty() && pendingAuth.isEmpty() && pendingPermissions.isEmpty() && pendingExternal.isEmpty()) return
     pendingDialogs.clear()
     pendingAuth.clear()
     pendingPermissions.clear()
     pendingExternal.clear()
+    emit(EngineEvent.RequestsCancelled)
   }
 
   /** File upload (A1): the system's picker; the chosen files go to the page by their content URIs. */
@@ -779,6 +833,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
 
     override fun onScroll(offsetY: Float, deltaY: Float) {
       scrollOffset = offsetY.toDouble()
+      waitAtEnd()
     }
 
     override fun onBottomControlsChanged(offset: Int) {
@@ -798,7 +853,9 @@ class BayEngineView(context: Context) : FrameLayout(context) {
         }
       }
       barHidden = hidden
+      if (hidden == 0f && liftingEnd) liftEnd()
       emit(EngineEvent.BarMoved(hidden))
+      waitAtEnd()
     }
   }
 
@@ -822,12 +879,35 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   private var touching = false
   private var lastTouchUp = 0L
 
+  /**
+   * Waits a moment at the page's end before saying so, starting over with every scroll and touch. A page that goes on
+   * loading grows in that time, and then this isn't its end.
+   */
+  private fun waitAtEnd() {
+    removeCallbacks(restedAtEnd)
+    if (barHidden > 0f && !touching) postDelayed(restedAtEnd, END_REST_MS)
+  }
+
+  private val restedAtEnd = Runnable {
+    if (disposed || touching || barHidden == 0f || !atEnd()) return@Runnable
+    emit(EngineEvent.RestedAtEnd)
+  }
+
+  private fun atEnd(): Boolean {
+    val current = tab ?: return false
+    val page = RenderCoordinates.fromWebContents(current.webContents)
+    // Its own viewport height is still the last frame's while the bar moves.
+    val shown = current.view.height - slidingBar * (1 - barHidden)
+    return page.scrollYPixInt + shown >= page.contentHeightPixInt - 4 * density
+  }
+
   private fun touchedLately() = touching || SystemClock.uptimeMillis() - lastTouchUp < FLING_MS
 
   override fun dispatchTouchEvent(event: MotionEvent): Boolean {
     when (event.actionMasked) {
       MotionEvent.ACTION_DOWN -> {
         touching = true
+        liftingEnd = false
         // On Android 15+ Chromium can hand the stream to Viz on DOWN, cancelling this view's
         // gesture before the first MOVE. Keep pull candidates here, leaving normal scrolls on Viz.
         if (Build.VERSION.SDK_INT >= 35) {
@@ -841,6 +921,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
       MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
         touching = false
         lastTouchUp = SystemClock.uptimeMillis()
+        waitAtEnd()
       }
     }
     return super.dispatchTouchEvent(event)
@@ -878,6 +959,11 @@ class BayEngineView(context: Context) : FrameLayout(context) {
   companion object {
     /** The page on screen, which saves images from its menu with its own cookies (BayEngineBackend.saveImage). */
     internal var lastActive: BayEngineView? = null
+
+    private const val DIALOG_SETTLE_MS = 100L
+
+    /** How long a page rests at its end before the bar comes back. */
+    private const val END_REST_MS = 300L
 
     /** How long after a finger lifts the page's fling can still move the bar. */
     private const val FLING_MS = 2_500L

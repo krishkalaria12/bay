@@ -40,7 +40,8 @@ public struct PillButton: View {
 
   public var body: some View {
     if #available(iOS 26, *) {
-      Button(action: action) { Text(verbatim: label) }
+      // A long label in large text takes a second line rather than losing its end.
+      Button(action: action) { Text(verbatim: label).lineLimit(2).multilineTextAlignment(.center).dynamicTypeSize(...DynamicTypeSize.accessibility1) }
         .buttonStyle(.glass)
         .controlSize(compact ? .small : .regular)
     } else {
@@ -55,57 +56,67 @@ public struct PillButton: View {
   }
 }
 
-/// A round icon button in the bar: glass on iOS 26 (prominent in `tint` when given), material before it.
-public struct GlassIconButton: View {
-  private let icon: BayIcon
+/// A full-width action at the foot of a sheet; one that ends something is written in the danger colour.
+public struct SheetButton: View {
+  public enum Tone: Sendable { case `default`, danger }
   private let label: String
-  private let tint: Color?
+  private let tone: Tone
   private let action: () -> Void
 
-  /// The symbol's box: as tall as the search capsule's text line, so every button stands as tall as the capsule.
-  private static let symbolBox: CGFloat = 20
-
-  public init(_ icon: BayIcon, label: String, tint: Color? = nil, action: @escaping () -> Void) {
-    self.icon = icon
+  public init(_ label: String, tone: Tone = .default, action: @escaping () -> Void) {
     self.label = label
-    self.tint = tint
+    self.tone = tone
     self.action = action
   }
 
   public var body: some View {
-    let symbol = Image(systemName: icon.symbol)
-      .font(.system(size: 17, weight: .medium))
-      .frame(width: Self.symbolBox, height: Self.symbolBox)
-    if #available(iOS 26, *) {
-      if let tint {
-        Button(action: action) { symbol }
-          .buttonStyle(.glassProminent)
-          .tint(tint)
-          .buttonBorderShape(.circle)
-          .controlSize(.large)
-          .accessibilityLabel(Text(verbatim: label))
-      } else {
-        Button(action: action) { symbol }
-          .buttonStyle(.glass)
-          .buttonBorderShape(.circle)
-          .controlSize(.large)
-          .accessibilityLabel(Text(verbatim: label))
-      }
+    Button(action: action) {
+      BayText(label, weight: .semibold, tone: tone == .danger ? .danger : .default)
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, Space.lg)
+        .padding(.vertical, Space.md)
+        .frame(maxWidth: .infinity, minHeight: Row.height)
+        .background(BayColor.fill, in: RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
+    }
+    .buttonStyle(.pressFeedback)
+  }
+}
+
+/// How VoiceOver says a switch's state, in the app's language (the design system has no catalog of its own).
+public struct SwitchWords: Sendable {
+  public let on: String
+  public let off: String
+
+  public init(on: String, off: String) {
+    self.on = on
+    self.off = off
+  }
+}
+
+private struct SwitchWordsKey: EnvironmentKey {
+  static let defaultValue = SwitchWords(on: "", off: "")
+}
+
+extension EnvironmentValues {
+  public var switchWords: SwitchWords {
+    get { self[SwitchWordsKey.self] }
+    set { self[SwitchWordsKey.self] = newValue }
+  }
+}
+
+extension View {
+  /// Tells VoiceOver a control is a switch, from iOS 17; before it, only the control's value says so.
+  @ViewBuilder func switchTrait(_ isSwitch: Bool) -> some View {
+    if #available(iOS 17, *) {
+      accessibilityAddTraits(isSwitch ? .isToggle : [])
     } else {
-      Button(action: action) {
-        symbol
-          .foregroundColor(tint == nil ? BayColor.foreground : BayColor.accentForeground)
-          .frame(width: 48, height: 48)
-          .background(tint.map { AnyShapeStyle($0) } ?? AnyShapeStyle(.regularMaterial), in: Circle())
-      }
-      .buttonStyle(.pressFeedback)
-      .accessibilityLabel(Text(verbatim: label))
+      self
     }
   }
 }
 
-/// The system switch, tinted with Bay's accent rather than green. The row around it handles the tap and tells
-/// VoiceOver it is a switch, so the switch itself stays out of the reader.
+/// The system switch in Bay's colours. The row around it handles the tap and tells VoiceOver it is a switch, so the
+/// switch itself stays out of the reader.
 public struct BayToggle: View {
   private let isOn: Bool
 
@@ -116,26 +127,18 @@ public struct BayToggle: View {
   public var body: some View {
     Toggle("", isOn: .constant(isOn))
       .labelsHidden()
-      .tint(BayColor.accent)
+      .baySwitch(isOn: isOn)
       .allowsHitTesting(false)
       .accessibilityHidden(true)
   }
 }
 
-/// Bay's haptics.
-public enum Haptics {
-  /// One light tick, for a committed action: closing a tab, pinning a site, opening the link menu.
-  public static func tick() {
-    UIImpactFeedbackGenerator(style: .light).impactOccurred()
-  }
-
-  /// A softer click, for a tap that only moves something on screen.
-  public static func press() {
-    UIImpactFeedbackGenerator(style: .soft).impactOccurred()
-  }
-
-  /// A confirmation, for an action that finished: a link sent, a file saved.
-  public static func done() {
-    UINotificationFeedbackGenerator().notificationOccurred(.success)
+extension View {
+  /// Colours a system switch: the accent when on, and a track that shows on any surface when off, where the system's
+  /// own is too pale to read as a control.
+  public func baySwitch(isOn: Bool) -> some View {
+    tint(BayColor.accentFill)
+      // The drawn switch is 2 points wider than the frame it reports.
+      .background(Capsule().fill(isOn ? Color.clear : BayColor.switchOff).padding(.trailing, -2))
   }
 }

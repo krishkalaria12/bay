@@ -55,6 +55,7 @@ import androidx.compose.ui.semantics.onClick
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -66,6 +67,7 @@ import bay.core.BrowserFolder
 import bay.core.PinBadge
 import bay.core.PinKind
 import bay.core.PinnedSite
+import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -78,6 +80,7 @@ import bay.design.Theme
 import bay.design.overWallpaper
 import bay.design.pressFeedback
 import bay.design.style
+import androidx.compose.ui.unit.Dp
 
 /** What the Pinned section's name field is for: a new folder, or one being renamed where it sits. */
 sealed interface FolderNaming {
@@ -102,7 +105,6 @@ private class PinDrag {
 @Composable
 internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<PinnedSite>, drop: TabDrop, naming: FolderNaming?, onNaming: (FolderNaming?) -> Unit, onPreview: (BrowserFolder) -> Unit) {
     val app = browser.app
-    val view = LocalView.current
     val colors = Theme.colors
     val toggles = browser.pinFolderToggles
     val drag = remember { PinDrag() }
@@ -123,12 +125,9 @@ internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<P
         ) {
             BayText(strings.t("tabs.pinned"), Modifier.weight(1f), variant = TextVariant.FOOTNOTE, weight = FontWeight.Medium, color = colors.overWallpaper)
             Box(
-                Modifier.size(48.dp, 36.dp).testTag("tab-pinned-new-folder")
-                    .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button }
-                    .pressFeedback {
-                        Haptics.press(view)
-                        onNaming(FolderNaming.New)
-                    },
+                Modifier.size(BarSize.target).testTag("tab-pinned-new-folder")
+                    .pressFeedback { onNaming(FolderNaming.New) }
+                    .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button },
                 contentAlignment = Alignment.Center,
             ) { BayIconView(BayIcon.ADD, size = IconSize.inline, color = colors.muted) }
         }
@@ -210,7 +209,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                             }
                             cancelled -> {}
                             else -> {
-                                Haptics.tick(view)
+                                Haptics.hold(view)
                                 val start = (drag.frames[key]?.topLeft ?: Offset.Zero) + down.position
                                 var moved = 0f
                                 drag(down.id) { change ->
@@ -227,9 +226,11 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                                     val over = drag.frames.entries.firstOrNull { it.key.startsWith("folder:") && it.key != key && y >= it.value.top && y < it.value.bottom }?.key
                                     if (over != drag.target) {
                                         drag.target = over
-                                        if (over != null) Haptics.press(view)
+                                        if (over != null) Haptics.select(view)
                                     }
                                 }
+                                // Not a tap on what's behind it, too.
+                                currentEvent.changes.forEach { it.consume() }
                                 val target = drag.target?.removePrefix("folder:")
                                 val carried = drag.folder == folder.id
                                 drag.folder = null
@@ -252,7 +253,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                     },
                     RoundedCornerShape(Radius.control),
                 )
-                .heightIn(min = 40.dp).padding(horizontal = Space.sm),
+                .heightIn(min = BarSize.target).padding(horizontal = Space.sm),
             horizontalArrangement = Arrangement.spacedBy(Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -292,7 +293,7 @@ private fun PinRow(browser: BrowserModel, strings: Strings, row: PinnedSite, act
                 }
                 .carry(drop, Landing.Pin(row.id, false), tap = { browser.openPin(row) }, hold = { menu = true })
                 .background(if (active) colors.fill else Color.Transparent, RoundedCornerShape(Radius.control))
-                .heightIn(min = 40.dp).padding(start = if (indent) Space.xl + Space.sm else Space.sm, end = Space.sm),
+                .heightIn(min = BarSize.target).padding(start = if (indent) Space.xl + Space.sm else Space.sm, end = Space.sm),
             horizontalArrangement = Arrangement.spacedBy(Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -357,12 +358,15 @@ internal fun PinHomeChoice(browser: BrowserModel, pin: PinnedSite, strings: Stri
 }
 
 /** The small menu a held row opens beside itself, as the bookmarks drawer's rows do. */
+@OptIn(androidx.compose.ui.ExperimentalComposeUiApi::class)
 @Composable
-fun HoldMenu(onDismiss: () -> Unit, content: @Composable () -> Unit) {
+fun HoldMenu(width: Dp = 220.dp, onDismiss: () -> Unit, content: @Composable () -> Unit) {
     Popup(alignment = Alignment.TopEnd, onDismissRequest = onDismiss, properties = PopupProperties(focusable = true)) {
         Column(
-            Modifier.width(220.dp).heightIn(max = 440.dp).background(Theme.colors.surface, RoundedCornerShape(12.dp))
-                .verticalScroll(rememberScrollState()).padding(vertical = Space.xs).testTag("hold-menu"),
+            Modifier.width(width).heightIn(max = 560.dp).background(Theme.colors.surface, RoundedCornerShape(12.dp))
+                .verticalScroll(rememberScrollState()).padding(vertical = Space.xs)
+                // A popup is a window of its own, which the screen's setting for ids doesn't reach.
+                .semantics { testTagsAsResourceId = true }.testTag("hold-menu"),
         ) { content() }
     }
 }
@@ -383,7 +387,7 @@ fun FolderNameField(name: String, placeholder: String, onDone: (String?) -> Unit
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp).background(colors.fill, RoundedCornerShape(Radius.control)).padding(horizontal = Space.sm),
+        Modifier.fillMaxWidth().heightIn(min = BarSize.target).background(colors.fill, RoundedCornerShape(Radius.control)).padding(horizontal = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {

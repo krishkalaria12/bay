@@ -428,6 +428,29 @@ pub struct YouTubeCleanup {
     pub distractions: bool,
 }
 
+/// What the start page shows under its greeting. A part that is on and empty takes no space.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct StartPageParts {
+    /// The space's Essentials, with a tile that adds one.
+    pub essentials: bool,
+    /// Pages visited last.
+    pub recent: bool,
+    pub bookmarks: bool,
+    /// Pages open on the computer, while Sync is on.
+    pub devices: bool,
+}
+
+impl Default for StartPageParts {
+    fn default() -> Self {
+        Self {
+            essentials: true,
+            recent: true,
+            bookmarks: false,
+            devices: true,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Record)]
 #[serde(rename_all = "camelCase")]
 pub struct BrowserPreferences {
@@ -474,6 +497,8 @@ pub struct BrowserPreferences {
     /// The font every website shows in, unless the site has its own.
     #[serde(default)]
     pub site_font: SiteFont,
+    #[serde(default, skip_serializing_if = "is_default")]
+    pub start_page: StartPageParts,
 }
 
 impl Default for BrowserPreferences {
@@ -509,6 +534,7 @@ impl Default for BrowserPreferences {
             swipe_to_navigate: SwipeMode::Anywhere,
             app_links: AppLinks::App,
             site_font: SiteFont::Original,
+            start_page: StartPageParts::default(),
         }
     }
 }
@@ -572,6 +598,9 @@ pub struct BrowserData {
     pub favicons: IndexMap<String, String>,
     /// When Bay last went to the background.
     pub left_at: Option<i64>,
+    /// The private tabs, apart from every space. They end with the process, so they are never written.
+    #[serde(skip)]
+    pub private: super::private::PrivateSide,
 }
 
 /// The tab fields an engine update can change. An absent field stays; `Some(None)` clears a nullable one.

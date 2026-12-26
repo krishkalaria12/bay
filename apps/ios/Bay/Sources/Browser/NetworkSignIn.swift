@@ -5,20 +5,21 @@ import SwiftUI
 
 /// iOS has no public Wi-Fi sign-in intent. Open Apple's hotspot landing page in a
 /// separate Safari sheet only on a tap. No failing URL, portal-provided link or Bay
-/// web view is handed over. Closing the sheet leaves the original retry in place.
+/// web view is handed over. Closing the sheet loads the failed page again.
 struct NetworkSignIn: View {
   @EnvironmentObject private var strings: Strings
   @State private var presented = false
   let opened: () -> Void
+  let closed: () -> Void
 
   var body: some View {
-    PillButton(strings.t("pageError.portal.open")) {
+    SheetButton(strings.t("pageError.portal.open")) {
       guard !presented else { return }
       presented = true
       opened()
     }
     .accessibilityIdentifier("page-error-sign-in")
-    .sheet(isPresented: $presented) { SignInSheet().ignoresSafeArea() }
+    .sheet(isPresented: $presented, onDismiss: closed) { SignInSheet().ignoresSafeArea() }
   }
 }
 

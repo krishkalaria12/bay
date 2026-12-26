@@ -12,6 +12,7 @@ mod icons;
 mod links;
 mod logins;
 mod messages;
+mod page_menu;
 mod picker;
 mod portal;
 mod reader;
@@ -21,7 +22,7 @@ mod youtube;
 
 pub use days::{DayBounds, DayGroup, DayGroupId, group_by_day};
 pub use elements::{element_rule_label, save_element_rule};
-pub use errors::{PageErrorId, PageErrorKind, PageErrorText, describe_page_error, page_error_id};
+pub use errors::{PageErrorId, PageErrorNotice, page_error_notice};
 pub use favicons::Favicons;
 pub use filter_lists::{FilterGroup, FilterList, FilterListStore, ListsOnDisk, filter_lists};
 pub use fonts::{
@@ -31,6 +32,7 @@ pub use icons::{KNOWN_LIMIT, SHARP_WIDTH, icon_width, is_image, known_sites_with
 pub use links::{BayCommand, bay_command, incoming_link, share_link};
 pub use logins::{SavedLogin, format_saved_logins, origin_of, parse_saved_logins};
 pub use messages::{ImagePress, MediaReport, parse_image_press, parse_media_message};
+pub use page_menu::{PageMenuContext, PageMenuEntry, PageMenuItem, PageMenuLayout, page_menu};
 pub use picker::{
     ColorSwatches, CssDeclaration, FontKind, FontOrigin, InspectedElement, InspectedFont,
     InspectedRule, PickedElement, font_origin, parse_inspected_element, parse_picked_message,
@@ -42,8 +44,8 @@ pub use reader::{
 };
 pub use resolve::{MAX_REDIRECTS, RESOLVE_TIMEOUT_MS, resolve_link, resolve_with};
 pub use timing::{
-    Navigation, NavigationReport, ScriptPlan, ScriptTiming, initial_timing, same_navigation,
-    scripts_for, should_hide,
+    Navigation, NavigationReport, ScriptPlan, ScriptTiming, initial_timing, scripts_for,
+    should_hide,
 };
 pub use youtube::youtube_selectors;
 

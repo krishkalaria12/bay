@@ -1,21 +1,27 @@
 package bay.app.browser
 
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.background
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -25,127 +31,208 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.layout.Layout
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInRoot
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.CustomAccessibilityAction
-import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import bay.app.AppModel
 import bay.app.Strings
-import bay.core.HistoryEntry
+import bay.core.BrowserAction
 import bay.core.PinKind
+import bay.core.StartPageParts
+import bay.core.devicePages
+import bay.core.pageTitle
+import bay.design.BarSize
 import bay.design.BayText
-import bay.design.Radius
-import bay.design.Row as RowToken
+import bay.design.Motion
 import bay.design.Space
-import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
-import bay.design.baySurface
+import bay.design.clearOfSides
 import bay.design.overWallpaper
-import bay.design.pressFeedback
 import java.text.SimpleDateFormat
 import java.util.Calendar
 import java.util.Locale
+import kotlin.math.max
 import kotlinx.coroutines.delay
 
-private const val PINS = 8
-private const val COLUMNS = 4
-private val PIN_TILE = 64.dp
-private val PIN_ICON = 32.dp
-private const val RECENT = 3
-private val RECENT_ICON = 28.dp
+private const val RECENT = 3u
+private const val BOOKMARKS = 5
+private const val DEVICE_PAGES = 3u
 
-/** Below this height the greeting gives its room to a full grid of pins and the recent pages. */
-private const val ROOM_FOR_GREETING = 700
+/** The parts of the start page, in the order they stand. Customize switches each on or off. */
+internal enum class StartPart(val id: String) {
+    ESSENTIALS("essentials"),
+    RECENT("recent"),
+    BOOKMARKS("bookmarks"),
+    DEVICES("devices");
 
-/** A greeting, the pinned sites and the last few pages, over the wallpaper above "Tap to search". */
-@OptIn(ExperimentalFoundationApi::class)
-@Composable
-fun StartPage(browser: BrowserModel, strings: Strings, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
-    val app = browser.app
-    val essentials = app.pins.filter { it.kind == PinKind.ESSENTIAL }.take(PINS)
-    val seen = essentials.mapTo(HashSet()) { siteName(it.url) }
-    val recent = mutableListOf<HistoryEntry>()
-    for (entry in app.recentHistory) {
-        if (recent.size == RECENT) break
-        if (seen.add(siteName(entry.url))) recent += entry
+    fun shown(parts: StartPageParts): Boolean = when (this) {
+        ESSENTIALS -> parts.essentials
+        RECENT -> parts.recent
+        BOOKMARKS -> parts.bookmarks
+        DEVICES -> parts.devices
     }
-    val greet = LocalConfiguration.current.screenHeightDp >= ROOM_FOR_GREETING || essentials.size <= COLUMNS || recent.isEmpty()
-    Column(modifier.fillMaxWidth().padding(horizontal = Space.gutter).testTag("start-page"), verticalArrangement = Arrangement.spacedBy(Space.section)) {
-        if (greet) Greeting(strings)
-        if (essentials.isNotEmpty()) {
-            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                val columnGap = maxOf((maxWidth - PIN_TILE * COLUMNS) / (COLUMNS - 1), Space.sm)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(columnGap), verticalArrangement = Arrangement.spacedBy(Space.lg), maxItemsInEachRow = COLUMNS) {
-                    essentials.forEachIndexed { index, site ->
-                        var menu by remember(site.id) { mutableStateOf(false) }
-                        val badge = app.pinBadges[site.id]
-                        val name = (badge?.title ?: site.title).ifEmpty { siteName(site.url) }
-                        Column(
-                            Modifier.width(PIN_TILE)
-                                .testTag("start-pin-$index")
-                                .semantics {
-                                    contentDescription = strings.t("start.openSite", mapOf("name" to badge.spoken(name, strings)))
-                                    customActions = listOfNotNull(
-                                        if (browser.awayFromHome(site)) CustomAccessibilityAction(strings.t("tabGroup.home")) { browser.returnPinHome(site); true } else null,
-                                        CustomAccessibilityAction(strings.t("pin.unpin")) { browser.unpin(site) },
-                                    )
-                                }
-                                .combinedClickable(remember { MutableInteractionSource() }, null, onLongClick = { menu = true }) { browser.openPin(site) },
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.spacedBy(Space.sm),
-                        ) {
-                            Box(Modifier.size(PIN_TILE).baySurface(Radius.tile), contentAlignment = Alignment.Center) {
-                                SiteIcon(app, site.url, PIN_ICON, bare = true)
-                                PinUnread(badge, Modifier.align(Alignment.TopEnd).padding(3.dp))
-                                if (menu) HoldMenu(onDismiss = { menu = false }) {
-                                    PinHomeChoice(browser, site, strings) { menu = false }
-                                    MenuChoice(strings.t("pin.unpin"), destructive = true) { menu = false; browser.unpin(site) }
-                                }
-                            }
-                            BayText(name, Modifier.width(PIN_TILE + columnGap - Space.xs), variant = TextVariant.CAPTION, maxLines = 1, textAlign = TextAlign.Center)
-                        }
-                    }
-                }
-            }
-        }
-        if (recent.isNotEmpty()) {
-            Column(verticalArrangement = Arrangement.spacedBy(Space.sm)) {
-                BayText(strings.t("start.recent"), variant = TextVariant.FOOTNOTE, weight = FontWeight.SemiBold, color = Theme.colors.overWallpaper)
-                Column(Modifier.fillMaxWidth().baySurface(Radius.card).padding(vertical = Space.xs)) {
-                    recent.forEachIndexed { index, entry ->
-                        if (index > 0) {
-                            Box(Modifier.fillMaxWidth().padding(start = Space.lg + RECENT_ICON + Space.md).height(1.dp).background(Theme.colors.foreground.copy(alpha = 0.1f)))
-                        }
-                        val name = entry.title.ifEmpty { siteName(entry.url) }
-                        Row(
-                            Modifier.fillMaxWidth()
-                                .testTag("start-recent-$index")
-                                .semantics { contentDescription = strings.t("start.openSite", mapOf("name" to name)) }
-                                .pressFeedback { onOpen(entry.url) }
-                                .heightIn(min = RowToken.height)
-                                .padding(horizontal = Space.lg, vertical = Space.sm),
-                            horizontalArrangement = Arrangement.spacedBy(Space.md),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            SiteIcon(app, entry.url, RECENT_ICON)
-                            Column(Modifier.weight(1f)) {
-                                BayText(name, variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 1)
-                                BayText(siteName(entry.url), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, maxLines = 1)
-                            }
-                        }
-                    }
-                }
+
+    fun switched(parts: StartPageParts): StartPageParts = when (this) {
+        ESSENTIALS -> parts.copy(essentials = !parts.essentials)
+        RECENT -> parts.copy(recent = !parts.recent)
+        BOOKMARKS -> parts.copy(bookmarks = !parts.bookmarks)
+        DEVICES -> parts.copy(devices = !parts.devices)
+    }
+}
+
+/**
+ * The page a tab without a site shows, over the wallpaper: a greeting, the space's Essentials, the pages visited last,
+ * its bookmarks and the pages open on the computer. It stands on the bar, where the thumb reaches it, and scrolls when
+ * there's more than fits. The greeting shows only where everything else has its room.
+ */
+@Composable
+internal fun StartPage(browser: BrowserModel, strings: Strings) {
+    val scroll = rememberScrollState()
+    val customizing = browser.panel == Panel.START_CUSTOMIZE
+    BoxWithConstraints(Modifier.fillMaxSize().testTag("start-page")) {
+        val height = maxHeight
+        val nav = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+        val status = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+        // While Customize is open the page stands on its sheet, so what a switch changes is in sight.
+        val foot by animateDpAsState(
+            if (customizing) height * CUSTOMIZE_SHARE + Space.md else nav + BarSize.bottom + BarSize.height + Space.lg,
+            Motion.settle.spec(), label = "start-foot",
+        )
+        val places = remember { PartPlaces() }
+        val shown = browser.app.preferences.startPage
+        ShowSwitchedOn(shown, places, scroll, height, foot)
+        Box(Modifier.fillMaxSize().verticalScroll(scroll).clearOfSides(), contentAlignment = Alignment.TopCenter) {
+            val inside = Modifier.widthIn(max = BarSize.maxWidth).fillMaxWidth().padding(top = status + Space.lg, bottom = foot).padding(horizontal = Space.gutter)
+            GreetingOver(height, inside, greeting = { Greeting(strings) }) {
+                Parts(browser, strings, shown, places, scroll)
             }
         }
     }
 }
 
+/** Where each part ends on the scrolled page, to bring one just switched on into view. */
+private class PartPlaces {
+    val ends = HashMap<StartPart, Float>()
+
+    fun at(part: StartPart, scroll: ScrollState) = Modifier.onGloballyPositioned { ends[part] = it.positionInRoot().y + it.size.height + scroll.value }
+}
+
+/** Scrolls down to a part that was just switched on when it's under the sheet. */
+@Composable
+private fun ShowSwitchedOn(shown: StartPageParts, places: PartPlaces, scroll: ScrollState, height: Dp, foot: Dp) {
+    val density = LocalDensity.current
+    var before by remember { mutableStateOf(shown) }
+    LaunchedEffect(shown) {
+        val part = StartPart.entries.firstOrNull { it.shown(shown) && !it.shown(before) }
+        before = shown
+        if (part == null) return@LaunchedEffect
+        // It grows in; its end moves until it has.
+        delay(SETTLED_MS)
+        val end = places.ends[part] ?: return@LaunchedEffect
+        val visible = with(density) { (height - foot).toPx() }
+        if (end - scroll.value > visible) scroll.animateScrollTo((end - visible).toInt(), Motion.settle.spec())
+    }
+}
+
+private const val SETTLED_MS = 350L
+
+/**
+ * [content] at the page's foot with [greeting] over it, left out where there's no room for both without scrolling. The
+ * page is at least [height] tall, its paddings ([modifier]) included.
+ */
+@Composable
+private fun GreetingOver(height: Dp, modifier: Modifier, greeting: @Composable () -> Unit, content: @Composable () -> Unit) {
+    var fits by remember { mutableStateOf(true) }
+    val opacity by animateFloatAsState(if (fits) 1f else 0f, Motion.tint(), label = "greeting")
+    // The paddings are inside the page's height, so what's left of it is measured under them.
+    Layout({ Box { greeting() }; Box { content() } }, Modifier.heightIn(min = height).then(modifier)) { (top, lists), constraints ->
+        val loose = constraints.copy(minHeight = 0)
+        val rows = lists.measure(loose)
+        val head = top.measure(loose)
+        val gap = Space.section.roundToPx()
+        val room = constraints.minHeight
+        fits = head.height + gap + rows.height <= room
+        val tall = max(room, rows.height)
+        layout(constraints.maxWidth, tall) {
+            val start = tall - rows.height
+            if (opacity > 0f && start - gap - head.height >= 0) head.placeWithLayer(0, start - gap - head.height) { alpha = opacity }
+            rows.place(0, start)
+        }
+    }
+}
+
+@Composable
+private fun Parts(browser: BrowserModel, strings: Strings, shown: StartPageParts, places: PartPlaces, scroll: ScrollState) {
+    val app = browser.app
+    val essentials = app.pins.filter { it.kind == PinKind.ESSENTIAL }
+    val recent = remember(app.revision, app.activeSpaceId, shown.essentials) { app.store.recentPages(app.activeSpaceId, RECENT, besideEssentials = shown.essentials) }
+    val bookmarks = remember(app.revision, app.activeSpaceId) { app.store.bookmarkTreeRows(app.activeSpaceId, emptyList()).take(BOOKMARKS) }
+    // The other device used last: its pages are the ones left off at.
+    val device = devicePages(app.syncView, AppModel.now(), DEVICE_PAGES).firstOrNull()
+    // Kept while the list folds away.
+    var lastDevice by remember { mutableStateOf(device) }
+    if (device != null) lastDevice = device
+    val filled = { part: StartPart ->
+        part.shown(shown) && when (part) {
+            StartPart.ESSENTIALS -> true
+            StartPart.RECENT -> recent.isNotEmpty()
+            StartPart.BOOKMARKS -> bookmarks.isNotEmpty()
+            StartPart.DEVICES -> device != null
+        }
+    }
+    // Customize stands beside the first list's name, or alone when there's no list.
+    val first = StartPart.entries.firstOrNull { it != StartPart.ESSENTIALS && filled(it) }
+    val customize: @Composable () -> Unit = { CustomizeButton(browser, strings) }
+    Column(Modifier.fillMaxWidth()) {
+        StartPart.entries.forEach { part ->
+            val into = expandVertically(Motion.settle.spec(), Alignment.Top) + fadeIn(Motion.tint())
+            val out = shrinkVertically(Motion.settle.spec(), Alignment.Top) + fadeOut(Motion.tint())
+            AnimatedVisibility(filled(part), places.at(part, scroll), enter = into, exit = out) {
+                Box(Modifier.padding(top = if (part == StartPart.ESSENTIALS) 0.dp else Space.section)) {
+                    val trailing = if (part == first) customize else null
+                    when (part) {
+                        StartPart.ESSENTIALS -> StartEssentials(browser, strings, essentials)
+                        StartPart.RECENT -> StartList(strings.t("start.recent"), trailing = trailing) {
+                            recent.forEachIndexed { index, entry ->
+                                StartRow(app, strings, entry.url, pageTitle(entry.title, entry.url), index > 0, "start-recent-$index") {
+                                    browser.open(OpenTarget.Url(entry.url), privately = false)
+                                    app.telemetry.browserAction(BrowserAction.START_RECENT, AppModel.now())
+                                }
+                            }
+                        }
+                        StartPart.BOOKMARKS -> StartList(strings.t("bookmarks.title"), "start-bookmarks-all", { browser.openLibrary() }, trailing) {
+                            bookmarks.forEachIndexed { index, row ->
+                                StartRow(app, strings, row.url.takeUnless { row.folder }, row.title.ifEmpty { displayUrl(row.url) }, index > 0, "start-bookmark-$index") {
+                                    if (row.folder) browser.openLibrary(folder = row.id) else browser.open(OpenTarget.Url(row.url), privately = false)
+                                }
+                            }
+                        }
+                        StartPart.DEVICES -> lastDevice?.let { other ->
+                            Box(Modifier.testTag("start-devices")) {
+                                StartList(strings.t("sync.tabsOn", mapOf("device" to other.name)), trailing = trailing) {
+                                    other.pages.forEachIndexed { index, page ->
+                                        StartRow(app, strings, page.url, pageTitle(page.title, page.url), index > 0, "start-device-$index") { browser.openDevicePage(page.url, other.deviceId) }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        if (first == null) Box(Modifier.align(Alignment.End).padding(top = Space.section)) { customize() }
+    }
+}
+
+/** "Good morning" and the date. */
 @Composable
 private fun Greeting(strings: Strings) {
     var now by remember { mutableLongStateOf(System.currentTimeMillis()) }

@@ -66,22 +66,25 @@ pub fn site_name(url: &str) -> String {
     }
 }
 
-/// How the page menu writes a page's address, as Arc Search does: on a search engine's results page the words that
-/// were searched, else just the site. `custom_url` is the custom engine's address, when that's the one chosen.
-#[uniffi::export]
-pub fn address_label(url: &str, custom_url: Option<String>) -> String {
-    let mut templates = built_in_engines()
+/// The words searched for on a search engine's results page. `custom_url` is the custom engine's address, when that's
+/// the one chosen.
+pub(super) fn words_searched_for(url: &str, custom_url: Option<String>) -> Option<String> {
+    let page = url::Url::parse(url).ok()?;
+    built_in_engines()
         .into_iter()
         .map(|engine| engine.url)
-        .chain(custom_url);
-    url::Url::parse(url)
-        .ok()
-        .and_then(|page| {
-            templates.find_map(|template| {
-                super::search_history::searched_words(&page, &url::Url::parse(&template).ok()?)
-            })
+        .chain(custom_url)
+        .find_map(|template| {
+            super::search_history::searched_words(&page, &url::Url::parse(&template).ok()?)
+                .filter(|words| !js::trim(words).is_empty())
         })
-        .unwrap_or_else(|| site_name(url))
+}
+
+/// How the bar and the page menu write a page's address: on a search engine's results page the words that were
+/// searched, else just the site.
+#[uniffi::export]
+pub fn address_label(url: &str, custom_url: Option<String>) -> String {
+    words_searched_for(url, custom_url).unwrap_or_else(|| site_name(url))
 }
 
 /// A page's title for a list row: its own, or its site's name when it has none or the title is only an address.

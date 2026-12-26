@@ -126,14 +126,6 @@ pub struct WelcomeSpring {
     pub damping_ratio: f64,
 }
 
-/// A spring as a physical system (Compose and Reanimated take it this way).
-#[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
-pub struct SpringPhysics {
-    pub stiffness: f64,
-    pub damping: f64,
-    pub mass: f64,
-}
-
 /// A rect on the stage.
 #[derive(Debug, Clone, Copy, PartialEq, uniffi::Record)]
 pub struct StageRect {
@@ -251,17 +243,6 @@ pub fn welcome_content() -> WelcomeContent {
     }
 }
 
-/// The spring as a physical configuration: unit mass, the stiffness and damping that settle in `response`.
-#[uniffi::export]
-pub fn spring_physics(spring: WelcomeSpring) -> SpringPhysics {
-    let omega = 2.0 * std::f64::consts::PI / spring.response;
-    SpringPhysics {
-        stiffness: omega * omega,
-        damping: (4.0 * std::f64::consts::PI * spring.damping_ratio) / spring.response,
-        mass: 1.0,
-    }
-}
-
 /// How tall each page's drawing is, for scaling it into the room above the words.
 #[uniffi::export]
 pub fn stage_needs(step: WelcomeStep) -> f64 {
@@ -293,15 +274,6 @@ pub fn hero(step: WelcomeStep) -> StageRect {
         WelcomeStep::Links => rect(86.0, 48.0, 230.0, 300.0, 30.0),
         WelcomeStep::End => rect(16.0, 120.0, 370.0, 48.0, 24.0),
     }
-}
-
-/// The stage's scale: as wide as the screen allows, and small enough to leave the words their room.
-#[uniffi::export]
-pub fn stage_scale(width: f64, available: f64, step: WelcomeStep) -> f64 {
-    (width / STAGE_WIDTH)
-        .min(1.1)
-        .min(available / stage_needs(step))
-        .max(0.45)
 }
 
 /// Ease-out cubic, for counts and drawings that settle.

@@ -1,6 +1,5 @@
 package bay.app.browser
 
-import android.net.Uri
 import androidx.compose.animation.core.Animatable
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -21,25 +20,24 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
-import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
-import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.invisibleToUser
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -53,12 +51,15 @@ import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
 import bay.design.Motion
+import bay.design.Paint
+import bay.design.PrivateColor
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
 import bay.design.baySurface
+import bay.design.besideScreen
 import bay.design.pressFeedback
 
 /** A short notice at the top of the screen, under the status bar: a space's glyph and name, or where a bookmark went. */
@@ -86,35 +87,6 @@ fun TopPill(note: TopNote, onDone: () -> Unit, modifier: Modifier = Modifier) {
     }
 }
 
-/** One short message above the bar, with its action (Undo) when it has one. TalkBack reads it as it appears. */
-@Composable
-fun Toast(toast: ToastMessage, onDone: () -> Unit) {
-    val view = LocalView.current
-    LaunchedEffect(toast.id) { view.announceForAccessibility(toast.actionLabel?.let { "${toast.text}. $it" } ?: toast.text) }
-    Row(
-        Modifier.fillMaxWidth().baySurface(Radius.card)
-            .padding(start = Space.lg, end = if (toast.action == null) Space.lg else Space.xs + 2.dp, top = if (toast.action == null) Space.md else Space.xs + 2.dp, bottom = if (toast.action == null) Space.md else Space.xs + 2.dp),
-        horizontalArrangement = Arrangement.spacedBy(Space.sm),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        BayText(toast.text, Modifier.weight(1f).testTag(if (toast.notice) "reading-notice" else "toast").semantics { liveRegion = LiveRegionMode.Polite }, variant = TextVariant.CALLOUT, maxLines = 2)
-        val label = toast.actionLabel
-        val action = toast.action
-        if (label != null && action != null) {
-            Box(
-                Modifier.heightIn(min = 44.dp).testTag("toast-action")
-                    .clearAndSetSemantics { contentDescription = label; role = Role.Button }
-                    .pressFeedback {
-                        onDone()
-                        action()
-                    }
-                    .padding(horizontal = Space.lg),
-                contentAlignment = Alignment.Center,
-            ) { BayText(label, variant = TextVariant.CALLOUT, weight = FontWeight.SemiBold, tone = TextTone.ACCENT) }
-        }
-    }
-}
-
 /** Media playing in a tab that isn't on screen: tap to go back to it, play or pause it, skip ten seconds, or stop it. */
 @Composable
 fun MiniPlayer(browser: BrowserModel, strings: Strings, tab: BrowserTab, media: TabMedia) {
@@ -127,11 +99,11 @@ fun MiniPlayer(browser: BrowserModel, strings: Strings, tab: BrowserTab, media: 
     ) {
         Column(
             Modifier.weight(1f).testTag("mini-player")
+                .pressFeedback { browser.activate(tab.id) }
                 .clearAndSetSemantics {
                     contentDescription = "$title, ${if (playing) strings.t("player.playing") else strings.t("player.paused")}. ${strings.t("player.goToTab")}"
                     role = Role.Button
                 }
-                .pressFeedback { browser.activate(tab.id) }
                 .padding(vertical = 4.dp),
         ) {
             BayText(title, variant = TextVariant.CALLOUT, weight = FontWeight.Medium, maxLines = 1)
@@ -151,7 +123,7 @@ fun MiniPlayer(browser: BrowserModel, strings: Strings, tab: BrowserTab, media: 
 private fun OverlayButton(id: String, label: String, icon: BayIcon, strong: Boolean = false, onClick: () -> Unit) {
     val size: Dp = if (strong) 22.dp else 20.dp
     Box(
-        Modifier.size(44.dp).testTag(id).clearAndSetSemantics { contentDescription = label; role = Role.Button }.pressFeedback(onClick = onClick),
+        Modifier.size(44.dp).testTag(id).pressFeedback(onClick = onClick).clearAndSetSemantics { contentDescription = label; role = Role.Button },
         contentAlignment = Alignment.Center,
     ) { BayIconView(icon, size = size, color = if (strong) Theme.colors.foreground else Theme.colors.muted) }
 }
@@ -159,17 +131,17 @@ private fun OverlayButton(id: String, label: String, icon: BayIcon, strong: Bool
 /** What recents shows of Bay over something private: the private mark on night (MainActivity). */
 @Composable
 fun PrivateCover() {
-    Box(Modifier.fillMaxSize().background(Color(0xFF0A0A0A)).clearAndSetSemantics { invisibleToUser() }, contentAlignment = Alignment.Center) {
-        BayIconView(BayIcon.PRIVATE, size = 40.dp, color = Color(0xFFF4F4F5).copy(alpha = 0.85f))
+    Box(Modifier.fillMaxSize().background(PrivateColor.surface).clearAndSetSemantics { invisibleToUser() }, contentAlignment = Alignment.Center) {
+        BayIconView(BayIcon.PRIVATE, size = 40.dp, color = PrivateColor.ink.copy(alpha = 0.85f))
     }
 }
 
 /** Covers a private page after Bay has been in the background, until the fingerprint, face or screen lock unlocks it. */
 @Composable
 fun PrivateLock(strings: Strings, onUnlock: () -> Unit) {
-    val ink = Color(0xFFF4F4F5)
+    val ink = PrivateColor.ink
     Column(
-        Modifier.fillMaxSize().background(Color(0xFF0A0A0A)).testTag("private-lock"),
+        Modifier.fillMaxSize().background(PrivateColor.surface).testTag("private-lock"),
         verticalArrangement = Arrangement.spacedBy(Space.lg, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -177,9 +149,9 @@ fun PrivateLock(strings: Strings, onUnlock: () -> Unit) {
         BayText(strings.t("lock.title"), Modifier.semantics { heading() }, variant = TextVariant.HEADLINE, color = ink)
         Box(
             Modifier.heightIn(min = 48.dp).testTag("private-unlock")
-                .clearAndSetSemantics { contentDescription = strings.t("lock.unlock"); role = Role.Button }
                 .pressFeedback(onClick = onUnlock)
-                .background(Color.White.copy(alpha = 0.15f), CircleShape)
+                .clearAndSetSemantics { contentDescription = strings.t("lock.unlock"); role = Role.Button }
+                .background(Paint.onDark, CircleShape)
                 .padding(horizontal = Space.xl),
             contentAlignment = Alignment.Center,
         ) { BayText(strings.t("lock.unlock"), color = ink) }
@@ -196,8 +168,8 @@ fun TipCard(title: String, body: String, gotIt: String, onDone: () -> Unit) {
         BayText(body, variant = TextVariant.SUBHEAD, tone = TextTone.MUTED)
         Box(
             Modifier.align(Alignment.End).padding(top = Space.sm).testTag("tip-done")
-                .clearAndSetSemantics { contentDescription = gotIt; role = Role.Button }
                 .pressFeedback(onClick = onDone)
+                .clearAndSetSemantics { contentDescription = gotIt; role = Role.Button }
                 .background(Theme.colors.accentFill, CircleShape)
                 .padding(horizontal = Space.lg, vertical = Space.sm),
         ) { BayText(gotIt, variant = TextVariant.SUBHEAD, weight = FontWeight.SemiBold, color = Theme.colors.accentForeground) }
@@ -226,13 +198,18 @@ fun TabZoom(browser: BrowserModel, zoom: Zoom, onDone: () -> Unit) {
 @Composable
 fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) {
     val app = browser.app
-    val picture = rememberFileImage(tab.snapshot, BrowserModel.TAB_PICTURE_WIDTH)
+    val picture = key(tab.id) { rememberLatestFileImage(tab.snapshot, BrowserModel.TAB_PICTURE_WIDTH) }
     val rgb = browser.pageColors[tab.id]
     val back = rgb?.takeIf { it.size >= 3 }?.let { Color(it[0].toFloat() / 255, it[1].toFloat() / 255, it[2].toFloat() / 255) } ?: Theme.colors.background
     BoxWithConstraints(Modifier.fillMaxSize().clearAndSetSemantics {}) {
         val density = LocalDensity.current
         val top = WindowInsets.statusBars.getTop(density).toFloat()
-        val full = Rect(0f, top, constraints.maxWidth.toFloat(), constraints.maxHeight.toFloat())
+        val direction = LocalLayoutDirection.current
+        val beside = WindowInsets.besideScreen
+        val full = Rect(
+            beside.getLeft(density, direction).toFloat(), top,
+            (constraints.maxWidth - beside.getRight(density, direction)).toFloat(), constraints.maxHeight.toFloat(),
+        )
         val start = card ?: Rect(full.center.x - full.width / 4, full.center.y - full.height / 4, full.center.x + full.width / 4, full.center.y + full.height / 4)
         val t = grown
         val rect = Rect(lerp(start.left, full.left, t), lerp(start.top, full.top, t), lerp(start.right, full.right, t), lerp(start.bottom, full.bottom, t))
@@ -247,7 +224,7 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
                 when {
                     // Across the width, top at the top, as the page lies: cut off below, never zoomed to fill.
                     picture != null -> Image(picture, null, Modifier.fillMaxSize(), alignment = Alignment.TopCenter, contentScale = ContentScale.FillWidth)
-                    tab.url.isEmpty() -> Wallpaper(app)
+                    tab.url.isEmpty() -> if (!tab.private) Wallpaper(app)
                     else -> Box(Modifier.align(Alignment.Center)) { SiteIcon(app, tab.url, size = 48.dp) }
                 }
             }
@@ -256,7 +233,7 @@ fun TabMorph(browser: BrowserModel, tab: BrowserTab, card: Rect?, grown: Float) 
 }
 
 @Composable
-fun SelectionActions(browser: BrowserModel, strings: Strings, selection: BrowserModel.PageSelection) {
+internal fun SelectionActions(browser: BrowserModel, strings: Strings, selection: PageSelection) {
     Row(
         Modifier.fillMaxWidth().baySurface(Radius.card).padding(start = Space.lg, end = Space.xs, top = Space.xs, bottom = Space.xs),
         verticalAlignment = Alignment.CenterVertically,

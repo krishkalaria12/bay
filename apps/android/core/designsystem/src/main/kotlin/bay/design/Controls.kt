@@ -1,13 +1,11 @@
 package bay.design
 
-import android.provider.Settings
-import android.view.HapticFeedbackConstants
-import android.view.View
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Box
@@ -26,28 +24,23 @@ import androidx.compose.ui.composed
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 private const val HELD_SCALE = 0.04f
 private const val HELD_DIM = 0.12f
 
-/** Whether the system asks for less motion (animations off): every animation in Bay is then a fade or nothing. */
-@Composable
-fun reducedMotion(): Boolean {
-    val resolver = LocalContext.current.contentResolver
-    return remember(resolver) { Settings.Global.getFloat(resolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }
-}
-
 /**
  * Bay's press feedback for tiles and rows, with no ripple: the control shrinks a little and dims while held, then
- * eases back. With reduced motion only the dim stays.
+ * eases back. With reduced motion only the dim stays. [onHold] is what holding it does, called [onHoldLabel] by a
+ * screen reader.
  */
 fun Modifier.pressFeedback(
     enabled: Boolean = true,
     role: Role = Role.Button,
     onClickLabel: String? = null,
+    onHoldLabel: String? = null,
+    onHold: (() -> Unit)? = null,
     onClick: () -> Unit,
 ): Modifier = composed {
     val interaction = remember { MutableInteractionSource() }
@@ -61,12 +54,20 @@ fun Modifier.pressFeedback(
             scaleY = scale
             alpha = 1f - HELD_DIM * progress
         }
-        .clickable(interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role, onClick = onClick)
+        .then(
+            if (onHold == null) Modifier.clickable(interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role, onClick = onClick)
+            else Modifier.combinedClickable(
+                interaction, indication = null, enabled = enabled, onClickLabel = onClickLabel, role = role,
+                onLongClickLabel = onHoldLabel, onLongClick = onHold, onClick = onClick,
+            ),
+        )
 }
 
-/** A short text action ("Open", "Cancel"): a flat translucent capsule. */
+/** A short text action ("Open", "Cancel"): a flat translucent capsule. `danger`: its words in red, for one that loses something. */
 @Composable
-fun PillButton(label: String, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, onClick: () -> Unit) {
+fun PillButton(
+    label: String, modifier: Modifier = Modifier, compact: Boolean = false, enabled: Boolean = true, danger: Boolean = false, onClick: () -> Unit,
+) {
     Box(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
@@ -76,7 +77,7 @@ fun PillButton(label: String, modifier: Modifier = Modifier, compact: Boolean = 
             .padding(horizontal = if (compact) Space.md else Space.lg),
         contentAlignment = Alignment.Center,
     ) {
-        BayText(label, variant = TextVariant.SUBHEAD)
+        BayText(label, variant = TextVariant.SUBHEAD, tone = if (danger) TextTone.DANGER else TextTone.DEFAULT)
     }
 }
 
@@ -88,7 +89,7 @@ fun PillButton(label: String, modifier: Modifier = Modifier, compact: Boolean = 
 fun BayToggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val colors = Theme.colors
     val position by animateFloatAsState(if (on) 1f else 0f, tween(Motion.TAP_MS), label = "toggle")
-    val track by animateColorAsState(if (on) colors.accent else colors.foreground.copy(alpha = 0.2f), tween(Motion.TAP_MS), label = "track")
+    val track by animateColorAsState(if (on) colors.accentFill else colors.switchOff, tween(Motion.TAP_MS), label = "track")
     Box(
         modifier = modifier
             .alpha(if (enabled) 1f else 0.4f)
@@ -97,21 +98,5 @@ fun BayToggle(on: Boolean, modifier: Modifier = Modifier, enabled: Boolean = tru
             .padding(3.dp),
     ) {
         Box(Modifier.offset(x = 18.dp * position).size(20.dp).background(Color.White, CircleShape))
-    }
-}
-
-/** Bay's haptics. Android has one tick of its own, so every kind answers with it. */
-object Haptics {
-    /** One light tick, for a committed action: closing a tab, pinning a site, opening the link menu. */
-    fun tick(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
-    }
-
-    /** A softer click, for a tap that only moves something on screen. */
-    fun press(view: View) = tick(view)
-
-    /** A confirmation, for an action that finished: a link sent, a file saved. */
-    fun done(view: View) {
-        view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
     }
 }

@@ -9,6 +9,11 @@ class TabSwipeTest {
         tabSwipeTarget(distance, width = 200f, velocity = velocity, flingThreshold = 1200f)
 
     @Test
+    fun aCardThrownBackPastItsPlaceStays() {
+        assertEquals(0f, tabSwipeTarget(-12f, width = 200f, velocity = -2400f, flingThreshold = 1200f, farthest = 110f), 0f)
+    }
+
+    @Test
     fun continuesOnTheReleaseSideEvenPastTheUsualExitPoint() {
         for (distance in listOf(81f, 180f, 350f)) {
             assertTrue(target(distance) > distance)

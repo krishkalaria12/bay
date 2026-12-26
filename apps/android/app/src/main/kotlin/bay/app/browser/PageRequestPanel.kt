@@ -14,6 +14,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,13 +22,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.design.BayText
@@ -37,6 +42,7 @@ import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
 import bay.design.Theme
+import bay.design.pressFeedback
 import bay.design.style
 import bay.engine.PageRequest
 
@@ -47,16 +53,32 @@ import bay.engine.PageRequest
  */
 @Composable
 fun PageRequestPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
-    val request = browser.pageRequests.firstOrNull()?.second
+    val current = browser.requests.shown?.request
+    // The question stays written on the sheet while it slides away.
+    var last by remember { mutableStateOf(current) }
+    LaunchedEffect(current) { if (current != null) last = current }
+    val request = current ?: last
     val host = request?.let { hostOf(it.url) }.orEmpty()
-    val title = host.ifEmpty { strings.t("pageRequest.thisPage") }
-    PanelSheet(visible && request != null, title, "page-request", strings.sheetWords(title), { browser.answerPageRequest(false) }) {
+    val site = host.ifEmpty { strings.t("pageRequest.thisPage") }
+    val asks = request?.kind == "permission"
+    val title = if (asks) strings.t(permissionWish(request?.permission), mapOf("site" to site)) else site
+    PanelSheet(
+        visible && current != null, title, "page-request", strings.sheetWords(title), { browser.answerPageRequest(false) },
+        // Who asks and what for is one sentence, which wraps rather than losing its end.
+        header = if (!asks) null else ({
+            BayText(title, Modifier.weight(1f).testTag("page-request-permission-message").semantics { heading() }, variant = TextVariant.HEADLINE)
+        }),
+    ) {
         if (request != null) androidx.compose.runtime.key(request.id) { RequestBody(browser, strings, request) }
     }
 }
 
 @Composable
 private fun RequestBody(browser: BrowserModel, strings: Strings, request: PageRequest) {
+    if (request.kind == "permission") {
+        PermissionAnswers(strings) { browser.answerPageRequest(it) }
+        return
+    }
     var value by remember { mutableStateOf(request.defaultValue.orEmpty()) }
     var username by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
@@ -78,7 +100,6 @@ private fun RequestBody(browser: BrowserModel, strings: Strings, request: PageRe
                 variant = TextVariant.SUBHEAD,
                 tone = TextTone.MUTED,
             )
-            "permission" -> BayText(strings.t(permissionMessage(request.permission)), Modifier.testTag("page-request-permission-message"))
             "external" -> {
                 BayText(strings.t("pageRequest.external"), Modifier.testTag("page-request-external-message"))
                 BayText(request.externalUrl.orEmpty(), Modifier.testTag("page-request-external"), variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = 2)
@@ -102,13 +123,11 @@ private fun RequestBody(browser: BrowserModel, strings: Strings, request: PageRe
         }
         Row(Modifier.fillMaxWidth().padding(top = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End)) {
             if (request.kind != "alert") {
-                val cancel = if (request.kind == "permission") strings.t("pageRequest.dontAllow") else strings.t("pageRequest.cancel")
-                PillButton(cancel, Modifier.testTag("page-request-cancel")) { browser.answerPageRequest(false) }
+                PillButton(strings.t("pageRequest.cancel"), Modifier.testTag("page-request-cancel")) { browser.answerPageRequest(false) }
             }
             val ok = when (request.kind) {
                 "auth" -> strings.t("pageRequest.signIn")
                 "external" -> strings.t("pageRequest.open")
-                "permission" -> strings.t("pageRequest.allow")
                 else -> strings.t("pageRequest.ok")
             }
             val okLabel = if (request.kind == "external") strings.t("pageRequest.openElsewhere") else ok
@@ -120,12 +139,42 @@ private fun RequestBody(browser: BrowserModel, strings: Strings, request: PageRe
     }
 }
 
-/** What a page asking for a device says, in Bay's own words. */
-private fun permissionMessage(permission: String?): String = when (permission) {
-    "microphone" -> "pageRequest.permission.microphone"
-    "location" -> "pageRequest.permission.location"
-    "camera-microphone" -> "pageRequest.permission.cameraMicrophone"
-    else -> "pageRequest.permission.camera"
+/** What a site asking for a device wants, in Bay's own words. */
+internal fun permissionWish(permission: String?): String = when (permission) {
+    "microphone" -> "pageRequest.wants.microphone"
+    "location" -> "pageRequest.wants.location"
+    "camera-microphone" -> "pageRequest.wants.cameraMicrophone"
+    else -> "pageRequest.wants.camera"
+}
+
+/** From this text size on, the two answers no longer fit side by side. */
+private const val STACKED_TEXT = 1.5f
+
+/** Two answers of the same size and look, apart from each other, so that neither is picked by habit or by a slip. */
+@Composable
+private fun PermissionAnswers(strings: Strings, answer: (Boolean) -> Unit) {
+    val refuse: @Composable (Modifier) -> Unit = { AnswerButton(strings.t("pageRequest.dontAllow"), "page-request-cancel", it) { answer(false) } }
+    val allow: @Composable (Modifier) -> Unit = { AnswerButton(strings.t("pageRequest.allow"), "page-request-ok", it) { answer(true) } }
+    if (LocalDensity.current.fontScale >= STACKED_TEXT) {
+        Column(Modifier.padding(top = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+            allow(Modifier.fillMaxWidth())
+            refuse(Modifier.fillMaxWidth())
+        }
+    } else {
+        Row(Modifier.padding(top = Space.sm), horizontalArrangement = Arrangement.spacedBy(Space.md)) {
+            refuse(Modifier.weight(1f))
+            allow(Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun AnswerButton(label: String, testID: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(
+        modifier.testTag(testID).pressFeedback(onClick = onClick).heightIn(min = 52.dp)
+            .background(Theme.colors.fill, CircleShape).padding(horizontal = Space.md, vertical = Space.sm),
+        contentAlignment = Alignment.Center,
+    ) { BayText(label, weight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 }
 
 @Composable

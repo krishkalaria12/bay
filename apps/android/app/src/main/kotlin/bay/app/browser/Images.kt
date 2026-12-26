@@ -36,6 +36,14 @@ suspend fun preloadFileImage(uri: String?, width: Int) {
 @Composable
 fun rememberFileImage(uri: String?, width: Int): ImageBitmap? = rememberFileImageResult(uri, width).image
 
+/** [rememberFileImage] for a picture that gets newer while it shows: the one before stays up until the next is read. */
+@Composable
+internal fun rememberLatestFileImage(uri: String?, width: Int): ImageBitmap? {
+    val last = remember { arrayOfNulls<ImageBitmap>(1) }
+    last[0] = if (uri == null) null else rememberFileImage(uri, width) ?: last[0]
+    return last[0]
+}
+
 /** A file's picture so far: null while it decodes, and `failed` once it can't be read (or there's no file). */
 class FileImageResult(val image: ImageBitmap?, val failed: Boolean)
 

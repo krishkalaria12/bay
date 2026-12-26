@@ -4,9 +4,12 @@ steps:
   - run: ../flows/fresh-start
 
   # The blocker is running with every filter list (the first run downloads them).
-  - tap: { id: bar-settings }
-  - await: { visible: { id: settings-screen }, timeout: 10000 }
-  - tap: { id: settings-privacy }
+  - run: ../flows/open-settings
+  - tap: { id: settings-page-privacy }
+  - await: { visible: { id: settings-screen-back }, timeout: 10000 }
+  - await: { idle: true, timeout: 15000 }
+  # Settings opens where it was left, and clearing the data left it lower down.
+  - scroll-to: { target: { id: settings-block-content-detail }, direction: up }
   - await: { text: { in: { id: settings-block-content-detail }, contains: "8 lists active" }, timeout: 90000 }
   # Settings closes from its index: ‹ first.
   - tap: { id: settings-screen-back }
@@ -16,7 +19,7 @@ steps:
   - await: { idle: true, timeout: 15000 }
 
   # Tracking parameters are dropped before the page loads; other parameters stay.
-  - tap: { id: start-screen }
+  - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
   - type: { into: { id: address-input }, text: "https://example.com/?utm_source=bay&id=1&fbclid=x" }
   - await: { visible: { id: bar-more }, timeout: 30000 }
@@ -42,9 +45,10 @@ steps:
   - await: { hidden: { id: page-blocking }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # An HTTP address opens over HTTPS (in a new tab: search over a page is for one).
+  # An HTTP address opens over HTTPS, in the tab whose address is tapped.
   - tap: { id: bar-search }
-  - await: { visible: { id: address-input }, timeout: 10000 }
+  - await: { visible: { id: clear-address }, timeout: 10000 }
+  - tap: { id: clear-address }
   - type: { into: { id: address-input }, text: "http://example.org/" }
   - await: { idle: true, timeout: 20000 }
   - tap: { id: bar-more }
@@ -52,10 +56,10 @@ steps:
   - run: ../flows/close-sheet
   - await: { hidden: { id: page-menu-url }, timeout: 10000 }
 
-  # A private tab: dark search card, marked in the switcher, and gone without a trace when closed.
+  # A private tab: dark search card, a tab view of its own, and gone without a trace when closed.
   - tap: { id: bar-tabs }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - tap: { id: bar-search }
+  - tap: { id: bar-new-tab }
   - await: { visible: { id: private-toggle }, timeout: 10000 }
   - tap: { id: private-toggle }
   - await: { visible: { id: private-notice }, timeout: 10000 }
@@ -63,9 +67,12 @@ steps:
   - await: { visible: { id: bar-tabs }, timeout: 30000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: bar-tabs }
+  - await: { visible: { id: tab-private-0 }, timeout: 10000 }
+  - await: { hidden: { id: tab-card-0 }, timeout: 10000 }
+  - tap: { id: tab-close-0 }
+  - await: { hidden: { id: tab-private-0 }, timeout: 10000 }
   - await: { visible: { id: tab-card-0 }, timeout: 10000 }
-  - scroll-to: { target: { id: tab-private-1 }, direction: right }
-  - tap: { id: tab-close-1 }
-  - await: { hidden: { id: tab-private-1 }, timeout: 10000 }
+  - tap: { id: tab-view-menu }
+  - await: { visible: { id: bar-archive }, timeout: 10000 }
   - tap: { id: bar-archive }
   - await: { visible: { id: archive-empty }, timeout: 10000 }

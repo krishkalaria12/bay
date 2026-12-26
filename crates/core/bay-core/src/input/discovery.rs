@@ -294,6 +294,20 @@ impl SiteShortcuts {
         self.save(&profiles);
     }
 
+    /// Drops the shortcuts of sites `visited` (a space, a host) no longer knows.
+    pub(crate) fn keep_visited(&self, visited: impl Fn(&str, &str) -> bool) {
+        let mut profiles = self.lock();
+        let mut dropped = false;
+        for (space, profile) in profiles.iter_mut() {
+            let before = profile.sites.len();
+            profile.sites.retain(|site| visited(space, site.host()));
+            dropped |= profile.sites.len() < before;
+        }
+        if dropped {
+            self.save(&profiles);
+        }
+    }
+
     pub fn remove(&self, profile: &str, host: &str) {
         let mut profiles = self.lock();
         let Some(p) = profiles.get_mut(profile) else {
@@ -363,7 +377,6 @@ mod tests {
             assert_eq!(store.can_discover_site(id.into()), !private);
             assert_eq!(store.discover_site(id.into(), report(TEMPLATE)), !private);
         }
-        assert_eq!(store.scope_shortcuts(5)[0].host, HOST);
         let site = store.search_scope(HOST.into()).unwrap();
         assert_eq!(site.engine_id.as_deref(), Some("opensearch"));
         assert_eq!(
@@ -389,7 +402,7 @@ mod tests {
                 .unwrap()
                 .contains("searchTerms")
         );
-        store.reset("new".into(), 3);
+        store.clear_everything("new", 3);
         assert!(store.discovered_sites().is_empty());
     }
 

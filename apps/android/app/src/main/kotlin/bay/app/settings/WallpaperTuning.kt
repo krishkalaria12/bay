@@ -54,6 +54,7 @@ import bay.core.WallpaperColor
 import bay.core.WallpaperId
 import bay.design.BayText
 import bay.design.Haptics
+import bay.design.Paint
 import bay.design.Radius
 import bay.design.Space
 import bay.design.TextTone
@@ -182,8 +183,8 @@ private fun ColorWheel(
         val turn = color.hue * PI / 180
         val out = color.saturation.toFloat() * (radius - KNOB.toPx())
         val at = center + Offset(cos(turn).toFloat() * out, sin(turn).toFloat() * out)
-        drawCircle(Color.Black.copy(alpha = 0.18f), KNOB.toPx() + 1.dp.toPx(), at)
-        drawCircle(Color.White, KNOB.toPx(), at)
+        drawCircle(Paint.knobShade, KNOB.toPx() + 1.dp.toPx(), at)
+        drawCircle(Paint.knob, KNOB.toPx(), at)
         drawCircle(Color.hsv(color.hue.toFloat().coerceIn(0f, 360f), color.saturation.toFloat(), 1f), KNOB.toPx() - 3.dp.toPx(), at)
     }
 }
@@ -251,7 +252,7 @@ private fun LevelSlider(
         val corner = CornerRadius(line / 2)
         drawRoundRect(colors.surfaceSecondary, Offset(0f, center.y - line / 2), Size(size.width, line), corner)
         drawRoundRect(colors.accentFill, Offset(0f, center.y - line / 2), Size(at, line), corner)
-        drawCircle(Color.Black.copy(alpha = 0.18f), knob + 1.dp.toPx(), Offset(at, center.y))
-        drawCircle(Color.White, knob, Offset(at, center.y))
+        drawCircle(Paint.knobShade, knob + 1.dp.toPx(), Offset(at, center.y))
+        drawCircle(Paint.knob, knob, Offset(at, center.y))
     }
 }

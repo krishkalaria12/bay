@@ -6,20 +6,16 @@ import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
 import android.hardware.SensorManager
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
-import android.os.Build
-import android.os.CancellationSignal
 import android.provider.Settings
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FiniteAnimationSpec
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
@@ -35,11 +31,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
@@ -70,9 +68,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
-import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithContent
@@ -87,6 +82,7 @@ import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -107,6 +103,7 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -114,6 +111,7 @@ import androidx.compose.ui.unit.em
 import bay.app.AppModel
 import bay.app.R
 import bay.app.Strings
+import bay.app.askPhoneLock
 import bay.core.Action
 import bay.core.PreferencesUpdate
 import bay.core.StageRect
@@ -137,9 +135,12 @@ import bay.design.BayText
 import bay.design.BayToggle
 import bay.design.Haptics
 import bay.design.IconSize
+import bay.design.Motion
 import bay.design.Space
 import bay.design.TextVariant
+import bay.design.pane
 import bay.design.pressFeedback
+import bay.design.style
 import kotlin.math.PI
 import kotlin.math.max
 import kotlin.math.min
@@ -445,12 +446,10 @@ fun FirstRunScreen(app: AppModel, strings: Strings, dark: Boolean, onDone: (Bool
     val actions = object : WelcomeActions {
         override fun forward() {
             if (run.step == WelcomeStep.LINKS) {
-                Haptics.tick(view)
                 val ask = DefaultBrowserStatus.request(context)
                 if (ask != null) makeDefault.launch(ask) else run.finish(false, onDone)
                 return
             }
-            Haptics.press(view)
             when (val next = run.forward()) {
                 is WelcomeForward.To -> run.go(next.step)
                 WelcomeForward.Finish -> run.finish(false, onDone)
@@ -458,11 +457,10 @@ fun FirstRunScreen(app: AppModel, strings: Strings, dark: Boolean, onDone: (Bool
         }
 
         override fun back() {
-            if (run.back()) Haptics.press(view)
+            run.back()
         }
 
         override fun skip() {
-            Haptics.press(view)
             run.finish(run.skipOpensField(), onDone)
         }
     }
@@ -610,7 +608,7 @@ private fun Bottom(parts: Run, app: AppModel, actions: WelcomeActions, maxWords:
         AnimatedContent(keys, transitionSpec = { fadeIn(tween(300, 80)) togetherWith fadeOut(tween(140)) }, label = "words") { words ->
             if (words != null) {
                 Column(
-                    Modifier.padding(horizontal = 6.dp).heightIn(max = maxWords).verticalScroll(rememberScrollState()),
+                    Modifier.pane(strings.t(words.first)).padding(horizontal = 6.dp).heightIn(max = maxWords).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(Space.sm + 2.dp),
                 ) {
                     BayText(
@@ -633,7 +631,6 @@ private fun SettingRow(parts: Run, app: AppModel) {
     val colors = parts.colors
     val strings = parts.strings
     val context = LocalContext.current
-    val view = LocalView.current
     val step = run.step
     AnimatedVisibility(step == WelcomeStep.FIELD || step == WelcomeStep.PRIVATE, enter = fadeIn(tween(240, 100)), exit = fadeOut(tween(120))) {
         val keyboard = step == WelcomeStep.FIELD
@@ -643,21 +640,19 @@ private fun SettingRow(parts: Run, app: AppModel) {
         Row(
             Modifier.padding(top = 22.dp).fillMaxWidth().heightIn(min = 64.dp).plate(colors, 30.dp)
                 .testTag(if (keyboard) "welcome-keyboard" else "welcome-lock")
-                .clearAndSetSemantics {
-                    contentDescription = "$label. $detail"
-                    role = Role.Switch
-                    toggleableState = ToggleableState(on)
-                }
-                .pressFeedback {
-                    Haptics.tick(view)
+                .pressFeedback(role = Role.Switch) {
                     if (keyboard) {
-                        app.dispatch(Action.Preferences(PreferencesUpdate(null, null, null, null, null, null, null, null, !on, null, null, null)))
+                        app.dispatch(Action.Preferences(PreferencesUpdate(openSearchOnLaunch = !on)))
                     } else if (on) {
                         app.dispatch(Action.LockPrivateTabs(false))
                     } else {
                         // Turning the lock on proves the fingerprint, face or screen lock works before relying on it.
-                        (context as? Activity)?.let { prove(it, strings) { app.dispatch(Action.LockPrivateTabs(true)) } }
+                        (context as? Activity)?.let { askPhoneLock(it, strings.t("lock.prompt")) { app.dispatch(Action.LockPrivateTabs(true)) } }
                     }
+                }
+                .clearAndSetSemantics {
+                    contentDescription = "$label. $detail"
+                    toggleableState = ToggleableState(on)
                 }
                 .padding(start = Space.section, end = Space.lg, top = Space.sm + 2.dp, bottom = Space.sm + 2.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -670,19 +665,6 @@ private fun SettingRow(parts: Run, app: AppModel) {
             BayToggle(on)
         }
     }
-}
-
-private fun prove(activity: Activity, strings: Strings, then: () -> Unit) {
-    val builder = BiometricPrompt.Builder(activity).setTitle(strings.t("lock.prompt"))
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-        builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-    } else {
-        @Suppress("DEPRECATION")
-        builder.setDeviceCredentialAllowed(true)
-    }
-    builder.build().authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) = then()
-    })
 }
 
 /** The page's one button, in ink. */
@@ -804,7 +786,6 @@ private fun Name(parts: Run) {
         }
     }
     if (melt >= 0.999f) return
-    val view = LocalView.current
     val density = LocalDensity.current
     // The letters as large as the box takes them: measured once at a known size, then scaled to fit its width and height.
     val measurer = rememberTextMeasurer()
@@ -831,7 +812,6 @@ private fun Name(parts: Run) {
             .testTag("welcome-name")
             .semantics { contentDescription = parts.strings.t("welcome.name"); role = Role.Button }
             .pressFeedback(enabled = run.step == WelcomeStep.WELCOME) {
-                Haptics.tick(view)
                 run.poke()
             },
         contentAlignment = Alignment.Center,
@@ -943,7 +923,6 @@ private fun DesktopLink(parts: Run) {
     val colors = parts.colors
     val strings = parts.strings
     val context = LocalContext.current
-    val view = LocalView.current
     var copied by remember { mutableStateOf(false) }
     LaunchedEffect(copied) {
         if (copied) {
@@ -960,13 +939,12 @@ private fun DesktopLink(parts: Run) {
         val label = strings.t(if (copied) "welcome.copied" else "welcome.copy")
         Row(
             Modifier.height(36.dp).background(Color(0xE6FFFFFF), CircleShape).testTag("welcome-copy-link")
-                .clearAndSetSemantics { contentDescription = label; role = Role.Button }
                 .pressFeedback {
                     (context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager)
                         .setPrimaryClip(android.content.ClipData.newPlainText("Bay", BAY_SITE))
-                    Haptics.press(view)
                     copied = true
                 }
+                .clearAndSetSemantics { contentDescription = label; role = Role.Button }
                 .padding(horizontal = 14.dp),
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -986,15 +964,13 @@ private val INSET = 18.dp
 private fun TypingField(parts: Run) {
     val run = parts.run
     val colors = parts.colors
-    val view = LocalView.current
     val placeholder = parts.strings.t("search.placeholder")
     Row(
         Modifier.fillMaxSize().testTag("welcome-demo-field")
-            .clearAndSetSemantics { contentDescription = placeholder; role = Role.Button }
             .pressFeedback {
-                Haptics.tick(view)
                 run.tapField()
             }
+            .clearAndSetSemantics { contentDescription = placeholder; role = Role.Button }
             .padding(horizontal = INSET),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(Space.md),
@@ -1065,7 +1041,6 @@ private fun PrivateField(parts: Run) {
     val run = parts.run
     val colors = parts.colors
     val strings = parts.strings
-    val view = LocalView.current
     val night = run.privateOn
     val word by animateFloatAsState(if (night) 1f else 0f, tween(if (run.reduced) 0 else 450), label = "word")
     Row(
@@ -1079,13 +1054,12 @@ private fun PrivateField(parts: Run) {
         BayText(strings.t("search.placeholder"), Modifier.weight(1f), color = if (night) Color(0x80FFFFFF) else colors.faint, maxLines = 1)
         Row(
             Modifier.heightIn(min = 44.dp).widthIn(min = 44.dp).testTag("welcome-glasses")
+                .pressFeedback {
+                    run.togglePrivate()
+                }
                 .clearAndSetSemantics {
                     contentDescription = strings.t(if (night) "welcome.private.off" else "welcome.private.onLabel")
                     role = Role.Button
-                }
-                .pressFeedback {
-                    Haptics.tick(view)
-                    run.togglePrivate()
                 },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(Space.sm, Alignment.End),
@@ -1205,14 +1179,52 @@ private fun TabCard(parts: Run, link: WelcomeLink) {
                 }
             }
         }
-        Row(
-            Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 12.dp).fillMaxWidth().height(34.dp)
-                .plate(WelcomeColors.light, 17.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterHorizontally),
+        MiniBar(
+            WelcomeColors.light, 34.dp,
+            Modifier.align(Alignment.BottomCenter).padding(start = 14.dp, end = 14.dp, bottom = 12.dp).plate(WelcomeColors.light, 17.dp),
+            newTab = true,
         ) {
             SiteImage(link.host, 14.dp)
-            BayText(link.host, variant = TextVariant.FOOTNOTE, color = Color(0xFF1C1B19))
+            BayText(link.host, Modifier.weight(1f), variant = TextVariant.FOOTNOTE, color = WelcomeColors.light.ink, maxLines = 1)
+        }
+    }
+}
+
+/** The browser's bar, drawn: the Tabs button, the address with ••• at its end and, over a page, +. */
+@Composable
+private fun MiniBar(
+    colors: WelcomeColors,
+    height: Dp,
+    modifier: Modifier = Modifier,
+    newTab: Boolean = false,
+    address: @Composable RowScope.() -> Unit,
+) {
+    val icon = height * 0.42f
+    Row(
+        modifier.fillMaxWidth().height(height).padding(height * 0.08f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(height * 0.06f),
+    ) {
+        Box(Modifier.width(height * 0.9f), contentAlignment = Alignment.Center) {
+            for (front in listOf(false, true)) {
+                val card = RoundedCornerShape(height * 0.07f)
+                Box(
+                    Modifier.offset(x = height * if (front) 0.05f else -0.05f).size(height * 0.32f, height * 0.44f)
+                        .graphicsLayer { rotationZ = if (front) 6f else -9f }
+                        .background(colors.tile, card).border(1.dp, colors.faint, card),
+                )
+            }
+        }
+        Row(
+            Modifier.weight(1f).fillMaxHeight().background(colors.hairline, CircleShape).padding(horizontal = height * 0.24f),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(height * 0.18f),
+        ) {
+            address()
+            BayIconView(BayIcon.MORE, size = icon, color = colors.ink)
+        }
+        if (newTab) {
+            Box(Modifier.width(height * 0.8f), contentAlignment = Alignment.Center) { BayIconView(BayIcon.ADD, size = icon, color = colors.ink) }
         }
     }
 }
@@ -1246,17 +1258,12 @@ private fun LinkPill(parts: Run) {
     }
 }
 
-/** The last page: the plate is the search field, where the real one opens. */
+/** The last page: the plate is the start page's bar, where the real one stands. */
 @Composable
 private fun EndField(parts: Run) {
     val colors = parts.colors
-    Row(
-        Modifier.fillMaxSize().padding(start = 14.dp, end = 12.dp).clearAndSetSemantics {},
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-    ) {
+    MiniBar(colors, hero(WelcomeStep.END).height.toFloat().dp, Modifier.clearAndSetSemantics {}) {
         BayIconView(BayIcon.SEARCH, size = IconSize.small, color = colors.faint)
         BayText(parts.strings.t("search.placeholder"), Modifier.weight(1f), variant = TextVariant.CALLOUT, color = colors.faint, maxLines = 1)
-        BayIconView(BayIcon.PRIVATE, size = IconSize.small, color = colors.ink)
     }
 }

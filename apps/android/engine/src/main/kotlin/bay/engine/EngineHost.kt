@@ -54,6 +54,8 @@ sealed interface EngineEvent {
 
   /** How far the bar (BayEngineView.barHeight) has slid away with the page: 0 showing in full, 1 gone. Each frame it moves. */
   data class BarMoved(val hidden: Float) : EngineEvent
+  /** The page was scrolled to its end and left there for a moment. */
+  data object RestedAtEnd : EngineEvent
 
   /** A long press on a link or a bare image, which the app's own menu answers. */
   data class LinkPress(val url: String, val title: String, val x: Double?, val y: Double?, val image: Boolean) : EngineEvent
@@ -63,6 +65,9 @@ sealed interface EngineEvent {
 
   /** A site asked something and waits: answer with `BayEngineView.answerPageRequest`. */
   data class Request(val request: PageRequest) : EngineEvent
+
+  /** The page went on without the answers it waited for (it navigated): nothing is left to ask. */
+  data object RequestsCancelled : EngineEvent
 
   /** A new window (`target=_blank`, `window.open`) that becomes a real tab, in the opener's own session. */
   data class NewWindow(val url: String, val isPrivate: Boolean, val userGesture: Boolean) : EngineEvent

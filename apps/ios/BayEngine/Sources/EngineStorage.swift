@@ -67,12 +67,6 @@ enum BayEngineSnapshots {
       if modified < cutoff { try? FileManager.default.removeItem(at: file) }
     }
   }
-
-  static func clear() throws {
-    if let directory, FileManager.default.fileExists(atPath: directory.path) {
-      try FileManager.default.removeItem(at: directory)
-    }
-  }
 }
 
 /// Tab state files (B6): WebKit's `interactionState` archived per tab id, in the caches directory, so a relaunch or a

@@ -71,21 +71,20 @@ public enum Engine {
     BayPrivateBrowsing.setActive(active)
   }
 
-  /// Clears cookies, website storage, network cache, snapshots and saved tab states in every space's store. Close page
-  /// views first so pages can't write fresh data.
-  /// On the main thread: WebKit's data stores are main-thread only.
+  /// Clears what sites kept in these spaces' stores since a moment, or all of it: cookies with every kind of storage,
+  /// cached files, or both. WebKit keeps one date for a site's storage, so what a site changed since then goes whole.
+  /// `tabStates` also drops every suspended tab's list of pages and typed text.
+  /// Close page views first so pages can't write fresh data. On the main thread: WebKit's data stores are main-thread only.
   @MainActor
-  public static func clearData() async throws {
-    try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      BaySpaceProfiles.clearAll {
-        do {
-          try BayEngineSnapshots.clear()
-          try BayEngineTabStates.clear()
-          continuation.resume()
-        } catch {
-          continuation.resume(throwing: error)
-        }
-      }
+  public static func clearData(profiles: [String], cookies: Bool, cache: Bool, since: Date?, tabStates: Bool) async throws {
+    if tabStates { try BayEngineTabStates.clear() }
+    let types = BaySpaceProfiles.types(cookies: cookies, cache: cache)
+    guard !types.isEmpty else { return }
+    // Before iOS 17 every space shares one store.
+    var cleared: [WKWebsiteDataStore] = []
+    for store in profiles.map(BaySpaceProfiles.dataStore) where !cleared.contains(where: { $0 === store }) {
+      cleared.append(store)
+      await store.removeData(ofTypes: types, modifiedSince: since ?? .distantPast)
     }
   }
 

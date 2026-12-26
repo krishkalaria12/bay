@@ -1,210 +1,144 @@
 //! Settings without the screen: its pages, the index's cards, each page's sections of rows and the search that finds a
-//! page or a row by what it says, after Yab's Settings (Apache-2.0). Rows hold no callbacks: they hold a
-//! [`SettingsAction`] the app performs, so the whole tree is plain data both apps draw.
+//! row, or one of its choices, by what it says. Rows hold no callbacks: they hold a [`SettingsAction`] the app performs,
+//! so the whole tree is plain data both apps draw.
 
+mod clear;
 mod content;
+mod rows;
 mod search;
+mod sync;
 pub mod transfer;
 
 use std::collections::HashMap;
 
 use serde::{Deserialize, Serialize};
 
-use content::synced_ago;
-pub use content::{CUSTOM_ENGINE_ID, index_value, page_tile, search_entries, sections};
-pub use search::{match_settings, path_to, words};
+pub use content::CUSTOM_ENGINE_ID;
+pub use search::{SettingsFound, SettingsResultGroup};
 
 use crate::i18n::{catalog, format_message};
-use crate::store::BrowserPreferences;
+use crate::js::is_custom_search_url;
 use crate::store::model::PreferencesUpdate;
+use crate::store::{BrowserPreferences, ClearChoice, ClearKind, ClearRange};
 use crate::sync::service::{SyncType, SyncView};
 
 /// The pages Settings can show. The first nine are on the index; the rest open from a row on another page.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "camelCase")]
 pub enum SettingsPage {
+    Sync,
     General,
-    Search,
     Appearance,
     Tabs,
-    Sync,
+    Search,
+    Websites,
     Privacy,
     Passwords,
-    Youtube,
     About,
-    DefaultBrowser,
-    Language,
-    Swipe,
-    AppLinks,
-    CustomEngine,
-    Wallpaper,
-    AppIcon,
-    TextSize,
-    SiteFont,
-    Archive,
-    StartPage,
     SyncJoin,
     SyncPhrase,
+    Wallpaper,
+    AppIcon,
+    SiteShortcuts,
+    WhatsSent,
+    ClearData,
+    Credits,
 }
 
-pub const SETTINGS_PAGES: [SettingsPage; 22] = [
+pub const SETTINGS_PAGES: [SettingsPage; 17] = [
+    SettingsPage::Sync,
     SettingsPage::General,
-    SettingsPage::Search,
     SettingsPage::Appearance,
     SettingsPage::Tabs,
-    SettingsPage::Sync,
+    SettingsPage::Search,
+    SettingsPage::Websites,
     SettingsPage::Privacy,
     SettingsPage::Passwords,
-    SettingsPage::Youtube,
     SettingsPage::About,
-    SettingsPage::DefaultBrowser,
-    SettingsPage::Language,
-    SettingsPage::Swipe,
-    SettingsPage::AppLinks,
-    SettingsPage::CustomEngine,
-    SettingsPage::Wallpaper,
-    SettingsPage::AppIcon,
-    SettingsPage::TextSize,
-    SettingsPage::SiteFont,
-    SettingsPage::Archive,
-    SettingsPage::StartPage,
     SettingsPage::SyncJoin,
     SettingsPage::SyncPhrase,
+    SettingsPage::Wallpaper,
+    SettingsPage::AppIcon,
+    SettingsPage::SiteShortcuts,
+    SettingsPage::WhatsSent,
+    SettingsPage::ClearData,
+    SettingsPage::Credits,
+];
+
+/// The index's cards: your devices, how Bay looks and works, the web and what Bay keeps of it, then Bay itself.
+pub const INDEX: [&[SettingsPage]; 4] = [
+    &[SettingsPage::Sync],
+    &[
+        SettingsPage::General,
+        SettingsPage::Appearance,
+        SettingsPage::Tabs,
+        SettingsPage::Search,
+    ],
+    &[
+        SettingsPage::Websites,
+        SettingsPage::Privacy,
+        SettingsPage::Passwords,
+    ],
+    &[SettingsPage::About],
 ];
 
 impl SettingsPage {
     /// The page's name, as ids and test ids spell it.
     pub fn name(self) -> &'static str {
         match self {
+            Self::Sync => "sync",
             Self::General => "general",
-            Self::Search => "search",
             Self::Appearance => "appearance",
             Self::Tabs => "tabs",
-            Self::Sync => "sync",
+            Self::Search => "search",
+            Self::Websites => "websites",
             Self::Privacy => "privacy",
             Self::Passwords => "passwords",
-            Self::Youtube => "youtube",
             Self::About => "about",
-            Self::DefaultBrowser => "defaultBrowser",
-            Self::Language => "language",
-            Self::Swipe => "swipe",
-            Self::AppLinks => "appLinks",
-            Self::CustomEngine => "customEngine",
-            Self::Wallpaper => "wallpaper",
-            Self::AppIcon => "appIcon",
-            Self::TextSize => "textSize",
-            Self::SiteFont => "siteFont",
-            Self::Archive => "archive",
-            Self::StartPage => "startPage",
             Self::SyncJoin => "syncJoin",
             Self::SyncPhrase => "syncPhrase",
+            Self::Wallpaper => "wallpaper",
+            Self::AppIcon => "appIcon",
+            Self::SiteShortcuts => "siteShortcuts",
+            Self::WhatsSent => "whatsSent",
+            Self::ClearData => "clearData",
+            Self::Credits => "credits",
         }
     }
 
     /// Where ‹ goes from the page: the page that opened it, or the index.
     pub fn parent(self) -> Option<Self> {
         match self {
-            Self::DefaultBrowser | Self::Language | Self::Swipe | Self::AppLinks => {
-                Some(Self::General)
-            }
-            Self::CustomEngine => Some(Self::Search),
-            Self::Wallpaper | Self::AppIcon | Self::TextSize | Self::SiteFont => {
-                Some(Self::Appearance)
-            }
-            Self::Archive | Self::StartPage => Some(Self::Tabs),
             Self::SyncJoin | Self::SyncPhrase => Some(Self::Sync),
+            Self::Wallpaper | Self::AppIcon => Some(Self::Appearance),
+            Self::SiteShortcuts => Some(Self::Search),
+            Self::WhatsSent | Self::ClearData => Some(Self::Privacy),
+            Self::Credits => Some(Self::About),
             _ => None,
         }
     }
 
-    /// Pages that draw their own body below their sections: a field, the wallpapers, the app icons, the zoom's preview.
+    /// Pages that draw their own body: a field, the wallpapers, the app icons, the site shortcuts.
     pub fn is_drawn(self) -> bool {
         matches!(
             self,
-            Self::Search
-                | Self::CustomEngine
+            Self::SyncJoin
+                | Self::SyncPhrase
                 | Self::Wallpaper
                 | Self::AppIcon
-                | Self::TextSize
-                | Self::SyncJoin
-                | Self::SyncPhrase
+                | Self::SiteShortcuts
         )
     }
-}
 
-/// Something the index opens that isn't a page of Settings: one of the browser's own sheets, or an action.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-#[serde(rename_all = "lowercase")]
-pub enum IndexAction {
-    Bookmarks,
-    History,
-    Downloads,
-    Import,
-    Report,
-}
-
-impl IndexAction {
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::Bookmarks => "bookmarks",
-            Self::History => "history",
-            Self::Downloads => "downloads",
-            Self::Import => "import",
-            Self::Report => "report",
-        }
+    /// The pages to open for the page: its parents first, so ‹ goes where it would have.
+    pub fn path(self) -> Vec<Self> {
+        let mut path: Vec<Self> = std::iter::successors(Some(self), |page| page.parent()).collect();
+        path.reverse();
+        path
     }
 }
 
-/// A row of the index.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-#[serde(tag = "type", rename_all = "lowercase")]
-pub enum IndexEntry {
-    Page { page: SettingsPage },
-    Action { action: IndexAction },
-}
-
-impl IndexEntry {
-    /// The entry's id, for test ids and the search's results: the page's or the action's name.
-    pub fn id(self) -> &'static str {
-        match self {
-            Self::Page { page } => page.name(),
-            Self::Action { action } => action.name(),
-        }
-    }
-}
-
-const fn page(page: SettingsPage) -> IndexEntry {
-    IndexEntry::Page { page }
-}
-
-const fn action(action: IndexAction) -> IndexEntry {
-    IndexEntry::Action { action }
-}
-
-/// The index's cards, as Yab groups its own: the basic pages, what Bay keeps and guards, your things, then Bay itself.
-pub const INDEX: [&[IndexEntry]; 4] = [
-    &[
-        page(SettingsPage::General),
-        page(SettingsPage::Search),
-        page(SettingsPage::Appearance),
-        page(SettingsPage::Tabs),
-        page(SettingsPage::Sync),
-    ],
-    &[
-        page(SettingsPage::Privacy),
-        page(SettingsPage::Passwords),
-        page(SettingsPage::Youtube),
-    ],
-    &[
-        action(IndexAction::Bookmarks),
-        action(IndexAction::History),
-        action(IndexAction::Downloads),
-        action(IndexAction::Import),
-    ],
-    &[page(SettingsPage::About), action(IndexAction::Report)],
-];
-
-/// What a row asks the app to do when tapped: what the TypeScript rows' callbacks did.
+/// What a row asks the app to do when tapped.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum SettingsAction {
     /// Change these preferences in the store.
@@ -213,6 +147,10 @@ pub enum SettingsAction {
     },
     ChooseEngine {
         id: String,
+    },
+    /// Searches with the address typed in the engines' sheet. [`custom_engine_action`] makes it.
+    UseCustomEngine {
+        url: String,
     },
     SetArchiveAfterDays {
         days: Option<f64>,
@@ -238,14 +176,36 @@ pub enum SettingsAction {
         locale: Option<String>,
     },
     MakeDefault,
+    /// Opens the import from another browser.
+    Import,
+    /// Asks for a preferences file and reads it.
+    ImportPreferences,
+    /// Writes the preferences to a file and shares it.
+    ExportPreferences,
     ExportTabs,
     ForgetLogin {
         login: LoginSummary,
     },
-    /// Clearing all browsing data: ask, go ahead, or keep it.
-    AskToClear,
-    ConfirmClear,
-    KeepData,
+    CopyUsername {
+        login: LoginSummary,
+    },
+    CopyPassword {
+        login: LoginSummary,
+    },
+    /// Keeps the range in the context ([`crate::store::clear_choice`]).
+    SetClearRange {
+        range: ClearRange,
+    },
+    SetClearKind {
+        kind: ClearKind,
+        on: bool,
+    },
+    /// Clears what the page says. Its row asked first when what goes is missed.
+    Clear {
+        choice: ClearChoice,
+    },
+    /// Shares the kept error reports and what helps read them.
+    ShareReport,
     ShowWelcome,
     OpenLink {
         url: String,
@@ -262,15 +222,20 @@ pub enum SettingsAction {
     },
 }
 
-/// What a row does when tapped.
+/// What a row does when tapped. What it shows at the right follows from it: a chevron, up and down arrows, a switch or
+/// nothing.
 #[derive(Debug, Clone, PartialEq, uniffi::Enum)]
 pub enum RowKind {
-    /// Opens its page (a chevron); `checked` adds a tick, for a choice that has a page of its own.
-    Page { page: SettingsPage, checked: bool },
-    /// One of a page's choices (a tick when chosen).
-    Choice {
-        selected: bool,
-        action: SettingsAction,
+    /// Opens its page (a chevron).
+    Page { page: SettingsPage },
+    /// Opens a sheet to pick one of its options (up and down arrows). The row's value names the chosen one.
+    Choices {
+        options: Vec<SettingsOption>,
+        /// An option of the user's own, typed in the sheet below the others.
+        custom: Option<CustomChoice>,
+        preview: ChoicePreview,
+        /// What the choice means, in small print under the options.
+        note: Option<String>,
     },
     /// A switch, and what turning it on or off does.
     Toggle {
@@ -278,10 +243,131 @@ pub enum RowKind {
         when_on: SettingsAction,
         when_off: SettingsAction,
     },
-    /// Does something now: no chevron.
+    /// Opens a sheet of things to do with the row: a saved sign-in, the ways to report a problem.
+    Sheet { actions: Vec<SheetAction> },
+    /// Does something now: no mark.
     Action { action: SettingsAction },
     /// Says something; no tap.
     Info,
+}
+
+/// One of a choice row's options.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SettingsOption {
+    pub id: String,
+    pub test_id: String,
+    pub label: String,
+    pub detail: Option<String>,
+    pub selected: bool,
+    pub action: SettingsAction,
+}
+
+/// The option the user types: its field, and the button that uses it. [`custom_engine_action`] says whether what is typed
+/// can be used.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct CustomChoice {
+    /// The field's test id; the button's is `<test_id>-use`.
+    pub test_id: String,
+    pub label: String,
+    pub detail: String,
+    /// What was typed before.
+    pub text: String,
+    /// What the text has to hold.
+    pub note: String,
+    /// The button's words.
+    pub action: String,
+    pub selected: bool,
+}
+
+/// What a choice row draws to show what its options do.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum ChoicePreview {
+    None,
+    /// The options are three small drawings of Bay, in the page itself instead of a sheet.
+    Theme,
+    /// A page's text at the chosen size, above the options.
+    Zoom,
+    /// Each option in its own font.
+    Font,
+}
+
+/// One thing to do in a row's sheet.
+#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+pub struct SheetAction {
+    pub id: String,
+    pub test_id: String,
+    pub icon: String,
+    pub label: String,
+    pub detail: Option<String>,
+    pub action: SettingsAction,
+    pub danger: bool,
+    /// Asked before the action runs.
+    pub confirm: Option<SettingsConfirm>,
+}
+
+/// How a row's own work goes, shown in the row.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum RowStatus {
+    /// A spinner; the row can't be tapped.
+    Busy,
+    /// A tick, for a moment. The app takes the report away.
+    Done,
+    /// The row says so and a tap tries again.
+    Failed,
+}
+
+/// What the app knows of a row's work.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct RowReport {
+    /// The row's id.
+    pub row: String,
+    pub status: RowStatus,
+    /// What happened, under the label. None keeps the row's own line.
+    pub detail: Option<String>,
+}
+
+impl RowReport {
+    fn show(&self, row: &mut SettingsRow, words: &Words) {
+        row.status = Some(self.status);
+        let clearing = matches!(
+            row.kind,
+            RowKind::Action {
+                action: SettingsAction::Clear { .. }
+            }
+        );
+        let mut detail = self.detail.clone();
+        match self.status {
+            RowStatus::Busy => {
+                row.disabled = true;
+                if clearing {
+                    row.label = words.t("settings.clearingData");
+                }
+            }
+            RowStatus::Done => {
+                detail = detail.or_else(|| clearing.then(|| words.t("clear.done")));
+            }
+            RowStatus::Failed => {
+                row.value = Some(words.t("pageError.tryAgain"));
+                detail = detail.or_else(|| clearing.then(|| words.t("settings.clearDataFailed")));
+            }
+        }
+        row.detail = detail.or_else(|| row.detail.take());
+    }
+}
+
+/// What a row asks before its action runs, for one that can't be taken back. The app shows it as a sheet of its own, so
+/// a second tap where the row was does nothing.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct SettingsConfirm {
+    /// The start of the sheet's test ids: `<id>-confirm` goes ahead, `<id>-cancel` keeps things as they are.
+    pub id: String,
+    pub title: String,
+    /// What is lost and what stays.
+    pub detail: String,
+    /// The button that goes ahead, naming what it does.
+    pub action: String,
+    pub cancel: String,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -295,11 +381,14 @@ pub struct SettingsRow {
     /// The current setting, at the right.
     pub value: Option<String>,
     /// The glyph in its grey square before the label; "mark" is Bay's own icon.
-    pub icon: Option<String>,
+    pub icon: String,
     pub kind: RowKind,
+    pub status: Option<RowStatus>,
     /// The label in red: an action that ends something.
     pub danger: bool,
     pub disabled: bool,
+    /// Asked before the row's action runs.
+    pub confirm: Option<SettingsConfirm>,
 }
 
 #[derive(Debug, Clone, PartialEq, uniffi::Record)]
@@ -327,16 +416,6 @@ pub struct LoginSummary {
     pub username: String,
 }
 
-/// Where clearing all browsing data is: not asked, asked, running, or failed.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
-#[serde(rename_all = "lowercase")]
-pub enum ClearStage {
-    Idle,
-    Confirming,
-    Busy,
-    Failed,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
 pub enum SettingsPlatform {
@@ -360,6 +439,16 @@ pub struct LanguageState {
     pub saved: Option<String>,
     pub current: String,
     pub device: String,
+}
+
+/// What the phone's engine can clear by itself. Neither until the app says so.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+#[serde(rename_all = "camelCase", default)]
+pub struct EngineClears {
+    /// Cookies and cached files from a moment on, not just all of them.
+    pub ranged: bool,
+    /// Cached files without the cookies.
+    pub cache_alone: bool,
 }
 
 /// A search engine as Settings › Search lists it.
@@ -394,25 +483,27 @@ pub struct SettingsContext {
     pub open_tab_count: u32,
     /// The saved sign-ins; none while they load.
     pub logins: Option<Vec<LoginSummary>>,
-    pub clear_stage: ClearStage,
+    /// The error reports kept on this phone.
+    #[serde(default)]
+    pub crash_count: u32,
+    /// What the Clear browsing data page is set to.
+    #[serde(default)]
+    pub clear: ClearChoice,
+    #[serde(default)]
+    pub engine_clears: EngineClears,
+    /// What rows say of their own work, by row id.
+    #[serde(default)]
+    pub reports: Vec<RowReport>,
     pub sync: SyncView,
     /// Now, for "Synced 5 min ago".
     pub now: i64,
 }
 
-/// What the index says under an entry's name needs these counts.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
-pub struct IndexCounts {
-    pub bookmarks: u32,
-    pub history: u32,
-    pub downloads: u32,
-    pub crashes: u32,
-}
-
 /// A row of the index as drawn: its tile, name and what it is set to.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct IndexRow {
-    pub entry: IndexEntry,
+    pub page: SettingsPage,
+    /// The page's name; the row's test id is `settings-page-<id>`.
     pub id: String,
     pub title: String,
     pub value: Option<String>,
@@ -431,48 +522,26 @@ pub struct SettingsPageView {
     pub parent: Option<SettingsPage>,
 }
 
-/// An index entry as the search reads it: its name, the words it's known by, and its rows (none for an action).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchEntry {
-    pub entry: IndexEntry,
-    pub title: String,
-    pub keywords: String,
-    pub rows: Vec<SearchRow>,
-}
-
-/// A row as the search reads it: `page` names the page it's on when that is one further in.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct SearchRow {
-    pub id: String,
-    pub label: String,
-    pub detail: Option<String>,
-    pub value: Option<String>,
-    pub page: Option<SettingsPage>,
-}
-
-/// What the search found.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
-pub struct SettingsMatch {
-    pub entry: IndexEntry,
-    /// The row that matched, to scroll to; none when the name or its words did.
-    pub row: Option<String>,
-    /// The page the row is on, when it isn't the entry's own (a choice one page further in).
-    pub page: Option<SettingsPage>,
-    /// What the result says under the name: the row that matched.
-    pub detail: Option<String>,
-    pub id: String,
-}
-
 /// The words of one language, English behind them, as the app's `t` looks them up.
-pub(crate) struct Words(HashMap<String, String>);
+pub(crate) struct Words {
+    catalog: HashMap<String, String>,
+    /// Between two sentences. Japanese has no space there.
+    gap: &'static str,
+}
 
 impl Words {
     pub(crate) fn new(locale: &str) -> Self {
-        Self(catalog(locale.to_owned()))
+        Self {
+            catalog: catalog(locale.to_owned()),
+            gap: if locale.starts_with("ja") { "" } else { " " },
+        }
     }
 
     pub(crate) fn t(&self, key: &str) -> String {
-        self.0.get(key).cloned().unwrap_or_else(|| key.to_owned())
+        self.catalog
+            .get(key)
+            .cloned()
+            .unwrap_or_else(|| key.to_owned())
     }
 
     pub(crate) fn with(&self, key: &str, params: &[(&str, String)]) -> String {
@@ -484,25 +553,28 @@ impl Words {
                 .collect(),
         )
     }
+
+    fn sentences(&self, sentences: &[String]) -> String {
+        sentences.join(self.gap)
+    }
 }
 
-/// The index's cards, each entry with its tile, name and what it is set to.
+/// The index's cards, each page with its tile, name and what it is set to.
 #[uniffi::export]
-pub fn settings_index(ctx: SettingsContext, counts: IndexCounts) -> Vec<Vec<IndexRow>> {
+pub fn settings_index(ctx: SettingsContext) -> Vec<Vec<IndexRow>> {
     let words = Words::new(&ctx.locale);
     INDEX
         .iter()
         .map(|card| {
             card.iter()
-                .map(|entry| {
-                    let info = content::entry_info(*entry);
-                    IndexRow {
-                        entry: *entry,
-                        id: entry.id().to_owned(),
-                        title: words.t(info.title),
-                        value: content::index_value_in(*entry, &ctx, counts, &words),
-                        tile: info.tile(),
-                    }
+                .filter_map(|page| {
+                    Some(IndexRow {
+                        page: *page,
+                        id: page.name().to_owned(),
+                        title: words.t(content::page_title(*page)),
+                        value: content::index_value(*page, &ctx, &words),
+                        tile: content::page_tile(*page)?,
+                    })
                 })
                 .collect()
         })
@@ -517,27 +589,29 @@ pub fn settings_page(page: SettingsPage, ctx: SettingsContext) -> SettingsPageVi
         page,
         title: words.t(content::page_title(page)),
         blurb: content::page_blurb(page).map(|key| words.t(key)),
-        tile: page_tile(page),
-        sections: content::sections_in(page, &ctx, &words),
+        tile: content::page_tile(page),
+        sections: content::sections(page, &ctx, &words),
         drawn: page.is_drawn(),
         parent: page.parent(),
     }
 }
 
-/// What a query finds on the index and its pages.
+/// The rows a query finds, as their pages draw them, grouped under the pages they are on.
 #[uniffi::export]
-pub fn settings_search(query: &str, ctx: SettingsContext) -> Vec<SettingsMatch> {
-    match_settings(query, &search_entries(&ctx))
+pub fn settings_search(query: &str, ctx: SettingsContext) -> Vec<SettingsResultGroup> {
+    search::search(query, &ctx, &Words::new(&ctx.locale))
 }
 
 /// The pages to open for a page: its parents first, so ‹ goes where it would have.
 #[uniffi::export]
 pub fn settings_path(page: SettingsPage) -> Vec<SettingsPage> {
-    path_to(page)
+    page.path()
 }
 
-/// "Synced 5 min ago", and the like, in `locale`.
+/// What the custom engine's button does with what is typed, or none while it can't be used: it has to be an https
+/// address with %s where the search goes.
 #[uniffi::export]
-pub fn synced_ago_text(at: i64, now: i64, locale: &str) -> String {
-    synced_ago(at, now, &Words::new(locale))
+pub fn custom_engine_action(typed: &str) -> Option<SettingsAction> {
+    let url = typed.trim();
+    is_custom_search_url(url).then(|| SettingsAction::UseCustomEngine { url: url.into() })
 }
