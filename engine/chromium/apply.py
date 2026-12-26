@@ -16,11 +16,22 @@ WINDOWS_ICONS = (
     "chrome/app/theme/chromium/win/chromium_doc.ico",
     "chrome/app/theme/chromium/win/chromium_pdf.ico",
 )
+# Bay's logos in place of Chromium's, each at the path it takes in chromium/src (brand_assets.py draws them).
+BRANDING = Path(__file__).resolve().parent / "assets/branding"
+
+
+def replaced_files(platform):
+    """Chromium's own files that Bay's take the place of: path in chromium/src -> our file."""
+    files = {path.relative_to(BRANDING).as_posix(): path
+             for path in sorted(BRANDING.rglob("*")) if path.is_file() and path.name != ".DS_Store"}
+    if platform == "win":
+        files.update(dict.fromkeys(WINDOWS_ICONS, BRANDING.parent / "windows/bay.ico"))
+    return files
 
 
 def owned_paths(platform):
     return ([[path, True] for path in OWNED] +
-            [[path, False] for path in WINDOWS_ICONS if platform == "win"])
+            [[path, False] for path in replaced_files(platform)])
 
 
 def differs(source: Path, destination: Path) -> bool:
@@ -108,20 +119,18 @@ def main() -> int:
                     return 1
             else:
                 sync(source, destination)
-    if platform == "win":
-        icon = here / "assets/windows/bay.ico"
-        for owned in WINDOWS_ICONS:
-            destination = root / owned
-            matches = destination.is_file() and filecmp.cmp(icon, destination, shallow=False)
-            if args.check:
-                if not matches:
-                    print(f"drift: {owned}")
-                    return 1
-            elif not matches:
-                destination.parent.mkdir(parents=True, exist_ok=True)
-                if destination.is_dir():
-                    shutil.rmtree(destination)
-                shutil.copyfile(icon, destination)
+    for owned, source in replaced_files(platform).items():
+        destination = root / owned
+        matches = destination.is_file() and filecmp.cmp(source, destination, shallow=False)
+        if args.check:
+            if not matches:
+                print(f"drift: {owned}")
+                return 1
+        elif not matches:
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            if destination.is_dir():
+                shutil.rmtree(destination)
+            shutil.copyfile(source, destination)
     return 0
 
 

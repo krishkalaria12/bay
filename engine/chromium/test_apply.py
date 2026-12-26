@@ -59,6 +59,17 @@ class ChromiumLayerTests(unittest.TestCase):
             header = root / "chrome/browser/bay/desktop/bay_import.h"
             self.assertEqual(header.read_bytes(), (imports / "bay_import.h").read_bytes())
             self.assertFalse((root / "chrome/browser/bay/data").exists())
+            # Now Playing shows this one for a page with no artwork; the notification helper wears the other.
+            logos = [f"chrome/app/theme/chromium/{name}" for name in ("product_logo_256.png", "mac/app.icns")]
+            paths = json.loads(subprocess.check_output([*command, "--list-paths"], env=environment))
+            for logo in logos:
+                self.assertEqual((root / logo).read_bytes(), (here / "assets/branding" / logo).read_bytes())
+                self.assertIn([logo, False], paths)
+            (root / logos[0]).write_bytes(b"chromium's logo")
+            result = subprocess.run([*command, "--check"], env=environment, capture_output=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn(logos[0].encode(), result.stdout)
+            subprocess.run(command, env=environment, check=True, capture_output=True)
             subprocess.run([*command, "--check"], env=environment, check=True, capture_output=True)
             header.write_text("drift\n")
             result = subprocess.run([*command, "--check"], env=environment, capture_output=True)
