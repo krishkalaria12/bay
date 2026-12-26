@@ -2,9 +2,47 @@ import BayCore
 import BayDesign
 import SwiftUI
 
-/// No WebKit cookie jar, URL credentials, HTTP cache or redirects. Stop reading as
-/// soon as the shared limit is reached, even for a streamed or compressed answer.
-private final class FeedTransport: NSObject, URLSessionTaskDelegate, Sendable {
+/// No WebKit cookie jar, URL credentials, HTTP cache or redirects. Cap the decoded
+/// body even when the server omits Content-Length or compresses the response.
+final class FeedTransport: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+  private let limit: Int
+  private let result: AsyncStream<Data>.Continuation
+  // One task per session. Only URLSession's serial delegate queue touches the body.
+  private var body: Data?
+
+  private init(limit: Int, result: AsyncStream<Data>.Continuation) {
+    self.limit = limit
+    self.result = result
+  }
+
+  func urlSession(
+    _ session: URLSession, dataTask: URLSessionDataTask, didReceive response: URLResponse,
+    completionHandler: @escaping @Sendable (URLSession.ResponseDisposition) -> Void
+  ) {
+    guard body == nil, (response as? HTTPURLResponse)?.statusCode == 200,
+          response.expectedContentLength <= limit else {
+      body = nil
+      completionHandler(.cancel)
+      return
+    }
+    body = Data()
+    completionHandler(.allow)
+  }
+
+  func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+    guard let count = body?.count, data.count <= limit - count else {
+      body = nil
+      dataTask.cancel()
+      return
+    }
+    body?.append(data)
+  }
+
+  func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
+    if error == nil, let body { result.yield(body) }
+    result.finish()
+  }
+
   func urlSession(
     _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
     newRequest request: URLRequest
@@ -17,27 +55,27 @@ private final class FeedTransport: NSObject, URLSessionTaskDelegate, Sendable {
       ? (.performDefaultHandling, nil) : (.cancelAuthenticationChallenge, nil)
   }
 
-  static func load(_ request: FeedRequest) async throws -> Data? {
+  static func load(_ request: FeedRequest, protocolClasses: [AnyClass]? = nil) async -> Data? {
     guard let url = URL(string: request.url), url.scheme == "https" else { return nil }
     let config = URLSessionConfiguration.ephemeral
+    if let protocolClasses { config.protocolClasses = protocolClasses }
     config.httpCookieStorage = nil
     config.httpShouldSetCookies = false
     config.urlCredentialStorage = nil
     config.urlCache = nil
     config.timeoutIntervalForResource = 20
-    let session = URLSession(configuration: config, delegate: FeedTransport(), delegateQueue: nil)
+    let (stream, result) = AsyncStream<Data>.makeStream(bufferingPolicy: .bufferingOldest(1))
+    let delegate = FeedTransport(limit: Int(request.maxBytes), result: result)
+    let session = URLSession(configuration: config, delegate: delegate, delegateQueue: nil)
     defer { session.invalidateAndCancel() }
     var query = URLRequest(url: url)
     query.setValue("application/rss+xml, application/atom+xml, application/xml, text/xml", forHTTPHeaderField: "Accept")
-    let (stream, response) = try await session.bytes(for: query)
-    guard (response as? HTTPURLResponse)?.statusCode == 200,
-          response.expectedContentLength <= Int64(request.maxBytes) else { return nil }
-    var data = Data()
-    for try await byte in stream {
-      guard data.count < Int(request.maxBytes), !Task.isCancelled else { return nil }
-      data.append(byte)
-    }
-    return data
+    guard !Task.isCancelled else { return nil }
+    session.dataTask(with: query).resume()
+    // Cancellation ends the wait and the defer cancels the underlying request.
+    var iterator = stream.makeAsyncIterator()
+    let data = await iterator.next()
+    return Task.isCancelled ? nil : data
   }
 }
 
@@ -149,7 +187,7 @@ private struct FeedRow: View {
         let store = app.store
         if let request = store.startFeed(id: folder.id, now: AppModel.now(), manual: manual) {
           refreshing = true
-          let data = try? await FeedTransport.load(request)
+          let data = await FeedTransport.load(request)
           let now = AppModel.now()
           await Task.detached { store.finishFeed(request: request, body: data, now: now) }.value
           refreshing = false
