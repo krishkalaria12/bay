@@ -552,7 +552,7 @@ mod tests {
         assert!(
             std::fs::read_to_string(dir.join("engine.key"))
                 .unwrap()
-                .starts_with("bay-adblock 7\nublock-filters ")
+                .starts_with("bay-adblock 8\nublock-filters ")
         );
 
         let second = build(dir, &lists, None, true);

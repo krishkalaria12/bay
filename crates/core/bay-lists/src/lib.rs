@@ -25,7 +25,7 @@ pub const VERSION: &str = "adblock-rust 0.13.5";
 
 /// Bump with a change to how lists compile (the crate, its features): every cached engine is rebuilt, and a bundled
 /// stand-in from before isn't used.
-pub const ENGINE_FORMAT: &str = "bay-adblock 7";
+pub const ENGINE_FORMAT: &str = "bay-adblock 8";
 
 /// When the hosts first check for list updates after launch, in seconds.
 pub const FIRST_UPDATE_SECONDS: f64 = 60.0;
