@@ -1,13 +1,14 @@
 //! bay://bookmarks: the folder tree beside the open folder's rows, or every match for a search. Rows are picked as in the
 //! system's file manager, dragged to reorder or into folders, opened, and removed with Undo.
 
+use std::collections::HashSet;
 use std::rc::Rc;
 
 use bay_host::{HostExt, Toast};
 use bay_parts::page::{Host, open_from_page, page_favicon, page_theme};
 use bay_runtime::bookmarks_page::{
-    Drop, DropOver, apply_drop, bookmark_space_id, dragged, drop_for, expanded_for, folder_rows,
-    list_ids, path_label, select,
+    Drop, DropOver, apply_drop, bookmark_space_id, drop_for, expanded_for, folder_rows, list_ids,
+    path_label, select,
 };
 use bay_runtime::history_page::site_beside;
 use bay_runtime::open::{
@@ -22,7 +23,7 @@ use bay_widgets::ui::{
     Button, ButtonKind, ButtonSize, Field, IconButton, IconButtonSize, ListRow, Notice, Select,
     by_width, column, column_margin, ink, page_header, picked_count, style_field, text, well,
 };
-use bay_widgets::{Icon, ListItem, MenuItem, virtual_list};
+use bay_widgets::{Icon, ListLayout, MenuItem, virtual_list_laid_out};
 use gpui::{
     AnyElement, App, AppContext, Context, DragMoveEvent, Entity, InteractiveElement, IntoElement,
     KeyDownEvent, MouseButton, ParentElement, Render, ScrollHandle, SharedString,
@@ -43,7 +44,7 @@ const NOTHING: f32 = 176.;
 /// The rows a drag holds.
 #[derive(Clone)]
 pub struct BookmarkDrag {
-    ids: Vec<String>,
+    ids: Rc<Vec<String>>,
 }
 
 /// What a drag shows under the pointer: nothing, the row itself slides.
@@ -439,7 +440,6 @@ impl BookmarksPage {
         &mut self,
         event: &DragMoveEvent<BookmarkDrag>,
         ids: &[String],
-        folders: &[bool],
         cx: &mut Context<Self>,
     ) {
         let pos = event.event.position;
@@ -454,12 +454,21 @@ impl BookmarksPage {
             let searching = !self.search.read(cx).text().trim().is_empty();
             let moving = event.drag(cx).ids.clone();
             let target = match ids.get(at) {
-                Some(id) => DropOver::Row {
-                    id: id.clone(),
-                    index: at,
-                    folder: folders.get(at).copied().unwrap_or(false),
-                    fraction: (y - at as f32 * ROW) / ROW,
-                },
+                Some(id) => {
+                    let folder = self
+                        .host
+                        .store(cx)
+                        .bookmarks
+                        .nodes
+                        .get(id)
+                        .is_some_and(BookmarkNode::is_folder);
+                    DropOver::Row {
+                        id: id.clone(),
+                        index: at,
+                        folder,
+                        fraction: (y - at as f32 * ROW) / ROW,
+                    }
+                }
                 // Below the last row: after it.
                 None => match ids.last() {
                     Some(last) => DropOver::Row {
@@ -617,12 +626,23 @@ impl Render for BookmarksPage {
             .expanded
             .get_or_insert_with(|| expanded_for(&b.bookmarks, &roots, self.folder.as_deref()))
             .clone();
-        let ids = list_ids(&b.bookmarks, &roots, self.folder.as_deref(), &query);
+        let mut ids = list_ids(&b.bookmarks, &roots, self.folder.as_deref(), &query);
+        if !searching {
+            ids.retain(|id| b.bookmarks.nodes.contains_key(id));
+        }
         if self.shown != (self.folder.clone(), query.clone()) {
             self.shown = (self.folder.clone(), query.clone());
             self.selected.clear();
         }
-        self.selected.retain(|s| ids.contains(s));
+        let (selected_set, all_selected) = if self.selected.is_empty() {
+            (HashSet::new(), false)
+        } else {
+            let present: HashSet<&str> = ids.iter().map(String::as_str).collect();
+            self.selected.retain(|s| present.contains(s.as_str()));
+            let selected_set: HashSet<String> = self.selected.iter().cloned().collect();
+            let all = selected_set.len() == present.len() && present.len() == ids.len();
+            (selected_set, all)
+        };
         let tree = folder_rows(&b.bookmarks, &roots, &expanded);
         let folder_title = self
             .folder
@@ -632,11 +652,19 @@ impl Render for BookmarksPage {
                 _ => None,
             })
             .unwrap_or_default();
-        let rows: Vec<Shown> = ids
-            .iter()
-            .filter_map(|id| shown(b, id, searching))
-            .collect();
         let ids = Rc::new(ids);
+        let drag_selected = if selected_set.is_empty() {
+            Rc::new(Vec::new())
+        } else if all_selected {
+            ids.clone()
+        } else {
+            Rc::new(
+                ids.iter()
+                    .filter(|id| selected_set.contains(id.as_str()))
+                    .cloned()
+                    .collect(),
+            )
+        };
 
         let actions: Vec<AnyElement> = if self.selected.is_empty() {
             vec![
@@ -684,11 +712,11 @@ impl Render for BookmarksPage {
                 .size(ButtonSize::Small)
                 .on_click(cx.listener(|this, _, _, cx| this.folder_menu(cx)))
         });
-        let content_height = match rows.len() {
+        let content_height = match ids.len() {
             0 => NOTHING,
             n => n as f32 * ROW + 2. * LIST_PAD,
         };
-        let content = if rows.is_empty() {
+        let content = if ids.is_empty() {
             if searching {
                 Notice::no_matches(&r)
             } else {
@@ -696,7 +724,17 @@ impl Render for BookmarksPage {
             }
             .into_any_element()
         } else {
-            self.list(rows, &ids, r, profile, into, searching, window, cx)
+            self.list(
+                &ids,
+                selected_set,
+                drag_selected,
+                r,
+                profile,
+                into,
+                searching,
+                window,
+                cx,
+            )
         };
 
         let dropped = cx.listener({
@@ -821,8 +859,9 @@ impl BookmarksPage {
     #[allow(clippy::too_many_arguments)]
     fn list(
         &mut self,
-        rows: Vec<Shown>,
         ids: &Rc<Vec<String>>,
+        selected: HashSet<String>,
+        drag_selected: Rc<Vec<String>>,
         roles: Roles,
         profile: String,
         into: Option<String>,
@@ -830,11 +869,11 @@ impl BookmarksPage {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let folders: Vec<bool> = rows.iter().map(|row| row.folder).collect();
-        let items: Vec<ListItem> = std::iter::once(ListItem::new("top", LIST_PAD))
-            .chain(rows.iter().map(|row| ListItem::new(row.id.clone(), ROW)))
-            .chain([ListItem::new("bottom", LIST_PAD)])
-            .collect();
+        let layout = ListLayout::from_heights(
+            std::iter::once(LIST_PAD)
+                .chain(std::iter::repeat_n(ROW, ids.len()))
+                .chain(std::iter::once(LIST_PAD)),
+        );
         let current = self.keys.current(ids, window, cx);
         self.keys
             .reveal(&self.scroll, |at| (LIST_PAD + at as f32 * ROW, ROW));
@@ -842,14 +881,15 @@ impl BookmarksPage {
             this: cx.entity(),
             profile,
             roles,
-            selected: self.selected.clone(),
+            selected,
+            drag_selected,
             current,
             into,
             indicator: match &self.drop {
                 Some(Drop::At { index, .. }) => Some(*index),
                 _ => None,
             },
-            count: rows.len(),
+            count: ids.len(),
             searching,
             ids: ids.clone(),
             slide: self
@@ -871,21 +911,33 @@ impl BookmarksPage {
             .on_drag_move::<BookmarkDrag>(cx.listener({
                 let ids = ids.clone();
                 move |this, event: &DragMoveEvent<BookmarkDrag>, _, cx| {
-                    this.drag_over_list(event, &ids, &folders, cx);
+                    this.drag_over_list(event, &ids, cx);
                 }
             }))
-            .child(virtual_list(
+            .child(virtual_list_laid_out(
                 "bookmarks-list",
-                &items,
+                layout,
                 &self.scroll,
                 move |range, _, cx| {
-                    range
-                        .map(|i| {
-                            let row = i.checked_sub(1).and_then(|at| Some((at, rows.get(at)?)));
-                            match row {
-                                Some((at, row)) => bookmark_row(&ctx, at, row, cx),
-                                None => div().into_any_element(),
-                            }
+                    let host = ctx.this.read(cx).host.clone();
+                    let visible: Vec<Option<(usize, Shown)>> = {
+                        let b = host.store(cx);
+                        range
+                            .map(|i| {
+                                i.checked_sub(1).and_then(|at| {
+                                    ctx.ids
+                                        .get(at)
+                                        .and_then(|id| shown(b, id, ctx.searching))
+                                        .map(|row| (at, row))
+                                })
+                            })
+                            .collect()
+                    };
+                    visible
+                        .into_iter()
+                        .map(|row| match row {
+                            Some((at, row)) => bookmark_row(&ctx, &host, at, &row, cx),
+                            None => div().into_any_element(),
                         })
                         .collect()
                 },
@@ -899,7 +951,9 @@ struct RowContext {
     this: Entity<BookmarksPage>,
     profile: String,
     roles: Roles,
-    selected: Vec<String>,
+    selected: HashSet<String>,
+    /// The selected rows in list order, shared by every selected row's drag payload.
+    drag_selected: Rc<Vec<String>>,
     /// The row the keyboard is on.
     current: Option<usize>,
     into: Option<String>,
@@ -911,7 +965,13 @@ struct RowContext {
     slide: Option<(String, f32)>,
 }
 
-fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -> AnyElement {
+fn bookmark_row(
+    ctx: &Rc<RowContext>,
+    host: &Host,
+    index: usize,
+    row: &Shown,
+    cx: &mut App,
+) -> AnyElement {
     let r = &ctx.roles;
     let id: Rc<str> = row.id.as_str().into();
     let icon = if row.folder {
@@ -928,7 +988,6 @@ fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -
             )
             .into_any_element()
     } else {
-        let host = ctx.this.read(cx).host.clone();
         page_favicon(
             host.as_ref(),
             &ctx.profile,
@@ -960,8 +1019,13 @@ fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -
             menu(cx);
         }
     });
+    let is_selected = ctx.selected.contains(row.id.as_str());
     let drag = BookmarkDrag {
-        ids: dragged(&ctx.ids, &ctx.selected, &id),
+        ids: if is_selected {
+            ctx.drag_selected.clone()
+        } else {
+            Rc::new(vec![row.id.clone()])
+        },
     };
     let slid = ctx.slide.as_ref().filter(|(s, _)| **s == *id);
     let accent = ink(r.accent);
@@ -982,7 +1046,7 @@ fn bookmark_row(ctx: &Rc<RowContext>, index: usize, row: &Shown, cx: &mut App) -
     .role(gpui::Role::ListItem)
     .lead(icon)
     .when(!row.detail.is_empty(), |d| d.beside(row.detail.clone()))
-    .selected(ctx.selected.contains(&row.id) || slid.is_some())
+    .selected(is_selected || slid.is_some())
     .current(ctx.current == Some(index))
     .aimed(ctx.into.as_deref() == Some(&*id))
     .control(more)

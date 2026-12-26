@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use bay_state::Browser;
 use bay_state::store::{BookmarkNode, Bookmarks, Roots};
 
-use crate::history_page::matches_query;
+use crate::history_page::CompiledQuery;
 
 /// The space whose bookmarks a window shows (bookmarkSpaceId): a private window shows the default space's.
 pub fn bookmark_space_id(b: &Browser, window_id: &str) -> String {
@@ -73,24 +73,26 @@ pub fn folder_rows(b: &Bookmarks, roots: &Roots, expanded: &HashSet<String>) -> 
         expanded: &HashSet<String>,
         out: &mut Vec<FolderRow>,
     ) {
-        let Some(BookmarkNode::Folder { title, .. }) = b.nodes.get(id) else {
+        let Some(BookmarkNode::Folder {
+            title, children, ..
+        }) = b.nodes.get(id)
+        else {
             return;
         };
-        let sub: Vec<String> = b
-            .folder_children(id)
-            .into_iter()
-            .filter(|c| c.is_folder())
-            .map(|c| c.id().to_owned())
-            .collect();
+        let has_children = children
+            .iter()
+            .any(|c| b.nodes.get(c).is_some_and(BookmarkNode::is_folder));
         out.push(FolderRow {
             id: id.to_owned(),
             title: title.clone(),
             depth,
-            has_children: !sub.is_empty(),
+            has_children,
         });
-        if expanded.contains(id) {
-            for c in sub {
-                walk(b, &c, depth + 1, expanded, out);
+        if has_children && expanded.contains(id) {
+            for c in children {
+                if b.nodes.get(c).is_some_and(BookmarkNode::is_folder) {
+                    walk(b, c, depth + 1, expanded, out);
+                }
             }
         }
     }
@@ -109,29 +111,40 @@ pub fn expanded_for(b: &Bookmarks, roots: &Roots, shown: Option<&str>) -> HashSe
     open
 }
 
-fn links_and_folders(b: &Bookmarks, folder: &str, out: &mut Vec<String>) {
-    for n in b.folder_children(folder) {
-        out.push(n.id().to_owned());
-        if n.is_folder() {
-            links_and_folders(b, n.id(), out);
+fn matching_links_and_folders(
+    b: &Bookmarks,
+    folder: &str,
+    compiled: &CompiledQuery,
+    out: &mut Vec<String>,
+) {
+    let Some(BookmarkNode::Folder { children, .. }) = b.nodes.get(folder) else {
+        return;
+    };
+    for id in children {
+        let Some(node) = b.nodes.get(id) else {
+            continue;
+        };
+        let matched = match node {
+            BookmarkNode::Url { title, url, .. } => compiled.matches(&[title, url]),
+            BookmarkNode::Folder { title, .. } => compiled.matches(&[title]),
+        };
+        if matched {
+            out.push(id.clone());
+        }
+        if node.is_folder() {
+            matching_links_and_folders(b, id, compiled, out);
         }
     }
 }
 
 /// The rows: every bookmark and folder that matches the search, else the folder's own.
 pub fn list_ids(b: &Bookmarks, roots: &Roots, folder: Option<&str>, query: &str) -> Vec<String> {
-    if !query.trim().is_empty() {
-        let mut all = Vec::new();
-        links_and_folders(b, &roots.bar, &mut all);
-        links_and_folders(b, &roots.other, &mut all);
-        return all
-            .into_iter()
-            .filter(|id| match b.nodes.get(id) {
-                Some(BookmarkNode::Url { title, url, .. }) => matches_query(query, &[title, url]),
-                Some(BookmarkNode::Folder { title, .. }) => matches_query(query, &[title, ""]),
-                None => false,
-            })
-            .collect();
+    let compiled = CompiledQuery::new(query);
+    if !compiled.is_empty() {
+        let mut out = Vec::new();
+        matching_links_and_folders(b, &roots.bar, &compiled, &mut out);
+        matching_links_and_folders(b, &roots.other, &compiled, &mut out);
+        return out;
     }
     folder
         .and_then(|f| b.nodes.get(f))
@@ -185,6 +198,17 @@ pub fn select(
 
 /// The rows a drag takes: the picked rows in the list's order when it starts on one of them, else the row alone.
 pub fn dragged(ids: &[String], selected: &[String], id: &str) -> Vec<String> {
+    if selected.len() > 8 {
+        let picked: HashSet<&str> = selected.iter().map(String::as_str).collect();
+        if !picked.contains(id) {
+            return vec![id.to_owned()];
+        }
+        return ids
+            .iter()
+            .filter(|x| picked.contains(x.as_str()))
+            .cloned()
+            .collect();
+    }
     if selected.iter().any(|s| s == id) {
         ids.iter()
             .filter(|x| selected.contains(x))
@@ -255,11 +279,18 @@ pub fn apply_drop(b: &mut Browser, drop: &Drop, moving: &[String], ids: &[String
             }
         }
         Drop::At { parent, index } => {
-            let before = ids
-                .iter()
-                .skip(*index)
-                .find(|id| !moving.contains(id))
-                .cloned();
+            let before = if moving.len() > 8 {
+                let moving_set: HashSet<&str> = moving.iter().map(String::as_str).collect();
+                ids.iter()
+                    .skip(*index)
+                    .find(|id| !moving_set.contains(id.as_str()))
+                    .cloned()
+            } else {
+                ids.iter()
+                    .skip(*index)
+                    .find(|id| !moving.contains(id))
+                    .cloned()
+            };
             for id in moving {
                 let at = before.as_ref().and_then(|anchor| {
                     b.bookmarks.nodes.get(parent).and_then(|p| {

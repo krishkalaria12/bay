@@ -551,3 +551,308 @@ fn a_move_chrome_refuses_keeps_the_file_and_sync_waits() {
         assert!(!sync.take_moved() && !b.bookmarks_ready.contains(&space));
     }
 }
+
+#[test]
+fn unchanged_cached_startup_skips_adopt_and_cache_write_and_marks_ready() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let roots = root_ids_for(&profile);
+    let mut chrome = Chrome::new(&profile);
+    // Chrome often uses lowercase "Bookmarks bar" / "Other bookmarks" titles for roots.
+    chrome.tree.nodes.get_mut(&roots.bar).unwrap().title = "Bookmarks bar".into();
+    chrome.tree.nodes.get_mut(&roots.other).unwrap().title = "Other bookmarks".into();
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[
+            serde_json::from_value(json!({"op": "add", "id": "f1", "k": "f", "t": "Work", "a": 2, "parent": "bar"})).unwrap(),
+            serde_json::from_value(json!({"op": "add", "id": "u1", "k": "u", "t": "Docs", "u": "https://docs.example/", "a": 3, "parent": "f1"})).unwrap(),
+            serde_json::from_value(json!({"op": "add", "id": "u2", "k": "u", "t": "Other", "u": "https://other.example/", "a": 4, "parent": "other"})).unwrap(),
+        ],
+        &profile,
+    );
+
+    let mut trees = serde_json::Map::new();
+    trees.insert(
+        profile.clone(),
+        json!([
+            {"id": roots.bar, "parentId": null, "kind": "folder", "title": "Bookmarks Bar", "children": ["f1"], "addedAt": 0},
+            {"id": roots.other, "parentId": null, "kind": "folder", "title": "Other Bookmarks", "children": ["u2"], "addedAt": 0},
+            {"id": "f1", "parentId": roots.bar, "kind": "folder", "title": "Work", "children": ["u1"], "addedAt": 2},
+            {"id": "u1", "parentId": "f1", "kind": "url", "title": "Docs", "url": "https://docs.example/", "favicon": "data:image/png;base64,AAA", "addedAt": 3},
+            {"id": "u2", "parentId": roots.other, "kind": "url", "title": "Other", "url": "https://other.example/", "favicon": null, "addedAt": 4},
+        ]),
+    );
+    let cache = json!({"version": 1, "trees": trees}).to_string();
+
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, Some(&cache));
+    assert!(!b.bookmarks_ready.contains(&space));
+    // A favicon hydrated on the store node before Chrome answers must stay intact when `adopt` is skipped.
+    b.update_bookmark(
+        "u1",
+        None,
+        None,
+        Some(Some("data:image/png;base64,AAA".into())),
+    );
+    let rev_after_cache = b.bookmarks.rev();
+
+    chrome.run(&mut sync, &mut b, &profile);
+
+    assert!(b.bookmarks_ready.contains(&space), "ready flag must be set");
+    assert_eq!(
+        b.bookmarks.rev(),
+        rev_after_cache,
+        "unchanged startup should skip rebuilding store nodes and bumping rev"
+    );
+    assert!(
+        !sync.cache_due() && sync.take_cache(&b).is_none(),
+        "unchanged cached startup must not schedule a redundant cache write"
+    );
+    assert!(
+        matches!(&b.bookmarks.nodes["u1"], BookmarkNode::Url { favicon: Some(icon), .. } if icon == "data:image/png;base64,AAA"),
+        "store favicon stays intact"
+    );
+    assert_eq!(chrome.sent.len(), 1, "only a single Read, no Apply");
+    same(&chrome, &b, &profile);
+}
+
+#[test]
+fn adopt_replaces_only_target_engine_preserves_favicons_and_other_engine_order() {
+    let (mut b, space_a) = browser();
+    let space_b = b.create_space("Work", None, None, None, Some("work"));
+    let profile_a = b.engine_profile(&space_a);
+    let profile_b = b.engine_profile(&space_b);
+    assert_ne!(profile_a, profile_b);
+
+    let a1 = b.add_bookmark(
+        &space_a,
+        "https://a1.example/",
+        "A1",
+        Some("icon-a1".into()),
+        None,
+        None,
+    );
+    let a2 = b.add_bookmark(
+        &space_a,
+        "https://a2.example/",
+        "A2",
+        Some("icon-a2".into()),
+        None,
+        None,
+    );
+    let b1 = b.add_bookmark(
+        &space_b,
+        "https://b1.example/",
+        "B1",
+        Some("icon-b1".into()),
+        None,
+        None,
+    );
+    let b2 = b.add_bookmark(
+        &space_b,
+        "https://b2.example/",
+        "B2",
+        Some("icon-b2".into()),
+        None,
+        None,
+    );
+
+    let other_keys_before: Vec<String> = b
+        .bookmarks
+        .nodes
+        .keys()
+        .filter(|id| *id == &b1 || *id == &b2 || id.ends_with(&format!("@{profile_b}")))
+        .cloned()
+        .collect();
+
+    // Update profile_a: keep a1 (renamed), remove a2, add a3.
+    let mut flat_a = flat_from_store(&b.bookmarks, &profile_a);
+    flat_a = apply_ops(
+        &flat_a,
+        &[
+            serde_json::from_value(json!({"op": "update", "id": a1, "t": "A1 Renamed"})).unwrap(),
+            serde_json::from_value(json!({"op": "remove", "id": a2})).unwrap(),
+            serde_json::from_value(json!({"op": "add", "id": "a3", "k": "u", "t": "A3", "u": "https://a3.example/", "a": 5, "parent": "bar"})).unwrap(),
+        ],
+        &profile_a,
+    );
+    bay_runtime::bookmark_sync::adopt(&mut b, &profile_a, &flat_a, true);
+
+    assert!(!b.bookmarks.nodes.contains_key(&a2));
+    assert!(b.bookmarks.nodes.contains_key("a3"));
+    assert!(matches!(
+        &b.bookmarks.nodes[&a1],
+        BookmarkNode::Url { title, favicon: Some(icon), .. } if title == "A1 Renamed" && icon == "icon-a1"
+    ));
+    let other_keys_after: Vec<String> = b
+        .bookmarks
+        .nodes
+        .keys()
+        .filter(|id| *id == &b1 || *id == &b2 || id.ends_with(&format!("@{profile_b}")))
+        .cloned()
+        .collect();
+    assert_eq!(
+        other_keys_after, other_keys_before,
+        "other engine profile nodes must keep their exact order"
+    );
+    assert!(matches!(
+        &b.bookmarks.nodes[&b1],
+        BookmarkNode::Url { favicon: Some(icon), .. } if icon == "icon-b1"
+    ));
+}
+
+#[test]
+fn bookmark_ops_handles_large_folder_front_removals_reversals_and_cross_folder_moves() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut ids = Vec::new();
+    for i in 0..300usize {
+        ids.push(b.add_bookmark(
+            &space,
+            &format!("https://site.example/{i}"),
+            &format!("Item {i}"),
+            None,
+            None,
+            None,
+        ));
+    }
+    let folder = b.add_bookmark_folder(&space, "Target", None, None);
+    let from = flat_from_store(&b.bookmarks, &profile);
+
+    // Front removals (first 40), cross-folder moves (next 20 into `folder`), updates, additions,
+    // and reversing a remaining slice inside bar.
+    b.remove_bookmarks(&ids[..40]);
+    for id in &ids[40..60] {
+        b.move_bookmark(id, &folder, None);
+    }
+    for (idx, id) in ids[60..70].iter().enumerate() {
+        b.update_bookmark(
+            id,
+            Some(format!("Updated {idx}")),
+            Some(format!("https://updated.example/{idx}")),
+            None,
+        );
+    }
+    let bar = b.bookmarks.roots[&space].bar.clone();
+    // Reverse ids[70..120] to the front of bar.
+    for id in &ids[70..120] {
+        b.move_bookmark(id, &bar, Some(0));
+    }
+    for i in 0..10usize {
+        b.add_bookmark(
+            &space,
+            &format!("https://new.example/{i}"),
+            &format!("New {i}"),
+            None,
+            Some(&folder),
+            Some(0),
+        );
+    }
+    let to = flat_from_store(&b.bookmarks, &profile);
+
+    let ops = bay_runtime::bookmark_sync::bookmark_ops(&from, &to, &profile);
+    let (applied, ok) = apply_ops_counted(&from, &ops, &profile);
+    assert!(ok, "all emitted ops must apply cleanly");
+    let roots = root_ids_for(&profile);
+    assert_eq!(shape(&applied, &roots.bar), shape(&to, &roots.bar));
+    assert_eq!(shape(&applied, &roots.other), shape(&to, &roots.other));
+}
+
+#[test]
+fn dropped_read_preserves_cached_base_for_retry_with_local_edits() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let roots = root_ids_for(&profile);
+    let mut chrome = Chrome::new(&profile);
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[serde_json::from_value(json!({"op": "add", "id": "c1", "k": "u", "t": "Cached", "u": "https://cached.example/", "a": 1, "parent": "bar"})).unwrap()],
+        &profile,
+    );
+    let mut trees = serde_json::Map::new();
+    trees.insert(
+        profile.clone(),
+        json!([
+            {"id": roots.bar, "parentId": null, "kind": "folder", "title": "Bookmarks Bar", "children": ["c1"], "addedAt": 0},
+            {"id": roots.other, "parentId": null, "kind": "folder", "title": "Other Bookmarks", "children": [], "addedAt": 0},
+            {"id": "c1", "parentId": roots.bar, "kind": "url", "title": "Cached", "url": "https://cached.example/", "favicon": null, "addedAt": 1},
+        ]),
+    );
+    let cache = json!({"version": 1, "trees": trees}).to_string();
+
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, Some(&cache));
+    let jobs = sync.jobs(&b);
+    assert!(matches!(jobs.as_slice(), [Job::Read { .. }]));
+
+    // Local edit while the first read is in flight, then the read fails (`None`).
+    let added = b.add_bookmark(
+        &space,
+        "https://offline.example/",
+        "Offline",
+        None,
+        None,
+        None,
+    );
+    assert!(sync.read_done(&mut b, &profile, None).is_none());
+    assert!(!b.bookmarks_ready.contains(&space));
+    assert!(b.bookmarks.nodes.contains_key(&added));
+
+    // Next sync cycle retries the read and rebases the local edit onto Chrome.
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(b.bookmarks_ready.contains(&space));
+    assert!(chrome.tree.nodes.contains_key(&added));
+    same(&chrome, &b, &profile);
+}
+
+#[test]
+fn conflicting_rebase_with_many_local_additions_preserves_all_survivors() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+
+    let victim = b.add_bookmark(
+        &space,
+        "https://victim.example/",
+        "Victim",
+        None,
+        None,
+        None,
+    );
+    chrome.run(&mut sync, &mut b, &profile);
+
+    // Local conflicting rename + 20 unrelated additions while Chrome deletes `victim` and adds `ext`.
+    b.update_bookmark(&victim, Some("Stale Rename".into()), None, None);
+    let mut survivors = Vec::new();
+    for i in 0..20usize {
+        survivors.push(b.add_bookmark(
+            &space,
+            &format!("https://survivor.example/{i}"),
+            &format!("Survivor {i}"),
+            None,
+            None,
+            None,
+        ));
+    }
+    chrome.tree = apply_ops(
+        &chrome.tree,
+        &[
+            serde_json::from_value(json!({"op": "remove", "id": victim})).unwrap(),
+            serde_json::from_value(json!({"op": "add", "id": "ext", "k": "u", "t": "Ext", "u": "https://ext.example/", "a": 5, "parent": "bar"})).unwrap(),
+        ],
+        &profile,
+    );
+    sync.changed(&profile);
+    chrome.run(&mut sync, &mut b, &profile);
+
+    assert!(!b.bookmarks.nodes.contains_key(&victim));
+    assert!(b.bookmarks.nodes.contains_key("ext"));
+    for id in &survivors {
+        assert!(b.bookmarks.nodes.contains_key(id));
+        assert!(chrome.tree.nodes.contains_key(id));
+    }
+    same(&chrome, &b, &profile);
+}
