@@ -12,6 +12,7 @@ struct LinkMenu: View {
   let link: LinkPress
   @State private var resolving = false
   @State private var choosingSpace = false
+  @Environment(\.room) private var room
 
   private var routeDomain: String? {
     guard !link.image, browser.activeTab?.private == false else { return nil }
@@ -61,7 +62,7 @@ struct LinkMenu: View {
       if let page = browser.preview {
         PreviewHost(view: page.view)
           .overlay { PreviewRecovery(page: page) }
-          .frame(height: min(390, UIScreen.main.bounds.height * 0.41))
+          .frame(height: min(390, room.height * 0.41))
           .background(BayColor.fill)
           .clipShape(RoundedRectangle(cornerRadius: Radius.card, style: .continuous))
           .padding(.bottom, Space.md)

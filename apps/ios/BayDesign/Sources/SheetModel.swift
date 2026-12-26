@@ -29,7 +29,8 @@ public struct SheetStops: Equatable, Sendable {
 final class SheetModel: ObservableObject {
   /// The sheet's gap from the screen's sides and foot.
   static let margin: CGFloat = 6
-  static let maxWidth: CGFloat = 560
+  /// As wide as the bar gets, so the two stand in line on a wide screen.
+  static let maxWidth = BarSize.maxWidth + (BarSize.margin - margin) * 2
   /// Past its own foot, so nothing of it shows once closed.
   private static let gone: CGFloat = -margin * 2
   /// How near the screen's top a sheet pulled all the way up comes.

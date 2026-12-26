@@ -95,7 +95,7 @@ extension BrowserModel {
     let from = app.spaces.firstIndex { $0.id == app.activeSpaceId }
     let to = app.spaces.firstIndex { $0.id == id }
     if overlay == .none, !inPrivate, !UIAccessibility.isReduceMotionEnabled, let from, let to {
-      spaceSlide = (to > from ? 1 : -1) * UIScreen.main.bounds.width
+      spaceSlide = (to > from ? 1 : -1) * tabSwipe.width
     }
     let hasTab = app.allTabs.contains { $0.spaceId == id }
     app.dispatch(.selectSpace(id: id, blankTab: hasTab ? nil : Self.blankTab(spaceId: id)))

@@ -89,6 +89,7 @@ public struct ActionRow: View {
   @Environment(\.dynamicTypeSize) private var sizeCategory
   @Environment(\.switchWords) private var switchWords
   @Environment(\.rowMinHeight) private var minHeight
+  @Environment(\.room) private var room
 
   public init(
     _ label: String, testID: String, icon: BayIcon? = nil, tint: Color? = nil, detail: String? = nil, detailLines: Int? = 2, badge: String? = nil, value: String? = nil,
@@ -182,7 +183,7 @@ public struct ActionRow: View {
 
   private var stacksValue: Bool { sizeCategory.isAccessibilitySize }
 
-  /// Beside the label, at most two fifths of the screen and on up to two lines, as Android has it: at its full width a
+  /// Beside the label, at most two fifths of the row and on up to two lines, as Android has it: at its full width a
   /// long value ("Same as all websites (Original font)") squeezed the label into a letter a line.
   private func valueText(_ value: String) -> some View {
     BayText(value, variant: .subhead, tone: .muted)
@@ -190,7 +191,7 @@ public struct ActionRow: View {
       .multilineTextAlignment(.trailing)
       .fixedSize(horizontal: false, vertical: true)
       // No wider than its words: a frame that only sets a limit takes all of it, and the label wraps for nothing.
-      .frame(maxWidth: min(UIScreen.main.bounds.width * 0.4, TextVariant.subhead.width(of: value, sizeCategory)), alignment: .trailing)
+      .frame(maxWidth: min(min(room.width, BarSize.maxWidth) * 0.4, TextVariant.subhead.width(of: value, sizeCategory)), alignment: .trailing)
   }
 
   @ViewBuilder private var trailing: some View {
@@ -211,6 +212,15 @@ public struct ActionRow: View {
 public enum RowProgress: Sendable { case busy, done, failed }
 
 extension EnvironmentValues {
+  /// A narrow phone's, for rows whose screen doesn't say.
+  private struct Room: EnvironmentKey { static let defaultValue = CGSize(width: 375, height: 667) }
+
+  /// How much the screen, the window or the side of one that this stands in has.
+  public var room: CGSize {
+    get { self[Room.self] }
+    set { self[Room.self] = newValue }
+  }
+
   private struct RowMinHeight: EnvironmentKey { static let defaultValue = Row.height }
 
   /// The least height of the rows inside: Settings gives its own a little more room than a sheet's.

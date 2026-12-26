@@ -71,7 +71,7 @@ struct TabSwitcher: View {
     let color = spaceColor(space?.color ?? .gray)
     // The space the swipe is pulling in, and how far it has come.
     let coming = neighbour(index, toward: shift)
-    let progress = coming == nil ? 0 : min(1, abs(shift) / Self.pageWidth)
+    let progress = coming == nil ? 0 : min(1, abs(shift) / browser.tabSwipe.width)
     ZStack(alignment: .top) {
       wash(color).opacity(1 - progress)
       if let coming { wash(spaceColor(coming.color)).opacity(progress) }
@@ -349,9 +349,6 @@ struct TabSwitcher: View {
     .animation(reduceMotion ? nil : .easeInOut(duration: 0.28), value: items.map(\.id))
   }
 
-  /// The tab view's width, which a swipe across it moves a whole space by.
-  private static var pageWidth: CGFloat { UIScreen.main.bounds.width }
-
   /// A space's wash of colour at the top of its page.
   private func wash(_ color: Color) -> some View {
     LinearGradient(
@@ -383,7 +380,7 @@ struct TabSwitcher: View {
       }
       .onEnded { value in
         let dx = value.translation.width
-        let width = Self.pageWidth
+        let width = browser.tabSwipe.width
         let index = app.spaces.firstIndex { $0.id == app.activeSpaceId }
         let far = abs(dx) > width * 0.3 || abs(value.predictedEndTranslation.width) > width * 0.6
         guard shift != 0, browser.tabSelection == nil, draggingPin == nil, draggingFolder == nil, cardDrag.source == nil,
@@ -412,7 +409,7 @@ struct TabSwitcher: View {
 
   /// How far a page moves when pulled past the last space: less the further it goes, as a scroll view's edge does.
   private func stretch(_ dx: CGFloat) -> CGFloat {
-    let width = Self.pageWidth
+    let width = browser.tabSwipe.width
     let pulled = (1 - 1 / (abs(dx) * 0.55 / width + 1)) * width
     return dx < 0 ? -pulled : pulled
   }

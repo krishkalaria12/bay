@@ -186,6 +186,7 @@ private struct SheetSlide: ViewModifier, Animatable {
   let way: SlideWay
   let entering: Bool
   nonisolated var away: CGFloat
+  @Environment(\.room) private var room
 
   nonisolated var animatableData: CGFloat {
     get { away }
@@ -194,7 +195,7 @@ private struct SheetSlide: ViewModifier, Animatable {
 
   func body(content: Content) -> some View {
     let side: CGFloat = way.forward == entering ? 1 : -1
-    content.offset(x: side * away * min(UIScreen.main.bounds.width, SheetModel.maxWidth))
+    content.offset(x: side * away * min(room.width, SheetModel.maxWidth))
   }
 }
 

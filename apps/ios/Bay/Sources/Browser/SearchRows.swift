@@ -191,7 +191,7 @@ struct SearchPageRow: View {
 /// A line of the sheet that isn't a suggestion: paste, a command or a space, laid out as the suggestions are.
 struct SearchLineFace: View {
   static let icon: CGFloat = 28
-  static let inset: CGFloat = 6
+  nonisolated static let inset: CGFloat = 6
 
   let act: SearchLine.Act
   let id: String
