@@ -57,6 +57,7 @@ import bay.app.AppModel
 import bay.app.Strings
 import bay.core.Action
 import bay.core.BrowserAction
+import bay.core.BrowserTab
 import bay.core.TabPair
 import bay.core.pageTitle
 import bay.core.tabPairRatio
@@ -71,6 +72,19 @@ import bay.design.Theme
 import bay.design.overWallpaper
 
 internal fun TabPair.containsTab(id: String) = id == leftId || id == rightId
+
+/** Read the organizer once for the whole sheet. The held menu only needs the first choice. */
+internal fun pairChoices(first: String, eligible: List<BrowserTab>, pairs: List<TabPair>): Sequence<BrowserTab> {
+    if (eligible.none { it.id == first }) return emptySequence()
+    val paired = buildSet {
+        for (pair in pairs) {
+            add(pair.leftId)
+            add(pair.rightId)
+        }
+    }
+    if (first in paired) return emptySequence()
+    return eligible.asSequence().filter { it.id != first && it.id !in paired }
+}
 
 internal fun BrowserModel.canPair(first: String, second: String): Boolean {
     if (first == second || app.tabPairs.any { it.containsTab(first) || it.containsTab(second) }) return false

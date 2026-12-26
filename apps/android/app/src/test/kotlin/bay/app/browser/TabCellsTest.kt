@@ -5,6 +5,7 @@ import bay.core.SpaceColor
 import bay.core.TabGroup
 import bay.core.TabPair
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Test
 
@@ -39,6 +40,23 @@ class TabCellsTest {
         assertEquals(1, lastCards(folded))
         assertEquals(0, folded.indexOfFirst { it.holds("b") })
         assertEquals(listOf(2, 3), folded.filterIsInstance<TabCell.Card>().map { it.index })
+    }
+
+    @Test
+    fun pairChoicesKeepEligibleOrderAndExcludeBothSidesOfExistingPairs() {
+        val eligible = tabs.reversed() + tab("e")
+        val pairs = listOf(pair("b", "c"))
+        assertEquals(listOf("d", "e"), pairChoices("a", eligible, pairs).map { it.id }.toList())
+        assertEquals(listOf("d", "c", "b", "e"), pairChoices("a", eligible, emptyList()).map { it.id }.toList())
+    }
+
+    @Test
+    fun pairingNeedsAnEligibleUnpairedSourceAndAnotherFreeTab() {
+        val pairs = listOf(pair("b", "c"))
+        for (source in listOf("b", "c", "gone")) {
+            assertFalse(pairChoices(source, tabs, pairs).any())
+        }
+        assertFalse(pairChoices("a", tabs.take(3), pairs).any())
     }
 
     @Test

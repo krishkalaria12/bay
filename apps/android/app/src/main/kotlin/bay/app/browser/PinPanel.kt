@@ -93,7 +93,7 @@ private fun heldPage(browser: BrowserModel, strings: Strings, tab: BrowserTab, a
             private = tab.private,
             pinned = browser.pinFor(tab) != null,
             organizable = tab.organizable,
-            pairable = wide && app.tabs.any { browser.canPair(tab.id, it.id) },
+            pairable = wide && pairChoices(tab.id, browser.organizer.eligible, app.tabPairs).any(),
             spaces = app.spaces.size,
         )
         RowGroup {
@@ -201,7 +201,7 @@ private fun pairPage(browser: BrowserModel, strings: Strings, tab: BrowserTab, a
     val title = strings.t("tabPair.create")
     return SheetPage(title, "tab-pair", strings.sheetWords(title), back, level) {
         RowGroup {
-            browser.app.tabs.filter { browser.canPair(tab.id, it.id) }.forEach { other ->
+            pairChoices(tab.id, browser.organizer.eligible, browser.app.tabPairs).forEach { other ->
                 ActionRow(
                     pageTitle(other.title, other.url), "tab-pair-with-${other.id}", detail = displayUrl(other.url),
                     leading = { SiteIcon(browser.app, other.url, 22.dp) }, onClick = act { browser.pairTabs(tab.id, other.id) },
