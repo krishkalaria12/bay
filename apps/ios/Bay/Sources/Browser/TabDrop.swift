@@ -158,13 +158,27 @@ struct TabGridItem: Identifiable {
 
   static func items(_ tabs: [BrowserTab], groups: [TabGroup], pairs: [TabPair]) -> [TabGridItem] {
     let stacks = Dictionary(uniqueKeysWithValues: groups.flatMap { group in group.tabIds.map { ($0, group) } })
-    let ids = Set(tabs.map(\.id))
-    let joined = pairs.filter { pair in
-      [pair.leftId, pair.rightId].allSatisfy { ids.contains($0) && stacks[$0] == nil }
+    var pairIndex: [String: Int] = [:]
+    if !pairs.isEmpty {
+      // A single pair needs at most two scans and no set of every tab ID.
+      let ids = pairs.count == 1 ? nil : Set(tabs.map(\.id))
+      func visible(_ id: String) -> Bool {
+        stacks[id] == nil && (ids?.contains(id) ?? tabs.contains { $0.id == id })
+      }
+      pairIndex.reserveCapacity(min(tabs.count, pairs.count * 2))
+      // If pairs overlap, the first valid pair wins independently for each tab.
+      for index in pairs.indices.reversed() {
+        let pair = pairs[index]
+        guard visible(pair.leftId), visible(pair.rightId) else { continue }
+        pairIndex[pair.leftId] = index
+        pairIndex[pair.rightId] = index
+      }
     }
     var result: [TabGridItem] = []
+    if groups.isEmpty { result.reserveCapacity(tabs.count - pairIndex.count / 2) }
     for (index, tab) in tabs.enumerated() {
-      if let pair = joined.first(where: { $0.contains(tab.id) }) {
+      if let match = pairIndex[tab.id] {
+        let pair = pairs[match]
         if tab.id == pair.leftId { result.append(TabGridItem(id: "pair-" + pair.leftId, pair: pair)) }
         continue
       }
