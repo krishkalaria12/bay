@@ -58,6 +58,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bay.app.Strings
 import bay.core.ArchivedTab
+import bay.core.BookmarkTreeRow
 import bay.design.BarSize
 import bay.design.BayDrawer
 import bay.design.BayIcon
@@ -100,6 +101,11 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
     val app = browser.app
     val library = browser.library
     val space = app.spaces.firstOrNull { it.id == app.activeSpaceId }
+    // The list, Select All and the selection buttons share one read, even as the selection changes.
+    val bookmarks = if (library.part == LibraryPart.BOOKMARKS) {
+        val id = app.activeSpaceId
+        remember(app.revision, id, library.folders(id), library.query) { browser.bookmarksShown() }
+    } else emptyList()
     // Archive filtering is local. Keep one store read for the rows, Clear and Select All
     // across keystrokes, and discard it when the drawer leaves this list.
     val archive = if (library.part == LibraryPart.ARCHIVE) {
@@ -130,12 +136,12 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
                     })
                 }
             }
-            LibraryHead(browser, strings, archive)
+            LibraryHead(browser, strings, bookmarks, archive)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val list = remember(library.part, app.activeSpaceId, library.query) { library.list(app.activeSpaceId) }
             when (library.part) {
-                LibraryPart.BOOKMARKS -> BookmarkList(browser, strings, list)
+                LibraryPart.BOOKMARKS -> BookmarkList(browser, strings, list, bookmarks)
                 LibraryPart.HISTORY -> HistoryList(browser, strings, list)
                 LibraryPart.DOWNLOADS -> DownloadList(browser, strings, list)
                 LibraryPart.ARCHIVE -> ArchiveList(browser, strings, list, archive)
@@ -150,7 +156,7 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
             if (library.selecting) {
                 val picked = library.selected.isNotEmpty()
                 LibraryFoot {
-                    libraryActions(browser).forEach { FootItem("library-select-${it.id}", strings.t(it.word), it.icon, danger = it.danger, enabled = picked, onClick = it.run) }
+                    libraryActions(browser, bookmarks).forEach { FootItem("library-select-${it.id}", strings.t(it.word), it.icon, danger = it.danger, enabled = picked, onClick = it.run) }
                 }
             } else {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.xs), verticalAlignment = Alignment.CenterVertically) {
@@ -209,7 +215,7 @@ private fun LibrarySearch(library: LibraryState, strings: Strings, modifier: Mod
 
 /** The list's name and what clears it; while rows are being picked, how many are, all of them at once, and the way out. */
 @Composable
-private fun LibraryHead(browser: BrowserModel, strings: Strings, archive: List<ArchivedTab>) {
+private fun LibraryHead(browser: BrowserModel, strings: Strings, bookmarks: List<BookmarkTreeRow>, archive: List<ArchivedTab>) {
     val app = browser.app
     val library = browser.library
     Row(Modifier.fillMaxWidth().heightIn(min = BarSize.target).padding(end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
@@ -220,8 +226,12 @@ private fun LibraryHead(browser: BrowserModel, strings: Strings, archive: List<A
                 Modifier.weight(1f).testTag("library-selected").semantics { heading(); liveRegion = LiveRegionMode.Polite },
                 variant = TextVariant.HEADLINE, maxLines = 2,
             )
-            val all = remember(library.part, app.revision, app.activeSpaceId, library.query, library.folders(app.activeSpaceId), browser.locked) {
-                if (library.part == LibraryPart.ARCHIVE) archive.map { it.tab.id } else browser.libraryIds()
+            val all = when (library.part) {
+                LibraryPart.BOOKMARKS -> remember(bookmarks) { bookmarks.map { it.id } }
+                LibraryPart.ARCHIVE -> remember(archive) { archive.map { it.tab.id } }
+                LibraryPart.HISTORY, LibraryPart.DOWNLOADS -> remember(library.part, app.revision, app.activeSpaceId, library.query, browser.locked) {
+                    browser.libraryIds()
+                }
             }
             TextAction("library-select-all", strings.t(if (library.selected.containsAll(all)) "tabGroup.none" else "tabGroup.all")) { library.toggleAll(all) }
         } else {

@@ -16,7 +16,7 @@ internal const val BOOKMARKS_TOP = "bookmarks"
 internal class LibraryAction(val id: String, val word: String, val icon: BayIcon, val danger: Boolean = false, val run: () -> Unit)
 
 /** What can be done with the rows picked in the list showing. */
-internal fun libraryActions(browser: BrowserModel): List<LibraryAction> {
+internal fun libraryActions(browser: BrowserModel, bookmarks: List<BookmarkTreeRow>): List<LibraryAction> {
     val library = browser.library
     val picked = library.selected.toSet()
     // Picking ends as the thing is done.
@@ -27,7 +27,7 @@ internal fun libraryActions(browser: BrowserModel): List<LibraryAction> {
     return buildList {
         when (library.part) {
             LibraryPart.BOOKMARKS -> {
-                val only = browser.bookmarksShown().filter { it.id in picked }.singleOrNull()
+                val only = picked.singleOrNull()?.let { id -> bookmarks.firstOrNull { it.id == id } }
                 if (only?.folder == true) add(action("preview", "folder.preview", BayIcon.VISIBILITY) { browser.previewBookmarks(only) })
                 if (only?.folder == false) add(action("share", "drawer.share", BayIcon.SHARE) { browser.share(only.url) })
                 if (only != null) add(action("rename", "drawer.rename", BayIcon.EDIT) { library.edit = LibraryEdit.Rename(only) })
