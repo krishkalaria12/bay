@@ -67,6 +67,7 @@ import bay.core.BrowserFolder
 import bay.core.PinBadge
 import bay.core.PinKind
 import bay.core.PinnedSite
+import bay.design.BarSize
 import bay.design.BayIcon
 import bay.design.BayIconView
 import bay.design.BayText
@@ -124,7 +125,7 @@ internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<P
         ) {
             BayText(strings.t("tabs.pinned"), Modifier.weight(1f), variant = TextVariant.FOOTNOTE, weight = FontWeight.Medium, color = colors.overWallpaper)
             Box(
-                Modifier.size(48.dp, 36.dp).testTag("tab-pinned-new-folder")
+                Modifier.size(BarSize.target).testTag("tab-pinned-new-folder")
                     .pressFeedback { onNaming(FolderNaming.New) }
                     .clearAndSetSemantics { contentDescription = strings.t("tabs.newFolder"); role = Role.Button },
                 contentAlignment = Alignment.Center,
@@ -252,7 +253,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                     },
                     RoundedCornerShape(Radius.control),
                 )
-                .heightIn(min = 40.dp).padding(horizontal = Space.sm),
+                .heightIn(min = BarSize.target).padding(horizontal = Space.sm),
             horizontalArrangement = Arrangement.spacedBy(Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -292,7 +293,7 @@ private fun PinRow(browser: BrowserModel, strings: Strings, row: PinnedSite, act
                 }
                 .carry(drop, Landing.Pin(row.id, false), tap = { browser.openPin(row) }, hold = { menu = true })
                 .background(if (active) colors.fill else Color.Transparent, RoundedCornerShape(Radius.control))
-                .heightIn(min = 40.dp).padding(start = if (indent) Space.xl + Space.sm else Space.sm, end = Space.sm),
+                .heightIn(min = BarSize.target).padding(start = if (indent) Space.xl + Space.sm else Space.sm, end = Space.sm),
             horizontalArrangement = Arrangement.spacedBy(Space.md),
             verticalAlignment = Alignment.CenterVertically,
         ) {
@@ -386,7 +387,7 @@ fun FolderNameField(name: String, placeholder: String, onDone: (String?) -> Unit
     }
     LaunchedEffect(Unit) { focus.requestFocus() }
     Row(
-        Modifier.fillMaxWidth().heightIn(min = 40.dp).background(colors.fill, RoundedCornerShape(Radius.control)).padding(horizontal = Space.sm),
+        Modifier.fillMaxWidth().heightIn(min = BarSize.target).background(colors.fill, RoundedCornerShape(Radius.control)).padding(horizontal = Space.sm),
         horizontalArrangement = Arrangement.spacedBy(Space.md),
         verticalAlignment = Alignment.CenterVertically,
     ) {

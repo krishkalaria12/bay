@@ -47,7 +47,11 @@ import org.junit.Assert.assertSame
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import bay.app.browser.createSpace
+import bay.app.browser.deleteSpace
 import bay.app.browser.jumpTab
+import bay.app.browser.newFolder
+import bay.app.browser.suggestSpace
 
 /**
  * The accessibility audit (plan N6): runs Google's Accessibility Test Framework, the checks behind Android's
@@ -350,7 +354,10 @@ class AccessibilityAuditTest {
 
     /** The test range is identified by the active card, independent of the tabs already in this install. */
     private fun addRegularCard(url: String, opened: ((BayEngineView) -> Unit)? = null): String {
-        openSearchCard()
+        // Editing a restored pin would leave the page in Pinned, outside the grid.
+        if (exists("welcome-skip")) tag("welcome-skip").performClick()
+        ctrl(KeyEvent.KEYCODE_T)
+        await("address-input")
         if (exists("private-notice")) tag("private-toggle").performClick()
         tag("address-input").performTextReplacement(url)
         go()
@@ -358,9 +365,11 @@ class AccessibilityAuditTest {
         if (opened != null) rule.runOnIdle { opened(rule.activity.window.decorView.pages().single { it.isActive }) }
         tag("bar-tabs").performClick()
         await("tab-switcher-count")
-        return rule.onAllNodes(isSelected(), useUnmergedTree = true).fetchSemanticsNodes()
-            .mapNotNull { it.config.getOrNull(SemanticsProperties.TestTag) }
-            .single { it.startsWith("tab-card-") }
+        val card = isSelected() and androidx.compose.ui.test.SemanticsMatcher("regular tab card") {
+            it.config.getOrNull(SemanticsProperties.TestTag)?.startsWith("tab-card-") == true
+        }
+        rule.waitUntil(10_000) { rule.onAllNodes(card, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        return rule.onNode(card, useUnmergedTree = true).fetchSemanticsNode().config[SemanticsProperties.TestTag]
     }
 
     private fun tagsStartingWith(prefix: String): Set<String> =
@@ -460,7 +469,8 @@ class AccessibilityAuditTest {
         tag(stack).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         await(first)
         tag(middle).assertIsSelected()
-        tag(menu).performScrollTo().performClick()
+        // Expanding the group can leave the menu behind the floating bar.
+        tag(menu).performScrollTo().performSemanticsAction(SemanticsActions.OnClick)
         await("tab-group-ungroup")
         tag("tab-group-ungroup").performClick()
         rule.waitUntil(10_000) { !exists(stack) }
@@ -607,6 +617,24 @@ class AccessibilityAuditTest {
 
     @Test
     fun mainScreens() {
+        // Keep Pinned and the current card fully visible regardless of the previous
+        // test's scroll position. The audit measures only the visible part of a target.
+        if (exists("welcome-skip")) tag("welcome-skip").performClick()
+        val browser = rule.activity.browser
+        val space = rule.runOnIdle { browser.suggestSpace() }
+        try {
+            rule.runOnIdle {
+                browser.createSpace(space)
+                check(browser.app.activeSpaceId == space.id)
+                browser.newFolder("Reading")
+            }
+            auditScreens()
+        } finally {
+            rule.runOnIdle { browser.deleteSpace(space.id) }
+        }
+    }
+
+    private fun auditScreens() {
         rule.enableAccessibilityChecks(validator)
         openSearchCard()
         check("search card")
@@ -632,6 +660,7 @@ class AccessibilityAuditTest {
         await("bar-tabs")
         tag("bar-tabs").performClick()
         await("tab-view-menu")
+        await("tab-pinned-new-folder")
         check("tab switcher")
 
         tag("tab-view-menu").performClick()
@@ -667,11 +696,13 @@ class AccessibilityAuditTest {
         rule.waitUntil(5_000) { !exists("settings-clear-data") }
 
         tag("settings-screen-close").performClick()
-        // Other tests leave their tabs behind. With every page gone the tab view has no cards; leaving it goes to the start page.
+        // With every page gone, leaving the tab view goes to the start page.
         tapTabMenu("tab-switcher-archive-all")
         await("tabs-empty")
         androidx.test.espresso.Espresso.pressBack()
         await("start-page")
+        // The archive Undo message covers part of the first recent page.
+        rule.waitUntil(10_000) { !exists("toast-action") }
         check("start page")
     }
 
