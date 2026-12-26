@@ -43,7 +43,7 @@ class LibraryPerformanceTest {
                         browser.openLibrary(part)
                         // Pick in reverse order. The action must respect the list's order.
                         ids.asReversed().forEach(browser.library::toggle)
-                        val button = libraryActions(browser).single { it.id == action }
+                        val button = libraryActions(browser, emptyList()).single { it.id == action }
                         val elapsed = measureNanoTime { button.run() }
                         Log.i("BayBenchmark", "Library $action ${ids.size} rows: ${elapsed / 1e6} ms")
                         assertTrue(!browser.drawerOpen && !browser.library.selecting)
