@@ -10,6 +10,10 @@ steps:
 
   # Tabs.
   - tap: { id: settings-page-tabs }
+  - await: { visible: { id: settings-screen-tabs }, timeout: 10000 }
+  - await: { idle: true, timeout: 10000 }
+  # The start page switches now precede the archive row.
+  - scroll-to: { target: { id: settings-archive }, direction: down }
   - await: { visible: { id: settings-archive }, timeout: 10000 }
 
   # How long a tab stays open. The row says how long, and the choice is kept.

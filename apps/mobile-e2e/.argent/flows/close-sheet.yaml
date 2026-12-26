@@ -1,8 +1,13 @@
-# Closes the sheet that's up (the page menu and a site's settings have no close button): Android's back, or a swipe
-# down on iOS. The caller waits for what the sheet showed to go.
+# The caller checks that the sheet has gone. A swipe dismisses the whole sheet on iOS.
+# On Android, Back from Site settings first returns to the page menu.
 steps:
   - when: { platform: android }
     steps:
+      - when: { visible: { id: site-settings-back } }
+        steps:
+          - tap: { id: site-settings-back }
+          - await: { visible: { id: page-menu-close }, timeout: 10000 }
+          - await: { idle: true, timeout: 15000 }
       - tool: button
         args: { button: back }
   - when: { platform: ios }

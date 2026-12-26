@@ -35,10 +35,12 @@ steps:
       - await: { hidden: { id: page-request-cancel }, timeout: 10000 }
   - run: open-settings
   # "Clear browsing data" is a page in Settings › Privacy. It starts on the last hour, without what is missed when gone.
+  - scroll-to: { target: { id: settings-page-privacy }, direction: down }
   - tap: { id: settings-page-privacy }
-  - await: { visible: { id: settings-clear-data }, timeout: 10000 }
+  - await: { visible: { id: settings-screen-privacy }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - scroll-to: { target: { id: settings-clear-data }, direction: down }
+  - await: { visible: { id: settings-clear-data }, timeout: 10000 }
   - tap: { id: settings-clear-data }
   - await: { visible: { id: settings-clear-range }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
@@ -66,7 +68,7 @@ steps:
   - await: { idle: true, timeout: 20000, stableFor: 1000 }
   # Settings closes from its index: ‹ twice first.
   - tap: { id: settings-screen-back }
-  - await: { visible: { id: settings-clear-data }, timeout: 10000 }
+  - await: { visible: { id: settings-screen-privacy }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
   - tap: { id: settings-screen-back }
   - await: { visible: { id: settings-screen-close }, timeout: 10000 }

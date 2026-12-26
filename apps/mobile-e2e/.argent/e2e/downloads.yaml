@@ -45,5 +45,5 @@ steps:
   # The navigation that became a download isn't an error and doesn't keep loading: the tab is back on the start page.
   # (Checked once Downloads is closed: the open Library hides what is behind it from the tree.)
   - await: { visible: { id: start-page }, timeout: 10000 }
-  - assert: { hidden: { id: navigation-error } }
+  - assert: { hidden: { id: page-error } }
   - assert: { hidden: { id: page-progress } }
