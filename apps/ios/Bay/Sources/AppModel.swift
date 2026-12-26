@@ -136,6 +136,10 @@ final class AppModel: ObservableObject {
     return changed
   }
 
+  func moveBookmarks(_ ids: [String], to folder: String) {
+    if store.moveBookmarks(ids, to: folder, spaceId: activeSpaceId) { refresh() }
+  }
+
   func jumpTab(forward: Bool) -> Bool {
     guard store.jumpTab(forward: forward, now: Self.now()) else { return false }
     refresh()
