@@ -31,14 +31,14 @@ struct LibraryActions: View {
         }
         action(.folder, "drawer.move", "move") { moving = true }
       case .history:
-        action(.tabs, "library.open", "open", perform: openHistory)
+        action(.tabs, "library.open", "open", perform: browser.openSelectedHistory)
         if picked.count == 1, let url = picked.first { action(.share, "drawer.share", "share") { done { browser.share(url) } } }
       case .downloads:
         if let file = onlyDownload, file.state == .finished {
           action(.file, "library.open", "open") { done { browser.openDownload(file) } }
         }
       case .archive:
-        action(.undo, "library.open", "restore", perform: restore)
+        action(.undo, "library.open", "restore", perform: browser.restoreSelectedArchive)
       }
       action(.delete, "drawer.remove", "remove", danger: true) {
         browser.removeFromLibrary(Array(picked), part: library.part)
@@ -117,20 +117,6 @@ struct LibraryActions: View {
     picked.count == 1 ? app.downloads.first { picked.contains($0.id) } : nil
   }
 
-  private func openHistory() {
-    let urls = browser.libraryIds.filter(picked.contains)
-    browser.closeDrawer()
-    if urls.count == 1 { return browser.openListed(urls[0]) }
-    for url in urls { browser.openTab(url, background: true) }
-    browser.showToast(strings.t("toast.openedTabs", ["count": "\(urls.count)"]))
-  }
-
-  private func restore() {
-    let ids = browser.libraryIds.filter(picked.contains)
-    browser.closeDrawer()
-    for id in ids { browser.restoreArchived(id) }
-  }
-
   private func move(to folder: String) {
     app.moveBookmarks(browser.libraryIds.filter(picked.contains), to: folder)
     if folder != bookmarksRoot { library.folders[app.activeSpaceId, default: []].insert(folder) }
@@ -200,6 +186,41 @@ func folderTargets(_ folders: [BookmarkFolderChoice], moving: Set<String>) -> [B
 }
 
 extension BrowserModel {
+  /// Recheck the current search and space before closing the drawer. Keep the list's order, not the order of taps.
+  private var pickedLibraryIds: [String] {
+    let picked = library.selected ?? []
+    return libraryIds.filter(picked.contains)
+  }
+
+  func openSelectedHistory() {
+    let urls = pickedLibraryIds
+    closeDrawer()
+    guard !urls.isEmpty else { return }
+    if urls.count == 1 { return openListed(urls[0]) }
+    let opened = app.openHistoryTabs(urls)
+    guard !opened.isEmpty else { return }
+    scheduler.requestMany(ids: opened)
+    refreshMounted()
+    if opened.count > 1 { count(.tabBatchEdit) }
+    let key = opened.count == 1 ? "toast.openedTab" : "toast.openedTabs"
+    showToast(strings.t(key, ["count": "\(opened.count)"]))
+  }
+
+  func restoreSelectedArchive() {
+    let ids = pickedLibraryIds
+    closeDrawer()
+    guard !ids.isEmpty else { return }
+    if ids.count == 1 { return restoreArchived(ids[0]) }
+    let wasPrivate = inPrivate
+    panel = nil
+    overlay = .none
+    let restored = app.restoreTabs(ids)
+    guard restored > 0 else { return }
+    // The store keeps the whole jump trail. Mount only the final selection.
+    refreshMounted()
+    if restored > 1 && !wasPrivate { count(.tabBatchEdit) }
+  }
+
   /// The bookmarks and folders in view, top to bottom.
   var bookmarksShown: [BookmarkTreeRow] {
     app.store.bookmarkTreeRows(spaceId: app.activeSpaceId, open: Array(library.folders[app.activeSpaceId] ?? []))

@@ -1,4 +1,5 @@
 #if BAY_LAB
+import BayDesign
 import SwiftUI
 
 /// A marker inside the real card, so sampling sees presentation transforms,

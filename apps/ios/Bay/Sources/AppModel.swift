@@ -17,7 +17,7 @@ final class AppModel: ObservableObject {
   let telemetry: PhoneTelemetry
   /// The crashes kept for Settings › Report a problem.
   let crashLog: CrashLog
-  private let crashWatch: CrashWatch
+  private let crashWatch: CrashWatch?
   @Published private(set) var spaces: [BrowserSpace] = []
   @Published private(set) var activeSpaceId = ""
   /// The tab showing; empty while Private shows and has none open.
@@ -79,8 +79,8 @@ final class AppModel: ObservableObject {
   private var kick: Task<Void, Never>?
   private var pairing: Task<Void, Never>?
 
-  init(barTitle: String) {
-    let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
+  init(barTitle: String, isolatedDocuments: String? = nil) {
+    let documents = isolatedDocuments ?? FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0].path
     reading = ReadingProgress(documentsDir: documents)
     crashLog = CrashLog(documentsDir: documents)
     telemetry = PhoneTelemetry(
@@ -88,7 +88,7 @@ final class AppModel: ObservableObject {
       version: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "",
       osVersion: UIDevice.current.systemVersion,
       production: Bundle.main.bundleIdentifier == "in.krishkalaria.bay.mobile", nowMs: Self.now())
-    crashWatch = CrashWatch(log: crashLog, telemetry: telemetry)
+    crashWatch = isolatedDocuments == nil ? CrashWatch(log: crashLog, telemetry: telemetry) : nil
     logins = SavedLogins(secrets: KeychainSecrets())
     store = BrowserStore.open(documentsDir: documents, newTabId: UUID().uuidString, now: Self.now())
     sync = PhoneSync(
@@ -98,6 +98,12 @@ final class AppModel: ObservableObject {
     preferences = store.preferences()
     syncView = sync.view()
     iconFetcher = Favicons(store: store, http: http, documentsDir: documents)
+    store.observe(observer: StoreChanges(model: self))
+    // A disposable lab store must not replace the running app's engine callbacks or start network work.
+    if isolatedDocuments != nil {
+      refresh()
+      return
+    }
     // Downloads keep reporting after their tab closes, so the store hears them here.
     Engine.start(
       downloads: { [weak self, store] update in
@@ -106,7 +112,6 @@ final class AppModel: ObservableObject {
       },
       media: { [weak self] control in self?.mediaControl?(control) }
     )
-    store.observe(observer: StoreChanges(model: self))
     sync.attachReading(reading: reading)
     sync.observe(observer: SyncChanges(model: self))
     blocker = ContentBlocker(documentsDir: documents, http: http) { [weak self] status in self?.blockerStatus = status }
@@ -134,6 +139,19 @@ final class AppModel: ObservableObject {
     let changed = store.dispatch(action: action)
     if changed { refresh() }
     return changed
+  }
+
+  func openHistoryTabs(_ urls: [String]) -> [String] {
+    let opened = store.openHistoryTabs(spaceId: activeSpaceId, urls: urls, now: Self.now())
+    if !opened.isEmpty { refresh() }
+    return opened
+  }
+
+  func restoreTabs(_ ids: [String]) -> UInt32 {
+    guard store.activeSpaceId() == activeSpaceId else { return 0 }
+    let restored = store.restoreTabs(ids: ids, now: Self.now())
+    if restored > 0 { refresh() }
+    return restored
   }
 
   func moveBookmarks(_ ids: [String], to folder: String) {
