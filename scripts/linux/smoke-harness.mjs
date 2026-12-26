@@ -19,11 +19,11 @@ export function harness(data) {
   const ask = (command) => gpuiRequest(data, command);
   const accessibilityTree = async () => (await ask({ app: "a11y" })).windows[0].tree;
 
-  /** Where the labelled button's centre is in the native `window`. */
-  async function button(label, window) {
-    const { frame, bounds } = await waitFor(`the ${label} button`, async () => {
+  /** Where the centre of the control `matches` picks is in the native `window`. */
+  async function centre(name, window, matches) {
+    const { frame, bounds } = await waitFor(name, async () => {
       const tree = await accessibilityTree();
-      const node = Object.values(tree?.nodes ?? {}).find((n) => n.aria.role === "Button" && n.aria.label === label);
+      const node = Object.values(tree?.nodes ?? {}).find(matches);
       if (node?.bounds) return { frame: tree.frame, bounds: node.bounds };
     });
 
@@ -41,5 +41,7 @@ export function harness(data) {
     return [String(Math.round(bounds.x + (bounds.width + dx) / 2)), String(Math.round(bounds.y + (bounds.height + dy) / 2))];
   }
 
-  return { ask, accessibilityTree, button };
+  const button = (label, window) => centre(`the ${label} button`, window, (n) => n.aria.role === "Button" && n.aria.label === label);
+
+  return { ask, accessibilityTree, button, centre };
 }

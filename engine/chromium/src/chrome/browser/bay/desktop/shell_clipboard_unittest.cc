@@ -102,6 +102,27 @@ TEST_F(ShellClipboardTest,
   EXPECT_EQ(ReadText(), u"keep");
 }
 
+TEST_F(ShellClipboardTest, WritesAndReadsText) {
+  const std::string text = "https://example.test/\u00fc?q=\U0001f642";
+  EXPECT_EQ(Copy("writeText", text), R"({"value":true})");
+  EXPECT_EQ(ReadText(), base::UTF8ToUTF16(text));
+
+  base::test::TestFuture<const std::string&> read;
+  auto callback = read.GetCallback();
+  EXPECT_TRUE(ShellClipboard::Dispatch("BayShell", "readText", {}, callback));
+  const auto answer =
+      base::JSONReader::ReadDict(read.Get(), base::JSON_PARSE_RFC);
+  ASSERT_TRUE(answer);
+  ASSERT_TRUE(answer->FindString("value"));
+  EXPECT_EQ(*answer->FindString("value"), text);
+}
+
+TEST_F(ShellClipboardTest, RejectsNonStringTextWithoutWriting) {
+  Keep();
+  ExpectInvalid(Invoke("writeText", {}));
+  ExpectInvalid(Invoke("writeText", base::ListValue().Append(7)));
+}
+
 TEST_F(ShellClipboardTest, RejectsMissingAndNonStringArgumentsWithoutWriting) {
   Keep();
   ExpectInvalid(Invoke("copyImage", {}));

@@ -1,0 +1,177 @@
+--- a/chrome/browser/ui/color/chrome_color_mixers.cc
++++ b/chrome/browser/ui/color/chrome_color_mixers.cc
+@@ -10,6 +10,7 @@
+ #include "base/containers/fixed_flat_map.h"
+ #include "base/functional/bind.h"
+ #include "base/no_destructor.h"
++#include "build/build_config.h"
+ #include "chrome/browser/ui/color/chrome_color_id.h"
+ #include "chrome/browser/ui/color/chrome_color_mixer.h"
+ #include "chrome/browser/ui/color/chrome_color_provider_utils.h"
+@@ -23,7 +24,12 @@
+ #include "chrome/browser/ui/color/omnibox_color_mixer.h"
+ #include "chrome/browser/ui/color/product_specifications_color_mixer.h"
+ #include "chrome/browser/ui/color/tab_strip_color_mixer.h"
++#include "ui/color/color_id.h"
++#include "ui/color/color_mixer.h"
++#include "ui/color/color_provider.h"
+ #include "ui/color/color_provider_utils.h"
++#include "ui/color/color_recipe.h"
++#include "ui/gfx/color_utils.h"
+ 
+ namespace {
+ 
+@@ -65,6 +71,45 @@
+ // .inc file serves to undefine the macros the first inclusion defined.
+ #include "ui/color/color_id_map_macros.inc"
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++// Every menu in Bay's own colors, whatever the GTK, Qt or Windows theme says.
++// menu_config.cc has the measurements.
++void AddBayMenuColorMixer(ui::ColorProvider* provider,
++                          const ui::ColorProviderKey& key) {
++  if (key.forced_colors != ui::ColorProviderKey::ForcedColors::kNone) {
++    return;
++  }
++  const bool dark = key.color_mode == ui::ColorProviderKey::ColorMode::kDark;
++  const bool high_contrast =
++      key.contrast_mode == ui::ColorProviderKey::ContrastMode::kHigh;
++  const SkColor panel = dark ? SkColorSetRGB(0x2A, 0x2A, 0x2A) : SK_ColorWHITE;
++  const SkColor ink = dark ? SK_ColorWHITE : SkColorSetRGB(0x1A, 0x1A, 0x1A);
++  const auto wash = [&](float alpha) -> ui::ColorTransform {
++    return color_utils::AlphaBlend(ink, panel, alpha);
++  };
++  const ui::ColorTransform text = ink;
++  const ui::ColorTransform secondary = wash(high_contrast ? 0.85f : 0.62f);
++  const ui::ColorTransform disabled = wash(high_contrast ? 0.6f : 0.4f);
++  const ui::ColorTransform selected =
++      wash((dark ? 0.12f : 0.07f) + (high_contrast ? 0.1f : 0.0f));
++
++  ui::ColorMixer& mixer = provider->AddMixer();
++  mixer[ui::kColorMenuBackground] = {panel};
++  mixer[ui::kColorMenuBorder] = {wash(high_contrast ? 0.6f : 0.12f)};
++  mixer[ui::kColorMenuSeparator] = {wash(high_contrast ? 0.6f : 0.1f)};
++  mixer[ui::kColorMenuIcon] = {wash(high_contrast ? 1.0f : 0.72f)};
++  mixer[ui::kColorMenuIconDisabled] = {disabled};
++  mixer[ui::kColorMenuItemForeground] = {text};
++  mixer[ui::kColorMenuItemForegroundHighlighted] = {text};
++  mixer[ui::kColorMenuItemForegroundSelected] = {text};
++  mixer[ui::kColorMenuItemForegroundSecondary] = {secondary};
++  mixer[ui::kColorMenuItemForegroundDisabled] = {disabled};
++  mixer[ui::kColorMenuItemBackgroundHighlighted] = {wash(0.04f)};
++  mixer[ui::kColorMenuItemBackgroundSelected] = {selected};
++  mixer[ui::kColorMenuSelectionBackground] = {selected};
++}
++#endif
++
+ }  // namespace
+ 
+ void AddChromeColorMixers(ui::ColorProvider* provider,
+@@ -95,4 +140,8 @@
+   if (key.app_controller) {
+     key.app_controller->AddColorMixers(provider, key);
+   }
++
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  AddBayMenuColorMixer(provider, key);
++#endif
+ }
+--- a/ui/views/controls/menu/menu_config.cc
++++ b/ui/views/controls/menu/menu_config.cc
+@@ -6,6 +6,7 @@
+ 
+ #include "base/debug/dump_without_crashing.h"
+ #include "base/no_destructor.h"
++#include "build/build_config.h"
+ #include "ui/base/ui_base_features.h"
+ #include "ui/views/controls/menu/menu_controller.h"
+ #include "ui/views/controls/menu/menu_item_view.h"
+@@ -22,6 +23,24 @@
+ MenuConfig::MenuConfig() {
+   InitCommon();
+   InitPlatform();
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  // Bay's menus match its popovers: a rounded card whose rows are set in from
++  // the edge. The colors are in chrome_color_mixers.cc.
++  use_bubble_border = true;
++  use_outer_border = true;
++  // Keep submenu icons aligned with commands that can also show a check.
++  icons_in_label = true;
++  corner_radius = 12;
++  auxiliary_corner_radius = 12;
++  rounded_menu_vertical_border_size = 6;
++  menu_horizontal_border_size = 1;
++  minimum_text_item_height = 30;
++  item_corner_radius = 6;
++  item_highlight_inset = 5;
++  item_horizontal_border_padding = 8;
++  separator_height = 9;
++  separator_horizontal_border_padding = 12;
++#endif
+ }
+ 
+ MenuConfig::~MenuConfig() = default;
+--- a/ui/views/controls/menu/menu_config.h
++++ b/ui/views/controls/menu/menu_config.h
+@@ -176,6 +176,9 @@
+   // Radius of selection background on menu items.
+   int item_corner_radius = 0;
+ 
++  // Space between a menu item's edges and its selection background.
++  int item_highlight_inset = 0;
++
+   // Anchor offset for touchable menus created by a touch event.
+   int touchable_anchor_offset = 8;
+ 
+--- a/ui/views/controls/menu/menu_item_view.cc
++++ b/ui/views/controls/menu/menu_item_view.cc
+@@ -1500,12 +1500,21 @@
+     }
+     AdjustBoundsForRTLUI(&item_bounds);
+ 
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++    // A GTK theme would paint its own square highlight.
++    cc::PaintFlags flags;
++    flags.setAntiAlias(true);
++    flags.setColor(
++        GetColorProvider()->GetColor(ui::kColorMenuItemBackgroundSelected));
++    canvas->DrawRoundRect(item_bounds, config.item_corner_radius, flags);
++#else
+     ui::NativeTheme::MenuItemExtraParams menu_item_extra_params;
+     menu_item_extra_params.corner_radius = config.item_corner_radius;
+     GetNativeTheme()->Paint(
+         canvas->sk_canvas(), GetColorProvider(),
+         ui::NativeTheme::kMenuItemBackground, ui::NativeTheme::kHovered,
+         item_bounds, ui::NativeTheme::ExtraParams(menu_item_extra_params));
++#endif
+   }
+ }
+ 
+@@ -2050,7 +2059,7 @@
+ 
+ gfx::Insets MenuItemView::GetHighlightInsets() const {
+   if (!menu_item_background_.has_value()) {
+-    return gfx::Insets();
++    return gfx::Insets::VH(0, MenuConfig::instance().item_highlight_inset);
+   }
+   // Used by PaintBackground() and for positioning child menus.
+   const int horizontal_margin =
+--- a/ui/views/controls/menu/menu_separator.cc
++++ b/ui/views/controls/menu/menu_separator.cc
+@@ -87,10 +87,16 @@
+     menu_separator.color_id = menu_controller->GetSeparatorColorId();
+   }
+   menu_separator.type = type_;
++#if BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_WIN)
++  // A GTK theme would paint its own line.
++  canvas->FillRect(paint_rect,
++                   GetColorProvider()->GetColor(menu_separator.color_id));
++#else
+   GetNativeTheme()->Paint(canvas->sk_canvas(), GetColorProvider(),
+                           ui::NativeTheme::kMenuPopupSeparator,
+                           ui::NativeTheme::kNormal, GetLocalBounds(),
+                           ui::NativeTheme::ExtraParams(menu_separator));
++#endif
+ }
+ 
+ gfx::Size MenuSeparator::CalculatePreferredSize(

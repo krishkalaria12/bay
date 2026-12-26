@@ -139,6 +139,20 @@ TEST(CompositionGeometryTest, EmptyClipHidesButZeroOpacityKeepsPlacement) {
   EXPECT_FALSE(ComputePageGeometry(p, 2));
 }
 
+TEST(CompositionGeometryTest, PageReachesUnderTheFramesRoundedCorners) {
+  auto p = Placement();
+  p.corner_radii[0] = 0;
+  p.corner_radii[1] = 2;
+  p.corner_radii[2] = 20;
+  p.corner_radii[3] = 1000;
+  const auto geometry = ComputePageGeometry(p, 2);
+  ASSERT_TRUE(geometry);
+  EXPECT_FLOAT_EQ(0, geometry->corner_radii_dip[0]);
+  EXPECT_FLOAT_EQ(0, geometry->corner_radii_dip[1]);
+  EXPECT_FLOAT_EQ(8.25, geometry->corner_radii_dip[2]);
+  EXPECT_FLOAT_EQ(50, geometry->corner_radii_dip[3]);
+}
+
 TEST(CompositionBudgetTest, BoundsResourcesAndWaitsForLastReference) {
   FrameBudget budget;
   auto first = budget.TryAcquire();

@@ -65,6 +65,41 @@ pub fn copy_text(text: &str, cx: &mut gpui::App) {
     cx.write_to_clipboard(gpui::ClipboardItem::new_string(text.to_owned()));
 }
 
+/// Gives `done` what's on the clipboard: at once where the system answers at once, else (Linux) when it does.
+pub fn read_clipboard(
+    cx: &mut gpui::App,
+    done: impl FnOnce(Option<gpui::ClipboardItem>, &mut gpui::App) + 'static,
+) {
+    if let Some(item) = cx.read_from_clipboard() {
+        return done(Some(item), cx);
+    }
+    let read = cx.read_from_clipboard_async();
+    cx.spawn(async move |cx| {
+        let item = read.await.ok().flatten();
+        cx.update(|cx| done(item, cx));
+    })
+    .detach();
+}
+
+/// Pastes the clipboard into a view, as [`read_clipboard`] reads it; nothing happens when it's empty.
+pub fn paste_into<V: 'static>(
+    view: &mut V,
+    window: &mut gpui::Window,
+    cx: &mut gpui::Context<V>,
+    paste: impl FnOnce(&mut V, gpui::ClipboardItem, &mut gpui::Window, &mut gpui::Context<V>) + 'static,
+) {
+    if let Some(item) = cx.read_from_clipboard() {
+        return paste(view, item, window, cx);
+    }
+    let read = cx.read_from_clipboard_async();
+    cx.spawn_in(window, async move |view, cx| {
+        if let Some(item) = read.await.ok().flatten() {
+            let _ = view.update_in(cx, |view, window, cx| paste(view, item, window, cx));
+        }
+    })
+    .detach();
+}
+
 /// A theme colour ("#RRGGBBAA", "rgba(…)") as GPUI's; transparent for text that isn't a colour.
 #[inline]
 pub fn color(text: &str) -> gpui::Rgba {

@@ -80,6 +80,12 @@ if [[ -z "$failure" ]]; then
   fi
 fi
 
+# The ad blocker writes its compiled rules once it has started.
+if [[ -z "$failure" ]]; then
+  for ((i = 0; i < 120; i++)); do [[ -s "$data/Content Blocker/engine.dat" ]] && break; sleep 0.25; done
+  [[ -s "$data/Content Blocker/engine.dat" ]] || failure="Bay's ad blocker didn't start"
+fi
+
 # A tab's observers outliving what they observe crash the browser when the tab closes (Chromium 158's popup blocker).
 if [[ -z "$failure" ]]; then
   devtools="http://127.0.0.1:$(head -1 "$data/DevToolsActivePort" 2>/dev/null)/json"

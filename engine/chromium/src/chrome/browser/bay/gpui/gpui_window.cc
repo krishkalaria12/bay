@@ -54,6 +54,7 @@
 #include "ui/gfx/geometry/rect_conversions.h"
 #include "ui/menus/simple_menu_model.h"
 #include "ui/native_theme/native_theme.h"
+#include "ui/views/controls/menu/menu_controller.h"
 #include "ui/views/controls/menu/menu_runner.h"
 #include "ui/views/controls/textfield/textfield.h"
 #include "ui/views/controls/webview/webview.h"
@@ -61,6 +62,8 @@
 #include "ui/views/layout/fill_layout.h"
 #include "ui/views/widget/widget.h"
 #if BUILDFLAG(IS_WIN)
+#include <windows.h>
+
 #include "ui/display/win/screen_win.h"
 #include "ui/views/win/hwnd_util.h"
 #endif
@@ -178,6 +181,9 @@ class InputView final : public views::Textfield {
     SetBorder(nullptr);
     SetBackground(nullptr);
     SetAccessibleName(u"Bay");
+    // GPUI answers right clicks. Textfield's Cut and Paste menu would open
+    // over Bay's own.
+    set_context_menu_controller(nullptr);
   }
   gfx::Size GetMinimumSize() const override {
     const auto fallback = views::Textfield::GetMinimumSize();
@@ -273,11 +279,21 @@ class InputView final : public views::Textfield {
     value.modifiers = ModifiersFromEventFlags(event.flags());
     value.x = event.x();
     value.y = event.y();
-    value.delta_x =
-        static_cast<float>(event.x_offset()) / ui::MouseWheelEvent::kWheelDelta;
-    value.delta_y =
-        static_cast<float>(event.y_offset()) / ui::MouseWheelEvent::kWheelDelta;
-    value.unit = NNCORE_GPUI_WHEEL_LINES;
+    // The distance a page scrolls for the same event, so Bay's own lists keep
+    // the system's scroll speed.
+#if BUILDFLAG(IS_WIN)
+    UINT lines = 3;
+    UINT chars = 3;
+    ::SystemParametersInfo(SPI_GETWHEELSCROLLLINES, 0, &lines, 0);
+    ::SystemParametersInfo(SPI_GETWHEELSCROLLCHARS, 0, &chars, 0);
+    const float kNotch = ui::MouseWheelEvent::kWheelDelta;
+    value.delta_x = WheelDistance(event.x_offset() / kNotch, chars, width());
+    value.delta_y = WheelDistance(event.y_offset() / kNotch, lines, height());
+#else
+    value.delta_x = event.x_offset();
+    value.delta_y = event.y_offset();
+#endif
+    value.unit = NNCORE_GPUI_WHEEL_PIXELS;
     owner_->delegate_.wheel(owner_->delegate_.context, &value);
     return true;
   }
@@ -1604,6 +1620,10 @@ ui::EventDispatchDetails HostWindow::RewriteEvent(
       return DiscardEvent(continuation);
     return SendEvent(continuation, &event);
   }
+  // Context menus run independently of the menu bar. Let Views handle
+  // navigation and dismissal before GPUI can consume those keys.
+  if (views::MenuController::GetForOwnerWidget(widget_))
+    return SendEvent(continuation, &event);
   if (key.is_char()) {
     if (keys_.Follow({std::make_unique<ui::KeyEvent>(key), continuation,
                      key_focus_.epoch()}))

@@ -522,9 +522,10 @@ impl EaselPage {
 
     /// Items copied from a canvas, an image, an image file, a link or text (paste).
     fn paste(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let Some(item) = cx.read_from_clipboard() else {
-            return;
-        };
+        bay_widgets::paste_into(self, window, cx, Self::paste_item);
+    }
+
+    fn paste_item(&mut self, item: ClipboardItem, window: &mut Window, cx: &mut Context<Self>) {
         for entry in item.entries() {
             match entry {
                 ClipboardEntry::String(s) => {
@@ -644,6 +645,8 @@ impl EaselPage {
         let (dx, dy) = (f64::from(f32::from(delta.x)), f64::from(f32::from(delta.y)));
         if event.modifiers.secondary(cx) || event.modifiers.alt {
             let at = self.local(event.position);
+            // A wheel's notch is one long step, where a trackpad sends many short ones.
+            let dy = dy.clamp(-20., 20.);
             self.editor.zoom_by((dy * 0.01).exp(), Some(at));
         } else {
             self.editor.scroll(Point::new(-dx, -dy));

@@ -50,6 +50,8 @@ chromium win,linux chromium-extension-install-prompt-webui.patch
 chromium win,linux chromium-display-media-picker-webui.patch
 chromium win,linux chromium-context-search-webui.patch
 chromium win,linux chromium-context-menu-items-webui.patch
+# Every native menu, Bay's own and Chrome's page and tab menus, drawn like Bay's popovers.
+chromium win,linux chromium-bay-menu-style.patch
 chromium win,linux chromium-chrome-dialogs-webui.patch
 chromium win,linux chromium-bay-document-file-drop.patch
 chromium all chromium-extension-updates.patch

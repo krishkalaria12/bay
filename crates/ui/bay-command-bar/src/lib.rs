@@ -344,7 +344,7 @@ impl CommandBar {
         self.refresh_typed(cx);
     }
 
-    fn is_open(&self, cx: &App) -> bool {
+    pub fn is_open(&self, cx: &App) -> bool {
         self.host
             .store(cx)
             .window_ui
