@@ -8,6 +8,7 @@
 use std::collections::{HashMap, HashSet};
 
 use bay_state::Browser;
+use indexmap::IndexMap;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
@@ -202,7 +203,6 @@ struct TrackedTab {
     window_id: String,
     space_id: String,
     url: String,
-    title: String,
     pinned: bool,
     unloaded: bool,
 }
@@ -214,11 +214,11 @@ pub struct StoreEventTracker {
     initialized: bool,
     focused_window_id: Option<String>,
     windows: HashMap<String, TrackedWindow>,
-    tabs: HashMap<String, TrackedTab>,
+    tabs: IndexMap<String, TrackedTab>,
     splits: HashSet<String>,
     peeks: HashSet<String>,
     downloads: HashMap<String, String>,
-    settings_hash: Option<String>,
+    settings: Option<Map<String, Value>>,
 }
 
 impl StoreEventTracker {
@@ -243,63 +243,62 @@ impl StoreEventTracker {
 
     fn capture(&mut self, b: &Browser, emit: bool) -> Vec<LifecycleEvent> {
         let mut events = Vec::new();
+        let mut has_incognito_window = false;
 
-        // 1. Public windows + focus + space switches + active tab switches.
-        let mut next_windows: HashMap<String, TrackedWindow> = HashMap::new();
+        // 1. Public windows + focus + space switches + active tab switches (in place).
+        let mut seen_public_windows = 0usize;
         for (wid, w) in &b.windows {
-            if !is_public_window(b, wid) {
+            if w.incognito {
+                has_incognito_window = true;
                 continue;
             }
-            let active_tab_id = w.active_tab_ids.get(&w.space_id).cloned();
+            seen_public_windows += 1;
+            let active_tab_id = w.active_tab_ids.get(&w.space_id).map(String::as_str);
             let small = w.kind.as_deref() == Some("small");
-            next_windows.insert(
-                wid.clone(),
-                TrackedWindow {
-                    space_id: w.space_id.clone(),
-                    active_tab_id,
-                    small,
-                },
-            );
-        }
-
-        let next_focused =
-            b.ui.focused_window_id
-                .as_deref()
-                .filter(|wid| is_public_window(b, wid))
-                .map(str::to_owned);
-
-        if emit {
-            for (wid, nw) in &next_windows {
-                match self.windows.get(wid) {
-                    None => {
+            match self.windows.get_mut(wid) {
+                None => {
+                    if emit {
                         events.push(LifecycleEvent::new(
                             "window.opened",
                             json!({
                                 "windowId": wid,
-                                "spaceId": nw.space_id,
-                                "small": nw.small,
+                                "spaceId": w.space_id,
+                                "small": small,
                             }),
                         ));
-                        if nw.small {
+                        if small {
                             events.push(LifecycleEvent::new(
                                 "littleBay.opened",
-                                json!({ "windowId": wid, "spaceId": nw.space_id }),
+                                json!({ "windowId": wid, "spaceId": w.space_id }),
                             ));
                         }
                     }
-                    Some(prev) => {
-                        if prev.space_id != nw.space_id && !is_private_space_id(&nw.space_id) {
+                    self.windows.insert(
+                        wid.clone(),
+                        TrackedWindow {
+                            space_id: w.space_id.clone(),
+                            active_tab_id: active_tab_id.map(str::to_owned),
+                            small,
+                        },
+                    );
+                }
+                Some(prev) => {
+                    if prev.space_id != w.space_id {
+                        if emit && !is_private_space_id(&w.space_id) {
                             events.push(LifecycleEvent::new(
                                 "space.switched",
                                 json!({
                                     "windowId": wid,
                                     "previousSpaceId": prev.space_id,
-                                    "spaceId": nw.space_id,
+                                    "spaceId": w.space_id,
                                 }),
                             ));
                         }
-                        if prev.active_tab_id != nw.active_tab_id
-                            && let Some(tid) = nw.active_tab_id.as_deref()
+                        prev.space_id.clone_from(&w.space_id);
+                    }
+                    if prev.active_tab_id.as_deref() != active_tab_id {
+                        if emit
+                            && let Some(tid) = active_tab_id
                             && let Some(tab) = b.tabs.get(tid)
                             && is_public_tab(b, tab)
                         {
@@ -308,130 +307,182 @@ impl StoreEventTracker {
                                 json!({
                                     "tabId": tid,
                                     "windowId": wid,
-                                    "spaceId": nw.space_id,
+                                    "spaceId": w.space_id,
                                     "url": tab.url,
                                     "title": tab.title,
                                 }),
                             ));
                         }
+                        prev.active_tab_id = active_tab_id.map(str::to_owned);
                     }
+                    prev.small = small;
                 }
             }
-            for wid in self.windows.keys() {
-                if !next_windows.contains_key(wid) {
+        }
+        if self.windows.len() > seen_public_windows {
+            self.windows.retain(|wid, _| {
+                let still_public = is_public_window(b, wid);
+                if !still_public && emit {
                     events.push(LifecycleEvent::new(
                         "window.closed",
                         json!({ "windowId": wid }),
                     ));
                 }
-            }
-            if next_focused != self.focused_window_id
-                && let Some(wid) = next_focused.as_deref()
-            {
+                still_public
+            });
+        }
+
+        let next_focused =
+            b.ui.focused_window_id
+                .as_deref()
+                .filter(|wid| is_public_window(b, wid));
+        if next_focused != self.focused_window_id.as_deref() {
+            if emit && let Some(wid) = next_focused {
                 events.push(LifecycleEvent::new(
                     "window.focused",
                     json!({ "windowId": wid }),
                 ));
             }
+            self.focused_window_id = next_focused.map(str::to_owned);
         }
-        self.windows = next_windows;
-        self.focused_window_id = next_focused;
 
-        // 2. Public tabs: opened, closed, navigated, moved, pin added/removed, idle/resumed.
-        let mut next_tabs: HashMap<String, TrackedTab> = HashMap::new();
+        // 2. Public tabs: diff in place using index-aligned O(1) lookups into `self.tabs`
+        //    so steady-state updates (title, favicon, loading) do zero allocations and zero hashing.
+        let mut seen_public_tabs = 0usize;
         for (tid, t) in &b.tabs {
-            if !is_public_tab(b, t) {
+            let public = if has_incognito_window {
+                is_public_tab(b, t)
+            } else {
+                !is_private_space_id(&t.space_id)
+            };
+            if !public {
                 continue;
             }
-            next_tabs.insert(
-                tid.clone(),
-                TrackedTab {
-                    window_id: t.window_id.clone(),
-                    space_id: t.space_id.clone(),
-                    url: t.url.clone(),
-                    title: t.title.clone(),
-                    pinned: t.pinned || t.pinned_row == Some(true),
-                    unloaded: t.unloaded == Some(true),
-                },
-            );
-        }
-        if emit {
-            for (tid, nt) in &next_tabs {
-                match self.tabs.get(tid) {
-                    None => {
+            let idx = seen_public_tabs;
+            seen_public_tabs += 1;
+            let pinned = t.pinned || t.pinned_row == Some(true);
+            let unloaded = t.unloaded == Some(true);
+            let aligned = self
+                .tabs
+                .get_index(idx)
+                .is_some_and(|(existing_id, _)| existing_id == tid);
+            let prev = if aligned {
+                self.tabs.get_index_mut(idx).map(|(_, v)| v)
+            } else {
+                self.tabs.get_mut(tid)
+            };
+            match prev {
+                None => {
+                    if emit {
                         events.push(LifecycleEvent::new(
                             "tab.opened",
                             json!({
                                 "tabId": tid,
-                                "windowId": nt.window_id,
-                                "spaceId": nt.space_id,
-                                "url": nt.url,
-                                "title": nt.title,
+                                "windowId": t.window_id,
+                                "spaceId": t.space_id,
+                                "url": t.url,
+                                "title": t.title,
                             }),
                         ));
                     }
-                    Some(prev) => {
-                        if prev.url != nt.url {
+                    self.tabs.insert(
+                        tid.clone(),
+                        TrackedTab {
+                            window_id: t.window_id.clone(),
+                            space_id: t.space_id.clone(),
+                            url: t.url.clone(),
+                            pinned,
+                            unloaded,
+                        },
+                    );
+                }
+                Some(prev) => {
+                    if prev.url != t.url {
+                        if emit {
                             events.push(LifecycleEvent::new(
                                 "tab.navigated",
                                 json!({
                                     "tabId": tid,
-                                    "windowId": nt.window_id,
-                                    "spaceId": nt.space_id,
+                                    "windowId": t.window_id,
+                                    "spaceId": t.space_id,
                                     "previousUrl": prev.url,
-                                    "url": nt.url,
-                                    "title": nt.title,
+                                    "url": t.url,
+                                    "title": t.title,
                                 }),
                             ));
                         }
-                        if prev.window_id != nt.window_id || prev.space_id != nt.space_id {
+                        prev.url.clone_from(&t.url);
+                    }
+                    if prev.window_id != t.window_id || prev.space_id != t.space_id {
+                        if emit {
                             events.push(LifecycleEvent::new(
                                 "tab.moved",
                                 json!({
                                     "tabId": tid,
                                     "previousWindowId": prev.window_id,
-                                    "windowId": nt.window_id,
+                                    "windowId": t.window_id,
                                     "previousSpaceId": prev.space_id,
-                                    "spaceId": nt.space_id,
+                                    "spaceId": t.space_id,
                                 }),
                             ));
                         }
-                        if !prev.pinned && nt.pinned {
-                            events.push(LifecycleEvent::new(
-                                "pin.added",
-                                json!({
-                                    "tabId": tid,
-                                    "spaceId": nt.space_id,
-                                    "url": nt.url,
-                                    "title": nt.title,
-                                }),
-                            ));
-                        } else if prev.pinned && !nt.pinned {
-                            events.push(LifecycleEvent::new(
-                                "pin.removed",
-                                json!({
-                                    "tabId": tid,
-                                    "spaceId": nt.space_id,
-                                    "url": nt.url,
-                                }),
-                            ));
+                        prev.window_id.clone_from(&t.window_id);
+                        prev.space_id.clone_from(&t.space_id);
+                    }
+                    if prev.pinned != pinned {
+                        if emit {
+                            if pinned {
+                                events.push(LifecycleEvent::new(
+                                    "pin.added",
+                                    json!({
+                                        "tabId": tid,
+                                        "spaceId": t.space_id,
+                                        "url": t.url,
+                                        "title": t.title,
+                                    }),
+                                ));
+                            } else {
+                                events.push(LifecycleEvent::new(
+                                    "pin.removed",
+                                    json!({
+                                        "tabId": tid,
+                                        "spaceId": t.space_id,
+                                        "url": t.url,
+                                    }),
+                                ));
+                            }
                         }
-                        if !prev.unloaded && nt.unloaded {
-                            events.push(LifecycleEvent::new(
-                                "tab.idle",
-                                json!({ "tabId": tid, "spaceId": nt.space_id }),
-                            ));
-                        } else if prev.unloaded && !nt.unloaded {
-                            events.push(LifecycleEvent::new(
-                                "tab.resumed",
-                                json!({ "tabId": tid, "spaceId": nt.space_id }),
-                            ));
+                        prev.pinned = pinned;
+                    }
+                    if prev.unloaded != unloaded {
+                        if emit {
+                            if unloaded {
+                                events.push(LifecycleEvent::new(
+                                    "tab.idle",
+                                    json!({ "tabId": tid, "spaceId": t.space_id }),
+                                ));
+                            } else {
+                                events.push(LifecycleEvent::new(
+                                    "tab.resumed",
+                                    json!({ "tabId": tid, "spaceId": t.space_id }),
+                                ));
+                            }
                         }
+                        prev.unloaded = unloaded;
                     }
                 }
             }
-            for (tid, prev) in &self.tabs {
-                if !next_tabs.contains_key(tid) {
+        }
+        if self.tabs.len() > seen_public_tabs {
+            self.tabs.retain(|tid, prev| {
+                let still_public = b.tabs.get(tid).is_some_and(|t| {
+                    if has_incognito_window {
+                        is_public_tab(b, t)
+                    } else {
+                        !is_private_space_id(&t.space_id)
+                    }
+                });
+                if !still_public && emit {
                     events.push(LifecycleEvent::new(
                         "tab.closed",
                         json!({
@@ -442,121 +493,164 @@ impl StoreEventTracker {
                         }),
                     ));
                 }
-            }
+                still_public
+            });
         }
-        self.tabs = next_tabs;
 
-        // 3. Splits.
-        let mut next_splits: HashSet<String> = HashSet::new();
-        for (sid, split) in &b.splits {
-            let public = split
-                .tab_ids
-                .iter()
-                .all(|tid| b.tabs.get(tid).is_some_and(|t| is_public_tab(b, t)));
-            if public {
-                next_splits.insert(sid.clone());
-            }
-        }
-        if emit {
-            for sid in &next_splits {
-                if !self.splits.contains(sid)
-                    && let Some(split) = b.splits.get(sid)
-                {
-                    events.push(LifecycleEvent::new(
-                        "split.created",
-                        json!({ "splitId": sid, "tabIds": split.tab_ids }),
-                    ));
+        // 3. Splits (in place).
+        if !b.splits.is_empty() || !self.splits.is_empty() {
+            let mut seen_public_splits = 0usize;
+            for (sid, split) in &b.splits {
+                let public = split.tab_ids.iter().all(|tid| {
+                    b.tabs.get(tid).is_some_and(|t| {
+                        if has_incognito_window {
+                            is_public_tab(b, t)
+                        } else {
+                            !is_private_space_id(&t.space_id)
+                        }
+                    })
+                });
+                if !public {
+                    continue;
+                }
+                seen_public_splits += 1;
+                if !self.splits.contains(sid) {
+                    if emit {
+                        events.push(LifecycleEvent::new(
+                            "split.created",
+                            json!({ "splitId": sid, "tabIds": split.tab_ids }),
+                        ));
+                    }
+                    self.splits.insert(sid.clone());
                 }
             }
-            for sid in &self.splits {
-                if !next_splits.contains(sid) {
-                    events.push(LifecycleEvent::new(
-                        "split.closed",
-                        json!({ "splitId": sid }),
-                    ));
-                }
+            if self.splits.len() > seen_public_splits {
+                self.splits.retain(|sid| {
+                    let still_public = b.splits.get(sid).is_some_and(|split| {
+                        split.tab_ids.iter().all(|tid| {
+                            b.tabs.get(tid).is_some_and(|t| {
+                                if has_incognito_window {
+                                    is_public_tab(b, t)
+                                } else {
+                                    !is_private_space_id(&t.space_id)
+                                }
+                            })
+                        })
+                    });
+                    if !still_public && emit {
+                        events.push(LifecycleEvent::new(
+                            "split.closed",
+                            json!({ "splitId": sid }),
+                        ));
+                    }
+                    still_public
+                });
             }
         }
-        self.splits = next_splits;
 
-        // 4. Peeks (keyed by window_id).
-        let mut next_peeks: HashSet<String> = HashSet::new();
-        for (wid, peek) in &b.peeks {
-            if is_public_window(b, wid) {
-                next_peeks.insert(peek.tab_id.clone());
-            }
-        }
-        if emit {
+        // 4. Peeks (keyed by window_id, in place).
+        if !b.peeks.is_empty() || !self.peeks.is_empty() {
+            let mut seen_public_peeks = 0usize;
             for (wid, peek) in &b.peeks {
-                if is_public_window(b, wid) && !self.peeks.contains(&peek.tab_id) {
-                    let url = b
-                        .tabs
-                        .get(&peek.tab_id)
-                        .map(|t| t.url.as_str())
-                        .unwrap_or("");
-                    events.push(LifecycleEvent::new(
-                        "peek.opened",
-                        json!({
-                            "peekId": peek.tab_id,
-                            "windowId": wid,
-                            "fromTabId": peek.from_id,
-                            "url": url,
-                        }),
-                    ));
+                if !is_public_window(b, wid) {
+                    continue;
+                }
+                seen_public_peeks += 1;
+                if !self.peeks.contains(&peek.tab_id) {
+                    if emit {
+                        let url = b
+                            .tabs
+                            .get(&peek.tab_id)
+                            .map(|t| t.url.as_str())
+                            .unwrap_or("");
+                        events.push(LifecycleEvent::new(
+                            "peek.opened",
+                            json!({
+                                "peekId": peek.tab_id,
+                                "windowId": wid,
+                                "fromTabId": peek.from_id,
+                                "url": url,
+                            }),
+                        ));
+                    }
+                    self.peeks.insert(peek.tab_id.clone());
                 }
             }
-            for pid in &self.peeks {
-                if !next_peeks.contains(pid) {
-                    events.push(LifecycleEvent::new("peek.closed", json!({ "peekId": pid })));
-                }
+            if self.peeks.len() > seen_public_peeks {
+                let current: HashSet<&str> = b
+                    .peeks
+                    .iter()
+                    .filter(|(wid, _)| is_public_window(b, wid))
+                    .map(|(_, peek)| peek.tab_id.as_str())
+                    .collect();
+                self.peeks.retain(|pid| {
+                    let still_open = current.contains(pid.as_str());
+                    if !still_open && emit {
+                        events.push(LifecycleEvent::new("peek.closed", json!({ "peekId": pid })));
+                    }
+                    still_open
+                });
             }
         }
-        self.peeks = next_peeks;
 
-        // 5. Downloads.
-        let mut next_downloads: HashMap<String, String> = HashMap::new();
-        for dl in &b.downloads {
-            if dl.profile.as_deref().is_some_and(is_private_space_id) {
-                continue;
-            }
-            next_downloads.insert(dl.id.clone(), dl.state.clone());
-            if emit {
-                match self.downloads.get(&dl.id) {
+        // 5. Downloads (in place).
+        if !b.downloads.is_empty() || !self.downloads.is_empty() {
+            let mut seen_public_downloads = 0usize;
+            for dl in &b.downloads {
+                if dl.profile.as_deref().is_some_and(is_private_space_id) {
+                    continue;
+                }
+                seen_public_downloads += 1;
+                match self.downloads.get_mut(&dl.id) {
                     None => {
-                        events.push(LifecycleEvent::new(
-                            "download.started",
-                            json!({
-                                "downloadId": dl.id,
-                                "filename": dl.filename,
-                                "url": dl.url,
-                                "state": dl.state,
-                            }),
-                        ));
+                        if emit {
+                            events.push(LifecycleEvent::new(
+                                "download.started",
+                                json!({
+                                    "downloadId": dl.id,
+                                    "filename": dl.filename,
+                                    "url": dl.url,
+                                    "state": dl.state,
+                                }),
+                            ));
+                        }
+                        self.downloads.insert(dl.id.clone(), dl.state.clone());
                     }
-                    Some(prev_state)
-                        if prev_state != &dl.state && crate::downloads::is_finished(dl) =>
-                    {
-                        events.push(LifecycleEvent::new(
-                            "download.completed",
-                            json!({
-                                "downloadId": dl.id,
-                                "filename": dl.filename,
-                                "url": dl.url,
-                            }),
-                        ));
+                    Some(prev_state) => {
+                        if prev_state != &dl.state {
+                            if emit && crate::downloads::is_finished(dl) {
+                                events.push(LifecycleEvent::new(
+                                    "download.completed",
+                                    json!({
+                                        "downloadId": dl.id,
+                                        "filename": dl.filename,
+                                        "url": dl.url,
+                                    }),
+                                ));
+                            }
+                            prev_state.clone_from(&dl.state);
+                        }
                     }
-                    _ => {}
                 }
             }
+            if self.downloads.len() > seen_public_downloads {
+                let current: HashSet<&str> = b
+                    .downloads
+                    .iter()
+                    .filter(|dl| !dl.profile.as_deref().is_some_and(is_private_space_id))
+                    .map(|dl| dl.id.as_str())
+                    .collect();
+                self.downloads.retain(|id, _| current.contains(id.as_str()));
+            }
         }
-        self.downloads = next_downloads;
 
-        // 6. Settings changed.
-        let settings_str = serde_json::to_string(&b.settings.0).ok();
-        if emit && settings_str != self.settings_hash {
-            events.push(LifecycleEvent::new("settings.changed", json!({})));
+        // 6. Settings changed (direct Map equality — zero JSON serialization when unchanged).
+        if self.settings.as_ref() != Some(&b.settings.0) {
+            if emit {
+                events.push(LifecycleEvent::new("settings.changed", json!({})));
+            }
+            self.settings = Some(b.settings.0.clone());
         }
-        self.settings_hash = settings_str;
 
         events
     }
@@ -639,6 +733,112 @@ mod tests {
         browser.pin_tabs(std::slice::from_ref(&tid), true);
         let events_pin = tracker.diff(&browser);
         assert!(events_pin.iter().any(|e| e.event == "pin.added"));
+    }
+
+    #[test]
+    fn store_tracker_in_place_diff_tracks_all_mutations_and_skips_noops() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let w1 = b.create_window(bay_state::store::CreateWindow {
+            url: Some("https://one.test/a".into()),
+            ..Default::default()
+        });
+        let t1 = b.view_tab_ids(&w1, None)[0].clone();
+        let t2 = b
+            .new_tab(
+                &w1,
+                bay_state::store::NewTab {
+                    url: Some("https://two.test/b".into()),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        let t3 = b
+            .new_tab(
+                &w1,
+                bay_state::store::NewTab {
+                    url: Some("https://three.test/c".into()),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+
+        let mut tracker = StoreEventTracker::new();
+        tracker.seed(&b);
+
+        // Title-only edit and unchanged settings produce ZERO events.
+        b.update_tab(
+            &t2,
+            bay_state::store::TabPatch {
+                title: Some("New Title".into()),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(tracker.diff(&b).is_empty());
+
+        // URL navigation + idle + unpin/pin + settings change.
+        b.update_tab(
+            &t2,
+            bay_state::store::TabPatch {
+                url: Some("https://two.test/next".into()),
+                unloaded: Some(Some(true)),
+                ..Default::default()
+            },
+            None,
+        );
+        b.update_settings([("newTabPosition".into(), json!("bottom"))]);
+        let evs = tracker.diff(&b);
+        assert!(evs.iter().any(|e| e.event == "tab.navigated"
+            && e.payload["previousUrl"] == "https://two.test/b"
+            && e.payload["url"] == "https://two.test/next"));
+        assert!(
+            evs.iter()
+                .any(|e| e.event == "tab.idle" && e.payload["tabId"] == t2)
+        );
+        assert!(evs.iter().any(|e| e.event == "settings.changed"));
+
+        // Second diff with no further changes emits nothing (settings didn't change again).
+        assert!(tracker.diff(&b).is_empty());
+
+        // Close middle tab (shifts IndexMap positions) then navigate remaining tab.
+        b.close_tab(&t2);
+        let evs = tracker.diff(&b);
+        assert!(
+            evs.iter()
+                .any(|e| e.event == "tab.closed" && e.payload["tabId"] == t2)
+        );
+
+        b.update_tab(
+            &t3,
+            bay_state::store::TabPatch {
+                url: Some("https://three.test/moved".into()),
+                ..Default::default()
+            },
+            None,
+        );
+        let evs = tracker.diff(&b);
+        assert!(
+            evs.iter()
+                .any(|e| e.event == "tab.navigated" && e.payload["tabId"] == t3)
+        );
+
+        // Split created and closed.
+        let sid = b
+            .create_split(&[t1.clone(), t3.clone()], "horizontal")
+            .unwrap();
+        let evs = tracker.diff(&b);
+        assert!(
+            evs.iter()
+                .any(|e| e.event == "split.created" && e.payload["splitId"] == sid)
+        );
+        b.separate_split(&sid);
+        let evs = tracker.diff(&b);
+        assert!(
+            evs.iter()
+                .any(|e| e.event == "split.closed" && e.payload["splitId"] == sid)
+        );
     }
 
     #[cfg(unix)]

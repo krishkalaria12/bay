@@ -106,21 +106,201 @@ pub fn keep_alive_reason(b: &Browser, id: &str) -> Option<&'static str> {
     None
 }
 
+/// Zero-allocation host match for `Settings › awake sites`: exact host or subdomain.
+fn host_matches_awake_site(host: &str, site: &str) -> bool {
+    host == site
+        || (host.len() > site.len()
+            && host.ends_with(site)
+            && host.as_bytes()[host.len() - site.len() - 1] == b'.')
+}
+
+/// Fast-path borrowed host extraction for standard lowercase ASCII `http(s)://` URLs without
+/// userinfo, port, IPv6 brackets, or whitespace; matches `bay_core::input::url::host_of` exactly
+/// (including stripping a leading `www.`). Returns `None` to fall back to `host_of`.
+fn borrowed_http_host(url: &str) -> Option<&str> {
+    let rest = url
+        .strip_prefix("https://")
+        .or_else(|| url.strip_prefix("http://"))?;
+    let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
+    let authority = &rest[..end];
+    if authority.is_empty()
+        || authority.bytes().any(|b| {
+            b == b'@'
+                || b == b':'
+                || b == b'['
+                || b.is_ascii_uppercase()
+                || b.is_ascii_whitespace()
+                || !b.is_ascii()
+        })
+    {
+        return None;
+    }
+    Some(authority.strip_prefix("www.").unwrap_or(authority))
+}
+
+enum AwakeSites<'a> {
+    Empty,
+    Small(Vec<&'a str>),
+    Set(HashSet<&'a str>),
+}
+
+impl<'a> AwakeSites<'a> {
+    fn from_browser(b: &'a Browser) -> Self {
+        let Some(sites) = b.settings.value("awakeSites").and_then(|v| v.as_array()) else {
+            return Self::Empty;
+        };
+        if sites.is_empty() {
+            return Self::Empty;
+        }
+        if sites.len() <= 4 {
+            let list: Vec<&str> = sites.iter().filter_map(|s| s.as_str()).collect();
+            if list.is_empty() {
+                Self::Empty
+            } else {
+                Self::Small(list)
+            }
+        } else {
+            let set: HashSet<&str> = sites.iter().filter_map(|s| s.as_str()).collect();
+            if set.is_empty() {
+                Self::Empty
+            } else {
+                Self::Set(set)
+            }
+        }
+    }
+
+    fn matches_host(&self, host: &str) -> bool {
+        if host.is_empty() {
+            return false;
+        }
+        match self {
+            Self::Empty => false,
+            Self::Small(sites) => sites.iter().any(|s| host_matches_awake_site(host, s)),
+            Self::Set(sites) => {
+                if sites.contains(host) {
+                    return true;
+                }
+                let bytes = host.as_bytes();
+                for (i, &byte) in bytes.iter().enumerate() {
+                    if byte == b'.' && sites.contains(&host[i + 1..]) {
+                        return true;
+                    }
+                }
+                false
+            }
+        }
+    }
+
+    fn matches_url(&self, url: &str) -> bool {
+        if matches!(self, Self::Empty) {
+            return false;
+        }
+        if let Some(host) = borrowed_http_host(url) {
+            return self.matches_host(host);
+        }
+        let host = bay_core::input::url::host_of(url);
+        self.matches_host(&host)
+    }
+}
+
+/// Pre-indexed sweep lookup tables built once per `candidates` / `freeze_candidates` / `next_freeze_due`
+/// call to avoid O(L × (G + S + D + A)) nested scans across loaded tabs.
+struct SweepIndex<'a> {
+    split_tabs: HashSet<&'a str>,
+    active_download_urls: HashSet<&'a str>,
+    pinned_group_tabs: HashSet<&'a str>,
+    awake: AwakeSites<'a>,
+}
+
+impl<'a> SweepIndex<'a> {
+    fn new(b: &'a Browser, include_pinned_groups: bool) -> Self {
+        let split_tabs = if b.splits.is_empty() {
+            HashSet::new()
+        } else {
+            b.splits
+                .values()
+                .flat_map(|s| s.tab_ids.iter().map(String::as_str))
+                .collect()
+        };
+        let active_download_urls = if b.downloads.is_empty() {
+            HashSet::new()
+        } else {
+            b.downloads
+                .iter()
+                .filter(|d| d.state == "downloading")
+                .filter_map(|d| d.tab_url.as_deref())
+                .collect()
+        };
+        let pinned_group_tabs = if !include_pinned_groups || b.groups.is_empty() {
+            HashSet::new()
+        } else {
+            b.groups
+                .values()
+                .filter(|g| g.pinned)
+                .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+                .collect()
+        };
+        let awake = AwakeSites::from_browser(b);
+        Self {
+            split_tabs,
+            active_download_urls,
+            pinned_group_tabs,
+            awake,
+        }
+    }
+
+    fn in_pinned_container(&self, tab: &bay_state::model::Tab) -> bool {
+        tab.pinned_page() || self.pinned_group_tabs.contains(tab.id.as_str())
+    }
+
+    fn has_keep_alive_reason(&self, b: &Browser, id: &str, tab: &bay_state::model::Tab) -> bool {
+        if tab.url.is_empty() || bay_state::model::internal_page_of(&tab.url).is_some() {
+            return true;
+        }
+        if tab.peek_of.is_some() || tab.new_tab_history.is_some() {
+            return true;
+        }
+        if let Some(live) = b.live.get(id)
+            && (live.playing_audio || live.is_loading)
+        {
+            return true;
+        }
+        if !self.split_tabs.is_empty() && self.split_tabs.contains(id) {
+            return true;
+        }
+        if !self.active_download_urls.is_empty()
+            && self.active_download_urls.contains(tab.url.as_str())
+        {
+            return true;
+        }
+        if b.tab_engine_str(id) == bay_state::store::WEBKIT {
+            return true;
+        }
+        false
+    }
+}
+
 /// Whether the site is kept awake (Settings › awake sites): its host, or one it's under.
 pub fn site_kept_awake(b: &Browser, url: &str) -> bool {
-    let host = bay_core::input::url::host_of(url);
-    if host.is_empty() {
+    let Some(sites) = b.settings.value("awakeSites").and_then(|v| v.as_array()) else {
+        return false;
+    };
+    if sites.is_empty() {
         return false;
     }
-    b.settings
-        .value("awakeSites")
-        .and_then(|v| v.as_array())
-        .is_some_and(|sites| {
-            sites
+    if let Some(host) = borrowed_http_host(url) {
+        return !host.is_empty()
+            && sites
                 .iter()
                 .filter_map(|s| s.as_str())
-                .any(|s| host == s || host.ends_with(&format!(".{s}")))
-        })
+                .any(|s| host_matches_awake_site(host, s));
+    }
+    let host = bay_core::input::url::host_of(url);
+    !host.is_empty()
+        && sites
+            .iter()
+            .filter_map(|s| s.as_str())
+            .any(|s| host_matches_awake_site(&host, s))
 }
 
 /// Rechecks the current protections after the page answers its unsaved-input check.
@@ -245,13 +425,13 @@ impl Lifecycle {
             if top.len() < count {
                 let pos = top
                     .iter()
-                    .position(|(_, prev)| at > *prev)
+                    .position(|(_, prev)| at.total_cmp(prev).is_gt())
                     .unwrap_or(top.len());
                 top.insert(pos, (t.id.as_str(), at));
-            } else if at > top[count - 1].1 {
+            } else if at.total_cmp(&top[count - 1].1).is_gt() {
                 let pos = top
                     .iter()
-                    .position(|(_, prev)| at > *prev)
+                    .position(|(_, prev)| at.total_cmp(prev).is_gt())
                     .unwrap_or(count - 1);
                 top.pop();
                 top.insert(pos, (t.id.as_str(), at));
@@ -267,20 +447,23 @@ impl Lifecycle {
         id: &str,
         recent: &HashSet<&str>,
         shown: &HashSet<String>,
+        index: &SweepIndex<'_>,
     ) -> bool {
-        let Some(t) = b.tabs.get(id) else {
-            return false;
-        };
         if shown.contains(id)
             || self.discarded.contains(id)
             || self.kept_awake.contains(id)
             || self.frozen.contains(id)
             || recent.contains(id)
-            || site_kept_awake(b, &t.url)
         {
             return false;
         }
-        keep_alive_reason(b, id).is_none() && media.keep_alive_reason(id).is_none()
+        let Some(t) = b.tabs.get(id) else {
+            return false;
+        };
+        if index.awake.matches_url(&t.url) || index.has_keep_alive_reason(b, id, t) {
+            return false;
+        }
+        media.keep_alive_reason(id).is_none()
     }
 
     /// Hidden loaded tabs past the recent few that have been out of sight long enough to freeze.
@@ -296,14 +479,14 @@ impl Lifecycle {
         }
         let shown = shown_tabs(b);
         let recent = Self::recent_ids(b, FREEZE_RECENT);
+        let index = SweepIndex::new(b, false);
         loaded
             .iter()
             .filter(|id| {
-                self.freeze_eligible(b, media, id, &recent, &shown)
-                    && self
-                        .hidden_wall_at
-                        .get(*id)
-                        .is_some_and(|at| now - at >= FREEZE_AFTER_MS)
+                self.hidden_wall_at
+                    .get(*id)
+                    .is_some_and(|at| now - at >= FREEZE_AFTER_MS)
+                    && self.freeze_eligible(b, media, id, &recent, &shown, &index)
             })
             .cloned()
             .collect()
@@ -323,15 +506,24 @@ impl Lifecycle {
         }
         let shown = shown_tabs(b);
         let recent = Self::recent_ids(b, FREEZE_RECENT);
-        loaded
-            .iter()
-            .filter(|id| self.freeze_eligible(b, media, id, &recent, &shown))
-            .filter_map(|id| {
-                self.hidden_wall_at
-                    .get(id)
-                    .map(|at| (at + FREEZE_AFTER_MS).max(now))
-            })
-            .reduce(f64::min)
+        let index = SweepIndex::new(b, false);
+        let mut best: Option<f64> = None;
+        for id in loaded {
+            let Some(&at) = self.hidden_wall_at.get(id) else {
+                continue;
+            };
+            let due = (at + FREEZE_AFTER_MS).max(now);
+            if best.is_some_and(|b_due| due >= b_due) {
+                continue;
+            }
+            if self.freeze_eligible(b, media, id, &recent, &shown, &index) {
+                best = Some(due);
+                if due <= now {
+                    break;
+                }
+            }
+        }
+        best
     }
 
     /// Visibility from the latest track_shown pass, including splits and peeks.
@@ -346,6 +538,9 @@ impl Lifecycle {
 
     /// The tabs to try putting to sleep now, oldest out of sight first, at most a sweep's worth (sweep).
     pub fn candidates(&self, b: &Browser, loaded: &[String], now: f64) -> Vec<String> {
+        if loaded.is_empty() {
+            return Vec::new();
+        }
         let (mut idle_ms, mut recent) = policy_for(self.system.physical_memory);
         match self.system.pressure {
             Pressure::Critical => {
@@ -358,48 +553,48 @@ impl Lifecycle {
             }
             Pressure::Normal => {}
         }
-        let mut by_recent: Vec<&bay_state::model::Tab> =
-            b.tabs.values().filter(|t| !t.url.is_empty()).collect();
-        by_recent.sort_by(|a, c| c.last_active_at.0.total_cmp(&a.last_active_at.0));
-        let recent: HashSet<&str> = by_recent
-            .iter()
-            .take(recent)
-            .map(|t| t.id.as_str())
-            .collect();
+        let recent = Self::recent_ids(b, recent);
         let shown = shown_tabs(b);
+        let index = SweepIndex::new(b, true);
         let clock = self.active_clock(now);
-        let mut out: Vec<String> = loaded
+        // Collect cheap-filtered candidates and sort oldest-first so we only run host/engine checks
+        // until we have `PER_SWEEP` eligible tabs.
+        let mut ranked: Vec<(f64, &str)> = loaded
             .iter()
-            .filter(|id| {
-                let Some(t) = b.tabs.get(*id) else {
-                    return false;
-                };
-                if t.kept == Some(true)
-                    || b.in_pinned_container(id)
-                    || shown.contains(*id)
-                    || self.discarded.contains(*id)
+            .filter_map(|id| {
+                let id_str = id.as_str();
+                if shown.contains(id_str)
+                    || self.discarded.contains(id_str)
+                    || self.kept_awake.contains(id_str)
+                    || recent.contains(id_str)
                 {
-                    return false;
+                    return None;
                 }
-                if self.kept_awake.contains(*id) || site_kept_awake(b, &t.url) {
-                    return false;
+                let at = self.hidden_at.get(id_str).copied().unwrap_or(clock);
+                if clock - at < idle_ms {
+                    return None;
                 }
-                let idle = clock - self.hidden_at.get(*id).copied().unwrap_or(clock);
-                if recent.contains(id.as_str()) || idle < idle_ms {
-                    return false;
-                }
-                keep_alive_reason(b, id).is_none()
+                Some((at, id_str))
             })
-            .cloned()
             .collect();
-        out.sort_by(|a, c| {
-            self.hidden_at
-                .get(a)
-                .copied()
-                .unwrap_or(clock)
-                .total_cmp(&self.hidden_at.get(c).copied().unwrap_or(clock))
-        });
-        out.truncate(PER_SWEEP);
+        ranked.sort_by(|a, c| a.0.total_cmp(&c.0));
+        let mut out = Vec::with_capacity(PER_SWEEP.min(ranked.len()));
+        for (_, id_str) in ranked {
+            let Some(t) = b.tabs.get(id_str) else {
+                continue;
+            };
+            if t.kept == Some(true)
+                || index.in_pinned_container(t)
+                || index.awake.matches_url(&t.url)
+                || index.has_keep_alive_reason(b, id_str, t)
+            {
+                continue;
+            }
+            out.push(id_str.to_owned());
+            if out.len() >= PER_SWEEP {
+                break;
+            }
+        }
         out
     }
 
@@ -584,3 +779,136 @@ const protection = (win) => {
   return "";
 };
 post("result", JSON.stringify(protection(window) || "idle"));"#;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_state::store::{Clock, CreateWindow, NewTab, resolve_typed};
+    use serde_json::json;
+    use std::cell::Cell;
+
+    #[test]
+    fn awake_sites_zero_alloc_and_set_match_subdomains_and_edge_cases() {
+        let mut b =
+            Browser::with_clock(resolve_typed, Clock::Manual(Cell::new(1_760_000_000_000.0)));
+        // Small (<= 4 sites)
+        b.update_settings([("awakeSites".into(), json!(["example.com", "docs.rs"]))]);
+        let small = AwakeSites::from_browser(&b);
+        for (url, expected) in [
+            ("https://example.com/path", true),
+            ("https://www.example.com/path", true),
+            ("https://sub.a.example.com/", true),
+            ("https://OTHER.COM:8443/x", false),
+            ("https://SUB.EXAMPLE.COM:8443/x", true),
+            ("https://notexample.com/", false),
+            ("https://example.com.evil.org/", false),
+            ("https://docs.rs/serde", true),
+            ("https://api.docs.rs/", true),
+            ("about:blank", false),
+            ("", false),
+        ] {
+            assert_eq!(site_kept_awake(&b, url), expected, "site_kept_awake({url})");
+            assert_eq!(small.matches_url(url), expected, "AwakeSites::Small({url})");
+        }
+
+        // Large (> 4 sites -> HashSet suffix walk)
+        b.update_settings([(
+            "awakeSites".into(),
+            json!([
+                "example.com",
+                "docs.rs",
+                "alpha.io",
+                "beta.io",
+                "gamma.io",
+                "delta.io"
+            ]),
+        )]);
+        let large = AwakeSites::from_browser(&b);
+        for (url, expected) in [
+            ("https://example.com/path", true),
+            ("https://www.example.com/path", true),
+            ("https://deep.sub.example.com/a/b", true),
+            ("https://WWW.GAMMA.IO:443/x", true),
+            ("https://notexample.com/", false),
+            ("https://example.com.evil.org/", false),
+            ("https://other.org/", false),
+        ] {
+            assert_eq!(site_kept_awake(&b, url), expected, "site_kept_awake({url})");
+            assert_eq!(large.matches_url(url), expected, "AwakeSites::Set({url})");
+        }
+    }
+
+    #[test]
+    fn sweep_index_respects_pinned_groups_splits_downloads_and_freeze_due_order() {
+        let mut b =
+            Browser::with_clock(resolve_typed, Clock::Manual(Cell::new(1_760_000_000_000.0)));
+        let w = b.create_window(CreateWindow {
+            url: Some("https://shown.test".into()),
+            ..Default::default()
+        });
+        let mut tabs = Vec::new();
+        for i in 0..15usize {
+            b.advance(10.0);
+            tabs.push(
+                b.new_tab(
+                    &w,
+                    NewTab {
+                        url: Some(format!("https://t{i}.test/page")),
+                        background: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap(),
+            );
+        }
+        // Pinned group containing tabs[0], tabs[1]
+        let gid = b
+            .create_group(&tabs[0..2], Some("Pinned"), None, None)
+            .unwrap();
+        b.groups[&gid].pinned = true;
+        // Split containing tabs[2], tabs[3]
+        let _ = b.create_split(&tabs[2..4], "horizontal");
+        // Active download on tabs[4]
+        b.downloads.push(
+            serde_json::from_value(json!({
+                "id": "dl-1",
+                "state": "downloading",
+                "tabUrl": b.tabs[&tabs[4]].url,
+            }))
+            .unwrap(),
+        );
+        // Awake site on tabs[5] (with > 4 awake sites to exercise HashSet path)
+        b.update_settings([(
+            "awakeSites".into(),
+            json!(["a.test", "b.test", "c.test", "d.test", "t5.test"]),
+        )]);
+
+        let mut life = Lifecycle::new(0.0);
+        life.system.pressure = Pressure::Critical;
+        // Stagger hidden times: tabs[10] hidden earliest (at 100), tabs[6..9] at 500
+        life.track_shown(&b, std::slice::from_ref(&tabs[10]), 100.0);
+        life.track_shown(&b, &tabs, 500.0);
+
+        let sleepy = life.candidates(&b, &tabs, 1000.0);
+        assert_eq!(sleepy.len(), PER_SWEEP);
+        assert_eq!(sleepy[0], tabs[10], "oldest hidden tab must sleep first");
+        for protected in &tabs[0..6] {
+            assert!(
+                !sleepy.contains(protected),
+                "protected tab {protected} must not sleep"
+            );
+        }
+
+        let media = MediaState::default();
+        assert_eq!(
+            life.next_freeze_due(&b, &media, &tabs, 200.0),
+            Some(100.0 + FREEZE_AFTER_MS),
+            "next_freeze_due finds earliest eligible tab"
+        );
+        assert_eq!(
+            life.next_freeze_due(&b, &media, &tabs, 100.0 + FREEZE_AFTER_MS + 50.0),
+            Some(100.0 + FREEZE_AFTER_MS + 50.0),
+            "already-due tab clamps to now and short-circuits"
+        );
+    }
+}

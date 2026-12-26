@@ -67,6 +67,23 @@ pub enum Update {
     External,
 }
 
+/// Precomputed per-strip lookup indexes rebuilt only when `receive` updates strips or group bindings.
+#[derive(Default)]
+struct StripCache {
+    /// Tab key -> index in `strip.tabs`.
+    tab_index: HashMap<String, usize>,
+    /// Cached `IndexMap` index hints into `Browser::tabs` parallel to `strip.tabs`.
+    tab_b_indices: Vec<usize>,
+    /// Store group ID -> (engine token, index in `strip.groups`).
+    bound_by_group: HashMap<String, (String, usize)>,
+    /// Generation tag per tab in `strip.tabs` to deduplicate group claims without allocations.
+    seen_gen: Vec<u32>,
+    /// Count of unpinned tabs in `strip.tabs` that carry an engine group token.
+    unpinned_grouped_count: usize,
+    /// Index of the first active tab in `strip.tabs` (if any).
+    active_tab_idx: Option<usize>,
+}
+
 #[derive(Default)]
 pub struct Strips {
     revision: Option<u64>,
@@ -76,6 +93,12 @@ pub struct Strips {
     pending: BTreeMap<i64, Pending>,
     rejected: BTreeMap<i64, Value>,
     next: i64,
+    caches_dirty: bool,
+    strip_caches: BTreeMap<i64, StripCache>,
+    /// Tab key -> (strip id, index in `strip.tabs`) when keys are unique across strips.
+    tab_locations: HashMap<String, (i64, usize)>,
+    duplicate_tab_across_strips: bool,
+    check_gen: u32,
 }
 
 impl Strips {
@@ -138,6 +161,7 @@ impl Strips {
             }
             self.strips.insert(after.strip, after);
         }
+        self.caches_dirty = true;
         if tx.cmd.is_some() {
             Update::Snapshot
         } else {
@@ -381,23 +405,185 @@ impl Strips {
         }
     }
 
+    fn rebuild_caches(&mut self) {
+        self.strip_caches.clear();
+        self.tab_locations.clear();
+        self.duplicate_tab_across_strips = false;
+        for (&strip_id, strip) in &self.strips {
+            let mut tab_index = HashMap::with_capacity(strip.tabs.len());
+            let mut unpinned_grouped_count = 0usize;
+            let mut active_tab_idx = None;
+            for (i, t) in strip.tabs.iter().enumerate() {
+                if t.active && active_tab_idx.is_none() {
+                    active_tab_idx = Some(i);
+                }
+                if !t.pinned && t.group.is_some() {
+                    unpinned_grouped_count += 1;
+                }
+                if let Some(key) = &t.key {
+                    tab_index.insert(key.clone(), i);
+                    if self
+                        .tab_locations
+                        .insert(key.clone(), (strip_id, i))
+                        .is_some()
+                    {
+                        self.duplicate_tab_across_strips = true;
+                    }
+                }
+            }
+            let mut bound_by_group = HashMap::new();
+            if let Some(looks) = &strip.groups {
+                let look_idx: HashMap<&str, usize> = looks
+                    .iter()
+                    .enumerate()
+                    .map(|(idx, l)| (l.id.as_str(), idx))
+                    .collect();
+                for (token, gid) in &self.groups {
+                    if let Some(&lidx) = look_idx.get(token.as_str()) {
+                        bound_by_group
+                            .entry(gid.clone())
+                            .or_insert_with(|| (token.clone(), lidx));
+                    }
+                }
+            }
+            self.strip_caches.insert(
+                strip_id,
+                StripCache {
+                    tab_index,
+                    tab_b_indices: vec![usize::MAX; strip.tabs.len()],
+                    bound_by_group,
+                    seen_gen: vec![0; strip.tabs.len()],
+                    unpinned_grouped_count,
+                    active_tab_idx,
+                },
+            );
+        }
+        self.caches_dirty = false;
+    }
+
     /// One command per strip in flight. A rejected command waits for the desired state to change before retrying.
     pub fn commands(&mut self, b: &Browser) -> Vec<(i64, Value)> {
-        let mut out = Vec::new();
-        for strip in self.strips.values() {
-            if self.pending.contains_key(&strip.strip) {
+        if self.strips.is_empty() {
+            return Vec::new();
+        }
+        if self.caches_dirty {
+            self.rebuild_caches();
+        }
+
+        // Phase 1: Zero-allocation arrange check per eligible strip using cached `Browser::tabs` index hints.
+        // Strips that pass arrange check enter Phase 2 (shared single-pass group verification).
+        // Strips that fail arrange check go straight to the full `next_command` slow path.
+        let mut eligible_ids: Vec<i64> = Vec::new();
+        let mut fast_arrange_ok: Vec<bool> = Vec::new();
+        let mut fast_group_ok: Vec<bool> = Vec::new();
+        let mut matched_grouped: Vec<usize> = Vec::new();
+        let mut any_needs_group_check = false;
+
+        for (&strip_id, strip) in &self.strips {
+            if self.pending.contains_key(&strip_id) {
                 continue;
             }
-            let Some((command, makes)) = next_command(b, strip, &self.groups) else {
+            let Some(cache) = self.strip_caches.get_mut(&strip_id) else {
+                eligible_ids.push(strip_id);
+                fast_arrange_ok.push(false);
+                fast_group_ok.push(false);
+                matched_grouped.push(0);
                 continue;
             };
-            if self.rejected.get(&strip.strip) == Some(&command) {
+            let arrange_ok = check_arrange_fast(b, strip, cache);
+            let group_ok = arrange_ok && !self.duplicate_tab_across_strips;
+            if group_ok && strip.groups.is_some() {
+                any_needs_group_check = true;
+            }
+            eligible_ids.push(strip_id);
+            fast_arrange_ok.push(arrange_ok);
+            fast_group_ok.push(group_ok);
+            matched_grouped.push(0);
+        }
+
+        if eligible_ids.is_empty() {
+            return Vec::new();
+        }
+
+        // Phase 2: Shared single-pass O(Σ|g|) group check across all fast-path strips.
+        if any_needs_group_check && !b.groups.is_empty() {
+            self.check_gen = self.check_gen.wrapping_add(1);
+            if self.check_gen == 0 {
+                for cache in self.strip_caches.values_mut() {
+                    cache.seen_gen.fill(0);
+                }
+                self.check_gen = 1;
+            }
+            let epoch = self.check_gen;
+            for g in b.groups.values() {
+                for tid in &g.tab_ids {
+                    let Some(&(strip_id, tab_idx)) = self.tab_locations.get(tid.as_str()) else {
+                        continue;
+                    };
+                    let Ok(slot) = eligible_ids.binary_search(&strip_id) else {
+                        continue;
+                    };
+                    if !fast_group_ok[slot] {
+                        continue;
+                    }
+                    let strip = &self.strips[&strip_id];
+                    let Some(looks) = &strip.groups else {
+                        continue;
+                    };
+                    let cache = self.strip_caches.get_mut(&strip_id).expect("cached strip");
+                    // Deduplicate repeated tab claims across groups (first group wins, like `Browser::group_of`).
+                    if cache.seen_gen[tab_idx] == epoch {
+                        continue;
+                    }
+                    cache.seen_gen[tab_idx] = epoch;
+                    let st = &strip.tabs[tab_idx];
+                    if st.pinned {
+                        continue;
+                    }
+                    let Some((bound_token, look_idx)) = cache.bound_by_group.get(&g.id) else {
+                        fast_group_ok[slot] = false;
+                        continue;
+                    };
+                    if st.group.as_deref() != Some(bound_token.as_str())
+                        || !look_matches(&looks[*look_idx], g)
+                    {
+                        fast_group_ok[slot] = false;
+                        continue;
+                    }
+                    matched_grouped[slot] += 1;
+                }
+            }
+        }
+
+        // Phase 3: Fast active check for strips passing Phases 1 & 2, or shared-index slow path otherwise.
+        let mut out = Vec::new();
+        let mut shared_group_of: Option<HashMap<&str, &TabGroup>> = None;
+        for (slot, &strip_id) in eligible_ids.iter().enumerate() {
+            let strip = &self.strips[&strip_id];
+            let group_verified = fast_group_ok[slot]
+                && match &strip.groups {
+                    None => true,
+                    Some(_) => {
+                        let cache = &self.strip_caches[&strip_id];
+                        matched_grouped[slot] == cache.unpinned_grouped_count
+                    }
+                };
+            let next_cmd = if fast_arrange_ok[slot] && group_verified {
+                let cache = &self.strip_caches[&strip_id];
+                check_active_fast(b, strip, cache)
+            } else {
+                next_command(b, strip, &self.groups, &mut shared_group_of)
+            };
+            let Some((command, makes)) = next_cmd else {
+                continue;
+            };
+            if self.rejected.get(&strip_id) == Some(&command) {
                 continue;
             }
-            self.rejected.remove(&strip.strip);
+            self.rejected.remove(&strip_id);
             self.next += 1;
             self.pending.insert(
-                strip.strip,
+                strip_id,
                 Pending {
                     id: self.next,
                     command: command.clone(),
@@ -408,6 +594,102 @@ impl Strips {
         }
         out
     }
+}
+
+fn look_matches(look: &Group, g: &TabGroup) -> bool {
+    look.title == g.name
+        && look.color.as_deref().unwrap_or("grey") == g.color.as_deref().unwrap_or("grey")
+        && look.collapsed == g.collapsed
+}
+
+/// Returns `true` iff `strip.tabs` is already arranged identically to `Browser`'s list order and
+/// pin state, with every tab present in `b.tabs`. Uses cached `IndexMap` index hints for zero hashing.
+fn check_arrange_fast(b: &Browser, strip: &Strip, cache: &mut StripCache) -> bool {
+    if strip.tabs.is_empty() {
+        return false;
+    }
+    let lead_idx = cache.active_tab_idx.unwrap_or(0);
+    let Some(lead_key) = strip.tabs[lead_idx].key.as_deref() else {
+        return false;
+    };
+    let lead_tab = match b.tabs.get_index(cache.tab_b_indices[lead_idx]) {
+        Some((k, t)) if k == lead_key => t,
+        _ => match b.tabs.get_full(lead_key) {
+            Some((new_idx, _, t)) => {
+                cache.tab_b_indices[lead_idx] = new_idx;
+                t
+            }
+            None => return false,
+        },
+    };
+    let list_key = b.tab_list_key(lead_tab);
+    let lead_list = b.list_ids(&list_key);
+    if strip.tabs.len() != lead_list.len() {
+        return false;
+    }
+    let mut seen_unpinned = false;
+    for (i, (st, list_id)) in strip.tabs.iter().zip(lead_list.iter()).enumerate() {
+        if st.key.as_deref() != Some(list_id.as_str()) {
+            return false;
+        }
+        let hint = cache.tab_b_indices[i];
+        let t = match b.tabs.get_index(hint) {
+            Some((k, t)) if k == list_id => t,
+            _ => match b.tabs.get_full(list_id) {
+                Some((new_idx, _, t)) => {
+                    cache.tab_b_indices[i] = new_idx;
+                    t
+                }
+                None => return false,
+            },
+        };
+        if t.pinned != st.pinned {
+            return false;
+        }
+        if t.pinned {
+            if seen_unpinned {
+                return false;
+            }
+        } else {
+            seen_unpinned = true;
+        }
+    }
+    true
+}
+
+/// Fast active-tab check when arrange and group checks already passed with zero allocations.
+fn check_active_fast(
+    b: &Browser,
+    strip: &Strip,
+    cache: &StripCache,
+) -> Option<(Value, Option<String>)> {
+    let lead_idx = cache.active_tab_idx.unwrap_or(0);
+    let lead_tab = b.tabs.get_index(cache.tab_b_indices[lead_idx])?.1;
+    let window = b.windows.get(&lead_tab.window_id)?;
+    let active = window
+        .active_tab_ids
+        .get(&window.space_id)
+        .filter(|id| cache.tab_index.contains_key(id.as_str()))
+        .or_else(|| {
+            cache
+                .tab_b_indices
+                .iter()
+                .filter_map(|&b_idx| b.tabs.get_index(b_idx).map(|(_, t)| &t.space_id))
+                .filter_map(|space| window.active_tab_ids.get(space))
+                .find(|id| cache.tab_index.contains_key(id.as_str()))
+        });
+    let actual_active = cache
+        .active_tab_idx
+        .and_then(|i| strip.tabs[i].key.as_ref());
+    if active != actual_active
+        && let Some(active) = active
+    {
+        return Some((
+            json!({"op":"activate","strip":strip.strip,"key":active}),
+            None,
+        ));
+    }
+    None
 }
 
 fn same_layout(before: &Strip, after: &Strip) -> bool {
@@ -468,10 +750,11 @@ fn kept_order(tabs: &[&Tab], previous: &BTreeMap<&str, &Tab>, b: &Browser) -> BT
     kept
 }
 
-fn next_command(
-    b: &Browser,
+fn next_command<'b>(
+    b: &'b Browser,
     strip: &Strip,
     groups: &BTreeMap<String, String>,
+    shared_group_of: &mut Option<HashMap<&'b str, &'b TabGroup>>,
 ) -> Option<(Value, Option<String>)> {
     let known: Vec<&Tab> = strip
         .tabs
@@ -487,18 +770,25 @@ fn next_command(
     let tab = b.tabs.get(lead)?;
     let in_strip: HashSet<&String> = known.iter().filter_map(|t| t.key.as_ref()).collect();
     // The lead's list, then the window's other tabs, each once: borrowed, and only the strip's.
-    let mut listed = HashSet::new();
-    let window_tabs = b.tab_lists.values().flatten().filter(|id| {
-        b.tabs
-            .get(*id)
-            .is_some_and(|t| t.window_id == tab.window_id)
-    });
-    let all: Vec<&String> = b
+    let mut listed = HashSet::with_capacity(in_strip.len());
+    let mut all: Vec<&String> = b
         .list_ids(&b.tab_list_key(tab))
         .iter()
-        .chain(window_tabs)
         .filter(|id| in_strip.contains(*id) && listed.insert(*id))
         .collect();
+    if listed.len() < in_strip.len() {
+        for id in b.tab_lists.values().flatten() {
+            if in_strip.contains(id)
+                && b.tabs.get(id).is_some_and(|t| t.window_id == tab.window_id)
+                && listed.insert(id)
+            {
+                all.push(id);
+                if listed.len() == in_strip.len() {
+                    break;
+                }
+            }
+        }
+    }
     let mut keys = Vec::with_capacity(all.len());
     keys.extend(all.iter().copied().filter(|id| b.tabs[*id].pinned));
     let pinned = keys.len();
@@ -517,13 +807,16 @@ fn next_command(
     if let Some(looks) = &strip.groups
         && (!b.groups.is_empty() || known.iter().any(|t| t.group.is_some()))
     {
-        // Each tab's group (the first holding it, as Browser::group_of), found once.
-        let mut group_of: HashMap<&str, &TabGroup> = HashMap::new();
-        for g in b.groups.values() {
-            for id in &g.tab_ids {
-                group_of.entry(id.as_str()).or_insert(g);
+        // Each tab's group (the first holding it, as Browser::group_of), built once across all strips.
+        let group_of = shared_group_of.get_or_insert_with(|| {
+            let mut map = HashMap::new();
+            for g in b.groups.values() {
+                for id in &g.tab_ids {
+                    map.entry(id.as_str()).or_insert(g);
+                }
             }
-        }
+            map
+        });
         let known_group: HashMap<&str, Option<&String>> = known
             .iter()
             .filter_map(|t| Some((t.key.as_deref()?, t.group.as_ref())))
@@ -547,12 +840,7 @@ fn next_command(
                     let bound = bound_by_group.get(g.id.as_str()).copied();
                     let look_differs = if checked_look.insert(g.id.as_str()) {
                         let look = bound.and_then(|id| look_by_id.get(id.as_str()).copied());
-                        look.is_none_or(|l| {
-                            l.title != g.name
-                                || l.color.as_deref().unwrap_or("grey")
-                                    != g.color.as_deref().unwrap_or("grey")
-                                || l.collapsed != g.collapsed
-                        })
+                        look.is_none_or(|l| !look_matches(l, g))
                     } else {
                         false
                     };
@@ -817,5 +1105,73 @@ mod tests {
         let next = s.commands(&b);
         assert_eq!(next[0].1["title"], "B edited");
         assert_eq!(next[0].1["collapsed"], true);
+    }
+
+    #[test]
+    fn fast_path_matches_steady_state_and_detects_group_pin_order_and_active_changes() {
+        let (mut b, window, ids) = fixture();
+        let g = b
+            .create_group(&ids[1..3], Some("Work"), None, Some("blue".into()))
+            .unwrap();
+        let mut s = Strips::default();
+        s.groups.insert("eng-g".into(), g.clone());
+        let mut snap = tx(1, json!(-1), &b, &window, &ids, 0);
+        snap["strips"][0]["groups"] =
+            json!([{"id":"eng-g","title":"Work","color":"blue","collapsed":false}]);
+        snap["strips"][0]["tabs"][1]["group"] = json!("eng-g");
+        snap["strips"][0]["tabs"][2]["group"] = json!("eng-g");
+        s.receive(&mut b, snap.clone());
+
+        // Steady state: non-layout metadata edit emits zero commands.
+        assert!(s.commands(&b).is_empty());
+        b.update_tab(
+            &ids[0],
+            bay_state::store::TabPatch {
+                title: Some("New Page Title".into()),
+                ..Default::default()
+            },
+            None,
+        );
+        assert!(s.commands(&b).is_empty());
+
+        // Active tab change triggers activate command via fast active check.
+        b.activate(&ids[0], Some(&window));
+        let cmds = s.commands(&b);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].1["op"], "activate");
+        assert_eq!(cmds[0].1["key"], json!(ids[0]));
+        let mut ack = snap.clone();
+        ack["rev"] = json!(2);
+        ack["cmd"] = json!(cmds[0].0);
+        ack["strips"][0]["tabs"][2]["active"] = json!(false);
+        ack["strips"][0]["tabs"][0]["active"] = json!(true);
+        s.receive(&mut b, ack.clone());
+        assert!(s.commands(&b).is_empty());
+
+        // Group metadata change triggers group command.
+        b.update_group(
+            &g,
+            GroupPatch {
+                collapsed: Some(true),
+                ..Default::default()
+            },
+        );
+        let cmds = s.commands(&b);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].1["op"], "group");
+        assert_eq!(cmds[0].1["collapsed"], json!(true));
+        let mut ack2 = ack;
+        ack2["rev"] = json!(3);
+        ack2["cmd"] = json!(cmds[0].0);
+        ack2["strips"][0]["groups"][0]["collapsed"] = json!(true);
+        s.receive(&mut b, ack2.clone());
+        assert!(s.commands(&b).is_empty());
+
+        // Ungrouping triggers group=null command.
+        b.ungroup(&g);
+        let cmds = s.commands(&b);
+        assert_eq!(cmds.len(), 1);
+        assert_eq!(cmds[0].1["op"], "group");
+        assert_eq!(cmds[0].1["group"], Value::Null);
     }
 }
