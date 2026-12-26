@@ -476,26 +476,43 @@ final class AccessibilityAuditTests: XCTestCase {
   func testDismissTabAndUndo() throws {
     app.launchArguments += ["-AppleLanguages", "(en)"]
     try openGrid(1)
-    let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-card-' AND selected == true")).firstMatch
+    let selected = app.buttons["tab-card-0"]
     XCTAssertTrue(selected.waitForExistence(timeout: 5))
+    XCTAssertTrue(selected.isSelected)
+    // The card moves under the finger. Anchor both ends to the window once the lift has landed.
+    let window = app.windows.firstMatch
+    let bounds = window.frame
+    let visible = NSPredicate { element, _ in
+      guard let card = element as? XCUIElement else { return false }
+      return !card.frame.isEmpty && bounds.contains(card.frame)
+    }
+    wait(for: [expectation(for: visible, evaluatedWith: selected)], timeout: 5)
+    let frame = selected.frame
+    guard !frame.isEmpty, bounds.contains(frame) else { return XCTFail("The card has no on-screen frame") }
+    let origin = window.coordinate(withNormalizedOffset: .zero)
+    func point(_ x: CGFloat) -> XCUICoordinate {
+      origin.withOffset(CGVector(dx: frame.minX + frame.width * x - bounds.minX, dy: frame.midY - bounds.minY))
+    }
     let undo = app.buttons["toast-action"]
     let toast = app.staticTexts["toast"]
-    let start = selected.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5))
-    let direction: CGFloat = selected.frame.midX < app.frame.midX ? 1 : -1
+    let start = point(0.5)
+    let direction: CGFloat = frame.midX < bounds.midX ? 1 : -1
     let short = start.withOffset(CGVector(dx: direction * 30, dy: 0))
     start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.15)
     XCTAssertFalse(undo.exists)
-    XCTAssertTrue(selected.isHittable)
+    XCTAssertTrue(selected.isSelected)
+    XCTAssertEqual(selected.frame.midX, frame.midX, accuracy: 1)
 
     for right in [true, false] {
-      let from = selected.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.15 : 0.85, dy: 0.4))
-      let to = selected.coordinate(withNormalizedOffset: CGVector(dx: right ? 0.85 : 0.15, dy: 0.4))
+      let from = point(right ? 0.15 : 0.85)
+      let to = point(right ? 0.85 : 0.15)
       from.press(forDuration: 0.05, thenDragTo: to, withVelocity: .fast, thenHoldForDuration: 0)
       XCTAssertTrue(undo.waitForExistence(timeout: 3))
       XCTAssertEqual(toast.label, right ? "Tab closed" : "Tab archived")
       undo.tap()
       XCTAssertTrue(selected.waitForExistence(timeout: 3))
-      XCTAssertTrue(selected.isHittable)
+      XCTAssertTrue(selected.isSelected)
+      XCTAssertEqual(selected.frame.midX, frame.midX, accuracy: 1)
     }
     let close = selected.identifier.replacingOccurrences(of: "tab-card-", with: "tab-close-")
     app.buttons[close].tap()
@@ -962,16 +979,19 @@ extension AccessibilityAuditTests {
     app.buttons["tab-card-0"].tap()
     app.buttons["tab-select-actions"].tap()
     app.buttons["tab-selection-move"].tap()
-    // UIKit exposes these nested menu items by their spoken labels.
-    app.buttons["Personal"].tap()
+    // UIKit exposes only the visible part of a long submenu, by spoken label.
+    let target = app.buttons.matching(NSPredicate(format: "label == 'Personal' OR label BEGINSWITH 'Space '")).firstMatch
+    XCTAssertTrue(target.waitForExistence(timeout: 5))
+    let destination = target.label
+    target.tap()
     let warning = app.alerts.firstMatch
     XCTAssertTrue(warning.waitForExistence(timeout: 5))
-    XCTAssertTrue(warning.staticTexts.matching(NSPredicate(format: "label CONTAINS 'Personal'")).firstMatch.exists)
+    XCTAssertTrue(warning.staticTexts.matching(NSPredicate(format: "label CONTAINS %@", destination)).firstMatch.exists)
     // UIKit mirrors the action on a nested button inside the alert.
     warning.buttons["tab-move-confirm"].firstMatch.tap()
     let undo = app.buttons["toast-action"]
     XCTAssertTrue(undo.waitForExistence(timeout: 5))
-    XCTAssertTrue(heading.label.contains("Personal"))
+    XCTAssertTrue(heading.label.contains(destination))
     undo.tap()
     let back = NSPredicate(format: "label == %@", source)
     wait(for: [expectation(for: back, evaluatedWith: heading)], timeout: 5)
