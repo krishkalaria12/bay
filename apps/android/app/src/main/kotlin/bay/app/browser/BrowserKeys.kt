@@ -106,13 +106,19 @@ private fun BrowserModel.browserKey(key: BrowserKey): Boolean {
         BrowserKey.LAST_TAB -> goToTab(app.tabs.lastOrNull())
         BrowserKey.NEXT_SPACE -> stepSpace(1)
         BrowserKey.PREVIOUS_SPACE -> stepSpace(-1)
-        BrowserKey.HISTORY -> openLibrary(LibraryPart.HISTORY)
-        BrowserKey.BOOKMARKS -> openLibrary(LibraryPart.BOOKMARKS)
-        BrowserKey.DOWNLOADS -> openLibrary(LibraryPart.DOWNLOADS)
+        BrowserKey.HISTORY -> showLibrary(LibraryPart.HISTORY)
+        BrowserKey.BOOKMARKS -> showLibrary(LibraryPart.BOOKMARKS)
+        BrowserKey.DOWNLOADS -> showLibrary(LibraryPart.DOWNLOADS)
         BrowserKey.SETTINGS -> openSettings(emptyList())
         else -> return false
     }
     return true
+}
+
+/** Let the drawer take focus and handle Escape, even when the address field was active. */
+private fun BrowserModel.showLibrary(part: LibraryPart) {
+    if (overlay == Overlay.SEARCH) dismissSearch()
+    openLibrary(part)
 }
 
 private fun BrowserModel.pageKey(key: BrowserKey): Boolean {

@@ -555,24 +555,52 @@ class AccessibilityAuditTest {
         assertEquals(emptySet<String>(), tagsStartingWith("tab-private-"))
     }
 
+    private fun ctrl(code: Int, shift: Boolean = false) = rule.runOnIdle {
+        val modifiers = KeyEvent.META_CTRL_ON or (if (shift) KeyEvent.META_SHIFT_ON else 0)
+        for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+            check(rule.activity.dispatchKeyEvent(KeyEvent(0, 0, action, code, 0, modifiers)))
+        }
+    }
+
+    @Test
+    fun keyboardHistoryTakesFocusFromSearch() {
+        openSearchCard()
+        ctrl(KeyEvent.KEYCODE_H)
+        await("history-screen")
+        androidx.test.espresso.Espresso.pressBack()
+        rule.waitUntil(10_000) { !exists("history-screen") }
+        tag("address-input").assertDoesNotExist()
+    }
+
     @Test
     fun keyboardKeepsNewTabsPrivateAndLeavesTheOriginalTabAlone() {
         val card = addRegularCard("https://example.com/?keyboard=" + java.util.UUID.randomUUID())
         tag("bar-private").performClick()
         await("tab-switcher-private")
-        fun ctrl(code: Int, shift: Boolean = false) = rule.runOnIdle {
-            val modifiers = KeyEvent.META_CTRL_ON or (if (shift) KeyEvent.META_SHIFT_ON else 0)
-            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
-                check(rule.activity.dispatchKeyEvent(KeyEvent(0, 0, action, code, 0, modifiers)))
-            }
-        }
+        val app = rule.activity.browser.app
+        val original = rule.runOnIdle { app.allTabs.filterNot { it.private }.map { it.id } }
+        val count = rule.runOnIdle { app.privateTabCount }
         ctrl(KeyEvent.KEYCODE_T)
         await("search-card-private")
-        ctrl(KeyEvent.KEYCODE_W)
-        await("tab-switcher-private")
+        tag("address-input").performTextReplacement("https://example.org/?private=" + java.util.UUID.randomUUID())
+        go()
+        await("bar-tabs")
+        rule.runOnIdle {
+            assertEquals(count + 1, app.privateTabCount)
+            assertEquals(original, app.allTabs.filterNot { it.private }.map { it.id })
+        }
         ctrl(KeyEvent.KEYCODE_T, shift = true)
-        await("tab-switcher-private")
-        tag("private-back").performClick()
+        rule.runOnIdle {
+            check(app.showingPrivate)
+            assertEquals(original, app.allTabs.filterNot { it.private }.map { it.id })
+        }
+        ctrl(KeyEvent.KEYCODE_W)
+        rule.waitUntil(10_000) { rule.runOnUiThread { app.privateTabCount == count } }
+        tag("bar-tabs").performClick()
+        if (count > 0) {
+            await("private-back")
+            tag("private-back").performClick()
+        }
         await(card)
         tag(card).assertIsSelected()
     }

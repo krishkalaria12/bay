@@ -160,6 +160,7 @@ extension BrowserModel {
   func press(_ key: BrowserKey) {
     guard takesKeys else { return }
     holdMenu.close()
+    if overlay == .search, BrowserKey.library.contains(key) { dismissSearch() }
     switch key {
     case .address: if overlay != .search { searchFromBar() }
     case .newTab: searchNewTab(privately: inPrivate)

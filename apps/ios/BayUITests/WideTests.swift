@@ -40,6 +40,17 @@ final class WideTests: XCTestCase {
     leaves("tab-switcher")
   }
 
+  func testHistoryTakesFocusFromSearch() {
+    app.typeKey("l", modifierFlags: .command)
+    shows("address-input")
+    app.typeKey("y", modifierFlags: .command)
+    shows("history-screen")
+    app.typeKey(.escape, modifierFlags: [])
+    leaves("library")
+    leaves("address-input")
+    shows("bar-search")
+  }
+
   func testKeys() {
     app.typeKey("t", modifierFlags: .command)
     shows("search-card", "⌘T")
