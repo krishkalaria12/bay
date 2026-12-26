@@ -87,6 +87,7 @@ struct BayApp: App {
       .environmentObject(model)
       .environment(\.switchWords, SwitchWords(on: strings.t("preferences.on"), off: strings.t("settings.swipe.off")))
     }
+    .commands { BrowserCommands(strings: strings, browser: browser) }
     .onChange(of: scenePhase) { phase in
       switch phase {
       case .active:

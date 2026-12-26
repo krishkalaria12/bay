@@ -55,6 +55,9 @@ struct BrowserScreen: View {
     self.onChecks = onChecks
   }
 
+  /// Search or the Library is over the browser: VoiceOver reads only what's in front.
+  private var underLayer: Bool { browser.overlay == .search || browser.drawerOpen }
+
   /// The look of what stands on the wallpaper, or on Private's surface.
   private var wallpaperScheme: ColorScheme {
     if app.showingPrivate { return .dark }
@@ -75,13 +78,13 @@ struct BrowserScreen: View {
           .allowsHitTesting(browser.tabsUp)
           // Search's keyboard comes over it, not under it.
           .ignoresSafeArea(.keyboard)
-          .unspoken(browser.overlay != .tabs)
+          .unspoken(browser.overlay != .tabs || browser.drawerOpen)
       }
       // The pages stay in place under the tab view, so a page isn't torn down and reloaded on the way back.
       if browser.hasPage || !browser.mounted.isEmpty {
         let shown = browser.hasPage && !browser.covered && pageOut
         ReadingPages(
-          browser: browser, bar: browser.bar, shown: shown, readable: browser.overlay != .search && !browser.tabChoicesLocked,
+          browser: browser, bar: browser.bar, shown: shown, readable: !underLayer && !browser.tabChoicesLocked,
           stays: browser.barStays, safeBottom: safeBottom)
           // Give Find the actual visible viewport so even the last line can clear the keyboard.
           .padding(.bottom, browser.find == nil ? 0 : BarSize.height + BarSize.bottom + Space.sm)
@@ -107,7 +110,7 @@ struct BrowserScreen: View {
           .lifted(browser)
           .ignoresSafeArea(edges: [.top, .bottom])
           .allowsHitTesting(lift.carried == nil)
-          .unspoken(browser.overlay == .search)
+          .unspoken(underLayer)
           .offset(x: browser.spaceSlide)
       }
       if browser.overlay == .none {
@@ -126,7 +129,7 @@ struct BrowserScreen: View {
         .opacity(browser.overlay == .search ? 0 : 1)
         .animation(reduced ? Motion.fade : .easeOut(duration: Motion.exitDuration), value: browser.overlay == .search)
         .allowsHitTesting(browser.overlay != .search)
-        .unspoken(browser.overlay == .search)
+        .unspoken(underLayer)
         .ignoresSafeArea(browser.searching == nil ? [] : .keyboard, edges: .bottom)
       if browser.fullscreen {
         // The screen's bottom edge on a fullscreen site: a tap brings the bar back for a moment.
@@ -148,6 +151,9 @@ struct BrowserScreen: View {
           .transition(.identity)
       }
       LibraryDrawer(browser: browser).zIndex(4)
+      if browser.escapes { PlainKey(.escape, action: browser.escape) }
+      // ⌘+ without the shift it takes on many keyboards.
+      PlainKey("=", modifiers: .command) { browser.press(.zoomIn) }
       HoldMenuLayer(menu: browser.holdMenu).zIndex(3)
       VStack {
         if let note = browser.topNote {
@@ -233,6 +239,7 @@ struct BrowserScreen: View {
       browser.pauseMediaLeft()
     }
     .onChange(of: browser.drawerOpen) { _ in
+      UIAccessibility.post(notification: .screenChanged, argument: nil)
       browser.screenCleared()
       browser.forgetFolderOrigin()
     }
@@ -373,7 +380,6 @@ struct TabPicture: View {
   /// A tab's picture at screen size, decoded now the first time (it must show in this frame) and kept by FileImages.
   static func load(_ snapshot: String?) -> UIImage? {
     guard let path = snapshot.flatMap(URL.init(string:))?.path else { return nil }
-    let screen = UIScreen.main.bounds
-    return FileImages.now(path, pixels: Int(max(screen.width, screen.height) * UIScreen.main.scale))
+    return FileImages.now(path, pixels: Int(UIScreen.main.nativeBounds.height))
   }
 }

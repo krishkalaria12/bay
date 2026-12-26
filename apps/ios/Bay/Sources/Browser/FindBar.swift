@@ -25,6 +25,7 @@ struct FindBar: View {
         .disableAutocorrection(true)
         .submitLabel(.search)
         .onSubmit { browser.findStep(1) }
+        .onFieldEscape(browser.endFind)
         .accessibilityLabel(Text(verbatim: strings.t("find.placeholder")))
         .accessibilityIdentifier("find-input")
       BayText(status, variant: .footnote, tone: .muted)

@@ -174,6 +174,15 @@ private final class SheetController: UIHostingController<SheetStage>, UIGestureR
     return true
   }
 
+  override var canBecomeFirstResponder: Bool { true }
+
+  /// Esc on a keyboard closes the sheet in front.
+  override var keyCommands: [UIKeyCommand]? {
+    [UIKeyCommand(input: UIKeyCommand.inputEscape, modifierFlags: [], action: #selector(escapePressed))]
+  }
+
+  @objc private func escapePressed() { model.dismiss() }
+
   // MARK: The finger
 
   func gestureRecognizer(_ gesture: UIGestureRecognizer, shouldReceive touch: UITouch) -> Bool {
@@ -274,10 +283,13 @@ private struct SheetFrame: View {
             .accessibilityLabel(Text(verbatim: model.closeLabel))
             .accessibilityAction { model.dismiss() }
             .accessibilityIdentifier("sheet-dismiss")
+            // Read last: VoiceOver starts at the sheet's own heading.
+            .accessibilitySortPriority(-1)
           Color.clear.frame(height: max(0, shown)).accessibilityHidden(true)
         }
         content
           .environment(\.sheetModel, model)
+          .environment(\.room, area.size)
           .environment(\.sheetFootPadding, model.footPadding)
           .frame(maxWidth: SheetModel.maxWidth)
           .frame(height: max(shown, low, 1))

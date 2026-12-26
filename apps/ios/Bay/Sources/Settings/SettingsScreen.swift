@@ -21,6 +21,7 @@ struct SettingsScreen: View {
       let wide = area.size.width >= Self.wide
       ZStack(alignment: .bottom) {
         BayColor.background.ignoresSafeArea()
+        PlainKey(.escape) { if wide || settings.stack.isEmpty { settings.close() } else { settings.stack.removeLast() } }
         if wide {
           HStack(spacing: 0) {
             navigation([.index], closes: true, wide: true).frame(width: Self.indexWidth + area.safeAreaInsets.leading)
@@ -65,11 +66,14 @@ struct SettingsScreen: View {
 
   /// Each screen is a controller of its own, which knows nothing of what stands around this view.
   private func screen(_ place: SettingsPlace, wide: Bool) -> some View {
-    Group {
-      switch place {
-      case .index: SettingsIndex(settings: settings, wide: wide)
-      case .page(let page): SettingsPageScreen(settings: settings, page: page)
+    GeometryReader { area in
+      Group {
+        switch place {
+        case .index: SettingsIndex(settings: settings, wide: wide)
+        case .page(let page): SettingsPageScreen(settings: settings, page: page)
+        }
       }
+      .environment(\.room, area.size)
     }
     .environmentObject(strings)
     .environmentObject(app)

@@ -180,6 +180,7 @@ struct HoldMenuLayer: View {
           .transition(reduced ? .opacity : .scale(scale: Self.small, anchor: menu.side == .start ? .bottomLeading : .bottomTrailing).combined(with: .opacity))
       }
     }
+    .onChange(of: menu.isOpen) { _ in UIAccessibility.post(notification: .screenChanged, argument: nil) }
     .animation(reduced ? Motion.fade : menu.isOpen ? Motion.snap.animation : .easeOut(duration: Motion.exitDuration), value: menu.isOpen)
   }
 
@@ -214,6 +215,7 @@ struct HoldMenuLayer: View {
     .elevation(.lifted)
     .accessibilityElement(children: .contain)
     .accessibilityAddTraits(.isModal)
+    .accessibilityAction(.escape, menu.close)
     .accessibilityIdentifier("hold-menu")
   }
 

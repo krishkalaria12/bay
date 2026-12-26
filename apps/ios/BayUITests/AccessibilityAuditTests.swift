@@ -58,10 +58,10 @@ final class AccessibilityAuditTests: XCTestCase {
     history.tap()
     let row = app.buttons["history-open-https://example.com/"].firstMatch
     XCTAssertTrue(row.waitForExistence(timeout: 5))
-    try audit(beside: true, "library history")
+    try audit(dimmed: true, "library history")
     row.press(forDuration: 0.8)
     XCTAssertTrue(app.staticTexts["library-selected"].waitForExistence(timeout: 3))
-    try audit(beside: true, "library selecting")
+    try audit(dimmed: true, "library selecting")
     app.buttons["library-select-remove"].tap()
     XCTAssertTrue(row.waitForNonExistence(timeout: 5))
     app.buttons["toast-action"].tap()
@@ -70,7 +70,7 @@ final class AccessibilityAuditTests: XCTestCase {
       app.buttons["library-\(part)"].tap()
       XCTAssertTrue(app.descendants(matching: .any)[list].waitForExistence(timeout: 5))
       XCTAssertTrue(app.buttons["library-\(part)"].isSelected)
-      try audit(beside: true, "library \(part)")
+      try audit(dimmed: true, "library \(part)")
     }
     // Dragging it right puts it away.
     let panel = app.descendants(matching: .any)["library"]
@@ -699,22 +699,24 @@ final class AccessibilityAuditTests: XCTestCase {
   }
 
   /// Audits what's on screen, leaving out what the audit gets wrong about Bay (`ignored`), and prints what's left.
-  /// `beside`: the page still shows, dimmed, at the side of the library, and is kept from VoiceOver there.
+  /// `dimmed`: the page still shows, dimmed, around a held button's menu or beside the library, and is kept from
+  /// VoiceOver there.
   /// `pictures`: buttons that are drawings with a name under them, whose drawn lines the audit takes for words. Their
   /// names are measured from the screen instead.
-  private func audit(beside: Bool = false, pictures: [String] = [], _ screen: String) throws {
+  private func audit(dimmed: Bool = false, pictures: [String] = [], _ screen: String) throws {
     // Sheets and cards finish coming in first: the audit reads colours from the screen.
     sleep(1)
     let pixels = ScreenPixels(XCUIScreen.main.screenshot().image, width: app.windows.firstMatch.frame.width)
     let window = app.windows.firstMatch.frame
-    let covering = beside ? app.descendants(matching: .any)["library"].frame.minX : 0
+    let library = app.descendants(matching: .any)["library"]
+    let covering = dimmed && library.exists ? library.frame.minX : 0
     try XCTContext.runActivity(named: "Audit the \(screen)") { _ in
       // Clipping is not audited here: the audit flags every one-line label
       // (a pin's name, a tile's word) and rows that wrap well when the text grows.
       try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.textClipped)) { issue in
         if self.ignored(issue, pixels: pixels, window: window) { return true }
         if !pictures.isEmpty, issue.auditType == .contrast, issue.element == nil { return true }
-        if beside, issue.element.map({ $0.frame.midX < covering }) ?? (issue.auditType == .elementDetection) { return true }
+        if dimmed, issue.element.map({ $0.frame.midX < covering }) ?? (issue.auditType == .elementDetection) { return true }
         let element = issue.element.map { "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)" } ?? "no element"
         print("AUDIT [\(screen)] \(issue.compactDescription) · \(issue.detailedDescription) · \(element)")
         return false
@@ -1110,7 +1112,7 @@ extension AccessibilityAuditTests {
     for id in ["hold-share", "hold-reload", "hold-copy"] {
       XCTAssertTrue(app.buttons[id].waitForExistence(timeout: 3), "Missing \(id)")
     }
-    try audit("address menu")
+    try audit(dimmed: true, "address menu")
     app.buttons["hold-menu-close"].tap()
     XCTAssertTrue(app.buttons["hold-copy"].waitForNonExistence(timeout: 3))
     // Slide to a line and let go there, in one movement: a line is just above the button.
