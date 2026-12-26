@@ -21,7 +21,6 @@ import bay.core.cleanUrl
 import bay.core.incomingLink
 import bay.engine.PageScript
 import bay.engine.runScript
-import java.util.UUID
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
@@ -94,15 +93,6 @@ internal fun BrowserModel.activate(id: String) {
     app.dispatch(Action.ActivateTab(id, AppModel.now()))
     didSelectTab()
 }
-
-/** The hold snapshots these IDs once. Reading the list never creates an engine view. */
-internal val BrowserModel.recentChoices: List<BrowserTab>
-    get() {
-        val active = activeTab ?: return emptyList()
-        if (tabChoicesLocked) return emptyList()
-        return app.tabs.filter { it.id != active.id && it.private == active.private && it.url.isNotEmpty() }
-            .sortedByDescending { it.lastVisit }
-    }
 
 internal fun BrowserModel.pickRecent(id: String) {
     val tab = recentChoices.firstOrNull { it.id == id } ?: return
@@ -209,11 +199,12 @@ internal fun BrowserModel.archive(id: String) = closeCards(listOf(id), archive =
 internal fun BrowserModel.discard(id: String) = closeCards(listOf(id), archive = false, text = strings.t("toast.tabClosed"))
 
 private fun BrowserModel.closeCards(ids: List<String>, archive: Boolean, text: String) {
-    if (app.allTabs.any { it.private && it.id in ids }) {
+    val selected = ids.toHashSet()
+    if (app.allTabs.any { it.private && it.id in selected }) {
         closePrivate(ids)
         return
     }
-    val kept = app.allTabs.filter { it.id in ids && it.url.isNotEmpty() }.map { it.id }
+    val kept = app.allTabs.filter { it.id in selected && it.url.isNotEmpty() }.map { it.id }
     val close = app.closeTabs(ids, BrowserModel.blankTab(app.activeSpaceId), archive)
     if (close != null) closed = if (kept.isEmpty()) null else BrowserModel.Closed(close, kept, app.activeSpaceId)
     ids.forEach { visited.remove(it) }
@@ -278,21 +269,6 @@ internal fun BrowserModel.zoomFinished() {
     activate(current.tab.id)
     if (current.tab.url.isNotEmpty()) tabSwipe.cover(current.tab)
 }
-
-/** The space's tabs the switcher's grid shows: a tab showing a pinned page is reached by its pin instead. */
-internal val BrowserModel.switcherTabs: List<BrowserTab>
-    get() {
-        val pinned = app.pinTabs.values.toHashSet()
-        return app.tabs.filterNot { it.id in pinned }
-    }
-
-/**
- * What the bar's Tabs button shows, front first: the two tabs used last before the one showing, or the one showing
- * when it's the only one.
- */
-internal val BrowserModel.recentTabs: List<BrowserTab>
-    get() = recentChoices.take(2)
-        .ifEmpty { listOfNotNull(activeTab) }
 
 internal fun BrowserModel.showTabs() {
     if (overlay == Overlay.NONE) lift.open()
@@ -365,8 +341,7 @@ internal fun BrowserModel.shareCards(ids: List<String>) {
 }
 
 internal fun BrowserModel.restore(id: String) {
-    app.dispatch(Action.RestoreTab(id, UUID.randomUUID().toString(), AppModel.now()))
-    refreshMounted()
+    if (app.restoreTabs(listOf(id)) > 0) refreshMounted()
 }
 
 /** Opens a page from history or bookmarks: a page on screen stays, and the listed one opens beside it. */
@@ -378,10 +353,16 @@ internal fun BrowserModel.openListed(url: String) {
 }
 
 /** Brings an archived tab back and shows it. */
-internal fun BrowserModel.restoreArchived(id: String) {
+internal fun BrowserModel.restoreArchived(id: String) = restoreArchived(listOf(id))
+
+internal fun BrowserModel.restoreArchived(ids: List<String>) {
+    if (ids.isEmpty()) return
+    val privately = inPrivate
     panel = null
     overlay = Overlay.NONE
-    restore(id)
+    val restored = app.restoreTabs(ids)
+    if (restored > 0) refreshMounted()
+    if (restored > 1 && !privately) app.telemetry.browserAction(BrowserAction.TAB_BATCH_EDIT, AppModel.now())
 }
 
 /** Opens pasted links as background tabs, or files them in the archive, and says how many came in. */
@@ -389,7 +370,7 @@ internal fun BrowserModel.importLinks(tabs: List<ImportedTab>, archive: Boolean)
     val existing = app.tabSpaces
     val count = app.importTabs(tabs, archive)
     if (!archive && count > 0) {
-        app.tabs.filterNot { it.id in existing }.forEach { lifecycle.request(it.id) }
+        lifecycle.requestMany(app.tabs.filterNot { it.id in existing }.map { it.id })
         refreshMounted()
     }
     panel = null

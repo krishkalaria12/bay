@@ -57,6 +57,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import bay.app.Strings
+import bay.core.ArchivedTab
 import bay.design.BarSize
 import bay.design.BayDrawer
 import bay.design.BayIcon
@@ -99,6 +100,12 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
     val app = browser.app
     val library = browser.library
     val space = app.spaces.firstOrNull { it.id == app.activeSpaceId }
+    // Archive filtering is local. Keep one store read for the rows, Clear and Select All
+    // across keystrokes, and discard it when the drawer leaves this list.
+    val archive = if (library.part == LibraryPart.ARCHIVE) {
+        val entries = remember(app.revision, app.activeSpaceId) { app.store.archive(app.activeSpaceId) }
+        remember(entries, library.query) { entries.matchingArchive(library.query) }
+    } else emptyList()
     val focus = LocalFocusManager.current
     val typing = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     BackHandler(browser.drawerOpen && library.query.isNotEmpty()) { library.search("") }
@@ -123,7 +130,7 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
                     })
                 }
             }
-            LibraryHead(browser, strings)
+            LibraryHead(browser, strings, archive)
         }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             val list = remember(library.part, app.activeSpaceId, library.query) { library.list(app.activeSpaceId) }
@@ -131,7 +138,7 @@ private fun BoxScope.LibraryPanel(browser: BrowserModel, strings: Strings) {
                 LibraryPart.BOOKMARKS -> BookmarkList(browser, strings, list)
                 LibraryPart.HISTORY -> HistoryList(browser, strings, list)
                 LibraryPart.DOWNLOADS -> DownloadList(browser, strings, list)
-                LibraryPart.ARCHIVE -> ArchiveList(browser, strings, list)
+                LibraryPart.ARCHIVE -> ArchiveList(browser, strings, list, archive)
             }
             // The browser's messages, which the drawer covers where they usually stand.
             browser.toast?.let { toast ->
@@ -202,7 +209,8 @@ private fun LibrarySearch(library: LibraryState, strings: Strings, modifier: Mod
 
 /** The list's name and what clears it; while rows are being picked, how many are, all of them at once, and the way out. */
 @Composable
-private fun LibraryHead(browser: BrowserModel, strings: Strings) {
+private fun LibraryHead(browser: BrowserModel, strings: Strings, archive: List<ArchivedTab>) {
+    val app = browser.app
     val library = browser.library
     Row(Modifier.fillMaxWidth().heightIn(min = BarSize.target).padding(end = Space.xs), verticalAlignment = Alignment.CenterVertically) {
         if (library.selecting) {
@@ -212,11 +220,16 @@ private fun LibraryHead(browser: BrowserModel, strings: Strings) {
                 Modifier.weight(1f).testTag("library-selected").semantics { heading(); liveRegion = LiveRegionMode.Polite },
                 variant = TextVariant.HEADLINE, maxLines = 2,
             )
-            val all = browser.libraryIds()
+            val all = remember(library.part, app.revision, app.activeSpaceId, library.query, library.folders(app.activeSpaceId), browser.locked) {
+                if (library.part == LibraryPart.ARCHIVE) archive.map { it.tab.id } else browser.libraryIds()
+            }
             TextAction("library-select-all", strings.t(if (library.selected.containsAll(all)) "tabGroup.none" else "tabGroup.all")) { library.toggleAll(all) }
         } else {
             BayText(strings.t(library.part.title), Modifier.weight(1f).padding(start = Space.lg).testTag("library-title").semantics { heading() }, variant = TextVariant.TITLE, maxLines = 1)
-            wholeListClear(browser)?.let { (spoken, clear) -> TextAction("${library.part.id}-clear", strings.t("tabs.clear"), strings.t(spoken), clear) }
+            val action = remember(library.part, app.revision, app.activeSpaceId, library.query, browser.locked) {
+                wholeListClear(browser, archive)
+            }
+            action?.let { (spoken, clear) -> TextAction("${library.part.id}-clear", strings.t("tabs.clear"), strings.t(spoken), clear) }
         }
     }
 }
@@ -225,15 +238,21 @@ private fun LibraryHead(browser: BrowserModel, strings: Strings) {
  * What Clear does to the list, and what it's called: History asks how far back, on a page of its own; the lists that lose
  * nothing else go at once, with Undo. Bookmarks have none.
  */
-private fun wholeListClear(browser: BrowserModel): Pair<String, () -> Unit>? {
+private fun wholeListClear(browser: BrowserModel, archive: List<ArchivedTab>): Pair<String, () -> Unit>? {
     val part = browser.library.part
-    if (part == LibraryPart.BOOKMARKS || browser.library.query.isNotBlank()) return null
-    val ids = browser.libraryIds()
-    if (ids.isEmpty()) return null
+    if (browser.library.query.isNotBlank()) return null
     return when (part) {
-        LibraryPart.HISTORY -> "history.clear" to browser::clearData
-        LibraryPart.DOWNLOADS -> "downloads.clearList" to { browser.removeListed(part, ids) }
-        else -> "archive.clear" to { browser.removeListed(part, ids) }
+        LibraryPart.BOOKMARKS -> null
+        LibraryPart.HISTORY -> {
+            // Clear opens the date picker. Only check that there is history to clear.
+            if (browser.app.store.history(browser.app.activeSpaceId, "", 0u, 1u).isEmpty()) null
+            else "history.clear" to browser::clearData
+        }
+        LibraryPart.DOWNLOADS -> {
+            val ids = browser.libraryIds()
+            if (ids.isEmpty()) null else "downloads.clearList" to { browser.removeListed(part, ids) }
+        }
+        LibraryPart.ARCHIVE -> if (archive.isEmpty()) null else "archive.clear" to { browser.removeListed(part, archive.map { it.tab.id }) }
     }
 }
 

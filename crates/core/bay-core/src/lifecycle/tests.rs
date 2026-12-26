@@ -132,9 +132,7 @@ fn device_and_power_state_bound_residency_and_parallelism() {
     ] {
         let scheduler = TabScheduler::new();
         let tabs = vec![foreground(), cold("a"), cold("b"), cold("c")];
-        for tab in &tabs[1..] {
-            scheduler.request(tab.id.clone());
-        }
+        scheduler.request_many(vec!["a".into(), "a".into(), "b".into(), "c".into()]);
         let result = scheduler.plan(tabs, pressure, memory, low_power, 0);
         assert_eq!(result.live.len(), starts + 1);
         assert_eq!(result.reasons["c"], "queued");

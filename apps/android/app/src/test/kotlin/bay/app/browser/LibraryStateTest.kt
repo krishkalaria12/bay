@@ -1,5 +1,7 @@
 package bay.app.browser
 
+import bay.core.ArchivedTab
+import bay.core.BrowserTab
 import bay.core.BookmarkFolderChoice
 import bay.core.BookmarkNode
 import bay.core.BookmarkTreeRow
@@ -57,6 +59,15 @@ class LibraryStateTest {
         assertSame(home, library.list("home"))
         library.show(LibraryPart.DOWNLOADS)
         assertSame(library.list("home"), library.list("work"))
+    }
+
+    @Test
+    fun archiveFilteringReusesTheOriginalOrderAndClearsWithoutDroppingRows() {
+        fun entry(title: String, url: String) = ArchivedTab(BrowserTab(url, url, title, null, 0, 0, null, false, "personal", null), 0)
+        val archive = listOf(entry("Bay", "https://one.test"), entry("Other", "https://two.test"), entry("Site", "https://bay.test"))
+        assertEquals(listOf(archive[0], archive[2]), archive.matchingArchive(" BAY "))
+        assertTrue(archive.matchingArchive("absent").isEmpty())
+        assertSame(archive, archive.matchingArchive("  "))
     }
 
     @Test

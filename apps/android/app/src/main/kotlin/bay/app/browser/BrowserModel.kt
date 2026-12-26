@@ -2,6 +2,7 @@ package bay.app.browser
 
 import android.content.ClipboardManager
 import android.content.Context
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
@@ -325,7 +326,33 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
         scope.launch { snapshotFlow { app.preferences.youtube }.drop(1).collect { applyHiddenToOpenPages() } }
     }
 
-    val activeTab: BrowserTab? get() = app.tabs.firstOrNull { it.id == app.activeTabId }
+    internal val activeTabIndex by derivedStateOf {
+        val id = app.activeTabId
+        app.tabs.indexOfFirst { it.id == id }
+    }
+    val activeTab: BrowserTab? get() = app.tabs.getOrNull(activeTabIndex)
+
+    /** The toolbar, grid and drag targets share the same cards until tabs or their pin bindings change. */
+    internal val switcherTabs by derivedStateOf {
+        if (app.pinTabs.isEmpty()) app.tabs else {
+            val pinned = app.pinTabs.values.toHashSet()
+            app.tabs.filterNot { it.id in pinned }
+        }
+    }
+
+    /** The tab button and its hold menu read the same recent pages throughout a gesture. */
+    internal val recentChoices by derivedStateOf {
+        val active = activeTab
+        if (active == null || tabChoicesLocked) emptyList() else {
+            app.tabs.filter { it.id != active.id && it.private == active.private && it.url.isNotEmpty() }
+                .sortedByDescending { it.lastVisit }
+        }
+    }
+
+    /** The toolbar shows the last two pages, or the current one when it is the only one. */
+    internal val recentTabs by derivedStateOf {
+        if (tabChoicesLocked) emptyList() else recentChoices.take(2).ifEmpty { listOfNotNull(activeTab) }
+    }
 
     /** The tab showing has a page; otherwise the start page shows. */
     val hasPage: Boolean get() = !activeTab?.url.isNullOrEmpty()

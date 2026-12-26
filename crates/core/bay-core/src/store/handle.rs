@@ -18,6 +18,7 @@ use super::bookmarks::{
     BOOKMARKS_ROOT, BookmarkFolderChoice, BookmarkListing, bookmark_folders, bookmark_listing,
     bookmark_of, empty_bookmarks, folder_children, is_bookmarked,
 };
+use super::importing::new_id;
 use super::model::{PERSONAL_SPACE_ID, apply_in_place, create_tab, initial_browser_data};
 use super::parse::parse_browser_data;
 use super::types::*;
@@ -104,6 +105,20 @@ impl State {
                 .or_default()
                 .record(self.data.shown_tab_id());
         }
+    }
+
+    fn apply(&mut self, action: &Action) -> bool {
+        if !super::grid::apply_in_place(&mut self.data, action) {
+            return false;
+        }
+        if self
+            .latest_close
+            .upgrade()
+            .is_some_and(|close| close.invalidated_by(action))
+        {
+            self.latest_close = Default::default();
+        }
+        true
     }
 
     fn did_change(&mut self) {
@@ -469,15 +484,8 @@ impl BrowserStore {
     pub fn dispatch(&self, action: Action) -> bool {
         let revision = {
             let mut state = lock(&self.state);
-            if !super::grid::apply_in_place(&mut state.data, &action) {
+            if !state.apply(&action) {
                 return false;
-            }
-            if state
-                .latest_close
-                .upgrade()
-                .is_some_and(|close| close.invalidated_by(&action))
-            {
-                state.latest_close = Default::default();
             }
             if matches!(action, Action::ClearHistory { .. }) {
                 state.era += 1;
@@ -491,6 +499,53 @@ impl BrowserStore {
         };
         self.changed(revision);
         true
+    }
+
+    /// Open a History selection in list order behind the current page. Already-open URLs
+    /// still get a new tab. Only return IDs that the host should queue for background loading.
+    pub fn open_history_tabs(&self, space_id: String, urls: Vec<String>, now: i64) -> Vec<String> {
+        let selected: std::collections::HashSet<_> = urls.into_iter().collect();
+        let mut opened = Vec::new();
+        self.edit(|data| {
+            if data.active_space_id != space_id {
+                return false;
+            }
+            for entry in &data.history {
+                if entry.space_id == space_id && selected.contains(&entry.url) {
+                    let id = new_id();
+                    data.tabs
+                        .push(create_tab(&id, now, &entry.url, false, &space_id));
+                    opened.push(id);
+                }
+            }
+            !opened.is_empty()
+        });
+        opened
+    }
+
+    /// Restore in selection order, retaining each jump in the tab trail but publishing only
+    /// the final selection. Intermediate pages must not acquire their own live renderers.
+    pub fn restore_tabs(&self, ids: Vec<String>, now: i64) -> u32 {
+        let mut restored = 0;
+        let revision = {
+            let mut state = lock(&self.state);
+            for id in ids {
+                let action = Action::RestoreTab {
+                    id,
+                    restored_id: new_id(),
+                    now,
+                };
+                if state.apply(&action) {
+                    state.did_change();
+                    restored += 1;
+                }
+            }
+            state.revision
+        };
+        if restored > 0 {
+            self.changed(revision);
+        }
+        restored
     }
 
     pub fn can_jump_tab(&self, forward: bool) -> bool {
@@ -1170,6 +1225,80 @@ mod tests {
 
     fn tab(id: &str, url: &str) -> BrowserTab {
         create_tab(id, 10, url, false, PERSONAL_SPACE_ID)
+    }
+
+    #[test]
+    fn history_selection_preserves_list_order_and_the_visible_side() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "a".into(), 5);
+        let space = PERSONAL_SPACE_ID.to_owned();
+        let older = "https://older.example/".to_owned();
+        let newer = "https://newer.example/".to_owned();
+        for (url, now) in [(&older, 10), (&newer, 20)] {
+            assert!(store.dispatch(Action::Visit {
+                space_id: space.clone(),
+                url: url.clone(),
+                title: String::new(),
+                favicon: None,
+                now,
+            }));
+        }
+        let selection = vec![older.clone(), newer.clone(), "gone".into(), older.clone()];
+        assert!(
+            store
+                .open_history_tabs("other".into(), selection.clone(), 30)
+                .is_empty()
+        );
+        let before = store.revision();
+        let ids = store.open_history_tabs(space.clone(), selection.clone(), 30);
+        assert_eq!(store.revision(), before + 1);
+        assert_eq!(store.active_tab_id(), "a");
+        let tabs = store.side_tabs();
+        assert!(tabs[1..].iter().map(|tab| &tab.id).eq(&ids));
+        assert_eq!(tabs[1].url, newer);
+        assert_eq!(tabs[2].url, older);
+        assert!(store.show_private());
+        assert_eq!(store.open_history_tabs(space, selection, 40).len(), 2);
+        assert!(store.showing_private());
+        assert!(store.side_tabs().is_empty());
+        assert_eq!(store.tabs().len(), 5);
+    }
+
+    #[test]
+    fn restoring_a_selection_notifies_once_and_keeps_the_trail_and_undo_rules() {
+        struct Notices(AtomicU64);
+        impl StoreObserver for Notices {
+            fn changed(&self, _: u64) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "a".into(), 5);
+        for id in ["b", "c"] {
+            assert!(store.dispatch(Action::NewTab {
+                tab: tab(id, &format!("https://{id}.example/")),
+                background: true,
+            }));
+        }
+        let close = store
+            .close_tabs(vec!["b".into(), "c".into()], tab("blank", ""), true, 10)
+            .unwrap();
+        let notices = Arc::new(Notices(AtomicU64::new(0)));
+        store.observe(notices.clone());
+        assert_eq!(
+            store.restore_tabs(vec!["c".into(), "gone".into(), "b".into(), "b".into()], 20),
+            2
+        );
+        assert_eq!(store.restore_tabs(vec!["c".into()], 21), 0);
+        assert_eq!(notices.0.load(Ordering::SeqCst), 1);
+        assert_eq!(store.undo_close(close), 0);
+        let tabs = store.side_tabs();
+        assert_eq!(tabs[1].url, "https://c.example/");
+        assert_ne!(tabs[1].id, "c");
+        assert_eq!(tabs[2].url, "https://b.example/");
+        assert_eq!(store.active_tab_id(), tabs[2].id);
+        assert!(store.jump_tab(false, 30));
+        assert_eq!(store.active_tab_id(), tabs[1].id);
     }
 
     #[test]

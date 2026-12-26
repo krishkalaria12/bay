@@ -14,12 +14,15 @@ class BarSwipeTest {
 
     @Test
     fun neverCrossesBetweenPrivateAndOtherTabs() {
-        assertEquals("b", tabBeside(tabs, "a", 1)?.id)
-        assertEquals("a", tabBeside(tabs, "b", -1)?.id)
-        assertEquals("hidden", tabBeside(tabs, "secret", 1)?.id)
-        assertNull(tabBeside(tabs, "secret", -1))
-        assertNull(tabBeside(tabs, "c", 1))
-        assertNull(tabBeside(tabs, "gone", 1))
+        assertEquals("b", tabBeside(tabs, 0, 1)?.id)
+        assertEquals("a", tabBeside(tabs, 2, -1)?.id)
+        assertEquals("hidden", tabBeside(tabs, 1, 1)?.id)
+        assertNull(tabBeside(tabs, 1, -1))
+        assertNull(tabBeside(tabs, 4, 1))
+        assertNull(tabBeside(tabs, -1, 1))
+        assertEquals("c", tabBeside(tabs, 0, 2)?.id)
+        assertEquals("a", tabBeside(tabs, 4, -2)?.id)
+        assertEquals("secret", tabBeside(tabs, 1, 0)?.id)
     }
 
     /** A page 1080 wide at 2.625 pixels to the dp: a third of it is 360. */

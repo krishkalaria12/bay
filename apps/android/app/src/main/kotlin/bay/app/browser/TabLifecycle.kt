@@ -120,6 +120,8 @@ internal class TabLifecycle(
 
     fun request(id: String) = scheduler.request(id)
 
+    fun requestMany(ids: List<String>) = scheduler.requestMany(ids)
+
     fun reason(id: String): String = when (val status = reasons[id]) {
         "visible" -> "active"
         null -> "sleeping"

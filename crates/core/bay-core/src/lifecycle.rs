@@ -106,6 +106,13 @@ struct Schedule {
 }
 
 impl Schedule {
+    fn request(&mut self, id: String) {
+        self.cancel_sleep(&id);
+        if !self.queued.contains(&id) && !self.loads.contains_key(&id) {
+            self.queued.push_back(id);
+        }
+    }
+
     fn cancel_sleep(&mut self, id: &str) {
         self.manual.retain(|candidate| candidate != id);
         if self.retire.as_deref() == Some(id) {
@@ -249,10 +256,14 @@ impl TabScheduler {
     }
 
     pub fn request(&self, id: String) {
+        lock(&self.state).request(id);
+    }
+
+    /// Queue a Library selection with one host call. Admission still follows the normal limits.
+    pub fn request_many(&self, ids: Vec<String>) {
         let mut state = lock(&self.state);
-        state.cancel_sleep(&id);
-        if !state.queued.contains(&id) && !state.loads.contains_key(&id) {
-            state.queued.push_back(id);
+        for id in ids {
+            state.request(id);
         }
     }
 

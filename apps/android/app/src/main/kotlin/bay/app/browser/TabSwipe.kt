@@ -68,10 +68,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /** The tab `step` places after the one showing, on its own side: private and other tabs never lead to each other. */
-internal fun tabBeside(tabs: List<BrowserTab>, active: String, step: Int): BrowserTab? {
-    val shown = tabs.firstOrNull { it.id == active } ?: return null
-    val side = tabs.filter { it.private == shown.private }
-    return side.getOrNull(side.indexOf(shown) + step)
+internal fun tabBeside(tabs: List<BrowserTab>, activeIndex: Int, step: Int): BrowserTab? {
+    val shown = tabs.getOrNull(activeIndex) ?: return null
+    var index = activeIndex
+    var remaining = step
+    while (remaining != 0) {
+        index += step.sign
+        val candidate = tabs.getOrNull(index) ?: return null
+        if (candidate.private == shown.private) remaining -= step.sign
+    }
+    return tabs[index]
 }
 
 /** How much of the page's width a swipe crosses to count. */
@@ -142,7 +148,7 @@ class TabSwipe(private val browser: BrowserModel) {
     private var caughtLanding = false
 
     /** The tab `step` places along from the one showing. */
-    internal fun beside(step: Int): BrowserTab? = tabBeside(browser.app.tabs, browser.app.activeTabId, step)
+    internal fun beside(step: Int): BrowserTab? = tabBeside(browser.app.tabs, browser.activeTabIndex, step)
 
     /** How far the page showing has moved: under one coming in less than the finger, and with none that way hardly. */
     fun pageShift(): Float = if (arriving) travel * PAGE_SPEED else travel * STIFF

@@ -18,6 +18,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import bay.app.Strings
+import bay.core.ArchivedTab
 import bay.core.DayGroupId
 import bay.core.pageTitle
 import bay.core.DownloadItem
@@ -81,11 +82,9 @@ internal fun HistoryList(browser: BrowserModel, strings: Strings, list: LibraryL
 
 /** The space's archived tabs by day: a tap brings one back. */
 @Composable
-internal fun ArchiveList(browser: BrowserModel, strings: Strings, list: LibraryList) {
+internal fun ArchiveList(browser: BrowserModel, strings: Strings, list: LibraryList, items: List<ArchivedTab>) {
     val app = browser.app
-    val space = app.activeSpaceId
     val needle = browser.library.query.trim()
-    val items = remember(app.revision, space, needle) { browser.archiveShown() }
     val groups = remember(items) { dayGroups(items) { it.closedAt } }
     LazyColumn(Modifier.fillMaxSize().testTag("archive-screen"), list.scroll, PaddingValues(bottom = Space.lg)) {
         if (items.isEmpty()) item("empty") {

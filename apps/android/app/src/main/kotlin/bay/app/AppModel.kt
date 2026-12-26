@@ -229,6 +229,12 @@ class AppModel(context: Context, barTitle: String) {
         return store.dispatch(action).also { changed -> if (changed) refresh() }
     }
 
+    internal fun openHistoryTabs(urls: List<String>): List<String> =
+        store.openHistoryTabs(activeSpaceId, urls, now()).also { if (it.isNotEmpty()) refresh() }
+
+    internal fun restoreTabs(ids: List<String>): Int =
+        store.restoreTabs(ids, now()).toInt().also { if (it > 0) refresh() }
+
     /** Clears what the store keeps of [choice] in every space. The engine's part, which is returned, is still to be done. */
     fun clearBrowsingData(choice: bay.core.ClearChoice): bay.core.EngineClear {
         val left = store.clearBrowsingData(choice, UUID.randomUUID().toString(), now())
@@ -374,7 +380,14 @@ class AppModel(context: Context, barTitle: String) {
         spaces = store.spaces()
         activeSpaceId = store.activeSpaceId()
         showingPrivate = store.showingPrivate()
-        tabs = store.sideTabs()
+        // Decode tabs once across UniFFI, retaining the order of store.sideTabs().
+        allTabs = store.tabs()
+        val activeSpace = activeSpaceId
+        tabs = if (showingPrivate) {
+            allTabs.filter { it.private }
+        } else {
+            allTabs.filter { !it.private && it.spaceId == activeSpace }
+        }
         // An empty Private has no tab. The store then still names the space's, whose page has no place on this side.
         activeTabId = store.activeTabId().takeIf { id -> !showingPrivate || tabs.any { it.id == id } }.orEmpty()
         preferences = store.preferences()
@@ -393,7 +406,6 @@ class AppModel(context: Context, barTitle: String) {
         if (icons.size < favicons.size) iconFetcher.forgetDropped()
         favicons = icons
         revision = seen
-        allTabs = store.tabs()
         // Moving a sleeping tab or undoing the move reuses its ID. Its saved Chromium
         // session belongs to the old profile, even when there is no live view to replace.
         tabSpaces = allTabs.associate { tab ->
@@ -401,7 +413,7 @@ class AppModel(context: Context, barTitle: String) {
             if (previous != null && previous != tab.spaceId) Engine.discardTabState(application, tab.id)
             tab.id to tab.spaceId
         }
-        privateTabCount = store.privateTabCount().toInt()
+        privateTabCount = allTabs.count { it.private }
         val hasPrivate = privateTabCount > 0
         if (hasPrivate != privateSession) {
             privateSession = hasPrivate

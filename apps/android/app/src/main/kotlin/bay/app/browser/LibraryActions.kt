@@ -1,8 +1,10 @@
 package bay.app.browser
 
+import bay.app.AppModel
 import bay.core.ArchivedTab
 import bay.core.BookmarkNode
 import bay.core.BookmarkTreeRow
+import bay.core.BrowserAction
 import bay.core.DownloadItem
 import bay.core.DownloadState
 import bay.design.BayIcon
@@ -43,7 +45,7 @@ internal fun libraryActions(browser: BrowserModel): List<LibraryAction> {
                 action("restore", "library.open", BayIcon.UNDO) {
                     val ids = browser.libraryIds().filter(picked::contains)
                     browser.closeDrawer()
-                    ids.forEach(browser::restoreArchived)
+                    browser.restoreArchived(ids)
                 },
             )
         }
@@ -65,9 +67,10 @@ internal fun BrowserModel.bookmarksShown(): List<BookmarkTreeRow> {
 }
 
 /** The archived tabs the search leaves, newest first. */
-internal fun BrowserModel.archiveShown(): List<ArchivedTab> {
-    val needle = library.query.trim()
-    return app.store.archive(app.activeSpaceId).filter { it.tab.title.contains(needle, true) || it.tab.url.contains(needle, true) }
+internal fun List<ArchivedTab>.matchingArchive(query: String): List<ArchivedTab> {
+    val needle = query.trim()
+    if (needle.isEmpty()) return this
+    return filter { it.tab.title.contains(needle, true) || it.tab.url.contains(needle, true) }
 }
 
 /** The downloads the search leaves, newest first. While private tabs are locked, theirs stay out of sight too. */
@@ -81,15 +84,20 @@ internal fun BrowserModel.libraryIds(): List<String> = when (library.part) {
     LibraryPart.BOOKMARKS -> bookmarksShown().map { it.id }
     LibraryPart.HISTORY -> app.store.history(app.activeSpaceId, library.query.trim(), 0u, UInt.MAX_VALUE).map { it.url }
     LibraryPart.DOWNLOADS -> downloadsShown().filter { it.ended }.map { it.id }
-    LibraryPart.ARCHIVE -> archiveShown().map { it.tab.id }
+    LibraryPart.ARCHIVE -> app.store.archive(app.activeSpaceId).matchingArchive(library.query).map { it.tab.id }
 }
 
 /** One page opens on screen, several behind it. */
 private fun BrowserModel.openHistory(urls: List<String>) {
     closeDrawer()
+    if (urls.isEmpty()) return
     if (urls.size == 1) return openListed(urls[0])
-    urls.forEach { openTab(it, background = true) }
-    showToast(strings.t("toast.openedTabs", mapOf("count" to "${urls.size}")))
+    val opened = app.openHistoryTabs(urls)
+    if (opened.isEmpty()) return
+    lifecycle.requestMany(opened)
+    refreshMounted()
+    if (!inPrivate && opened.size > 1) app.telemetry.browserAction(BrowserAction.TAB_BATCH_EDIT, AppModel.now())
+    showToast(strings.t("toast.openedTabs", mapOf("count" to "${opened.size}")))
 }
 
 /** Containing folders, nearest first, without the top of the list. */

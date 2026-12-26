@@ -141,7 +141,8 @@ private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: (
         browser.lift.reset()
         browser.showBar()
     }
-    LaunchedEffect(app.activeTabId, app.tabs.map { it.url }) { browser.refreshMounted() }
+    val pageUrls = remember(app.tabs) { app.tabs.map { it.url } }
+    LaunchedEffect(app.activeTabId, pageUrls) { browser.refreshMounted() }
     LaunchedEffect(app.activeTabId, browser.overlay, browser.panel, browser.locked, browser.covered, browser.drawerOpen) {
         browser.resumePreview()
     }
