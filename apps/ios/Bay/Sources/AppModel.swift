@@ -320,7 +320,8 @@ final class AppModel: ObservableObject {
     spaces = store.spaces()
     activeSpaceId = store.activeSpaceId()
     let hidden = store.showingPrivate()
-    let side = store.sideTabs()
+    let (side, updatedTabs) = store.tabsForRefresh(
+      spaceCount: spaces.count, activeSpaceId: activeSpaceId, showingPrivate: hidden, revision: seen)
     // An empty Private has no tab. The store then still names the space's, whose page has no place on this side.
     let active = store.activeTabId()
     activeTabId = hidden && !side.contains { $0.id == active } ? "" : active
@@ -342,7 +343,6 @@ final class AppModel: ObservableObject {
     if icons.count < favicons.count { iconFetcher.forgetDropped() }
     favicons = icons
     revision = seen
-    let updatedTabs = store.tabs()
     // A move (including Undo) can change the profile of a sleeping page with no EngineView.
     if !allTabs.elementsEqual(updatedTabs, by: { $0.id == $1.id && $0.spaceId == $1.spaceId }) {
       let previous = allTabs.reduce(into: [String: String]()) { $0[$1.id] = $1.spaceId }
@@ -357,6 +357,21 @@ final class AppModel: ObservableObject {
       privateSession = hasPrivate
       Engine.setPrivateSessionActive(hasPrivate)
     }
+  }
+}
+
+extension BrowserStore {
+  /// In a single space the two lists often coincide. Share the decoded array only if every row belongs
+  /// to that space and the store hasn't changed since refresh began. Rust compares space IDs byte for byte.
+  func tabsForRefresh(spaceCount: Int, activeSpaceId: String, showingPrivate: Bool, revision seen: UInt64)
+    -> (side: [BrowserTab], all: [BrowserTab])
+  {
+    guard !showingPrivate, spaceCount == 1 else { return (sideTabs(), tabs()) }
+    let all = tabs()
+    // The core appends private tabs last, so check that end first.
+    guard all.reversed().allSatisfy({ !$0.private && $0.spaceId.utf8.elementsEqual(activeSpaceId.utf8) }),
+      revision() == seen else { return (sideTabs(), all) }
+    return (all, all)
   }
 }
 
