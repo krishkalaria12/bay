@@ -138,13 +138,11 @@ private class CarriedRow(private val scroll: LazyListState) {
  * another place, or into a folder. A search looks through every folder.
  */
 @Composable
-internal fun BookmarkList(browser: BrowserModel, strings: Strings, list: LibraryList) {
+internal fun BookmarkList(browser: BrowserModel, strings: Strings, list: LibraryList, rows: List<BookmarkTreeRow>) {
     val app = browser.app
     val library = browser.library
     val space = app.activeSpaceId
-    val open = library.folders(space)
     val searching = library.query.isNotBlank()
-    val rows = remember(app.revision, space, open, library.query) { browser.bookmarksShown() }
     val current by rememberUpdatedState(rows)
     val carried = remember(list, space) { CarriedRow(list.scroll) }
     val scope = rememberCoroutineScope()
