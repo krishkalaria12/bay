@@ -23,8 +23,8 @@ struct LibraryBookmarks: View {
   private var space: String { app.activeSpaceId }
 
   var body: some View {
-    LibraryList(library: library, place: library.needle.isEmpty ? "bookmarks-\(space)" : nil) {
-      VStack(alignment: .leading, spacing: 2) {
+    LibraryList(library: library, place: library.needle.isEmpty ? "bookmarks-\(space)" : nil, focus: library.renaming) {
+      LazyVStack(alignment: .leading, spacing: 2) {
         if !library.needle.isEmpty {
           found
         } else {
