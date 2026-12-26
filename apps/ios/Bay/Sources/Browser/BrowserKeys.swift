@@ -141,7 +141,11 @@ extension View {
   /// Esc while a field in here has the keyboard, which keeps the key to itself. SwiftUI hears it from iOS 17.
   @ViewBuilder func onFieldEscape(_ action: @escaping () -> Void) -> some View {
     if #available(iOS 17, *) {
-      onKeyPress(.escape) { action(); return .handled }
+      onKeyPress(.escape) {
+        // SwiftUI delivers this while updating the focused field. Dismiss it after the update.
+        Task { @MainActor in action() }
+        return .handled
+      }
     } else {
       self
     }

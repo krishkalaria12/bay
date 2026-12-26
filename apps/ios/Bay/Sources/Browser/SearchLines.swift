@@ -53,7 +53,7 @@ struct SearchKeyMoves: ViewModifier {
       content
         .onKeyPress(.upArrow) { move(true); return .handled }
         .onKeyPress(.downArrow) { move(false); return .handled }
-        .onKeyPress(.escape) { escape(); return .handled }
+        .onFieldEscape(escape)
     } else {
       content
     }

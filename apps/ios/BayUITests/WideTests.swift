@@ -1,3 +1,4 @@
+import Network
 import XCTest
 
 /// What an iPad has over a phone: a keyboard's keys, and Settings with its pages beside the list of them.
@@ -12,8 +13,20 @@ final class WideTests: XCTestCase {
     let skip = app.buttons["welcome-skip"]
     if skip.waitForExistence(timeout: 5) { skip.tap() }
     let field = app.textFields["address-input"]
-    if field.waitForExistence(timeout: 3) { app.typeKey(.escape, modifierFlags: []) }
+    if field.waitForExistence(timeout: 3) { escape() }
     XCTAssertTrue(app.buttons["bar-search"].waitForExistence(timeout: 5))
+  }
+
+  // The iPadOS 27 simulator maps the symbols ␛ and ⇥ to hardware keys.
+  // XCTest's .escape sends an unmapped ASCII control character.
+  private func escape() {
+    app.typeKey("\u{241B}", modifierFlags: [])
+  }
+
+  // XCTest attaches a keyboard on the first keystroke after focus changes. Until Bay
+  // registers its shortcuts, iPadOS can take ⌘F and ⌘W. Right Arrow is inert here.
+  private func connectKeyboard() {
+    app.typeKey(.rightArrow, modifierFlags: [])
   }
 
   private func shows(_ id: String, _ message: String = "", line: UInt = #line) {
@@ -31,12 +44,13 @@ final class WideTests: XCTestCase {
     shows("tab-switcher-private")
     app.typeKey("t", modifierFlags: .command)
     shows("private-notice")
+    connectKeyboard()
     app.typeKey("w", modifierFlags: .command)
     leaves("address-input")
     shows("tab-switcher-private")
     app.buttons["private-back"].tap()
     shows("tab-view-menu")
-    app.typeKey(.escape, modifierFlags: [])
+    escape()
     leaves("tab-switcher")
   }
 
@@ -45,48 +59,63 @@ final class WideTests: XCTestCase {
     shows("address-input")
     app.typeKey("y", modifierFlags: .command)
     shows("history-screen")
-    app.typeKey(.escape, modifierFlags: [])
+    escape()
     leaves("library")
     leaves("address-input")
     shows("bar-search")
   }
 
-  func testKeys() {
-    app.typeKey("t", modifierFlags: .command)
-    shows("search-card", "⌘T")
-    app.typeText("https://example.com\n")
-    // Loaded: a page arriving closes Find.
-    XCTAssertTrue(app.links["Learn more"].waitForExistence(timeout: 20))
-    sleep(4)
+  func testKeys() throws {
+    let fixture = try PreviewFixture()
+    defer { fixture.listener.cancel() }
+    let ready = expectation(description: "loopback fixture")
+    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+    fixture.listener.start(queue: fixture.queue)
+    wait(for: [ready], timeout: 5)
+    let port = try XCTUnwrap(fixture.listener.port)
+
+    // A new search reuses an empty tab. Give the previous tab a distinct page even on a fresh install.
+    func openTab(_ path: String, showing element: XCUIElement) {
+      app.typeKey("t", modifierFlags: .command)
+      shows("search-card", "⌘T")
+      app.textFields["address-input"].typeText("http://127.0.0.1:\(port.rawValue)/\(path)\n")
+      XCTAssertTrue(element.waitForExistence(timeout: 15))
+    }
+
+    let previous = app.buttons["Fill draft"].firstMatch
+    let last = app.links["Preview fixture"].firstMatch
+    openTab("child", showing: previous)
+    openTab("parent", showing: last)
+    XCTAssertTrue(previous.waitForNonExistence(timeout: 5))
+
+    connectKeyboard()
     app.typeKey("f", modifierFlags: .command)
     shows("find-bar", "⌘F")
-    app.typeKey(.escape, modifierFlags: [])
+    escape()
     leaves("find-bar", "Esc")
     for (key, flags, id) in [
       ("j", XCUIElement.KeyModifierFlags.command, "downloads-panel"), ("o", [.command, .shift], "bookmarks-screen"), ("y", .command, "history-screen"),
     ] {
       app.typeKey(key, modifierFlags: flags)
       shows(id, key)
-      app.typeKey(.escape, modifierFlags: [])
+      escape()
       leaves("library", "Esc after \(key)")
     }
     app.typeKey("\\", modifierFlags: [.command, .shift])
     shows("tab-switcher", "⇧⌘\\")
-    app.typeKey(.escape, modifierFlags: [])
+    escape()
     leaves("tab-switcher", "Esc")
     app.typeKey("l", modifierFlags: .command)
     shows("address-input", "⌘L")
-    app.typeKey(.escape, modifierFlags: [])
+    escape()
     leaves("address-input", "Esc")
-    // One tab on, one back, and to the first by its place.
-    let address = app.buttons["bar-search"]
-    XCTAssertTrue(address.label.contains("example.com"))
-    app.typeKey(.tab, modifierFlags: [.control, .shift])
-    wait(for: [expectation(for: NSPredicate(format: "NOT label CONTAINS 'example.com'"), evaluatedWith: address)], timeout: 5)
+    app.typeKey("\u{21E5}", modifierFlags: [.control, .shift])
+    XCTAssertTrue(previous.waitForExistence(timeout: 5), "⌃⇧Tab")
     app.typeKey("9", modifierFlags: .command)
-    wait(for: [expectation(for: NSPredicate(format: "label CONTAINS 'example.com'"), evaluatedWith: address)], timeout: 5)
+    XCTAssertTrue(last.waitForExistence(timeout: 5), "⌘9")
     app.typeKey("w", modifierFlags: .command)
     shows("toast-action", "⌘W")
+    XCTAssertTrue(previous.waitForExistence(timeout: 5), "Closing the last tab returns to its predecessor")
   }
 
   /// From 720 points the pages stand beside the list, and the row of the one showing is marked.
@@ -100,7 +129,7 @@ final class WideTests: XCTestCase {
     app.buttons["settings-page-privacy"].tap()
     shows("settings-screen-privacy")
     XCTAssertTrue(app.buttons["settings-page-privacy"].isHittable, "The index stays")
-    app.typeKey(.escape, modifierFlags: [])
+    escape()
     leaves("settings-screen", "Esc")
   }
 }
