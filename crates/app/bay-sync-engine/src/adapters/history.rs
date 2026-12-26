@@ -4,9 +4,10 @@
 //! unchanged. Two devices settle on the union of their visits instead of trading versions.
 
 use std::collections::{HashMap, HashSet};
-use std::sync::Arc;
+use std::hash::{Hash, Hasher};
+use std::sync::{Arc, Mutex, PoisonError};
 
-use bay_core::sync::scope::{Adapter, Extraction};
+use bay_core::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
 use bay_state::JsNumber;
 use bay_state::store::{HistoryEntry, MAX_HISTORY, MAX_VISIT_TIMES, shown_in_history};
 use indexmap::{IndexMap, IndexSet};
@@ -61,16 +62,83 @@ fn newest(mut times: Vec<JsNumber>) -> Vec<JsNumber> {
     times.split_off(times.len().saturating_sub(MAX_VISIT_TIMES))
 }
 
+#[derive(Clone, Debug)]
+struct HistoryFingerprint {
+    len: usize,
+    floor: Option<u64>,
+    hash: u64,
+    last_since: f64,
+    min_active_visit: f64,
+}
+
+struct KnownHistory {
+    vt: Vec<f64>,
+    last_visit: f64,
+    seen_gen: u64,
+}
+
+struct PendingHistorySync {
+    fingerprint: HistoryFingerprint,
+    upserts: Vec<(String, Vec<f64>, f64)>,
+    removed_urls: Vec<String>,
+}
+
+/// Persistent cache across sync cycles for one space's history.
+#[derive(Default)]
+pub struct HistorySyncState {
+    token: Option<BaseToken>,
+    fingerprint: Option<HistoryFingerprint>,
+    known_vt: HashMap<String, KnownHistory>,
+    epoch: u64,
+}
+
+fn hash_history(entries: &[HistoryEntry]) -> u64 {
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    entries.len().hash(&mut h);
+    for entry in entries {
+        entry.url.hash(&mut h);
+        entry.last_visit.0.to_bits().hash(&mut h);
+        match &entry.visit_times {
+            Some(times) if !times.is_empty() => {
+                times.len().hash(&mut h);
+                for t in times {
+                    t.0.to_bits().hash(&mut h);
+                }
+            }
+            _ => {
+                0usize.hash(&mut h);
+            }
+        }
+    }
+    h.finish()
+}
+
 pub struct HistoryAdapter {
     host: Arc<dyn Host>,
     space: String,
+    state: Arc<Mutex<HistorySyncState>>,
+    pending: Option<PendingHistorySync>,
 }
 
 impl HistoryAdapter {
     pub fn new(host: Arc<dyn Host>, space: &str) -> Self {
+        Self::with_state(
+            host,
+            space,
+            Arc::new(Mutex::new(HistorySyncState::default())),
+        )
+    }
+
+    pub fn with_state(
+        host: Arc<dyn Host>,
+        space: &str,
+        state: Arc<Mutex<HistorySyncState>>,
+    ) -> Self {
         Self {
             host,
             space: space.to_owned(),
+            state,
+            pending: None,
         }
     }
 
@@ -97,6 +165,178 @@ impl HistoryAdapter {
 impl Adapter for HistoryAdapter {
     fn prefix(&self) -> &str {
         PREFIX
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, token: BaseToken) -> PublishPlan {
+        {
+            let mut cached = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if cached.token != Some(token) {
+                cached.known_vt.clear();
+                for (key, raw) in base {
+                    let Some(url) = key.strip_prefix(PREFIX) else {
+                        continue;
+                    };
+                    let entry = match serde_json::from_str::<Record>(raw) {
+                        Ok(record) => {
+                            let vt: Vec<f64> = record.vt.iter().map(|t| t.0).collect();
+                            let last_visit = vt.iter().copied().fold(0.0, f64::max);
+                            KnownHistory {
+                                vt,
+                                last_visit,
+                                seen_gen: 0,
+                            }
+                        }
+                        Err(_) => KnownHistory {
+                            vt: Vec::new(),
+                            last_visit: f64::INFINITY,
+                            seen_gen: 0,
+                        },
+                    };
+                    cached.known_vt.insert(url.to_owned(), entry);
+                }
+                cached.token = Some(token);
+                cached.fingerprint = None;
+            }
+        }
+        let since = self.since();
+        let space = self.space.clone();
+        let state = self.state.clone();
+        let Some((plan, pending)) = on_store(&self.host, move |b| {
+            if !b.history_is_ready(&space) {
+                return (PublishPlan::Skip, None);
+            }
+            let entries = b.history_of(&space);
+            let floor = b.history_floor_of(&space);
+            let floor_bits = floor.map(f64::to_bits);
+            let hash = hash_history(entries);
+            let mut cached = state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(fp) = &cached.fingerprint
+                && fp.len == entries.len()
+                && fp.floor == floor_bits
+                && fp.hash == hash
+                && since >= fp.last_since
+                && since <= fp.min_active_visit
+            {
+                return (PublishPlan::Skip, None);
+            }
+            cached.epoch = cached.epoch.wrapping_add(1);
+            if cached.epoch == 0 {
+                cached.epoch = 1;
+                for item in cached.known_vt.values_mut() {
+                    item.seen_gen = 0;
+                }
+            }
+            let cur_gen = cached.epoch;
+            let mut upserts: IndexMap<String, Value> = IndexMap::new();
+            let mut pending_upserts: Vec<(String, Vec<f64>, f64)> = Vec::new();
+            let mut older: HashSet<String> = HashSet::new();
+            let mut matched_known = 0usize;
+            let mut min_active_visit = f64::INFINITY;
+            for entry in entries {
+                if !shown_in_history(&entry.url) {
+                    continue;
+                }
+                if entry.last_visit.0 < since {
+                    if cached.known_vt.contains_key(&entry.url) {
+                        older.insert(entry.url.clone());
+                    }
+                    continue;
+                }
+                min_active_visit = min_active_visit.min(entry.last_visit.0);
+                let fallback = [entry.last_visit];
+                let local_vt: &[JsNumber] = match &entry.visit_times {
+                    Some(times) if !times.is_empty() => times.as_slice(),
+                    _ => &fallback,
+                };
+                if let Some(known) = cached.known_vt.get_mut(&entry.url) {
+                    if known.seen_gen != cur_gen {
+                        known.seen_gen = cur_gen;
+                        matched_known += 1;
+                    }
+                    let unchanged = local_vt.iter().all(|time| {
+                        known
+                            .vt
+                            .iter()
+                            .any(|k| (*k - time.0).abs() <= SAME_VISIT_MS)
+                    });
+                    if unchanged {
+                        continue;
+                    }
+                }
+                let local = Record {
+                    t: entry.title.clone(),
+                    n: entry.visits,
+                    vt: local_vt.to_vec(),
+                };
+                let vt_f64: Vec<f64> = local.vt.iter().map(|t| t.0).collect();
+                let last_visit = vt_f64.iter().copied().fold(0.0, f64::max);
+                upserts.insert(format!("{PREFIX}{}", entry.url), json!(local));
+                pending_upserts.push((entry.url.clone(), vt_f64, last_visit));
+            }
+            let mut removals = Vec::new();
+            let mut removed_urls = Vec::new();
+            if matched_known < cached.known_vt.len() {
+                for (url, known) in &cached.known_vt {
+                    if known.seen_gen == cur_gen {
+                        continue;
+                    }
+                    if older.contains(url) || !shown_in_history(url) {
+                        continue;
+                    }
+                    if known.last_visit < since || floor.is_some_and(|f| known.last_visit <= f) {
+                        continue;
+                    }
+                    removals.push(format!("{PREFIX}{url}"));
+                    removed_urls.push(url.to_owned());
+                }
+            }
+            let fingerprint = HistoryFingerprint {
+                len: entries.len(),
+                floor: floor_bits,
+                hash,
+                last_since: since,
+                min_active_visit,
+            };
+            if upserts.is_empty() && removals.is_empty() {
+                cached.fingerprint = Some(fingerprint);
+                (PublishPlan::Skip, None)
+            } else {
+                (
+                    PublishPlan::Delta { upserts, removals },
+                    Some(PendingHistorySync {
+                        fingerprint,
+                        upserts: pending_upserts,
+                        removed_urls,
+                    }),
+                )
+            }
+        }) else {
+            return PublishPlan::Skip;
+        };
+        self.pending = pending;
+        plan
+    }
+
+    fn on_base_synced(&mut self, token: BaseToken) {
+        if let Some(pending) = self.pending.take() {
+            let mut cached = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            let cur_gen = cached.epoch;
+            for (url, vt, last_visit) in pending.upserts {
+                cached.known_vt.insert(
+                    url,
+                    KnownHistory {
+                        vt,
+                        last_visit,
+                        seen_gen: cur_gen,
+                    },
+                );
+            }
+            for url in pending.removed_urls {
+                cached.known_vt.remove(&url);
+            }
+            cached.token = Some(token);
+            cached.fingerprint = Some(pending.fingerprint);
+        }
     }
 
     fn extract(&mut self, base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {

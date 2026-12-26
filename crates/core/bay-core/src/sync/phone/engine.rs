@@ -108,7 +108,107 @@ pub struct CycleDeps {
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
-fn app_adapters(doc: &SyncDoc, deps: &CycleDeps, retired: bool) -> Vec<Box<dyn Adapter>> {
+/// Shares a single `BrowserData` snapshot across adapters during one synchronous publish pass,
+/// invalidating on every `dispatch` and between scopes across `.await` points.
+struct CycleStore {
+    inner: Arc<dyn StoreAccess>,
+    snapshot: Mutex<Option<Arc<crate::store::BrowserData>>>,
+}
+
+impl CycleStore {
+    fn new(inner: Arc<dyn StoreAccess>) -> Arc<Self> {
+        Arc::new(Self {
+            inner,
+            snapshot: Mutex::new(None),
+        })
+    }
+
+    fn invalidate(&self) {
+        *self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = None;
+    }
+}
+
+impl StoreAccess for CycleStore {
+    fn data(&self) -> crate::store::BrowserData {
+        self.inner.data()
+    }
+
+    fn shared_data(&self) -> Arc<crate::store::BrowserData> {
+        let mut guard = self
+            .snapshot
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(cached) = guard.as_ref() {
+            return cached.clone();
+        }
+        let data = self.inner.shared_data();
+        *guard = Some(data.clone());
+        data
+    }
+
+    fn ready(&self) -> bool {
+        self.inner.ready()
+    }
+
+    fn dispatch(&self, action: Action) {
+        self.invalidate();
+        self.inner.dispatch(action);
+    }
+
+    fn reading_percent(&self, tab: &str, url: &str) -> i32 {
+        self.inner.reading_percent(tab, url)
+    }
+}
+
+/// Invalidates `CycleStore`'s cached snapshot whenever async transport I/O completes so
+/// post-pull `publish_adapter` always observes concurrent local edits made while `pull()` awaited.
+struct InvalidatingTransport {
+    inner: Arc<dyn Transport>,
+    store: Arc<CycleStore>,
+}
+
+#[async_trait::async_trait]
+impl Transport for InvalidatingTransport {
+    async fn write(
+        &self,
+        scope: &str,
+        payload: &str,
+    ) -> Result<String, crate::sync::transport::TransportError> {
+        let res = self.inner.write(scope, payload).await;
+        self.store.invalidate();
+        res
+    }
+
+    async fn read(
+        &self,
+        scope: &str,
+        known: &[String],
+    ) -> Result<crate::sync::transport::Listing, crate::sync::transport::TransportError> {
+        let res = self.inner.read(scope, known).await;
+        self.store.invalidate();
+        res
+    }
+
+    async fn remove(
+        &self,
+        scope: &str,
+        ids: &[String],
+    ) -> Result<(), crate::sync::transport::TransportError> {
+        let res = self.inner.remove(scope, ids).await;
+        self.store.invalidate();
+        res
+    }
+}
+
+fn app_adapters(
+    doc: &SyncDoc,
+    store: &Arc<dyn StoreAccess>,
+    deps: &CycleDeps,
+    retired: bool,
+) -> Vec<Box<dyn Adapter>> {
     if retired {
         return vec![Box::new(RetiredAdapter {
             prefix: "dev:",
@@ -118,7 +218,7 @@ fn app_adapters(doc: &SyncDoc, deps: &CycleDeps, retired: bool) -> Vec<Box<dyn A
     vec![
         Box::new(DeviceAdapter::new(&doc.device_id, &deps.device_name)),
         Box::new(ProfilesAdapter {
-            store: deps.store.clone(),
+            store: store.clone(),
             links: doc.spaces.clone().unwrap_or_default(),
         }),
     ]
@@ -127,6 +227,7 @@ fn app_adapters(doc: &SyncDoc, deps: &CycleDeps, retired: bool) -> Vec<Box<dyn A
 /// A space's scope: its open tabs and pins; the default profile's also has the bookmarks and history.
 fn space_adapters(
     doc: &SyncDoc,
+    store: &Arc<dyn StoreAccess>,
     deps: &CycleDeps,
     space_id: &str,
     main: bool,
@@ -147,10 +248,10 @@ fn space_adapters(
             key: format!("tabs:{}", doc.device_id),
             name: deps.device_name.clone(),
             space_id: space_id.into(),
-            store: deps.store.clone(),
+            store: store.clone(),
         }));
         adapters.push(Box::new(PinsAdapter {
-            store: deps.store.clone(),
+            store: store.clone(),
             space_id: space_id.into(),
         }));
     } else {
@@ -162,14 +263,14 @@ fn space_adapters(
     // The computer's default profile is the phone's personal space: its bookmarks and history are the ones that sync.
     if doc.types.bookmarks {
         adapters.push(Box::new(BookmarksAdapter {
-            store: deps.store.clone(),
+            store: store.clone(),
             space_id: PERSONAL_SPACE_ID.into(),
             bar_title: deps.bar_title.clone(),
         }));
     }
     if doc.types.history {
         adapters.push(Box::new(HistoryAdapter {
-            store: deps.store.clone(),
+            store: store.clone(),
             space_id: PERSONAL_SPACE_ID.into(),
             limit: deps.history_limit,
             now: deps.now.clone(),
@@ -184,16 +285,41 @@ pub struct CycleResult {
     pub profile: bool,
 }
 
-/// Saves the doc with a scope's newest state, as `persist` does before a batch is written.
-fn persist_for(doc: &SyncDoc, scope: &str, deps: &CycleDeps) -> Persist {
-    let template = Arc::new(Mutex::new(doc.clone()));
-    let (scope, save) = (scope.to_owned(), deps.save.clone());
-    Arc::new(move |state: &ScopeState| {
-        let mut doc = template
+/// Restores the `SyncDoc` moved into `shared` back into `target` on exit, error, or cancellation.
+struct DocGuard<'a> {
+    target: &'a mut SyncDoc,
+    shared: Arc<Mutex<SyncDoc>>,
+}
+
+impl Drop for DocGuard<'_> {
+    fn drop(&mut self) {
+        let mut doc = self
+            .shared
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        doc.scopes.insert(scope.clone(), state.clone());
-        save(&doc)
+        std::mem::swap(self.target, &mut *doc);
+    }
+}
+
+/// Saves the doc with a scope's newest state, as `persist` does before a batch is written,
+/// without cloning the entire `SyncDoc` per scope when no batch is flushed.
+fn persist_for(shared: &Arc<Mutex<SyncDoc>>, scope: &str, deps: &CycleDeps) -> Persist {
+    let (shared, scope, save) = (shared.clone(), scope.to_owned(), deps.save.clone());
+    Arc::new(move |state: &ScopeState| {
+        let mut doc = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let prev = doc.scopes.insert(scope.clone(), state.clone());
+        let result = save(&doc);
+        match prev {
+            Some(old) => {
+                doc.scopes.insert(scope.clone(), old);
+            }
+            None => {
+                doc.scopes.shift_remove(&scope);
+            }
+        }
+        result
     })
 }
 
@@ -210,77 +336,129 @@ pub async fn run_cycle(
         Box::new(move || now()),
     );
     let device = doc.device_id.clone();
+    let initial_clock = doc.clock.clone();
+    let mut dirty = doc.last_synced_at.is_none();
+
+    let taken = std::mem::replace(doc, SyncDoc::new(&device));
+    let shared = Arc::new(Mutex::new(taken));
+    let guard = DocGuard {
+        target: doc,
+        shared: shared.clone(),
+    };
+
+    let cycle_store = CycleStore::new(deps.store.clone());
+    let store: Arc<dyn StoreAccess> = cycle_store.clone();
+    let transport = InvalidatingTransport {
+        inner: deps.transport.clone(),
+        store: cycle_store.clone(),
+    };
 
     // A scope the phone hasn't read yet waits for what's there before it publishes, so joining merges into the chain.
-    let mut app = doc
-        .scopes
-        .get(APP_SCOPE)
-        .cloned()
-        .unwrap_or_else(ScopeState::awaiting_remote);
+    let (app_existed, mut app, mut adapters) = {
+        let mut d = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let adapters = app_adapters(&d, &store, deps, retired);
+        let existed = d.scopes.contains_key(APP_SCOPE);
+        let app = d
+            .scopes
+            .shift_remove(APP_SCOPE)
+            .unwrap_or_else(ScopeState::awaiting_remote);
+        (existed, app, adapters)
+    };
     let options = ScopeOptions {
-        persist: Some(persist_for(doc, APP_SCOPE, deps)),
+        persist: Some(persist_for(&shared, APP_SCOPE, deps)),
         ..ScopeOptions::default()
     };
-    let mut adapters = app_adapters(doc, deps, retired);
     let result = sync_scope(
         APP_SCOPE,
         &mut app,
-        deps.transport.as_ref(),
+        &transport,
         &mut adapters,
         &mut clock,
         &device,
         &options,
     )
     .await;
-    doc.scopes.insert(APP_SCOPE.into(), app);
-    doc.clock = Some(clock.last());
-    result?;
+    cycle_store.invalidate();
+    if !app_existed || result.as_ref().map_or(true, |r| r.mutated) {
+        dirty = true;
+    }
+    let scopes_to_sync = {
+        let mut d = shared
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        d.scopes.insert(APP_SCOPE.into(), app);
+        d.clock = Some(clock.last());
+        result?;
 
-    if doc.profile.is_none() {
-        doc.profile = default_profile(&doc.scopes[APP_SCOPE]);
-    }
-    if doc.profile.is_some() && !retired {
-        link_spaces(doc, deps);
-    }
+        if d.profile.is_none() {
+            d.profile = default_profile(&d.scopes[APP_SCOPE]);
+            if d.profile.is_some() {
+                dirty = true;
+            }
+        }
+        if d.profile.is_some() && !retired && link_spaces(&mut d, &store, deps) {
+            dirty = true;
+        }
+        space_scopes(&d, &store)
+    };
 
     let expired: Expired = Arc::new(history_expired);
-    for (space_id, sync_id) in space_scopes(doc, deps) {
+    for (space_id, sync_id) in scopes_to_sync {
         let scope = format!("p:{sync_id}");
-        let mut state = doc
-            .scopes
-            .get(&scope)
-            .cloned()
-            .unwrap_or_else(ScopeState::awaiting_remote);
+        let (existed, mut state, mut adapters) = {
+            let mut d = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let main = d.profile.as_deref() == Some(sync_id.as_str());
+            let adapters = space_adapters(&d, &store, deps, &space_id, main, retired);
+            let existed = d.scopes.contains_key(&scope);
+            let state = d
+                .scopes
+                .shift_remove(&scope)
+                .unwrap_or_else(ScopeState::awaiting_remote);
+            (existed, state, adapters)
+        };
         let options = ScopeOptions {
             expired: Some(expired.clone()),
-            persist: Some(persist_for(doc, &scope, deps)),
+            persist: Some(persist_for(&shared, &scope, deps)),
             ..ScopeOptions::default()
         };
-        let mut adapters = space_adapters(
-            doc,
-            deps,
-            &space_id,
-            doc.profile.as_deref() == Some(sync_id.as_str()),
-            retired,
-        );
         let result = sync_scope(
             &scope,
             &mut state,
-            deps.transport.as_ref(),
+            &transport,
             &mut adapters,
             &mut clock,
             &device,
             &options,
         )
         .await;
-        doc.scopes.insert(scope, state);
-        doc.clock = Some(clock.last());
+        cycle_store.invalidate();
+        if !existed || result.as_ref().map_or(true, |r| r.mutated) {
+            dirty = true;
+        }
+        {
+            let mut d = shared
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            d.scopes.insert(scope, state);
+            d.clock = Some(clock.last());
+        }
         result?;
     }
 
-    doc.clock = Some(clock.last());
+    drop(guard);
+    let next_clock = Some(clock.last());
+    if next_clock != initial_clock {
+        dirty = true;
+    }
+    doc.clock = next_clock;
     doc.last_synced_at = Some((deps.now)());
-    (deps.save)(doc).map_err(ScopeError::Persist)?;
+    if dirty {
+        (deps.save)(doc).map_err(ScopeError::Persist)?;
+    }
     Ok(CycleResult {
         profile: doc.profile.is_some(),
     })
@@ -288,12 +466,16 @@ pub async fn run_cycle(
 
 /// Links the phone's spaces to the computer's: the first to its default space, its others by name or as new spaces
 /// here, and each space made here to a profile of its own, which the computer then offers to add.
-fn link_spaces(doc: &mut SyncDoc, deps: &CycleDeps) {
-    if !deps.store.ready() {
-        return;
+/// Returns whether `doc.spaces` changed.
+fn link_spaces(doc: &mut SyncDoc, store: &Arc<dyn StoreAccess>, deps: &CycleDeps) -> bool {
+    if !store.ready() {
+        return false;
     }
-    let spaces = deps.store.data().spaces;
+    let data = store.shared_data();
+    let spaces = &data.spaces;
     let profile = doc.profile.clone();
+    let had_spaces = doc.spaces.is_some();
+    let prev_links = doc.spaces.clone();
     let links = doc.spaces.get_or_insert_with(IndexMap::new);
     links.retain(|id, _| spaces.iter().any(|space| &space.id == id));
     let mut linked: std::collections::HashSet<String> = links.values().cloned().collect();
@@ -324,29 +506,33 @@ fn link_spaces(doc: &mut SyncDoc, deps: &CycleDeps) {
         links.insert(id, sync_id.clone());
         linked.insert(sync_id);
     }
-    if !added.is_empty() {
-        deps.store.dispatch(Action::SyncSpaces {
+    let refreshed = if !added.is_empty() {
+        store.dispatch(Action::SyncSpaces {
             added,
             changed: Vec::new(),
         });
-    }
-    for space in deps.store.data().spaces {
+        Some(store.shared_data())
+    } else {
+        None
+    };
+    let current_spaces = refreshed.as_ref().map_or(&data.spaces, |d| &d.spaces);
+    for space in current_spaces {
         if !links.contains_key(&space.id) {
-            links.insert(space.id, (deps.new_sync_id)());
+            links.insert(space.id.clone(), (deps.new_sync_id)());
         }
     }
+    !had_spaces || doc.spaces != prev_links
 }
 
 /// The scopes a cycle syncs: each linked space's, and the default profile's before any space is linked to it.
-fn space_scopes(doc: &SyncDoc, deps: &CycleDeps) -> Vec<(String, String)> {
+fn space_scopes(doc: &SyncDoc, store: &Arc<dyn StoreAccess>) -> Vec<(String, String)> {
     let mut pairs: Vec<(String, String)> =
         doc.spaces.clone().unwrap_or_default().into_iter().collect();
     if let Some(profile) = &doc.profile
         && !pairs.iter().any(|(_, sync_id)| sync_id == profile)
     {
-        let first = deps
-            .store
-            .data()
+        let first = store
+            .shared_data()
             .spaces
             .first()
             .map(|space| space.id.clone())

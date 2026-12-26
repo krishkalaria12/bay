@@ -10,6 +10,8 @@ pub mod kit;
 pub mod menu;
 
 use std::cell::RefCell;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::sync::mpsc::{RecvTimeoutError, channel};
 use std::sync::{Arc, OnceLock};
 use std::time::Duration;
@@ -268,42 +270,189 @@ impl HttpClient for EngineHttp {
     }
 }
 
-type SpaceLook = (String, String, String, Option<String>, Option<bool>);
-
-/// What a store edit sync carries changes (the store subscription of startSync).
-#[derive(PartialEq)]
+/// Compact fingerprint of the store fields sync carries, computed without cloning or serializing.
+#[derive(Clone, Copy, PartialEq, Eq)]
 struct Watched {
-    bookmarks: bay_state::store::Bookmarks,
-    settings: bay_state::store::Settings,
-    spaces: Vec<SpaceLook>,
-    groups: String,
-    tabs: String,
-    pins: String,
-    local_files: String,
+    bookmarks_rev: u64,
+    hash: u64,
+}
+
+fn hash_json_value(h: &mut impl Hasher, value: &Value) {
+    match value {
+        Value::Null => 0u8.hash(h),
+        Value::Bool(b) => {
+            1u8.hash(h);
+            b.hash(h);
+        }
+        Value::Number(n) => {
+            2u8.hash(h);
+            if let Some(i) = n.as_i64() {
+                0u8.hash(h);
+                i.hash(h);
+            } else if let Some(u) = n.as_u64() {
+                1u8.hash(h);
+                u.hash(h);
+            } else if let Some(f) = n.as_f64() {
+                2u8.hash(h);
+                f.to_bits().hash(h);
+            }
+        }
+        Value::String(s) => {
+            3u8.hash(h);
+            s.hash(h);
+        }
+        Value::Array(items) => {
+            4u8.hash(h);
+            items.len().hash(h);
+            for item in items {
+                hash_json_value(h, item);
+            }
+        }
+        Value::Object(map) => {
+            5u8.hash(h);
+            map.len().hash(h);
+            for (k, v) in map {
+                k.hash(h);
+                hash_json_value(h, v);
+            }
+        }
+    }
 }
 
 fn watched(b: &Browser) -> Watched {
+    let mut h = DefaultHasher::new();
+
+    // Bookmark readiness (order-independent over HashSet).
+    0u8.hash(&mut h);
+    b.bookmarks_ready.len().hash(&mut h);
+    let mut ready_xor = 0u64;
+    for id in &b.bookmarks_ready {
+        let mut sh = DefaultHasher::new();
+        id.hash(&mut sh);
+        ready_xor ^= sh.finish();
+    }
+    ready_xor.hash(&mut h);
+
+    // Synced settings + external link rules.
+    1u8.hash(&mut h);
+    for name in bay_sync_engine::adapters::SYNCED_SETTINGS {
+        hash_json_value(&mut h, b.settings.value(name).unwrap_or(&Value::Null));
+    }
+    hash_json_value(
+        &mut h,
+        b.settings
+            .value("externalLinkRules")
+            .unwrap_or(&Value::Null),
+    );
+
+    // Spaces in display order.
+    2u8.hash(&mut h);
+    b.space_order.len().hash(&mut h);
+    for id in &b.space_order {
+        if let Some(s) = b.spaces.get(id) {
+            (id, &s.name, &s.color, &s.icon, s.folded).hash(&mut h);
+        }
+    }
+
+    // Pinned tab order per space (affects PinnedAdapter fractional positions).
+    3u8.hash(&mut h);
+    for id in &b.space_order {
+        if bay_state::store::is_incognito_space(id) {
+            continue;
+        }
+        id.hash(&mut h);
+        let key = b.space_list_key(id);
+        let mut count = 0usize;
+        for tid in b.list_ids(&key) {
+            if b.tabs.get(tid).is_some_and(|t| t.pinned || t.is_row()) {
+                tid.hash(&mut h);
+                count += 1;
+            }
+        }
+        count.hash(&mut h);
+    }
+
+    // Pinned groups only (unpinned groups and UI-only fields like collapsed are not synced).
+    4u8.hash(&mut h);
+    let mut pinned_groups = 0usize;
+    for (id, g) in &b.groups {
+        if !g.pinned {
+            continue;
+        }
+        pinned_groups += 1;
+        (id, &g.space_id, &g.name, &g.icon, &g.color, &g.tab_ids).hash(&mut h);
+    }
+    pinned_groups.hash(&mut h);
+
+    // Synced fields of non-private tabs (skips favicons, zoom, muted, live/engine/extra metadata).
+    5u8.hash(&mut h);
+    let mut synced_tabs = 0usize;
+    for (id, t) in &b.tabs {
+        if bay_state::store::is_incognito_space(&t.space_id)
+            || b.windows.get(&t.window_id).is_some_and(|w| w.incognito)
+        {
+            continue;
+        }
+        synced_tabs += 1;
+        (
+            id,
+            &t.space_id,
+            &t.url,
+            &t.title,
+            &t.custom_title,
+            &t.custom_icon,
+            t.pinned,
+            t.pinned_row,
+        )
+            .hash(&mut h);
+        (
+            &t.folder_id,
+            &t.pinned_url,
+            t.favorite_order,
+            t.window_id.is_empty(),
+            t.unloaded,
+            &t.peek_of,
+            t.last_active_at.0.to_bits(),
+        )
+            .hash(&mut h);
+    }
+    synced_tabs.hash(&mut h);
+
+    // Pinned folders (skips collapsed and extra).
+    6u8.hash(&mut h);
+    b.pinned_folders.len().hash(&mut h);
+    for (id, f) in &b.pinned_folders {
+        (
+            id,
+            &f.space_id,
+            &f.name,
+            &f.icon,
+            &f.parent_id,
+            &f.before_id,
+            f.created_at.0.to_bits(),
+        )
+            .hash(&mut h);
+    }
+
+    // Local file pins (skips expanded and extra).
+    7u8.hash(&mut h);
+    b.local_files.len().hash(&mut h);
+    for (id, p) in &b.local_files {
+        (
+            id,
+            &p.space_id,
+            &p.path,
+            &p.name,
+            &p.kind,
+            p.created_at.0.to_bits(),
+            p.order.0.to_bits(),
+        )
+            .hash(&mut h);
+    }
+
     Watched {
-        bookmarks: b.bookmarks.clone(),
-        settings: b.settings.clone(),
-        spaces: b
-            .space_order
-            .iter()
-            .filter_map(|id| {
-                let s = b.spaces.get(id)?;
-                Some((
-                    id.clone(),
-                    s.name.clone(),
-                    s.color.clone(),
-                    s.icon.clone(),
-                    s.folded,
-                ))
-            })
-            .collect(),
-        groups: serde_json::to_string(&b.groups).unwrap_or_default(),
-        tabs: serde_json::to_string(&b.tabs).unwrap_or_default(),
-        pins: serde_json::to_string(&b.pinned_folders).unwrap_or_default(),
-        local_files: serde_json::to_string(&b.local_files).unwrap_or_default(),
+        bookmarks_rev: b.bookmarks.rev(),
+        hash: h.finish(),
     }
 }
 
@@ -361,7 +510,7 @@ fn watch(shell: &Entity<Shell>, handle: SyncHandle, cx: &mut App) {
         while kicked.next().await.is_some() {
             cx.background_executor().timer(WATCH_EVERY).await;
             while kicked.try_recv().is_ok() {}
-            let now = cx.update(|cx| handle.ui().enabled.then(|| watched(&shell.read(cx).store)));
+            let now = cx.update(|cx| handle.is_enabled().then(|| watched(&shell.read(cx).store)));
             // The first look once sync is on can't tell what changed: a cycle soon is the safe answer.
             if let Some(now) = &now
                 && last.as_ref() != Some(now)

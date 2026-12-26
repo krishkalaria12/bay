@@ -10,8 +10,8 @@ use bay_core::sync::hlc::Clock;
 use bay_core::sync::http::Relay;
 use bay_core::sync::pairing::{FindProblem, Joining};
 use bay_core::sync::scope::{
-    Adapter, LogFile, Persist, ScopeOptions, ScopeState, restore_journal, sync_scope, visible,
-    written_seq,
+    Adapter, CycleResult, LogFile, Persist, ScopeOptions, ScopeState, restore_journal, sync_scope,
+    visible, written_seq,
 };
 use bay_core::sync::transport::{RelayTransport, Transport};
 use bay_state::store::{DEFAULT_SPACE_ID, is_incognito_space};
@@ -24,8 +24,9 @@ use indexmap::IndexMap;
 use serde_json::Value;
 
 use crate::adapters::{
-    BookmarksAdapter, BoostsAdapter, DeviceAdapter, DeviceTabsAdapter, HistoryAdapter,
-    LinkRulesAdapter, Links, LocalFilesAdapter, PasswordsAdapter, PasswordsState, PinnedAdapter,
+    BookmarksAdapter, BookmarksSyncState, BoostsAdapter, DeviceAdapter, DeviceTabsAdapter,
+    HistoryAdapter, HistorySyncState, LinkRulesAdapter, Links, LocalFilesAdapter,
+    LocalFilesSyncState, PasswordsAdapter, PasswordsState, PinnedAdapter, PinnedSyncState,
     ProfileRecord, SettingsAdapter, SpacesAdapter, history_expired, resolve_link_rule_spaces,
 };
 use crate::doc::{
@@ -196,11 +197,17 @@ pub(crate) struct Engine {
     state_loaded: bool,
     metadata_error: Option<String>,
     saved_json: String,
-    saved_state: Option<String>,
+    saved_durable_json: String,
+    scopes_dirty: bool,
+    scope_json_cache: HashMap<String, String>,
     quit_paused: bool,
     started: bool,
     ui: Arc<Mutex<SyncUi>>,
     passwords: HashMap<String, Arc<Mutex<PasswordsState>>>,
+    bookmarks_cache: HashMap<String, Arc<Mutex<BookmarksSyncState>>>,
+    history_cache: HashMap<String, Arc<Mutex<HistorySyncState>>>,
+    pinned_cache: HashMap<String, Arc<Mutex<PinnedSyncState>>>,
+    local_files_cache: HashMap<String, Arc<Mutex<LocalFilesSyncState>>>,
     /// The spaces linked to the chain, as the adapters read them during a cycle.
     links: Arc<Mutex<IndexMap<String, ProfileLink>>>,
     pub force_passwords: bool,
@@ -223,11 +230,17 @@ impl Engine {
             state_loaded: true,
             metadata_error: None,
             saved_json: String::new(),
-            saved_state: None,
+            saved_durable_json: String::new(),
+            scopes_dirty: false,
+            scope_json_cache: HashMap::new(),
             quit_paused: false,
             started: false,
             ui,
             passwords: HashMap::new(),
+            bookmarks_cache: HashMap::new(),
+            history_cache: HashMap::new(),
+            pinned_cache: HashMap::new(),
+            local_files_cache: HashMap::new(),
             links: Arc::new(Mutex::new(IndexMap::new())),
             force_passwords: false,
         }
@@ -279,7 +292,7 @@ impl Engine {
             }
             Err(error) => {
                 self.state_loaded = false;
-                self.scopes.clear();
+                self.clear_scopes();
                 self.publish(Some(SyncStatus::Locked), Some(Some(error)));
                 false
             }
@@ -300,6 +313,7 @@ impl Engine {
                 self.doc = doc;
                 self.metadata_error = None;
                 self.saved_json = json.unwrap_or_default();
+                self.saved_durable_json = self.durable_metadata_json();
             }
             Err(error) => {
                 self.metadata_error = Some(METADATA.into());
@@ -392,11 +406,28 @@ impl Engine {
         if !device.is_empty() && !journal.is_empty() {
             self.doc.clock = Some(clock.last());
         }
-        self.journal.set_on_disk(!journal.is_empty());
+        let restored_journal = !journal.is_empty();
+        self.journal.set_on_disk(restored_journal);
         *self.journal.entries() = journal;
+        self.clear_scopes();
         self.scopes = scopes;
+        self.scopes_dirty = restored_journal;
         self.state_loaded = true;
         Ok(())
+    }
+
+    fn mark_scope_dirty(&mut self, scope: &str) {
+        self.scopes_dirty = true;
+        self.scope_json_cache.remove(scope);
+    }
+
+    fn clear_scopes(&mut self) {
+        self.scopes.clear();
+        self.scope_json_cache.clear();
+        self.bookmarks_cache.clear();
+        self.history_cache.clear();
+        self.pinned_cache.clear();
+        self.local_files_cache.clear();
     }
 
     /// The scope's persist: its batches join the journal, which is sealed to disk.
@@ -462,8 +493,48 @@ impl Engine {
         doc.to_json()
     }
 
-    fn scopes_json(&self) -> String {
-        serde_json::to_string(&self.scopes).unwrap_or_default()
+    /// Metadata JSON with `last_synced_at` normalized to a boolean presence marker so idle cycles
+    /// that only advance `last_synced_at` (with no durable seq/clock/profile/scope changes) don't
+    /// fsync `sync.json` every 15 seconds. `prepare_quit()` always flushes the latest timestamp.
+    fn durable_metadata_json(&self) -> String {
+        let mut doc = self.doc.clone();
+        doc.last_synced_at = doc.last_synced_at.map(|_| 0);
+        doc.seqs = Some(if self.state_loaded {
+            self.scopes
+                .iter()
+                .map(|(k, s)| (k.clone(), written_seq(s)))
+                .collect()
+        } else {
+            self.doc.seqs.clone().unwrap_or_default()
+        });
+        doc.to_json()
+    }
+
+    fn scopes_json(&mut self) -> String {
+        let cap: usize = self
+            .scopes
+            .keys()
+            .map(|k| k.len() + 4 + self.scope_json_cache.get(k).map_or(1024, String::len))
+            .sum::<usize>()
+            + 2;
+        let mut out = String::with_capacity(cap);
+        out.push('{');
+        for (idx, (name, state)) in self.scopes.iter().enumerate() {
+            if idx > 0 {
+                out.push(',');
+            }
+            let entry = self
+                .scope_json_cache
+                .entry(name.clone())
+                .or_insert_with(|| serde_json::to_string(state).unwrap_or_default());
+            if let Ok(key_json) = serde_json::to_string(name) {
+                out.push_str(&key_json);
+                out.push(':');
+                out.push_str(entry);
+            }
+        }
+        out.push('}');
+        out
     }
 
     /// Saves sync.json and, once the state's loaded, the sealed state; the journal entries it covers go.
@@ -471,34 +542,36 @@ impl Engine {
         if self.quit_paused || self.metadata_error.is_some() || !self.started {
             return;
         }
-        let json = self.metadata_json();
-        if json != self.saved_json {
-            match self.setup.dir.write(SYNC_DOC, &json) {
-                Ok(()) => self.saved_json = json,
-                Err(error) => eprintln!("[sync] couldn't save sync.json: {error}"),
+        let durable_json = self.durable_metadata_json();
+        if durable_json != self.saved_durable_json {
+            let json = self.metadata_json();
+            if json != self.saved_json {
+                match self.setup.dir.write(SYNC_DOC, &json) {
+                    Ok(()) => {
+                        self.saved_json = json;
+                        self.saved_durable_json = durable_json;
+                    }
+                    Err(error) => eprintln!("[sync] couldn't save sync.json: {error}"),
+                }
+            } else {
+                self.saved_durable_json = durable_json;
             }
         }
         // Until the state's loaded, the sealed file is the only copy of it: never replace it with nothing.
-        if !self.state_loaded {
+        if !self.state_loaded || !self.scopes_dirty {
             return;
         }
-        let state = if self.doc.enabled {
-            self.scopes_json()
-        } else {
-            String::new()
-        };
-        if self.saved_state.as_deref() == Some(state.as_str()) {
-            return;
-        }
-        if state.is_empty() {
+        if !self.doc.enabled {
             if self.setup.dir.write(STATE_FILE, "").is_ok() {
-                self.saved_state = Some(String::new());
+                self.scopes_dirty = false;
+                self.scope_json_cache.clear();
             }
             return;
         }
         let Some(keys) = self.keys.clone() else {
             return;
         };
+        let state = self.scopes_json();
         let seqs: IndexMap<String, i64> = self
             .scopes
             .iter()
@@ -507,7 +580,7 @@ impl Engine {
         match self.setup.dir.write(STATE_FILE, &seal_local(&keys, &state)) {
             // Only once the state is on disk may the journal entries it covers go.
             Ok(()) => {
-                self.saved_state = Some(state);
+                self.scopes_dirty = false;
                 self.prune_journal(&seqs);
             }
             Err(error) => eprintln!("[sync] couldn't save the sync state: {error}"),
@@ -571,8 +644,9 @@ impl Engine {
         write(JOURNAL_FILE, &sealed_journal)?;
         write(SYNC_DOC, &metadata)?;
         self.saved_json = metadata;
+        self.saved_durable_json = self.durable_metadata_json();
         if self.state_loaded {
-            self.saved_state = Some(state);
+            self.scopes_dirty = false;
             let journal = if self.doc.enabled {
                 remaining
             } else {
@@ -787,17 +861,53 @@ impl Engine {
             return vec![Box::new(tabs(true))];
         }
         let state = self.passwords.entry(space.to_owned()).or_default().clone();
+        let bookmarks_state = self
+            .bookmarks_cache
+            .entry(space.to_owned())
+            .or_default()
+            .clone();
+        let history_state = self
+            .history_cache
+            .entry(space.to_owned())
+            .or_default()
+            .clone();
+        let pinned_state = self
+            .pinned_cache
+            .entry(space.to_owned())
+            .or_default()
+            .clone();
+        let local_files_state = self
+            .local_files_cache
+            .entry(space.to_owned())
+            .or_default()
+            .clone();
         let mut adapters: Vec<Box<dyn Adapter>> = Vec::new();
         if t.pinned {
-            adapters.push(Box::new(PinnedAdapter::new(host.clone(), space)));
-            adapters.push(Box::new(LocalFilesAdapter::new(host.clone(), space)));
+            adapters.push(Box::new(PinnedAdapter::with_state(
+                host.clone(),
+                space,
+                pinned_state,
+            )));
+            adapters.push(Box::new(LocalFilesAdapter::with_state(
+                host.clone(),
+                space,
+                local_files_state,
+            )));
         }
         // Spaces sharing sign-ins share one profile's bookmarks, history and passwords: one of them syncs those.
         if t.bookmarks && owns {
-            adapters.push(Box::new(BookmarksAdapter::new(host.clone(), space)));
+            adapters.push(Box::new(BookmarksAdapter::with_state(
+                host.clone(),
+                space,
+                bookmarks_state,
+            )));
         }
         if t.history && owns {
-            adapters.push(Box::new(HistoryAdapter::new(host.clone(), space)));
+            adapters.push(Box::new(HistoryAdapter::with_state(
+                host.clone(),
+                space,
+                history_state,
+            )));
         }
         adapters.push(Box::new(tabs(!t.tabs)));
         if t.passwords && owns {
@@ -908,6 +1018,7 @@ impl Engine {
             persist: self.persist_scope(APP_SCOPE),
             ..ScopeOptions::default()
         };
+        let app_existed = self.scopes.contains_key(APP_SCOPE);
         let mut app = self.scopes.shift_remove(APP_SCOPE).unwrap_or_else(|| {
             if joining {
                 ScopeState::awaiting_remote()
@@ -924,9 +1035,13 @@ impl Engine {
             device,
             &options,
         );
+        let app_mutated = !app_existed || result.as_ref().map_or(true, |r| r.mutated);
         let joined = app.joined;
         let mut pending = app.pending;
         self.scopes.insert(APP_SCOPE.into(), app);
+        if app_mutated {
+            self.mark_scope_dirty(APP_SCOPE);
+        }
         self.keep_mirror(&mirror);
         result?;
         if joined {
@@ -957,6 +1072,7 @@ impl Engine {
                 persist: self.persist_scope(&scope),
                 ..ScopeOptions::default()
             };
+            let scope_existed = self.scopes.contains_key(&scope);
             let mut state = self.scopes.shift_remove(&scope).unwrap_or_default();
             let result = run_scope(
                 &scope,
@@ -967,8 +1083,12 @@ impl Engine {
                 device,
                 &options,
             );
+            let scope_mutated = !scope_existed || result.as_ref().map_or(true, |r| r.mutated);
             pending += state.pending;
             self.scopes.insert(scope.clone(), state);
+            if scope_mutated {
+                self.mark_scope_dirty(&scope);
+            }
             self.keep_mirror(&mirror);
             result?;
             if retire {
@@ -977,6 +1097,11 @@ impl Engine {
                 }
                 if !exists {
                     self.scopes.shift_remove(&scope);
+                    self.mark_scope_dirty(&scope);
+                    self.bookmarks_cache.remove(&space);
+                    self.history_cache.remove(&space);
+                    self.pinned_cache.remove(&space);
+                    self.local_files_cache.remove(&space);
                     self.doc.profiles.shift_remove(&space);
                 }
             }
@@ -1052,8 +1177,10 @@ impl Engine {
             taken.insert(sync_id.clone());
             // Read the chain's space before publishing this one's.
             if found.is_some() {
+                let scope = format!("p:{sync_id}");
                 self.scopes
-                    .insert(format!("p:{sync_id}"), ScopeState::awaiting_remote());
+                    .insert(scope.clone(), ScopeState::awaiting_remote());
+                self.mark_scope_dirty(&scope);
             }
         }
         let present: HashSet<&String> = spaces.iter().map(|(id, _)| id).collect();
@@ -1065,12 +1192,12 @@ impl Engine {
     }
 
     fn reset_from_elsewhere(&mut self) {
-        self.saved_state = None;
         if let Some(device) = self.doc.device_id.clone() {
             self.forget(&device);
         }
         self.doc = self.doc.turned_off();
-        self.scopes.clear();
+        self.clear_scopes();
+        self.scopes_dirty = true;
         self.state_loaded = true;
         self.clear_journal();
         self.save();
@@ -1089,7 +1216,6 @@ impl Engine {
     }
 
     fn begin(&mut self, folder: &str, device: String, joining: bool) {
-        self.saved_state = None;
         self.metadata_error = None;
         self.doc = SyncDoc {
             types: self.doc.types.clone(),
@@ -1100,7 +1226,8 @@ impl Engine {
             joining,
             ..SyncDoc::default()
         };
-        self.scopes.clear();
+        self.clear_scopes();
+        self.scopes_dirty = true;
         self.state_loaded = true;
         self.clear_journal();
         self.save();
@@ -1185,7 +1312,7 @@ impl Engine {
             }
             Err(error) => {
                 self.state_loaded = false;
-                self.scopes.clear();
+                self.clear_scopes();
                 self.publish(Some(SyncStatus::Locked), Some(Some(error)));
                 PhraseOutcome::SavedData
             }
@@ -1209,12 +1336,12 @@ impl Engine {
         {
             eprintln!("[sync] deleting sync data failed: {error}");
         }
-        self.saved_state = None;
         if let Some(device) = self.doc.device_id.clone() {
             self.forget(&device);
         }
         self.doc = self.doc.turned_off();
-        self.scopes.clear();
+        self.clear_scopes();
+        self.scopes_dirty = true;
         self.state_loaded = true;
         self.passwords.clear();
         self.clear_journal();
@@ -1286,8 +1413,10 @@ impl Engine {
         if self.doc.types.settings {
             self.resolve_link_rules();
         }
+        let scope = format!("p:{sync_id}");
         self.scopes
-            .insert(format!("p:{sync_id}"), ScopeState::awaiting_remote());
+            .insert(scope.clone(), ScopeState::awaiting_remote());
+        self.mark_scope_dirty(&scope);
         self.save();
         self.publish(None, None);
         Some(id)
@@ -1378,7 +1507,7 @@ fn run_scope(
     clock: &mut Clock,
     device: &str,
     options: &ScopeOptions,
-) -> Result<(), String> {
+) -> Result<CycleResult, String> {
     block_on(sync_scope(
         scope,
         state,
@@ -1388,6 +1517,232 @@ fn run_scope(
         device,
         options,
     ))
-    .map(|_| ())
     .map_err(|error| error.to_string())
+}
+
+#[cfg(test)]
+mod perf_regression_tests {
+    use std::sync::atomic::{AtomicI64, Ordering};
+
+    use bay_state::JsNumber;
+    use bay_state::store::HistoryEntry;
+
+    use super::*;
+
+    struct TestHost {
+        store: Mutex<Browser>,
+        name: String,
+        clock: AtomicI64,
+    }
+
+    impl TestHost {
+        fn new(name: &str, now: i64) -> Arc<Self> {
+            let mut b = Browser::new(bay_state::store::resolve_typed, || {
+                crate::host::now_ms() as f64
+            });
+            b.bookmarks_ready.insert(DEFAULT_SPACE_ID.into());
+            b.set_history_view("", Vec::new());
+            Arc::new(Self {
+                store: Mutex::new(b),
+                name: name.into(),
+                clock: AtomicI64::new(now),
+            })
+        }
+    }
+
+    impl Host for TestHost {
+        fn on_store(&self, work: crate::host::StoreWork) {
+            work(&mut self.store.lock().unwrap());
+        }
+        fn change_boosts(&self, _work: crate::BoostsWork) -> bool {
+            false
+        }
+        fn engine(&self, _name: &str, _profile: &str, _args: Value) -> Value {
+            serde_json::json!({})
+        }
+        fn logins(&self, _profile: &str) -> Option<Vec<crate::adapters::SavedLogin>> {
+            Some(Vec::new())
+        }
+        fn device_name(&self) -> String {
+            self.name.clone()
+        }
+        fn changed(&self) {}
+        fn now(&self) -> i64 {
+            self.clock.load(Ordering::SeqCst)
+        }
+    }
+
+    #[derive(Default)]
+    struct MemKeys(Mutex<HashMap<String, Vec<u8>>>);
+    impl KeyStore for MemKeys {
+        fn load(&self, account: &str) -> Result<Option<Vec<u8>>, bay_secrets::SecretError> {
+            Ok(self.0.lock().unwrap().get(account).cloned())
+        }
+        fn save(&self, account: &str, secret: &[u8]) -> bool {
+            self.0
+                .lock()
+                .unwrap()
+                .insert(account.into(), secret.to_vec());
+            true
+        }
+        fn delete(&self, account: &str) {
+            self.0.lock().unwrap().remove(account);
+        }
+    }
+
+    #[test]
+    fn idle_cycle_skips_state_and_metadata_writes_while_edits_and_deletes_sync_incrementally() {
+        let root = tempfile::tempdir().unwrap();
+        let folder = root.path().join("Bay Sync").to_string_lossy().into_owned();
+        let base_now = crate::host::now_ms();
+
+        let mk = |name: &str| {
+            let data = root.path().join(name);
+            std::fs::create_dir_all(&data).unwrap();
+            let host = TestHost::new(name, base_now);
+            let keys = Arc::new(MemKeys::default());
+            let ui = Arc::new(Mutex::new(SyncUi::default()));
+            let mut engine = Engine::new(
+                host.clone(),
+                Setup {
+                    dir: DataDir::new(&data),
+                    folders: Folders::new(root.path(), Some(&data), None, true),
+                    keys,
+                    relay: None,
+                },
+                ui.clone(),
+            );
+            engine.start();
+            (host, data, engine, ui)
+        };
+
+        let (host_a, data_a, mut eng_a, ui_a) = mk("A");
+        host_a.on_store(Box::new(move |b| {
+            b.add_bookmark(
+                DEFAULT_SPACE_ID,
+                "https://bm1.example/",
+                "BM1",
+                None,
+                None,
+                None,
+            );
+            b.edit_history_view(DEFAULT_SPACE_ID, |list| {
+                list.push(HistoryEntry {
+                    url: "https://h1.example/".into(),
+                    title: "H1".into(),
+                    favicon: None,
+                    visits: JsNumber(1.0),
+                    last_visit: JsNumber(base_now as f64),
+                    visit_times: Some(vec![JsNumber(base_now as f64)]),
+                });
+            });
+        }));
+        eng_a.turn_on(&folder).unwrap();
+        eng_a.cycle(false).unwrap();
+        eng_a.cycle(false).unwrap();
+        assert!(!eng_a.scopes_dirty);
+
+        // Record exact sealed state & sync.json before an idle cycle.
+        let sealed_before = std::fs::read_to_string(data_a.join(STATE_FILE)).unwrap();
+        let meta_before = std::fs::read_to_string(data_a.join(SYNC_DOC)).unwrap();
+
+        // Advance clock and run an idle cycle: must NOT rewrite STATE_FILE or SYNC_DOC,
+        // while still updating ui.last_synced_at in memory.
+        host_a.clock.store(base_now + 15_000, Ordering::SeqCst);
+        eng_a.cycle(false).unwrap();
+        assert!(!eng_a.scopes_dirty);
+        assert_eq!(
+            std::fs::read_to_string(data_a.join(STATE_FILE)).unwrap(),
+            sealed_before
+        );
+        assert_eq!(
+            std::fs::read_to_string(data_a.join(SYNC_DOC)).unwrap(),
+            meta_before
+        );
+        assert_eq!(ui_a.lock().unwrap().last_synced_at, Some(base_now + 15_000));
+
+        // Join device B and verify both incremental history visit + bookmark edit/delete converge.
+        let (host_b, _data_b, mut eng_b, _ui_b) = mk("B");
+        let words = eng_a.recovery_words().unwrap().join(" ");
+        assert_eq!(eng_b.enter_phrase(&folder, &words), PhraseOutcome::Ok);
+        eng_b.cycle(false).unwrap();
+        eng_b.cycle(false).unwrap();
+
+        // Incremental 1-visit + 1-bookmark edit on A after cache is warm.
+        host_a.clock.store(base_now + 30_000, Ordering::SeqCst);
+        host_a.on_store(Box::new(move |b| {
+            b.add_bookmark(
+                DEFAULT_SPACE_ID,
+                "https://bm2.example/",
+                "BM2",
+                None,
+                None,
+                None,
+            );
+            b.edit_history_view(DEFAULT_SPACE_ID, |list| {
+                list.insert(
+                    0,
+                    HistoryEntry {
+                        url: "https://h2.example/".into(),
+                        title: "H2".into(),
+                        favicon: None,
+                        visits: JsNumber(1.0),
+                        last_visit: JsNumber((base_now + 30_000) as f64),
+                        visit_times: Some(vec![JsNumber((base_now + 30_000) as f64)]),
+                    },
+                );
+            });
+        }));
+        eng_a.cycle(false).unwrap();
+        assert_ne!(
+            std::fs::read_to_string(data_a.join(STATE_FILE)).unwrap(),
+            sealed_before
+        );
+
+        eng_b.cycle(false).unwrap();
+        host_b.on_store(Box::new(|b| {
+            let urls: Vec<&str> = b
+                .history_of(DEFAULT_SPACE_ID)
+                .iter()
+                .map(|h| h.url.as_str())
+                .collect();
+            assert!(urls.contains(&"https://h1.example/"));
+            assert!(urls.contains(&"https://h2.example/"));
+            assert!(
+                b.bookmarks
+                    .is_bookmarked(DEFAULT_SPACE_ID, "https://bm1.example/")
+            );
+            assert!(
+                b.bookmarks
+                    .is_bookmarked(DEFAULT_SPACE_ID, "https://bm2.example/")
+            );
+        }));
+
+        // Delete h1 on A and verify incremental deletion propagates to B.
+        host_a.clock.store(base_now + 45_000, Ordering::SeqCst);
+        host_a.on_store(Box::new(|b| {
+            b.edit_history_view(DEFAULT_SPACE_ID, |list| {
+                list.retain(|e| e.url != "https://h1.example/");
+            });
+        }));
+        eng_a.cycle(false).unwrap();
+        eng_b.cycle(false).unwrap();
+        host_b.on_store(Box::new(|b| {
+            let urls: Vec<&str> = b
+                .history_of(DEFAULT_SPACE_ID)
+                .iter()
+                .map(|h| h.url.as_str())
+                .collect();
+            assert!(!urls.contains(&"https://h1.example/"));
+            assert!(urls.contains(&"https://h2.example/"));
+        }));
+
+        // prepare_quit flushes the latest timestamp to sync.json.
+        eng_a.prepare_quit().unwrap();
+        let saved = SyncDoc::parse(Some(
+            &std::fs::read_to_string(data_a.join(SYNC_DOC)).unwrap(),
+        ))
+        .unwrap();
+        assert_eq!(saved.last_synced_at, Some(base_now + 45_000));
+    }
 }

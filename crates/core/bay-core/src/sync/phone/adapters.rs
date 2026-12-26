@@ -2,6 +2,7 @@
 //! device's name, its open tabs, the bookmarks, the history, the spaces and their pins. The record shapes are the
 //! computer's, field for field, so either side reads what the other wrote.
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
@@ -15,8 +16,9 @@ use crate::store::{
     Action, BookmarkNode, Bookmarks, BrowserData, BrowserFolder, BrowserSpace, PinKind, PinnedSite,
     SpaceColor,
 };
+use crate::sync::canon::canonical;
 use crate::sync::order::assign_positions;
-use crate::sync::scope::{Adapter, Extraction};
+use crate::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
 
 /// How far back history syncs: the computer's HISTORY_WINDOW_MS.
 pub const HISTORY_WINDOW_MS: i64 = 90 * 86_400_000;
@@ -36,6 +38,10 @@ pub const SYNC_BAR: &str = "bay-sync-bar";
 /// The browser store as sync sees it: what it holds, whether it has been read from disk, and changing it.
 pub trait StoreAccess: Send + Sync {
     fn data(&self) -> BrowserData;
+    /// Shared read-only snapshot used by adapters within one publish pass to avoid repeated clones.
+    fn shared_data(&self) -> Arc<BrowserData> {
+        Arc::new(self.data())
+    }
     /// Whether the browsing state has been read: before, it's empty, which would read as everything deleted.
     fn ready(&self) -> bool;
     fn dispatch(&self, action: Action);
@@ -135,6 +141,20 @@ impl Adapter for DeviceAdapter {
         })
     }
 
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        let value = json!({ "n": self.name });
+        if base
+            .get(&self.key)
+            .is_some_and(|raw| *raw == canonical(&value))
+        {
+            return PublishPlan::Skip;
+        }
+        PublishPlan::Delta {
+            upserts: IndexMap::from([(self.key.clone(), value)]),
+            removals: Vec::new(),
+        }
+    }
+
     fn apply(
         &mut self,
         _visible: &IndexMap<String, Value>,
@@ -153,17 +173,12 @@ pub struct DeviceTabsAdapter {
     pub store: Arc<dyn StoreAccess>,
 }
 
-impl Adapter for DeviceTabsAdapter {
-    fn prefix(&self) -> &str {
-        "tabs:"
-    }
-
-    fn extract(&mut self, _base: Base) -> Option<Extraction> {
-        let mut tabs: Vec<_> = self
-            .store
-            .data()
+impl DeviceTabsAdapter {
+    fn open_tabs_value(&self) -> Value {
+        let data = self.store.shared_data();
+        let mut tabs: Vec<_> = data
             .tabs
-            .into_iter()
+            .iter()
             .filter(|tab| {
                 tab.space_id == self.space_id
                     && !tab.private
@@ -183,10 +198,34 @@ impl Adapter for DeviceTabsAdapter {
                 )
             })
             .collect();
+        json!({ "n": self.name, "tabs": open })
+    }
+}
+
+impl Adapter for DeviceTabsAdapter {
+    fn prefix(&self) -> &str {
+        "tabs:"
+    }
+
+    fn extract(&mut self, _base: Base) -> Option<Extraction> {
         Some(Extraction {
-            values: IndexMap::from([(self.key.clone(), json!({ "n": self.name, "tabs": open }))]),
+            values: IndexMap::from([(self.key.clone(), self.open_tabs_value())]),
             ignore: only(self.key.clone()),
         })
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        let value = self.open_tabs_value();
+        if base
+            .get(&self.key)
+            .is_some_and(|raw| *raw == canonical(&value))
+        {
+            return PublishPlan::Skip;
+        }
+        PublishPlan::Delta {
+            upserts: IndexMap::from([(self.key.clone(), value)]),
+            removals: Vec::new(),
+        }
     }
 
     fn apply(
@@ -215,6 +254,17 @@ impl Adapter for RetiredAdapter {
             values: IndexMap::new(),
             ignore: only(self.key.clone()),
         })
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        if base.contains_key(&self.key) {
+            PublishPlan::Delta {
+                upserts: IndexMap::new(),
+                removals: vec![self.key.clone()],
+            }
+        } else {
+            PublishPlan::Skip
+        }
     }
 
     fn apply(
@@ -281,9 +331,156 @@ fn key_of(id: &str) -> &str {
     }
 }
 
+#[derive(serde::Deserialize)]
+struct RawBookmarkRef<'a> {
+    k: &'a str,
+    p: &'a str,
+    #[serde(borrow)]
+    t: Cow<'a, str>,
+    #[serde(default, borrow)]
+    u: Option<Cow<'a, str>>,
+    a: Number,
+    pos: &'a str,
+}
+
+impl<'a> RawBookmarkRef<'a> {
+    fn parse(raw: &'a str) -> Option<Self> {
+        let record: Self = serde_json::from_str(raw).ok()?;
+        matches!(record.k, "u" | "f").then_some(record)
+    }
+}
+
 impl Adapter for BookmarksAdapter {
     fn prefix(&self) -> &str {
         "bm:"
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        if !self.store.ready() {
+            return PublishPlan::Skip;
+        }
+        let data = self.store.shared_data();
+        let empty = Bookmarks::new();
+        let tree = data.bookmarks.get(&self.space_id).unwrap_or(&empty);
+        let mut upserts = IndexMap::new();
+        let mut seen_folders = HashSet::new();
+        let mut seen_base = vec![false; base.len()];
+        let mut key_buf = String::with_capacity(64);
+
+        fn walk(
+            tree: &Bookmarks,
+            folder_id: &str,
+            base: &IndexMap<String, String>,
+            upserts: &mut IndexMap<String, Value>,
+            seen_folders: &mut HashSet<String>,
+            seen_base: &mut [bool],
+            key_buf: &mut String,
+        ) {
+            let Some(BookmarkNode::Folder { children, .. }) = tree.get(folder_id) else {
+                return;
+            };
+            if !seen_folders.insert(folder_id.to_owned()) {
+                return;
+            }
+            let parent = key_of(folder_id);
+            let children: Vec<&String> = children
+                .iter()
+                .filter(|id| {
+                    tree.contains_key(*id) && !(folder_id == BOOKMARKS_ROOT && *id == SYNC_BAR)
+                })
+                .collect();
+            let mut base_entries: Vec<Option<(usize, Option<RawBookmarkRef<'_>>)>> =
+                Vec::with_capacity(children.len());
+            let mut known_pos: Vec<Option<String>> = Vec::with_capacity(children.len());
+            for id in &children {
+                key_buf.clear();
+                key_buf.push_str("bm:");
+                key_buf.push_str(id);
+                if let Some((idx, _, raw)) = base.get_full(key_buf.as_str()) {
+                    let parsed = RawBookmarkRef::parse(raw);
+                    let pos = parsed
+                        .as_ref()
+                        .filter(|known| known.p == parent)
+                        .map(|known| known.pos.to_owned());
+                    known_pos.push(pos);
+                    base_entries.push(Some((idx, parsed)));
+                } else {
+                    known_pos.push(None);
+                    base_entries.push(None);
+                }
+            }
+            let positions = assign_positions(&known_pos);
+            for ((id, position), base_entry) in
+                children.into_iter().zip(positions).zip(base_entries)
+            {
+                let node = &tree[id];
+                let (kind, title, added_at, url) = match node {
+                    BookmarkNode::Url {
+                        title,
+                        added_at,
+                        url,
+                        ..
+                    } => ("u", title, added_at, Some(url)),
+                    BookmarkNode::Folder {
+                        title, added_at, ..
+                    } => ("f", title, added_at, None),
+                };
+                let mut unchanged = false;
+                if let Some((idx, parsed)) = base_entry {
+                    seen_base[idx] = true;
+                    if let Some(known) = parsed {
+                        unchanged = known.k == kind
+                            && known.p == parent
+                            && known.t.as_ref() == title.as_str()
+                            && known.u.as_deref() == url.map(String::as_str)
+                            && known.a.as_i64() == Some(*added_at)
+                            && known.pos == position.as_str();
+                    }
+                }
+                if !unchanged {
+                    let mut value = json!({
+                        "k": kind, "p": parent, "t": title, "a": added_at, "pos": position
+                    });
+                    if let Some(url) = url {
+                        value["u"] = json!(url);
+                    }
+                    upserts.insert(format!("bm:{id}"), value);
+                }
+                if matches!(node, BookmarkNode::Folder { .. }) {
+                    walk(tree, id, base, upserts, seen_folders, seen_base, key_buf);
+                }
+            }
+        }
+
+        walk(
+            tree,
+            BOOKMARKS_ROOT,
+            base,
+            &mut upserts,
+            &mut seen_folders,
+            &mut seen_base,
+            &mut key_buf,
+        );
+        walk(
+            tree,
+            SYNC_BAR,
+            base,
+            &mut upserts,
+            &mut seen_folders,
+            &mut seen_base,
+            &mut key_buf,
+        );
+        let mut removals = Vec::new();
+        for (idx, (key, _)) in base.iter().enumerate() {
+            if !seen_base[idx] && key.starts_with("bm:") {
+                removals.push(key.clone());
+            }
+        }
+        if upserts.is_empty() && removals.is_empty() {
+            PublishPlan::Skip
+        } else {
+            PublishPlan::Delta { upserts, removals }
+        }
     }
 
     fn extract(&mut self, base: Base) -> Option<Extraction> {
@@ -564,9 +761,136 @@ pub struct HistoryAdapter {
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
+#[derive(serde::Deserialize)]
+struct RawHistory {
+    t: String,
+    n: Number,
+    vt: Vec<Number>,
+}
+
+impl RawHistory {
+    fn last_visit(&self) -> f64 {
+        self.vt.iter().map(as_f64).fold(0.0, f64::max)
+    }
+}
+
+/// Fast zero-alloc check whether canonical history JSON `raw` already has a visit within `SAME_VISIT_MS` of `target`.
+/// Returns `Some(true)` if present, `Some(false)` if absent, `None` if `raw` isn't simple canonical `"vt":[...]`.
+fn canonical_vt_has(raw: &str, target: f64) -> Option<bool> {
+    let tail = raw.strip_suffix("]}")?;
+    let start = tail.rfind(",\"vt\":[")?;
+    let list = &tail[start + ",\"vt\":[".len()..];
+    if list.is_empty() {
+        return Some(false);
+    }
+    for part in list.split(',') {
+        let time: f64 = part.parse().ok()?;
+        if (time - target).abs() <= SAME_VISIT_MS {
+            return Some(true);
+        }
+    }
+    Some(false)
+}
+
 impl Adapter for HistoryAdapter {
     fn prefix(&self) -> &str {
         "h:"
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        if !self.store.ready() {
+            return PublishPlan::Skip;
+        }
+        let since = ((self.now)() - HISTORY_WINDOW_MS) as f64;
+        let data = self.store.shared_data();
+        let entries: Vec<_> = data
+            .history
+            .iter()
+            .filter(|entry| entry.space_id == self.space_id)
+            .collect();
+        let floor = if entries.len() >= self.limit {
+            entries
+                .iter()
+                .map(|entry| entry.last_visit as f64)
+                .fold(f64::INFINITY, f64::min)
+        } else {
+            f64::NEG_INFINITY
+        };
+        let mut upserts = IndexMap::new();
+        let mut seen_base = vec![false; base.len()];
+        let mut key_buf = String::with_capacity(96);
+        for entry in &entries {
+            let last_visit = entry.last_visit as f64;
+            if !kept_in_history(&entry.url) || last_visit < since {
+                continue;
+            }
+            key_buf.clear();
+            key_buf.push_str("h:");
+            key_buf.push_str(&entry.url);
+            let known = if let Some((idx, _, raw)) = base.get_full(&key_buf) {
+                seen_base[idx] = true;
+                if canonical_vt_has(raw, last_visit) == Some(true) {
+                    continue;
+                }
+                serde_json::from_str::<RawHistory>(raw).ok()
+            } else {
+                None
+            };
+            let visited = known.as_ref().is_none_or(|known| {
+                !known
+                    .vt
+                    .iter()
+                    .any(|time| (as_f64(time) - last_visit).abs() <= SAME_VISIT_MS)
+            });
+            if !visited {
+                continue;
+            }
+            let mut times: Vec<f64> = known
+                .as_ref()
+                .map(|known| known.vt.iter().map(as_f64).collect())
+                .unwrap_or_default();
+            times.push(last_visit);
+            times.sort_by(f64::total_cmp);
+            times.dedup();
+            let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
+                .iter()
+                .map(|time| json_number(*time))
+                .collect();
+            let title = if !entry.title.is_empty() {
+                entry.title.clone()
+            } else {
+                known
+                    .as_ref()
+                    .map(|known| known.t.clone())
+                    .unwrap_or_default()
+            };
+            let visits =
+                (entry.visits as f64).max(known.as_ref().map_or(0.0, |known| as_f64(&known.n)));
+            upserts.insert(
+                key_buf.clone(),
+                json!({ "t": title, "n": json_number(visits), "vt": times }),
+            );
+        }
+        let mut removals = Vec::new();
+        for (idx, (key, raw)) in base.iter().enumerate() {
+            if seen_base[idx] || !key.starts_with("h:") {
+                continue;
+            }
+            if !kept_in_history(&key[2..]) {
+                continue;
+            }
+            let ignored = serde_json::from_str::<RawHistory>(raw)
+                .ok()
+                .is_some_and(|known| known.last_visit() < since || known.last_visit() <= floor);
+            if !ignored {
+                removals.push(key.clone());
+            }
+        }
+        if upserts.is_empty() && removals.is_empty() {
+            PublishPlan::Skip
+        } else {
+            PublishPlan::Delta { upserts, removals }
+        }
     }
 
     fn extract(&mut self, base: Base) -> Option<Extraction> {
@@ -775,11 +1099,11 @@ pub struct ProfilesAdapter {
 
 impl ProfilesAdapter {
     fn linked(&self) -> Vec<(BrowserSpace, String)> {
-        let spaces = self.store.data().spaces;
+        let data = self.store.shared_data();
         self.links
             .iter()
             .flat_map(|(id, sync_id)| {
-                spaces
+                data.spaces
                     .iter()
                     .filter(|space| &space.id == id)
                     .map(|space| (space.clone(), sync_id.clone()))
@@ -937,7 +1261,7 @@ impl Adapter for PinsAdapter {
         if !self.store.ready() {
             return None;
         }
-        let data = self.store.data();
+        let data = self.store.shared_data();
         let all = self.pins(&data);
         let pin_known = |id: &str| read_pin(base(&format!("pin:t:{id}")).as_ref());
         let rows: Vec<&PinnedSite> = all

@@ -1,10 +1,10 @@
 //! A space's pinned tabs, folders and groups (adapters.ts pinnedAdapter). A folder's record reads as a flat pinned group
 //! on older devices; what makes it a folder is optional beside that.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::order::assign_positions;
-use bay_core::sync::scope::{Adapter, Extraction};
+use bay_core::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
 use bay_state::store::{SyncedPin, SyncedPinGroup, SyncedPins};
 use bay_state::{Browser, JsNumber};
 use indexmap::{IndexMap, IndexSet};
@@ -272,18 +272,40 @@ fn synced(visible: &IndexMap<String, Value>, changed: &IndexSet<String>) -> Sync
     synced
 }
 
+/// Persistent cache across sync cycles for one space's pinned tabs/folders/groups.
+#[derive(Default)]
+pub struct PinnedSyncState {
+    last_synced: Option<(Pins, BaseToken)>,
+}
+
 pub struct PinnedAdapter {
     host: Arc<dyn Host>,
     space: String,
     read: Option<Pins>,
+    pending: Option<Pins>,
+    state: Arc<Mutex<PinnedSyncState>>,
 }
 
 impl PinnedAdapter {
     pub fn new(host: Arc<dyn Host>, space: &str) -> Self {
+        Self::with_state(
+            host,
+            space,
+            Arc::new(Mutex::new(PinnedSyncState::default())),
+        )
+    }
+
+    pub fn with_state(
+        host: Arc<dyn Host>,
+        space: &str,
+        state: Arc<Mutex<PinnedSyncState>>,
+    ) -> Self {
         Self {
             host,
             space: space.to_owned(),
             read: None,
+            pending: None,
+            state,
         }
     }
 }
@@ -291,6 +313,41 @@ impl PinnedAdapter {
 impl Adapter for PinnedAdapter {
     fn prefix(&self) -> &str {
         "pin:"
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, token: BaseToken) -> PublishPlan {
+        let space = self.space.clone();
+        let Some(pins) = on_store(&self.host, move |b| read(b, &space)) else {
+            return PublishPlan::Skip;
+        };
+        {
+            let cached = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((last_pins, last_token)) = &cached.last_synced
+                && *last_token == token
+                && *last_pins == pins
+            {
+                self.read = Some(pins);
+                return PublishPlan::Skip;
+            }
+        }
+        let values = records(&pins, &|key| {
+            base.get(key).and_then(|raw| serde_json::from_str(raw).ok())
+        });
+        self.pending = Some(pins.clone());
+        self.read = Some(pins);
+        PublishPlan::Full(Extraction {
+            values,
+            ignore: None,
+        })
+    }
+
+    fn on_base_synced(&mut self, token: BaseToken) {
+        if let Some(pins) = self.pending.take() {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_synced = Some((pins, token));
+        }
     }
 
     fn extract(&mut self, base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
