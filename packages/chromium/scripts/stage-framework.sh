@@ -40,8 +40,9 @@ if [[ "${1:-}" == --publish ]]; then
 fi
 
 [[ -d "$src" ]] || { echo "error: no NNCore framework at $src (engine/nncore/apply.sh, then build chrome_framework)" >&2; exit 1; }
-# Which engine build: where it is, when it was written and its size.
-key_of() { printf '%s %s' "$1" "$(stat -f '%m %z' "$1/Versions/Current/$name")" | shasum -a 256 | cut -c1-16; }
+# Which engine build: where it is, and when its binary and its resources (which can change alone) were written and
+# their sizes.
+key_of() { printf '%s %s' "$1" "$(cd "$1/Versions/Current" && stat -f '%m %z' "$name" Resources/resources.pak)" | shasum -a 256 | cut -c1-16; }
 stamp="$dest/.stamp"
 
 # Copies the engine into a private folder of the cache and signs it, then publishes it. Prints the key.
@@ -51,7 +52,7 @@ fill_cache() {
   echo "staging $src" >&2
   "$repo/scripts/agent/locked" chromium --wait 500 -- bash -c '
     set -e
-    printf "%s %s" "$1" "$(stat -f "%m %z" "$1/Versions/Current/$3")" | shasum -a 256 | cut -c1-16 >"$2/.key"
+    printf "%s %s" "$1" "$(cd "$1/Versions/Current" && stat -f "%m %z" "$3" Resources/resources.pak)" | shasum -a 256 | cut -c1-16 >"$2/.key"
     cp -cR "$1" "$2/"' _ "$src" "$tmp" "$name" >&2 || return 1
   key=$(cat "$tmp/.key") || return 1
   # Ad hoc, without the hardened runtime (a development build).
