@@ -337,10 +337,22 @@ final class AccessibilityAuditTests: XCTestCase {
   }
 
   func testTabSwitcher() throws {
-    try openPage()
-    app.buttons["bar-tabs"].tap()
+    // Audit the cards and their spoken titles without OCR picking up unrelated text inside a web page snapshot.
+    let fixture = try PreviewFixture(customPage: "<title>Test gallery</title><body style='background:linear-gradient(skyblue,indigo)'>")
+    defer { fixture.listener.cancel() }
+    let ready = expectation(description: "loopback fixture")
+    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+    fixture.listener.start(queue: fixture.queue)
+    wait(for: [ready], timeout: 5)
+    let port = try XCTUnwrap(fixture.listener.port)
+    try openGrid(2, page: "http://127.0.0.1:\(port.rawValue)/")
     XCTAssertTrue(app.buttons["tab-view-menu"].waitForExistence(timeout: 5))
-    try audit("tab switcher")
+    for index in 0..<2 {
+      XCTAssertTrue(app.buttons["tab-card-\(index)"].label.contains("Test gallery"))
+      XCTAssertTrue(app.buttons["tab-close-\(index)"].label.contains("Test gallery"))
+    }
+    let cards = (0..<2).map { app.buttons["tab-card-\($0)"].frame }
+    try audit(cards: cards, "tab switcher")
   }
 
   func testLiveLinkPreview() throws {
@@ -493,6 +505,13 @@ final class AccessibilityAuditTests: XCTestCase {
     func point(_ x: CGFloat) -> XCUICoordinate {
       origin.withOffset(CGVector(dx: frame.minX + frame.width * x - bounds.minX, dy: frame.midY - bounds.minY))
     }
+    func waitForReturn() {
+      let settled = NSPredicate { element, _ in
+        guard let card = element as? XCUIElement, card.exists, card.isSelected else { return false }
+        return abs(card.frame.midX - frame.midX) <= 1
+      }
+      wait(for: [expectation(for: settled, evaluatedWith: selected)], timeout: 3)
+    }
     let undo = app.buttons["toast-action"]
     let toast = app.staticTexts["toast"]
     let start = point(0.5)
@@ -500,8 +519,7 @@ final class AccessibilityAuditTests: XCTestCase {
     let short = start.withOffset(CGVector(dx: direction * 30, dy: 0))
     start.press(forDuration: 0.05, thenDragTo: short, withVelocity: .slow, thenHoldForDuration: 0.15)
     XCTAssertFalse(undo.exists)
-    XCTAssertTrue(selected.isSelected)
-    XCTAssertEqual(selected.frame.midX, frame.midX, accuracy: 1)
+    waitForReturn()
 
     for right in [true, false] {
       let from = point(right ? 0.15 : 0.85)
@@ -510,9 +528,7 @@ final class AccessibilityAuditTests: XCTestCase {
       XCTAssertTrue(undo.waitForExistence(timeout: 3))
       XCTAssertEqual(toast.label, right ? "Tab closed" : "Tab archived")
       undo.tap()
-      XCTAssertTrue(selected.waitForExistence(timeout: 3))
-      XCTAssertTrue(selected.isSelected)
-      XCTAssertEqual(selected.frame.midX, frame.midX, accuracy: 1)
+      waitForReturn()
     }
     let close = selected.identifier.replacingOccurrences(of: "tab-card-", with: "tab-close-")
     app.buttons[close].tap()
@@ -722,7 +738,7 @@ final class AccessibilityAuditTests: XCTestCase {
   /// VoiceOver there.
   /// `pictures`: buttons that are drawings with a name under them, whose drawn lines the audit takes for words. Their
   /// names are measured from the screen instead.
-  private func audit(dimmed: Bool = false, pictures: [String] = [], _ screen: String) throws {
+  private func audit(dimmed: Bool = false, pictures: [String] = [], cards: [CGRect] = [], _ screen: String) throws {
     // Sheets and cards finish coming in first: the audit reads colours from the screen.
     sleep(1)
     let pixels = ScreenPixels(XCUIScreen.main.screenshot().image, width: app.windows.firstMatch.frame.width)
@@ -733,12 +749,23 @@ final class AccessibilityAuditTests: XCTestCase {
       // Clipping is not audited here: the audit flags every one-line label
       // (a pin's name, a tile's word) and rows that wrap well when the text grows.
       try app.performAccessibilityAudit(for: XCUIAccessibilityAuditType.all.subtracting(.textClipped)) { issue in
+        // SwiftUI gives each caption the whole button's frame. Measure both lines below the thumbnail instead.
+        if issue.auditType == .contrast, !cards.isEmpty, let frame = issue.element?.frame, cards.contains(frame) {
+          return true
+        }
         if self.ignored(issue, pixels: pixels, window: window) { return true }
         if !pictures.isEmpty, issue.auditType == .contrast, issue.element == nil { return true }
         if dimmed, issue.element.map({ $0.frame.midX < covering }) ?? (issue.auditType == .elementDetection) { return true }
         let element = issue.element.map { "\($0.elementType.rawValue) '\($0.identifier)' '\($0.label)' \($0.frame)" } ?? "no element"
         print("AUDIT [\(screen)] \(issue.compactDescription) · \(issue.detailedDescription) · \(element)")
         return false
+      }
+    }
+    // With two equal titles each caption has two 16-point lines, beside the site icon.
+    for card in cards {
+      for line in 1...2 {
+        let text = CGRect(x: card.minX + 24, y: card.maxY - CGFloat(line * 16), width: card.width - 24, height: 16)
+        XCTAssertGreaterThanOrEqual(pixels?.contrast(in: text) ?? 0, 4.5, "Tab caption line \(3 - line)")
       }
     }
     for id in pictures {
@@ -906,7 +933,7 @@ extension AccessibilityAuditTests {
   }
 
   /// A fresh Space gives stable grid positions even with existing tabs, pins or groups in Personal.
-  private func openGrid(_ count: Int) throws {
+  private func openGrid(_ count: Int, page: String = "https://example.com/") throws {
     app.launchArguments += ["-AppleLanguages", "(en)"]
     try startPage()
     app.buttons["bar-tabs"].tap()
@@ -922,7 +949,7 @@ extension AccessibilityAuditTests {
     for index in 0..<count {
       app.buttons["bar-new-tab"].tap()
       XCTAssertTrue(field.waitForExistence(timeout: 5))
-      field.typeText("https://example.com/?grid-\(index)\n")
+      field.typeText("\(page)?grid-\(index)\n")
       XCTAssertTrue(app.buttons["bar-more"].waitForExistence(timeout: 10))
       app.buttons["bar-tabs"].tap()
       XCTAssertTrue(app.buttons["tab-card-\(index)"].waitForExistence(timeout: 8))

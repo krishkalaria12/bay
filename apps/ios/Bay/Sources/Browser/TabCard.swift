@@ -66,20 +66,20 @@ struct TabCard: View {
     let spoken = named(name?.spoken)
     let percent = browser.readingPercent(tab)
     let position = strings.t(tab.private ? "tabs.privatePosition" : "tabs.position", ["index": "\(index + 1)", "count": "\(count)"])
-    VStack(alignment: .leading, spacing: Space.xs) {
-      ZStack(alignment: .topTrailing) {
-        Button {
-          // Held, the card opened the pin sheet instead; swiped, it closed or came back.
-          if held {
-            held = false
-          } else if !swiping && !dismissing {
-            if selecting {
-              if tab.pickable { browser.toggleSelection([tab.id]) }
-            } else {
-              lift.pick(tab)
-            }
+    ZStack(alignment: .topTrailing) {
+      Button {
+        // Held, the card opened the pin sheet instead; swiped, it closed or came back.
+        if held {
+          held = false
+        } else if !swiping && !dismissing {
+          if selecting {
+            if tab.pickable { browser.toggleSelection([tab.id]) }
+          } else {
+            lift.pick(tab)
           }
-        } label: {
+        }
+      } label: {
+        VStack(alignment: .leading, spacing: Space.xs) {
           picture
             .frame(width: width, height: height)
             .overlay(alignment: .bottomLeading) {
@@ -104,62 +104,62 @@ struct TabCard: View {
                   .overlay(Image(systemName: "square.stack.fill").font(.title).foregroundColor(Paint.onColor).elevation(.floating))
               }
             }
+            .elevation(carried == nil ? .floating : .lifted)
+            // While the page moves, it stands in for its picture.
+            .opacity(lift.holds(tab.id) ? 0 : 1)
+          HStack(alignment: .top, spacing: Space.xs) {
+            if let groupColor { Circle().fill(groupColor).frame(width: 8, height: 8) }
+            if !tab.url.isEmpty { SiteIcon(url: tab.url, size: IconSize.inline) }
+            VStack(alignment: .leading, spacing: 0) {
+              BayText(title, variant: .caption).lineLimit(1)
+              if let site = name?.site { BayText(site, variant: .caption).lineLimit(1) }
+            }
+          }
+          .frame(width: width, height: layout.caption, alignment: .topLeading)
         }
-        .buttonStyle(CardStyle())
-        // A hold whose lift never reached the card (the finger slid off) doesn't eat the next tap.
-        .onChange(of: browser.panel) { if $0 == nil { held = false } }
-        .scaleEffect(held && carried == nil ? 1.03 : 1)
-        .elevation(carried == nil ? .floating : .lifted)
-        .accessibilityLabel(Text(verbatim: selecting ? spoken : strings.t(active ? "tabs.current" : "tabs.openLabel", ["title": spoken])))
-        .accessibilityValue(Text(verbatim: percent > 0 ? position + ", " + strings.t("reading.percent", ["percent": "\(percent)"]) : position))
-        .accessibilityAddTraits(marked ? .isSelected : [])
-        // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
-        .modifier(TabSelectAction(tab: tab, title: spoken, browser: browser) { dismiss(archive: true) })
-        .modifier(MoveToSpaceActions(tab: tab, browser: browser))
-        .accessibilityIdentifier(tab.private ? "tab-private-\(index)" : "tab-card-\(index)")
-        // A private tab can't be pinned, grouped or moved, so holding its card offers nothing.
-        .holdDrag(after: 0.45, isActive: $carrying, enabled: !tab.private && !selecting, onChanged: carry, onEnded: drop)
-        #if BAY_LAB
-        .background {
-          if (12...14).contains(index) {
-            MotionProbe(name: "card-\(index)") { [weak browser] in browser?.overlay = .none }
-          }
-        }
-        #endif
-        // While the page shrinks into this card, or grows out of it, the page is the card.
-        .opacity(lift.holds(tab.id) ? 0 : 1)
-        if selecting {
-          if tab.pickable {
-            Image(systemName: marked ? "checkmark.circle.fill" : "circle")
-              .font(.title2).foregroundColor(marked ? BayColor.accent : Paint.onColor)
-              .background(Paint.overPicture, in: Circle())
-              .padding(Space.sm).allowsHitTesting(false).accessibilityHidden(true)
-          }
-        } else {
-          Button { dismiss(archive: false) } label: {
-            BayIconView(.close, size: 12, color: Paint.onColor)
-              .frame(width: 24, height: 24)
-              .background(Paint.overPicture, in: Circle())
-              .padding(6)
-              // The badge stays small in the card's corner; the finger gets the room beside it.
-              .frame(width: BarSize.target, height: BarSize.target, alignment: .topTrailing)
-              .contentShape(Rectangle())
-          }
-          .buttonStyle(.plain)
-          .accessibilityLabel(Text(verbatim: strings.t("tabs.closeLabel", ["title": spoken])))
-          .accessibilityIdentifier("tab-close-\(index)")
+        .contentShape(Rectangle())
+      }
+      .buttonStyle(CardStyle())
+      // A hold whose lift never reached the card (the finger slid off) doesn't eat the next tap.
+      .onChange(of: browser.panel) { if $0 == nil { held = false } }
+      .scaleEffect(held && carried == nil ? 1.03 : 1)
+      .accessibilityLabel(Text(verbatim: selecting ? spoken : strings.t(active ? "tabs.current" : "tabs.openLabel", ["title": spoken])))
+      .accessibilityValue(Text(verbatim: percent > 0 ? position + ", " + strings.t("reading.percent", ["percent": "\(percent)"]) : position))
+      .accessibilityAddTraits(marked ? .isSelected : [])
+      // VoiceOver can't swipe a card, so each one offers the archive (and, below, the other spaces).
+      .modifier(TabSelectAction(tab: tab, title: spoken, browser: browser) { dismiss(archive: true) })
+      .modifier(MoveToSpaceActions(tab: tab, browser: browser))
+      .accessibilityIdentifier(tab.private ? "tab-private-\(index)" : "tab-card-\(index)")
+      // A private tab can't be pinned, grouped or moved, so holding its card offers nothing.
+      .holdDrag(after: 0.45, isActive: $carrying, enabled: !tab.private && !selecting, onChanged: carry, onEnded: drop)
+      #if BAY_LAB
+      .background {
+        if (12...14).contains(index) {
+          MotionProbe(name: "card-\(index)") { [weak browser] in browser?.overlay = .none }
         }
       }
-      HStack(alignment: .top, spacing: Space.xs) {
-        if let groupColor { Circle().fill(groupColor).frame(width: 8, height: 8) }
-        if !tab.url.isEmpty { SiteIcon(url: tab.url, size: IconSize.inline) }
-        VStack(alignment: .leading, spacing: 0) {
-          BayText(title, variant: .caption, tone: .overWallpaper).lineLimit(1)
-          if let site = name?.site { BayText(site, variant: .caption, tone: .overWallpaper).lineLimit(1) }
+      #endif
+      if selecting {
+        if tab.pickable {
+          Image(systemName: marked ? "checkmark.circle.fill" : "circle")
+            .font(.title2).foregroundColor(marked ? BayColor.accent : Paint.onColor)
+            .background(Paint.overPicture, in: Circle())
+            .padding(Space.sm).allowsHitTesting(false).accessibilityHidden(true)
         }
+      } else {
+        Button { dismiss(archive: false) } label: {
+          BayIconView(.close, size: 12, color: Paint.onColor)
+            .frame(width: 24, height: 24)
+            .background(Paint.overPicture, in: Circle())
+            .padding(6)
+            // The badge stays small in the card's corner; the finger gets the room beside it.
+            .frame(width: BarSize.target, height: BarSize.target, alignment: .topTrailing)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(Text(verbatim: strings.t("tabs.closeLabel", ["title": spoken])))
+        .accessibilityIdentifier("tab-close-\(index)")
       }
-      .frame(width: width, height: layout.caption, alignment: .topLeading)
-      .accessibilityHidden(true)
     }
     .scaleEffect(carried == nil || reduceMotion ? 1 : (carryingOverTarget ? 0.6 : 0.86), anchor: .center)
     .scaleEffect(dismissing && slide == 0 && !reduceMotion ? 0.9 : 1)
