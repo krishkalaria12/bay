@@ -92,12 +92,9 @@ private fun BrowserModel.openHistory(urls: List<String>) {
     showToast(strings.t("toast.openedTabs", mapOf("count" to "${urls.size}")))
 }
 
-/** The folders a bookmark sits in, from the top one down; the top of the list aside. */
-private fun BrowserModel.foldersAround(id: String): List<String> {
-    val tree = app.store.bookmarks(app.activeSpaceId)
-    val parents = generateSequence(tree[id]?.parent) { tree[it]?.parent }
-    return parents.filter { it != BOOKMARKS_TOP }.toList().asReversed()
-}
+/** Containing folders, nearest first, without the top of the list. */
+private fun Map<String, BookmarkNode>.foldersAround(id: String): Sequence<String> =
+    generateSequence(this[id]?.parent) { this[it]?.parent }.filter { it != BOOKMARKS_TOP }
 
 private val BookmarkNode.parent get() = when (this) {
     is BookmarkNode.Url -> parentId
@@ -105,11 +102,27 @@ private val BookmarkNode.parent get() = when (this) {
 }
 
 /** Opens a bookmark folder where it sits, with every folder it's in. */
-internal fun BrowserModel.unfold(folder: String) = library.openFolders(app.activeSpaceId, foldersAround(folder) + folder)
+internal fun BrowserModel.unfold(folder: String) {
+    val space = app.activeSpaceId
+    val parents = app.store.bookmarks(space).foldersAround(folder).toList().asReversed()
+    library.openFolders(space, parents + folder)
+}
 
-/** The picked bookmarks to move or remove, top to bottom: what's inside a picked folder goes with it, so it isn't named twice. */
 private fun BrowserModel.outermost(picked: Set<String>): List<String> =
-    bookmarksShown().map { it.id }.filter { id -> id in picked && foldersAround(id).none { it in picked } }
+    outermostBookmarks(bookmarksShown(), picked) { app.store.bookmarks(app.activeSpaceId) }
+
+/** Keep display order and move a picked folder's contents with it, even when search hides intermediate folders. */
+internal fun outermostBookmarks(
+    rows: List<BookmarkTreeRow>,
+    picked: Set<String>,
+    readTree: () -> Map<String, BookmarkNode>,
+): List<String> {
+    val ids = rows.mapNotNull { it.id.takeIf(picked::contains) }
+    if (picked.size < 2 || ids.isEmpty()) return ids
+    // Crossing into the store copies the whole tree. Share one snapshot across the selection.
+    val tree = readTree()
+    return ids.filter { id -> tree.foldersAround(id).none { it in picked } }
+}
 
 /** The folder's pages in a sheet over the Library. */
 internal fun BrowserModel.previewBookmarks(row: BookmarkTreeRow) {

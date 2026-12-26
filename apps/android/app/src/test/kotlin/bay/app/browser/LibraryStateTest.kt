@@ -1,6 +1,8 @@
 package bay.app.browser
 
 import bay.core.BookmarkFolderChoice
+import bay.core.BookmarkNode
+import bay.core.BookmarkTreeRow
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotSame
@@ -64,6 +66,29 @@ class LibraryStateTest {
         library.toggleFolder("home", "a")
         assertEquals(setOf("b", "c"), library.folders("home"))
         assertTrue(library.folders("work").isEmpty())
+    }
+
+    @Test
+    fun movingSearchResultsReadsOneTreeAndSkipsDescendantsThroughHiddenFolders() {
+        val rows = listOf("b", "nested", "folder", "other", "a").map { id ->
+            BookmarkTreeRow(id, id == "folder", id, "", 0u, 0u, false)
+        }
+        val tree = mapOf(
+            "folder" to BookmarkNode.Folder("folder", BOOKMARKS_TOP, "", listOf("hidden"), 0),
+            "hidden" to BookmarkNode.Folder("hidden", "folder", "", listOf("nested"), 0),
+            "nested" to BookmarkNode.Url("nested", "hidden", "", "", 0),
+            "a" to BookmarkNode.Url("a", BOOKMARKS_TOP, "", "", 0),
+            "b" to BookmarkNode.Url("b", BOOKMARKS_TOP, "", "", 0),
+        )
+        var reads = 0
+        val ids = outermostBookmarks(rows, setOf("folder", "nested", "a", "b", "missing")) {
+            reads++
+            tree
+        }
+        assertEquals(listOf("b", "folder", "a"), ids)
+        assertEquals(1, reads)
+        assertEquals(listOf("nested"), outermostBookmarks(rows, setOf("nested")) { error("single selection") })
+        assertEquals(emptyList<String>(), outermostBookmarks(rows.take(2), setOf("folder", "nested")) { tree })
     }
 
     @Test
