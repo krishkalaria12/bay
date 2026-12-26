@@ -374,3 +374,121 @@ fn only_public_tabs_in_the_active_profile_carry_reading_progress() {
         ])
     );
 }
+
+#[test]
+fn phone_idle_cycles_skip_disk_saves_while_updating_last_synced_at_and_catching_edits() {
+    use std::sync::atomic::{AtomicI64, AtomicUsize, Ordering};
+
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    let store = phone(mac.now);
+    let saves = Arc::new(AtomicUsize::new(0));
+    let saves_c = saves.clone();
+    let clock_now = Arc::new(AtomicI64::new(mac.now));
+    let clock_now_c = clock_now.clone();
+    let deps = CycleDeps {
+        transport: chain.clone(),
+        device_name: "Krish's iPhone".into(),
+        store: store.clone(),
+        bar_title: "Bookmarks bar".into(),
+        history_limit: HISTORY_LIMIT,
+        save: Arc::new(move |_| {
+            saves_c.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        }),
+        new_sync_id: Arc::new(|| "phone-space".into()),
+        now: Arc::new(move || clock_now_c.load(Ordering::SeqCst)),
+    };
+    let mut doc = SyncDoc::new("phone");
+
+    mac.sync(&chain);
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    assert!(saves.load(Ordering::SeqCst) > 0);
+
+    // Idle cycles with advancing clock must NOT write sync/state.json, yet update in-memory last_synced_at.
+    saves.store(0, Ordering::SeqCst);
+    clock_now.store(mac.now + 15_000, Ordering::SeqCst);
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    assert_eq!(saves.load(Ordering::SeqCst), 0);
+    assert_eq!(doc.last_synced_at, Some(mac.now + 15_000));
+
+    // A new local visit MUST save and propagate to the computer.
+    store.dispatch(Action::Visit {
+        space_id: "personal".into(),
+        url: "https://fresh-from-phone.example/".into(),
+        title: "Fresh".into(),
+        favicon: None,
+        now: mac.now + 15_000,
+    });
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    assert!(saves.load(Ordering::SeqCst) > 0);
+    mac.sync(&chain);
+    assert!(
+        mac.sees()["p:personal"]
+            .get("h:https://fresh-from-phone.example/")
+            .is_some()
+    );
+}
+
+#[test]
+fn phone_transport_failure_mid_cycle_preserves_doc_and_recovers_on_retry() {
+    use crate::sync::http::RelayError;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct FlakyTransport {
+        inner: Arc<Chain>,
+        fail_reads: AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for FlakyTransport {
+        async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
+            self.inner.write(scope, payload).await
+        }
+        async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
+            if self.fail_reads.load(Ordering::SeqCst) {
+                return Err(RelayError::Offline.into());
+            }
+            self.inner.read(scope, known).await
+        }
+        async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+            self.inner.remove(scope, ids).await
+        }
+    }
+
+    let chain = Arc::new(Chain::default());
+    let flaky = Arc::new(FlakyTransport {
+        inner: chain.clone(),
+        fail_reads: AtomicBool::new(false),
+    });
+    let mut mac = Computer::new();
+    let store = phone(mac.now);
+    let deps = CycleDeps {
+        transport: flaky.clone(),
+        device_name: "Krish's iPhone".into(),
+        store: store.clone(),
+        bar_title: "Bookmarks bar".into(),
+        history_limit: HISTORY_LIMIT,
+        save: Arc::new(|_| Ok(())),
+        new_sync_id: Arc::new(|| "phone-space".into()),
+        now: Arc::new(move || mac.now),
+    };
+    let mut doc = SyncDoc::new("phone");
+    mac.sync(&chain);
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    let scopes_before = doc.scopes.len();
+    assert!(scopes_before >= 2);
+
+    // Fail mid-cycle: DocGuard must restore all scopes cleanly (no empty/lost SyncDoc).
+    flaky.fail_reads.store(true, Ordering::SeqCst);
+    assert!(pollster::block_on(run_cycle(&mut doc, &deps, false)).is_err());
+    assert_eq!(doc.scopes.len(), scopes_before);
+    assert_eq!(doc.device_id, "phone");
+
+    // Retry succeeds after transport recovers.
+    flaky.fail_reads.store(false, Ordering::SeqCst);
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    assert_eq!(doc.scopes.len(), scopes_before);
+}

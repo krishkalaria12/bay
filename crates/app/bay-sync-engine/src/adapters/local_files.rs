@@ -1,10 +1,10 @@
 //! Files pinned from Finder (sync/localFiles.ts): their paths and names. A path describes a pin and grants no access on
 //! another device.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 
 use bay_core::sync::order::assign_positions;
-use bay_core::sync::scope::{Adapter, Extraction};
+use bay_core::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
 use bay_state::model::LocalFilePin;
 use bay_state::store::{is_incognito_space, normalize_local_files};
 use bay_state::{Browser, JsNumber};
@@ -16,18 +16,40 @@ use crate::host::{Host, on_store};
 
 const PREFIX: &str = "file:";
 
+/// Persistent cache across sync cycles for one space's pinned local files.
+#[derive(Default)]
+pub struct LocalFilesSyncState {
+    last_synced: Option<(Vec<LocalFilePin>, BaseToken)>,
+}
+
 pub struct LocalFilesAdapter {
     host: Arc<dyn Host>,
     space: String,
     read: Option<Vec<LocalFilePin>>,
+    pending: Option<Vec<LocalFilePin>>,
+    state: Arc<Mutex<LocalFilesSyncState>>,
 }
 
 impl LocalFilesAdapter {
     pub fn new(host: Arc<dyn Host>, space: &str) -> Self {
+        Self::with_state(
+            host,
+            space,
+            Arc::new(Mutex::new(LocalFilesSyncState::default())),
+        )
+    }
+
+    pub fn with_state(
+        host: Arc<dyn Host>,
+        space: &str,
+        state: Arc<Mutex<LocalFilesSyncState>>,
+    ) -> Self {
         Self {
             host,
             space: space.to_owned(),
             read: None,
+            pending: None,
+            state,
         }
     }
 }
@@ -71,6 +93,57 @@ fn pin_of(b: &Browser, space: &str, id: &str, value: &Value) -> Option<LocalFile
 impl Adapter for LocalFilesAdapter {
     fn prefix(&self) -> &str {
         PREFIX
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, token: BaseToken) -> PublishPlan {
+        let space = self.space.clone();
+        let Some(pins) = on_store(&self.host, move |b| pins_of(b, &space)).flatten() else {
+            self.read = None;
+            return PublishPlan::Skip;
+        };
+        {
+            let cached = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some((last_pins, last_token)) = &cached.last_synced
+                && *last_token == token
+                && *last_pins == pins
+            {
+                self.read = Some(pins);
+                return PublishPlan::Skip;
+            }
+        }
+        let known: Vec<Option<String>> = pins
+            .iter()
+            .map(|pin| {
+                let raw = base.get(&format!("{PREFIX}{}", pin.id))?;
+                let val: Value = serde_json::from_str(raw).ok()?;
+                text(&val, "pos").filter(|p| valid_position(p))
+            })
+            .collect();
+        let values = pins
+            .iter()
+            .zip(assign_positions(&known))
+            .map(|(pin, pos)| {
+                let record = json!({
+                    "p": pin.path, "n": pin.name, "k": pin.kind, "a": pin.created_at, "pos": pos
+                });
+                (format!("{PREFIX}{}", pin.id), record)
+            })
+            .collect();
+        self.pending = Some(pins.clone());
+        self.read = Some(pins);
+        PublishPlan::Full(Extraction {
+            values,
+            ignore: None,
+        })
+    }
+
+    fn on_base_synced(&mut self, token: BaseToken) {
+        if let Some(pins) = self.pending.take() {
+            self.state
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .last_synced = Some((pins, token));
+        }
     }
 
     fn extract(&mut self, base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {

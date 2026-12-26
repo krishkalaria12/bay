@@ -4,8 +4,9 @@
 //! whose saved state (`ScopeState`) and files this reads and writes unchanged, so the phone and the computer read one
 //! chain.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use indexmap::{IndexMap, IndexSet};
 use serde::{Deserialize, Serialize};
@@ -92,8 +93,55 @@ pub struct FileMeta {
     pub at: i64,
 }
 
+static NEXT_SCOPE_ID: AtomicU64 = AtomicU64::new(1);
+
+fn next_scope_id() -> u64 {
+    NEXT_SCOPE_ID.fetch_add(1, Ordering::Relaxed)
+}
+
+fn colon_prefix(key: &str) -> Option<&str> {
+    key.find(':').map(|at| &key[..=at])
+}
+
+/// Identifies a `ScopeState` instance and the mutation revision of one key prefix in `ScopeState::base`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub struct BaseToken {
+    pub scope_id: u64,
+    pub prefix_rev: u64,
+}
+
+#[derive(Debug)]
+struct BaseCache {
+    scope_id: u64,
+    all_rev: u64,
+    prefix_revs: HashMap<String, u64>,
+    prefix_counts: Option<HashMap<String, usize>>,
+}
+
+impl Default for BaseCache {
+    fn default() -> Self {
+        Self {
+            scope_id: next_scope_id(),
+            all_rev: 0,
+            prefix_revs: HashMap::new(),
+            prefix_counts: None,
+        }
+    }
+}
+
+impl Clone for BaseCache {
+    fn clone(&self) -> Self {
+        Self {
+            scope_id: next_scope_id(),
+            all_rev: self.all_rev,
+            prefix_revs: self.prefix_revs.clone(),
+            prefix_counts: self.prefix_counts.clone(),
+        }
+    }
+}
+
 /// A scope as this device has merged it, saved between cycles.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopeState {
     pub records: IndexMap<String, SyncRecord>,
@@ -115,6 +163,28 @@ pub struct ScopeState {
     pub await_remote: Option<bool>,
     pub snapshot_at: i64,
     pub pending: i64,
+    #[serde(skip)]
+    base_cache: BaseCache,
+}
+
+impl PartialEq for ScopeState {
+    fn eq(&self, other: &Self) -> bool {
+        self.records == other.records
+            && self.base == other.base
+            && self.unapplied == other.unapplied
+            && self.vv == other.vv
+            && self.extra == other.extra
+            && self.files == other.files
+            && self.damaged == other.damaged
+            && self.seq == other.seq
+            && self.outbox == other.outbox
+            && self.journal == other.journal
+            && self.seen == other.seen
+            && self.joined == other.joined
+            && self.await_remote == other.await_remote
+            && self.snapshot_at == other.snapshot_at
+            && self.pending == other.pending
+    }
 }
 
 impl ScopeState {
@@ -125,6 +195,88 @@ impl ScopeState {
             ..Self::default()
         }
     }
+
+    /// Revision token for `prefix` in `self.base`.
+    pub fn base_token(&self, prefix: &str) -> BaseToken {
+        let prefix_rev = if colon_prefix(prefix) == Some(prefix) {
+            self.base_cache
+                .prefix_revs
+                .get(prefix)
+                .copied()
+                .unwrap_or(0)
+        } else {
+            self.base_cache.all_rev
+        };
+        BaseToken {
+            scope_id: self.base_cache.scope_id,
+            prefix_rev,
+        }
+    }
+
+    fn base_insert(&mut self, key: String, json: String) {
+        let is_new = !self.base.contains_key(&key);
+        let prefix = colon_prefix(&key).map(str::to_owned);
+        self.base.insert(key, json);
+        self.base_cache.all_rev = self.base_cache.all_rev.wrapping_add(1);
+        if let Some(prefix) = prefix {
+            let rev = self
+                .base_cache
+                .prefix_revs
+                .entry(prefix.clone())
+                .or_insert(0);
+            *rev = rev.wrapping_add(1);
+            if is_new && let Some(counts) = &mut self.base_cache.prefix_counts {
+                *counts.entry(prefix).or_insert(0) += 1;
+            }
+        }
+    }
+
+    fn base_remove(&mut self, key: &str) -> bool {
+        if self.base.shift_remove(key).is_none() {
+            return false;
+        }
+        self.base_cache.all_rev = self.base_cache.all_rev.wrapping_add(1);
+        if let Some(prefix) = colon_prefix(key) {
+            let rev = self
+                .base_cache
+                .prefix_revs
+                .entry(prefix.to_owned())
+                .or_insert(0);
+            *rev = rev.wrapping_add(1);
+            if let Some(counts) = &mut self.base_cache.prefix_counts
+                && let Some(count) = counts.get_mut(prefix)
+            {
+                *count = count.saturating_sub(1);
+            }
+        }
+        true
+    }
+
+    fn ensure_prefix_counts(&mut self) {
+        if self.base_cache.prefix_counts.is_some() {
+            return;
+        }
+        let mut counts = HashMap::new();
+        for key in self.base.keys() {
+            if let Some(prefix) = colon_prefix(key) {
+                *counts.entry(prefix.to_owned()).or_insert(0) += 1;
+            }
+        }
+        self.base_cache.prefix_counts = Some(counts);
+    }
+}
+
+/// What an adapter wants `publish_adapter` to apply to `ScopeState::base`.
+pub enum PublishPlan {
+    /// State isn't ready or nothing changed relative to `base`; skips canonicalization and stale scan.
+    Skip,
+    /// Full extraction: diff every key against `base` and tombstone any unignored missing keys under `prefix`.
+    Full(Extraction),
+    /// Incremental delta: upsert only changed/new keys and tombstone only `removals` without scanning `base`.
+    Delta {
+        upserts: IndexMap<String, Value>,
+        removals: Vec<String>,
+    },
 }
 
 /// Keys an adapter doesn't own though they share its prefix: asked with each key's last published value.
@@ -156,6 +308,16 @@ pub trait Adapter: Send {
     fn adopt_remote_on_join(&self) -> bool {
         false
     }
+    /// Fast publish entry point with direct access to raw canonical `base` JSON and its prefix revision token.
+    /// Defaults to calling `extract`, preserving all existing adapters unchanged.
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        match self.extract(&|key| parse_base(base.get(key))) {
+            Some(extraction) => PublishPlan::Full(extraction),
+            None => PublishPlan::Skip,
+        }
+    }
+    /// Called after `publish_adapter` finishes applying a `Full` or `Delta` plan, with the updated `BaseToken`.
+    fn on_base_synced(&mut self, _token: BaseToken) {}
 }
 
 /// Saves the scope, with the batches about to be written in its journal, so they survive a crash; they're written only
@@ -365,6 +527,44 @@ fn parse_base(json: Option<&String>) -> Option<Value> {
     json.and_then(|json| serde_json::from_str(json).ok())
 }
 
+fn put_record(
+    state: &mut ScopeState,
+    key: &str,
+    value: Option<Value>,
+    adapter: &dyn Adapter,
+    clock: &mut Clock,
+    device: &str,
+    published: &mut IndexSet<String>,
+) {
+    let known = state.records.get(key);
+    let edited_at = if known.is_none() {
+        value.as_ref().and_then(|value| adapter.edited_at(value))
+    } else {
+        None
+    };
+    let h = match edited_at {
+        Some(at) => clock.at(at),
+        None => clock.tick(),
+    };
+    if known.is_some_and(|known| known.h >= h) {
+        return;
+    }
+    state.records.insert(
+        key.into(),
+        SyncRecord {
+            h: h.clone(),
+            v: value.clone(),
+            o: (device.into(), state.seq + 1),
+        },
+    );
+    state.outbox.push(Op {
+        k: key.into(),
+        h,
+        v: value,
+    });
+    published.insert(key.to_owned());
+}
+
 pub fn publish_adapter(
     state: &mut ScopeState,
     adapter: &mut dyn Adapter,
@@ -375,65 +575,112 @@ pub fn publish_adapter(
     if adapter.adopt_remote_on_join() && !state.joined {
         return published;
     }
-    let Some(extraction) = adapter.extract(&|key| parse_base(state.base.get(key))) else {
-        return published;
-    };
-
-    let mut put =
-        |state: &mut ScopeState, key: &str, value: Option<Value>, adapter: &dyn Adapter| {
-            let known = state.records.get(key);
-            let edited_at = if known.is_none() {
-                value.as_ref().and_then(|value| adapter.edited_at(value))
-            } else {
-                None
-            };
-            let h = match edited_at {
-                Some(at) => clock.at(at),
-                None => clock.tick(),
-            };
-            if known.is_some_and(|known| known.h >= h) {
-                return;
-            }
-            state.records.insert(
-                key.into(),
-                SyncRecord {
-                    h: h.clone(),
-                    v: value.clone(),
-                    o: (device.into(), state.seq + 1),
-                },
-            );
-            state.outbox.push(Op {
-                k: key.into(),
-                h,
-                v: value,
-            });
-            published.insert(key.to_owned());
-        };
-
-    for (key, value) in &extraction.values {
-        let json = canonical(value);
-        if state.base.get(key) == Some(&json) {
-            continue;
-        }
-        state.base.insert(key.clone(), json);
-        put(state, key, Some(value.clone()), &*adapter);
-    }
     let prefix = adapter.prefix().to_owned();
-    let mut stale: Vec<String> = Vec::new();
-    let ignore = extraction.ignore.as_ref();
-    state.base.retain(|key, raw| {
-        if key.starts_with(&prefix)
-            && !extraction.values.contains_key(key)
-            && !ignore.is_some_and(|ignore| ignore(key, parse_base(Some(raw)).as_ref()))
-        {
-            stale.push(key.clone());
-            false
-        } else {
-            true
+    let token = state.base_token(&prefix);
+    let plan = adapter.plan_publish(&state.base, token);
+    match plan {
+        PublishPlan::Skip => return published,
+        PublishPlan::Delta { upserts, removals } => {
+            for (key, value) in upserts {
+                let json = canonical(&value);
+                if state.base.get(&key) == Some(&json) {
+                    continue;
+                }
+                state.base_insert(key.clone(), json);
+                put_record(
+                    state,
+                    &key,
+                    Some(value),
+                    &*adapter,
+                    clock,
+                    device,
+                    &mut published,
+                );
+            }
+            for key in removals {
+                if state.base_remove(&key) {
+                    put_record(state, &key, None, &*adapter, clock, device, &mut published);
+                }
+            }
+            adapter.on_base_synced(state.base_token(&prefix));
         }
-    });
-    for key in stale {
-        put(state, &key, None, &*adapter);
+        PublishPlan::Full(extraction) => {
+            let use_counts = colon_prefix(&prefix) == Some(prefix.as_str());
+            let before_count = if use_counts {
+                state.ensure_prefix_counts();
+                state
+                    .base_cache
+                    .prefix_counts
+                    .as_ref()
+                    .and_then(|counts| counts.get(&prefix).copied())
+                    .unwrap_or(0)
+            } else {
+                0
+            };
+            let mut seen_existing = 0usize;
+            for (key, value) in &extraction.values {
+                let existing = state.base.get(key);
+                if existing.is_some() && use_counts && key.starts_with(&prefix) {
+                    seen_existing += 1;
+                }
+                let json = canonical(value);
+                if existing == Some(&json) {
+                    continue;
+                }
+                state.base_insert(key.clone(), json);
+                put_record(
+                    state,
+                    key,
+                    Some(value.clone()),
+                    &*adapter,
+                    clock,
+                    device,
+                    &mut published,
+                );
+            }
+            let needs_stale_scan = if use_counts {
+                seen_existing < before_count
+            } else {
+                !state.base.is_empty()
+            };
+            if needs_stale_scan {
+                let mut stale: Vec<String> = Vec::new();
+                let ignore = extraction.ignore.as_ref();
+                state.base.retain(|key, raw| {
+                    if key.starts_with(&prefix)
+                        && !extraction.values.contains_key(key)
+                        && !ignore.is_some_and(|ignore| ignore(key, parse_base(Some(raw)).as_ref()))
+                    {
+                        stale.push(key.clone());
+                        false
+                    } else {
+                        true
+                    }
+                });
+                if !stale.is_empty() {
+                    state.base_cache.all_rev = state.base_cache.all_rev.wrapping_add(1);
+                    if use_counts {
+                        let rev = state
+                            .base_cache
+                            .prefix_revs
+                            .entry(prefix.clone())
+                            .or_insert(0);
+                        *rev = rev.wrapping_add(1);
+                        if let Some(counts) = &mut state.base_cache.prefix_counts
+                            && let Some(count) = counts.get_mut(&prefix)
+                        {
+                            *count = count.saturating_sub(stale.len());
+                        }
+                    } else {
+                        state.base_cache.prefix_counts = None;
+                    }
+                    for key in stale {
+                        put_record(state, &key, None, &*adapter, clock, device, &mut published);
+                    }
+                }
+            }
+            adapter.on_base_synced(state.base_token(&prefix));
+        }
     }
     published
 }
@@ -451,14 +698,15 @@ pub fn publish(
     published
 }
 
-pub async fn flush(
+async fn flush_inner(
     state: &mut ScopeState,
     transport: &dyn Transport,
     scope: &str,
     device: &str,
     now: i64,
     options: &ScopeOptions,
-) -> Result<(), ScopeError> {
+) -> Result<bool, ScopeError> {
+    let mut mutated = false;
     if !state.outbox.is_empty() {
         state.seq += 1;
         let file = LogFile {
@@ -470,9 +718,10 @@ pub async fn flush(
             ops: std::mem::take(&mut state.outbox),
         };
         state.journal.get_or_insert_with(Vec::new).push(file);
+        mutated = true;
     }
     if state.journal.as_ref().is_none_or(Vec::is_empty) {
-        return Ok(());
+        return Ok(mutated);
     }
     if let Some(persist) = &options.persist {
         persist(state).map_err(ScopeError::Persist)?;
@@ -500,9 +749,26 @@ pub async fn flush(
         }
         mark_applied(state, &file.device, file.seq);
         see(state, &file.device, now);
+        mutated = true;
     }
-    state.journal = None;
-    Ok(())
+    if state.journal.is_some() {
+        state.journal = None;
+        mutated = true;
+    }
+    Ok(mutated)
+}
+
+pub async fn flush(
+    state: &mut ScopeState,
+    transport: &dyn Transport,
+    scope: &str,
+    device: &str,
+    now: i64,
+    options: &ScopeOptions,
+) -> Result<(), ScopeError> {
+    flush_inner(state, transport, scope, device, now, options)
+        .await
+        .map(|_| ())
 }
 
 /// After a restart, puts back the batches `persist` saved that `state` (as last saved) doesn't have yet. Batches
@@ -537,10 +803,10 @@ pub fn restore_journal(
             );
             match &op.v {
                 None => {
-                    state.base.shift_remove(&op.k);
+                    state.base_remove(&op.k);
                 }
                 Some(value) => {
-                    state.base.insert(op.k.clone(), canonical(value));
+                    state.base_insert(op.k.clone(), canonical(value));
                 }
             }
         }
@@ -563,21 +829,25 @@ pub fn written_seq(state: &ScopeState) -> i64 {
             .map_or(0, |journal| journal.len() as i64)
 }
 
-pub async fn pull(
+async fn pull_inner(
     state: &mut ScopeState,
     transport: &dyn Transport,
     scope: &str,
     clock: &mut Clock,
     now: i64,
     options: &ScopeOptions,
-) -> Result<IndexSet<String>, ScopeError> {
+) -> Result<(IndexSet<String>, bool), ScopeError> {
     let known: Vec<String> = state.files.keys().cloned().collect();
     let listing = transport.read(scope, &known).await?;
     let mut changed = IndexSet::new();
     let mut parsed: Vec<(String, SyncFile)> = Vec::new();
+    let mut mutated = false;
 
-    let bad = |state: &mut ScopeState, id: &str| {
-        let since = *state.damaged.entry(id.into()).or_insert(now);
+    let bad = |state: &mut ScopeState, id: &str, mutated: &mut bool| {
+        let since = *state.damaged.entry(id.into()).or_insert_with(|| {
+            *mutated = true;
+            now
+        });
         if now - since > options.damaged_give_up {
             state.files.insert(
                 id.into(),
@@ -590,6 +860,7 @@ pub async fn pull(
                 },
             );
             state.damaged.shift_remove(id);
+            *mutated = true;
         }
     };
 
@@ -603,15 +874,18 @@ pub async fn pull(
             {
                 parsed.push((id.clone(), file));
             }
-            _ => bad(state, id),
+            _ => bad(state, id, &mut mutated),
         }
     }
     for (id, _) in &listing.damaged {
-        bad(state, id);
+        bad(state, id, &mut mutated);
     }
     // Snapshots first: a stable sort, as JavaScript's.
     parsed.sort_by_key(|(_, file)| !matches!(file, SyncFile::Snapshot(_)));
 
+    if !parsed.is_empty() {
+        mutated = true;
+    }
     for (id, file) in &parsed {
         match file {
             SyncFile::Snapshot(snapshot) => {
@@ -645,10 +919,35 @@ pub async fn pull(
     }
 
     let present: HashSet<&String> = listing.present.iter().collect();
+    let files_before = state.files.len();
     state.files.retain(|id, _| present.contains(id));
+    if state.files.len() != files_before {
+        mutated = true;
+    }
+    let damaged_before = state.damaged.len();
     state.damaged.retain(|id, _| present.contains(id));
-    state.pending = listing.pending.len() as i64;
-    Ok(changed)
+    if state.damaged.len() != damaged_before {
+        mutated = true;
+    }
+    let next_pending = listing.pending.len() as i64;
+    if state.pending != next_pending {
+        state.pending = next_pending;
+        mutated = true;
+    }
+    Ok((changed, mutated))
+}
+
+pub async fn pull(
+    state: &mut ScopeState,
+    transport: &dyn Transport,
+    scope: &str,
+    clock: &mut Clock,
+    now: i64,
+    options: &ScopeOptions,
+) -> Result<IndexSet<String>, ScopeError> {
+    pull_inner(state, transport, scope, clock, now, options)
+        .await
+        .map(|(changed, _)| changed)
 }
 
 pub fn apply_adapter(
@@ -672,7 +971,7 @@ pub fn apply_adapter(
     for key in mine {
         match view.get(&key) {
             Some(value) => {
-                state.base.insert(key, canonical(value));
+                state.base_insert(key, canonical(value));
             }
             None => {
                 remove_keys.insert(key);
@@ -680,7 +979,35 @@ pub fn apply_adapter(
         }
     }
     if !remove_keys.is_empty() {
-        state.base.retain(|k, _| !remove_keys.contains(k));
+        let mut removed_counts: HashMap<String, usize> = HashMap::new();
+        let mut removed_any = false;
+        state.base.retain(|k, _| {
+            if remove_keys.contains(k) {
+                removed_any = true;
+                if let Some(prefix) = colon_prefix(k) {
+                    *removed_counts.entry(prefix.to_owned()).or_insert(0) += 1;
+                }
+                false
+            } else {
+                true
+            }
+        });
+        if removed_any {
+            state.base_cache.all_rev = state.base_cache.all_rev.wrapping_add(1);
+            for (prefix, removed) in removed_counts {
+                let rev = state
+                    .base_cache
+                    .prefix_revs
+                    .entry(prefix.clone())
+                    .or_insert(0);
+                *rev = rev.wrapping_add(1);
+                if let Some(counts) = &mut state.base_cache.prefix_counts
+                    && let Some(count) = counts.get_mut(&prefix)
+                {
+                    *count = count.saturating_sub(removed);
+                }
+            }
+        }
     }
     true
 }
@@ -783,6 +1110,8 @@ pub struct CycleResult {
     pub changed: usize,
     pub pending: i64,
     pub compacted: bool,
+    /// Whether any persisted field of `ScopeState` was mutated during this cycle.
+    pub mutated: bool,
 }
 
 /// One cycle of a scope: publish, write, read, apply, write what applying changed, and compact now and then.
@@ -796,45 +1125,335 @@ pub async fn sync_scope(
     options: &ScopeOptions,
 ) -> Result<CycleResult, ScopeError> {
     let mut published = publish(state, adapters, clock, device).len();
-    flush(state, transport, scope, device, clock.now(), options).await?;
-    let changed = pull(state, transport, scope, clock, clock.now(), options).await?;
+    let mut mutated = published > 0;
+    mutated |= flush_inner(state, transport, scope, device, clock.now(), options).await?;
+    let (changed, pull_mutated) =
+        pull_inner(state, transport, scope, clock, clock.now(), options).await?;
+    mutated |= pull_mutated;
     let changed_count = changed.len();
-    let mut keys: IndexSet<String> = state.unapplied.iter().cloned().chain(changed).collect();
-    let mut unapplied = Vec::new();
-    for adapter in adapters.iter_mut() {
-        let late = publish_adapter(state, adapter.as_mut(), clock, device);
-        published += late.len();
-        if !late.is_empty() {
-            keys.retain(|key| !late.contains(key));
+    if !changed.is_empty() || !state.unapplied.is_empty() {
+        let mut keys: IndexSet<String> = state.unapplied.iter().cloned().chain(changed).collect();
+        let mut unapplied = Vec::new();
+        for adapter in adapters.iter_mut() {
+            let prefix = adapter.prefix().to_owned();
+            if !keys.iter().any(|key| key.starts_with(&prefix)) {
+                continue;
+            }
+            let late = publish_adapter(state, adapter.as_mut(), clock, device);
+            published += late.len();
+            if !late.is_empty() {
+                mutated = true;
+                keys.retain(|key| !late.contains(key));
+            }
+            if apply_adapter(state, adapter.as_mut(), &keys) {
+                mutated = true;
+            } else {
+                unapplied.extend(keys.iter().filter(|key| key.starts_with(&prefix)).cloned());
+            }
         }
-        if !apply_adapter(state, adapter.as_mut(), &keys) {
-            unapplied.extend(
-                keys.iter()
-                    .filter(|key| key.starts_with(adapter.prefix()))
-                    .cloned(),
-            );
+        unapplied.extend(
+            keys.iter()
+                .filter(|key| {
+                    !adapters
+                        .iter()
+                        .any(|adapter| key.starts_with(adapter.prefix()))
+                })
+                .cloned(),
+        );
+        if state.unapplied != unapplied {
+            state.unapplied = unapplied;
+            mutated = true;
         }
     }
-    unapplied.extend(
-        keys.iter()
-            .filter(|key| {
-                !adapters
-                    .iter()
-                    .any(|adapter| key.starts_with(adapter.prefix()))
-            })
-            .cloned(),
-    );
-    state.unapplied = unapplied;
-    if state.await_remote != Some(true) || state.seen.keys().any(|seen| seen != device) {
+    if (state.await_remote != Some(true) || state.seen.keys().any(|seen| seen != device))
+        && (!state.joined || state.await_remote.is_some())
+    {
         state.joined = true;
         state.await_remote = None;
+        mutated = true;
     }
-    flush(state, transport, scope, device, clock.now(), options).await?;
+    mutated |= flush_inner(state, transport, scope, device, clock.now(), options).await?;
     let compacted = compact(state, transport, scope, device, clock.now(), options, false).await?;
+    mutated |= compacted;
     Ok(CycleResult {
         published,
         changed: changed_count,
         pending: state.pending,
         compacted,
+        mutated,
     })
+}
+
+#[cfg(test)]
+mod perf_regression_tests {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::{Arc, Mutex};
+
+    use serde_json::json;
+
+    use super::*;
+    use crate::sync::transport::{Listing, TransportError};
+
+    struct MemTransport {
+        files: Mutex<IndexMap<String, String>>,
+        counter: AtomicUsize,
+        on_read: Mutex<Option<Box<dyn FnOnce() + Send>>>,
+        fail_next_write: Mutex<bool>,
+    }
+
+    impl MemTransport {
+        fn new() -> Arc<Self> {
+            Arc::new(Self {
+                files: Mutex::new(IndexMap::new()),
+                counter: AtomicUsize::new(0),
+                on_read: Mutex::new(None),
+                fail_next_write: Mutex::new(false),
+            })
+        }
+    }
+
+    #[async_trait::async_trait]
+    impl Transport for MemTransport {
+        async fn write(&self, scope: &str, payload: &str) -> Result<String, TransportError> {
+            if std::mem::take(&mut *self.fail_next_write.lock().unwrap()) {
+                return Err(RelayError::Offline.into());
+            }
+            let id = format!("f{}", self.counter.fetch_add(1, Ordering::SeqCst) + 1);
+            self.files
+                .lock()
+                .unwrap()
+                .insert(format!("{scope}/{id}"), payload.to_owned());
+            Ok(id)
+        }
+
+        async fn read(&self, scope: &str, known: &[String]) -> Result<Listing, TransportError> {
+            let listing = {
+                let files = self.files.lock().unwrap();
+                let mut listing = Listing::default();
+                for (name, payload) in files.iter() {
+                    let Some(id) = name.strip_prefix(&format!("{scope}/")) else {
+                        continue;
+                    };
+                    listing.present.push(id.to_owned());
+                    if !known.iter().any(|k| k == id) {
+                        listing.files.push((id.to_owned(), payload.clone()));
+                    }
+                }
+                listing
+            };
+            if let Some(hook) = self.on_read.lock().unwrap().take() {
+                hook();
+            }
+            Ok(listing)
+        }
+
+        async fn remove(&self, scope: &str, ids: &[String]) -> Result<(), TransportError> {
+            let mut files = self.files.lock().unwrap();
+            for id in ids {
+                files.shift_remove(&format!("{scope}/{id}"));
+            }
+            Ok(())
+        }
+    }
+
+    struct CountingAdapter {
+        prefix: &'static str,
+        store: Arc<Mutex<IndexMap<String, Value>>>,
+        extract_calls: Arc<AtomicUsize>,
+    }
+
+    impl Adapter for CountingAdapter {
+        fn prefix(&self) -> &str {
+            self.prefix
+        }
+
+        fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
+            self.extract_calls.fetch_add(1, Ordering::SeqCst);
+            Some(Extraction {
+                values: self.store.lock().unwrap().clone(),
+                ignore: None,
+            })
+        }
+
+        fn apply(
+            &mut self,
+            visible: &IndexMap<String, Value>,
+            changed: &IndexSet<String>,
+            _base: &dyn Fn(&str) -> Option<Value>,
+        ) -> bool {
+            let mut store = self.store.lock().unwrap();
+            for key in changed {
+                match visible.get(key) {
+                    Some(v) => {
+                        store.insert(key.clone(), v.clone());
+                    }
+                    None => {
+                        store.shift_remove(key);
+                    }
+                }
+            }
+            true
+        }
+    }
+
+    #[test]
+    fn idle_cycle_skips_second_publish_pass_and_reports_unmutated() {
+        let transport = MemTransport::new();
+        let store = Arc::new(Mutex::new(IndexMap::from([("x:1".into(), json!("v1"))])));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut state = ScopeState::default();
+        let mut clock = Clock::new("devA", None, Box::new(|| 1_000));
+
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CountingAdapter {
+            prefix: "x:",
+            store: store.clone(),
+            extract_calls: calls.clone(),
+        })];
+        let first = pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ))
+        .unwrap();
+        assert!(first.mutated);
+        assert_eq!(first.published, 1);
+
+        // Idle cycle: 0 remote changes, 0 unapplied -> only pass 1 runs, mutated == false.
+        calls.store(0, Ordering::SeqCst);
+        let idle = pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ))
+        .unwrap();
+        assert!(!idle.mutated);
+        assert_eq!(idle.published, 0);
+        assert_eq!(idle.changed, 0);
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+    }
+
+    #[test]
+    fn concurrent_edit_during_idle_pull_is_preserved_and_published_on_next_cycle() {
+        let transport = MemTransport::new();
+        let store = Arc::new(Mutex::new(IndexMap::from([("x:1".into(), json!("v1"))])));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut state = ScopeState::default();
+        let mut clock = Clock::new("devA", None, Box::new(|| 1_000));
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CountingAdapter {
+            prefix: "x:",
+            store: store.clone(),
+            extract_calls: calls.clone(),
+        })];
+
+        pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ))
+        .unwrap();
+
+        // Simulate a local edit landing while pull() runs on an otherwise idle cycle.
+        let store_edit = store.clone();
+        *transport.on_read.lock().unwrap() = Some(Box::new(move || {
+            store_edit
+                .lock()
+                .unwrap()
+                .insert("x:mid-pull".into(), json!("kept"));
+        }));
+        pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ))
+        .unwrap();
+        assert_eq!(
+            store.lock().unwrap().get("x:mid-pull"),
+            Some(&json!("kept"))
+        );
+
+        // Next cycle publishes it cleanly.
+        let next = pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ))
+        .unwrap();
+        assert!(next.mutated);
+        assert_eq!(next.published, 1);
+        assert_eq!(
+            state.records.get("x:mid-pull").and_then(|r| r.v.as_ref()),
+            Some(&json!("kept"))
+        );
+    }
+
+    #[test]
+    fn prefix_base_tokens_isolate_unrelated_adapter_mutations() {
+        let mut state = ScopeState::default();
+        let bm0 = state.base_token("bm:");
+        let h0 = state.base_token("h:");
+        state.base_insert("h:https://a.example/".into(), "{}".into());
+        assert_eq!(state.base_token("bm:"), bm0);
+        assert_ne!(state.base_token("h:"), h0);
+    }
+
+    #[test]
+    fn failed_transport_mid_cycle_preserves_pending_journal_for_retry() {
+        let transport = MemTransport::new();
+        let store = Arc::new(Mutex::new(IndexMap::from([("x:retry".into(), json!(42))])));
+        let calls = Arc::new(AtomicUsize::new(0));
+        let mut state = ScopeState::default();
+        let mut clock = Clock::new("devA", None, Box::new(|| 1_000));
+        let mut adapters: Vec<Box<dyn Adapter>> = vec![Box::new(CountingAdapter {
+            prefix: "x:",
+            store: store.clone(),
+            extract_calls: calls,
+        })];
+
+        *transport.fail_next_write.lock().unwrap() = true;
+        let err = pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ));
+        assert!(err.is_err());
+        assert!(state.journal.as_ref().is_some_and(|j| !j.is_empty()));
+
+        let retry = pollster::block_on(sync_scope(
+            "s",
+            &mut state,
+            transport.as_ref(),
+            &mut adapters,
+            &mut clock,
+            "devA",
+            &ScopeOptions::default(),
+        ))
+        .unwrap();
+        assert!(retry.mutated);
+        assert!(state.journal.is_none());
+        assert_eq!(state.files.len(), 1);
+    }
 }

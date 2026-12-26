@@ -3,7 +3,8 @@
 
 use std::sync::Arc;
 
-use bay_core::sync::scope::{Adapter, Extraction};
+use bay_core::sync::canon::canonical;
+use bay_core::sync::scope::{Adapter, BaseToken, Extraction, PublishPlan};
 use bay_state::Browser;
 use bay_state::store::is_incognito_space;
 use indexmap::{IndexMap, IndexSet};
@@ -38,6 +39,28 @@ impl Adapter for DeviceAdapter {
     fn extract(&mut self, _base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
         let name = (!self.retired).then(|| json!({ "n": self.host.device_name() }));
         Some(own(format!("dev:{}", self.device), name))
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        let key = format!("dev:{}", self.device);
+        if self.retired {
+            return if base.contains_key(&key) {
+                PublishPlan::Delta {
+                    upserts: IndexMap::new(),
+                    removals: vec![key],
+                }
+            } else {
+                PublishPlan::Skip
+            };
+        }
+        let value = json!({ "n": self.host.device_name() });
+        if base.get(&key).is_some_and(|raw| *raw == canonical(&value)) {
+            return PublishPlan::Skip;
+        }
+        PublishPlan::Delta {
+            upserts: IndexMap::from([(key, value)]),
+            removals: Vec::new(),
+        }
     }
 
     fn apply(
@@ -106,6 +129,34 @@ impl Adapter for DeviceTabsAdapter {
             key,
             Some(json!({ "n": self.host.device_name(), "tabs": tabs })),
         ))
+    }
+
+    fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
+        let key = format!("tabs:{}", self.device);
+        if self.retired {
+            return if base.contains_key(&key) {
+                PublishPlan::Delta {
+                    upserts: IndexMap::new(),
+                    removals: vec![key],
+                }
+            } else {
+                PublishPlan::Skip
+            };
+        }
+        let space = self.space.clone();
+        let host = self.host.clone();
+        let Some(tabs) = on_store(&self.host, move |b| device_tabs(b, &space, host.as_ref()))
+        else {
+            return PublishPlan::Skip;
+        };
+        let value = json!({ "n": self.host.device_name(), "tabs": tabs });
+        if base.get(&key).is_some_and(|raw| *raw == canonical(&value)) {
+            return PublishPlan::Skip;
+        }
+        PublishPlan::Delta {
+            upserts: IndexMap::from([(key, value)]),
+            removals: Vec::new(),
+        }
     }
 
     fn apply(

@@ -22,14 +22,14 @@ use bay_state::JsNumber;
 use indexmap::IndexMap;
 use serde_json::{Value, json};
 
-pub use bookmarks::BookmarksAdapter;
+pub use bookmarks::{BookmarksAdapter, BookmarksSyncState};
 pub use boosts::{BoostsAdapter, normalize_boost};
 pub use devices::{DeviceAdapter, DeviceTabsAdapter, device_tabs};
-pub use history::{HISTORY_WINDOW_MS, HistoryAdapter, history_expired};
+pub use history::{HISTORY_WINDOW_MS, HistoryAdapter, HistorySyncState, history_expired};
 pub use link_rules::{LinkRulesAdapter, resolve_link_rule_spaces};
-pub use local_files::LocalFilesAdapter;
+pub use local_files::{LocalFilesAdapter, LocalFilesSyncState};
 pub use passwords::{PasswordsAdapter, PasswordsState, SavedLogin};
-pub use pinned::PinnedAdapter;
+pub use pinned::{PinnedAdapter, PinnedSyncState};
 pub use settings::{SYNCED_SETTINGS, SettingsAdapter};
 pub use spaces::{ProfileRecord, SpacesAdapter};
 
