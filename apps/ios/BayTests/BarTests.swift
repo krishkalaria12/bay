@@ -66,6 +66,16 @@ final class BarTests: XCTestCase {
     XCTAssertNil(tabBeside(tabs, active: tabs[2].id, step: 1))
     XCTAssertNil(tabBeside(tabs, active: tabs[1].id, step: -1))
     XCTAssertNil(tabBeside(tabs, active: "gone", step: 1))
+    XCTAssertNil(tabBeside([], active: "gone", step: 0))
+  }
+
+  func testStepsCountOnlyTabsOnTheActiveSide() {
+    let tabs = [false, true, true, false, true, false].map { BrowserModel.blankTab(spaceId: "personal", privately: $0) }
+    XCTAssertEqual(tabBeside(tabs, active: tabs[1].id, step: 0), tabs[1])
+    XCTAssertEqual(tabBeside(tabs, active: tabs[0].id, step: 2), tabs[5])
+    XCTAssertEqual(tabBeside(tabs, active: tabs[4].id, step: -2), tabs[1])
+    XCTAssertNil(tabBeside(tabs, active: tabs[0].id, step: 3))
+    XCTAssertNil(tabBeside(tabs, active: tabs[4].id, step: -3))
   }
 
   func testAFingerThatStoppedHasNoSpeed() {

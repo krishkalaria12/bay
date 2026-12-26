@@ -4,10 +4,16 @@ import SwiftUI
 
 /// The tab `step` places after the one showing, on its own side: private and other tabs never lead to each other.
 func tabBeside(_ tabs: [BrowserTab], active: String, step: Int) -> BrowserTab? {
-  guard let shown = tabs.first(where: { $0.id == active }) else { return nil }
-  let side = tabs.filter { $0.private == shown.private }
-  guard let index = side.firstIndex(where: { $0.id == active }) else { return nil }
-  return side.indices.contains(index + step) ? side[index + step] : nil
+  guard var index = tabs.firstIndex(where: { $0.id == active }) else { return nil }
+  let isPrivate = tabs[index].private
+  let direction = step > 0 ? 1 : -1
+  var remaining = step
+  while remaining != 0 {
+    index += direction
+    guard tabs.indices.contains(index) else { return nil }
+    if tabs[index].private == isPrivate { remaining -= direction }
+  }
+  return tabs[index]
 }
 
 /// A finger's speed in points a second, from where it was when. A finger that stopped before it lifted has none.
