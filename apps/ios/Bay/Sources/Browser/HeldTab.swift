@@ -121,15 +121,17 @@ struct HeldTabSheet: View {
 
   /// The tabs it can stand beside, on a screen wide enough for two.
   private var pairs: [BrowserTab] {
-    browser.widePairs ? app.tabs.filter { browser.canPair(tab.id, $0.id) } : []
+    guard browser.widePairs else { return [] }
+    return TabPair.choices(for: tab.id, tabs: app.tabs, pinTabs: app.pinTabs, pairs: app.tabPairs)
   }
 
   private var pairPage: some View {
     let title = strings.t("tabPair.create")
+    let choices = pairs
     return PanelSheet(title: title, testID: "tab-pair", words: strings.sheetWords(title), onClose: close, onBack: back) {
       RowGroup {
-        ForEach(pairs, id: \.id) { other in
-          if other.id != pairs.first?.id { RowDivider() }
+        ForEach(choices, id: \.id) { other in
+          if other.id != choices.first?.id { RowDivider() }
           ActionRow(
             other.title.isEmpty ? siteName(url: other.url) : other.title, testID: "tab-pair-with-\(other.id)", detail: displayUrl(url: other.url),
             leading: AnyView(SiteIcon(url: other.url, size: IconSize.control)), action: act { browser.pairTabs(tab.id, other.id) })
