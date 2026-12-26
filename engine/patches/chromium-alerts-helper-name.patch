@@ -1,0 +1,11 @@
+diff --git a/chrome/app/helper-alerts-InfoPlist.strings b/chrome/app/helper-alerts-InfoPlist.strings
+--- a/chrome/app/helper-alerts-InfoPlist.strings
++++ b/chrome/app/helper-alerts-InfoPlist.strings
+@@ -3,6 +3,6 @@
+ <plist version="1.0">
+ <dict>
+ 	<key>CFBundleDisplayName</key>
+-	<string>${CHROMIUM_FULL_NAME}</string>
++	<string>Bay</string>
+ </dict>
+ </plist>

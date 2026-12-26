@@ -56,6 +56,8 @@ chromium all chromium-extension-updates.patch
 chromium all chromium-extension-import.patch
 chromium all chromium-extension-window-hidden.patch
 chromium all chromium-branding.patch
+# macOS shows this name on persistent notifications, which come from a helper app of their own.
+chromium mac chromium-alerts-helper-name.patch
 chromium win chromium-bay-branding-win.patch
 # The Microsoft Store package (packaging/windows/msix): its app ID, toasts, default-browser check and shortcuts.
 chromium win chromium-bay-msix-win.patch
