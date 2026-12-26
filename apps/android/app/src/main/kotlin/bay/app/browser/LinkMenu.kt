@@ -179,7 +179,7 @@ private fun LinkActions(
             ) {
                 destination = Destination.Checking
                 // Resolving belongs to the menu: closing it (or opening it on another link) drops the answer.
-                scope.launch { destination = Destination.Found(resolveLink(app.http, link.url)) }
+                scope.launch { destination = Destination.Found(resolveLink(app.linkProbe, link.url)) }
             }
             RowDivider()
             ActionRow(strings.t("linkMenu.share"), "link-share", icon = BayIcon.SHARE, onClick = act { browser.share(link.url) })

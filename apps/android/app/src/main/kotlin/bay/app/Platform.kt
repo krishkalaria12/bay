@@ -26,7 +26,7 @@ import org.json.JSONObject
  * The core's HTTP requests, through HttpURLConnection: the phone's own certificates, proxies and VPN. Redirects are
  * followed here rather than by the connection, which won't cross between http and https.
  */
-class UrlConnectionHttp : HttpClient {
+class UrlConnectionHttp(private val readBody: Boolean = true) : HttpClient {
     override suspend fun send(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
         try {
             var url = URL(request.url)
@@ -70,7 +70,11 @@ class UrlConnectionHttp : HttpClient {
             val headers = connection.headerFields.orEmpty()
                 .mapNotNull { (name, values) -> name?.let { it.lowercase() to values.joinToString(", ") } }
                 .toMap()
-            val stream = if (status >= 400) connection.errorStream else connection.inputStream
+            val stream = when {
+                !readBody -> null
+                status >= 400 -> connection.errorStream
+                else -> connection.inputStream
+            }
             val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
             return HttpResponse(status.toUShort(), url.toString(), headers, bytes)
         } finally {

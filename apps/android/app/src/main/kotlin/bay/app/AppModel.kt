@@ -56,6 +56,8 @@ class AppModel(context: Context, barTitle: String) {
     val reading = bay.core.ReadingProgress(documents)
     val store: BrowserStore = BrowserStore.open(documents, UUID.randomUUID().toString(), now())
     val http = UrlConnectionHttp()
+    // A destination check only needs the headers, even when a site refuses HEAD and the core retries with GET.
+    internal val linkProbe = UrlConnectionHttp(readBody = false)
     val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null).also { it.attachReading(reading) }
 
     /** Fetches sites' icons from the sites themselves into the app's files; [favicons] lists what it has kept. */
@@ -179,7 +181,7 @@ class AppModel(context: Context, barTitle: String) {
 
     /** Follows a link's redirects without opening it, as the link menu will. */
     fun resolve(url: String) {
-        scope.launch { resolved = resolveLink(http, url) ?: "no answer" }
+        scope.launch { resolved = resolveLink(linkProbe, url) ?: "no answer" }
     }
 
     init {
