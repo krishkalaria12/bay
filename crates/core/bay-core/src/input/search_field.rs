@@ -2,6 +2,9 @@
 //! with the site the text names ("Search IMDb") and bangs first, and the rows inside a site's chip.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::Arc;
+
+use indexmap::IndexMap;
 
 use super::address::engine_for;
 use super::bangs::{bang_named, current_bangs, find_bang};
@@ -12,11 +15,11 @@ use super::site_search::{
 };
 use super::suggest::{
     BookmarkPlace, SuggestArchived, SuggestBookmark, SuggestEngine, SuggestHistory, SuggestOptions,
-    SuggestTab, Suggestion, SuggestionResult, SuggestionSource, build_suggestions,
+    SuggestTab, Suggestion, SuggestionIndex, SuggestionResult, SuggestionSource,
 };
 use super::url::host_of;
 use crate::js;
-use crate::store::bookmarks::{BOOKMARKS_ROOT, bookmark_links};
+use crate::store::bookmarks::{BOOKMARKS_ROOT, link_nodes};
 use crate::store::handle::BrowserStore;
 use crate::store::types::{BookmarkNode, BrowserData, PinKind};
 
@@ -26,6 +29,66 @@ const LIMIT: u32 = 7;
 const RECENT: usize = 4;
 /// Pages of the site shown inside its chip, before its own results.
 const SITE_PAGES: usize = 2;
+
+/// Compact bookmark-place table: interns space IDs and folder titles so building the cache on
+/// 5,000 bookmarks avoids cloning thousands of repeated strings while keeping O(1) lookups per
+/// winning suggestion row.
+#[derive(Default)]
+struct BookmarkPlaces {
+    spaces: Vec<String>,
+    folders: Vec<String>,
+    by_url: HashMap<String, (u32, Option<u32>)>,
+}
+
+impl BookmarkPlaces {
+    fn get(&self, url: &str) -> Option<BookmarkPlace> {
+        let &(space_idx, folder_idx) = self.by_url.get(url)?;
+        Some(BookmarkPlace {
+            space_id: self.spaces[space_idx as usize].clone(),
+            folder: folder_idx.map_or_else(String::new, |idx| self.folders[idx as usize].clone()),
+        })
+    }
+
+    fn apply(&self, items: &mut [Suggestion]) {
+        if self.by_url.is_empty() {
+            return;
+        }
+        for item in items {
+            if let Suggestion::Page { url, location, .. } = item {
+                *location = self.get(url.as_str());
+            }
+        }
+    }
+}
+
+pub(crate) struct CachedSearch {
+    revision: u64,
+    active_space_id: String,
+    active_tab_id: String,
+    privately: bool,
+    index: SuggestionIndex,
+    history_hosts: Vec<String>,
+    engine: SearchEngine,
+    engines: Vec<SearchEngine>,
+    bookmark_places: BookmarkPlaces,
+}
+
+pub(crate) struct CachedScopedSearch {
+    revision: u64,
+    active_space_id: String,
+    active_tab_id: String,
+    privately: bool,
+    host: String,
+    index: SuggestionIndex,
+    engine: SearchEngine,
+}
+
+#[derive(Default)]
+pub(crate) struct SearchCache {
+    normal: Option<Arc<CachedSearch>>,
+    private: Option<Arc<CachedSearch>>,
+    scoped: Option<Arc<CachedScopedSearch>>,
+}
 
 /// Bay's engines and the custom one, for naming a site.
 fn engines(data: &BrowserData) -> Vec<SearchEngine> {
@@ -44,12 +107,15 @@ fn engines(data: &BrowserData) -> Vec<SearchEngine> {
 fn history_hosts(data: &BrowserData) -> Vec<String> {
     let space = &data.active_space_id;
     let mut seen = HashSet::new();
-    data.history
-        .iter()
-        .filter(|entry| &entry.space_id == space)
-        .map(|entry| host_of(&entry.url))
-        .filter(|host| !host.is_empty() && seen.insert(host.clone()))
-        .collect()
+    let mut hosts = Vec::new();
+    for entry in data.history.iter().filter(|entry| &entry.space_id == space) {
+        let host = host_of(&entry.url);
+        if !host.is_empty() && !seen.contains(host.as_str()) {
+            seen.insert(host.clone());
+            hosts.push(host);
+        }
+    }
+    hosts
 }
 
 /// The spaces, the one showing first: a bookmark saved in more than one shows where it is in the space showing.
@@ -65,10 +131,18 @@ fn spaces_showing_first(data: &BrowserData) -> Vec<&str> {
         .collect()
 }
 
-/// Where each bookmarked address is saved, in any space.
-fn bookmark_places(data: &BrowserData) -> HashMap<String, BookmarkPlace> {
-    let mut places = HashMap::new();
-    for space_id in spaces_showing_first(data) {
+/// Lazily annotates only the <= 7 `Suggestion::Page` rows with where they are bookmarked, without
+/// building a map over the entire bookmark tree.
+fn fill_bookmark_places(data: &BrowserData, items: &mut [Suggestion]) {
+    let mut results: Vec<Option<BookmarkPlace>> = vec![None; items.len()];
+    let mut remaining = items
+        .iter()
+        .filter(|item| matches!(item, Suggestion::Page { .. }))
+        .count();
+    if remaining == 0 {
+        return;
+    }
+    'spaces: for space_id in spaces_showing_first(data) {
         let Some(tree) = data.bookmarks.get(space_id) else {
             continue;
         };
@@ -76,42 +150,83 @@ fn bookmark_places(data: &BrowserData) -> HashMap<String, BookmarkPlace> {
             let BookmarkNode::Url { url, parent_id, .. } = node else {
                 continue;
             };
-            let folder = match tree.get(parent_id) {
-                Some(BookmarkNode::Folder { title, .. }) if parent_id != BOOKMARKS_ROOT => {
-                    title.clone()
+            let mut matched_any = false;
+            for (idx, item) in items.iter().enumerate() {
+                if results[idx].is_none()
+                    && let Suggestion::Page { url: target, .. } = item
+                    && target == url
+                {
+                    if !matched_any {
+                        matched_any = true;
+                    }
+                    let folder = match tree.get(parent_id) {
+                        Some(BookmarkNode::Folder { title, .. }) if parent_id != BOOKMARKS_ROOT => {
+                            title.clone()
+                        }
+                        _ => String::new(),
+                    };
+                    results[idx] = Some(BookmarkPlace {
+                        space_id: space_id.to_owned(),
+                        folder,
+                    });
+                    remaining -= 1;
                 }
-                _ => String::new(),
-            };
-            places.entry(url.clone()).or_insert_with(|| BookmarkPlace {
-                space_id: space_id.to_owned(),
-                folder,
-            });
+            }
+            if matched_any && remaining == 0 {
+                break 'spaces;
+            }
         }
     }
-    places
-}
-
-/// Each page row that is a bookmark says where it's saved.
-fn with_places(
-    mut items: Vec<Suggestion>,
-    places: &HashMap<String, BookmarkPlace>,
-) -> Vec<Suggestion> {
-    for item in &mut items {
-        if let Suggestion::Page { url, location, .. } = item {
-            *location = places.get(url.as_str()).cloned();
+    for (item, found) in items.iter_mut().zip(results) {
+        if let Suggestion::Page { location, .. } = item {
+            *location = found;
         }
     }
-    items
 }
 
 fn on_host(url: &str, host: &str) -> bool {
     is_on_site(&host_of(url), host)
 }
 
-/// The space's tabs, history, bookmarks and archived tabs, as the ranking reads them; only those on `host`, if given.
-fn source(data: &BrowserData, host: Option<&str>) -> SuggestionSource {
+/// Builds the `SuggestionSource` (and optionally the interned `BookmarkPlaces` in the same tree
+/// walk) directly from `&BrowserData` without cloning `BrowserData`.
+/// Never surfaces a private tab in ordinary search, or vice versa. A private field does not
+/// suggest a profile's saved visits, archived tabs or bookmarks.
+fn build_source(
+    data: &BrowserData,
+    privately: bool,
+    host: Option<&str>,
+    collect_places: bool,
+) -> (SuggestionSource, BookmarkPlaces) {
     let space = &data.active_space_id;
     let keep = |url: &str| host.is_none_or(|host| on_host(url, host));
+    let tabs: Vec<SuggestTab> = data
+        .tabs
+        .iter()
+        .filter(|tab| tab.private == privately && !tab.url.is_empty() && keep(&tab.url))
+        .map(|tab| SuggestTab {
+            id: tab.id.clone(),
+            url: tab.url.clone(),
+            title: tab.title.clone(),
+            favicon: tab.favicon.clone(),
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: None,
+        })
+        .collect();
+
+    if privately {
+        return (
+            SuggestionSource {
+                tabs,
+                history: Vec::new(),
+                bookmarks: Vec::new(),
+                cleaned: Vec::new(),
+            },
+            BookmarkPlaces::default(),
+        );
+    }
+
     let history = data
         .history
         .iter()
@@ -124,48 +239,129 @@ fn source(data: &BrowserData, host: Option<&str>) -> SuggestionSource {
             last_visit: entry.last_visit as f64,
         })
         .collect();
+
     // Every space's bookmarks: a row from another space says which, and opens there.
-    let mut seen = HashSet::new();
-    let bookmarks = spaces_showing_first(data)
-        .into_iter()
-        .filter_map(|space_id| data.bookmarks.get(space_id))
-        .flat_map(|tree| bookmark_links(tree, BOOKMARKS_ROOT))
-        .filter(|(url, _)| keep(url) && seen.insert(url.clone()))
-        .map(|(url, title)| SuggestBookmark {
-            url,
-            title,
-            favicon: None,
+    let mut seen: HashSet<&str> = HashSet::new();
+    let mut bookmarks = Vec::new();
+    let mut places = BookmarkPlaces::default();
+    for space_id in spaces_showing_first(data) {
+        let Some(tree) = data.bookmarks.get(space_id) else {
+            continue;
+        };
+        let space_idx = if collect_places {
+            let idx = places.spaces.len() as u32;
+            places.spaces.push(space_id.to_owned());
+            idx
+        } else {
+            0
+        };
+        let mut folder_indices: HashMap<&str, Option<u32>> = HashMap::new();
+        for node in link_nodes(tree, BOOKMARKS_ROOT) {
+            let BookmarkNode::Url {
+                url,
+                title,
+                parent_id,
+                ..
+            } = node
+            else {
+                continue;
+            };
+            if keep(url) && seen.insert(url.as_str()) {
+                bookmarks.push(SuggestBookmark {
+                    url: url.clone(),
+                    title: title.clone(),
+                    favicon: None,
+                });
+                if collect_places {
+                    let folder_idx =
+                        *folder_indices.entry(parent_id.as_str()).or_insert_with(|| {
+                            match tree.get(parent_id) {
+                                Some(BookmarkNode::Folder { title, .. })
+                                    if parent_id != BOOKMARKS_ROOT && !title.is_empty() =>
+                                {
+                                    let idx = places.folders.len() as u32;
+                                    places.folders.push(title.clone());
+                                    Some(idx)
+                                }
+                                _ => None,
+                            }
+                        });
+                    places.by_url.insert(url.clone(), (space_idx, folder_idx));
+                }
+            }
+        }
+    }
+
+    let cleaned = data
+        .archive
+        .iter()
+        .filter(|tab| &tab.tab.space_id == space && keep(&tab.tab.url))
+        .map(|tab| SuggestArchived {
+            id: tab.tab.id.clone(),
+            url: tab.tab.url.clone(),
+            title: tab.tab.title.clone(),
+            favicon: tab.tab.favicon.clone(),
+            closed_at: tab.closed_at as f64,
         })
         .collect();
-    SuggestionSource {
-        tabs: data
-            .tabs
-            .iter()
-            .filter(|tab| !tab.url.is_empty() && keep(&tab.url))
-            .map(|tab| SuggestTab {
-                id: tab.id.clone(),
-                url: tab.url.clone(),
-                title: tab.title.clone(),
-                favicon: tab.favicon.clone(),
-                custom_title: None,
-                pinned_url: None,
-                last_active_at: None,
-            })
-            .collect(),
-        history,
-        bookmarks,
-        cleaned: data
-            .archive
-            .iter()
-            .filter(|tab| &tab.tab.space_id == space && keep(&tab.tab.url))
-            .map(|tab| SuggestArchived {
-                id: tab.tab.id.clone(),
-                url: tab.tab.url.clone(),
-                title: tab.tab.title.clone(),
-                favicon: tab.tab.favicon.clone(),
-                closed_at: tab.closed_at as f64,
-            })
-            .collect(),
+
+    (
+        SuggestionSource {
+            tabs,
+            history,
+            bookmarks,
+            cleaned,
+        },
+        places,
+    )
+}
+
+fn build_cached_search(data: &BrowserData, revision: u64, privately: bool) -> CachedSearch {
+    let (source, bookmark_places) = build_source(data, privately, None, !privately);
+    let index = SuggestionIndex::new(&source, Some(data.active_tab_id.as_str()), |_| None);
+    let history_hosts = if privately {
+        Vec::new()
+    } else {
+        history_hosts(data)
+    };
+    let engine = engine_for(
+        &data.preferences.search_engine_id,
+        data.preferences.custom_search_url.as_deref(),
+    );
+    let engines = engines(data);
+    CachedSearch {
+        revision,
+        active_space_id: data.active_space_id.clone(),
+        active_tab_id: data.active_tab_id.clone(),
+        privately,
+        index,
+        history_hosts,
+        engine,
+        engines,
+        bookmark_places,
+    }
+}
+
+fn build_cached_scoped_search(
+    data: &BrowserData,
+    revision: u64,
+    privately: bool,
+    host: &str,
+) -> CachedScopedSearch {
+    let (source, _) = build_source(data, privately, Some(host), false);
+    let index = SuggestionIndex::new(&source, Some(data.active_tab_id.as_str()), |_| None);
+    let engine = engine_for(
+        &data.preferences.search_engine_id,
+        data.preferences.custom_search_url.as_deref(),
+    );
+    CachedScopedSearch {
+        revision,
+        active_space_id: data.active_space_id.clone(),
+        active_tab_id: data.active_tab_id.clone(),
+        privately,
+        host: host.to_owned(),
+        index,
+        engine,
     }
 }
 
@@ -182,17 +378,72 @@ fn recent_page(url: &str, title: &str) -> Suggestion {
     }
 }
 
-/// Never surface a private tab in ordinary search, or vice versa. A private field does not
-/// suggest a profile's saved visits, archived tabs or bookmarks.
-fn search_data(store: &BrowserStore, privately: bool) -> BrowserData {
-    let mut data = store.snapshot();
-    data.tabs.retain(|tab| tab.private == privately);
-    if privately {
-        data.history.clear();
-        data.archive.clear();
-        data.bookmarks.clear();
+impl BrowserStore {
+    fn cached_search(&self, privately: bool) -> Arc<CachedSearch> {
+        let revision = self.revision();
+        {
+            let cache = self
+                .search_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            let slot = if privately {
+                &cache.private
+            } else {
+                &cache.normal
+            };
+            if let Some(entry) = slot
+                && entry.revision == revision
+                && entry.privately == privately
+            {
+                return Arc::clone(entry);
+            }
+        }
+        let built = Arc::new(
+            self.read_state(|data, current_rev| build_cached_search(data, current_rev, privately)),
+        );
+        let mut cache = self
+            .search_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let slot = if privately {
+            &mut cache.private
+        } else {
+            &mut cache.normal
+        };
+        if slot
+            .as_ref()
+            .is_none_or(|old| built.revision >= old.revision)
+        {
+            *slot = Some(Arc::clone(&built));
+        }
+        built
     }
-    data
+
+    fn cached_scoped_search(&self, privately: bool, host: &str) -> Arc<CachedScopedSearch> {
+        let revision = self.revision();
+        {
+            let cache = self
+                .search_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if let Some(entry) = &cache.scoped
+                && entry.revision == revision
+                && entry.privately == privately
+                && entry.host == host
+            {
+                return Arc::clone(entry);
+            }
+        }
+        let built = Arc::new(self.read_state(|data, current_rev| {
+            build_cached_scoped_search(data, current_rev, privately, host)
+        }));
+        let mut cache = self
+            .search_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        cache.scoped = Some(Arc::clone(&built));
+        built
+    }
 }
 
 #[uniffi::export]
@@ -207,41 +458,49 @@ impl BrowserStore {
         now: f64,
         privately: bool,
     ) -> SuggestionResult {
-        let data = search_data(self, privately);
-        let space = data.active_space_id.clone();
         if js::trim(&query).is_empty() {
-            let items = data
-                .history
-                .iter()
-                .filter(|entry| entry.space_id == space && Some(&entry.url) != current_url.as_ref())
-                .take(RECENT)
-                .map(|entry| recent_page(&entry.url, &entry.title))
-                .collect();
+            if privately {
+                return SuggestionResult {
+                    items: Vec::new(),
+                    completion: String::new(),
+                };
+            }
+            let items = self.read_state(|data, _| {
+                let mut items: Vec<Suggestion> = data
+                    .history
+                    .iter()
+                    .filter(|entry| {
+                        entry.space_id == data.active_space_id
+                            && Some(&entry.url) != current_url.as_ref()
+                    })
+                    .take(RECENT)
+                    .map(|entry| recent_page(&entry.url, &entry.title))
+                    .collect();
+                fill_bookmark_places(data, &mut items);
+                items
+            });
             return SuggestionResult {
-                items: with_places(items, &bookmark_places(&data)),
+                items,
                 completion: String::new(),
             };
         }
-        let engine = engine_for(
-            &data.preferences.search_engine_id,
-            data.preferences.custom_search_url.as_deref(),
-        );
+        let cached = self.cached_search(privately);
         let options = SuggestOptions {
             limit: LIMIT,
             remote_limit: 4,
             pages_ahead: 3,
             now,
             engine: SuggestEngine {
-                name: engine.name,
-                url: engine.url,
+                name: cached.engine.name.clone(),
+                url: cached.engine.url.clone(),
             },
             website_first: true,
             remote,
-            current_tab_id: Some(data.active_tab_id.clone()),
+            current_tab_id: Some(cached.active_tab_id.clone()),
             current_url,
             calculator_enabled: true,
         };
-        let mut result = build_suggestions(&query, &source(&data, None), &options);
+        let mut result = cached.index.suggest(&query, &options, |_| None, |_| false);
         // The search card shows pages, searches and answers; emoji and quick-create rows are the desktop's.
         result.items.retain(|item| {
             matches!(
@@ -267,23 +526,31 @@ impl BrowserStore {
         } else if let Some(scope) = bang_named(&query, &current_bangs())
             .map(|bang| bang_scope(&bang))
             .or_else(|| {
-                let engines = engines(&data);
-                offered_scope(&query, &engines, Vec::new)
+                offered_scope(&query, &cached.engines, Vec::new)
                     .or_else(|| {
                         if privately {
                             None
                         } else {
-                            self.sites.resolve(&space, &query, &engines, true)
+                            self.sites.resolve(
+                                &cached.active_space_id,
+                                &query,
+                                &cached.engines,
+                                true,
+                            )
                         }
                     })
-                    .or_else(|| find_scope(&query, &engines, || history_hosts(&data)))
+                    .or_else(|| {
+                        find_scope(&query, &cached.engines, || cached.history_hosts.clone())
+                    })
             })
         {
             let at = usize::from(!result.completion.is_empty()).min(result.items.len());
             result.items.insert(at, Suggestion::Scope { scope });
         }
         result.items.truncate(LIMIT as usize);
-        result.items = with_places(result.items, &bookmark_places(&data));
+        if !privately {
+            cached.bookmark_places.apply(&mut result.items);
+        }
         result
     }
 
@@ -293,11 +560,30 @@ impl BrowserStore {
         if let Some(bang) = bang_named(&text, &current_bangs()) {
             return Some(bang_scope(&bang));
         }
-        let data = self.snapshot();
-        let engines = engines(&data);
-        self.sites
-            .resolve(&data.active_space_id, &text, &engines, false)
-            .or_else(|| find_scope(&text, &engines, || history_hosts(&data)))
+        let revision = self.revision();
+        let warm = {
+            let cache = self
+                .search_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            cache
+                .normal
+                .as_ref()
+                .filter(|entry| entry.revision == revision)
+                .cloned()
+        };
+        if let Some(cached) = warm {
+            return self
+                .sites
+                .resolve(&cached.active_space_id, &text, &cached.engines, false)
+                .or_else(|| find_scope(&text, &cached.engines, || cached.history_hosts.clone()));
+        }
+        self.read_state(|data, _| {
+            let engines = engines(data);
+            self.sites
+                .resolve(&data.active_space_id, &text, &engines, false)
+                .or_else(|| find_scope(&text, &engines, || history_hosts(data)))
+        })
     }
 
     /// The rows inside a site's chip. Before typing: the space's latest pages on the site. After: the search on the
@@ -310,36 +596,48 @@ impl BrowserStore {
         now: f64,
         privately: bool,
     ) -> Vec<Suggestion> {
-        let data = search_data(self, privately);
         let text = js::trim(&query);
         if text.is_empty() {
-            if scope.host.is_empty() {
+            if scope.host.is_empty() || privately {
                 return Vec::new();
             }
-            let mut seen = HashSet::new();
-            let recent = data
-                .history
-                .iter()
-                .filter(|entry| {
-                    entry.space_id == data.active_space_id && on_host(&entry.url, &scope.host)
-                })
-                .filter(|entry| seen.insert(entry.url.clone()))
-                .take(RECENT)
-                .map(|entry| recent_page(&entry.url, &entry.title))
-                .collect();
-            return with_places(recent, &bookmark_places(&data));
+            return self.read_state(|data, _| {
+                let mut seen: HashSet<&str> = HashSet::new();
+                let mut recent: Vec<Suggestion> = data
+                    .history
+                    .iter()
+                    .filter(|entry| {
+                        entry.space_id == data.active_space_id && on_host(&entry.url, &scope.host)
+                    })
+                    .filter(|entry| seen.insert(entry.url.as_str()))
+                    .take(RECENT)
+                    .map(|entry| recent_page(&entry.url, &entry.title))
+                    .collect();
+                fill_bookmark_places(data, &mut recent);
+                recent
+            });
         }
-        let engine = engine_for(
-            &data.preferences.search_engine_id,
-            data.preferences.custom_search_url.as_deref(),
-        );
+        let (engine, cached_scoped) = if scope.host.is_empty() {
+            let engine = self.read_state(|data, _| {
+                engine_for(
+                    &data.preferences.search_engine_id,
+                    data.preferences.custom_search_url.as_deref(),
+                )
+            });
+            (engine, None)
+        } else {
+            let cached = self.cached_scoped_search(privately, &scope.host);
+            let engine = cached.engine.clone();
+            (engine, Some(cached))
+        };
         let mut items = vec![Suggestion::Search {
             query: text.to_owned(),
             url: scoped_search_url(scope.clone(), text.to_owned(), engine.url.clone()),
             engine: scope.name.clone(),
             suggested: false,
         }];
-        if !scope.host.is_empty() {
+        if let Some(cached) = &cached_scoped {
+            let _ = &cached.active_space_id;
             let options = SuggestOptions {
                 limit: LIMIT,
                 remote_limit: 0,
@@ -351,11 +649,11 @@ impl BrowserStore {
                 },
                 website_first: true,
                 remote: Vec::new(),
-                current_tab_id: Some(data.active_tab_id.clone()),
+                current_tab_id: Some(cached.active_tab_id.clone()),
                 current_url: None,
                 calculator_enabled: false,
             };
-            let pages = build_suggestions(text, &source(&data, Some(&scope.host)), &options);
+            let pages = cached.index.suggest(text, &options, |_| None, |_| false);
             items.extend(
                 pages
                     .items
@@ -381,34 +679,59 @@ impl BrowserStore {
             }
         }
         items.truncate(LIMIT as usize);
-        with_places(items, &bookmark_places(&data))
+        if !privately
+            && items
+                .iter()
+                .any(|item| matches!(item, Suggestion::Page { .. }))
+        {
+            let rev = cached_scoped.as_ref().map(|c| c.revision);
+            let warm = rev.and_then(|rev| {
+                let cache = self
+                    .search_cache
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                cache
+                    .normal
+                    .as_ref()
+                    .filter(|entry| entry.revision == rev)
+                    .cloned()
+            });
+            if let Some(cached) = warm {
+                cached.bookmark_places.apply(&mut items);
+            } else {
+                self.read_state(|data, _| fill_bookmark_places(data, &mut items));
+            }
+        }
+        items
     }
 
     /// The sites under the empty search field: the space's pinned sites that have a search, then the sites with one
     /// that it visits most. Each opens the site's chip.
     pub fn scope_shortcuts(&self, limit: u32) -> Vec<SearchScope> {
-        let data = self.snapshot();
-        let space = &data.active_space_id;
-        let mut visits: Vec<(String, i64)> = Vec::new();
-        for entry in data.history.iter().filter(|entry| &entry.space_id == space) {
-            let host = host_of(&entry.url);
-            match visits.iter_mut().find(|(known, _)| known == &host) {
-                Some((_, count)) => *count += entry.visits,
-                None => visits.push((host, entry.visits)),
+        let (space, pin_hosts, sorted_visit_hosts) = self.read_state(|data, _| {
+            let space = data.active_space_id.clone();
+            let mut visit_map: IndexMap<String, i64> = IndexMap::new();
+            for entry in data.history.iter().filter(|entry| entry.space_id == space) {
+                let host = host_of(&entry.url);
+                *visit_map.entry(host).or_insert(0) += entry.visits;
             }
-        }
-        visits.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
-        let mut pins: Vec<_> = data
-            .pinned_sites
-            .iter()
-            .filter(|pin| &pin.space_id == space)
-            .collect();
-        pins.sort_by_key(|pin| pin.kind != PinKind::Essential);
+            let mut visits: Vec<(String, i64)> = visit_map.into_iter().collect();
+            visits.sort_by_key(|(_, count)| std::cmp::Reverse(*count));
+            let mut pins: Vec<_> = data
+                .pinned_sites
+                .iter()
+                .filter(|pin| pin.space_id == space)
+                .collect();
+            pins.sort_by_key(|pin| pin.kind != PinKind::Essential);
+            let pin_hosts: Vec<String> = pins.iter().map(|pin| host_of(&pin.url)).collect();
+            let visit_hosts: Vec<String> = visits.into_iter().map(|(host, _)| host).collect();
+            (space, pin_hosts, visit_hosts)
+        });
         let mut seen = HashSet::new();
-        let sites = self.sites.list(space);
-        pins.iter()
-            .map(|pin| host_of(&pin.url))
-            .chain(visits.into_iter().map(|(host, _)| host))
+        let sites = self.sites.list(&space);
+        pin_hosts
+            .into_iter()
+            .chain(sorted_visit_hosts)
             .chain(sites.iter().map(|site| site.host.clone()))
             .filter_map(|host| {
                 scope_for_host(&host)
@@ -603,5 +926,90 @@ mod tests {
             .map(|scope| scope.name)
             .collect();
         assert_eq!(shortcuts, ["YouTube", "IMDb", "Wikipedia"]);
+    }
+
+    #[test]
+    fn cached_search_invalidates_on_mutations_and_isolates_private_mode() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 1);
+        store.dispatch(Action::Visit {
+            space_id: PERSONAL_SPACE_ID.into(),
+            url: "https://rust-lang.org/learn".into(),
+            title: "Learn Rust".into(),
+            favicon: None,
+            now: 1_000,
+        });
+        store.dispatch(Action::NewTab {
+            tab: create_tab(
+                "priv-1",
+                2_000,
+                "https://secret-project.example/",
+                true,
+                PERSONAL_SPACE_ID,
+            ),
+            background: true,
+        });
+
+        // Warm normal cache with repeated keystrokes
+        let first = store.suggestions("rust".into(), vec![], None, 5_000.0, false);
+        let second = store.suggestions("rust".into(), vec![], None, 5_000.0, false);
+        assert_eq!(first, second);
+        assert!(first.items.iter().any(
+            |item| matches!(item, Suggestion::Page { url, location: None, .. } if url == "https://rust-lang.org/learn")
+        ));
+        // Normal search must never surface private tabs
+        let normal_secret =
+            store.suggestions("secret-project".into(), vec![], None, 5_000.0, false);
+        assert!(!normal_secret.items.iter().any(
+            |item| matches!(item, Suggestion::Page { url, .. } if url == "https://secret-project.example/")
+        ));
+
+        // Private search must surface private tabs and never surface history/bookmarks
+        assert!(
+            store
+                .suggestions(String::new(), vec![], None, 5_000.0, true)
+                .items
+                .is_empty()
+        );
+        let priv_rust = store.suggestions("rust".into(), vec![], None, 5_000.0, true);
+        assert!(!priv_rust.items.iter().any(
+            |item| matches!(item, Suggestion::Page { url, .. } if url == "https://rust-lang.org/learn")
+        ));
+        let priv_secret = store.suggestions("secret-project".into(), vec![], None, 5_000.0, true);
+        assert!(priv_secret.items.iter().any(
+            |item| matches!(item, Suggestion::Page { url, .. } if url == "https://secret-project.example/")
+        ));
+
+        // Adding a bookmark must invalidate the cache and attach its location
+        store.dispatch(Action::AddBookmarks {
+            space_id: PERSONAL_SPACE_ID.into(),
+            nodes: vec![
+                BookmarkNode::Folder {
+                    id: "f-dev".into(),
+                    parent_id: Some(BOOKMARKS_ROOT.into()),
+                    title: "Dev".into(),
+                    children: vec!["b-rust".into()],
+                    added_at: 1,
+                },
+                BookmarkNode::Url {
+                    id: "b-rust".into(),
+                    parent_id: "f-dev".into(),
+                    title: "Learn Rust".into(),
+                    url: "https://rust-lang.org/learn".into(),
+                    added_at: 2,
+                },
+            ],
+        });
+        let updated = store.suggestions("rust".into(), vec![], None, 5_000.0, false);
+        assert!(updated.items.iter().any(|item| matches!(
+            item,
+            Suggestion::Page {
+                url,
+                location: Some(place),
+                ..
+            } if url == "https://rust-lang.org/learn"
+                && place.space_id == PERSONAL_SPACE_ID
+                && place.folder == "Dev"
+        )));
     }
 }

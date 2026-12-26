@@ -83,23 +83,36 @@ pub(super) fn migrate_legacy_pins(data: &mut BrowserData) {
     }
 }
 
+/// Applies `action` directly to `data`, preserving local pin-to-tab bindings for `PinSite`.
+pub(super) fn apply_in_place(data: &mut BrowserData, action: &Action) -> bool {
+    if !super::model::apply_in_place(data, action) {
+        return false;
+    }
+    if let Action::PinSite { tab_id, .. } = action {
+        let pin_id = data
+            .tabs
+            .iter()
+            .find(|t| t.id == *tab_id)
+            .and_then(|tab| {
+                data.pinned_sites
+                    .iter()
+                    .find(|p| p.url == tab.url && p.space_id == tab.space_id)
+            })
+            .map(|p| p.id.clone());
+        if let Some(pin_id) = pin_id {
+            data.pin_tabs.retain(|_, id| id != tab_id);
+            data.pin_tabs.insert(pin_id, tab_id.clone());
+            normalize(data);
+        }
+    }
+    true
+}
+
 /// The legacy PinSite action toggles pins. Capture its exact page even when multiple tabs have
 /// the same address. Sync never establishes a local tab binding.
 pub(super) fn reduce(data: &BrowserData, action: &Action) -> Option<BrowserData> {
-    let mut next = super::reduce(data, action)?;
-    if let Action::PinSite { tab_id, .. } = action {
-        let tab = next.tabs.iter().find(|t| t.id == *tab_id)?;
-        if let Some(pin) = next
-            .pinned_sites
-            .iter()
-            .find(|p| p.url == tab.url && p.space_id == tab.space_id)
-        {
-            next.pin_tabs.retain(|_, id| id != tab_id);
-            next.pin_tabs.insert(pin.id.clone(), tab_id.clone());
-            normalize(&mut next);
-        }
-    }
-    Some(next)
+    let mut next = data.clone();
+    apply_in_place(&mut next, action).then_some(next)
 }
 
 /// All-or-nothing validation. A UI selection can go stale between the menu opening and release.

@@ -58,13 +58,13 @@ fn children_mut<'a>(bookmarks: &'a mut Bookmarks, id: &str) -> Option<&'a mut Ve
 pub fn bookmark_links(bookmarks: &Bookmarks, folder_id: &str) -> Vec<(String, String)> {
     let mut links = Vec::new();
     let mut seen = HashSet::new();
-    fn walk(
-        bookmarks: &Bookmarks,
-        id: &str,
+    fn walk<'a>(
+        bookmarks: &'a Bookmarks,
+        id: &'a str,
         links: &mut Vec<(String, String)>,
-        seen: &mut HashSet<String>,
+        seen: &mut HashSet<&'a str>,
     ) {
-        if !seen.insert(id.to_owned()) {
+        if !seen.insert(id) {
             return;
         }
         for child in folder_children(bookmarks, id).into_iter().flatten() {
@@ -72,7 +72,9 @@ pub fn bookmark_links(bookmarks: &Bookmarks, folder_id: &str) -> Vec<(String, St
                 Some(BookmarkNode::Url { url, title, .. }) => {
                     links.push((url.clone(), title.clone()))
                 }
-                Some(BookmarkNode::Folder { .. }) => walk(bookmarks, child, links, seen),
+                Some(BookmarkNode::Folder { id: child_id, .. }) => {
+                    walk(bookmarks, child_id, links, seen)
+                }
                 None => {}
             }
         }
@@ -108,20 +110,25 @@ pub struct BookmarkListing {
 }
 
 /// Every link node under a folder, in the order a walk from it meets them.
-pub(super) fn link_nodes<'a>(bookmarks: &'a Bookmarks, folder_id: &str) -> Vec<&'a BookmarkNode> {
+pub(crate) fn link_nodes<'a>(
+    bookmarks: &'a Bookmarks,
+    folder_id: &'a str,
+) -> Vec<&'a BookmarkNode> {
     fn walk<'a>(
         bookmarks: &'a Bookmarks,
-        id: &str,
+        id: &'a str,
         links: &mut Vec<&'a BookmarkNode>,
-        seen: &mut HashSet<String>,
+        seen: &mut HashSet<&'a str>,
     ) {
-        if !seen.insert(id.to_owned()) {
+        if !seen.insert(id) {
             return;
         }
         for child in folder_children(bookmarks, id).into_iter().flatten() {
             match bookmarks.get(child) {
                 Some(node @ BookmarkNode::Url { .. }) => links.push(node),
-                Some(BookmarkNode::Folder { .. }) => walk(bookmarks, child, links, seen),
+                Some(BookmarkNode::Folder { id: child_id, .. }) => {
+                    walk(bookmarks, child_id, links, seen)
+                }
                 None => {}
             }
         }
@@ -129,6 +136,33 @@ pub(super) fn link_nodes<'a>(bookmarks: &'a Bookmarks, folder_id: &str) -> Vec<&
     let mut links = Vec::new();
     walk(bookmarks, folder_id, &mut links, &mut HashSet::new());
     links
+}
+
+/// Counts descendant links under `id` in a single O(N) memoized pass with zero `String` clones.
+/// Entries set to `None` are currently on the recursion stack (guarding against cycles).
+fn count_folder_links<'a>(
+    bookmarks: &'a Bookmarks,
+    id: &'a str,
+    memo: &mut HashMap<&'a str, Option<u32>>,
+) -> u32 {
+    if let Some(entry) = memo.get(id) {
+        return entry.unwrap_or(0);
+    }
+    memo.insert(id, None);
+    let mut total = 0u32;
+    if let Some(BookmarkNode::Folder { children, .. }) = bookmarks.get(id) {
+        for child in children {
+            match bookmarks.get(child) {
+                Some(BookmarkNode::Url { .. }) => total += 1,
+                Some(BookmarkNode::Folder { id: child_id, .. }) => {
+                    total += count_folder_links(bookmarks, child_id, memo);
+                }
+                None => {}
+            }
+        }
+    }
+    memo.insert(id, Some(total));
+    total
 }
 
 /// The bookmarks sheet's rows for a folder, or for a search across the whole tree.
@@ -146,33 +180,67 @@ pub fn bookmark_listing(bookmarks: &Bookmarks, folder_id: &str, query: &str) -> 
         ),
         _ => (None, String::new()),
     };
-    let row = |node: &BookmarkNode| BookmarkRow {
-        links: match node {
-            BookmarkNode::Folder { id, .. } => link_nodes(bookmarks, id).len() as u32,
-            BookmarkNode::Url { .. } => 0,
-        },
-        node: node.clone(),
-    };
     let needle = query.trim().to_lowercase();
-    let rows = if needle.is_empty() {
-        folder_children(bookmarks, folder_id)
+    let (rows, total_links) = if needle.is_empty() {
+        let mut memo = HashMap::new();
+        let total = count_folder_links(bookmarks, BOOKMARKS_ROOT, &mut memo);
+        let rows = folder_children(bookmarks, folder_id)
             .into_iter()
             .flatten()
             .filter_map(|id| bookmarks.get(id))
-            .map(row)
-            .collect()
-    } else {
-        link_nodes(bookmarks, BOOKMARKS_ROOT)
-            .into_iter()
-            .filter(|node| match node {
-                BookmarkNode::Url { title, url, .. } => {
-                    title.to_lowercase().contains(&needle) || url.to_lowercase().contains(&needle)
-                }
-                BookmarkNode::Folder { .. } => false,
+            .map(|node| BookmarkRow {
+                links: match node {
+                    BookmarkNode::Folder { id, .. } => count_folder_links(bookmarks, id, &mut memo),
+                    BookmarkNode::Url { .. } => 0,
+                },
+                node: node.clone(),
             })
-            .take(SHOWN_MATCHES)
-            .map(row)
-            .collect()
+            .collect();
+        (rows, total)
+    } else {
+        fn search_walk<'a>(
+            bookmarks: &'a Bookmarks,
+            id: &'a str,
+            needle: &str,
+            rows: &mut Vec<BookmarkRow>,
+            total_links: &mut u32,
+            seen: &mut HashSet<&'a str>,
+        ) {
+            if !seen.insert(id) {
+                return;
+            }
+            for child in folder_children(bookmarks, id).into_iter().flatten() {
+                match bookmarks.get(child) {
+                    Some(node @ BookmarkNode::Url { title, url, .. }) => {
+                        *total_links += 1;
+                        if rows.len() < SHOWN_MATCHES
+                            && (title.to_lowercase().contains(needle)
+                                || url.to_lowercase().contains(needle))
+                        {
+                            rows.push(BookmarkRow {
+                                links: 0,
+                                node: node.clone(),
+                            });
+                        }
+                    }
+                    Some(BookmarkNode::Folder { id: child_id, .. }) => {
+                        search_walk(bookmarks, child_id, needle, rows, total_links, seen);
+                    }
+                    None => {}
+                }
+            }
+        }
+        let mut rows = Vec::new();
+        let mut total_links = 0u32;
+        search_walk(
+            bookmarks,
+            BOOKMARKS_ROOT,
+            &needle,
+            &mut rows,
+            &mut total_links,
+            &mut HashSet::new(),
+        );
+        (rows, total_links)
     };
     BookmarkListing {
         folder_id: folder_id.to_owned(),
@@ -180,7 +248,7 @@ pub fn bookmark_listing(bookmarks: &Bookmarks, folder_id: &str, query: &str) -> 
         title,
         rows,
         nodes: bookmarks.len().saturating_sub(1) as u32,
-        links: link_nodes(bookmarks, BOOKMARKS_ROOT).len() as u32,
+        links: total_links,
     }
 }
 
@@ -254,19 +322,16 @@ pub fn draft_nodes(
     nodes
 }
 
-/// Adds nodes made by `draft_nodes`. Each node whose parent is already in the tree joins the end of that folder; the
-/// rest are already listed by their new parents. Nothing is added past the limit, and an id already taken is skipped.
-/// Returns `None` when nothing changes.
-pub fn add_bookmarks(bookmarks: &Bookmarks, nodes: &[BookmarkNode]) -> Option<Bookmarks> {
+/// Adds nodes in-place. Returns whether anything changed.
+pub(super) fn add_bookmarks_in_place(bookmarks: &mut Bookmarks, nodes: &[BookmarkNode]) -> bool {
     let fresh: Vec<&BookmarkNode> = nodes
         .iter()
         .filter(|node| !bookmarks.contains_key(node.id()))
         .take(bookmark_room(bookmarks))
         .collect();
     if fresh.is_empty() {
-        return None;
+        return false;
     }
-    let mut next = bookmarks.clone();
     let batch: HashSet<&str> = fresh.iter().map(|node| node.id()).collect();
     for node in fresh {
         let parent_in_batch = node
@@ -275,7 +340,8 @@ pub fn add_bookmarks(bookmarks: &Bookmarks, nodes: &[BookmarkNode]) -> Option<Bo
         let parent = node
             .parent_id()
             .filter(|_| !parent_in_batch)
-            .filter(|parent| folder_children(&next, parent).is_some());
+            .filter(|parent| folder_children(bookmarks, parent).is_some())
+            .map(str::to_owned);
         // A node whose parent is neither in the tree nor in the batch would hang off nothing.
         if parent.is_none() && !parent_in_batch {
             continue;
@@ -300,47 +366,75 @@ pub fn add_bookmarks(bookmarks: &Bookmarks, nodes: &[BookmarkNode]) -> Option<Bo
             },
             url => url.clone(),
         };
-        next.insert(node.id().to_owned(), stored);
+        bookmarks.insert(node.id().to_owned(), stored);
         if let Some(parent) = parent
-            && let Some(children) = children_mut(&mut next, parent)
+            && let Some(children) = children_mut(bookmarks, &parent)
         {
             children.push(node.id().to_owned());
         }
     }
-    Some(next)
+    true
+}
+
+/// Adds nodes made by `draft_nodes`. Each node whose parent is already in the tree joins the end of that folder; the
+/// rest are already listed by their new parents. Nothing is added past the limit, and an id already taken is skipped.
+/// Returns `None` when nothing changes.
+pub fn add_bookmarks(bookmarks: &Bookmarks, nodes: &[BookmarkNode]) -> Option<Bookmarks> {
+    let mut next = bookmarks.clone();
+    add_bookmarks_in_place(&mut next, nodes).then_some(next)
+}
+
+/// Removes a bookmark, or a folder with everything in it, in-place. The root stays.
+pub(super) fn remove_bookmark_in_place(bookmarks: &mut Bookmarks, id: &str) -> bool {
+    if id == BOOKMARKS_ROOT {
+        return false;
+    }
+    let Some(parent) = bookmarks
+        .get(id)
+        .map(|node| node.parent_id().map(str::to_owned))
+    else {
+        return false;
+    };
+    let mut stack = vec![id.to_owned()];
+    while let Some(target) = stack.pop() {
+        if let Some(BookmarkNode::Folder { children, .. }) = bookmarks.remove(&target) {
+            stack.extend(children);
+        }
+    }
+    if let Some(parent) = parent
+        && let Some(children) = children_mut(bookmarks, &parent)
+    {
+        children.retain(|child| child != id);
+    }
+    true
 }
 
 /// Removes a bookmark, or a folder with everything in it. The root stays. Returns `None` when nothing changes.
 pub fn remove_bookmark(bookmarks: &Bookmarks, id: &str) -> Option<Bookmarks> {
-    let node = bookmarks.get(id)?;
-    if id == BOOKMARKS_ROOT {
+    if id == BOOKMARKS_ROOT || !bookmarks.contains_key(id) {
         return None;
     }
     let mut next = bookmarks.clone();
-    let mut stack = vec![id.to_owned()];
-    while let Some(target) = stack.pop() {
-        if let Some(BookmarkNode::Folder { children, .. }) = next.remove(&target) {
-            stack.extend(children);
-        }
-    }
-    if let Some(parent) = node.parent_id()
-        && let Some(children) = children_mut(&mut next, parent)
-    {
-        children.retain(|child| child != id);
-    }
-    Some(next)
+    remove_bookmark_in_place(&mut next, id).then_some(next)
 }
 
-/// Removes every bookmark of a page.
-pub fn remove_bookmarks_of(bookmarks: &Bookmarks, url: &str) -> Bookmarks {
+/// Removes every bookmark of a page in-place.
+pub(super) fn remove_bookmarks_of_in_place(bookmarks: &mut Bookmarks, url: &str) {
     let ids: Vec<String> = bookmarks
         .values()
         .filter(|node| matches!(node, BookmarkNode::Url { url: saved, .. } if saved == url))
         .map(|node| node.id().to_owned())
         .collect();
-    ids.iter().fold(bookmarks.clone(), |tree, id| {
-        remove_bookmark(&tree, id).unwrap_or(tree)
-    })
+    for id in &ids {
+        remove_bookmark_in_place(bookmarks, id);
+    }
+}
+
+/// Removes every bookmark of a page.
+pub fn remove_bookmarks_of(bookmarks: &Bookmarks, url: &str) -> Bookmarks {
+    let mut next = bookmarks.clone();
+    remove_bookmarks_of_in_place(&mut next, url);
+    next
 }
 
 fn timestamp(value: Option<&Value>) -> Option<i64> {
@@ -485,14 +579,14 @@ pub struct BookmarkFolderChoice {
 
 /// Every folder of a tree, the top first, then each folder before the folders inside it, in their order.
 pub fn bookmark_folders(bookmarks: &Bookmarks) -> Vec<BookmarkFolderChoice> {
-    fn walk(
-        bookmarks: &Bookmarks,
-        id: &str,
+    fn walk<'a>(
+        bookmarks: &'a Bookmarks,
+        id: &'a str,
         depth: u32,
         out: &mut Vec<BookmarkFolderChoice>,
-        seen: &mut HashSet<String>,
+        seen: &mut HashSet<&'a str>,
     ) {
-        if !seen.insert(id.to_owned()) {
+        if !seen.insert(id) {
             return;
         }
         let Some(BookmarkNode::Folder {
@@ -521,14 +615,36 @@ pub fn bookmark_folders(bookmarks: &Bookmarks) -> Vec<BookmarkFolderChoice> {
 
 /// The first bookmark of a page in a tree, in the order a walk from the top meets it.
 pub fn bookmark_of<'a>(bookmarks: &'a Bookmarks, url: &str) -> Option<&'a BookmarkNode> {
-    link_nodes(bookmarks, BOOKMARKS_ROOT)
-        .into_iter()
-        .find(|node| matches!(node, BookmarkNode::Url { url: saved, .. } if saved == url))
+    fn find<'a>(
+        bookmarks: &'a Bookmarks,
+        id: &'a str,
+        url: &str,
+        seen: &mut HashSet<&'a str>,
+    ) -> Option<&'a BookmarkNode> {
+        if !seen.insert(id) {
+            return None;
+        }
+        for child in folder_children(bookmarks, id).into_iter().flatten() {
+            match bookmarks.get(child) {
+                Some(node @ BookmarkNode::Url { url: saved, .. }) if saved == url => {
+                    return Some(node);
+                }
+                Some(BookmarkNode::Folder { id: child_id, .. }) => {
+                    if let Some(found) = find(bookmarks, child_id, url, seen) {
+                        return Some(found);
+                    }
+                }
+                _ => {}
+            }
+        }
+        None
+    }
+    find(bookmarks, BOOKMARKS_ROOT, url, &mut HashSet::new())
 }
 
 /// Whether `id` is `ancestor` or sits somewhere inside it.
 fn is_inside(bookmarks: &Bookmarks, id: &str, ancestor: &str) -> bool {
-    let mut at = Some(id.to_owned());
+    let mut at = Some(id);
     let mut steps = 0;
     while let Some(current) = at {
         if current == ancestor {
@@ -538,12 +654,58 @@ fn is_inside(bookmarks: &Bookmarks, id: &str, ancestor: &str) -> bool {
         if steps > bookmarks.len() {
             return false;
         }
-        at = bookmarks
-            .get(&current)
-            .and_then(|node| node.parent_id())
-            .map(str::to_owned);
+        at = bookmarks.get(current).and_then(|node| node.parent_id());
     }
     false
+}
+
+/// Moves a bookmark or folder in-place. Returns whether anything changed.
+pub(super) fn move_bookmark_in_place(
+    bookmarks: &mut Bookmarks,
+    id: &str,
+    parent_id: &str,
+    index: Option<usize>,
+) -> bool {
+    let Some(old_parent) = bookmarks
+        .get(id)
+        .map(|node| node.parent_id().map(str::to_owned))
+    else {
+        return false;
+    };
+    let Some(target_children) = folder_children(bookmarks, parent_id) else {
+        return false;
+    };
+    if id == BOOKMARKS_ROOT || is_inside(bookmarks, parent_id, id) {
+        return false;
+    }
+    if old_parent.as_deref() == Some(parent_id) {
+        let matches = target_children.iter().filter(|c| c.as_str() == id).count();
+        let remaining = target_children.len() - matches;
+        let at = index.unwrap_or(remaining).min(remaining);
+        if matches == 1 && target_children.get(at).map(String::as_str) == Some(id) {
+            return false;
+        }
+    }
+    if let Some(old) = old_parent.as_deref()
+        && let Some(children) = children_mut(bookmarks, old)
+    {
+        children.retain(|child| child != id);
+    }
+    let Some(children) = children_mut(bookmarks, parent_id) else {
+        return false;
+    };
+    let at = index.unwrap_or(children.len()).min(children.len());
+    children.insert(at, id.to_owned());
+    match bookmarks.get_mut(id) {
+        Some(BookmarkNode::Url {
+            parent_id: parent, ..
+        }) => *parent = parent_id.to_owned(),
+        Some(BookmarkNode::Folder {
+            parent_id: parent, ..
+        }) => *parent = Some(parent_id.to_owned()),
+        None => return false,
+    }
+    true
 }
 
 /// Moves a bookmark or a folder into `parent_id`, at `index` among its children (at the end without one). A folder
@@ -554,31 +716,8 @@ pub fn move_bookmark(
     parent_id: &str,
     index: Option<usize>,
 ) -> Option<Bookmarks> {
-    let node = bookmarks.get(id)?;
-    if id == BOOKMARKS_ROOT
-        || folder_children(bookmarks, parent_id).is_none()
-        || is_inside(bookmarks, parent_id, id)
-    {
-        return None;
-    }
     let mut next = bookmarks.clone();
-    if let Some(old) = node.parent_id()
-        && let Some(children) = children_mut(&mut next, old)
-    {
-        children.retain(|child| child != id);
-    }
-    let children = children_mut(&mut next, parent_id)?;
-    let at = index.unwrap_or(children.len()).min(children.len());
-    children.insert(at, id.to_owned());
-    match next.get_mut(id)? {
-        BookmarkNode::Url {
-            parent_id: parent, ..
-        } => *parent = parent_id.to_owned(),
-        BookmarkNode::Folder {
-            parent_id: parent, ..
-        } => *parent = Some(parent_id.to_owned()),
-    }
-    (next != *bookmarks).then_some(next)
+    move_bookmark_in_place(&mut next, id, parent_id, index).then_some(next)
 }
 
 /// Where `id` goes when it's dropped beside `target` (just before it, or just after with `after`): `target`'s folder, at
@@ -605,6 +744,47 @@ pub fn bookmark_drop(
     })
 }
 
+/// Renames a bookmark or folder in-place. Returns whether anything changed.
+pub(super) fn rename_bookmark_in_place(
+    bookmarks: &mut Bookmarks,
+    id: &str,
+    title: &str,
+    url: Option<&str>,
+) -> bool {
+    let title = crate::js::trim(title);
+    let Some(node) = bookmarks.get_mut(id) else {
+        return false;
+    };
+    match node {
+        BookmarkNode::Url {
+            title: old,
+            url: address,
+            ..
+        } => {
+            let mut changed = false;
+            if !title.is_empty() && old != title {
+                *old = title.to_owned();
+                changed = true;
+            }
+            if let Some(url) = url.filter(|url| crate::js::is_web_address(url))
+                && address != url
+            {
+                *address = url.to_owned();
+                changed = true;
+            }
+            changed
+        }
+        BookmarkNode::Folder { title: old, .. } => {
+            if !title.is_empty() && old != title {
+                *old = title.to_owned();
+                true
+            } else {
+                false
+            }
+        }
+    }
+}
+
 /// A bookmark's new title (and address, for a link), or a folder's new name. An empty title keeps the old one.
 pub fn rename_bookmark(
     bookmarks: &Bookmarks,
@@ -613,32 +793,11 @@ pub fn rename_bookmark(
     url: Option<&str>,
 ) -> Option<Bookmarks> {
     let mut next = bookmarks.clone();
-    let title = crate::js::trim(title);
-    match next.get_mut(id)? {
-        BookmarkNode::Url {
-            title: old,
-            url: address,
-            ..
-        } => {
-            if !title.is_empty() {
-                *old = title.to_owned();
-            }
-            if let Some(url) = url.filter(|url| crate::js::is_web_address(url)) {
-                *address = url.to_owned();
-            }
-        }
-        BookmarkNode::Folder { title: old, .. } => {
-            if !title.is_empty() {
-                *old = title.to_owned();
-            }
-        }
-    }
-    (next != *bookmarks).then_some(next)
+    rename_bookmark_in_place(&mut next, id, title, url).then_some(next)
 }
 
-/// Saves a page into a folder: a page already saved in the tree moves there and takes the new title, so it's never
-/// saved twice; otherwise it's added at the folder's end. A folder that's gone means the top.
-pub fn save_bookmark(bookmarks: &Bookmarks, bookmark: &BookmarkNode) -> Option<Bookmarks> {
+/// Saves a page into a folder in-place. Returns whether anything changed.
+pub(super) fn save_bookmark_in_place(bookmarks: &mut Bookmarks, bookmark: &BookmarkNode) -> bool {
     let BookmarkNode::Url {
         url,
         title,
@@ -646,7 +805,7 @@ pub fn save_bookmark(bookmarks: &Bookmarks, bookmark: &BookmarkNode) -> Option<B
         ..
     } = bookmark
     else {
-        return None;
+        return false;
     };
     let parent = if folder_children(bookmarks, parent_id).is_some() {
         parent_id.as_str()
@@ -655,20 +814,27 @@ pub fn save_bookmark(bookmarks: &Bookmarks, bookmark: &BookmarkNode) -> Option<B
     };
     if let Some(saved) = bookmark_of(bookmarks, url) {
         let id = saved.id().to_owned();
-        let moved = if saved.parent_id() == Some(parent) {
-            None
+        let same_parent = saved.parent_id() == Some(parent);
+        let moved = if same_parent {
+            false
         } else {
-            move_bookmark(bookmarks, &id, parent, None)
+            move_bookmark_in_place(bookmarks, &id, parent, None)
         };
-        let tree = moved.unwrap_or_else(|| bookmarks.clone());
-        let renamed = rename_bookmark(&tree, &id, title, None).unwrap_or(tree);
-        return (renamed != *bookmarks).then_some(renamed);
+        let renamed = rename_bookmark_in_place(bookmarks, &id, title, None);
+        return moved || renamed;
     }
     let mut node = bookmark.clone();
     if let BookmarkNode::Url { parent_id, .. } = &mut node {
         *parent_id = parent.to_owned();
     }
-    add_bookmarks(bookmarks, std::slice::from_ref(&node))
+    add_bookmarks_in_place(bookmarks, std::slice::from_ref(&node))
+}
+
+/// Saves a page into a folder: a page already saved in the tree moves there and takes the new title, so it's never
+/// saved twice; otherwise it's added at the folder's end. A folder that's gone means the top.
+pub fn save_bookmark(bookmarks: &Bookmarks, bookmark: &BookmarkNode) -> Option<Bookmarks> {
+    let mut next = bookmarks.clone();
+    save_bookmark_in_place(&mut next, bookmark).then_some(next)
 }
 
 #[cfg(test)]
@@ -791,42 +957,45 @@ pub struct BookmarkTreeRow {
 /// A tree as the drawer lists it: the top's folders and links in their order, and inside each folder in `open` its
 /// own, one step deeper. Folders come before links at each level, as the reference lists them.
 pub fn bookmark_tree_rows(bookmarks: &Bookmarks, open: &[String]) -> Vec<BookmarkTreeRow> {
-    fn walk(
-        bookmarks: &Bookmarks,
-        id: &str,
+    fn walk<'a>(
+        bookmarks: &'a Bookmarks,
+        id: &'a str,
         depth: u32,
-        open: &[String],
+        open: &HashSet<&str>,
+        memo: &mut HashMap<&'a str, Option<u32>>,
         out: &mut Vec<BookmarkTreeRow>,
-        seen: &mut HashSet<String>,
+        seen: &mut HashSet<&'a str>,
     ) {
-        if !seen.insert(id.to_owned()) {
+        if !seen.insert(id) {
             return;
         }
         let Some(children) = folder_children(bookmarks, id) else {
             return;
         };
-        let nodes: Vec<&BookmarkNode> = children
-            .iter()
-            .filter_map(|child| bookmarks.get(child))
-            .collect();
-        let (folders, links): (Vec<&BookmarkNode>, Vec<&BookmarkNode>) = nodes
-            .into_iter()
-            .partition(|node| matches!(node, BookmarkNode::Folder { .. }));
+        let mut folders = Vec::new();
+        let mut links = Vec::new();
+        for child in children {
+            match bookmarks.get(child) {
+                Some(node @ BookmarkNode::Folder { .. }) => folders.push(node),
+                Some(node @ BookmarkNode::Url { .. }) => links.push(node),
+                None => {}
+            }
+        }
         for node in folders.into_iter().chain(links) {
             match node {
                 BookmarkNode::Folder { id, title, .. } => {
-                    let is_open = open.iter().any(|open| open == id);
+                    let is_open = open.contains(id.as_str());
                     out.push(BookmarkTreeRow {
                         id: id.clone(),
                         folder: true,
                         title: title.clone(),
                         url: String::new(),
                         depth,
-                        links: bookmark_links(bookmarks, id).len() as u32,
+                        links: count_folder_links(bookmarks, id, memo),
                         open: is_open,
                     });
                     if is_open {
-                        walk(bookmarks, id, depth + 1, open, out, seen);
+                        walk(bookmarks, id, depth + 1, open, memo, out, seen);
                     }
                 }
                 BookmarkNode::Url { id, title, url, .. } => out.push(BookmarkTreeRow {
@@ -841,12 +1010,15 @@ pub fn bookmark_tree_rows(bookmarks: &Bookmarks, open: &[String]) -> Vec<Bookmar
             }
         }
     }
+    let open_set: HashSet<&str> = open.iter().map(String::as_str).collect();
+    let mut memo = HashMap::new();
     let mut out = Vec::new();
     walk(
         bookmarks,
         BOOKMARKS_ROOT,
         0,
-        open,
+        &open_set,
+        &mut memo,
         &mut out,
         &mut HashSet::new(),
     );
@@ -956,6 +1128,119 @@ mod tree_rows_tests {
                 ("trips".into(), 0),
                 ("top".into(), 0)
             ]
+        );
+    }
+
+    #[test]
+    fn memoized_counts_and_bookmark_of_match_on_deep_trees_and_cycles() {
+        // Depth-8 chain of folders + empty folder + duplicate URL in two folders
+        let mut nodes = Vec::new();
+        let mut parent = BOOKMARKS_ROOT.to_owned();
+        let mut folder_ids = Vec::new();
+        for depth in 0..8 {
+            let fid = format!("f{depth}");
+            let child_fid = (depth + 1 < 8).then(|| format!("f{}", depth + 1));
+            let lid = format!("l{depth}");
+            let mut children = vec![lid.clone()];
+            if let Some(cf) = &child_fid {
+                children.push(cf.clone());
+            }
+            nodes.push(BookmarkNode::Folder {
+                id: fid.clone(),
+                parent_id: Some(parent.clone()),
+                title: format!("Folder {depth}"),
+                children,
+                added_at: depth as i64,
+            });
+            nodes.push(BookmarkNode::Url {
+                id: lid,
+                parent_id: fid.clone(),
+                title: format!("Link {depth}"),
+                url: if depth == 2 || depth == 6 {
+                    "https://dup.example/".into()
+                } else {
+                    format!("https://d{depth}.example/")
+                },
+                added_at: depth as i64,
+            });
+            folder_ids.push(fid.clone());
+            parent = fid;
+        }
+        let tree = add_bookmarks(&empty_bookmarks(), &nodes).unwrap();
+
+        let rows = bookmark_tree_rows(&tree, &folder_ids);
+        for row in &rows {
+            if row.folder {
+                assert_eq!(
+                    row.links as usize,
+                    bookmark_links(&tree, &row.id).len(),
+                    "folder {} link count mismatch",
+                    row.id
+                );
+            }
+        }
+        let root_listing = bookmark_listing(&tree, BOOKMARKS_ROOT, "");
+        assert_eq!(root_listing.links, 8);
+        assert_eq!(root_listing.rows[0].links, 8);
+        let search_listing = bookmark_listing(&tree, BOOKMARKS_ROOT, "dup.example");
+        assert_eq!(search_listing.links, 8);
+        assert_eq!(search_listing.rows.len(), 2);
+
+        // `bookmark_of` returns the first match in tree walk order (l2 before l6)
+        assert_eq!(
+            bookmark_of(&tree, "https://dup.example/").map(BookmarkNode::id),
+            Some("l2")
+        );
+        assert_eq!(bookmark_of(&tree, "https://missing.example/"), None);
+
+        // Cycle safety: synthetic cyclic folder graph terminates cleanly
+        let mut cyclic = empty_bookmarks();
+        cyclic.insert(
+            BOOKMARKS_ROOT.into(),
+            BookmarkNode::Folder {
+                id: BOOKMARKS_ROOT.into(),
+                parent_id: None,
+                title: String::new(),
+                children: vec!["ca".into()],
+                added_at: 0,
+            },
+        );
+        cyclic.insert(
+            "ca".into(),
+            BookmarkNode::Folder {
+                id: "ca".into(),
+                parent_id: Some(BOOKMARKS_ROOT.into()),
+                title: "A".into(),
+                children: vec!["cb".into(), "cl".into()],
+                added_at: 1,
+            },
+        );
+        cyclic.insert(
+            "cb".into(),
+            BookmarkNode::Folder {
+                id: "cb".into(),
+                parent_id: Some("ca".into()),
+                title: "B".into(),
+                children: vec!["ca".into()],
+                added_at: 2,
+            },
+        );
+        cyclic.insert(
+            "cl".into(),
+            BookmarkNode::Url {
+                id: "cl".into(),
+                parent_id: "ca".into(),
+                title: "Leaf".into(),
+                url: "https://leaf.example/".into(),
+                added_at: 3,
+            },
+        );
+        let cyclic_rows = bookmark_tree_rows(&cyclic, &["ca".into(), "cb".into()]);
+        assert!(!cyclic_rows.is_empty());
+        assert_eq!(bookmark_listing(&cyclic, BOOKMARKS_ROOT, "").links, 1);
+        assert_eq!(
+            bookmark_of(&cyclic, "https://leaf.example/").map(BookmarkNode::id),
+            Some("cl")
         );
     }
 }

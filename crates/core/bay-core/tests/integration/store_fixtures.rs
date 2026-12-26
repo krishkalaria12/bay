@@ -1,7 +1,7 @@
 //! Replays what the former TypeScript phone store did in its own tests (`fixtures/store.jsonl`) and checks the Rust
 //! port gives the same answers: the same next state, the same "nothing changed", the same repairs of saved state.
 
-use bay_core::store::model::{merge_history, persisted_browser_data};
+use bay_core::store::model::{apply_in_place, merge_history, persisted_browser_data};
 use bay_core::store::parse::{parse_browser_data, parse_preferences, parse_site_setting};
 use bay_core::store::{Action, BrowserData, HistoryEntry, reduce};
 use serde_json::{Map, Value};
@@ -99,6 +99,28 @@ fn check(line: &Value) -> Result<(), String> {
             let action: Action = serde_json::from_value(args[1].clone())
                 .map_err(|error| format!("skip: action: {error}"))?;
             let next = reduce(&data, &action);
+            let mut in_place = data.clone();
+            let changed = apply_in_place(&mut in_place, &action);
+            if changed != next.is_some() {
+                return Err(format!(
+                    "{}: apply_in_place ({changed}) disagreed with reduce ({})",
+                    args[1]["type"],
+                    next.is_some()
+                ));
+            }
+            if changed {
+                if Some(&in_place) != next.as_ref() {
+                    return Err(format!(
+                        "{}: apply_in_place state differed from reduce",
+                        args[1]["type"]
+                    ));
+                }
+            } else if in_place != data {
+                return Err(format!(
+                    "{}: apply_in_place mutated state on no-op",
+                    args[1]["type"]
+                ));
+            }
             let unchanged = line["same"].as_bool().unwrap_or(false);
             if unchanged != next.is_none() {
                 return Err(format!(
