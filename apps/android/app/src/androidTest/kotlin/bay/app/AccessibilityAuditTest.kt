@@ -1,5 +1,6 @@
 package bay.app
 
+import android.view.KeyEvent
 import android.view.View
 import android.view.ViewGroup
 import androidx.compose.ui.semantics.SemanticsActions
@@ -552,6 +553,28 @@ class AccessibilityAuditTest {
         await(card)
         tag(card).assertIsSelected()
         assertEquals(emptySet<String>(), tagsStartingWith("tab-private-"))
+    }
+
+    @Test
+    fun keyboardKeepsNewTabsPrivateAndLeavesTheOriginalTabAlone() {
+        val card = addRegularCard("https://example.com/?keyboard=" + java.util.UUID.randomUUID())
+        tag("bar-private").performClick()
+        await("tab-switcher-private")
+        fun ctrl(code: Int, shift: Boolean = false) = rule.runOnIdle {
+            val modifiers = KeyEvent.META_CTRL_ON or (if (shift) KeyEvent.META_SHIFT_ON else 0)
+            for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
+                check(rule.activity.dispatchKeyEvent(KeyEvent(0, 0, action, code, 0, modifiers)))
+            }
+        }
+        ctrl(KeyEvent.KEYCODE_T)
+        await("search-card-private")
+        ctrl(KeyEvent.KEYCODE_W)
+        await("tab-switcher-private")
+        ctrl(KeyEvent.KEYCODE_T, shift = true)
+        await("tab-switcher-private")
+        tag("private-back").performClick()
+        await(card)
+        tag(card).assertIsSelected()
     }
 
     @Test

@@ -92,7 +92,10 @@ private fun BrowserModel.browserKey(key: BrowserKey): Boolean {
         BrowserKey.ADDRESS -> if (overlay != Overlay.SEARCH) searchFromBar()
         BrowserKey.NEW_TAB -> searchNewTab()
         BrowserKey.NEW_PRIVATE_TAB -> searchNewTab(privately = true)
-        BrowserKey.REOPEN_TAB -> if (canReopen) reopenClosed()
+        BrowserKey.CLOSE_TAB -> if (overlay == Overlay.SEARCH) dismissSearch() else activeTab?.let {
+            if (it.private) discard(it.id) else archive(it.id)
+        }
+        BrowserKey.REOPEN_TAB -> if (!inPrivate && canReopen) reopenClosed()
         BrowserKey.TABS -> when (overlay) {
             Overlay.TABS -> leaveTabs()
             Overlay.SEARCH -> dismissSearch()
@@ -114,7 +117,6 @@ private fun BrowserModel.browserKey(key: BrowserKey): Boolean {
 
 private fun BrowserModel.pageKey(key: BrowserKey): Boolean {
     when (key) {
-        BrowserKey.CLOSE_TAB -> activeTab?.let { if (it.private) discard(it.id) else archive(it.id) }
         BrowserKey.BACK -> goBack()
         BrowserKey.FORWARD -> goForward()
         BrowserKey.RELOAD -> reload()
@@ -149,6 +151,7 @@ private fun BrowserModel.goToTab(tab: BrowserTab?): Boolean {
 }
 
 private fun BrowserModel.stepSpace(step: Int) {
+    if (inPrivate) return
     val here = app.spaces.indexOfFirst { it.id == app.activeSpaceId }
     app.spaces.getOrNull(here + step)?.let { switchSpace(it.id) }
 }
