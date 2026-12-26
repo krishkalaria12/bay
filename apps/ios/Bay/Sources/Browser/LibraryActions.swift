@@ -132,11 +132,20 @@ struct LibraryActions: View {
   }
 
   private func move(to folder: String) {
-    for id in browser.libraryIds.filter(picked.contains) {
-      app.dispatch(.moveBookmark(spaceId: app.activeSpaceId, id: id, parentId: folder, index: nil))
-    }
+    app.moveBookmarks(browser.libraryIds.filter(picked.contains), to: folder)
     if folder != bookmarksRoot { library.folders[app.activeSpaceId, default: []].insert(folder) }
     library.selected = nil
+  }
+}
+
+extension BrowserStore {
+  /// Append in Library order. The store still validates and reports each move, but the app only needs the final state.
+  func moveBookmarks(_ ids: [String], to folder: String, spaceId: String) -> Bool {
+    var moved = false
+    for id in ids {
+      if dispatch(action: .moveBookmark(spaceId: spaceId, id: id, parentId: folder, index: nil)) { moved = true }
+    }
+    return moved
   }
 }
 
