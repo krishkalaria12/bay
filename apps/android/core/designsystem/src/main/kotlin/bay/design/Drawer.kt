@@ -80,13 +80,15 @@ fun BayDrawer(
     val finger = remember(density) { SheetFinger(drawer, density, { away() }) }
     BoxWithConstraints(modifier.fillMaxSize().testTag(testID)) {
         // The whole screen behind is dimmed, status bar included, and the panel starts below it.
+        val width = minOf(maxWidth * WIDTH, MAX_WIDTH)
+        Box(Modifier.fillMaxSize().graphicsLayer { alpha = drawer.openness }.background(Color.Black.copy(alpha = DIM)))
         Box(
-            Modifier.fillMaxSize().graphicsLayer { alpha = drawer.openness }.background(Color.Black.copy(alpha = DIM)).testTag(closeID)
+            Modifier.fillMaxHeight().width(maxWidth - width).testTag(closeID)
                 .semantics { contentDescription = close; role = Role.Button }
                 .clickable(remember { MutableInteractionSource() }, null, enabled = visible, onClick = onClose),
         )
         Box(
-            Modifier.align(Alignment.CenterEnd).width(minOf(maxWidth * WIDTH, MAX_WIDTH)).fillMaxHeight().statusBarsPadding()
+            Modifier.align(Alignment.CenterEnd).width(width).fillMaxHeight().statusBarsPadding()
                 .onSizeChanged { drawer.height = it.width.toFloat() }
                 .graphicsLayer {
                     translationX = drawer.offset

@@ -580,6 +580,12 @@ class AccessibilityAuditTest {
         androidx.test.espresso.Espresso.pressBack()
         rule.waitUntil(10_000) { !exists("history-screen") }
         tag("address-input").assertDoesNotExist()
+
+        ctrl(KeyEvent.KEYCODE_J)
+        await("downloads-panel")
+        tag("drawer-close").performClick()
+        rule.waitUntil(10_000) { !exists("downloads-panel") }
+        tag("bar-search").assertIsDisplayed()
     }
 
     @Test

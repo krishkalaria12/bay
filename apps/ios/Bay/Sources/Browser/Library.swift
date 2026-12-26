@@ -85,13 +85,17 @@ struct LibraryDrawer: View {
       ZStack(alignment: .trailing) {
         if browser.drawerOpen {
           Paint.overPicture
+            .modifier(DrawerSlide(slide: slide, width: width, dims: true))
+            .transition(.opacity)
+          Color.clear
+            .frame(width: area.size.width - width)
             .contentShape(Rectangle())
             .onTapGesture(perform: browser.closeDrawer)
             .accessibilityElement()
             .accessibilityLabel(Text(verbatim: strings.t("library.close")))
             .accessibilityAddTraits(.isButton)
             .accessibilityIdentifier("drawer-close")
-            .modifier(DrawerSlide(slide: slide, width: width, dims: true))
+            .frame(maxWidth: .infinity, alignment: .leading)
             .transition(.opacity)
           LibraryPanel(browser: browser, library: browser.library, slide: slide, width: width, safeBottom: area.safeAreaInsets.bottom)
             .padding(.top, area.safeAreaInsets.top)
@@ -205,6 +209,7 @@ private struct LibraryPanel: View {
       TextField(strings.t(library.part.searchHint), text: $library.query)
         .fieldFont()
         .focused($searching)
+        .onFieldEscape(browser.closeDrawer)
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)
         .submitLabel(.done)
