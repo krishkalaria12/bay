@@ -285,3 +285,104 @@ fn the_arrows_walk_the_tree() {
     assert_eq!(folder_step("down", None, &[]), None);
     assert_eq!(from("x", 0), None);
 }
+
+#[test]
+fn dragged_large_selection_preserves_list_order_and_unselected_single_drag() {
+    let list: Vec<String> = (0..50).map(|i| format!("b-{i}")).collect();
+    // Pick 30 items (> 8 HashSet threshold) in reverse order.
+    let selected: Vec<String> = (0..50)
+        .rev()
+        .filter(|i| i % 5 != 0 && i % 7 != 0)
+        .map(|i| format!("b-{i}"))
+        .collect();
+    assert!(selected.len() > 8);
+    let expected: Vec<String> = (0..50)
+        .filter(|i| i % 5 != 0 && i % 7 != 0)
+        .map(|i| format!("b-{i}"))
+        .collect();
+
+    assert_eq!(
+        dragged(&list, &selected, &selected[5]),
+        expected,
+        "large selection drag must preserve list order"
+    );
+    assert_eq!(
+        dragged(&list, &selected, "b-0"),
+        vec!["b-0".to_owned()],
+        "dragging an unselected row drags only that row"
+    );
+}
+
+#[test]
+fn list_ids_multi_word_case_insensitive_search_matches_titles_urls_and_folders() {
+    let (mut b, _, space) = browser();
+    let rust_folder = b.add_bookmark_folder(&space, "Rust Docs", None, None);
+    let match_both = b.add_bookmark(
+        &space,
+        "https://doc.rust-lang.org/std/",
+        "Standard Library Reference",
+        None,
+        Some(&rust_folder),
+        None,
+    );
+    let _other = b.add_bookmark(
+        &space,
+        "https://example.com/news",
+        "Daily News",
+        None,
+        None,
+        None,
+    );
+    let roots = b.bookmarks.roots[&space].clone();
+
+    assert_eq!(
+        list_ids(&b.bookmarks, &roots, Some(&roots.bar), "  RUST   std "),
+        vec![match_both.clone()]
+    );
+    assert_eq!(
+        list_ids(&b.bookmarks, &roots, Some(&roots.bar), "rust docs"),
+        vec![rust_folder.clone()]
+    );
+    assert!(list_ids(&b.bookmarks, &roots, Some(&roots.bar), "nonexistent term").is_empty());
+    assert_eq!(
+        list_ids(&b.bookmarks, &roots, Some(&roots.bar), "   "),
+        b.bookmarks.nodes[&roots.bar].children()
+    );
+}
+
+#[test]
+fn apply_drop_large_selection_preserves_relative_order() {
+    let (mut b, _, space) = browser();
+    let list: Vec<String> = (0..30)
+        .map(|i| {
+            b.add_bookmark(
+                &space,
+                &format!("https://item{i}.example/"),
+                &format!("Item {i}"),
+                None,
+                None,
+                None,
+            )
+        })
+        .collect();
+    let bar = b.bookmarks.roots[&space].bar.clone();
+    // Move 12 non-contiguous items (> 8 HashSet threshold) to index 25.
+    let moving: Vec<String> = (0..12).map(|i| list[i * 2].clone()).collect();
+    apply_drop(
+        &mut b,
+        &Drop::At {
+            parent: bar.clone(),
+            index: 25,
+        },
+        &moving,
+        &list,
+    );
+    let after: Vec<String> = b.bookmarks.nodes[&bar].children().to_vec();
+    let mut expected: Vec<String> = (0..25)
+        .filter(|i| !(i % 2 == 0 && *i < 24))
+        .map(|i| list[i].clone())
+        .collect();
+    expected.extend(moving);
+    expected.extend((25..30).map(|i| list[i].clone()));
+    assert_eq!(after, expected);
+}
