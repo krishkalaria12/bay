@@ -565,8 +565,10 @@ class AccessibilityAuditTest {
         assertEquals(emptySet<String>(), tagsStartingWith("tab-private-"))
     }
 
-    private fun ctrl(code: Int, shift: Boolean = false) = rule.runOnIdle {
-        val modifiers = KeyEvent.META_CTRL_ON or (if (shift) KeyEvent.META_SHIFT_ON else 0)
+    private fun ctrl(code: Int, shift: Boolean = false) =
+        pressKey(code, KeyEvent.META_CTRL_ON or (if (shift) KeyEvent.META_SHIFT_ON else 0))
+
+    private fun pressKey(code: Int, modifiers: Int = 0) = rule.runOnIdle {
         for (action in listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP)) {
             check(rule.activity.dispatchKeyEvent(KeyEvent(0, 0, action, code, 0, modifiers)))
         }
@@ -577,7 +579,7 @@ class AccessibilityAuditTest {
         openSearchCard()
         ctrl(KeyEvent.KEYCODE_H)
         await("history-screen")
-        androidx.test.espresso.Espresso.pressBack()
+        pressKey(KeyEvent.KEYCODE_ESCAPE)
         rule.waitUntil(10_000) { !exists("history-screen") }
         tag("address-input").assertDoesNotExist()
 
