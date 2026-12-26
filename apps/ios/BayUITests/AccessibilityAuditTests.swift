@@ -186,8 +186,11 @@ final class AccessibilityAuditTests: XCTestCase {
     XCTAssertFalse(app.buttons["bar-new-tab"].isHittable, "The bar is out of reach under search")
     XCTAssertTrue(app.buttons["search-site-share"].isHittable)
     copy.tap()
-    let copied = NSPredicate(format: "label CONTAINS 'Copied'")
-    wait(for: [expectation(for: copied, evaluatedWith: copy)], timeout: 2)
+    // Read the transient confirmation immediately, before XCTest's first one-second predicate poll.
+    if !copy.label.contains("Copied") {
+      let copied = NSPredicate(format: "label CONTAINS 'Copied'")
+      wait(for: [expectation(for: copied, evaluatedWith: copy)], timeout: 2)
+    }
     app.buttons["clear-address"].tap()
     XCTAssertTrue(copy.waitForNonExistence(timeout: 5))
     field.typeText(">reader")
@@ -472,8 +475,7 @@ final class AccessibilityAuditTests: XCTestCase {
 
   func testDismissTabAndUndo() throws {
     app.launchArguments += ["-AppleLanguages", "(en)"]
-    try openPage()
-    app.buttons["bar-tabs"].tap()
+    try openGrid(1)
     let selected = app.buttons.matching(NSPredicate(format: "identifier BEGINSWITH 'tab-card-' AND selected == true")).firstMatch
     XCTAssertTrue(selected.waitForExistence(timeout: 5))
     let undo = app.buttons["toast-action"]
@@ -896,7 +898,7 @@ extension AccessibilityAuditTests {
     XCTAssertTrue(create.waitForExistence(timeout: 5))
     create.tap()
     // A new space opens on its start page.
-    XCTAssertTrue(app.buttons["start-screen"].waitForExistence(timeout: 5))
+    XCTAssertTrue(startScreen.waitForExistence(timeout: 5))
     app.buttons["bar-tabs"].tap()
     XCTAssertTrue(app.staticTexts["tabs-empty"].waitForExistence(timeout: 5))
     let field = app.textFields["address-input"]

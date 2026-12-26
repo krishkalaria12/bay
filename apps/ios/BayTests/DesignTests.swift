@@ -49,7 +49,7 @@ final class DesignTests: XCTestCase {
     XCTAssertEqual(stops.held(400), 312, accuracy: 0.001)
   }
 
-  func testZoomGoesByTensAndStopsAtItsEnds() {
+  @MainActor func testZoomGoesByTensAndStopsAtItsEnds() {
     XCTAssertEqual(ZoomControl.next(100, up: true), 110)
     XCTAssertEqual(ZoomControl.next(94, up: false), 80)
     XCTAssertEqual(ZoomControl.next(80, up: false), 80)

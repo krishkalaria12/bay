@@ -7,6 +7,7 @@ struct SpaceOverview: View {
   @EnvironmentObject private var app: AppModel
   @EnvironmentObject private var strings: Strings
   @ObservedObject var browser: BrowserModel
+  @State private var open: Set<String> = []
   @State private var moving: BrowserTab?
   @State private var destination: BrowserSpace?
 
@@ -19,7 +20,7 @@ struct SpaceOverview: View {
         if let moving {
           moveOptions(moving)
         } else {
-          SpaceList(browser: browser) { moving = $0 }
+          SpaceList(browser: browser, open: $open) { moving = $0 }
             .panelPosition(browser, panel: "overview")
           if let toast = browser.toast, toast.editor == .spaceOverview {
             ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id).padding(.top, Space.md)
@@ -65,8 +66,8 @@ private struct SpaceList: View {
   @EnvironmentObject private var strings: Strings
   @Environment(\.accessibilityReduceMotion) private var reduced
   @ObservedObject var browser: BrowserModel
+  @Binding var open: Set<String>
   let move: (BrowserTab) -> Void
-  @State private var open: Set<String> = []
   /// The space being dragged, how far it has come from its place, and the order meanwhile.
   @State private var dragged: String?
   @State private var lift: CGFloat = 0
