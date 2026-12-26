@@ -154,11 +154,11 @@ struct LibraryRow<Icon: View, Extra: View>: View {
     .offset(x: offset)
     .background(alignment: .trailing) { uncovered }
     .onTapGesture(perform: act)
-    .onLongPressGesture(minimumDuration: 0.4) {
-      guard library.selected == nil, swipes != true else { return }
+    .holdDrag(after: 0.4, isActive: $held, enabled: held || library.selected == nil, onChanged: { finger in
+      guard finger == nil, swipes != true else { return }
       Haptics.tick()
       library.pick(id)
-    } onPressingChanged: { held = $0 }
+    })
     .simultaneousGesture(swipe, including: library.selected == nil ? .all : .subviews)
     .accessibilityElement(children: .ignore)
     .accessibilityLabel(Text(verbatim: title))
@@ -173,7 +173,7 @@ struct LibraryRow<Icon: View, Extra: View>: View {
   }
 
   private func act() {
-    guard swipes != true else { return }
+    guard !held, swipes != true else { return }
     if library.selected != nil {
       Haptics.selection()
       library.pick(id)
