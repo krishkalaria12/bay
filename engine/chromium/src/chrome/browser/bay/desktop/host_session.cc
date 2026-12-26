@@ -50,6 +50,10 @@
 #include "content/public/browser/web_contents.h"
 #include "services/network/public/cpp/shared_url_loader_factory.h"
 
+#if BUILDFLAG(IS_LINUX)
+#include "bay/core/nn_widevine_linux.h"
+#endif
+
 extern "C" void nn_engine_set_event_sink(nn_engine_event_t sink, void* context);
 
 namespace bay {
@@ -451,6 +455,17 @@ void HostSession::Invoke(const std::string& module,
   auto args = ParseArguments(module, method, args_json, response);
   if (!args)
     return;
+#if BUILDFLAG(IS_LINUX)
+  if (module == "BayCEF" && method == "widevine") {
+    auto done = base::BindOnce(
+        [](Response reply, std::string state) {
+          std::move(reply).Run(Success(base::Value(std::move(state))));
+        },
+        std::move(response));
+    nncore::Widevine(Text(*args, 0), std::move(done));
+    return;
+  }
+#endif
   if (module == "BayCEF" && method == "engineInfo") {
     size_t live_browsers = 0;
     for (const auto lease : page_leases_)

@@ -28,6 +28,7 @@ use crate::prompts::ConfirmOptions;
 use crate::toast::{Toast, show};
 
 pub mod view;
+pub(crate) mod widevine;
 
 /// What waits for the shell's next turn.
 enum Job {
@@ -313,6 +314,10 @@ pub fn page_event(
     payload: &Value,
     cx: &mut Context<Shell>,
 ) {
+    if cfg!(target_os = "linux") && name == "pageMessage" && payload["kind"] == "drm" {
+        widevine::playback_failed(shell, tab_id, cx);
+        return;
+    }
     if !cx.has_global::<EngineState>() {
         return;
     }

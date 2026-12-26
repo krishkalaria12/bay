@@ -10,6 +10,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/test/test_future.h"
+#include "build/build_config.h"
 #include "chrome/test/base/chrome_render_view_host_test_harness.h"
 #include "content/public/browser/render_frame_host.h"
 #include "content/public/test/navigation_simulator.h"
@@ -70,7 +71,7 @@ class PageMessageEventsTest : public ChromeRenderViewHostTestHarness {
 };
 
 TEST_F(PageMessageEventsTest, ExplicitPeekOnlyOpensWebLinks) {
-  Post("peekLink", R"({"url":"javascript:alert(1)"})");
+  Post("peekLink", R"json({"url":"javascript:alert(1)"})json");
   Post("peekLink", R"({"url":"chrome://settings/"})");
   Post("peekLink", R"({"url":"https://example.test/next"})");
   ASSERT_EQ(events_.size(), 1u);
@@ -80,7 +81,7 @@ TEST_F(PageMessageEventsTest, ExplicitPeekOnlyOpensWebLinks) {
 }
 
 TEST_F(PageMessageEventsTest, SplitLinkOnlyOpensWebLinks) {
-  Post("splitLink", R"({"url":"javascript:alert(1)"})");
+  Post("splitLink", R"json({"url":"javascript:alert(1)"})json");
   Post("splitLink", R"({"url":"file:///etc/hosts"})");
   Post("splitLink", R"({"url":"https://example.test/side"})");
   ASSERT_EQ(events_.size(), 1u);
@@ -113,6 +114,24 @@ TEST_F(PageMessageEventsTest, SubframesCannotSetTopPageSelectionOrCaptureState) 
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(*events_[0].second.FindString("kind"), "capture");
 }
+
+#if BUILDFLAG(IS_LINUX)
+TEST_F(PageMessageEventsTest, OnlyForwardTopLevelHttpsWidevineSignals) {
+  constexpr char message[] =
+      R"({"keySystem":"com.widevine.alpha","action":"install"})";
+  Post("drm", message, Child());
+  Post("drm", R"({"keySystem":"com.microsoft.playready"})");
+  EXPECT_TRUE(events_.empty());
+  Post("drm", message);
+  ASSERT_EQ(events_.size(), 1u);
+  EXPECT_EQ(events_[0].first, "onPageMessage");
+  EXPECT_EQ(*events_[0].second.FindString("kind"), "drm");
+  EXPECT_TRUE(events_[0].second.FindDict("data")->empty());
+  NavigateAndCommit(GURL("http://example.test/"));
+  Post("drm", message);
+  EXPECT_EQ(events_.size(), 1u);
+}
+#endif
 
 TEST_F(PageMessageEventsTest, ReadingProgressOnlyComesFromTheMainFrame) {
   Post("reading", R"({"fraction":0.5})", Child());

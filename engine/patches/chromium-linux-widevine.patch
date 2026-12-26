@@ -1,0 +1,300 @@
+diff --git a/chrome/browser/component_updater/chrome_component_updater_configurator.cc b/chrome/browser/component_updater/chrome_component_updater_configurator.cc
+--- a/chrome/browser/component_updater/chrome_component_updater_configurator.cc
++++ b/chrome/browser/component_updater/chrome_component_updater_configurator.cc
+@@ -162,12 +162,14 @@
+
+ std::vector<GURL> ChromeConfigurator::UpdateUrl() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+-  return configurator_impl_.UpdateUrl();
++  // Bay's component service admits only opted-in Widevine. Keep the
++  // substituted global URLs and the separate extension updater untouched.
++  return {GURL("https://update.googleapis.com/service/update2/json")};
+ }
+
+ std::vector<GURL> ChromeConfigurator::PingUrl() const {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
+-  return configurator_impl_.PingUrl();
++  return {};
+ }
+
+ std::string ChromeConfigurator::GetProdId() const {
+diff --git a/components/component_updater/component_updater_service.h b/components/component_updater/component_updater_service.h
+--- a/components/component_updater/component_updater_service.h
++++ b/components/component_updater/component_updater_service.h
+@@ -55,6 +55,9 @@
+
+ // Called when a non-blocking call in this module completes.
+ using Callback = ::update_client::Callback;
++
++inline constexpr char kBayWidevineId[] = "oimompecagnajdejgnnjijobebaeigek";
++inline constexpr char kBayWidevineAllowed[] = "bay.widevine_allowed";
+
+ class OnDemandUpdater;
+ class UpdateScheduler;
+@@ -226,6 +229,9 @@
+   enum class Priority { BACKGROUND = 0, FOREGROUND = 1 };
+
+   virtual ~OnDemandUpdater() = default;
++
++  // The UI can request this one component, never an arbitrary ID.
++  void UpdateWidevine(Callback callback);
+
+  private:
+   friend class OnDemandTester;
+diff --git a/components/component_updater/component_updater_service.cc b/components/component_updater/component_updater_service.cc
+--- a/components/component_updater/component_updater_service.cc
++++ b/components/component_updater/component_updater_service.cc
+@@ -388,6 +388,10 @@
+   std::move(callback).Run();
+ }
+
++void OnDemandUpdater::UpdateWidevine(Callback callback) {
++  OnDemandUpdate(kBayWidevineId, Priority::FOREGROUND, std::move(callback));
++}
++
+ void CrxUpdateService::OnDemandUpdate(const std::string& id,
+                                       Priority priority,
+                                       Callback callback) {
+@@ -513,11 +517,22 @@
+     base::OnceCallback<void(const std::vector<std::optional<CrxComponent>>&)>
+         callback) {
+   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
++  // Scheduled and manual updates share this gate. Return a missing entry
++  // for each denied ID, preserving positions without sending those IDs.
++  const auto* prefs = config_->GetPrefService();
++  const bool allowed = prefs->GetBoolean(kBayWidevineAllowed) &&
++                       prefs->GetBoolean(::prefs::kComponentUpdatesEnabled);
+   std::vector<std::optional<CrxComponent>> crxs;
+   for (std::optional<ComponentRegistration> item :
+        component_updater::GetCrxComponents(components_, ids)) {
+-    crxs.push_back(item ? std::optional<CrxComponent>{ToCrxComponent(*item)}
+-                        : std::nullopt);
++    if (!allowed || !item || item->app_id != kBayWidevineId ||
++        !item->allow_updates) {
++      crxs.emplace_back(std::nullopt);
++      continue;
++    }
++    auto crx = ToCrxComponent(*item);
++    crx.requires_network_encryption = true;
++    crxs.emplace_back(std::move(crx));
+   }
+   std::move(callback).Run(crxs);
+ }
+@@ -610,6 +625,7 @@
+   static constexpr bool kComponentUpdatesEnabledByDefault =
+       !BUILDFLAG(CHROME_FOR_TESTING);
+
++  registry->RegisterBooleanPref(kBayWidevineAllowed, false);
+   registry->RegisterBooleanPref(prefs::kComponentUpdatesEnabled,
+                                 kComponentUpdatesEnabledByDefault);
+ }
+diff --git a/chrome/browser/component_updater/widevine_cdm_component_installer.h b/chrome/browser/component_updater/widevine_cdm_component_installer.h
+--- a/chrome/browser/component_updater/widevine_cdm_component_installer.h
++++ b/chrome/browser/component_updater/widevine_cdm_component_installer.h
+@@ -8,6 +8,10 @@
+ namespace component_updater {
+
+ class ComponentUpdateService;
++
++// The update client finishes before the Linux zygote hint is on disk.
++enum class WidevineHint { kMissing, kWriting, kReady, kFailed, kRemoved };
++WidevineHint GetWidevineHint();
+
+ // Our job is to:
+ // 1) Find what Widevine CDM is installed (if any).
+diff --git a/chrome/browser/component_updater/widevine_cdm_component_installer.cc b/chrome/browser/component_updater/widevine_cdm_component_installer.cc
+--- a/chrome/browser/component_updater/widevine_cdm_component_installer.cc
++++ b/chrome/browser/component_updater/widevine_cdm_component_installer.cc
+@@ -6,6 +6,7 @@
+
+ #include <stdint.h>
+
++#include <atomic>
+ #include <memory>
+ #include <optional>
+ #include <string>
+@@ -58,6 +59,16 @@
+
+ namespace {
+
++std::atomic<WidevineHint> g_hint{WidevineHint::kMissing};
++
++// Removal can finish while a startup hint write is still on a worker.
++// Do not let the late reply overwrite the uninstall result.
++void FinishHintWrite(bool ready) {
++  auto expected = WidevineHint::kWriting;
++  g_hint.compare_exchange_strong(
++      expected, ready ? WidevineHint::kReady : WidevineHint::kFailed);
++}
++
+ // CRX hash. The extension id is: oimompecagnajdejgnnjijobebaeigek.
+ constexpr uint8_t kWidevineSha2Hash[] = {
+     0xe8, 0xce, 0xcf, 0x42, 0x06, 0xd0, 0x93, 0x49, 0x6d, 0xd9, 0x89,
+@@ -238,6 +249,10 @@
+ #endif  // BUILDFLAG(IS_CHROMEOS)
+
+ }  // namespace
++
++WidevineHint GetWidevineHint() {
++  return g_hint.load();
++}
+
+ class WidevineCdmComponentInstallerPolicy : public ComponentInstallerPolicy {
+  public:
+@@ -267,9 +282,9 @@
+   update_client::InstallerAttributes GetInstallerAttributes() const override;
+
+   // Updates CDM path if necessary.
+-  void UpdateCdmPath(const base::Version& cdm_version,
+-                     const base::FilePath& cdm_install_dir,
+-                     base::DictValue manifest);
++  static void UpdateCdmPath(const base::Version& cdm_version,
++                            const base::FilePath& cdm_install_dir,
++                            base::DictValue manifest);
+ };
+
+ WidevineCdmComponentInstallerPolicy::WidevineCdmComponentInstallerPolicy() =
+@@ -310,7 +325,14 @@
+   return update_client::CrxInstaller::Result(update_client::InstallError::NONE);
+ }
+
+-void WidevineCdmComponentInstallerPolicy::OnCustomUninstall() {}
++void WidevineCdmComponentInstallerPolicy::OnCustomUninstall() {
++  // ComponentInstaller removes only version directories that it manages.
++  // Never delete a directory pointed to by a user-supplied hint.
++  const auto dir = GetHintedWidevineCdmDirectory();
++  g_hint = dir.empty() || !base::DirectoryExists(dir)
++               ? WidevineHint::kRemoved
++               : WidevineHint::kFailed;
++}
+
+ // Once the CDM is ready, update the CDM path.
+ void WidevineCdmComponentInstallerPolicy::ComponentReady(
+@@ -323,13 +345,13 @@
+     return;
+   }
+
++  g_hint = WidevineHint::kWriting;
+   // Widevine CDM affects encrypted media playback, hence USER_VISIBLE.
+   // See http://crbug.com/41423424 for the context.
+   base::ThreadPool::PostTask(
+       FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
+       base::BindOnce(&WidevineCdmComponentInstallerPolicy::UpdateCdmPath,
+-                     base::Unretained(this), version, path,
+-                     std::move(manifest)));
++                     version, path, std::move(manifest)));
+ }
+
+ bool WidevineCdmComponentInstallerPolicy::VerifyInstallation(
+@@ -387,6 +409,7 @@
+   const base::FilePath absolute_cdm_install_dir =
+       base::MakeAbsoluteFilePath(cdm_install_dir);
+   if (absolute_cdm_install_dir.empty()) {
++    FinishHintWrite(false);
+     PLOG(WARNING) << "Failed to get absolute CDM install path.";
+     return;
+   }
+@@ -395,7 +418,9 @@
+   VLOG(1) << "Updating hint file with Widevine CDM " << cdm_version;
+
+   // This is running on a thread that allows IO, so simply update the hint file.
+-  if (!UpdateHintFile(absolute_cdm_install_dir)) {
++  const bool ready = UpdateHintFile(absolute_cdm_install_dir);
++  FinishHintWrite(ready);
++  if (!ready) {
+     PLOG(WARNING) << "Failed to update Widevine CDM hint path.";
+   }
+
+diff --git a/chrome/common/media/cdm_registration.h b/chrome/common/media/cdm_registration.h
+--- a/chrome/common/media/cdm_registration.h
++++ b/chrome/common/media/cdm_registration.h
+@@ -16,6 +16,9 @@
+
+ #if BUILDFLAG(ENABLE_WIDEVINE) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
++// True only if the browser registered Widevine at startup.
++bool WasWidevineRegistered();
++
+ // Returns the software secure Widevine CDM, if one exists.
+ std::vector<content::CdmInfo> GetSoftwareSecureWidevine();
+ #endif
+diff --git a/chrome/common/media/cdm_registration.cc b/chrome/common/media/cdm_registration.cc
+--- a/chrome/common/media/cdm_registration.cc
++++ b/chrome/common/media/cdm_registration.cc
+@@ -57,6 +57,7 @@
+
+ namespace {
+
++bool widevine_registered = false;
+ using Robustness = content::CdmInfo::Robustness;
+
+ #if BUILDFLAG(ENABLE_WIDEVINE)
+@@ -413,6 +414,7 @@
+
+ #if BUILDFLAG(ENABLE_WIDEVINE)
+   AddWidevine(cdms);
++  widevine_registered = !cdms->empty();
+ #endif
+
+ #if BUILDFLAG(ENABLE_LIBRARY_CDMS)
+@@ -435,6 +437,10 @@
+
+ #if BUILDFLAG(ENABLE_WIDEVINE) && \
+     (BUILDFLAG(IS_LINUX) || BUILDFLAG(IS_CHROMEOS))
++bool WasWidevineRegistered() {
++  return widevine_registered;
++}
++
+ std::vector<content::CdmInfo> GetSoftwareSecureWidevine() {
+   std::vector<content::CdmInfo> cdms;
+   AddSoftwareSecureWidevine(&cdms);
+diff --git a/components/component_updater/component_updater_service_unittest.cc b/components/component_updater/component_updater_service_unittest.cc
+--- a/components/component_updater/component_updater_service_unittest.cc
++++ b/components/component_updater/component_updater_service_unittest.cc
+@@ -386,6 +386,46 @@
+   ht.ExpectTotalCount("ComponentUpdater.UpdateCompleteTime", 2);
+ }
+
++TEST_F(ComponentUpdaterTest, BayOnlySendsOptedInWidevineOverHttps) {
++  EXPECT_CALL(scheduler(), Schedule(_, _, _, _)).WillOnce(Return());
++  EXPECT_CALL(scheduler(), Stop());
++  EXPECT_CALL(update_client(), Stop());
++  const std::string other = "jebgalgnebhfojomionfpkfelancnnkf";
++  const std::string widevine = kBayWidevineId;
++  for (const auto& id : {other, widevine}) {
++    ASSERT_TRUE(component_updater().RegisterComponent(ComponentRegistration(
++        id, {}, base::ToVector(update_client::jebg_hash), base::Version("1.0"),
++        {}, {}, nullptr, base::MakeRefCounted<MockInstaller>(), false, true,
++        true, true, true)));
++  }
++
++  auto check = [&](bool allowed) {
++    UpdateClient::CrxDataCallback get;
++    EXPECT_CALL(update_client(), Update(_, _, _, true, _))
++        .WillOnce([&](const auto&, UpdateClient::CrxDataCallback data,
++                      auto, bool, auto) { get = std::move(data); });
++    component_updater().GetOnDemandUpdater().UpdateWidevine(base::DoNothing());
++    ASSERT_TRUE(get);
++    using Entries = std::vector<std::optional<CrxComponent>>;
++    base::test::TestFuture<Entries> result;
++    std::move(get).Run({other, widevine}, result.GetCallback<const Entries&>());
++    const auto& entries = result.Get();
++    ASSERT_EQ(entries.size(), 2u);
++    EXPECT_FALSE(entries[0]);
++    ASSERT_EQ(entries[1].has_value(), allowed);
++    if (allowed) {
++      EXPECT_EQ(entries[1]->app_id, widevine);
++      EXPECT_TRUE(entries[1]->requires_network_encryption);
++    }
++  };
++  check(false);
++  configurator()->GetPrefService()->SetBoolean(kBayWidevineAllowed, true);
++  check(true);
++  configurator()->GetPrefService()->SetBoolean(prefs::kComponentUpdatesEnabled,
++                                               false);
++  check(false);
++}
++
+ // Tests that on-demand updates invoke UpdateClient::Update.
+ TEST_F(ComponentUpdaterTest, OnDemandUpdate) {
+   base::HistogramTester ht;

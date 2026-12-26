@@ -4,6 +4,7 @@
 
 pub mod sign_ins;
 pub mod visits;
+pub mod widevine;
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 
