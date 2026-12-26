@@ -2,6 +2,28 @@ import BayCore
 import BayDesign
 import SwiftUI
 
+/// Keep the space's folder order (including empty folders) and the pin order within each folder.
+struct PinnedRows {
+  let loose: [PinnedSite]
+  let folders: [(index: Int, folder: BrowserFolder, rows: [PinnedSite])]
+
+  init(_ rows: [PinnedSite], folders: [BrowserFolder]) {
+    // For a handful of folders, filtering costs less than hashing every pin's folder ID.
+    if folders.count <= 10 {
+      loose = rows.filter { $0.folderId == nil }
+      self.folders = folders.enumerated().map { index, folder in
+        (index, folder, rows.filter { $0.folderId == folder.id })
+      }
+    } else {
+      let grouped = Dictionary(grouping: rows, by: \.folderId)
+      loose = grouped[nil] ?? []
+      self.folders = folders.enumerated().map { index, folder in
+        (index, folder, grouped[folder.id] ?? [])
+      }
+    }
+  }
+}
+
 /// What the space keeps above its tabs: the tiles of its Essentials, and its pinned rows and folders with the drags
 /// that order them.
 extension TabSwitcher {
@@ -56,9 +78,13 @@ extension TabSwitcher {
   /// are offered. Holding a folder previews it.
   func pinnedRows(_ rows: [PinnedSite]) -> some View {
     let activeID = app.activeTabId
-    let loose = rows.filter { $0.folderId == nil }
-    let folders = app.folders.map { folder in (folder, rows.filter { $0.folderId == folder.id }) }
-    let visible = loose.map(\.id) + folders.flatMap { folder, inside in isOpen(folder.id, inside, activeID) ? inside.map(\.id) : [] }
+    let folders = app.folders
+    let pins = PinnedRows(rows, folders: folders)
+    let visible =
+      pins.loose.map(\.id)
+      + pins.folders.flatMap { _, folder, inside in
+        isOpen(folder.id, inside, activeID) ? inside.map(\.id) : []
+      }
     return VStack(alignment: .leading, spacing: 2) {
       HStack(spacing: Space.sm) {
         BayText(strings.t(cardDrag.source == nil ? "tabs.pinned" : "tabGroup.drop"), variant: .footnote, weight: .medium, tone: .overWallpaper)
@@ -77,21 +103,22 @@ extension TabSwitcher {
       .tabTarget(.top)
       .overlay(alignment: .bottom) { insertionLine(cardDrag.target == .top) }
       .background(frame("top"))
-      ForEach(loose, id: \.id) { row in pinRow(row, indent: false, visible: visible) }
-      ForEach(folders, id: \.0.id) { folder, inside in
+      ForEach(pins.loose, id: \.id) { row in pinRow(row, indent: false, visible: visible) }
+      ForEach(pins.folders, id: \.folder.id) { index, folder, inside in
+        let open = isOpen(folder.id, inside, activeID)
         if naming == .rename(folder.id) {
           FolderNameField(name: folder.name, placeholder: strings.t("tabs.folderName")) { name in
             naming = nil
             if let name, name != folder.name { browser.renameFolder(folder.id, name) }
           }
         } else {
-          folderRow(folder, count: inside.count, open: isOpen(folder.id, inside, activeID))
+          folderRow(at: index, in: folders, count: inside.count, open: open)
             .id("folder-" + folder.id)
             .background(GeometryReader { proxy in
               Color.clear.preference(key: FolderFrames.self, value: [folder.id: proxy.frame(in: .named("switcher-viewport"))])
             })
         }
-        if isOpen(folder.id, inside, activeID) {
+        if open {
           ForEach(inside, id: \.id) { row in pinRow(row, indent: true, visible: visible) }
         }
       }
@@ -110,9 +137,11 @@ extension TabSwitcher {
   }
 
   /// A pinned folder: a row that opens to show the pinned rows in it, as the desktop's Pinned folders do.
-  private func folderRow(_ folder: BrowserFolder, count: Int, open: Bool) -> some View {
+  private func folderRow(at index: Int, in folders: [BrowserFolder], count: Int, open: Bool)
+    -> some View
+  {
+    let folder = folders[index]
     let lifted = draggingFolder == folder.id
-    let index = app.folders.firstIndex { $0.id == folder.id } ?? 0
     return HStack(spacing: Space.md) {
       BayIconView(.folder, size: IconSize.small)
       BayText(folder.name, variant: .callout).lineLimit(1)
@@ -144,7 +173,7 @@ extension TabSwitcher {
     .accessibilityAction(named: Text(verbatim: strings.t("folder.preview"))) { previewFolder(folder, open: open) }
     .accessibilityAction(named: Text(verbatim: strings.t("tabs.renameFolder"))) { naming = .rename(folder.id) }
     .accessibilityAction(named: Text(verbatim: strings.t("tabs.deleteFolder"))) { browser.deleteFolder(folder.id) }
-    .modifier(FolderOrderActions(folders: app.folders, index: index, browser: browser))
+    .modifier(FolderOrderActions(folders: folders, index: index, browser: browser))
     .accessibilityIdentifier("tab-folder-\(folder.id)")
     .holdDrag(after: 0.4, isActive: $holdingPin, onChanged: { carryFolder(folder, $0) }, onEnded: { dropFolder(folder, open: open) })
   }
