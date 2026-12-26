@@ -23,7 +23,6 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,6 +47,7 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import bay.app.Strings
 import bay.core.BrowserSpace
@@ -160,8 +160,7 @@ private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () ->
     // The space left, as a bitmap: a recorded layer still draws its cards' own layers live, which show the new space.
     var held by remember { mutableStateOf<androidx.compose.ui.graphics.ImageBitmap?>(null) }
     var leftColor by remember { mutableStateOf(color) }
-    // The cards' width in pixels, so the next space's pictures can be read ahead of it at the size they're drawn.
-    var cardPixels by remember { mutableIntStateOf(0) }
+    var gridSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val progress = (abs(shift.value) / width).coerceIn(0f, 1f)
     val wash = when {
@@ -169,12 +168,10 @@ private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () ->
         incoming != null -> androidx.compose.ui.graphics.lerp(color, spaceColor(incoming.color), progress)
         else -> color
     }
-    // While a space is pulled in, its tabs' pictures are read ahead, so its cards never come in blank.
-    val pulling = incoming?.id
-    LaunchedEffect(pulling, cardPixels) {
-        if (pulling == null || cardPixels == 0) return@LaunchedEffect
-        val pinned = app.store.pinTabs(pulling).values.toHashSet()
-        app.store.spaceTabs(pulling).filter { it.id !in pinned }.forEach { preloadFileImage(it.snapshot, cardPixels) }
+    // After release the active Space has changed. Do not start reading the Space beyond it.
+    val pulling = incoming?.id.takeIf { leaving == null }
+    LaunchedEffect(pulling, gridSize, density) {
+        if (pulling != null && gridSize != IntSize.Zero) browser.preloadCards(pulling, gridSize, density)
     }
     Box(
         Modifier.fillMaxSize().testTag("tab-switcher").onGloballyPositioned { browser.cardPlaces.screen = it }.onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) }
@@ -246,7 +243,7 @@ private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () ->
             Column(Modifier.clearOfSides()) {
                 TabHeader(browser, strings, drop, feeds, onSettings)
                 key(app.activeSpaceId) {
-                    TabGrid(browser, strings, drop, feeds, onPreview, Modifier.weight(1f).fillMaxWidth().onSizeChanged { cardPixels = tabCardWidth(it.width, density) })
+                    TabGrid(browser, strings, drop, feeds, onPreview, Modifier.weight(1f).fillMaxWidth().onSizeChanged { gridSize = it })
                 }
             }
             PairDropEdges(drop, strings)

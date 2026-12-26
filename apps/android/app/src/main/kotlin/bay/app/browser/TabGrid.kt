@@ -57,6 +57,7 @@ import bay.design.overWallpaper
 import bay.design.reducedMotion
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 
 /** Between two cards. */
 internal val TAB_GAP = 10.dp
@@ -123,7 +124,7 @@ internal fun TabGrid(
         val cardHeight = with(density) { (cardWidth * CARD_RATIO + Space.xs + TextVariant.CAPTION.line(fontScale)).toPx() }
         val room = with(density) { (maxHeight - Space.sm - foot).toPx() }
         val gap = with(density) { Space.lg.toPx() }
-        val last = lastCards(cells)
+        val last = remember(cells) { lastCards(cells) }
         fun blanks(above: Float, height: Float, room: Float): Int {
             if (last == null) return 0
             val cards = (cells.size - last).toUInt()
@@ -148,6 +149,13 @@ internal fun TabGrid(
         }
         // Read here and not by the grid as it measures: it comes from the last measure, so that would never end.
         val blank = blankCells
+        val filled = remember(cells, last, blank) {
+            if (last == null || blank == 0) cells else buildList<TabCell?> {
+                addAll(cells.subList(0, last))
+                repeat(blank) { add(null) }
+                addAll(cells.subList(last, cells.size))
+            }
+        }
         // Nothing slides into place as the tab view opens.
         var settled by remember { mutableStateOf(false) }
         LaunchedEffect(Unit) {
@@ -200,7 +208,6 @@ internal fun TabGrid(
                     }
                 }
             }
-            val filled = List<TabCell?>(cells.size) { cells[it] }.toMutableList().apply { if (last != null) addAll(last, List(blank) { null }) }
             itemsIndexed(
                 filled,
                 key = { index, cell -> cell?.key ?: "blank:$index" },
@@ -229,10 +236,15 @@ private enum class TabHead { ESSENTIALS, PINNED, FEEDS, EMPTY }
 /** The tabs with a card: none for a space whose only tab is an empty one. */
 internal val BrowserModel.shownCards get() = switcherTabs.let { tabs -> if (tabs.all { it.url.isEmpty() && !it.private }) emptyList() else tabs }
 
-/** How wide a card is in a grid `width` pixels wide. */
-internal fun tabCardWidth(width: Int, density: Density): Int = with(density) {
-    val inner = width.toDp() - Space.gutter * 2
-    cardWidth(inner, columns(inner)).roundToPx()
+/** Size the preload from the same card geometry as the grid. Captions and margins
+ * only reduce the number of rows that can fit. */
+internal suspend fun BrowserModel.preloadCards(space: String, grid: IntSize, density: Density) {
+    val inner = with(density) { grid.width.toDp() - Space.gutter * 2 }
+    val columns = columns(inner)
+    val width = with(density) { cardWidth(inner, columns).roundToPx() }
+    if (width <= 0 || grid.height <= 0) return
+    val rows = kotlin.math.ceil(grid.height / (width * CARD_RATIO)).toInt()
+    app.store.tabCardSnapshots(space, columns.toUInt(), rows.toUInt()).forEach { preloadFileImage(it, width) }
 }
 
 private fun columns(inner: Dp) = tabGridColumns(inner.value.toDouble(), TAB_GAP.value.toDouble()).toInt()

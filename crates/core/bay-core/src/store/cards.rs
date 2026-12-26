@@ -1,8 +1,9 @@
 //! What the phone's tab view shows of a list of tabs: the words on each card, and how the cards lie on the screen.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use super::BrowserTab;
+use super::handle::BrowserStore;
 use crate::input::address::{page_title, site_name};
 use crate::js;
 
@@ -48,6 +49,41 @@ pub fn card_titles(tabs: Vec<BrowserTab>) -> Vec<CardTitle> {
             }
         })
         .collect()
+}
+
+#[uniffi::export]
+impl BrowserStore {
+    /// Preload one viewport around the destination Space's remembered tab, starting with that
+    /// card. The grid places it near the bottom, so allow one row after it and fill upwards.
+    pub fn tab_card_snapshots(&self, space_id: String, columns: u32, rows: u32) -> Vec<String> {
+        self.read(|data| {
+            let pinned: HashSet<_> = data.pin_tabs.values().collect();
+            let cards: Vec<_> = data
+                .tabs
+                .iter()
+                .filter(|tab| tab.space_id == space_id && !tab.private && !pinned.contains(&tab.id))
+                .collect();
+            let limit = (columns as usize)
+                .saturating_mul(rows as usize)
+                .min(cards.len());
+            if limit == 0 {
+                return Vec::new();
+            }
+            let current = match data.active_tab_ids.get(&space_id) {
+                Some(id) => cards.iter().position(|tab| &tab.id == id).unwrap_or(0),
+                None => cards.len() - 1,
+            };
+            let end = current
+                .saturating_add(columns as usize)
+                .clamp(limit, cards.len());
+            cards[end - limit..=current]
+                .iter()
+                .rev()
+                .chain(&cards[current + 1..end])
+                .filter_map(|tab| tab.snapshot.clone())
+                .collect()
+        })
+    }
 }
 
 /// How many columns of cards fit in `width`, the grid's own without its margins, with `gap` between them. The fewest
@@ -107,6 +143,35 @@ pub fn tab_grid_placement(
 mod tests {
     use super::*;
     use crate::store::model::{PERSONAL_SPACE_ID, create_tab};
+
+    #[test]
+    fn space_preload_is_bounded_and_starts_at_the_remembered_card() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "start".into(), 0);
+        let space = PERSONAL_SPACE_ID.to_string();
+        store.edit(|data| {
+            for i in 1..=100 {
+                let id = i.to_string();
+                let mut tab = create_tab(&id, i, "https://example.org", false, &space);
+                tab.snapshot = Some(id);
+                data.tabs.push(tab);
+            }
+            data.pin_tabs.insert("pin".into(), "69".into());
+            data.active_tab_ids.insert(space.clone(), "70".into());
+            true
+        });
+        assert_eq!(
+            store.tab_card_snapshots(space.clone(), 2, 3),
+            ["70", "68", "67", "66", "65", "71"]
+        );
+        assert!(store.tab_card_snapshots(space.clone(), 0, 3).is_empty());
+        assert!(store.tab_card_snapshots("other".into(), 2, 3).is_empty());
+        store.edit(|data| {
+            data.active_tab_ids.remove(&space);
+            true
+        });
+        assert_eq!(store.tab_card_snapshots(space, 2, 1), ["100", "99"]);
+    }
 
     fn titles(pages: &[(&str, &str)]) -> Vec<CardTitle> {
         card_titles(
