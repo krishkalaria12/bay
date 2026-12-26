@@ -97,6 +97,17 @@ private class PinDrag {
     val frames = mutableMapOf<String, Rect>()
 }
 
+internal data class PinnedRows(
+    val loose: List<PinnedSite>,
+    val folders: List<Pair<BrowserFolder, List<PinnedSite>>>,
+)
+
+internal fun groupPinnedRows(rows: List<PinnedSite>, folders: List<BrowserFolder>): PinnedRows {
+    val byFolder = rows.groupBy { it.folderId }
+    // The folder list sets the display order, including empty folders and excluding unknown IDs.
+    return PinnedRows(byFolder[null].orEmpty(), folders.map { it to byFolder[it.id].orEmpty() })
+}
+
 /**
  * The pinned rows, loose ones first and then the folders, under "Pinned" with a + for a new folder. Holding a row lifts
  * it to drag into a folder, out of one (onto "Pinned"), or beside another; let go where it was, its actions are offered.
@@ -108,8 +119,7 @@ internal fun PinnedSection(browser: BrowserModel, strings: Strings, rows: List<P
     val colors = Theme.colors
     val toggles = browser.pinFolderToggles
     val drag = remember { PinDrag() }
-    val loose = rows.filter { it.folderId == null }
-    val folders = app.folders.map { folder -> folder to rows.filter { it.folderId == folder.id } }
+    val (loose, folders) = groupPinnedRows(rows, app.folders)
     // A folder being dragged shows closed, so only its row moves.
     fun isOpen(id: String, inside: List<PinnedSite>) = drag.folder != id && (toggles[id] ?: inside.any { app.pinTabs[it.id] == app.activeTabId })
     @Composable
