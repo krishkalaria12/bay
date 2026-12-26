@@ -66,4 +66,18 @@ class TabCellsTest {
         assertEquals(listOf("tab:a", "tab:b", "tab:c", "tab:d"), keys(pairs = pair, selecting = true))
         assertEquals(listOf("tab:a", "group:g", "tab:b", "tab:c", "tab:d"), keys(groups = listOf(group("b")), pairs = pair))
     }
+
+    @Test
+    fun bothTabsMustBePresentAndOrganizableBeforeAPairCanClaimEither() {
+        val cards = tabs + tab("blank").copy(url = "") + tab("private").copy(private = true)
+        val pairs = listOf(pair("a", "missing"), pair("private", "b"), pair("c", "blank"), pair("b", "d"))
+        val cells = tabCells(cards, emptyList(), pairs, selecting = false)
+        assertEquals(listOf("tab:a", "pair:b", "tab:c", "tab:blank", "tab:private"), cells.map { it.key })
+    }
+
+    @Test
+    fun overlappingPairsKeepTheFirstMatchForEachTab() {
+        val pairs = listOf(pair("a", "b"), pair("b", "c"))
+        assertEquals(listOf("pair:a", "tab:d"), keys(pairs = pairs))
+    }
 }

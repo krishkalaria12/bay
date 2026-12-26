@@ -34,11 +34,19 @@ internal sealed interface TabCell {
  */
 internal fun tabCells(tabs: List<BrowserTab>, groups: List<TabGroup>, pairs: List<TabPair>, selecting: Boolean): List<TabCell> {
     val grouped = groups.flatMap { group -> group.tabIds.map { it to group } }.toMap()
-    val loose = tabs.filter { it.organizable && it.id !in grouped }.mapTo(HashSet()) { it.id }
-    val shown = if (selecting) emptyList() else pairs.filter { it.leftId in loose && it.rightId in loose }
+    val pairByTab = if (selecting || pairs.isEmpty()) emptyMap() else buildMap<String, TabPair> {
+        val loose = HashSet<String>()
+        for (tab in tabs) if (tab.organizable && tab.id !in grouped) loose.add(tab.id)
+        for (pair in pairs) {
+            if (pair.leftId !in loose || pair.rightId !in loose) continue
+            // Keep the first visible pair for each tab if two pairs overlap.
+            putIfAbsent(pair.leftId, pair)
+            putIfAbsent(pair.rightId, pair)
+        }
+    }
     return buildList {
         tabs.forEachIndexed { index, tab ->
-            val pair = shown.firstOrNull { it.containsTab(tab.id) }
+            val pair = pairByTab[tab.id]
             val group = grouped[tab.id]
             if (group != null && group.tabIds.first() == tab.id) add(TabCell.Heading(group))
             when {
