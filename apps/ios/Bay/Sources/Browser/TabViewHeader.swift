@@ -91,7 +91,7 @@ struct TabViewHeader: View {
     selectRow
     row("tabs.archiveAllTabs", symbol: BayIcon.archive.symbol, id: "tab-switcher-archive-all") { browser.archiveAll() }
       .disabled(!browser.canArchiveAll)
-    row("tabs.archiveAndClosed", symbol: BayIcon.history.symbol, id: "bar-archive") { browser.openDrawer(archive: true) }
+    row("tabs.archiveAndClosed", symbol: BayIcon.history.symbol, id: "bar-archive") { browser.openDrawer(.archive) }
     Divider()
     Menu { reading } label: { Label(strings.t("reading.options"), systemImage: BayIcon.reader.symbol) }
       .accessibilityIdentifier("reading-options")

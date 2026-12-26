@@ -12,11 +12,12 @@ struct LibraryBookmarks: View {
   @EnvironmentObject private var app: AppModel
   @ObservedObject var browser: BrowserModel
   @ObservedObject var library: LibraryState
-  /// The row being dragged to a new place, how far it has come, and the row it would land on.
+  /// The row being dragged to a new place, how far it has come, whether a finger holds one, and the row it would land on.
   @State private var dragging: String?
   @State private var lift: CGFloat = 0
+  @State private var holding = false
   @State private var dropTarget: String?
-  /// Where each row sits in the list, to know which one a dragged row is over.
+  /// Where each row sits on the screen, to know which one a dragged row is over.
   @State private var frames: [String: CGRect] = [:]
 
   private var space: String { app.activeSpaceId }
@@ -34,6 +35,7 @@ struct LibraryBookmarks: View {
       }
     }
     .onPreferenceChange(BookmarkFrames.self) { frames = $0 }
+    .onChange(of: holding) { if !$0 { endDrag() } }
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("bookmarks-screen")
   }
@@ -70,38 +72,38 @@ struct LibraryBookmarks: View {
     .offset(y: moving ? lift : 0)
     .zIndex(moving ? 1 : 0)
     .background(GeometryReader { proxy in
-      Color.clear.preference(key: BookmarkFrames.self, value: [row.id: proxy.frame(in: .named("library-list"))])
+      Color.clear.preference(key: BookmarkFrames.self, value: [row.id: proxy.frame(in: .global)])
     })
-    .gesture(hold(row, rows: rows), including: library.selected == nil ? .all : .subviews)
+    .holdDrag(after: 0.4, isActive: $holding, enabled: library.selected == nil, onChanged: { carry(row, $0) }, onEnded: { letGo(row, rows: rows) })
     .transition(.opacity)
   }
 
   /// Holding a row: lifted and moved, it goes where it's let go; let go where it was, it's picked.
-  private func hold(_ row: BookmarkTreeRow, rows: [BookmarkTreeRow]) -> some Gesture {
-    LongPressGesture(minimumDuration: 0.4)
-      .sequenced(before: DragGesture(minimumDistance: 0, coordinateSpace: .named("library-list")))
-      .onChanged { value in
-        guard case .second(true, let drag) = value else { return }
-        guard let drag else { return Haptics.tick() }
-        if dragging == nil, abs(drag.translation.height) > 8 { dragging = row.id }
-        guard dragging == row.id else { return }
-        lift = drag.translation.height
-        let over = frames.first { $0.key != row.id && $0.value.minY <= drag.location.y && drag.location.y < $0.value.maxY }?.key
-        if over != dropTarget {
-          dropTarget = over
-          if over != nil { Haptics.selection() }
-        }
-      }
-      .onEnded { value in
-        guard case .second(true, _) = value else { return }
-        guard dragging == row.id else { return library.pick(row.id) }
-        if let target = dropTarget.flatMap({ id in rows.first { $0.id == id } }) { drop(row, onto: target, rows: rows) }
-        withAnimation(Motion.settle.animation) {
-          lift = 0
-          dragging = nil
-          dropTarget = nil
-        }
-      }
+  private func carry(_ row: BookmarkTreeRow, _ finger: HeldFinger?) {
+    guard let finger else { return Haptics.tick() }
+    if dragging == nil, abs(finger.translation.height) > 8 { dragging = row.id }
+    guard dragging == row.id else { return }
+    lift = finger.translation.height
+    let over = frames.first { $0.key != row.id && $0.value.minY <= finger.location.y && finger.location.y < $0.value.maxY }?.key
+    if over != dropTarget {
+      dropTarget = over
+      if over != nil { Haptics.selection() }
+    }
+  }
+
+  private func letGo(_ row: BookmarkTreeRow, rows: [BookmarkTreeRow]) {
+    guard dragging == row.id else { return library.pick(row.id) }
+    if let target = dropTarget.flatMap({ id in rows.first { $0.id == id } }) { drop(row, onto: target, rows: rows) }
+  }
+
+  /// Also when the hold was taken away, which leaves the row where it was.
+  private func endDrag() {
+    guard dragging != nil else { return }
+    withAnimation(Motion.settle.animation) {
+      lift = 0
+      dragging = nil
+      dropTarget = nil
+    }
   }
 
   private func isOpen(_ id: String) -> Bool { library.folders[space]?.contains(id) == true }

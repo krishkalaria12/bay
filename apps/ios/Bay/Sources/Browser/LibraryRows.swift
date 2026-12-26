@@ -31,7 +31,6 @@ struct LibraryList<Content: View>: View {
       }
     }
     .modifier(KeyboardFollows())
-    .coordinateSpace(name: "library-list")
   }
 }
 
