@@ -65,8 +65,7 @@ struct TabViewHeader: View {
     let count = browser.tabChoicesLocked ? 0 : browser.switcherTabs.count
     if count > 0 {
       BayText(
-        count == 1 ? strings.t("tabs.one") : strings.t("tabs.count", ["count": "\(count)"]), variant: .footnote, weight: .medium,
-        tone: .overWallpaper
+        count == 1 ? strings.t("tabs.one") : strings.t("tabs.count", ["count": "\(count)"]), variant: .footnote, weight: .medium
       )
       .lineLimit(1)
       // The name keeps its room first when the text is large.

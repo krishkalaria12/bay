@@ -245,10 +245,10 @@ struct TabCard: View {
       FileImage(uri: snapshot, points: max(width, height)) { image in
         image.resizable().scaledToFill().frame(width: width, height: height, alignment: .top).clipped()
       } placeholder: { failed in
-        if failed, !tab.url.isEmpty { SiteIcon(url: tab.url, size: 32) } else { Color.clear }
+        if failed, !tab.url.isEmpty { SiteIcon(url: tab.url, size: 32, bare: true) } else { Color.clear }
       }
     } else if !tab.url.isEmpty {
-      SiteIcon(url: tab.url, size: 32)
+      SiteIcon(url: tab.url, size: 32, bare: true)
     } else {
       // A new tab shows the start page, so its card shows the wallpaper.
       ZStack(alignment: .bottom) {
