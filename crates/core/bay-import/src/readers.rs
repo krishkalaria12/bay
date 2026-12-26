@@ -1,12 +1,11 @@
 //! The readers that need no secret: exported files (passwords CSV, bookmarks HTML), Chromium and Firefox bookmarks,
 //! and history.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::path::Path;
-use std::sync::LazyLock;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use regex::Regex;
 use serde_json::{Map, Value, json};
 use zeroize::Zeroizing;
 
@@ -321,38 +320,54 @@ pub fn parse_passwords_csv(input: &str) -> Result<Value> {
 }
 
 /// Decodes the HTML entities bookmark exports use; an unknown one stays as written.
-fn entities(text: &str) -> String {
+fn entities(text: &str) -> Cow<'_, str> {
+    let Some(first) = text.find('&') else {
+        return Cow::Borrowed(text);
+    };
     let mut out = String::with_capacity(text.len());
-    let mut rest = text;
+    out.push_str(&text[..first]);
+    let mut rest = &text[first..];
     while let Some(at) = rest.find('&') {
         out.push_str(&rest[..at]);
         let after = &rest[at + 1..];
-        let decoded = after.find(';').filter(|semi| *semi < 12).and_then(|semi| {
-            let name = &after[..semi];
-            let value = match name {
-                "amp" => Some("&".to_owned()),
-                "lt" => Some("<".to_owned()),
-                "gt" => Some(">".to_owned()),
-                "quot" => Some("\"".to_owned()),
-                "apos" => Some("'".to_owned()),
-                "nbsp" => Some("\u{a0}".to_owned()),
-                _ => name.strip_prefix('#').and_then(|number| {
-                    let (digits, radix) = match number.strip_prefix(['x', 'X']) {
-                        Some(hex) => (hex, 16),
-                        None => (number, 10),
-                    };
-                    let length = digits.chars().take_while(|c| c.is_digit(radix)).count();
-                    u32::from_str_radix(&digits[..length], radix)
-                        .ok()
-                        .and_then(char::from_u32)
-                        .map(String::from)
-                }),
-            };
-            value.map(|value| (value, semi))
-        });
+        let limit = after.len().min(12);
+        let decoded = after.as_bytes()[..limit]
+            .iter()
+            .position(|&b| b == b';')
+            .and_then(|semi| {
+                let name = &after[..semi];
+                let ch = match name {
+                    "amp" => Some('&'),
+                    "lt" => Some('<'),
+                    "gt" => Some('>'),
+                    "quot" => Some('"'),
+                    "apos" => Some('\''),
+                    "nbsp" => Some('\u{a0}'),
+                    _ => name.strip_prefix('#').and_then(|number| {
+                        let (digits, radix) = match number.strip_prefix(['x', 'X']) {
+                            Some(hex) => (hex, 16),
+                            None => (number, 10),
+                        };
+                        let length = digits
+                            .bytes()
+                            .take_while(|b| {
+                                if radix == 16 {
+                                    b.is_ascii_hexdigit()
+                                } else {
+                                    b.is_ascii_digit()
+                                }
+                            })
+                            .count();
+                        u32::from_str_radix(&digits[..length], radix)
+                            .ok()
+                            .and_then(char::from_u32)
+                    }),
+                };
+                ch.map(|ch| (ch, semi))
+            });
         match decoded {
-            Some((value, semi)) => {
-                out.push_str(&value);
+            Some((ch, semi)) => {
+                out.push(ch);
                 rest = &after[semi + 1..];
             }
             None => {
@@ -362,41 +377,870 @@ fn entities(text: &str) -> String {
         }
     }
     out.push_str(rest);
-    out
+    Cow::Owned(out)
 }
 
-static TAG: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"<\s*(/?)\s*([a-zA-Z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)>"#).expect("valid pattern")
-});
-static ATTRIBUTE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"([a-zA-Z_][a-zA-Z_0-9:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
-        .expect("valid pattern")
-});
-static COMMENT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"<!--[\s\S]*?-->").expect("valid pattern"));
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum TagKind {
+    Dl,
+    A,
+    H3,
+    Dt,
+    Other,
+}
+
+#[inline]
+fn classify_tag(name: &str) -> TagKind {
+    match name.as_bytes() {
+        [b'a' | b'A'] => TagKind::A,
+        [b'd' | b'D', b'l' | b'L'] => TagKind::Dl,
+        [b'h' | b'H', b'3'] => TagKind::H3,
+        [b'd' | b'D', b't' | b'T'] => TagKind::Dt,
+        _ => TagKind::Other,
+    }
+}
+
+#[inline]
+fn is_html_ascii_whitespace(b: u8) -> bool {
+    matches!(b, b' ' | b'\t' | b'\n' | b'\x0b' | b'\x0c' | b'\r')
+}
+
+#[inline]
+fn skip_whitespace(text: &str, mut i: usize) -> usize {
+    let bytes = text.as_bytes();
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            if !is_html_ascii_whitespace(b) {
+                break;
+            }
+            i += 1;
+        } else {
+            let ch = text[i..].chars().next().expect("valid utf-8");
+            if !ch.is_whitespace() {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+#[inline]
+fn skip_whitespace_until(text: &str, mut i: usize, limit: usize) -> usize {
+    let bytes = text.as_bytes();
+    while i < limit {
+        let b = bytes[i];
+        if b < 0x80 {
+            if !is_html_ascii_whitespace(b) {
+                break;
+            }
+            i += 1;
+        } else {
+            let ch = text[i..].chars().next().expect("valid utf-8");
+            if !ch.is_whitespace() {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+/// Finds the byte range `(start, end)` of the next `<!--...-->` comment at or after `from`.
+fn find_next_comment(html: &str, from: usize) -> Option<(usize, usize)> {
+    let bytes = html.as_bytes();
+    let mut search = from;
+    while search < bytes.len() {
+        let rel = html[search..].find('!')?;
+        let bang = search + rel;
+        if bang > from && bytes[bang - 1] == b'<' && bytes.get(bang + 1..bang + 3) == Some(b"--") {
+            let start = bang - 1;
+            let close_rel = html[start + 4..].find("-->")?;
+            return Some((start, start + 4 + close_rel + 3));
+        }
+        search = bang + 1;
+    }
+    None
+}
+
+#[inline]
+fn parse_add_date(raw: &str) -> Option<f64> {
+    let decoded = entities(raw);
+    let s = decoded.as_ref();
+    let date = if !s.is_empty() && s.len() <= 15 && s.bytes().all(|b| b.is_ascii_digit()) {
+        let mut acc: u64 = 0;
+        for b in s.bytes() {
+            acc = acc * 10 + u64::from(b - b'0');
+        }
+        Some(acc as f64)
+    } else {
+        leading_float(s)
+    };
+    date.filter(|d| *d > 0.0)
+}
+
+#[derive(Default)]
+struct RawTagAttrs<'a> {
+    href: Option<&'a str>,
+    add_date: Option<&'a str>,
+    personal_toolbar_folder: Option<&'a str>,
+    unfiled_bookmarks_folder: Option<&'a str>,
+    id: Option<&'a str>,
+}
+
+impl<'a> RawTagAttrs<'a> {
+    #[inline]
+    fn record(&mut self, kind: TagKind, name: &str, value: &'a str) {
+        match kind {
+            TagKind::A => match name.len() {
+                4 if name.eq_ignore_ascii_case("href") => self.href = Some(value),
+                8 if name.eq_ignore_ascii_case("add_date") => self.add_date = Some(value),
+                _ => {}
+            },
+            TagKind::H3 => match name.len() {
+                2 if name.eq_ignore_ascii_case("id") => self.id = Some(value),
+                8 if name.eq_ignore_ascii_case("add_date") => self.add_date = Some(value),
+                23 if name.eq_ignore_ascii_case("personal_toolbar_folder") => {
+                    self.personal_toolbar_folder = Some(value);
+                }
+                24 if name.eq_ignore_ascii_case("unfiled_bookmarks_folder") => {
+                    self.unfiled_bookmarks_folder = Some(value);
+                }
+                _ => {}
+            },
+            _ => {}
+        }
+    }
+
+    fn into_active(self, kind: TagKind) -> Option<ActiveNode> {
+        match kind {
+            TagKind::H3 => {
+                let role = if self
+                    .personal_toolbar_folder
+                    .is_some_and(|v| entities(v).eq_ignore_ascii_case("true"))
+                    || self
+                        .id
+                        .is_some_and(|v| entities(v) == "com.apple.FavoritesBar")
+                {
+                    Some("toolbar")
+                } else if self
+                    .unfiled_bookmarks_folder
+                    .is_some_and(|v| entities(v).eq_ignore_ascii_case("true"))
+                {
+                    Some("other")
+                } else if self
+                    .id
+                    .is_some_and(|v| entities(v) == "com.apple.ReadingList")
+                {
+                    Some("readingList")
+                } else {
+                    None
+                };
+                let date_added = self.add_date.and_then(parse_add_date);
+                Some(ActiveNode::Folder { role, date_added })
+            }
+            TagKind::A => {
+                let raw_href = self.href?;
+                let href = entities(raw_href).into_owned();
+                if href.is_empty() {
+                    return None;
+                }
+                let date_added = self.add_date.and_then(parse_add_date);
+                Some(ActiveNode::Url { href, date_added })
+            }
+            _ => None,
+        }
+    }
+}
+
+enum ActiveNode {
+    Folder {
+        role: Option<&'static str>,
+        date_added: Option<f64>,
+    },
+    Url {
+        href: String,
+        date_added: Option<f64>,
+    },
+}
+
+struct ParsedTag {
+    kind: TagKind,
+    close: bool,
+    end: usize,
+    active: Option<ActiveNode>,
+}
+
+enum TagScan {
+    Tag(ParsedTag),
+    NotATag,
+    SkipTo(usize),
+    NoMoreTags,
+    HitComment,
+}
+
+struct QuoteLimits {
+    no_dquote_after: usize,
+    no_squote_after: usize,
+}
+
+#[inline]
+fn scan_unquoted_value(body: &str, start: usize) -> usize {
+    let bytes = body.as_bytes();
+    let mut i = start;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if b < 0x80 {
+            if is_html_ascii_whitespace(b) || b == b'>' {
+                break;
+            }
+            i += 1;
+        } else {
+            let ch = body[i..].chars().next().expect("valid utf-8");
+            if ch.is_whitespace() {
+                break;
+            }
+            i += ch.len_utf8();
+        }
+    }
+    i
+}
+
+/// Exact equivalent of `ATTRIBUTE.captures_iter(body)` extracting only the needed attributes.
+fn parse_attributes<'a>(kind: TagKind, body: &'a str) -> RawTagAttrs<'a> {
+    let mut attrs = RawTagAttrs::default();
+    let bytes = body.as_bytes();
+    let mut i = 0;
+    while i < bytes.len() {
+        let b = bytes[i];
+        if !(b.is_ascii_alphabetic() || b == b'_') {
+            i += 1;
+            continue;
+        }
+        let name_start = i;
+        i += 1;
+        while i < bytes.len()
+            && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b':' | b'-'))
+        {
+            i += 1;
+        }
+        let name_end = i;
+        let after_name = skip_whitespace(body, i);
+        if after_name >= bytes.len() || bytes[after_name] != b'=' {
+            i = after_name;
+            continue;
+        }
+        let val_start = skip_whitespace(body, after_name + 1);
+        if val_start >= bytes.len() {
+            break;
+        }
+        let (val, next_i) = match bytes[val_start] {
+            b'"' => {
+                if let Some(rel) = body[val_start + 1..].find('"') {
+                    (
+                        &body[val_start + 1..val_start + 1 + rel],
+                        val_start + 1 + rel + 1,
+                    )
+                } else {
+                    let end = scan_unquoted_value(body, val_start);
+                    (&body[val_start..end], end)
+                }
+            }
+            b'\'' => {
+                if let Some(rel) = body[val_start + 1..].find('\'') {
+                    (
+                        &body[val_start + 1..val_start + 1 + rel],
+                        val_start + 1 + rel + 1,
+                    )
+                } else {
+                    let end = scan_unquoted_value(body, val_start);
+                    (&body[val_start..end], end)
+                }
+            }
+            b'>' => {
+                i = val_start + 1;
+                continue;
+            }
+            _ => {
+                let end = scan_unquoted_value(body, val_start);
+                if end == val_start {
+                    i = val_start + 1;
+                    continue;
+                }
+                (&body[val_start..end], end)
+            }
+        };
+        attrs.record(kind, &body[name_start..name_end], val);
+        i = next_i;
+    }
+    attrs
+}
+
+/// Finds the closing unquoted `>` of a tag body `((?:[^>"']|"[^"]*"|'[^']*')*)>`.
+fn find_tag_end(
+    html: &str,
+    mut i: usize,
+    comment_start: usize,
+    limits: &mut QuoteLimits,
+    mut saw_any_quote: bool,
+) -> std::result::Result<usize, TagScan> {
+    let bytes = html.as_bytes();
+    while i < comment_start {
+        match bytes[i] {
+            b'>' => return Ok(i),
+            b'"' => {
+                if i >= limits.no_dquote_after {
+                    return Err(if saw_any_quote {
+                        TagScan::NotATag
+                    } else {
+                        TagScan::SkipTo(i + 1)
+                    });
+                }
+                if let Some(rel) = html[i + 1..comment_start].find('"') {
+                    saw_any_quote = true;
+                    i = i + 1 + rel + 1;
+                } else if comment_start < html.len() {
+                    return Err(TagScan::HitComment);
+                } else {
+                    limits.no_dquote_after = limits.no_dquote_after.min(i);
+                    return Err(if saw_any_quote {
+                        TagScan::NotATag
+                    } else {
+                        TagScan::SkipTo(i + 1)
+                    });
+                }
+            }
+            b'\'' => {
+                if i >= limits.no_squote_after {
+                    return Err(if saw_any_quote {
+                        TagScan::NotATag
+                    } else {
+                        TagScan::SkipTo(i + 1)
+                    });
+                }
+                if let Some(rel) = html[i + 1..comment_start].find('\'') {
+                    saw_any_quote = true;
+                    i = i + 1 + rel + 1;
+                } else if comment_start < html.len() {
+                    return Err(TagScan::HitComment);
+                } else {
+                    limits.no_squote_after = limits.no_squote_after.min(i);
+                    return Err(if saw_any_quote {
+                        TagScan::NotATag
+                    } else {
+                        TagScan::SkipTo(i + 1)
+                    });
+                }
+            }
+            _ => i += 1,
+        }
+    }
+    if comment_start < html.len() {
+        Err(TagScan::HitComment)
+    } else {
+        Err(TagScan::NoMoreTags)
+    }
+}
+
+/// Fast single-pass tag scanner when no comment lies inside the tag.
+fn scan_tag_fast(
+    html: &str,
+    lt_pos: usize,
+    comment_start: usize,
+    limits: &mut QuoteLimits,
+) -> TagScan {
+    let bytes = html.as_bytes();
+    let mut i = skip_whitespace_until(html, lt_pos + 1, comment_start);
+    if i >= comment_start {
+        return if comment_start < html.len() {
+            TagScan::HitComment
+        } else {
+            TagScan::NoMoreTags
+        };
+    }
+    let close = bytes[i] == b'/';
+    if close {
+        i = skip_whitespace_until(html, i + 1, comment_start);
+        if i >= comment_start {
+            return if comment_start < html.len() {
+                TagScan::HitComment
+            } else {
+                TagScan::NoMoreTags
+            };
+        }
+    }
+    let name_start = i;
+    while i < comment_start && bytes[i].is_ascii_alphanumeric() {
+        i += 1;
+    }
+    if i == comment_start && comment_start < html.len() {
+        return TagScan::HitComment;
+    }
+    if i == name_start {
+        return TagScan::NotATag;
+    }
+    let kind = classify_tag(&html[name_start..i]);
+    let body_start = i;
+
+    // Fast path for empty-body tags (`<DL>`, `</DL>`, `<DT>`, `<p>`, `</A>`, `</H3>`, etc.).
+    if i < comment_start && bytes[i] == b'>' {
+        return TagScan::Tag(ParsedTag {
+            kind,
+            close,
+            end: i + 1,
+            active: if !close && kind == TagKind::H3 {
+                Some(ActiveNode::Folder {
+                    role: None,
+                    date_added: None,
+                })
+            } else {
+                None
+            },
+        });
+    }
+
+    // For tags whose attributes we don't inspect, just jump to the closing `>`.
+    if close || !matches!(kind, TagKind::A | TagKind::H3) {
+        return match find_tag_end(html, body_start, comment_start, limits, false) {
+            Ok(gt) => TagScan::Tag(ParsedTag {
+                kind,
+                close,
+                end: gt + 1,
+                active: None,
+            }),
+            Err(scan) => scan,
+        };
+    }
+
+    // Single-pass scan for `<A ...>` and `<H3 ...>`: finds `>` while extracting only the needed
+    // attributes and jumping straight over multi-KB `ICON="..."` blobs via `str::find`.
+    let mut attrs = RawTagAttrs::default();
+    let mut saw_any_quote = false;
+    while i < comment_start {
+        let b = bytes[i];
+        if b == b'>' {
+            return TagScan::Tag(ParsedTag {
+                kind,
+                close: false,
+                end: i + 1,
+                active: attrs.into_active(kind),
+            });
+        }
+        if is_html_ascii_whitespace(b) || b == b'/' {
+            i += 1;
+            continue;
+        }
+        if b.is_ascii_alphabetic() || b == b'_' {
+            let attr_start = i;
+            i += 1;
+            while i < comment_start
+                && (bytes[i].is_ascii_alphanumeric() || matches!(bytes[i], b'_' | b':' | b'-'))
+            {
+                i += 1;
+            }
+            if i == comment_start && comment_start < html.len() {
+                return TagScan::HitComment;
+            }
+            let attr_end = i;
+            let after_name = skip_whitespace_until(html, i, comment_start);
+            if after_name >= comment_start {
+                return if comment_start < html.len() {
+                    TagScan::HitComment
+                } else {
+                    TagScan::NoMoreTags
+                };
+            }
+            if bytes[after_name] != b'=' {
+                i = after_name;
+                continue;
+            }
+            let val_start = skip_whitespace_until(html, after_name + 1, comment_start);
+            if val_start >= comment_start {
+                return if comment_start < html.len() {
+                    TagScan::HitComment
+                } else {
+                    TagScan::NoMoreTags
+                };
+            }
+            match bytes[val_start] {
+                b'"' => {
+                    if val_start >= limits.no_dquote_after {
+                        return if saw_any_quote {
+                            TagScan::NotATag
+                        } else {
+                            TagScan::SkipTo(val_start + 1)
+                        };
+                    }
+                    if let Some(rel) = html[val_start + 1..comment_start].find('"') {
+                        saw_any_quote = true;
+                        let val = &html[val_start + 1..val_start + 1 + rel];
+                        attrs.record(kind, &html[attr_start..attr_end], val);
+                        i = val_start + 1 + rel + 1;
+                        continue;
+                    }
+                    if comment_start < html.len() {
+                        return TagScan::HitComment;
+                    }
+                    limits.no_dquote_after = limits.no_dquote_after.min(val_start);
+                    return if saw_any_quote {
+                        TagScan::NotATag
+                    } else {
+                        TagScan::SkipTo(val_start + 1)
+                    };
+                }
+                b'\'' => {
+                    if val_start >= limits.no_squote_after {
+                        return if saw_any_quote {
+                            TagScan::NotATag
+                        } else {
+                            TagScan::SkipTo(val_start + 1)
+                        };
+                    }
+                    if let Some(rel) = html[val_start + 1..comment_start].find('\'') {
+                        saw_any_quote = true;
+                        let val = &html[val_start + 1..val_start + 1 + rel];
+                        attrs.record(kind, &html[attr_start..attr_end], val);
+                        i = val_start + 1 + rel + 1;
+                        continue;
+                    }
+                    if comment_start < html.len() {
+                        return TagScan::HitComment;
+                    }
+                    limits.no_squote_after = limits.no_squote_after.min(val_start);
+                    return if saw_any_quote {
+                        TagScan::NotATag
+                    } else {
+                        TagScan::SkipTo(val_start + 1)
+                    };
+                }
+                b'>' => {
+                    return TagScan::Tag(ParsedTag {
+                        kind,
+                        close: false,
+                        end: val_start + 1,
+                        active: attrs.into_active(kind),
+                    });
+                }
+                _ => {
+                    // Unquoted value: fast path if it contains no embedded quotes before ws/`>`.
+                    let mut v = val_start;
+                    let mut embedded_quote = false;
+                    while v < comment_start {
+                        let vb = bytes[v];
+                        if vb < 0x80 {
+                            if is_html_ascii_whitespace(vb) || vb == b'>' {
+                                break;
+                            }
+                            if vb == b'"' || vb == b'\'' {
+                                embedded_quote = true;
+                                break;
+                            }
+                            v += 1;
+                        } else {
+                            let ch = html[v..].chars().next().expect("valid utf-8");
+                            if ch.is_whitespace() {
+                                break;
+                            }
+                            v += ch.len_utf8();
+                        }
+                    }
+                    if !embedded_quote && v < comment_start {
+                        attrs.record(kind, &html[attr_start..attr_end], &html[val_start..v]);
+                        i = v;
+                        continue;
+                    }
+                    if !embedded_quote && comment_start < html.len() {
+                        return TagScan::HitComment;
+                    }
+                    // Embedded quote or EOF: fall back to balanced-quote scan + exact attribute parser.
+                }
+            }
+        }
+        // Fallback for unusual syntax (standalone quotes, digits before attr, embedded quotes).
+        return match find_tag_end(html, i, comment_start, limits, saw_any_quote) {
+            Ok(gt) => {
+                let parsed = parse_attributes(kind, &html[body_start..gt]);
+                TagScan::Tag(ParsedTag {
+                    kind,
+                    close: false,
+                    end: gt + 1,
+                    active: parsed.into_active(kind),
+                })
+            }
+            Err(scan) => scan,
+        };
+    }
+
+    if comment_start < html.len() {
+        TagScan::HitComment
+    } else {
+        TagScan::NoMoreTags
+    }
+}
+
+/// Rare slow path when a `<!--...-->` comment appears inside `<...>`.
+fn scan_tag_with_comments(
+    html: &str,
+    lt_pos: usize,
+    next_comment: &mut Option<(usize, usize)>,
+) -> Option<ParsedTag> {
+    fn next_char(
+        html: &str,
+        cur: &mut usize,
+        comment: &mut Option<(usize, usize)>,
+    ) -> Option<char> {
+        loop {
+            if let Some((cs, ce)) = *comment
+                && *cur == cs
+            {
+                *cur = ce;
+                *comment = find_next_comment(html, *cur);
+                continue;
+            }
+            if *cur >= html.len() {
+                return None;
+            }
+            let ch = html[*cur..].chars().next()?;
+            *cur += ch.len_utf8();
+            return Some(ch);
+        }
+    }
+
+    let mut cur = lt_pos + 1;
+    let mut comment = *next_comment;
+    let mut ch = next_char(html, &mut cur, &mut comment)?;
+    while ch.is_whitespace() {
+        ch = next_char(html, &mut cur, &mut comment)?;
+    }
+    let close = if ch == '/' {
+        ch = next_char(html, &mut cur, &mut comment)?;
+        while ch.is_whitespace() {
+            ch = next_char(html, &mut cur, &mut comment)?;
+        }
+        true
+    } else {
+        false
+    };
+    let mut name = String::new();
+    while ch.is_ascii_alphanumeric() {
+        name.push(ch);
+        ch = next_char(html, &mut cur, &mut comment)?;
+    }
+    if name.is_empty() {
+        return None;
+    }
+    let kind = classify_tag(&name);
+    let mut body = String::new();
+    loop {
+        match ch {
+            '>' => {
+                *next_comment = comment;
+                let active = if !close && matches!(kind, TagKind::A | TagKind::H3) {
+                    parse_attributes(kind, &body).into_active(kind)
+                } else {
+                    None
+                };
+                return Some(ParsedTag {
+                    kind,
+                    close,
+                    end: cur,
+                    active,
+                });
+            }
+            '"' | '\'' => {
+                let quote = ch;
+                body.push(quote);
+                loop {
+                    let inner = next_char(html, &mut cur, &mut comment)?;
+                    body.push(inner);
+                    if inner == quote {
+                        break;
+                    }
+                }
+            }
+            other => body.push(other),
+        }
+        ch = next_char(html, &mut cur, &mut comment)?;
+    }
+}
 
 /// A Netscape bookmark file (every browser's HTML export) as a bookmark tree.
 pub fn parse_netscape_bookmarks(html: &str) -> Value {
     let mut stack = vec![folder("Bookmarks")];
     let mut pending: Option<Map<String, Value>> = None;
     let mut saw_root = false;
+
     fn flush(stack: &mut [Map<String, Value>], pending: &mut Option<Map<String, Value>>) {
         if let Some(node) = pending.take() {
             children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
         }
     }
-    let clean = COMMENT.replace_all(html, "").into_owned();
-    for found in TAG.captures_iter(&clean) {
-        let whole = found.get(0).expect("a match");
-        let name = found[2].to_ascii_lowercase();
-        let close = !found[1].is_empty();
-        if name == "dl" {
-            if close {
-                flush(&mut stack, &mut pending);
-                if stack.len() > 1 {
-                    let child = stack.pop().expect("more than one");
-                    children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
+
+    fn close_dl(stack: &mut Vec<Map<String, Value>>, pending: &mut Option<Map<String, Value>>) {
+        flush(stack, pending);
+        if stack.len() > 1 {
+            let child = stack.pop().expect("more than one");
+            children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
+        }
+    }
+
+    fn finish_active(
+        active: &mut Option<ActiveNode>,
+        raw_title: &str,
+        deferred_dl_closes: &mut usize,
+        stack: &mut Vec<Map<String, Value>>,
+        pending: &mut Option<Map<String, Value>>,
+    ) {
+        let Some(item) = active.take() else {
+            return;
+        };
+        let decoded = entities(raw_title);
+        let title = trim(&decoded).to_owned();
+        match item {
+            ActiveNode::Folder { role, date_added } => {
+                flush(stack, pending);
+                let mut node = Map::with_capacity(5);
+                node.insert(String::from("type"), Value::String(String::from("folder")));
+                node.insert(String::from("title"), Value::String(title));
+                node.insert(String::from("children"), Value::Array(Vec::new()));
+                if let Some(role) = role {
+                    node.insert(String::from("role"), Value::String(String::from(role)));
                 }
+                if let Some(date) = date_added {
+                    node.insert(
+                        String::from("dateAdded"),
+                        serde_json::Number::from_f64(date * 1000.0)
+                            .map_or(Value::Null, Value::Number),
+                    );
+                }
+                *pending = Some(node);
+            }
+            ActiveNode::Url { href, date_added } => {
+                flush(stack, pending);
+                let mut node = Map::with_capacity(4);
+                node.insert(String::from("type"), Value::String(String::from("url")));
+                let final_title = if title.is_empty() {
+                    href.clone()
+                } else {
+                    title
+                };
+                node.insert(String::from("title"), Value::String(final_title));
+                node.insert(String::from("url"), Value::String(href));
+                if let Some(date) = date_added {
+                    node.insert(
+                        String::from("dateAdded"),
+                        serde_json::Number::from_f64(date * 1000.0)
+                            .map_or(Value::Null, Value::Number),
+                    );
+                }
+                children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
+            }
+        }
+        let closes = std::mem::take(deferred_dl_closes);
+        for _ in 0..closes {
+            close_dl(stack, pending);
+        }
+    }
+
+    let mut active: Option<ActiveNode> = None;
+    let mut title_buf = String::new();
+    let mut chunk_start = 0usize;
+    let mut deferred_dl_closes = 0usize;
+
+    let mut next_comment = find_next_comment(html, 0);
+    let mut limits = QuoteLimits {
+        no_dquote_after: usize::MAX,
+        no_squote_after: usize::MAX,
+    };
+    let mut pos = 0usize;
+
+    while pos < html.len() {
+        let Some(rel) = html[pos..].find('<') else {
+            break;
+        };
+        let lt_pos = pos + rel;
+
+        // If a comment starts at or before this `<`, skip the comment on the fly.
+        if let Some((c_start, c_end)) = next_comment
+            && lt_pos == c_start
+        {
+            if active.is_some() {
+                title_buf.push_str(&html[chunk_start..c_start]);
+                chunk_start = c_end;
+            }
+            pos = c_end;
+            next_comment = find_next_comment(html, pos);
+            continue;
+        }
+
+        let comment_start = next_comment.map_or(html.len(), |(s, _)| s);
+        let parsed = match scan_tag_fast(html, lt_pos, comment_start, &mut limits) {
+            TagScan::Tag(tag) => tag,
+            TagScan::NotATag => {
+                pos = lt_pos + 1;
+                continue;
+            }
+            TagScan::SkipTo(next) => {
+                pos = next;
+                continue;
+            }
+            TagScan::NoMoreTags => {
+                break;
+            }
+            TagScan::HitComment => {
+                let Some(tag) = scan_tag_with_comments(html, lt_pos, &mut next_comment) else {
+                    pos = lt_pos + 1;
+                    continue;
+                };
+                tag
+            }
+        };
+
+        pos = parsed.end;
+
+        if let Some(ref current) = active {
+            let current_kind = match current {
+                ActiveNode::Folder { .. } => TagKind::H3,
+                ActiveNode::Url { .. } => TagKind::A,
+            };
+            let terminates_title = (parsed.close && parsed.kind == current_kind)
+                || (!parsed.close
+                    && matches!(
+                        parsed.kind,
+                        TagKind::A | TagKind::H3 | TagKind::Dl | TagKind::Dt
+                    ));
+            if !terminates_title {
+                title_buf.push_str(&html[chunk_start..lt_pos]);
+                chunk_start = parsed.end;
+                if parsed.close && parsed.kind == TagKind::Dl {
+                    deferred_dl_closes += 1;
+                }
+                continue;
+            }
+            let raw_title = if title_buf.is_empty() {
+                &html[chunk_start..lt_pos]
+            } else {
+                title_buf.push_str(&html[chunk_start..lt_pos]);
+                &title_buf
+            };
+            finish_active(
+                &mut active,
+                raw_title,
+                &mut deferred_dl_closes,
+                &mut stack,
+                &mut pending,
+            );
+            title_buf.clear();
+            if parsed.close {
+                // Closing `</A>` or `</H3>` consumed as the title terminator.
+                continue;
+            }
+        }
+
+        if parsed.kind == TagKind::Dl {
+            if parsed.close {
+                close_dl(&mut stack, &mut pending);
             } else if let Some(node) = pending.take() {
                 stack.push(node);
             } else if !saw_root {
@@ -404,81 +1248,42 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
             } else {
                 stack.push(folder(""));
             }
-        }
-        if close || (name != "a" && name != "h3") {
             continue;
         }
-        let mut attributes: BTreeMap<String, String> = BTreeMap::new();
-        for attribute in ATTRIBUTE.captures_iter(&found[3]) {
-            let value = attribute
-                .get(2)
-                .or_else(|| attribute.get(3))
-                .or_else(|| attribute.get(4))
-                .map_or("", |m| m.as_str());
-            attributes.insert(attribute[1].to_ascii_lowercase(), entities(value));
-        }
-        let attribute = |key: &str| attributes.get(key).cloned().unwrap_or_default();
-        let tail = &clean[whole.end()..];
-        let mut title_text = String::new();
-        let mut consumed = 0;
-        let mut stopped = false;
-        for token in TAG.captures_iter(tail) {
-            let span = token.get(0).expect("a match");
-            title_text.push_str(&tail[consumed..span.start()]);
-            consumed = span.end();
-            let tag = token[2].to_ascii_lowercase();
-            let closing = !token[1].is_empty();
-            if (closing && tag == name)
-                || (!closing && matches!(tag.as_str(), "a" | "h3" | "dl" | "dt"))
-            {
-                stopped = true;
-                break;
-            }
-        }
-        if !stopped {
-            title_text.push_str(&tail[consumed..]);
-        }
-        let title = trim(&entities(&title_text)).to_owned();
-        let mut node;
-        if name == "h3" {
-            flush(&mut stack, &mut pending);
-            node = folder(&title);
-            if attribute("personal_toolbar_folder").eq_ignore_ascii_case("true")
-                || attribute("id") == "com.apple.FavoritesBar"
-            {
-                node.insert("role".into(), json!("toolbar"));
-            } else if attribute("unfiled_bookmarks_folder").eq_ignore_ascii_case("true") {
-                node.insert("role".into(), json!("other"));
-            } else if attribute("id") == "com.apple.ReadingList" {
-                node.insert("role".into(), json!("readingList"));
-            }
-        } else {
-            let href = attribute("href");
-            if href.is_empty() {
-                continue;
-            }
-            flush(&mut stack, &mut pending);
-            node = Map::new();
-            node.insert("type".into(), json!("url"));
-            node.insert(
-                "title".into(),
-                json!(if title.is_empty() {
-                    href.clone()
-                } else {
-                    title
-                }),
-            );
-            node.insert("url".into(), json!(href));
-        }
-        if let Some(date) = leading_float(&attribute("add_date")).filter(|date| *date > 0.0) {
-            node.insert("dateAdded".into(), json!(date * 1000.0));
-        }
-        if name == "h3" {
-            pending = Some(node);
-        } else {
-            children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
+
+        if !parsed.close
+            && let Some(new_active) = parsed.active
+        {
+            active = Some(new_active);
+            title_buf.clear();
+            chunk_start = parsed.end;
         }
     }
+
+    // Consume any remaining comments before EOF if a title is still open.
+    if active.is_some() {
+        while let Some((c_start, c_end)) = next_comment {
+            if c_start >= chunk_start {
+                title_buf.push_str(&html[chunk_start..c_start]);
+                chunk_start = c_end;
+            }
+            next_comment = find_next_comment(html, c_end);
+        }
+        let raw_title = if title_buf.is_empty() {
+            &html[chunk_start..]
+        } else {
+            title_buf.push_str(&html[chunk_start..]);
+            &title_buf
+        };
+        finish_active(
+            &mut active,
+            raw_title,
+            &mut deferred_dl_closes,
+            &mut stack,
+            &mut pending,
+        );
+    }
+
     flush(&mut stack, &mut pending);
     while stack.len() > 1 {
         let child = stack.pop().expect("more than one");
@@ -863,5 +1668,291 @@ mod tests {
         );
         assert_eq!(tree["children"][0]["title"], "one two tail");
         assert_eq!(tree["children"][1]["title"], "last title end");
+    }
+
+    /// Original regex-based parser kept as a test-only differential oracle to guarantee
+    /// byte-for-byte output parity across tricky HTML and seeded malformed inputs.
+    fn reference_parse_netscape_bookmarks(html: &str) -> Value {
+        use regex::Regex;
+        let tag_re = Regex::new(r#"<\s*(/?)\s*([a-zA-Z0-9]+)((?:[^>"']|"[^"]*"|'[^']*')*)>"#)
+            .expect("valid pattern");
+        let attr_re =
+            Regex::new(r#"([a-zA-Z_][a-zA-Z_0-9:-]*)\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+))"#)
+                .expect("valid pattern");
+        let comment_re = Regex::new(r"<!--[\s\S]*?-->").expect("valid pattern");
+
+        let mut stack = vec![folder("Bookmarks")];
+        let mut pending: Option<Map<String, Value>> = None;
+        let mut saw_root = false;
+        fn flush(stack: &mut [Map<String, Value>], pending: &mut Option<Map<String, Value>>) {
+            if let Some(node) = pending.take() {
+                children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
+            }
+        }
+        let clean = comment_re.replace_all(html, "").into_owned();
+        for found in tag_re.captures_iter(&clean) {
+            let whole = found.get(0).expect("a match");
+            let name = found[2].to_ascii_lowercase();
+            let close = !found[1].is_empty();
+            if name == "dl" {
+                if close {
+                    flush(&mut stack, &mut pending);
+                    if stack.len() > 1 {
+                        let child = stack.pop().expect("more than one");
+                        children(stack.last_mut().expect("the root stays"))
+                            .push(Value::Object(child));
+                    }
+                } else if let Some(node) = pending.take() {
+                    stack.push(node);
+                } else if !saw_root {
+                    saw_root = true;
+                } else {
+                    stack.push(folder(""));
+                }
+            }
+            if close || (name != "a" && name != "h3") {
+                continue;
+            }
+            let mut attributes: BTreeMap<String, String> = BTreeMap::new();
+            for attribute in attr_re.captures_iter(&found[3]) {
+                let value = attribute
+                    .get(2)
+                    .or_else(|| attribute.get(3))
+                    .or_else(|| attribute.get(4))
+                    .map_or("", |m| m.as_str());
+                attributes.insert(
+                    attribute[1].to_ascii_lowercase(),
+                    entities(value).into_owned(),
+                );
+            }
+            let attribute = |key: &str| attributes.get(key).cloned().unwrap_or_default();
+            let tail = &clean[whole.end()..];
+            let mut title_text = String::new();
+            let mut consumed = 0;
+            let mut stopped = false;
+            for token in tag_re.captures_iter(tail) {
+                let span = token.get(0).expect("a match");
+                title_text.push_str(&tail[consumed..span.start()]);
+                consumed = span.end();
+                let tag = token[2].to_ascii_lowercase();
+                let closing = !token[1].is_empty();
+                if (closing && tag == name)
+                    || (!closing && matches!(tag.as_str(), "a" | "h3" | "dl" | "dt"))
+                {
+                    stopped = true;
+                    break;
+                }
+            }
+            if !stopped {
+                title_text.push_str(&tail[consumed..]);
+            }
+            let title = trim(&entities(&title_text)).to_owned();
+            let mut node;
+            if name == "h3" {
+                flush(&mut stack, &mut pending);
+                node = folder(&title);
+                if attribute("personal_toolbar_folder").eq_ignore_ascii_case("true")
+                    || attribute("id") == "com.apple.FavoritesBar"
+                {
+                    node.insert("role".into(), json!("toolbar"));
+                } else if attribute("unfiled_bookmarks_folder").eq_ignore_ascii_case("true") {
+                    node.insert("role".into(), json!("other"));
+                } else if attribute("id") == "com.apple.ReadingList" {
+                    node.insert("role".into(), json!("readingList"));
+                }
+            } else {
+                let href = attribute("href");
+                if href.is_empty() {
+                    continue;
+                }
+                flush(&mut stack, &mut pending);
+                node = Map::new();
+                node.insert("type".into(), json!("url"));
+                node.insert(
+                    "title".into(),
+                    json!(if title.is_empty() {
+                        href.clone()
+                    } else {
+                        title
+                    }),
+                );
+                node.insert("url".into(), json!(href));
+            }
+            if let Some(date) = leading_float(&attribute("add_date")).filter(|date| *date > 0.0) {
+                node.insert("dateAdded".into(), json!(date * 1000.0));
+            }
+            if name == "h3" {
+                pending = Some(node);
+            } else {
+                children(stack.last_mut().expect("the root stays")).push(Value::Object(node));
+            }
+        }
+        flush(&mut stack, &mut pending);
+        while stack.len() > 1 {
+            let child = stack.pop().expect("more than one");
+            children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
+        }
+        Value::Object(stack.pop().expect("the root"))
+    }
+
+    #[test]
+    fn netscape_parser_matches_reference_on_tricky_edge_cases() {
+        let cases: &[(&str, &str)] = &[
+            ("empty", ""),
+            (
+                "comments_between_and_inside_titles_and_tags",
+                "<!-- header --><DL>\
+                 <!-- before folder --><H3 ID=\"com.apple.FavoritesBar\" ADD_DATE=\"1700000000\">Fav<!-- c -->Bar</H3>\
+                 <DL><DT><A <!-- inside tag --> HREF=\"https://a<!-- \" > -->b.test\" ICON=\"data:image/png;base64,AAAA\">A<!-- mid -->B</A>\
+                 <DT><<!-- split -->A HREF='https://split.test'>Split</A<!-- c -->>\
+                 <DT><H<!-- c -->3 ID=\"com.apple.ReadingList\">Read<!-- c --></H<!-- c -->3>\
+                 <!----><!---><A HREF=\"https://after-empty-comment.test\">After</A>\
+                 </DL></DL><!-- unclosed comment <A HREF=\"https://kept.test\">Kept</A>",
+            ),
+            (
+                "comment_gt_and_nested_arrows",
+                "<DL><A HREF=\"https://one.test\">one<!-->still comment-->two</A>\
+                 <A HREF=\"https://two.test\">1 < + 2 > 1 and 1 < 2 and 3 > 1 <<b >ok</b></A></DL>",
+            ),
+            (
+                "safari_and_firefox_roles_and_precedence",
+                "<DL>\
+                 <H3 PERSONAL_TOOLBAR_FOLDER=\"TRUE\" UNFILED_BOOKMARKS_FOLDER=\"true\" ID=\"com.apple.ReadingList\">ToolbarWins</H3><DL></DL>\
+                 <H3 id='com.apple.FavoritesBar'>SafariBar</H3><DL></DL>\
+                 <H3 unfiled_bookmarks_folder=True>Other</H3><DL></DL>\
+                 <H3 id=com.apple.ReadingList>Reading</H3><DL></DL>\
+                 <H3 id=\"com.apple.&#70;avoritesBar\">EntityId</H3><DL></DL>\
+                 </DL>",
+            ),
+            (
+                "quotes_unquoted_duplicates_and_boolean_attrs",
+                "<DL>\
+                 <dt><a FOLDED href=\"https://first.test\" HREF='https://second.test' add_date = 1700000005.5 >Dup &amp; Spaces</a>\
+                 <dt><A HREF=https://unquoted.test/path?x=1&amp;y=2 ADD_DATE=\"-5\">NegDate</A>\
+                 <dt><A HREF=\"\" ADD_DATE=\"1700000001\">EmptyHrefIgnored</A>\
+                 <dt><H3>PendingPreserved</H3><A HREF=\"\">SkipWithoutFlush</A><DL><A HREF=\"https://inside.test\"></A></DL>\
+                 <dt><A foo=\"bar HREF='fake'\" HREF=\"https://real.test\" icon=\"x\">SkipAttrQuotes</A>\
+                 <dt><A foo=bar\"baz>qux\" HREF=\"https://embedded.test\" />EmbeddedQuote</A>\
+                 <dt><A 123HREF=\"https://digits.test\" ADD_DATE=\"0\">ZeroDate</A>\
+                 <dt><A HREF=\"https://huge-date.test\" ADD_DATE=\"1700000001234567890\">HugeDate</A>\
+                 <dt><A HREF=\"https://junk-date.test\" ADD_DATE=\"  1700000009extra\">TrailingDate</A>\
+                 <dt><A HREF=\"https://bad-date.test\" ADD_DATE=\"NaN\">BadDate</A>\
+                 </DL>",
+            ),
+            (
+                "unclosed_a_and_h3_across_closing_dl",
+                "<DL><H3>Outer</H3><DL><H3>Inner</H3><DL>\
+                 <A HREF=\"https://in-inner.test\">hello</DL>world<A HREF=\"https://in-outer.test\">outer\
+                 <H3>TrailingFolder</DL><A HREF=\"https://in-root.test\">root</A></DL>",
+            ),
+            (
+                "unclosed_tags_and_quotes_recovery",
+                "<DL><A HREF=\"https://before.test\">Before</A>\
+                 <A HREF=\"unclosed <A HREF='https://single.test'>Single</A>\
+                 <span attr=\"unclosed\
+                 <A HREF='https://after.test'>After",
+            ),
+            (
+                "entities_edge_cases",
+                "<DL><A HREF=\"https://e.test/?a=1&amp;b=&lt;2&gt;&quot;&apos;&nbsp;&#65;&#x42;&#X43;&bogus;&toolongentityname;&\"> \t\r\n Title &amp; &#10003; &#x2713; &unknown; & \n</A></DL>",
+            ),
+            (
+                "anonymous_nested_dls_and_extra_closes",
+                "</DL></DL><DL><DL><A HREF=\"https://anon.test\">Anon</A></DL></DL></DL>",
+            ),
+            (
+                "unicode_whitespace_and_utf8_titles",
+                "<DL><A\u{00a0}HREF=\"https://utf8.test/日本語\">日本語 <b>🔑</b> &amp; café</A></DL>",
+            ),
+        ];
+
+        for (name, html) in cases {
+            let actual = parse_netscape_bookmarks(html);
+            let expected = reference_parse_netscape_bookmarks(html);
+            assert_eq!(actual, expected, "parity mismatch on case `{name}`");
+        }
+    }
+
+    #[test]
+    fn seeded_netscape_parser_matches_reference() {
+        const SEED: u64 = 0xb00c_2026;
+        const TOKENS: &[&str] = &[
+            "<DL>",
+            "</DL>",
+            "<DT>",
+            "<p>",
+            "<A HREF=\"https://a.test/1?x=1&amp;y=2\" ADD_DATE=\"1700000001\" ICON=\"data:image/png;base64,AAAA\">",
+            "<a href='https://b.test/' add_date=1700000002>",
+            "<A HREF=\"\">",
+            "<A HREF=https://c.test/u>",
+            "</A>",
+            "<H3 PERSONAL_TOOLBAR_FOLDER=\"true\" ADD_DATE=\"1700000003\">",
+            "<h3 id=\"com.apple.FavoritesBar\">",
+            "<H3 UNFILED_BOOKMARKS_FOLDER=\"true\">",
+            "<H3 ID=\"com.apple.ReadingList\">",
+            "<H3 FOLDED>",
+            "</H3>",
+            "<b>",
+            "</b>",
+            "<span>",
+            "</span>",
+            "<!-- comment -->",
+            "<!---->",
+            "Title &amp; &#x2713; ",
+            "日本語 ",
+            "plain text ",
+            " 1 < + 2 > 3 ",
+            "<",
+            "\"",
+            "'",
+            "<!-- unclosed ",
+        ];
+        let mut state = SEED;
+        for case in 0..256 {
+            let mut html = String::new();
+            state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+            let len = (state >> 32) as usize % 40 + 1;
+            for _ in 0..len {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                let idx = (state >> 32) as usize % TOKENS.len();
+                html.push_str(TOKENS[idx]);
+            }
+            let actual = parse_netscape_bookmarks(&html);
+            let expected = reference_parse_netscape_bookmarks(&html);
+            assert_eq!(
+                actual, expected,
+                "seeded parity mismatch: seed={SEED:#x} case={case} html={html:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_unclosed_tags_and_quotes_stay_linear() {
+        // 2,000 unclosed <A> tags with nested <span><b> tags.
+        let mut unclosed_a = String::from("<DL>");
+        for i in 0..2_000 {
+            unclosed_a.push_str(&format!(
+                "<DT><A HREF=\"https://x.test/{i}\"><span><b>T{i}</b></span>"
+            ));
+        }
+        let tree = parse_netscape_bookmarks(&unclosed_a);
+        assert_eq!(tree["children"].as_array().unwrap().len(), 2_000);
+        assert_eq!(tree["children"][0]["title"], "T0");
+        assert_eq!(tree["children"][1_999]["title"], "T1999");
+
+        // 2,000 unclosed `<span ` fragments before a trailing unclosed quote.
+        let mut unclosed_lt = "<span ".repeat(2_000);
+        unclosed_lt.push('"');
+        let tree = parse_netscape_bookmarks(&unclosed_lt);
+        assert_eq!(tree["children"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn entities_borrows_when_no_ampersand_is_present() {
+        assert!(matches!(
+            entities("plain text"),
+            Cow::Borrowed("plain text")
+        ));
+        assert!(matches!(entities("a &amp; b"), Cow::Owned(_)));
     }
 }
