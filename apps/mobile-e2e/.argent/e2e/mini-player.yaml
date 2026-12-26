@@ -1,32 +1,30 @@
-# Mini player: audio playing in a tab that's off screen shows a mini player that pauses, plays, goes back to the tab
-# and stops. Needs network access to www.soundhelix.com (a six-minute MP3 opened as its own document), and on Android an
-# emulator with audio: one booted with -no-audio (Argent's default) can't play it (boot-device with sound: true).
+# Off-screen audio can be paused, resumed, brought back and stopped. The local page loops a one-second test tone.
+# Android needs an emulator with audio enabled. The runner mutes the media stream.
 steps:
   - run: ../flows/fresh-start
 
   - tap: { id: bar-search }
   - await: { visible: { id: address-input }, timeout: 10000 }
-  - type: { into: { id: address-input }, text: "www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3" }
+  - type: { into: { id: address-input }, text: "127.0.0.1:8099/.argent/pages/player.html" }
   - await: { visible: { id: bar-more }, timeout: 30000 }
-  # Play in the media document's own controls, tapped where each engine puts them on its phone: Chrome's big play
-  # button in the middle of the Pixel 9, WebKit's control bar across the middle of the iPhone 18 Pro with Play at its
-  # left. Both wait for Play first: Android's tree lists the page's controls; iOS's runner tree has no web content, so
-  # it asks the accessibility service, which reads WebKit's controls. (Reading Android's tree again while the controls
-  # spin can time out, hence the tap by point there too.)
   - when: { platform: android }
     steps:
-      - await: { visible: { text: "Play" }, timeout: 30000 }
-      - tap: { x: 0.5, y: 0.517 }
+      - await: { visible: { text: "Play test audio" }, timeout: 10000 }
+      - tap: { text: "Play test audio" }
+      - await: { visible: { text: "Pause test audio" }, timeout: 10000 }
   - when: { platform: ios }
     steps:
+      # The iOS runner cannot see web content. The page's only button fills the viewport.
       - tool: await-ui-element
-        args: { condition: visible, selector: { text: "Play", role: "button" }, timeoutMs: 30000 }
-      - tap: { x: 0.078, y: 0.54 }
+        args: { condition: visible, selector: { text: "Play test audio", role: "button" }, timeoutMs: 10000 }
+      - tap: { x: 0.5, y: 0.5 }
+      - tool: await-ui-element
+        args: { condition: visible, selector: { text: "Pause test audio", role: "button" }, timeoutMs: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # Off screen in the tab switcher, the tab's audio shows in the mini player under its file name.
+  # The mini player uses the page title.
   - tap: { id: bar-tabs }
-  - await: { text: { in: { id: mini-player }, contains: "SoundHelix-Song-1.mp3, playing" }, timeout: 10000 }
+  - await: { text: { in: { id: mini-player }, contains: "Bay test audio, playing" }, timeout: 10000 }
   - tap: { id: mini-player-toggle }
   - await: { text: { in: { id: mini-player }, contains: "paused" }, timeout: 10000 }
   - tap: { id: mini-player-toggle }
@@ -46,9 +44,7 @@ steps:
   - await: { idle: true, stableFor: 2000, timeout: 15000 }
   - await: { hidden: { id: mini-player }, timeout: 1000 }
 
-  # Archive the tab from the switcher: a media file left open reloads at the next launch, and with its page on screen
-  # (even paused) reading Android's tree can time out, so the page isn't brought back to close it.
   # Closing the only tab leaves an empty new tab in its place, which has no card.
-  - await: { text: { in: { id: tab-card-0 }, contains: "SoundHelix" }, timeout: 10000 }
+  - await: { text: { in: { id: tab-card-0 }, contains: "Bay test audio" }, timeout: 10000 }
   - tap: { id: tab-close-0 }
   - await: { visible: { id: tabs-empty }, timeout: 10000 }

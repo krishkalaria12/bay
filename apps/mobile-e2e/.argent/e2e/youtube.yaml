@@ -15,7 +15,11 @@ steps:
   - await: { idle: true, timeout: 15000 }
   - when: { platform: android }
     steps:
-      - await: { visible: { text: "Shorts" }, timeout: 30000 }
+      - run: ../flows/find-shorts
+      - await: { text: { in: { id: find-count }, contains: "1 of" }, timeout: 10000 }
+      - tap: { id: find-done }
+      - await: { hidden: { id: find-bar }, timeout: 10000 }
+      - await: { idle: true, timeout: 15000 }
 
   # Turn all three on, from the page's own menu.
   - run: ../flows/open-settings
@@ -37,8 +41,11 @@ steps:
   # The page loses its Shorts tab straight away, without a reload.
   - when: { platform: android }
     steps:
-      - await: { hidden: { text: "Shorts" }, timeout: 15000 }
-      - assert: { visible: { text: "Home" } }
+      - run: ../flows/find-shorts
+      - await: { text: { in: { id: find-count }, contains: "No matches" }, timeout: 10000 }
+      - tap: { id: find-done }
+      - await: { hidden: { id: find-bar }, timeout: 10000 }
+      - await: { idle: true, timeout: 15000 }
 
   # Turn them off again.
   - run: ../flows/open-settings
@@ -55,14 +62,11 @@ steps:
   - await: { hidden: { id: settings-screen-close }, timeout: 10000 }
   - await: { idle: true, timeout: 15000 }
 
-  # The tab is back on screen at once, but Android's WebView only puts it back in its accessibility tree when the page
-  # loads again, so reload before checking.
-  - tap: { id: bar-more }
-  - await: { visible: { id: page-reload }, timeout: 10000 }
-  - await: { idle: true, timeout: 15000 }
-  - tap: { id: page-reload }
-  - await: { hidden: { id: page-menu-url }, timeout: 10000 }
-  - await: { hidden: { id: page-progress }, timeout: 30000 }
+  # Verify the label returns on the same page.
   - when: { platform: android }
     steps:
-      - await: { visible: { text: "Shorts" }, timeout: 30000 }
+      - run: ../flows/find-shorts
+      - await: { text: { in: { id: find-count }, contains: "1 of" }, timeout: 10000 }
+      - tap: { id: find-done }
+      - await: { hidden: { id: find-bar }, timeout: 10000 }
+      - await: { idle: true, timeout: 15000 }
