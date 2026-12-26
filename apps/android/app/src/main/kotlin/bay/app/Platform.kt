@@ -29,14 +29,37 @@ import org.json.JSONObject
 class UrlConnectionHttp(private val readBody: Boolean = true) : HttpClient {
     override suspend fun send(request: HttpRequest): HttpResponse = withContext(Dispatchers.IO) {
         try {
-            var url = URL(request.url)
-            var method = request.method
-            var body = request.body
-            var answer = once(url, method, request, body)
-            var hops = 0
-            while (request.followRedirects && answer.status.toInt() in 300..399 && hops < MAX_HOPS) {
-                val location = answer.headers["location"] ?: break
-                val status = answer.status.toInt()
+            sendBlocking(request)
+        } catch (error: IOException) {
+            throw HttpException.Offline(error.message ?: "no answer")
+        }
+    }
+
+    private fun sendBlocking(request: HttpRequest): HttpResponse {
+        var url = URL(request.url)
+        var method = request.method
+        var body = request.body
+        var hops = 0
+        while (true) {
+            val connection = open(url, method, request, body)
+            try {
+                val status = connection.responseCode
+                val headers = connection.headerFields.orEmpty()
+                    .mapNotNull { (name, values) -> name?.let { it.lowercase() to values.joinToString(", ") } }
+                    .toMap()
+                val location = if (request.followRedirects && status in 300..399 && hops < MAX_HOPS) {
+                    headers["location"]
+                } else null
+                // Only the response we return needs a body. A discarded redirect can be slow or truncated.
+                if (location == null) {
+                    val stream = when {
+                        !readBody -> null
+                        status >= 400 -> connection.errorStream
+                        else -> connection.inputStream
+                    }
+                    val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
+                    return HttpResponse(status.toUShort(), url.toString(), headers, bytes)
+                }
                 url = URL(url, location)
                 hops += 1
                 // A 303, and a 301 or 302 after a POST, come back as GET without the body, as browsers do.
@@ -44,15 +67,13 @@ class UrlConnectionHttp(private val readBody: Boolean = true) : HttpClient {
                     method = "GET"
                     body = null
                 }
-                answer = once(url, method, request, body)
+            } finally {
+                connection.disconnect()
             }
-            answer
-        } catch (error: IOException) {
-            throw HttpException.Offline(error.message ?: "no answer")
         }
     }
 
-    private fun once(url: URL, method: String, request: HttpRequest, body: ByteArray?): HttpResponse {
+    private fun open(url: URL, method: String, request: HttpRequest, body: ByteArray?): HttpURLConnection {
         val connection = url.openConnection() as HttpURLConnection
         val timeout = request.timeoutMs?.toInt()?.coerceAtLeast(1) ?: TIMEOUT_MS
         connection.instanceFollowRedirects = false
@@ -65,21 +86,7 @@ class UrlConnectionHttp(private val readBody: Boolean = true) : HttpClient {
             connection.setFixedLengthStreamingMode(it.size)
             connection.outputStream.use { stream -> stream.write(it) }
         }
-        try {
-            val status = connection.responseCode
-            val headers = connection.headerFields.orEmpty()
-                .mapNotNull { (name, values) -> name?.let { it.lowercase() to values.joinToString(", ") } }
-                .toMap()
-            val stream = when {
-                !readBody -> null
-                status >= 400 -> connection.errorStream
-                else -> connection.inputStream
-            }
-            val bytes = stream?.use { it.readBytes() } ?: ByteArray(0)
-            return HttpResponse(status.toUShort(), url.toString(), headers, bytes)
-        } finally {
-            connection.disconnect()
-        }
+        return connection
     }
 
     private companion object {
