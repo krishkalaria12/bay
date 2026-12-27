@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { waitFor, xdotool } from "./smoke-harness.mjs";
+import { searchFieldY, waitFor, waitForClipboard, windowSize, xdotool } from "./smoke-harness.mjs";
 
 const [, , app, pictures] = process.argv;
 const data = mkdtempSync(join(tmpdir(), "bay-menus-"));
@@ -57,18 +57,20 @@ function children() {
 try {
   const window = execFileSync("xdotool", ["search", "--sync", "--onlyvisible", "--class", "^Bay$"], { encoding: "utf8", timeout: 60000 }).trim();
   await waitFor("the blocker to start", () => existsSync(join(data, "Content Blocker/engine.dat")));
-  const geometry = xdotool("getwindowgeometry", "--shell", window);
-  const width = Number(geometry.match(/WIDTH=(\d+)/)[1]);
-  const height = Number(geometry.match(/HEIGHT=(\d+)/)[1]);
+  // The blocker can finish before the app creates and saves the fresh session.
+  await waitFor("the initial session", () => existsSync(join(data, "BayDocuments/session.json")));
+  const { width, height } = windowSize(window);
   const click = (x, y, button) => xdotool("mousemove", "--window", window, String(Math.round(x)), String(Math.round(y)), "click", String(button));
-  const key = (...keys) => xdotool("key", ...keys);
+  const key = (...keys) => xdotool("key", "--delay", "80", ...keys);
 
   // Only the copied URL can reach the local server after clearing the field.
-  xdotool("windowfocus", window);
+  xdotool("windowfocus", "--sync", window);
   key("ctrl+l");
   await delay(500);
-  xdotool("type", "--delay", "40", url);
-  key("ctrl+a", "ctrl+c", "BackSpace");
+  xdotool("type", "--delay", "80", url);
+  key("ctrl+a", "ctrl+c");
+  await waitForClipboard(url);
+  key("BackSpace");
   await delay(300);
   key("ctrl+v");
   await delay(500);
@@ -87,10 +89,9 @@ try {
     await waitFor(name + " menu to close on Escape", () => !children().includes(popup));
   }
 
-  // The fresh profile has the default left sidebar. The field is centred
-  // above eight 40px suggestions (bay-command-bar/src/draw.rs, scale 1).
+  // The fresh profile has the default left sidebar.
   const x = width / 2;
-  const y = (height - 8 * 40 - 1 - 12) / 2;
+  const y = searchFieldY(height);
   await menu("page", x, height * 0.5, "Down");
   await waitFor("the page to receive a right click", () => lastClick === "/button/2");
   await menu("sidebar", width / 9, height * 0.4, "End");
@@ -101,6 +102,9 @@ try {
   click(x, y, 3);
   await delay(500);
   assert.equal(lastClick, "/button/0", "A right click in search reached the page underneath");
+} catch (error) {
+  execFileSync("import", ["-window", "root", join(pictures, "failure.png")]);
+  throw error;
 } finally {
   server.close();
   // The AppImage runtime and its browser share this private process group.

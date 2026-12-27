@@ -1,7 +1,7 @@
 #!/bin/bash
 # Starts Bay on an isolated X display and checks startup, native clicks, tab closing, and that closing the last window
 # or crashing leaves a Bay that opens its window again.
-# CI runs it under xvfb-run with Node, xdotool, curl and jq.
+# CI runs it under xvfb-run with Node, xdotool, xclip, curl and jq.
 #
 #   scripts/linux/smoke.sh PATH [STARTUP_SECONDS]
 #
@@ -49,8 +49,30 @@ exited() {
   return 1
 }
 
-# The first window's id, from the running Bay's test harness.
+# AppImages deliberately exclude the development harness. Test the CLI from this exact image,
+# with control enabled only in the disposable profile. Local harness builds keep their accessibility checks.
+unset BAY_SMOKE_CLI
+if [[ "$app" == *.AppImage ]]; then
+  (cd "$data" && env -u APPIMAGE_EXTRACT_AND_RUN "$app" --appimage-extract opt/bay/bay-cli/bay) || exit 1
+  export BAY_SMOKE_CLI="$data/squashfs-root/opt/bay/bay-cli/bay"
+  [[ -x "$BAY_SMOKE_CLI" ]] || { echo "::error::AppImage has no executable bay CLI"; exit 1; }
+  echo '{"version":2,"settings":{"cliControl":true,"showControlPill":false,"searchSuggestions":false,"warnBeforeClosingWindow":false}}' > "$data/BayDocuments/session.json"
+fi
+
+exercise() {
+  if [[ -n "${BAY_SMOKE_CLI:-}" ]]; then
+    node "$here/smoke-package.mjs" "$data" "$@"
+  else
+    node "$here/smoke-$1.mjs" "$data" "${@:2}"
+  fi
+}
+
+# The first window's id, from the running Bay.
 first_window() {
+  if [[ -n "${BAY_SMOKE_CLI:-}" ]]; then
+    exercise first
+    return
+  fi
   node --input-type=module -e '
     const { gpuiRequest } = await import(process.argv[1]);
     console.log((await gpuiRequest(process.argv[2], { get: "windows" }))[0]?.id ?? "");
@@ -74,7 +96,7 @@ if [[ -z "$failure" ]]; then
       failure="Expected one native Bay window after startup, found ${#windows[@]}"
     elif [[ $(xdotool search --onlyvisible --class '^Bay$') != "${windows[0]}" ]]; then
       failure="The Bay window is no longer visible"
-    elif ! node "$here/smoke-input.mjs" "$data" "${windows[0]}"; then
+    elif ! exercise input "${windows[0]}"; then
       failure="Bay failed the startup and click checks"
     fi
   fi
@@ -110,7 +132,7 @@ fi
 # Bay has no icon left to reopen it from once its last window closes, so it must quit, and the next launch must bring
 # the same window back. The same goes for a launch after a crash.
 if [[ -z "$failure" ]]; then
-  if ! before=$(node "$here/smoke-windows.mjs" "$data"); then
+  if ! before=$(exercise windows); then
     failure="Bay failed the window checks"
   elif ! exited; then
     failure="Bay kept running with no window after its last window closed"
@@ -135,6 +157,15 @@ if [[ -z "$failure" ]]; then
   if exited; then
     wait "$pid" 2>/dev/null
     launch "a relaunch after a crash"
+    if [[ -z "$failure" && -n "${BAY_SMOKE_CLI:-}" ]]; then
+      # Wait for a live app, not just the native window created before session hydration.
+      recovered=""
+      for ((i = 0; i < 40; i++)); do
+        if recovered=$(first_window 2>/dev/null) && [[ -n "$recovered" ]]; then break; fi
+        sleep 0.25
+      done
+      [[ "$recovered" == "$before" ]] || failure="Bay didn't recover its window after crashing"
+    fi
   else
     failure="Bay survived an abort"
   fi

@@ -1,6 +1,6 @@
 // What the Linux smoke checks share: Bay's test harness, and real X11 clicks on its controls.
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { setTimeout as delay } from "node:timers/promises";
 import { gpuiRequest } from "../gpui/desktop-platform.mjs";
 
@@ -13,6 +13,31 @@ export async function waitFor(name, check) {
   }
   throw new Error("Timed out waiting for " + name);
 }
+
+// X11 clipboard owners answer asynchronously. Wait for the actual selection before editing the field.
+export async function waitForClipboard(expected) {
+  let last;
+  try {
+    await waitFor("clipboard text", () => {
+      const read = spawnSync("xclip", ["-selection", "clipboard", "-o"], { encoding: "utf8", timeout: 2000 });
+      if (read.error) throw read.error;
+      last = read.status === 0 ? read.stdout : read.stderr;
+      return read.status === 0 && last === expected;
+    });
+  } catch (error) {
+    if (last === undefined) throw error;
+    assert.equal(last, expected, "Unexpected X11 clipboard content");
+    throw error;
+  }
+}
+
+export function windowSize(id) {
+  const geometry = xdotool("getwindowgeometry", "--shell", id);
+  return { width: Number(geometry.match(/WIDTH=(\d+)/)[1]), height: Number(geometry.match(/HEIGHT=(\d+)/)[1]) };
+}
+
+// The search field sits above eight 40px suggestions on this Xvfb display (bay-command-bar/src/draw.rs).
+export const searchFieldY = (height) => (height - 8 * 40 - 1 - 12) / 2;
 
 /** The Bay running on `data`; it must be the front window the `button` point is read from. */
 export function harness(data) {
