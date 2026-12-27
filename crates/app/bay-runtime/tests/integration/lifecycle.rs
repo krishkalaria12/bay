@@ -209,6 +209,40 @@ fn wake_cancels_a_probe_or_reloads_once_when_a_submitted_discard_arrives() {
 }
 
 #[test]
+fn a_pending_discard_honors_the_last_explicit_choice_despite_automatic_sweeps() {
+    // bf6e7639c. The host may keep scheduling automatic sleep while Chromium
+    // confirms the discard. Only a later user action may override a wake.
+    for trace in 0..3_usize.pow(5) {
+        let mut q = bay_runtime::lifecycle::SleepQueue::default();
+        q.push("a", true);
+        let (_, _, ticket) = q.next(0.).unwrap();
+        q.discard_sent("a", ticket);
+        q.push("b", true);
+        let mut should_wake = false;
+        for step in 0..5 {
+            match trace / 3_usize.pow(step) % 3 {
+                0 => q.push("a", true),
+                1 => {
+                    q.wake("a");
+                    should_wake = true;
+                }
+                _ => {
+                    q.push("a", false);
+                    should_wake = false;
+                }
+            }
+            assert!(
+                q.next(f64::from(step)).is_none(),
+                "trace={trace} step={step}"
+            );
+        }
+        assert_eq!(q.discarded("a"), should_wake, "trace={trace}");
+        assert!(!q.discarded("a"));
+        assert_eq!(q.next(6.).unwrap().0, "b");
+    }
+}
+
+#[test]
 fn renderer_retry_requires_safe_state_and_an_actual_frame_of_the_same_document() {
     let mut r = bay_runtime::renderer::Recovery::default();
     let url = "https://example.com/";

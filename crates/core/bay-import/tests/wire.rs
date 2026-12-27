@@ -233,6 +233,47 @@ fn firefox_profiles_read_as_before() {
 }
 
 #[test]
+fn arc_favorites_append_in_source_order_across_interleaved_profile_containers() {
+    use serde_json::json;
+
+    // c58220298. Arc can split one profile's favorites across multiple roots.
+    // Exercise every assignment of six roots to the default and a custom profile.
+    for mask in 0_usize..64 {
+        let mut items = Vec::new();
+        let mut roots = Vec::new();
+        let mut expected = [Vec::new(), Vec::new()];
+        for i in 0..6 {
+            let profile = (mask >> i) & 1;
+            let key = if profile == 0 {
+                json!({"default": {}})
+            } else {
+                json!({"custom": {"_0": {"directoryBasename": "Profile 1"}}})
+            };
+            let root = format!("root-{i}");
+            let leaf = format!("leaf-{i}");
+            let url = format!("https://example.test/{i}");
+            roots.extend([key, json!(root)]);
+            items.push(json!({"id": root, "childrenIds": [leaf]}));
+            items.push(json!({"id": leaf, "data": {"tab": {"savedURL": url}}}));
+            expected[profile].push(url);
+        }
+        items.reverse();
+        let source =
+            json!({"sidebar": {"containers": [{"items": items, "topAppsContainerIDs": roots}]}});
+        let output = bay_import::arc_sidebar_from_json(&source.to_string()).unwrap();
+        for (profile, urls) in ["Default", "Profile 1"].into_iter().zip(expected) {
+            let actual: Vec<_> = output["favorites"][profile]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .map(|tab| tab["url"].as_str().unwrap())
+                .collect();
+            assert_eq!(actual, urls, "profile={profile} mask={mask:06b}");
+        }
+    }
+}
+
+#[test]
 fn arc_sidebars_read_as_before() {
     same(
         "arc-sidebar",

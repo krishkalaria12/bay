@@ -856,3 +856,105 @@ fn conflicting_rebase_with_many_local_additions_preserves_all_survivors() {
     }
     same(&chrome, &b, &profile);
 }
+
+// 9adafaf9a: rebuild the union of paths needed by edits queued during a read.
+#[test]
+fn remote_subtree_deletion_restores_exactly_the_branches_with_pending_additions() {
+    for mask in 1..16 {
+        let (mut b, space) = browser();
+        let profile = b.engine_profile(&space);
+        let mut chrome = Chrome::new(&profile);
+        let mut sync = BookmarkSync::default();
+        sync.start(&mut b, None);
+        chrome.run(&mut sync, &mut b, &profile);
+        let root = b.add_bookmark_folder(&space, "Root", None, None);
+        let mut branches = Vec::new();
+        for i in 0..4 {
+            let branch = b.add_bookmark_folder(&space, &format!("Branch {i}"), Some(&root), None);
+            b.add_bookmark(
+                &space,
+                "https://old.example/",
+                "Old",
+                None,
+                Some(&branch),
+                None,
+            );
+            branches.push(branch);
+        }
+        chrome.run(&mut sync, &mut b, &profile);
+        chrome.tree = apply_ops(&chrome.tree, &[
+            serde_json::from_value(json!({"op":"remove","id":root})).unwrap(),
+            serde_json::from_value(json!({"op":"add","id":"remote","parent":"bar","k":"u","t":"Remote","u":"https://remote.example/","a":5})).unwrap(),
+        ], &profile);
+        sync.changed(&profile);
+        let [read]: [Job; 1] = sync.jobs(&b).try_into().unwrap();
+        assert!(matches!(read, Job::Read { .. }));
+        let mut expected = Vec::new();
+        for (i, branch) in branches.iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                let id = b.add_bookmark(
+                    &space,
+                    &format!("https://new.example/{i}"),
+                    "New",
+                    None,
+                    Some(branch),
+                    None,
+                );
+                expected.push((branch, id));
+            }
+        }
+        chrome.answer(&mut sync, &mut b, &profile, read);
+        chrome.run(&mut sync, &mut b, &profile);
+        assert!(chrome.tree.nodes.contains_key("remote"));
+        assert_eq!(
+            chrome.tree.children[&root].len(),
+            expected.len(),
+            "mask {mask}"
+        );
+        for (branch, id) in expected {
+            assert!(chrome.tree.children[&root].contains(branch));
+            assert_eq!(chrome.tree.children[branch], [id]);
+        }
+        same(&chrome, &b, &profile);
+    }
+}
+
+// 9dab0de6a: a parseable partial document must never authorize legacy file cleanup.
+#[test]
+fn incomplete_legacy_envelopes_never_acknowledge_migration() {
+    for mask in 0..4 {
+        for version in [None, Some(1), Some(2), Some(3)] {
+            if mask == 3 && version == Some(2) {
+                continue;
+            }
+            let (mut b, space) = browser();
+            let profile = b.engine_profile(&space);
+            let mut doc: Value = serde_json::from_str(&old_file(&space)).unwrap();
+            if let Some(version) = version {
+                doc["version"] = json!(version);
+            } else {
+                doc.as_object_mut().unwrap().remove("version");
+            }
+            for (bit, key) in [(1, "nodes"), (2, "roots")] {
+                if mask & bit == 0 {
+                    doc["bookmarks"].as_object_mut().unwrap().remove(key);
+                }
+            }
+            let mut sync = BookmarkSync::default();
+            sync.start(&mut b, None);
+            sync.move_in(&mut b, &doc.to_string());
+            let mut chrome = Chrome::new(&profile);
+            chrome.run(&mut sync, &mut b, &profile);
+            assert!(
+                chrome
+                    .sent
+                    .iter()
+                    .all(|job| matches!(job, Job::Read { .. }))
+            );
+            assert!(
+                !sync.take_moved() && !b.bookmarks_ready.contains(&space),
+                "{doc}"
+            );
+        }
+    }
+}

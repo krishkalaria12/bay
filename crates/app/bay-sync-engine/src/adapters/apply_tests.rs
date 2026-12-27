@@ -119,6 +119,57 @@ fn synced_boosts_update_the_live_document_and_keep_later_local_edits() {
 }
 
 #[test]
+fn mixed_remote_edits_and_deletions_leave_concurrent_local_changes_alone() {
+    // 1254cc041. Check each key independently, even when another key in the same
+    // batch conflicts. Every local state meets both a remote edit and a deletion.
+    for edits in 0..8 {
+        let root = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(root.path());
+        let host = TestHost::new(dir.clone());
+        assert!(host.change_boosts(Box::new(|doc| {
+            let mut boosts = Map::new();
+            for id in ["a", "b", "c"] {
+                boosts.insert(
+                    id.into(),
+                    json!({"id": id, "host": "example.test", "name": "Base"}),
+                );
+            }
+            doc.insert("boosts".into(), Value::Object(boosts));
+            true
+        })));
+        let mut adapter = BoostsAdapter::new(host.clone(), dir);
+        let base = adapter.extract(&|_| None).unwrap().values;
+        assert!(host.change_boosts(Box::new(|doc| {
+            let boosts = doc.get_mut("boosts").unwrap().as_object_mut().unwrap();
+            boosts.get_mut("b").unwrap()["name"] = json!("Local");
+            boosts.remove("c");
+            true
+        })));
+        let mut incoming = IndexMap::new();
+        for (i, id) in ["a", "b", "c"].iter().enumerate() {
+            if edits & (1 << i) != 0 {
+                incoming.insert(
+                    format!("boost:{id}"),
+                    json!({"host": "example.test", "name": "Remote"}),
+                );
+            }
+        }
+        let changed = base.keys().cloned().collect();
+        assert!(adapter.apply(&incoming, &changed, &|key| base.get(key).cloned()));
+        let saved = adapter.extract(&|_| None).unwrap().values;
+        let names: IndexMap<_, _> = saved
+            .iter()
+            .map(|(k, v)| (k.as_str(), v["name"].as_str().unwrap()))
+            .collect();
+        let mut expected = IndexMap::from([("boost:b", "Local")]);
+        if edits & 1 != 0 {
+            expected.insert("boost:a", "Remote");
+        }
+        assert_eq!(names, expected, "remote edits={edits:03b}");
+    }
+}
+
+#[test]
 fn a_locally_deleted_password_is_not_restored_by_an_incoming_update() {
     let root = tempfile::tempdir().unwrap();
     let host = TestHost::new(DataDir::new(root.path()));

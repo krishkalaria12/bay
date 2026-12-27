@@ -757,6 +757,59 @@ mod tests {
         assert_eq!(plan.write_files[0].name, "A 2.url");
     }
 
+    // 632727cee: replay any subset of completed writes, in reverse directory order.
+    #[test]
+    fn retry_only_exports_missing_tabs_even_when_addresses_repeat() {
+        let tabs: Vec<_> = (0..4)
+            .map(|i| {
+                tab(
+                    &format!("t{i}"),
+                    "https://same.example/",
+                    &format!("Page {i}"),
+                )
+            })
+            .collect();
+        for format in FORMATS {
+            let first = plan_sync(&Known::new(), &[], &tabs, format);
+            assert_eq!(first.write_files.len(), tabs.len());
+            for mask in 1..(1 << tabs.len()) {
+                let mut files = Vec::new();
+                let mut missing = Vec::new();
+                for (i, write) in first.write_files.iter().enumerate() {
+                    if mask & (1 << i) == 0 {
+                        missing.push(write.clone());
+                    } else {
+                        let link = Link {
+                            url: write.url.clone(),
+                            title: write.title.clone(),
+                        };
+                        let parsed = parse_link(&write.name, &link_text(&link, format)).unwrap();
+                        files.push(file(&write.name, &parsed.url, &parsed.title));
+                    }
+                }
+                files.reverse();
+                // A collaborator happened to share the same URL under a different name.
+                let other = file(
+                    &format!("Other.{}", format.extension()),
+                    &tabs[0].url,
+                    "Other",
+                );
+                files.insert(0, other.clone());
+                let retry = plan_sync(&Known::new(), &files, &tabs, format);
+                assert_eq!(
+                    retry,
+                    SyncPlan {
+                        add_tabs: vec![other],
+                        write_files: missing,
+                        known: first.known.clone(),
+                        ..Default::default()
+                    },
+                    "{format:?} mask {mask}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn a_partially_exported_rename_retries_trash_without_importing_or_renaming_again() {
         let known = was(&[("A.url", "https://a.example/", "A", "t1")]);

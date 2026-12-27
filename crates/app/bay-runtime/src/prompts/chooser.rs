@@ -262,6 +262,40 @@ mod tests {
     }
 
     #[test]
+    fn a_rescan_cannot_transfer_consent_to_a_different_device_at_the_same_index() {
+        // 2395a9590. A scan can replace or reorder devices without changing the count.
+        for count in 2..=6 {
+            let original = chooser(1, true, count);
+            for picked in 0..count {
+                for replacement in 0..=count {
+                    let mut c = Choosers::default();
+                    c.event(Some("t"), original.clone());
+                    c.select("t", picked);
+                    let mut scan = original.clone();
+                    scan.options[picked].connected = true;
+                    if replacement == count {
+                        scan.options[picked].name = "New device".into();
+                    } else {
+                        scan.options.swap(picked, replacement);
+                    }
+                    c.event(Some("t"), scan);
+                    let unchanged = picked == replacement;
+                    let state = c.get("t").unwrap();
+                    assert_eq!(state.can_connect(), unchanged);
+                    assert_eq!(
+                        state.choice(None),
+                        unchanged.then_some(picked as i32),
+                        "count={count} picked={picked} replacement={replacement}"
+                    );
+                    // Seeing the original list again must not resurrect a revoked pick.
+                    c.event(Some("t"), original.clone());
+                    assert_eq!(c.get("t").unwrap().can_connect(), unchanged);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn removing_an_earlier_device_never_grants_the_next_device() {
         let mut c = Choosers::default();
         let mut snapshot = chooser(1, true, 3);
