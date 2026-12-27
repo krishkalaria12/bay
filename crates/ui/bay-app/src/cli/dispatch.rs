@@ -18,7 +18,7 @@ use bay_runtime::control::{
 use bay_runtime::library::doc::easel_url;
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_state::model::Download;
-use gpui::{App, Entity};
+use gpui::{App, BorrowAppContext, Entity};
 use serde_json::{Map, Value, json};
 
 use super::socket::{record_telemetry, send_error};
@@ -26,6 +26,7 @@ use super::{control_on, state};
 use crate::app::{Shell, update_store};
 
 pub(super) struct DispatchContext {
+    pub connection_id: u64,
     pub id: Value,
     pub method: String,
     pub params: Value,
@@ -37,6 +38,18 @@ pub(super) struct DispatchContext {
 }
 
 impl DispatchContext {
+    fn active(&self, shell: &Entity<Shell>, cx: &App) -> bool {
+        !self.reply.is_closed() && control_on(shell, cx)
+    }
+
+    fn note_tabs(&self, tabs: impl IntoIterator<Item = String>, cx: &mut App) {
+        cx.update_global::<super::CliState, _>(|s, cx| {
+            s.socket
+                .pill
+                .note_tabs(self.connection_id, tabs, &s.shell.read(cx).store);
+        });
+    }
+
     fn ok(&self, value: Value) {
         record_telemetry(
             self.area,
@@ -88,6 +101,7 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         match outcome {
             Ok(out) => {
                 super::events::on_store_changed(&shell, cx);
+                ctx.note_tabs(out.controlled_tabs, cx);
                 apply_post_effects(&shell, &out.effects, cx);
                 ctx.ok(out.value);
             }
@@ -218,6 +232,7 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
     match res {
         Ok(Some(mut outcome)) => {
             if mutates {
+                ctx.note_tabs(outcome.controlled_tabs, cx);
                 // Before the page work the change brings, which subscribers needn't wait for.
                 super::events::on_store_changed(&shell, cx);
             }
@@ -405,6 +420,8 @@ fn dispatch_command_run(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut Ap
         }
         crate::commands::run_for_window(sh, &window_id, &full_id, cx);
     });
+    let active = shell.read(cx).store.active_tab_id(&window_id, None);
+    ctx.note_tabs(tab_to_activate.into_iter().chain(active), cx);
     ctx.ok(json!({
         "ok": true,
         "command": spec.name,
@@ -452,7 +469,7 @@ fn dispatch_space_delete(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut Ap
     options.cancel_title = Some("Cancel".to_owned());
     options.destructive = true;
     crate::prompts::confirm(options, cx, move |confirmed, _, cx| {
-        if !control_on(&shell, cx) {
+        if !ctx.active(&shell, cx) {
             ctx.err(ControlError::control_off());
             return;
         }
@@ -595,7 +612,7 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
             }
         }
 
-        let still_on = cx.update(|cx| control_on(&shell, cx));
+        let still_on = cx.update(|cx| ctx.active(&shell, cx));
         if !still_on {
             ctx.err(ControlError::control_off());
             return;
@@ -779,7 +796,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             );
             cx.spawn(async move |cx| {
                 let answer = rx.await.unwrap_or(Value::Null);
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -819,7 +836,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             );
             cx.spawn(async move |cx| {
                 let _ = rx.await;
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -843,7 +860,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             );
             cx.spawn(async move |cx| {
                 let _ = rx.await;
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -881,7 +898,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             );
             cx.spawn(async move |cx| {
                 let _ = rx.await;
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -905,7 +922,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             );
             cx.spawn(async move |cx| {
                 let answer = rx.await.unwrap_or_else(|_| json!({}));
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -938,7 +955,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             });
             cx.spawn(async move |cx| {
                 let ok = rx.await.unwrap_or(false);
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -961,7 +978,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
                 });
             cx.spawn(async move |cx| {
                 let answer = rx.await.unwrap_or(Value::Null);
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -995,7 +1012,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             cx.spawn(async move |cx| {
                 let addrs = rx_a.await.unwrap_or(Value::Null);
                 let cards = rx_c.await.unwrap_or(Value::Null);
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -1115,7 +1132,7 @@ fn dispatch_shields(ctx: DispatchContext, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         let answer = rx.await.unwrap_or_else(|_| json!({ "error": "cancelled" }));
-        if !cx.update(|cx| control_on(&shell, cx)) {
+        if !cx.update(|cx| ctx.active(&shell, cx)) {
             ctx.err(ControlError::control_off());
             return;
         }
@@ -1190,7 +1207,7 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
             );
             cx.spawn(async move |cx| {
                 let _ = rx.await;
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -1228,7 +1245,7 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
             );
             cx.spawn(async move |cx| {
                 let _ = rx.await;
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -1252,7 +1269,7 @@ fn dispatch_extensions(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App)
             );
             cx.spawn(async move |cx| {
                 let _ = rx.await;
-                if !cx.update(|cx| control_on(&shell, cx)) {
+                if !cx.update(|cx| ctx.active(&shell, cx)) {
                     ctx.err(ControlError::control_off());
                     return;
                 }
@@ -1284,7 +1301,7 @@ fn dispatch_extension_uninstall(ctx: DispatchContext, shell: Entity<Shell>, cx: 
     options.cancel_title = Some("Cancel".to_owned());
     options.destructive = true;
     crate::prompts::confirm(options, cx, move |confirmed, _, cx| {
-        if !control_on(&shell, cx) {
+        if !ctx.active(&shell, cx) {
             ctx.err(ControlError::control_off());
             return;
         }
@@ -1303,7 +1320,7 @@ fn dispatch_extension_uninstall(ctx: DispatchContext, shell: Entity<Shell>, cx: 
         );
         cx.spawn(async move |cx| {
             let _ = rx.await;
-            if !cx.update(|cx| control_on(&shell, cx)) {
+            if !cx.update(|cx| ctx.active(&shell, cx)) {
                 ctx.err(ControlError::control_off());
                 return;
             }
@@ -1366,6 +1383,7 @@ fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                 return;
             };
             bay_platform::media::command(live.page(), action, seconds);
+            ctx.note_tabs([tab_id.to_owned()], cx);
             ctx.ok(json!({ "ok": true, "tabId": tab_id, "action": action }));
         }
         "media.pauseAll" => {
@@ -1387,9 +1405,11 @@ fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                         bay_platform::media::command(live.page(), "pause", 0.0);
                     }
                 }
-                ids.len()
+                ids
             };
-            ctx.ok(json!({ "paused": paused, "windowId": wid }));
+            let count = paused.len();
+            ctx.note_tabs(paused, cx);
+            ctx.ok(json!({ "paused": count, "windowId": wid }));
         }
         "media.pip" => {
             let Some(tab_id) = str_opt(&ctx.params, "tabId").map(str::to_owned) else {
@@ -1435,6 +1455,7 @@ fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                     });
                 }
             }
+            ctx.note_tabs([tab_id.clone()], cx);
             ctx.ok(json!({ "ok": true, "tabId": tab_id }));
         }
         "media.cast" => {
@@ -1898,7 +1919,7 @@ fn engine_call_reply(
         });
     cx.spawn(async move |cx| {
         let answer = rx.await.unwrap_or(Value::Null);
-        if !cx.update(|cx| control_on(&shell, cx)) {
+        if !cx.update(|cx| ctx.active(&shell, cx)) {
             ctx.err(ControlError::control_off());
             return;
         }

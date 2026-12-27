@@ -104,6 +104,7 @@ pub fn execute_apply(
     // Execute against a clone so any error at op #i leaves `b` completely untouched.
     let mut staged = b.clone();
     let mut results: Vec<Value> = Vec::with_capacity(ops.len());
+    let mut controlled_tabs = Vec::new();
     let mut all_effects: Vec<ControlPostEffect> = Vec::new();
 
     for (index, raw_op) in ops.iter().enumerate() {
@@ -160,6 +161,9 @@ pub fn execute_apply(
                 ))
             })?;
 
+        if !dry_run {
+            controlled_tabs.extend(outcome.controlled_tabs);
+        }
         results.push(outcome.value);
         all_effects.extend(outcome.effects);
     }
@@ -169,6 +173,7 @@ pub fn execute_apply(
     }
 
     Ok(OpOutcome {
+        controlled_tabs,
         value: json!({
             "applied": results.len(),
             "dryRun": dry_run,

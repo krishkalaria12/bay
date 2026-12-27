@@ -789,3 +789,52 @@ fn download_events_and_clear_only_cover_public_downloads() {
     assert_eq!(b.downloads.len(), 1);
     assert_eq!(b.downloads[0].id, "private");
 }
+
+#[test]
+fn native_sessions_with_the_same_name_keep_separate_live_targets() {
+    let mut b = test_browser();
+    let mut pill = ControlPillState::default();
+    let caller = sanitize_caller(&json!({"name":"Tool"}));
+    for id in [4, 9] {
+        pill.note_native_activity(id, caller.clone(), 1.);
+        let outcome = super::execute_apply(
+            &mut b,
+            &json!({"ops":[{"op":"tabs.open","url":"https://example.com"}]}),
+            &Default::default(),
+        )
+        .unwrap();
+        pill.note_tabs(id, outcome.controlled_tabs, &b);
+    }
+    let sessions = pill.sessions();
+    assert_eq!(sessions[&4].tabs.len(), 1);
+    assert_ne!(sessions[&4].tabs, sessions[&9].tabs);
+    let pages = b.tabs.len();
+    pill.note_native_disconnect(4, 2.);
+    pill.note_native_disconnect(4, 3.);
+    assert!(pill.sessions().contains_key(&9));
+    assert!(!pill.sessions().contains_key(&4));
+    assert_eq!(b.tabs.len(), pages);
+    pill.stop();
+    assert!(pill.sessions().is_empty());
+}
+
+#[test]
+fn native_sessions_do_not_claim_dry_runs_or_private_tabs() {
+    let mut b = test_browser();
+    let window = b.create_window(bay_state::store::CreateWindow {
+        incognito: true,
+        url: Some("https://example.com".to_owned()),
+        ..Default::default()
+    });
+    let mut pill = ControlPillState::default();
+    pill.note_native_activity(1, None, 1.);
+    pill.note_tabs(1, b.active_tab_id(&window, None), &b);
+    assert!(pill.sessions()[&1].tabs.is_empty());
+    let out = super::execute_apply(
+        &mut b,
+        &json!({"dryRun":true,"ops":[{"op":"tabs.open","url":"https://example.com"}]}),
+        &Default::default(),
+    )
+    .unwrap();
+    assert!(out.controlled_tabs.is_empty());
+}

@@ -42,6 +42,8 @@ pub enum ControlPostEffect {
 pub struct OpOutcome {
     pub value: Value,
     pub effects: Vec<ControlPostEffect>,
+    /// Resolved tab targets for the owning connection. Never serialized into replies.
+    pub controlled_tabs: Vec<String>,
 }
 
 impl OpOutcome {
@@ -49,6 +51,7 @@ impl OpOutcome {
         Self {
             value,
             effects: Vec::new(),
+            controlled_tabs: Vec::new(),
         }
     }
 
@@ -56,6 +59,7 @@ impl OpOutcome {
         Self {
             value,
             effects: vec![effect],
+            controlled_tabs: Vec::new(),
         }
     }
 }
@@ -69,7 +73,7 @@ pub fn dispatch_store_method(
     params: &Value,
     facts: &HashMap<String, TabRuntimeFacts>,
 ) -> Result<Option<OpOutcome>, ControlError> {
-    let out = match method {
+    let mut out = match method {
         // Workspace
         "workspace.get" => Some(OpOutcome::ok(workspace_snapshot(b, facts, None))),
         "workspace.tidy" => {
@@ -644,6 +648,45 @@ pub fn dispatch_store_method(
         }
         _ => None,
     };
+    if let Some(outcome) = &mut out
+        && super::method_mutates(method)
+    {
+        let result = &outcome.value;
+        let singles = [
+            match method {
+                "tabs.duplicate" | "splits.separate" => params.get("tabId"),
+                _ => None,
+            },
+            result.get("fromTabId"),
+            result.get("tabId"),
+            result.pointer("/tab/id"),
+            result.get("activeTabId"),
+        ];
+        let lists = [
+            match method {
+                "windows.create" | "folders.create" | "groups.removeTabs" => params.get("tabIds"),
+                _ => None,
+            },
+            result.get("tabIds"),
+            result.pointer("/split/tabIds"),
+            result.pointer("/group/tabIds"),
+        ];
+        outcome.controlled_tabs.extend(
+            singles
+                .into_iter()
+                .flatten()
+                .chain(
+                    lists
+                        .into_iter()
+                        .flatten()
+                        .filter_map(Value::as_array)
+                        .flatten(),
+                )
+                .filter_map(Value::as_str)
+                .filter(|id| b.tabs.get(*id).is_some_and(|tab| is_public_tab(b, tab)))
+                .map(str::to_owned),
+        );
+    }
     Ok(out)
 }
 
