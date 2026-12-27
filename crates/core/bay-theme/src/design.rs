@@ -353,20 +353,32 @@ impl Roles {
 
     /// `hue` as text on `ground`: itself where it reads, else as little of the text's own color over it as makes it.
     pub fn readable(&self, hue: Rgba, ground: &[Rgba]) -> Rgba {
-        const STEPS: u8 = 10;
         let least = if self.contrast {
             TEXT_CONTRAST_INCREASED
         } else {
             TEXT_CONTRAST
         };
-        (0..STEPS)
-            .map(|step| {
-                let a = f32::from(step) / f32::from(STEPS);
-                over(Rgba { a, ..self.text }, hue)
-            })
-            .find(|&ink| contrast_on(ink, ground) >= least)
-            .unwrap_or(self.text)
+        mixed(hue, self.text, least, ground)
     }
+
+    /// The accent as a mark on a card of `fill` over this ground, where the text is `text`: the accent itself where it
+    /// shows.
+    pub fn accent_on(&self, fill: Rgba, text: Rgba) -> Rgba {
+        let card = self.ground.map(|under| over(fill, under));
+        mixed(self.accent, text, MARK_CONTRAST, &card)
+    }
+}
+
+/// `hue` with as little of `text` over it as gives it `least` contrast on `ground`.
+fn mixed(hue: Rgba, text: Rgba, least: f64, ground: &[Rgba]) -> Rgba {
+    const STEPS: u8 = 10;
+    (0..STEPS)
+        .map(|step| {
+            let a = f32::from(step) / f32::from(STEPS);
+            over(Rgba { a, ..text }, hue)
+        })
+        .find(|&ink| contrast_on(ink, ground) >= least)
+        .unwrap_or(text)
 }
 
 impl Theme {

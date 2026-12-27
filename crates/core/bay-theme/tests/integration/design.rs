@@ -132,6 +132,25 @@ fn filled_buttons_and_links_read() {
 }
 
 #[test]
+fn a_mark_in_the_accent_shows_on_the_selected_row() {
+    each(|key, name, r, _| {
+        if name != "window" {
+            return;
+        }
+        // Dark rows wash the frame with its own text; light ones are a card with a text color of its own.
+        let (fill, text) = if r.dark {
+            (r.selected, r.text)
+        } else {
+            let card = theme_for(key).roles(Ground::Panel);
+            (card.field, card.text)
+        };
+        let mark = r.accent_on(fill, text);
+        let got = contrast_on(mark, &r.ground.map(|under| over(fill, under)));
+        assert!(got >= MARK_CONTRAST, "{key} mark: {got:.2}");
+    });
+}
+
+#[test]
 fn an_empty_box_can_be_seen() {
     each(|key, name, r, _| {
         let got = contrast_on(r.mark_edge, &r.ground);

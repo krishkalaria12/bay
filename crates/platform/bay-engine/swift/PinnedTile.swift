@@ -11,6 +11,7 @@ func registerPinnedTileServices() {
     else { return reply(nil) }
     let width = max(1, min(400, args["width"] as? Double ?? 50))
     let height = max(1, min(100, args["height"] as? Double ?? 41))
+    let iconSize = max(8, min(height, args["iconSize"] as? Double ?? 16))
     let dark = args["dark"] as? Bool ?? false
     let scale = 2.0
 
@@ -23,6 +24,7 @@ func registerPinnedTileServices() {
 
       DispatchQueue.main.async {
         let view = DockSelectionView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+        view.iconSize = iconSize
         view.configure(source: source, dark: dark, theme: theme)
         guard let context = CGContext(
           data: nil, width: Int(ceil(width * scale)), height: Int(ceil(height * scale)), bitsPerComponent: 8, bytesPerRow: 0,
