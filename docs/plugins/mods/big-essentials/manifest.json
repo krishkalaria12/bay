@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "big-essentials",
+  "name": "Big Essentials",
+  "version": "1.0.0",
+  "description": "Larger icons in the pinned tiles at the top of the sidebar.",
+  "author": "Bay",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "sidebar.essential": {
+        "iconSize": "large"
+      }
+    }
+  }
+}

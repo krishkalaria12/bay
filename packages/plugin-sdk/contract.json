@@ -56,6 +56,20 @@
       }
     }
   },
+  "styles": {
+    "sidebar.tab": {
+      "radius": { "type": "integer", "minimum": 0, "maximum": 12 }
+    },
+    "sidebar.tab.active": {
+      "indicator": { "enum": ["stripe", "default"] }
+    },
+    "sidebar.tab.unloaded": {
+      "tone": { "enum": ["muted", "default"] }
+    },
+    "sidebar.essential": {
+      "iconSize": { "enum": ["large", "default"] }
+    }
+  },
   "capabilities": [
     {
       "kind": "browser.read",

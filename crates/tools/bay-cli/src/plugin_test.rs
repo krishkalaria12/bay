@@ -104,7 +104,7 @@ fn original_position(
     line: u32,
     column: u32,
 ) -> Option<String> {
-    let path = format!("{}.map", package.manifest.main);
+    let path = format!("{}.map", package.manifest.main.as_deref()?);
     let maps = bay_plugins::files::checked_assets(folder, package, &[path.clone()].into()).ok()?;
     let bytes = maps.get(&path)?;
     if bytes.len() > 2 * 1024 * 1024 {
@@ -241,7 +241,12 @@ pub async fn run(
                     && let Some((line, column)) = report.location
                 {
                     let position = original_position(folder, &package, line, column)
-                        .unwrap_or_else(|| format!("{}:{line}:{column}", package.manifest.main));
+                        .unwrap_or_else(|| {
+                            format!(
+                                "{}:{line}:{column}",
+                                manifest.main.as_deref().unwrap_or_default()
+                            )
+                        });
                     *error = format!("{error} ({position})");
                 }
                 break report;
