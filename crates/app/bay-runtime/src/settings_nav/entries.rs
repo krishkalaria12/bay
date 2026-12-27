@@ -145,6 +145,8 @@ settings! {
     UnreadBadges = "tabs.unreadBadges", "Show unread counts on favorites", "badge notification count gmail slack x discord unread";
     TabReorderHaptics = "tabs.tabReorderHaptics", "Haptic feedback when reordering tabs", "trackpad drag";
     AutoPictureInPicture = "tabs.autoPictureInPicture", "Automatic Picture in Picture", "pip video call";
+    ScrollPictureInPicture = "tabs.scrollPictureInPicture", "When I scroll past a video", "float automatic picture in picture pip";
+    RightDragNavigation = "tabs.rightDragNavigation", "Navigate with a right drag", "mouse gesture pointer back forward right click";
     AutoGroupMeetingTabs = "tabs.autoGroupMeetingTabs", "Automatically group tabs for meetings", "tab groups";
 
     // links

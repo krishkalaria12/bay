@@ -27,6 +27,7 @@ mod portable;
 mod row_motion;
 pub(crate) mod rows;
 pub mod site_preview;
+pub(crate) mod space_copy;
 pub(crate) mod space_switcher;
 pub mod tab_icon;
 pub mod tab_pictures;

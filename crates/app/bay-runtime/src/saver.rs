@@ -151,6 +151,12 @@ impl Saver {
         Ok(session? | downloads?)
     }
 
+    /// Commit only the staged session. A separate downloads write cannot
+    /// turn a successful Space copy into a reported failure.
+    pub fn flush_session(&mut self, b: &Browser) -> Result<bool, DocumentError> {
+        self.session.flush(b)
+    }
+
     /// Saves now (quitting), if anything changed since the last save.
     pub fn flush(&mut self, b: &Browser) -> Result<bool, DocumentError> {
         let [session, downloads] = self.documents().map(|document| document.flush(b));
@@ -388,6 +394,27 @@ mod tests {
         let path = scratch.path().join(SESSION);
         std::fs::create_dir_all(path.join("inside")).unwrap();
         (scratch, path)
+    }
+
+    #[test]
+    fn space_copy_failed_session_write_leaves_the_source_intact() {
+        let (scratch, path) = blocked();
+        let mut saver = Saver::new(DataDir::new(scratch.path()));
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let space = b.space_order[0].clone();
+        let folder = b.add_bookmark_folder(&space, "Empty", None, None);
+        let preview = b.preview_space_copy(&space, Some(&folder)).unwrap();
+        let (staged, _) = b.stage_space_copy(&preview).unwrap();
+        assert!(saver.flush_session(&staged).is_err());
+        assert_eq!(b.space_order, [space]);
+        assert!(b.bookmarks.nodes.contains_key(&folder));
+        std::fs::remove_dir_all(path).unwrap();
+        assert!(saver.flush_session(&b).unwrap());
+        let mut reopened = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        reopened
+            .launch(&DataDir::new(scratch.path()), false)
+            .unwrap();
+        assert_eq!(reopened.space_order, b.space_order);
     }
 
     #[test]

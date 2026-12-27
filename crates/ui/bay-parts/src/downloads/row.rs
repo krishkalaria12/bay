@@ -35,7 +35,7 @@ type IconCache = HashMap<String, Arc<Image>>;
 thread_local! {
     static ICONS: RefCell<IconCache> = RefCell::new(HashMap::new());
     static PRESSED_FILE: RefCell<Option<(String, gpui::Point<gpui::Pixels>)>> = const { RefCell::new(None) };
-    static DRAGGED_FILE: Cell<bool> = const { Cell::new(false) };
+    static DRAGGED_FILE: Cell<Option<String>> = const { Cell::new(None) };
 }
 
 /// The system's icon for the file or app; None where it has none to give.
@@ -67,18 +67,19 @@ pub fn file_icon_element(path: &str, size: f32, color: gpui::Rgba) -> AnyElement
 }
 
 /// Lets the row's file be dragged out of the window.
-fn draggable(
+pub fn draggable(
     row: Stateful<Div>,
     host: &Host,
     window_id: &str,
     id: &str,
     path: &str,
+    started: impl Fn(&Host, &str, &App) + 'static,
 ) -> Stateful<Div> {
     let (host, w, path) = (host.clone(), window_id.to_owned(), path.to_owned());
     let (pressed, held) = (id.to_owned(), id.to_owned());
     row.on_mouse_down(MouseButton::Left, move |event, _, _| {
         PRESSED_FILE.set(Some((pressed.clone(), event.position)));
-        DRAGGED_FILE.set(false);
+        DRAGGED_FILE.set(None);
     })
     .on_mouse_move(move |event, _, cx| {
         if event.pressed_button != Some(MouseButton::Left) {
@@ -92,11 +93,17 @@ fn draggable(
         });
         if dragged {
             PRESSED_FILE.set(None);
-            DRAGGED_FILE.set(true);
+            DRAGGED_FILE.set(Some(held.clone()));
             cx.stop_propagation();
+            started(&host, &w, cx);
             host.drag_out(&w, &path);
         }
     })
+}
+
+/// A completed drag must not also open the file on mouse-up.
+pub fn was_dragged(id: &str) -> bool {
+    DRAGGED_FILE.take().as_deref() == Some(id)
 }
 
 /// The row. A click opens the file; `place` says which list it's in, and the sidebar's has room for its menu alone.
@@ -181,6 +188,7 @@ pub fn download_row(
     });
 
     let open = does("open");
+    let row_id = d.id.clone();
     let row = ListRow::new(
         SharedString::from(format!("download-{}", d.id)),
         name.clone(),
@@ -195,7 +203,7 @@ pub fn download_row(
         paused: d.paused == Some(true),
     }))
     .on_click(move |_, _, cx| {
-        if exists && !DRAGGED_FILE.take() {
+        if exists && !was_dragged(&row_id) {
             open(cx);
         }
     })
@@ -213,5 +221,5 @@ pub fn download_row(
         d.id.clone(),
         d.path.clone(),
     );
-    row.dress(move |row| draggable(row, &host, &w, &id, &path))
+    row.dress(move |row| draggable(row, &host, &w, &id, &path, |_, _, _| {}))
 }

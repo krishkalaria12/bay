@@ -7,6 +7,7 @@ mod images;
 mod page;
 mod recent;
 mod saving;
+mod screenshots;
 mod sections;
 mod sidebar;
 

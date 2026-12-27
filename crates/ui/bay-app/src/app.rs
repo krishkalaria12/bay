@@ -9,6 +9,7 @@ mod harness;
 mod harness;
 pub(crate) mod markdown;
 mod media_host;
+mod page_interactions;
 mod portal;
 mod resources;
 use resources::SleepRequest;
@@ -99,6 +100,12 @@ pub enum Inbound {
         token: u64,
         name: String,
         json: String,
+    },
+    FindSelection {
+        window: String,
+        tab: String,
+        stamp: (u64, u64),
+        query: String,
     },
     Menu(String),
     #[cfg(any(
@@ -496,6 +503,7 @@ pub struct Live {
     sleep_epoch: u64,
     sleep_reason: Option<&'static str>,
     observer_epoch: Option<u64>,
+    interactions: page_interactions::Observers,
     markdown_epoch: Option<u64>,
     recovery: bay_runtime::renderer::Recovery,
     document: bay_runtime::pages::DocumentEpoch,
@@ -881,6 +889,33 @@ impl Shell {
             Some(live) => live.page.evaluate(code, done),
             None => done(None),
         }
+    }
+
+    pub(crate) fn find_target(&self, window: &str) -> Option<&str> {
+        let active = self.store.active_tab_id_ref(window, None)?;
+        self.store
+            .find_target(window, self.pages_fullscreen(active))
+    }
+
+    pub(crate) fn finish_find(&mut self, tab: &str) {
+        if self
+            .nonprivate_tab(tab)
+            .is_some_and(|t| t.peek_of.is_some())
+            && let Some(f) = self.store.find.get(tab).filter(|f| f.open)
+            && crate::telemetry::sharing()
+        {
+            let outcome = match f.count {
+                Some(0) => "empty",
+                Some(_) => "match",
+                None => "cancelled",
+            };
+            crate::telemetry::record("peek_find_result", serde_json::json!({"outcome":outcome}));
+        }
+        self.store.set_find(tab, |find| {
+            find.open = false;
+            find.count = None;
+            find.active = 0;
+        });
     }
 
     /// The tab's page is in its own full screen (a video's).
@@ -1462,6 +1497,7 @@ impl Shell {
                 cx,
             );
             self.with_media(crate::media::follow);
+            self.follow_page_interactions();
             crate::translate::follow(&self.store, cx);
             crate::prompts::follow(self, cx);
             crate::desktop::follow(self, cx);
@@ -1627,6 +1663,7 @@ impl Shell {
                         sleep_epoch: 0,
                         sleep_reason: None,
                         observer_epoch: None,
+                        interactions: Default::default(),
                         markdown_epoch: None,
                         recovery: Default::default(),
                         document: Default::default(),
@@ -1769,6 +1806,7 @@ impl Shell {
                         sleep_epoch: 0,
                         sleep_reason: None,
                         observer_epoch: None,
+                        interactions: Default::default(),
                         markdown_epoch: None,
                         recovery: Default::default(),
                         document: Default::default(),
@@ -2185,11 +2223,18 @@ impl Shell {
                         bay_runtime::lifecycle::shown_tabs(&self.store).contains(&tab_id)
                     });
                 }
+                if matches!(&event, PageEvent::Navigation(report) if report.is_loading) {
+                    self.cancel_right_drag(&tab_id, cx);
+                }
                 if let PageEvent::Navigation(report) = &event
                     && let Some(live) = self.live.get_mut(&tab_id)
                 {
                     live.sleep_epoch += 1;
+                    let previous = live.document.epoch();
                     live.document.observe(report);
+                    if !report.is_loading && live.document.epoch() != previous {
+                        crate::translate::loading(&tab_id, cx);
+                    }
                     if live.observer_epoch != Some(live.document.epoch())
                         && !report.is_loading
                         && !report.url.is_empty()
@@ -2233,6 +2278,7 @@ impl Shell {
                 }
                 match &event {
                     PageEvent::Discarded { .. } => {
+                        crate::translate::loading(&tab_id, cx);
                         if self.sleep_queue.discarded(&tab_id) {
                             self.tab_command(&tab_id, "reload");
                         }
@@ -2251,6 +2297,11 @@ impl Shell {
                     let native = live.native.clone();
                     return cx.defer(move |cx| native.tab_out(backwards, cx));
                 }
+                if matches!(&event, PageEvent::Command { command, .. } if command == "escape")
+                    && self.cancel_right_drag(&tab_id, cx)
+                {
+                    return;
+                }
                 if let PageEvent::Command { command, .. } = &event
                     && command == "escape"
                     && !crate::capture::escape(self, &tab_id, cx)
@@ -2259,6 +2310,10 @@ impl Shell {
                     self.escape_in_page(&tab_id, cx);
                 }
                 crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
+                if name == "pageMessage" && payload["kind"] == "pageInteractions" {
+                    self.interaction_message(&tab_id, &payload["data"], cx);
+                    return;
+                }
                 if name == "pageMessage" && payload["kind"] == "reading" {
                     if self.reading_message(&tab_id, &payload["data"]) {
                         self.redraw_pane(&tab_id, cx);
@@ -2344,6 +2399,7 @@ impl Shell {
                         .and_then(serde_json::Value::as_bool)
                         == Some(false)
                 {
+                    self.check_page_input(&tab_id, cx);
                     self.watch_reading(&tab_id);
                     self.discover_site(&tab_id, cx);
                     let (entity, tab) = (cx.entity(), tab_id.clone());
@@ -2352,6 +2408,27 @@ impl Shell {
                     });
                 }
                 crate::prompts::page_event(self, &tab_id, &name, &payload, cx);
+            }
+            Inbound::FindSelection {
+                window,
+                tab,
+                stamp,
+                query,
+            } => {
+                if self.find_target(&window) != Some(&tab)
+                    || !self.live(&tab).is_some_and(|l| l.document_stamp() == stamp)
+                    || self.store.parked_peek(&tab)
+                {
+                    return;
+                }
+                let at = self.store.now() as u64;
+                self.store.set_find(&tab, |find| {
+                    find.open = true;
+                    find.query = query;
+                    find.count = None;
+                    find.active = 0;
+                    find.focus_request = Some(at);
+                });
             }
             Inbound::Menu(id) => crate::commands::run(self, &id, cx),
             #[cfg(any(
@@ -2624,23 +2701,21 @@ impl Shell {
         }
     }
 
-    /// Esc the page left alone (TabWebView's escape): it closes the peek over the page, else Find on it, else a Little
-    /// Bay.
+    /// Escape dismisses the front document's Find before its preview or window.
     fn escape_in_page(&mut self, tab_id: &str, cx: &mut App) {
         let Some(window_id) = self.store.tabs.get(tab_id).map(|t| t.window_id.clone()) else {
             return;
         };
-        if let Some(peek) = self.store.shown_peek(&window_id) {
-            crate::peek::dismiss(&window_id, &peek.tab_id, cx);
-        } else if self.store.find.get(tab_id).is_some_and(|f| f.open) {
-            self.store.set_find(tab_id, |find| {
-                find.open = false;
-                find.count = None;
-                find.active = 0;
-            });
-            if let Some(live) = self.live.get(tab_id) {
+        if let Some(tab) = self.find_target(&window_id)
+            && self.store.find.get(tab).is_some_and(|f| f.open)
+        {
+            let tab = tab.to_owned();
+            self.finish_find(&tab);
+            if let Some(live) = self.live.get(&tab) {
                 live.page.stop_finding(false);
             }
+        } else if let Some(peek) = self.store.shown_peek(&window_id) {
+            crate::peek::dismiss(&window_id, &peek.tab_id, cx);
         } else if self
             .store
             .windows
@@ -2751,6 +2826,27 @@ impl Shell {
         crate::telemetry::prepare_quit(terminated);
         self.engine.flush_bookmark_cache(&self.store);
         self.save_session();
+    }
+
+    /// The session owns Spaces. Bookmark edits instead follow the normal
+    /// Chromium profile synchronization path, in one tree change.
+    pub(crate) fn publish_space_copy(
+        &mut self,
+        next: Browser,
+        space: bool,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if space
+            && self
+                .saver
+                .as_mut()
+                .is_none_or(|saver| saver.flush_session(&next).is_err())
+        {
+            return false;
+        }
+        self.store = next;
+        self.changed(cx);
+        true
     }
 
     fn save_session(&mut self) {

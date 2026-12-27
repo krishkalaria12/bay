@@ -284,6 +284,11 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     .shortcut("\r", &["command"]),
             );
             items.push(item("replacePin", "Replace Pin with Current Page", "pin").enabled(away));
+            if bay_runtime::shortcuts::pins::eligible(b, t)
+                && bay_runtime::shortcuts::pins::public_window(b, window_id)
+            {
+                items.push(item("assignShortcut", "Assign Shortcut…", "keyboard"));
+            }
             items.push(MenuItem::separator());
         }
         items.push(
@@ -417,6 +422,23 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                 }
                 "share" => {
                     return crate::site::share_tab(shell, window_id, &tab, opened_at, cx);
+                }
+                "assignShortcut" => {
+                    let b = &shell.read(cx).store;
+                    if bay_runtime::shortcuts::pins::public_window(b, window_id)
+                        && bay_runtime::shortcuts::pins::row(b, &tab).is_some()
+                    {
+                        let host = crate::settings_host::host(shell, cx);
+                        let id = tab.clone();
+                        crate::settings::open_then(
+                            &host,
+                            Some("shortcuts"),
+                            None,
+                            cx,
+                            move |view, _, cx| view.assign_pin_shortcut(id, cx),
+                        );
+                    }
+                    return;
                 }
                 "backToPin" => return crate::prompts::pin_home(&tab, window_id, cx),
                 "siteControls" => {
@@ -973,6 +995,14 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
         item("icon", "Change Icon…", "face.smiling"),
         item("look", "Edit Theme…", "paintpalette"),
         item("overview", "All Spaces…", "square.grid.2x2"),
+        item("space-copy", "Save Pins as Folder…", "folder.badge.plus").enabled(
+            shell
+                .read(cx)
+                .store
+                .windows
+                .get(window_id)
+                .is_some_and(|w| !w.incognito && !w.is_small()),
+        ),
         item("space-export", "Export Space…", "square.and.arrow.up"),
         item("space-import", "Import Space…", "square.and.arrow.down"),
         MenuItem::separator(),
@@ -1000,6 +1030,9 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
             let space_id = space.as_str();
             if !shell.read(cx).store.spaces.contains_key(space_id) {
                 return;
+            }
+            if choice == "space-copy" {
+                return super::space_copy::open(shell, window_id, space_id, None, cx);
             }
             if matches!(choice.as_str(), "space-export" | "space-import") {
                 return super::portable::open(

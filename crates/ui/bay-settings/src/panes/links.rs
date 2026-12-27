@@ -8,6 +8,7 @@ use crate::controls::{
 };
 use bay_runtime::links_pane as links;
 use bay_runtime::settings_nav::Setting;
+use bay_runtime::shortcuts::{combo_id, format_shortcut, pins};
 use bay_theme::design::{Roles, space};
 use bay_widgets::text_input::TextInput;
 use bay_widgets::ui::Switch;
@@ -417,6 +418,31 @@ fn link_rules(
     ]
 }
 
+fn set_little_bay_shortcut(
+    view: &mut SettingsWindow,
+    value: Value,
+    cx: &mut Context<SettingsWindow>,
+) {
+    view.pane_state.shortcut_error = None;
+    let host = &view.host;
+    let b = host.store(cx);
+    if let Some(combo) = links::little_bay_combo(Some(&value))
+        && pins::bindings(b, b.ui.focused_window_id.as_deref())
+            .iter()
+            .any(|(_, other)| combo_id(other) == combo_id(&combo))
+    {
+        host.pin_shortcut_rejected(b, false);
+        let keys = format_shortcut(&combo);
+        view.pane_state.shortcut_error = Some((
+            "littleBay".into(),
+            format!("{keys} is assigned to a pin. Choose another shortcut."),
+        ));
+        cx.notify();
+        return;
+    }
+    set_setting(host, "littleBayShortcut", value, cx);
+}
+
 /// Little Bay (LittleBaySettings): its shortcut from any app, the menu bar button, and when it's put away.
 fn little_bay(
     view: &SettingsWindow,
@@ -432,39 +458,35 @@ fn little_bay(
                 .and_then(Value::as_f64),
         )
     };
-    let items = host.menu_shortcuts(host.store(cx));
+    let items = super::shortcuts::actions(&host, cx);
     let overrides = super::shortcuts::overrides(&host, cx);
     let taken = host.little_bay_shortcut_taken();
-    let text = links::little_bay_description(shortcut.as_ref(), taken, &items, &overrides);
+    let text = match &view.pane_state.shortcut_error {
+        Some((id, problem)) if id == "littleBay" => problem.clone(),
+        _ => links::little_bay_description(shortcut.as_ref(), taken, &items, &overrides),
+    };
     let mut controls = Vec::new();
     if let Some(combo) = &shortcut {
         let recording = view.pane_state.recording(&RecordTarget::LittleBay);
-        let record = {
-            let host = host.clone();
-            move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-                let host = host.clone();
-                super::shortcuts::start_recording(
-                    view,
-                    RecordTarget::LittleBay,
-                    cx,
-                    move |_, combo, cx| {
-                        let code = if combo.key.chars().count() == 1 {
-                            bay_platform::desktop::key_code(&combo.key)
-                        } else {
-                            bay_runtime::shortcuts::mac_key_code(&combo.key)
-                        };
-                        if let Some(value) = links::little_bay_shortcut_with_code(&combo, code) {
-                            set_setting(&host, "littleBayShortcut", value, cx);
-                        }
-                    },
-                );
-            }
+        let record = |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
+            super::shortcuts::start_recording(
+                view,
+                RecordTarget::LittleBay,
+                cx,
+                |view, combo, cx| {
+                    let code = if combo.key.chars().count() == 1 {
+                        bay_platform::desktop::key_code(&combo.key)
+                    } else {
+                        bay_runtime::shortcuts::mac_key_code(&combo.key)
+                    };
+                    if let Some(value) = links::little_bay_shortcut_with_code(&combo, code) {
+                        set_little_bay_shortcut(view, value, cx);
+                    }
+                },
+            );
         };
-        let clear = {
-            let host = host.clone();
-            move |_: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-                set_setting(&host, "littleBayShortcut", Value::Null, cx)
-            }
+        let clear = |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
+            set_little_bay_shortcut(view, Value::Null, cx);
         };
         controls.push(super::shortcuts::shortcut_field(
             view,
@@ -487,17 +509,14 @@ fn little_bay(
             on,
             roles,
         )
-        .on_click({
-            let host = host.clone();
-            move |_, _, cx| {
-                let next = if on {
-                    Value::Null
-                } else {
-                    links::default_little_bay_shortcut()
-                };
-                set_setting(&host, "littleBayShortcut", next, cx);
-            }
-        })
+        .on_click(cx.listener(move |view, _, _, cx| {
+            let next = if on {
+                Value::Null
+            } else {
+                links::default_little_bay_shortcut()
+            };
+            set_little_bay_shortcut(view, next, cx);
+        }))
         .into_any_element(),
     );
     let (value, choices) = links::put_away_choices(hours);

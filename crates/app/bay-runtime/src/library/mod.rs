@@ -6,6 +6,7 @@ pub mod doc;
 pub mod import;
 pub mod kept;
 pub mod lists;
+pub mod screenshots;
 
 pub use doc::{Easel, LibraryData, LibraryMedia};
 pub use lists::{SECTIONS, Section, section_of};

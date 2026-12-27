@@ -21,6 +21,17 @@ pub fn accept_drop(
     );
 }
 
+/// Read system capture metadata only in the Library folder chosen by the user.
+pub fn screenshots(
+    folder: &str,
+    since_ms: i64,
+) -> impl Future<Output = serde_json::Value> + 'static {
+    super::services::answer(
+        "localFiles.screenshots",
+        serde_json::json!({"root": folder, "since": since_ms}),
+    )
+}
+
 /// Open File…: the chosen files as file:// addresses (none when cancelled).
 #[cfg(target_os = "macos")]
 pub fn choose_files(parent: ServiceParent, done: impl FnOnce(Vec<String>) + 'static) {

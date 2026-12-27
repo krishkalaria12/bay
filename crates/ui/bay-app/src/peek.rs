@@ -104,7 +104,11 @@ fn close_tab(tab: &str, shell: Option<&gpui::Entity<Shell>>, cx: &mut App) {
         }
         b.close_peek_tab(&tab);
     });
-    if let Some(live) = from.as_deref().and_then(|tab| shell.read(cx).live(tab)) {
+    let shell = shell.read(cx);
+    if let Some(parent) = from.as_deref()
+        && !shell.store.find.get(parent).is_some_and(|f| f.open)
+        && let Some(live) = shell.live(parent)
+    {
         live.page().command("focus");
     }
 }
@@ -135,7 +139,7 @@ pub fn layer(
     theme: &Theme,
     peek: &Peek,
     rect: Rect,
-    window: &Window,
+    window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> AnyElement {
     let page = view
@@ -183,6 +187,7 @@ pub fn layer(
                                 .window_ui
                                 .get(&id)
                                 .is_some_and(|ui| ui.panel.open)
+                            || shell.store.find.get(&tab).is_some_and(|f| f.open)
                             || (focused != initial_focus && focused != peek_focus)
                             || !shell
                                 .store
@@ -320,7 +325,15 @@ pub fn layer(
                             corner::nested(corner::CARD, EDGE),
                             corner::nested(corner::CARD, EDGE),
                         ))
-                })),
+                }))
+                .children(crate::window::find::bar(
+                    view,
+                    theme,
+                    &peek.tab_id,
+                    (width - 2. * inset).max(0.),
+                    window,
+                    cx,
+                )),
         )
         .child(
             div()

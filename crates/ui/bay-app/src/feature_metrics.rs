@@ -105,6 +105,12 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
             "passkey_access_requested",
             json!({"authorized": authorized}),
         ),
+        TranslationRule(outcome) => {
+            telemetry::record("translation_rule_result", json!({"outcome": outcome}));
+        }
+        ScreenshotTray(outcome) => {
+            telemetry::record("screenshot_tray_action", json!({"outcome": outcome}))
+        }
         Translated(success) => {
             if !success {
                 hit("translations_failed");
