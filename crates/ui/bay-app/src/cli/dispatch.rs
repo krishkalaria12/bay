@@ -12,8 +12,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bay_runtime::control::{
     CallerKind, ControlError, ControlPostEffect, ControlReply, TabRuntimeFacts, UsageSnapshot,
-    check_command, dispatch_store_method, execute_apply, is_public_tab, is_public_window,
-    list_commands_json, reply_ok, resolve_public_space, resolve_public_window,
+    check_command, dispatch_store_method, execute_apply, is_public_tab, list_commands_json,
+    reply_ok, resolve_public_space, resolve_public_window,
 };
 use bay_runtime::library::doc::easel_url;
 use bay_runtime::prompts::dialog::ConfirmOptions;
@@ -87,18 +87,13 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         let facts = collect_runtime_facts(&shell, cx);
         let outcome = shell.update(cx, |shell, cx| {
             let res = execute_apply(&mut shell.store, &ctx.params, &facts);
-            if res.is_ok()
-                && !ctx
-                    .params
-                    .get("dryRun")
-                    .and_then(Value::as_bool)
-                    .unwrap_or(false)
-            {
+            if res.as_ref().is_ok_and(|out| out.committed) {
                 shell.changed(cx);
             }
             res
         });
         match outcome {
+            Ok(out) if !out.committed => ctx.ok(out.value),
             Ok(out) => {
                 super::events::on_store_changed(&shell, cx);
                 ctx.note_tabs(out.controlled_tabs, cx);
@@ -131,7 +126,11 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         return;
     }
 
-    // 4. Live engine history query (`history.search`).
+    // 4. Live engine history.
+    if ctx.method == "history.clear" {
+        dispatch_history_clear(ctx, shell, cx);
+        return;
+    }
     if ctx.method == "history.search" {
         dispatch_history_search(ctx, shell, cx);
         return;
@@ -371,57 +370,30 @@ fn dispatch_command_run(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut Ap
         )));
         return;
     }
-    let arg = str_opt(&ctx.params, "arg");
-    if arg.is_some() && !spec.accepts_arg {
-        ctx.err(ControlError::bad_request(format!(
-            "Command '{}' does not accept an argument.",
-            spec.name
-        )));
-        return;
-    }
-
-    let req_window = str_opt(&ctx.params, "windowId");
-    let req_tab = str_opt(&ctx.params, "tabId");
-    let resolved_window = {
-        let store = &shell.read(cx).store;
-        if let Some(tid) = req_tab {
-            let Some(tab) = store.tabs.get(tid).filter(|t| is_public_tab(store, t)) else {
-                ctx.err(ControlError::bad_request(format!(
-                    "No non-private tab '{tid}' exists."
-                )));
-                return;
-            };
-            let target_win = req_window.or_else(|| {
-                (!tab.window_id.is_empty() && is_public_window(store, &tab.window_id))
-                    .then_some(tab.window_id.as_str())
-            });
-            resolve_public_window(store, target_win)
-        } else {
-            resolve_public_window(store, req_window)
-        }
+    use bay_runtime::control::commands_policy::CommandTarget;
+    let command = match spec.decode(&ctx.params) {
+        Ok(command) => command,
+        Err(err) => return ctx.err(err),
     };
-    let window_id = match resolved_window {
-        Ok(w) => w,
-        Err(err) => {
-            ctx.err(err);
-            return;
-        }
+    let target = match CommandTarget::resolve(&shell.read(cx).store, &ctx.params) {
+        Ok(target) => target,
+        Err(err) => return ctx.err(err),
     };
-
-    let full_id = match arg {
-        Some(a) => format!("{}|{a}", spec.name),
-        None => spec.name.to_owned(),
-    };
-    let tab_to_activate = req_tab.map(str::to_owned);
-    shell.update(cx, |sh, cx| {
-        if let Some(tid) = tab_to_activate.as_deref() {
-            sh.store.activate(tid, Some(&window_id));
-            sh.changed(cx);
-        }
-        crate::commands::run_for_window(sh, &window_id, &full_id, cx);
+    let window_id = target.window();
+    let result = shell.update(cx, |sh, cx| {
+        target.activate(&mut sh.store)?;
+        let result = crate::commands::run_control(sh, window_id, command, cx);
+        sh.changed(cx);
+        result
     });
-    let active = shell.read(cx).store.active_tab_id(&window_id, None);
-    ctx.note_tabs(tab_to_activate.into_iter().chain(active), cx);
+    if let Err(err) = result {
+        return ctx.err(err);
+    }
+    let active = shell.read(cx).store.active_tab_id(window_id, None);
+    ctx.note_tabs(
+        target.tab().map(str::to_owned).into_iter().chain(active),
+        cx,
+    );
     ctx.ok(json!({
         "ok": true,
         "command": spec.name,
@@ -480,6 +452,40 @@ fn dispatch_space_delete(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut Ap
         update_store(&shell, cx, |b| b.delete_space(&space_id));
         ctx.ok(json!({ "deleted": true, "spaceId": space_id }));
     });
+}
+
+fn dispatch_history_clear(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
+    use bay_runtime::control::history_clear::ClearHistory;
+    let request = match ClearHistory::parse(&shell.read(cx).store, &ctx.params) {
+        Ok(request) => request,
+        Err(err) => return ctx.err(err),
+    };
+    let (tx, rx) = futures::channel::oneshot::channel();
+    request.start(|profile, types, since| {
+        bay_platform::privacy::clear_browsing_data(profile, types, since, move |ok| {
+            let _ = tx.send(ok);
+        });
+    });
+    cx.spawn(async move |cx| {
+        let cleared = rx.await.ok();
+        cx.update(|cx| {
+            let result = shell.update(cx, |sh, cx| {
+                let result = request.finish(&mut sh.store, cleared);
+                if result.is_ok() {
+                    sh.changed(cx);
+                }
+                result
+            });
+            if !ctx.active(&shell, cx) {
+                return ctx.err(ControlError::control_off());
+            }
+            match result {
+                Ok(value) => ctx.ok(value),
+                Err(err) => ctx.err(err),
+            }
+        });
+    })
+    .detach();
 }
 
 fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {

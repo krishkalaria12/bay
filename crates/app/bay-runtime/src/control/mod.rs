@@ -12,6 +12,7 @@ pub mod catalog;
 pub mod commands_policy;
 pub mod driving;
 pub mod events;
+pub mod history_clear;
 pub mod ops;
 pub mod pill;
 pub mod protocol;

@@ -838,3 +838,210 @@ fn native_sessions_do_not_claim_dry_runs_or_private_tabs() {
     .unwrap();
     assert!(out.controlled_tabs.is_empty());
 }
+
+#[test]
+fn apply_requires_boolean_preview_and_suppresses_all_preview_effects() {
+    for flag in [
+        None,
+        Some(json!(true)),
+        Some(json!(false)),
+        Some(json!("true")),
+        Some(Value::Null),
+        Some(json!(1)),
+    ] {
+        let mut b = test_browser();
+        let count = b.tabs.len();
+        let mut params = json!({"ops":[
+            {"op":"tabs.open","url":"https://example.org"},
+            {"op":"tabs.sleep","tabId":"$0"}
+        ]});
+        if let Some(value) = &flag {
+            params["dryRun"] = value.clone();
+        }
+        let wire = json!({"id":1,"method":"apply","params":params}).to_string();
+        let req = parse_request(wire.as_bytes()).unwrap();
+        let result = super::execute_apply(&mut b, &req.params, &Default::default());
+        if flag.as_ref().is_some_and(|v| !v.is_boolean()) {
+            assert_eq!(result.unwrap_err().code, "bad_request");
+            assert_eq!(b.tabs.len(), count);
+            continue;
+        }
+        let preview = flag == Some(json!(true));
+        let out = result.unwrap();
+        assert_eq!(out.committed, !preview);
+        assert_eq!(out.value["dryRun"], preview);
+        assert_eq!(out.effects.is_empty(), preview);
+        assert_eq!(out.controlled_tabs.is_empty(), preview);
+        assert_eq!(b.tabs.len(), count + usize::from(!preview));
+    }
+}
+
+#[test]
+fn reset_requires_explicit_scope_and_rolls_back_failed_batches() {
+    use super::{dispatch_store_method, execute_apply};
+
+    assert!(parse_request(br#"{"id":1,"method":"settings.reset","params":null}"#).is_err());
+    let mut b = test_browser();
+    let facts = Default::default();
+    b.update_settings([
+        ("batterySaver".to_owned(), json!(true)),
+        ("appearance".to_owned(), json!("dark")),
+        ("cliControl".to_owned(), json!(true)),
+    ]);
+    let before = b.settings.clone();
+    for params in [
+        Value::Null,
+        json!({"key":""}),
+        json!({"key":null}),
+        json!({"key":9}),
+        json!({"key":"missing"}),
+        json!({"kye":"batterySaver"}),
+        json!({"key":"batterySaver","extra":true}),
+    ] {
+        let err = dispatch_store_method(&mut b, "settings.reset", &params, &facts).unwrap_err();
+        assert_eq!(err.code, "bad_request");
+        assert_eq!(b.settings.0, before.0);
+        let batch = json!({"ops":[
+            {"op":"settings.reset","key":"appearance"},
+            {"op":"settings.reset","params":params}
+        ]});
+        assert_eq!(
+            execute_apply(&mut b, &batch, &facts).unwrap_err().code,
+            "bad_request"
+        );
+        assert_eq!(b.settings.0, before.0);
+    }
+    let mixed = json!({"ops":[{"op":"settings.reset","key":"batterySaver","params":{}}]});
+    assert!(execute_apply(&mut b, &mixed, &facts).is_err());
+    assert_eq!(b.settings.0, before.0);
+    for batched in [false, true] {
+        let mut store = b.clone();
+        let mut reset = |params: Value| {
+            if batched {
+                let batch = json!({"ops":[{"op":"settings.reset","params":params}]});
+                execute_apply(&mut store, &batch, &facts).unwrap().value["results"][0].clone()
+            } else {
+                dispatch_store_method(&mut store, "settings.reset", &params, &facts)
+                    .unwrap()
+                    .unwrap()
+                    .value
+            }
+        };
+        assert_eq!(
+            reset(json!({"key":"batterySaver"}))["reset"],
+            json!(["batterySaver"])
+        );
+        assert_eq!(store.settings.0["batterySaver"], false);
+        assert_eq!(store.settings.0["appearance"], "dark");
+        if batched {
+            execute_apply(
+                &mut store,
+                &json!({"ops":[{"op":"settings.reset"}]}),
+                &facts,
+            )
+            .unwrap();
+        } else {
+            dispatch_store_method(&mut store, "settings.reset", &json!({}), &facts).unwrap();
+        }
+        assert_ne!(store.settings.0["appearance"], "dark");
+        assert_eq!(store.settings.0["cliControl"], true);
+    }
+}
+
+#[test]
+fn sessions_claim_resolved_members_before_ungroup_or_separation() {
+    use super::{dispatch_store_method, execute_apply};
+
+    let mut b = test_browser();
+    let facts = Default::default();
+    let unrelated = b.tabs.keys().next().unwrap().clone();
+    let members: Vec<String> = (0..2)
+        .map(|i| {
+            let params = json!({"url":format!("https://{i}.example/")});
+            dispatch_store_method(&mut b, "tabs.open", &params, &facts)
+                .unwrap()
+                .unwrap()
+                .value["id"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    for (create, destroy, selector) in [
+        ("groups.create", "groups.ungroup", "groupId"),
+        ("splits.create", "splits.separate", "splitId"),
+        ("splits.create", "splits.separate", "both"),
+        ("splits.create", "splits.separate", "tabId"),
+    ] {
+        let mut store = b.clone();
+        let id = dispatch_store_method(&mut store, create, &json!({"tabIds":members}), &facts)
+            .unwrap()
+            .unwrap()
+            .value["id"]
+            .clone();
+        let params = match selector {
+            "groupId" => json!({"groupId":id}),
+            "splitId" => json!({"splitId":id}),
+            "both" => json!({"splitId":id,"tabId":unrelated}),
+            _ => json!({"tabId":members[0]}),
+        };
+        let op = json!({"op":destroy,"params":params});
+        let preview =
+            execute_apply(&mut store, &json!({"dryRun":true,"ops":[op]}), &facts).unwrap();
+        assert!(preview.controlled_tabs.is_empty());
+        let failed = json!({"ops":[op,{"op":"settings.reset","key":null}]});
+        assert!(execute_apply(&mut store, &failed, &facts).is_err());
+        let direct = dispatch_store_method(&mut store.clone(), destroy, &params, &facts)
+            .unwrap()
+            .unwrap();
+        assert_eq!(direct.controlled_tabs.len(), members.len());
+        assert!(members.iter().all(|id| direct.controlled_tabs.contains(id)));
+        let out = execute_apply(&mut store, &json!({"ops":[op]}), &facts).unwrap();
+        assert_eq!(out.controlled_tabs, direct.controlled_tabs);
+        let mut pill = ControlPillState::default();
+        pill.note_native_activity(1, None, 1.);
+        pill.note_tabs(1, out.controlled_tabs, &store);
+        assert_eq!(pill.sessions()[&1].tabs.len(), 2);
+    }
+}
+
+#[test]
+fn session_targets_follow_resolved_tabs_and_effects_only() {
+    use super::{ControlPostEffect, dispatch_store_method};
+
+    let mut b = test_browser();
+    let window = b.windows.keys().next().unwrap().clone();
+    let source = b.tabs.keys().next().unwrap().clone();
+    let mut run = |method: &str, params: Value| {
+        dispatch_store_method(&mut b, method, &params, &Default::default())
+            .unwrap()
+            .unwrap()
+    };
+    let duplicate = run("tabs.duplicate", json!({"tabId":source}));
+    let copy = duplicate.value["tab"]["id"].as_str().unwrap().to_owned();
+    let pair = [source.clone(), copy.clone()];
+    assert_eq!(duplicate.controlled_tabs, pair);
+    let zoom = run("tabs.update", json!({"tabId":copy,"zoom":1.25}));
+    assert_eq!(zoom.controlled_tabs.as_slice(), std::slice::from_ref(&copy));
+    assert_eq!(
+        zoom.effects,
+        [ControlPostEffect::SetTabZoom {
+            tab_id: copy,
+            zoom: 1.25
+        }]
+    );
+    let pin = run("tabs.pin", json!({"tabIds":pair,"pinned":true}));
+    assert_eq!(pin.controlled_tabs, pair);
+    let reload = run("tabs.reload", json!({"tabId":source}));
+    assert_eq!(
+        reload.controlled_tabs.as_slice(),
+        std::slice::from_ref(&source)
+    );
+    for method in ["tabs.list", "windows.focus"] {
+        let out = run(
+            method,
+            json!({"windowId":window,"tabId":source,"tabIds":pair}),
+        );
+        assert!(out.controlled_tabs.is_empty());
+    }
+}

@@ -353,7 +353,7 @@ impl Browser {
             space.follow_site = Some(follow);
         }
         if let Some(hours) = patch.clean_up_after_hours {
-            space.clean_up_after_hours = Some(hours.map(JsNumber));
+            space.clean_up_after_hours = hours.stored();
         }
         if let Some(folded) = patch.folded {
             space.folded = Some(folded);
@@ -516,6 +516,65 @@ impl Browser {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(try_from = "f64")]
+pub struct PositiveHours(f64);
+
+impl PositiveHours {
+    pub fn get(self) -> f64 {
+        self.0
+    }
+}
+
+impl TryFrom<f64> for PositiveHours {
+    type Error = &'static str;
+
+    fn try_from(hours: f64) -> Result<Self, Self::Error> {
+        if hours.is_finite() && hours > 0.0 {
+            Ok(Self(hours))
+        } else {
+            Err("expected a positive, finite number of hours")
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(
+    tag = "kind",
+    content = "hours",
+    rename_all = "camelCase",
+    deny_unknown_fields
+)]
+pub enum CleanupPolicy {
+    Inherit,
+    Never,
+    AfterHours(PositiveHours),
+}
+
+impl CleanupPolicy {
+    pub fn after_hours(hours: f64) -> Result<Self, &'static str> {
+        PositiveHours::try_from(hours).map(Self::AfterHours)
+    }
+
+    fn stored(self) -> Option<Option<JsNumber>> {
+        match self {
+            Self::Inherit => None,
+            Self::Never => Some(None),
+            Self::AfterHours(hours) => Some(Some(JsNumber(hours.0))),
+        }
+    }
+}
+
+impl Space {
+    pub fn cleanup_policy(&self) -> CleanupPolicy {
+        match self.clean_up_after_hours {
+            None => CleanupPolicy::Inherit,
+            Some(None) => CleanupPolicy::Never,
+            Some(Some(h)) => CleanupPolicy::after_hours(h.0).unwrap_or(CleanupPolicy::Inherit),
+        }
+    }
+}
+
 /// What `update_space` changes.
 #[derive(Clone, Debug, Default)]
 pub struct SpacePatch {
@@ -524,7 +583,7 @@ pub struct SpacePatch {
     pub icon: Option<String>,
     pub theme: Option<Option<SpaceTheme>>,
     pub follow_site: Option<bool>,
-    /// `Some(None)`: never.
-    pub clean_up_after_hours: Option<Option<f64>>,
+    /// Omit to leave unchanged. Inherit removes a saved override.
+    pub clean_up_after_hours: Option<CleanupPolicy>,
     pub folded: Option<bool>,
 }

@@ -213,7 +213,10 @@ pub fn parse_request(line: &[u8]) -> Result<Request, (Value, ControlError)> {
         ));
     };
     let params = match obj.remove("params") {
-        None | Some(Value::Null) => Value::Object(Map::new()),
+        None => Value::Object(Map::new()),
+        Some(Value::Null) if !matches!(method.as_str(), "settings.reset" | "history.clear") => {
+            Value::Object(Map::new())
+        }
         Some(mut params @ Value::Object(_)) => {
             normalize_whole_numbers(&mut params);
             params

@@ -7,9 +7,9 @@
 use std::collections::HashMap;
 
 use bay_state::Browser;
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 
-use super::ops::{ControlPostEffect, OpOutcome, dispatch_store_method};
+use super::ops::{ControlPostEffect, dispatch_store_method};
 use super::protocol::ControlError;
 use super::workspace::TabRuntimeFacts;
 
@@ -79,43 +79,63 @@ const ALLOWED_OPS: &[&str] = &[
     "workspace.cleanUp",
 ];
 
+#[derive(serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ApplyRequest {
+    pub ops: Vec<Value>,
+    #[serde(default)]
+    pub dry_run: bool,
+}
+
+impl ApplyRequest {
+    pub fn decode(params: &Value) -> Result<Self, ControlError> {
+        use serde::Deserialize;
+
+        if !params.is_object() {
+            return Err(ControlError::bad_request("apply requires an object."));
+        }
+        Self::deserialize(params)
+            .map_err(|err| ControlError::bad_request(format!("Invalid apply request: {err}")))
+    }
+}
+
+#[derive(Debug)]
+pub struct ApplyOutcome {
+    pub committed: bool,
+    pub value: Value,
+    pub effects: Vec<ControlPostEffect>,
+    pub controlled_tabs: Vec<String>,
+}
+
 /// Validates and atomically executes an `apply` request against `Browser`.
 pub fn execute_apply(
     b: &mut Browser,
     params: &Value,
     facts: &HashMap<String, TabRuntimeFacts>,
-) -> Result<OpOutcome, ControlError> {
-    let Some(ops) = params.get("ops").and_then(Value::as_array) else {
-        return Err(ControlError::bad_request(
-            "apply requires an 'ops' array of operations.",
-        ));
-    };
+) -> Result<ApplyOutcome, ControlError> {
+    let ApplyRequest { ops, dry_run } = ApplyRequest::decode(params)?;
     if ops.len() > MAX_APPLY_OPS {
         return Err(ControlError::bad_request(format!(
             "apply supports at most {MAX_APPLY_OPS} operations per call (got {}).",
             ops.len()
         )));
     }
-    let dry_run = params
-        .get("dryRun")
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-
     // Execute against a clone so any error at op #i leaves `b` completely untouched.
     let mut staged = b.clone();
     let mut results: Vec<Value> = Vec::with_capacity(ops.len());
     let mut controlled_tabs = Vec::new();
     let mut all_effects: Vec<ControlPostEffect> = Vec::new();
 
-    for (index, raw_op) in ops.iter().enumerate() {
-        let Some(obj) = raw_op.as_object() else {
+    for (index, raw_op) in ops.into_iter().enumerate() {
+        let Value::Object(mut obj) = raw_op else {
             return Err(ControlError::bad_request(format!(
                 "ops[{index}] must be a JSON object."
             )));
         };
-        let Some(op_name) = obj
-            .get("op")
-            .or_else(|| obj.get("method"))
+        let method = obj.remove("method");
+        let name = obj.remove("op").or(method);
+        let Some(op_name) = name
+            .as_ref()
             .and_then(Value::as_str)
             .filter(|s| !s.is_empty())
         else {
@@ -129,21 +149,20 @@ pub fn execute_apply(
             )));
         }
 
-        let mut op_params = if let Some(explicit) = obj.get("params") {
-            let Some(m) = explicit.as_object() else {
+        let mut op_params = if let Some(explicit) = obj.remove("params") {
+            if !explicit.is_object() {
                 return Err(ControlError::bad_request(format!(
                     "ops[{index}].params must be a JSON object."
                 )));
-            };
-            Value::Object(m.clone())
-        } else {
-            let mut stripped = Map::new();
-            for (k, v) in obj {
-                if k != "op" && k != "method" {
-                    stripped.insert(k.clone(), v.clone());
-                }
             }
-            Value::Object(stripped)
+            if op_name == "settings.reset" && !obj.is_empty() {
+                return Err(ControlError::bad_request(format!(
+                    "ops[{index}]: put all reset fields inside params."
+                )));
+            }
+            explicit
+        } else {
+            Value::Object(obj)
         };
 
         resolve_backrefs(&mut op_params, &results, index)?;
@@ -172,7 +191,8 @@ pub fn execute_apply(
         *b = staged;
     }
 
-    Ok(OpOutcome {
+    Ok(ApplyOutcome {
+        committed: !dry_run,
         controlled_tabs,
         value: json!({
             "applied": results.len(),

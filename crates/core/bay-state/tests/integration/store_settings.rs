@@ -215,3 +215,51 @@ fn custom_search_engines_are_checked_added_changed_and_removed() {
             .is_err()
     );
 }
+
+#[test]
+fn restore_salvages_engine_rules_and_last_valid_domain_wins() {
+    let settings = restore(json!({
+        "siteEngines": {
+            "example.com": "webkit", "broken.com": null, "number.org": 1,
+            "object.org": {}, "www.example.com": "chromium", "bad.example.com": false,
+            "example.net": "webkit", "bad host": "webkit"
+        },
+        "futureField": {"nested": [1,2]},
+    }));
+    assert_eq!(
+        settings.0["siteEngines"],
+        json!({"example.com":"chromium","example.net":"webkit"})
+    );
+    assert_eq!(settings.0["futureField"], json!({"nested":[1,2]}));
+    assert_eq!(Settings::restore(settings.0.clone()), settings);
+}
+
+#[test]
+fn managed_settings_have_decodable_defaults_and_explicit_sync_policy() {
+    for (key, default) in Settings::defaults() {
+        let setting = Settings::descriptor(key).unwrap();
+        assert_eq!(setting.decode(default).as_ref(), Some(default), "{key}");
+        if default.is_boolean() {
+            assert!(setting.decode(&json!("false")).is_none(), "{key}");
+        }
+    }
+    for key in bay_state::store::SYNCED_SETTINGS {
+        assert!(Settings::descriptor(key).unwrap().synced);
+    }
+    for key in ["scrollPictureInPicture", "rightDragNavigation"] {
+        let setting = Settings::descriptor(key).unwrap();
+        assert_eq!(setting.default, &json!(false));
+        assert!(!setting.synced);
+    }
+    for key in ["translationPairs", "pinShortcuts"] {
+        let setting = Settings::descriptor(key).unwrap();
+        assert_eq!(setting.default, &json!({}));
+        assert!(!setting.synced);
+    }
+    let hours = Settings::descriptor("cleanUpInactiveTabsAfterHours").unwrap();
+    assert_eq!(hours.decode(&Value::Null), Some(Value::Null));
+    assert_eq!(hours.decode(&json!(0.5)), Some(json!(0.5)));
+    for bad in [json!(-1), json!(0), json!("6"), json!(false)] {
+        assert!(hours.decode(&bad).is_none());
+    }
+}
