@@ -6,6 +6,7 @@ pub mod control;
 mod development;
 pub mod distribution;
 mod integrations;
+pub mod mods;
 mod page;
 mod portable;
 pub mod ui;
@@ -59,6 +60,8 @@ pub trait PluginHost: AppHost {
         cx: &mut App,
     ) -> Option<(PageView, gpui::NativeView)>;
     fn mutate(&self, args: Value, cx: &mut App) -> Answer;
+    /// Adds one to a diagnostics count, which only the app may send, and only with consent.
+    fn count(&self, event: &'static str);
 }
 type Desktop = Rc<dyn PluginHost>;
 
@@ -142,6 +145,7 @@ pub fn resource_root() -> Result<PathBuf, String> {
 
 pub fn shutdown() {
     development::stop();
+    mods::shutdown();
     recovery::clean_exit();
     let ids = MODEL.with_borrow(|m| m.running.keys().cloned().collect::<Vec<_>>());
     for id in ids {
@@ -262,7 +266,8 @@ fn removing(id: &str) -> bool {
 }
 
 fn start_one(manifest: Manifest, cx: &mut App) {
-    if removing(&manifest.id) {
+    // A mod has nothing to run; mods::refresh gives it its status.
+    if manifest.is_mod() || removing(&manifest.id) {
         return;
     }
     let id = manifest.id.clone();
@@ -384,7 +389,11 @@ pub fn reload(cx: &mut App) {
                         bay_runtime::plugin_catalog::installed(dir, &manifest.id)
                     }),
                     manifest: manifest.clone(),
-                    enabled: m.saved.enabled.get(&manifest.id) == Some(&true),
+                    enabled: if manifest.is_mod() {
+                        mods::enabled_in_prefs(&manifest.id)
+                    } else {
+                        m.saved.enabled.get(&manifest.id) == Some(&true)
+                    },
                     status: was
                         .filter(|w| w.manifest == *manifest)
                         .map_or(Status::Off, |w| w.status),
@@ -396,7 +405,8 @@ pub fn reload(cx: &mut App) {
         m.problems = problems;
         m.loaded = true;
     });
-    for manifest in manifests {
+    mods::refresh();
+    for manifest in manifests.into_iter().filter(|m| !m.is_mod()) {
         let (enabled, halted, live) = MODEL.with_borrow(|m| {
             (
                 m.saved.enabled.get(&manifest.id) == Some(&true),
@@ -427,7 +437,13 @@ pub fn reload(cx: &mut App) {
 }
 
 /// Starts the plugin service: its saved state, the sandboxes' messages, and the plugins that are on.
-pub fn start(desktop: Desktop, halted: bool, refresh_source: fn(&str, &mut App), cx: &mut App) {
+pub fn start(
+    desktop: Desktop,
+    halted: bool,
+    mods_halted: bool,
+    refresh_source: fn(&str, &mut App),
+    cx: &mut App,
+) {
     recovery::install(cx);
     set_plugin_sources(live_source);
     let observer = desktop.clone();
@@ -457,6 +473,7 @@ pub fn start(desktop: Desktop, halted: bool, refresh_source: fn(&str, &mut App),
         m.secret_jobs = secret_jobs;
         m.refresh_source = Some(refresh_source);
     });
+    mods::start(mods_halted);
     let (to, mut events) = mpsc::unbounded();
     services::subscribe("plugins", move |name, payload| {
         let _ = to.unbounded_send((name.to_owned(), payload));
@@ -750,6 +767,9 @@ pub fn set_enabled(id: &str, enabled: bool, cx: &mut App) {
     if removing(id) {
         return;
     }
+    if manifest_of(id).is_ok_and(|m| m.is_mod()) {
+        return mods::set_enabled(id, enabled, cx);
+    }
     if let Err(error) = change_saved(|saved| {
         saved.enabled.insert(id.to_owned(), enabled);
         Ok(())
@@ -787,6 +807,9 @@ pub fn delete(id: &str, cx: &mut App) {
     }) {
         eprintln!("bay: plugin {id} wasn't removed: {error}");
         return;
+    }
+    if manifest_of(id).is_ok_and(|m| m.is_mod()) {
+        mods::forget(id);
     }
     stop_one(id, Status::Off, None);
     let accounts = MODEL.with_borrow_mut(|m| {
@@ -1184,11 +1207,13 @@ pub async fn decide_link(link: Value, cx: &mut AsyncApp) -> Option<LinkDecision>
 /// What the service holds, for the harness: `{"app": "plugins"}`.
 pub fn describe() -> Value {
     let (tab_menu, bar) = (tab_menu_items().len(), bar_commands(true));
+    let mods = mods::describe();
     MODEL.with_borrow(|m| {
         json!({
             "halted": m.halted,
             "safeMode": recovery::safe_mode(),
             "nativeViews":ui::describe(),
+            "mods": mods,
             "loaded": m.loaded,
             "savedError": m.saved_error,
             "plugins": m.entries.iter().map(|e| json!({
@@ -1246,6 +1271,7 @@ pub fn dev(request: &Value, cx: &mut App) {
             request["on"].as_bool().unwrap_or(true),
             cx,
         )),
+        "mod" => mods::dev(request, &id, cx),
         "safeMode" => recovery::set_safe_mode(request["on"].as_bool().unwrap_or(true), cx),
         "catalogInstall" => distribution::select(&id, false, cx),
         "dev" => told(distribution::request("dev", &json!({"path":text("path")}), cx).map(|_| ())),
