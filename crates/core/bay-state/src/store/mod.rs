@@ -29,6 +29,7 @@ mod settings;
 mod shared;
 mod sidebar;
 mod sidebar_undo;
+mod space_copy;
 mod spaces;
 mod splits;
 mod synced;
@@ -86,6 +87,7 @@ pub use settings::{EngineInput, normalize_awake_site, site_from_input};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
 pub use sidebar::{Entry, SidebarEntries, StripEntry};
 pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
+pub use space_copy::SpaceCopyUndo;
 pub use spaces::{
     Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
     theme_of_color, unused_space_color, unused_space_look,
@@ -256,8 +258,10 @@ impl Settings {
         if self.default_space_id() == id {
             self.set("defaultSpaceId", fallback);
         }
-        if let Some(Value::Object(sites)) = self.0.get_mut("neverTranslateSites") {
-            sites.shift_remove(id);
+        for key in ["neverTranslateSites", "translationPairs"] {
+            if let Some(Value::Object(sites)) = self.0.get_mut(key) {
+                sites.shift_remove(id);
+            }
         }
         let to_space = |v: &Value, space: &str| {
             v.get("kind").and_then(Value::as_str) == Some("space")

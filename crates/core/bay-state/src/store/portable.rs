@@ -14,6 +14,10 @@ use crate::model::{PinnedFolder, SpaceTheme, SplitStack, SplitView, TabGroup};
 
 impl Browser {
     pub fn export_space_preview(&self, space_id: &str) -> Option<SpacePreview> {
+        self.export_portable(space_id, false)
+    }
+
+    pub(super) fn export_portable(&self, space_id: &str, pins_only: bool) -> Option<SpacePreview> {
         let space = self.spaces.get(space_id)?;
         if is_incognito_space(space_id) {
             return None;
@@ -75,6 +79,9 @@ impl Browser {
             } else {
                 tab.is_row().then_some(PinKind::Row)
             };
+            if pins_only && pin.is_none() {
+                continue;
+            }
             let url = if pin.is_some() {
                 tab.pinned_url.as_deref().unwrap_or(&tab.url)
             } else {
@@ -111,6 +118,11 @@ impl Browser {
             {
                 file.anchor_folder(i, target);
             }
+        }
+        if pins_only {
+            file.icon = None;
+            file.theme = None;
+            return file.preview(false, skipped);
         }
         for group in self.groups.values().filter(|g| g.space_id == space_id) {
             let members: Vec<_> = group

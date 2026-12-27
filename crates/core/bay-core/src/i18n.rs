@@ -106,7 +106,7 @@ pub fn match_locale(tag: Option<String>) -> String {
 }
 
 /// Resolve one label without copying a whole catalog for each keystroke.
-pub(crate) fn message<'a>(locale: &str, key: &'a str) -> &'a str {
+pub fn message<'a>(locale: &str, key: &'a str) -> &'a str {
     CATALOG
         .get(locale)
         .and_then(|messages| messages.get(key))

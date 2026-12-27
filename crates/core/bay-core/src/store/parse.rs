@@ -193,6 +193,9 @@ pub fn parse_preferences(saved: &Map<String, Value>) -> BrowserPreferences {
                 (!selectors.is_empty()).then_some((host, selectors))
             })
             .collect(),
+        translation_rules: get("translationRules")
+            .and_then(|rules| serde_json::from_value(rules.clone()).ok())
+            .unwrap_or_default(),
         site_settings: record(get("siteSettings"))
             .iter()
             .filter_map(|(host, setting)| {

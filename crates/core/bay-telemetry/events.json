@@ -44,6 +44,97 @@
         "terminated": "boolean"
       }
     },
+    "peek_find_result": {
+      "group": "Usage",
+      "line": "Whether Find in a link preview found a match, found none or was cancelled.",
+      "fields": {
+        "outcome": ["match", "empty", "cancelled"]
+      }
+    },
+    "widget_open_result": {
+      "group": "Usage",
+      "line": "Whether a synced tab from a widget opened, resumed, was stale or was locked.",
+      "fields": {
+        "outcome": ["resumed", "opened", "stale", "locked"]
+      }
+    },
+    "pin_shortcut_result": {
+      "group": "Usage",
+      "line": "Whether a keyboard shortcut focused a pin, was paused or conflicted with another shortcut.",
+      "fields": {
+        "outcome": ["focused", "paused", "conflict"]
+      }
+    },
+    "space_copy_result": {
+      "group": "Usage",
+      "line": "Whether copying a folder or Space succeeded, skipped items, was undone or failed.",
+      "fields": {
+        "outcome": ["created", "skipped", "undone", "failed"]
+      }
+    },
+    "control_stop_scope": {
+      "group": "Usage",
+      "line": "Whether disconnecting automation affected one session, all sessions or was unavailable.",
+      "fields": {
+        "outcome": ["one", "all", "unavailable"]
+      }
+    },
+    "translation_rule_result": {
+      "group": "Usage",
+      "line": "Whether an automatic translation rule applied, was excluded, was unsupported or was reversed.",
+      "fields": {
+        "outcome": ["applied", "excluded", "unsupported", "reverted"]
+      }
+    },
+    "highlight_jump_result": {
+      "group": "Usage",
+      "line": "Whether a jump from an article highlight succeeded, was out of date or had no text.",
+      "fields": {
+        "outcome": ["revealed", "stale", "empty"]
+      }
+    },
+    "download_activity_result": {
+      "group": "Usage",
+      "line": "Whether a download activity completed, was interrupted or was unavailable.",
+      "fields": {
+        "outcome": ["completed", "interrupted", "unavailable"]
+      }
+    },
+    "scroll_float_result": {
+      "group": "Usage",
+      "line": "Whether a video floated after scrolling, returned, was dismissed or was denied.",
+      "fields": {
+        "outcome": ["opened", "returned", "dismissed", "denied"]
+      }
+    },
+    "screenshot_tray_action": {
+      "group": "Usage",
+      "line": "Whether recent screenshots were enabled or disabled, or an item was dragged or hidden.",
+      "fields": {
+        "outcome": ["enabled", "dragged", "hidden", "disabled"]
+      }
+    },
+    "lookup_intent_result": {
+      "group": "Usage",
+      "line": "Whether an external lookup draft was displayed, empty or blocked.",
+      "fields": {
+        "outcome": ["presented", "empty", "blocked"]
+      }
+    },
+    "pointer_stroke_result": {
+      "group": "Usage",
+      "line": "Whether a pointer gesture navigated, showed the menu or was cancelled.",
+      "fields": {
+        "outcome": ["navigated", "menu", "cancelled"]
+      }
+    },
+    "source_compare_result": {
+      "group": "Usage",
+      "line": "Whether comparing sources opened a source, was cancelled or fell back to ordinary results.",
+      "fields": {
+        "outcome": ["opened_source", "cancelled", "fallback"]
+      }
+    },
     "browser_action": {
       "group": "Usage",
       "line": "Which Find options, site repairs and duplicate download choices you use, and how often you resume reading, jump to a page section, open or preview a selected address or undo a tab edit. Counts of link previews opened, kept, sent to the background or dismissed, commands run, site searches, synced tabs opened, tab jumps, recent tab picks, folder previews and download cues. Counts of tabs shared from their menu, tab group and batch edits, pin drops and returns, Space overviews, moves and routed links, previews parked or resumed, and split reorders, detachments and pane closes. Sharing includes counts of tab sleeps, wakes, Keep Awake choices, background loads, page recoveries, stopped pages and scroll corrections. Bay also counts Downloads lists cleared and put back, tab pairs, Wi-Fi sign-in requests, on-device and web translations, Markdown views, pull request status selections, add-on launches from search, hidden elements, layout edits, wallpaper color and grain changes, images and links dropped onto Easels, and imports and exports of Spaces and preferences. On phones it counts address edits, searches in a new tab, the address closed without going anywhere, how the tab view is opened and a Space is changed, pinned tabs opened from search, More opened in the menu, and closed or archived tabs brought back. It also counts settings opened from their search, browsing data cleared, recent pages opened and Essentials added on the start page, and removed list items put back. Nothing done in a private tab is counted.",

@@ -261,6 +261,29 @@ impl PhoneSync {
         )
     }
 
+    /// None means sync or tab sharing is off. An empty list means no other device is paired.
+    pub fn widget_groups(&self, now_ms: i64) -> Option<Vec<super::widget::WidgetGroup>> {
+        let spaces = self.store.spaces();
+        let reading = self.reading.get().is_some_and(|reading| reading.enabled());
+        let inner = lock(&self.inner);
+        let doc = &inner.joined.as_ref()?.doc;
+        doc.types
+            .tabs
+            .then(|| super::widget::project(doc, &spaces, now_ms, reading, None).0)
+    }
+
+    pub fn resolve_widget_tab(
+        &self,
+        key: &str,
+        now_ms: i64,
+    ) -> Option<super::widget::WidgetTarget> {
+        let spaces = self.store.spaces();
+        let reading = self.reading.get().is_some_and(|reading| reading.enabled());
+        let inner = lock(&self.inner);
+        let doc = &inner.joined.as_ref()?.doc;
+        super::widget::project(doc, &spaces, now_ms, reading, Some(key)).1
+    }
+
     pub fn observe(&self, observer: Arc<dyn SyncObserver>) {
         lock(&self.observers).push(observer);
     }

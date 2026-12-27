@@ -26,6 +26,7 @@ use super::{Action, TabClose, TabEdit};
 use crate::js::site_host;
 use crate::settings::transfer::{PreferencePlan, Snapshot};
 use crate::tab_trail::TabTrail;
+use crate::translation::{TranslationPlan, TranslationRules};
 
 /// Engines supply serialized URLs. Only fragments are local to the browser.
 /// Keep the query (including its order and signatures) byte-for-byte intact.
@@ -80,6 +81,7 @@ struct State {
     era: u64,
     data: BrowserData,
     trails: HashMap<(String, bool), TabTrail>,
+    private_translation: HashMap<String, TranslationRules>,
     revision: u64,
     saved_revision: u64,
     last_saved_bytes: usize,
@@ -122,6 +124,12 @@ impl State {
     }
 
     fn did_change(&mut self) {
+        self.private_translation
+            .retain(|id, _| self.data.all_tabs().any(|tab| tab.private && tab.id == *id));
+        self.data
+            .preferences
+            .translation_rules
+            .retain(|space, _| self.data.spaces.iter().any(|s| s.id == *space));
         super::pairs::focus(&mut self.data);
         self.record_visit();
         self.revision += 1;
@@ -341,6 +349,29 @@ fn save_if_changed(
 }
 
 impl BrowserStore {
+    /// Publish the copy only after its complete document has replaced the old
+    /// one. Acquire locks in the same order as the debounced writer and flush.
+    pub(super) fn write_copy<T>(
+        &self,
+        apply: impl FnOnce(&mut BrowserData) -> Option<T>,
+    ) -> Option<T> {
+        let (result, revision) = {
+            let _saving = lock(&self.saving);
+            let mut state = lock(&self.state);
+            let mut next = state.data.clone();
+            let result = apply(&mut next)?;
+            let bytes = serialize_document(&next, state.last_saved_bytes).ok()?;
+            crate::disk::replace_file(&self.file, &bytes).ok()?;
+            state.data = next;
+            state.did_change();
+            state.saved_revision = state.revision;
+            state.last_saved_bytes = bytes.len();
+            (result, state.revision)
+        };
+        self.changed(revision);
+        Some(result)
+    }
+
     /// Whether a site has a saved icon, without cloning the full favicons table.
     pub(crate) fn has_favicon(&self, host: &str) -> bool {
         lock(&self.state).data.favicons.contains_key(host)
@@ -351,6 +382,45 @@ impl BrowserStore {
             .context()
             .filter(|(_, private)| !private)
             .map(|(space, _)| space)
+    }
+
+    fn edit_translation(
+        &self,
+        tab_id: &str,
+        url: &str,
+        edit: impl FnOnce(&mut TranslationRules) -> bool,
+    ) -> bool {
+        let revision = {
+            let mut state = lock(&self.state);
+            let Some((private, space)) = state
+                .data
+                .all_tabs()
+                .find(|t| t.id == tab_id && t.url == url)
+                .map(|t| (t.private, t.space_id.clone()))
+            else {
+                return false;
+            };
+            if crate::translation::site_of(url).is_empty() {
+                return false;
+            }
+            let (map, key) = if private {
+                (&mut state.private_translation, tab_id.to_owned())
+            } else {
+                (&mut state.data.preferences.translation_rules, space)
+            };
+            let rules = map.entry(key.clone()).or_default();
+            let changed = edit(rules);
+            if rules.pairs.is_empty() && rules.excluded_sites.is_empty() {
+                map.remove(&key);
+            }
+            if !changed {
+                return false;
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
     }
 
     fn changed(&self, revision: u64) {
@@ -438,6 +508,7 @@ impl BrowserStore {
             saved_revision: 0,
             last_saved_bytes: 0,
             trails: HashMap::new(),
+            private_translation: HashMap::new(),
         };
         state.record_visit();
         let state = Arc::new(Mutex::new(state));
@@ -992,6 +1063,46 @@ impl BrowserStore {
         };
         self.changed(revision);
         true
+    }
+
+    pub fn translation_plan(
+        &self,
+        tab_id: &str,
+        url: &str,
+        source: &str,
+        installed_target: Option<String>,
+    ) -> TranslationPlan {
+        let state = lock(&self.state);
+        let Some(tab) = state
+            .data
+            .all_tabs()
+            .find(|t| t.id == tab_id && t.url == url)
+        else {
+            return TranslationPlan::default();
+        };
+        let rules = if tab.private {
+            state.private_translation.get(tab_id)
+        } else {
+            state.data.preferences.translation_rules.get(&tab.space_id)
+        };
+        rules.map_or_else(TranslationPlan::default, |r| {
+            r.plan(url, source, installed_target.as_deref())
+        })
+    }
+
+    pub fn set_translation_pair(
+        &self,
+        tab_id: &str,
+        url: &str,
+        source: &str,
+        target: &str,
+        enabled: bool,
+    ) -> bool {
+        self.edit_translation(tab_id, url, |rules| rules.set_pair(source, target, enabled))
+    }
+
+    pub fn set_translation_excluded(&self, tab_id: &str, url: &str, excluded: bool) -> bool {
+        self.edit_translation(tab_id, url, |rules| rules.set_excluded(url, excluded))
     }
 
     pub fn preferences(&self) -> BrowserPreferences {
@@ -1694,6 +1805,68 @@ mod tests {
             },
         }));
         assert_eq!(store.preferences().start_page_after_hours, None);
+    }
+
+    #[test]
+    fn translation_choices_survive_sleep_and_restart_but_private_rules_end_at_close() {
+        let dir = temp_dir("translation");
+        let open = || BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 5);
+        let store = open();
+        let url = "https://example.com/news";
+        let add = |id: &str, private| {
+            assert!(store.dispatch(Action::NewTab {
+                tab: BrowserTab {
+                    private,
+                    ..tab(id, url)
+                },
+                background: false,
+            }));
+        };
+        add("reading", false);
+        add("one", true);
+        add("two", true);
+        assert!(store.set_translation_pair("reading", url, "es", "en", true));
+        assert!(
+            !store
+                .translation_plan("one", url, "es", Some("en".into()))
+                .apply
+        );
+        assert!(store.set_translation_pair("one", url, "es", "de", true));
+        assert!(
+            store
+                .translation_plan("one", url, "es", Some("de".into()))
+                .apply
+        );
+        assert!(
+            !store
+                .translation_plan("two", url, "es", Some("de".into()))
+                .apply
+        );
+        assert!(store.set_translation_excluded("one", url, true));
+        assert!(store.translation_plan("one", url, "", None).excluded);
+        assert!(!store.set_translation_excluded("reading", "https://other.test/", true));
+        assert!(
+            !store
+                .translation_plan("reading", "https://other.test/", "es", Some("en".into()))
+                .apply
+        );
+        store.flush().unwrap();
+        let reopened = open();
+        assert!(
+            reopened
+                .translation_plan("reading", url, "es", Some("en".into()))
+                .apply
+        );
+        assert!(store.dispatch(Action::CloseTab {
+            id: "one".into(),
+            now: 10,
+            fallback: tab("fallback", ""),
+        }));
+        add("one", true);
+        assert_eq!(
+            store.translation_plan("one", url, "es", None),
+            TranslationPlan::default()
+        );
     }
 
     #[test]

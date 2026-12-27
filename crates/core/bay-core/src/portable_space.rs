@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use url::Url;
 
 pub const MAX_BYTES: usize = 2 * 1024 * 1024;
-const MAX_ITEMS: usize = 1000;
+pub(crate) const MAX_ITEMS: usize = 1000;
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct PortableSpace {

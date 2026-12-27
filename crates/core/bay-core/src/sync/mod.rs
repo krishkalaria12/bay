@@ -12,6 +12,7 @@ pub mod scope;
 pub mod service;
 pub mod tab_search;
 pub mod transport;
+mod widget;
 
 #[cfg(test)]
 mod scope_tests;

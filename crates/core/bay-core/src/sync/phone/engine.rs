@@ -602,12 +602,15 @@ pub fn remote_tabs(doc: &SyncDoc) -> Vec<RemoteTabs> {
 }
 
 pub fn space_tabs(doc: &SyncDoc, space: &str) -> Vec<RemoteTabs> {
-    let profile = match &doc.spaces {
+    profile_tabs(doc, space_profile(doc, space))
+}
+
+pub(crate) fn space_profile<'a>(doc: &'a SyncDoc, space: &str) -> Option<&'a String> {
+    match &doc.spaces {
         Some(links) => links.get(space),
         None if space == PERSONAL_SPACE_ID => doc.profile.as_ref(),
         None => None,
-    };
-    profile_tabs(doc, profile)
+    }
 }
 
 fn profile_tabs(doc: &SyncDoc, profile: Option<&String>) -> Vec<RemoteTabs> {
