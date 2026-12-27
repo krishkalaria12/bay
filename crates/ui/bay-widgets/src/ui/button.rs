@@ -137,8 +137,8 @@ impl Button {
     }
 
     /// How wide it is, for what has to be placed before it's drawn.
-    pub fn width(&self, cx: &App) -> f32 {
-        let mut font = gpui::font(crate::tokens::ui_font());
+    pub fn width(&self, window: &Window) -> f32 {
+        let mut font = window.text_style().font();
         font.weight = gpui::FontWeight(f32::from(TextRole::Label.weight()));
         let run = gpui::TextRun {
             len: self.title.len(),
@@ -148,7 +148,7 @@ impl Button {
             underline: None,
             strikethrough: None,
         };
-        let title = gpui::WindowTextSystem::new(cx.text_system().clone()).shape_line(
+        let title = window.text_system().shape_line(
             self.title.clone(),
             px(TextRole::Label.size()),
             &[run],

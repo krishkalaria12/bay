@@ -34,6 +34,12 @@ pub fn theme_tooltips(theme: &Theme, window: &Window, cx: &App) {
     });
 }
 
+/// The accent a mod asked for in the window, for what's drawn without the window's roles.
+pub(crate) fn own_accent(window: &Window) -> Option<bay_theme::Rgba> {
+    let id = window.window_handle().window_id();
+    THEMES.with_borrow(|themes| themes.get(&id)?.own_accent())
+}
+
 /// The window's theme, or a neutral one in its appearance when it gave none.
 fn theme_of(window: &Window) -> Theme {
     let id = window.window_handle().window_id();

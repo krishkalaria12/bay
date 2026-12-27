@@ -17,7 +17,7 @@ use std::time::Duration;
 use bay_runtime::site::controls::{self as model, Blocker, SecurityInfo, SiteSettings, origin_of};
 use bay_runtime::site::{Popover, Reaction, SiteTabs};
 use bay_theme::Theme;
-use gpui::{AnyElement, App, Context, Entity, Global};
+use gpui::{AnyElement, App, Context, Entity, Global, Window};
 use serde_json::{Value, json};
 
 use crate::app::Shell;
@@ -143,6 +143,12 @@ pub fn tab(tab_id: &str, cx: &App) -> bay_runtime::site::TabSite {
         .unwrap_or_default()
 }
 
+/// How far the tab's page is zoomed; 1 is its own size.
+fn zoom_of(b: &bay_state::Browser, tab_id: &str) -> f64 {
+    let zoom = b.tabs.get(tab_id).map_or(1., |t| t.zoom.0);
+    if zoom > 0. { zoom } else { 1. }
+}
+
 /// What the page's pane shows over it: Site Controls or the zoom bubble (in the toolbar's layout), the selection's bar
 /// and a held link's card. `area`: the page's size; `side`: where a popover lines up (right of the toolbar's end, or
 /// left at the address's start).
@@ -152,14 +158,13 @@ pub fn page_layer(
     tab_id: &str,
     area: (f64, f64),
     side: PopoverSide,
+    window: &Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Vec<AnyElement> {
-    let shell = view.shell.read(cx);
-    let zoom = shell.store.tabs.get(tab_id).map_or(1., |t| t.zoom.0);
-    let zoom = if zoom > 0. { zoom } else { 1. };
+    let zoom = zoom_of(&view.shell.read(cx).store, tab_id);
     let site = tab(tab_id, cx);
     let mut out = Vec::new();
-    out.extend(selection::bar(view, theme, tab_id, &site, zoom, area, cx));
+    out.extend(selection::bar(view, theme, tab_id, &site, area, window, cx));
     out.extend(preview::card(view, theme, tab_id, &site, zoom, area, cx));
     match site.popover {
         Some(Popover::SiteControls) if !side.in_sidebar => out.extend(controls::in_page(

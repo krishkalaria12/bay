@@ -76,9 +76,14 @@ pub fn ink(c: bay_theme::Rgba) -> gpui::Rgba {
 
 /// Sets an element's text to a role's size, line and weight.
 pub fn typed<E: Styled>(element: E, role: TextRole) -> E {
+    typed_larger(element, role, 0.)
+}
+
+/// `typed`, with `step` points added to the size and the line.
+pub fn typed_larger<E: Styled>(element: E, role: TextRole, step: f32) -> E {
     element
-        .text_size(px(role.size()))
-        .line_height(px(role.line()))
+        .text_size(px(role.size() + step))
+        .line_height(px(role.line() + step))
         .font_weight(FontWeight(f32::from(role.weight())))
 }
 
