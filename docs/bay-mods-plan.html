@@ -1715,8 +1715,17 @@ scripts/agent/locked cargo -- .githooks/pre-push</pre>
           screens and reports nothing. Light, dark and compact windows were looked at with all four on. Scrolling and switching tabs in a sidebar of 300 took
           5.4 ms of CPU a frame without mods and 5.5 ms with all four in a development build, which is inside the spread of the runs.
         </p>
+        <h3>After the first version</h3>
+        <p>
+          Mods also set a window’s font, accent color and colors, and the size of the sidebar’s text. Nord, Catppuccin, Paper and Terminal come with Bay and
+          combine them. Settings &gt; Appearance has an interface font of its own.
+        </p>
         <h3>Known gaps</h3>
         <ul>
+          <li>
+            <strong>Fonts.</strong> Websites, code and system menus keep their fonts. A family that isn’t installed falls back to the interface font, and
+            Settings says so. Windows has no rounded system font.
+          </li>
           <li>
             <strong>Corners.</strong> The radius reaches tab and folder rows, the space’s title and split rows. Live folder items, files, the copy being dragged
             and menus keep Bay’s corners.
@@ -1724,7 +1733,7 @@ scripts/agent/locked cargo -- .githooks/pre-push</pre>
           <li><strong>Reach.</strong> Top tabs, small windows and Incognito windows are left out. There are no per-Space choices and the list doesn’t sync.</li>
           <li>
             <strong>Hosts.</strong> The integration scenario and the pictures ran on macOS. Windows and Linux share the resolver, Settings and rows, and still
-            need the scenario, a look at the four styles and the frame times. The picture of the selected Essential in its icon’s colors is only on the Mac.
+            need the scenario, a look at the bundled styles and the frame times. The picture of the selected Essential in its icon’s colors is only on the Mac.
           </li>
           <li>
             <strong>Authoring.</strong> <code>bay plugins dev</code> doesn’t watch a mod’s folder and the signed catalog has no mods. Add the folder again to
