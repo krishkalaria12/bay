@@ -15,7 +15,7 @@ interface Props {
 }
 
 const { number, label, lines, lead, id } = Astro.props;
-const starts = lines.map((_, i) => lines.slice(0, i).join(" ").split(" ").filter(Boolean).length);
+const heading = lines.map((line, i) => ({ line, start: lines.slice(0, i).join(" ").split(" ").filter(Boolean).length }));
 ---
 
 <header data-page-hero class="bay-container pt-[clamp(120px,14vw,184px)]">
@@ -27,7 +27,7 @@ const starts = lines.map((_, i) => lines.slice(0, i).join(" ").split(" ").filter
       <h1 id={id} data-hold="title" class="display-l text-ink">
         <span class="sr-only">{lines.join(" ")}</span>
         <span aria-hidden="true">
-          {lines.map((line, i) => [i > 0 && <br />, <Rise text={line} start={starts[i]} />])}
+          {heading.map(({ line, start }, i) => [i > 0 && <br />, <Rise text={line} start={start} />])}
         </span>
       </h1>
       {lead && (

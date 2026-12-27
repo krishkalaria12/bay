@@ -47,7 +47,7 @@ export async function dashboard(request: Request, env: Env): Promise<Response> {
     });
   }
   const file = /^\/dash\/files\/(FB-[A-F0-9]{16})\/([a-zA-Z0-9][a-zA-Z0-9_.-]{0,79})$/.exec(url.pathname);
-  if (file) {
+  if (file?.[1] && file[2]) {
     const [, id, name] = file;
     const bytes = await env.DB.prepare(`SELECT a.value->>'$.bytes' AS bytes FROM feedback f,json_each(f.attachments) a
       WHERE f.id=? AND f.completed_at > ? AND a.value->>'$.name'=?`)
@@ -73,7 +73,11 @@ export async function dashboard(request: Request, env: Env): Promise<Response> {
   }
   try {
     const { results, meta } = await query.all();
-    if (name === "capacity") Object.assign(results[0], { database_mb: Math.ceil(meta.size_after / 1_000_000), limit_mb: 500 });
+    if (name === "capacity") {
+      const [capacity] = results;
+      if (!capacity) return error(503);
+      Object.assign(capacity, { database_mb: Math.ceil(meta.size_after / 1_000_000), limit_mb: 500 });
+    }
     return Response.json(results, { headers });
   } catch {
     return error(503);

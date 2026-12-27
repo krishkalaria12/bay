@@ -409,7 +409,7 @@ function Side({ t, left, version, on, note, children }: { t: number; left: numbe
   return (
     <div style={{ position: "absolute", left, top: 150, width: 560, opacity: show, transform: `translateY(${(1 - show) * 30}px)` }}>
       <div style={{ marginBottom: 20 }}>
-        <Pill on={on}>{version}</Pill>
+        <Pill on={on ?? false}>{version}</Pill>
       </div>
       {children}
       <Hand t={t} at={30} size={38} tilt={on ? -3 : 2} style={{ left: 10, top: 735 }}>
