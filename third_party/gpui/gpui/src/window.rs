@@ -1694,6 +1694,7 @@ pub struct Window {
     text_system: Rc<WindowTextSystem>,
     glyph_cache: WindowGlyphCache,
     text_rendering_mode: Rc<Cell<TextRenderingMode>>,
+    font_family: Option<SharedString>,
     rem_size: Pixels,
     /// The stack of override values for the window's rem size.
     ///
@@ -2999,6 +3000,7 @@ impl Window {
             text_system,
             glyph_cache: WindowGlyphCache::new(),
             text_rendering_mode: cx.text_rendering_mode.clone(),
+            font_family: None,
             rem_size: px(16.),
             rem_size_override_stack: SmallVec::new(),
             viewport_size: content_size,
@@ -3504,10 +3506,19 @@ impl Window {
     /// The current text style. Which is composed of all the style refinements provided to `with_text_style`.
     pub fn text_style(&self) -> TextStyle {
         let mut style = TextStyle::default();
+        if let Some(family) = &self.font_family {
+            style.font_family = family.clone();
+        }
         for refinement in &self.text_style_stack {
             style.refine(refinement);
         }
         style
+    }
+
+    /// Sets the family of text that names none, in place of the system's. Set it before the frame's elements are
+    /// laid out: as the root view renders.
+    pub fn set_font_family(&mut self, family: Option<SharedString>) {
+        self.font_family = family;
     }
 
     /// Check if the platform window is maximized.
