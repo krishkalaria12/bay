@@ -1276,7 +1276,7 @@ fn prop_1_9_tab_cleanup_protection_invariant() {
             b.update_space(
                 DEFAULT_SPACE_ID,
                 SpacePatch {
-                    clean_up_after_hours: Some(None),
+                    clean_up_after_hours: Some(bay_state::store::CleanupPolicy::Never),
                     ..Default::default()
                 },
             );

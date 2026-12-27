@@ -69,7 +69,7 @@ export class Clip {
 
   async close() {
     await this.samples?.return();
-    this.samples = undefined;
+    delete this.samples;
     this.plates.clear();
   }
 

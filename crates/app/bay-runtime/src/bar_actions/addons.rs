@@ -2,7 +2,7 @@
 use super::BarAction;
 use crate::extensions::{ActionContext, ActionState, Extension};
 use crate::plugin_host::source_id;
-use bay_plugins::manifest::{Manifest, ToolbarButton};
+use bay_plugins::manifest::{Manifest, ToolbarButton, ToolbarTarget};
 
 /// A row belongs to the page and set of contributions that supplied it. Check again after
 /// dismissing the palette, since dispatch runs on the next turn.
@@ -96,7 +96,7 @@ pub fn plugin(
     let mut rows = Vec::new();
     for button in &contributions.toolbar {
         let mut keywords = vec![manifest.name.clone(), button.title.clone()];
-        if let Some(id) = &button.command {
+        if let ToolbarTarget::Command(id) = &button.target {
             let Some(command) = contributions
                 .commands
                 .iter()
@@ -122,7 +122,7 @@ pub fn plugin(
             || contributions
                 .toolbar
                 .iter()
-                .any(|b| b.command.as_ref() == Some(&command.id))
+                .any(|b| matches!(&b.target, ToolbarTarget::Command(id) if id == &command.id))
         {
             continue;
         }

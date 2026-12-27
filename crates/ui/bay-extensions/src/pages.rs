@@ -62,8 +62,12 @@ pub fn page_event(token: u64, name: &str, json: &str, cx: &mut App) -> bool {
     }) else {
         return true;
     };
-    let payload: Value = serde_json::from_str(json).unwrap_or_default();
-    let event = bay_runtime::PageEvent::parse(name, &payload);
+    let Ok(payload) = serde_json::from_str::<Value>(json) else {
+        return true;
+    };
+    let Some(event) = bay_runtime::PageEvent::parse(name, &payload) else {
+        return true;
+    };
     // The host is in its update: the page's work runs after it.
     cx.defer(move |cx| extension_page_event(&key, event, cx));
     true

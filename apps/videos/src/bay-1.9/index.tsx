@@ -44,7 +44,7 @@ class Reel {
     const ctx = canvas.getContext("2d", { alpha: false })!;
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.imageSmoothingQuality = "high";
-    const travel = [
+    const travel: [number, number][] = [
       [3.47, 3.95],
       [4.03, 4.49],
       [5.25, 5.66],

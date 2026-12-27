@@ -60,13 +60,43 @@ pub struct Setting {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// "text", "secret" (kept in the system's keychain), "toggle" or "choice".
-    #[serde(rename = "type")]
-    pub kind: String,
-    /// The value before the person sets one; null for a secret.
-    pub default: Value,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<SettingOption>,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum SettingKind {
+    Text {
+        default: String,
+    },
+    // Unit preserves the explicit null default on the native bridge.
+    Secret {
+        default: (),
+    },
+    Toggle {
+        default: bool,
+    },
+    Choice {
+        default: String,
+        options: Vec<SettingOption>,
+    },
+}
+
+impl Setting {
+    pub fn is_secret(&self) -> bool {
+        matches!(self.kind, SettingKind::Secret { .. })
+    }
+
+    pub fn default_value(&self) -> Value {
+        match &self.kind {
+            SettingKind::Text { default } | SettingKind::Choice { default, .. } => {
+                Value::String(default.clone())
+            }
+            SettingKind::Secret { .. } => Value::Null,
+            SettingKind::Toggle { default } => Value::Bool(*default),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -103,11 +133,15 @@ pub struct ToolbarButton {
     pub id: String,
     pub title: String,
     pub icon: String,
-    /// What a click does: run a command, or open a sidebar view. Exactly one is set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub view: Option<String>,
+    #[serde(flatten)]
+    pub target: ToolbarTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolbarTarget {
+    Command(String),
+    View(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -501,13 +535,13 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
     };
     let kind = s.required("type", 10)?;
     let default = value.get("default").cloned().unwrap_or(Value::Null);
-    let mut options = Vec::new();
-
-    let default = match kind.as_str() {
-        "text" => match default {
-            Value::Null => Value::String(String::new()),
-            Value::String(text) if text.chars().count() <= 4096 => Value::String(text),
-            _ => return refuse(format!("{}’s default isn’t text", s.what)),
+    let kind = match kind.as_str() {
+        "text" => SettingKind::Text {
+            default: match default {
+                Value::Null => String::new(),
+                Value::String(text) if text.chars().count() <= 4096 => text,
+                _ => return refuse(format!("{}’s default isn’t text", s.what)),
+            },
         },
         "secret" => {
             if !default.is_null() {
@@ -516,14 +550,17 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
                     s.what
                 ));
             }
-            Value::Null
+            SettingKind::Secret { default: () }
         }
-        "toggle" => match default {
-            Value::Null => Value::Bool(false),
-            Value::Bool(on) => Value::Bool(on),
-            _ => return refuse(format!("{}’s default isn’t true or false", s.what)),
+        "toggle" => SettingKind::Toggle {
+            default: match default {
+                Value::Null => false,
+                Value::Bool(on) => on,
+                _ => return refuse(format!("{}’s default isn’t true or false", s.what)),
+            },
         },
         "choice" => {
+            let mut options = Vec::new();
             for (i, option) in s.list("options", MAX_ITEMS)?.iter().enumerate() {
                 let o = Fields::new(option, format!("{}’s option {}", s.what, i + 1))?;
                 o.only(&["value", "title"])?;
@@ -536,13 +573,12 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
                 return refuse(format!("{} is a choice with no options", s.what));
             }
             unique(options.iter().map(|o| &o.value), "options")?;
-            match default {
-                Value::Null => Value::String(options[0].value.clone()),
-                Value::String(choice) if options.iter().any(|o| o.value == choice) => {
-                    Value::String(choice)
-                }
+            let default = match default {
+                Value::Null => options[0].value.clone(),
+                Value::String(choice) if options.iter().any(|o| o.value == choice) => choice,
                 _ => return refuse(format!("{}’s default isn’t one of its options", s.what)),
-            }
+            };
+            SettingKind::Choice { default, options }
         }
         other => {
             return refuse(format!(
@@ -557,8 +593,6 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
         description: s.text("description", 300)?,
         key,
         kind,
-        default,
-        options,
     })
 }
 
@@ -600,13 +634,13 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         });
     }
     unique(out.commands.iter().map(|c| &c.id), "commands")?;
-    let command = |id: &Option<String>, what: &str| -> Result<(), Refusal> {
-        match id {
-            Some(id) if !out.commands.iter().any(|c| &c.id == id) => refuse(format!(
+    let command = |id: &str, what: &str| -> Result<(), Refusal> {
+        if !out.commands.iter().any(|c| c.id == id) {
+            return refuse(format!(
                 "{what} runs the command “{id}”, which the plugin doesn’t add"
-            )),
-            _ => Ok(()),
+            ));
         }
+        Ok(())
     };
 
     for (i, view) in c.list("sidebarViews", MAX_ITEMS)?.iter().enumerate() {
@@ -625,24 +659,27 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         let f = Fields::new(button, format!("Toolbar button {}", i + 1))?;
         f.only(&["id", "title", "icon", "command", "view"])?;
         let (cmd, view) = (f.text("command", 40)?, f.text("view", 40)?);
-        if cmd.is_some() == view.is_some() {
-            return refuse(format!("{} needs a command or a view, not both", f.what));
-        }
-        command(&cmd, &f.what)?;
-        if let Some(view) = &view
-            && !out.sidebar_views.iter().any(|v| &v.id == view)
-        {
-            return refuse(format!(
-                "{} opens the view “{view}”, which the plugin doesn’t add",
-                f.what
-            ));
-        }
+        let target = match (cmd, view) {
+            (Some(id), None) => {
+                command(&id, &f.what)?;
+                ToolbarTarget::Command(id)
+            }
+            (None, Some(view)) => {
+                if !out.sidebar_views.iter().any(|v| v.id == view) {
+                    return refuse(format!(
+                        "{} opens the view “{view}”, which the plugin doesn’t add",
+                        f.what
+                    ));
+                }
+                ToolbarTarget::View(view)
+            }
+            _ => return refuse(format!("{} needs a command or a view, not both", f.what)),
+        };
         toolbar.push(ToolbarButton {
             id: f.id()?,
             title: f.required("title", 60)?,
             icon: f.icon("puzzlepiece.extension")?,
-            command: cmd,
-            view,
+            target,
         });
     }
     unique(toolbar.iter().map(|b| &b.id), "toolbar buttons")?;
@@ -652,7 +689,7 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         let f = Fields::new(item, format!("Tab menu item {}", i + 1))?;
         f.only(&["id", "title", "command"])?;
         let cmd = f.required("command", 40)?;
-        command(&Some(cmd.clone()), &f.what)?;
+        command(&cmd, &f.what)?;
         tab_menu.push(MenuItem {
             id: f.id()?,
             title: f.required("title", 60)?,
@@ -775,6 +812,40 @@ mod tests {
     }
 
     #[test]
+    fn sdk_manifest_examples_match_validation_and_native_wire_shape() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../packages/plugin-sdk/manifest-fixtures.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let result = check(&manifest(case["fields"].clone()));
+            if let Some(expected) = case["error"].as_str() {
+                let message = result.unwrap_err().0;
+                assert!(message.contains(expected), "{message}");
+                continue;
+            }
+            let checked = serde_json::to_value(result.unwrap()).unwrap();
+            let mut fields = case["fields"].clone();
+            for (setting, default) in fields["settings"].as_array_mut().unwrap().iter_mut().zip([
+                Value::Null,
+                json!(false),
+                json!(""),
+                json!("a"),
+            ]) {
+                setting["default"] = default;
+            }
+            assert_eq!(checked["settings"], fields["settings"]);
+            for button in fields["contributes"]["toolbar"].as_array_mut().unwrap() {
+                button["icon"] = json!("puzzlepiece.extension");
+            }
+            assert_eq!(
+                checked["contributes"]["toolbar"],
+                fields["contributes"]["toolbar"]
+            );
+        }
+    }
+
+    #[test]
     fn settings_have_defaults_and_secrets_have_none() {
         let m = check(&manifest(json!({ "settings": [
             { "key": "token", "title": "Token", "type": "secret" },
@@ -784,7 +855,7 @@ mod tests {
         ] })))
         .unwrap();
 
-        let defaults: Vec<_> = m.settings.iter().map(|s| s.default.clone()).collect();
+        let defaults: Vec<_> = m.settings.iter().map(Setting::default_value).collect();
         assert_eq!(
             defaults,
             vec![Value::Null, json!(""), json!(false), json!("b")]

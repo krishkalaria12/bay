@@ -5,7 +5,9 @@ use crate::support;
 
 use bay_state::Browser;
 use bay_state::model::{SplitView, Tab, TabGroup};
-use bay_state::store::{CreateWindow, NewTab, SpacePatch, TabLive, TabPatch, TabTidyPlan};
+use bay_state::store::{
+    CleanupPolicy, CreateWindow, NewTab, SpacePatch, TabLive, TabPatch, TabTidyPlan,
+};
 use indexmap::IndexMap;
 use serde_json::json;
 use support::browser;
@@ -90,7 +92,9 @@ fn the_automatic_clean_up_reaches_the_spaces_a_window_isnt_showing() {
 fn a_spaces_own_time_overrides_the_apps_and_never_keeps_its_tabs() {
     let (mut b, personal, work, w) = setup(30.0);
     let hours = |h: Option<f64>| SpacePatch {
-        clean_up_after_hours: Some(h),
+        clean_up_after_hours: Some(h.map_or(CleanupPolicy::Never, |h| {
+            CleanupPolicy::after_hours(h).unwrap()
+        })),
         ..Default::default()
     };
     b.update_space(&personal, hours(Some(168.0)));
@@ -518,4 +522,53 @@ fn a_private_windows_site_mute_is_its_own_and_goes_with_it() {
     );
     b.close_window(&p);
     assert!(b.private_site_mutes.is_empty());
+}
+
+#[test]
+fn cleanup_transitions_survive_reload_and_only_inheritance_tracks_the_default() {
+    let policies = [
+        CleanupPolicy::Inherit,
+        CleanupPolicy::Never,
+        CleanupPolicy::after_hours(6.0).unwrap(),
+    ];
+    let patch = |policy| SpacePatch {
+        clean_up_after_hours: Some(policy),
+        ..Default::default()
+    };
+    for from in policies {
+        for to in policies {
+            let (mut b, id, _, _) = setup(30.0);
+            b.update_space(&id, patch(from));
+            b.update_space(&id, SpacePatch::default());
+            assert_eq!(b.spaces[&id].cleanup_policy(), from);
+            b.update_space(&id, patch(to));
+            let saved = serde_json::to_value(&b.spaces[&id]).unwrap();
+            match to {
+                CleanupPolicy::Inherit => assert!(saved.get("cleanUpAfterHours").is_none()),
+                CleanupPolicy::Never => {
+                    assert_eq!(saved.get("cleanUpAfterHours"), Some(&json!(null)))
+                }
+                CleanupPolicy::AfterHours(_) => {
+                    assert_eq!(saved["cleanUpAfterHours"].as_f64(), Some(6.0))
+                }
+            }
+            b.spaces
+                .insert(id.clone(), serde_json::from_value(saved).unwrap());
+            assert_eq!(b.spaces[&id].cleanup_policy(), to);
+            for global in [Some(24.0), None] {
+                b.update_settings([("cleanUpInactiveTabsAfterHours".into(), json!(global))]);
+                assert_eq!(
+                    b.clean_up_hours(&id),
+                    match to {
+                        CleanupPolicy::Inherit => global,
+                        CleanupPolicy::Never => None,
+                        CleanupPolicy::AfterHours(_) => Some(6.0),
+                    }
+                );
+            }
+        }
+    }
+    for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
+        assert!(CleanupPolicy::after_hours(invalid).is_err());
+    }
 }

@@ -55,10 +55,7 @@ fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_m
     pages.apply(
         &mut b,
         &tab,
-        PageEvent::Ready {
-            browser_id: 1,
-            chrome_tab: 47,
-        },
+        PageEvent::parse("ready", &json!({"browserId":1,"tabId":47})).unwrap(),
         false,
     );
     let mut report = json!({"id":"private-file", "sourceTabId":47, "offTheRecord":true, "url":"https://private.example/file.zip", "state":"downloading"});

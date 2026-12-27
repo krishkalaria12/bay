@@ -1,3 +1,4 @@
+import { required } from "../required";
 import { clamp, dusk, plate } from "./plates";
 import { randomStream, wordmark, type Shot } from "./timeline";
 
@@ -79,14 +80,14 @@ export function draw(c: CanvasRenderingContext2D, art: Artwork, shot: Shot, loca
     c.restore();
   }
   function icon(id: number, x: number, y: number, size: number) {
-    c.drawImage(art.apps[id], x - size / 2, y - size / 2, size, size);
+    c.drawImage(required(art.apps[id]), x - size / 2, y - size / 2, size, size);
   }
   function person(id: number, x: number, y: number, size: number) {
-    dot(x, y, size / 2, ["#ff9766", "#9ab6fe", "#e4b6ff", "#ffdc81", "#a7d2ab", "#ffc2cc"][id % 6]);
+    dot(x, y, size / 2, required(["#ff9766", "#9ab6fe", "#e4b6ff", "#ffdc81", "#a7d2ab", "#ffc2cc"][id % 6]));
     c.save();
     rect(x, y, size, size, size / 2);
     c.clip();
-    c.drawImage(art.people[id], x - size / 2, y - size / 2, size, size);
+    c.drawImage(required(art.people[id]), x - size / 2, y - size / 2, size, size);
     c.restore();
   }
 
@@ -308,5 +309,5 @@ export function draw(c: CanvasRenderingContext2D, art: Artwork, shot: Shot, loca
 
   // The SVG paths occupy [206,818] x [320,858] inside the app tile.
   const s = 128 / 612;
-  c.drawImage(art.marks[mark], -512 * s, -589 * s, 1024 * s, 1024 * s);
+  c.drawImage(required(art.marks[mark]), -512 * s, -589 * s, 1024 * s, 1024 * s);
 }

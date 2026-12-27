@@ -198,8 +198,8 @@ extension BrowserModel {
     case .reload: reload()
     case .stop: stop()
     case .find: startFind()
-    case .findNext: if find == nil { startFind() } else { findStep(1) }
-    case .findPrevious: if find == nil { startFind() } else { findStep(-1) }
+    case .findNext: if find == nil { startFind() } else { findStep(.next) }
+    case .findPrevious: if find == nil { startFind() } else { findStep(.previous) }
     case .zoomIn: setZoom(ZoomControl.next(pageZoom, up: true))
     case .zoomOut: setZoom(ZoomControl.next(pageZoom, up: false))
     case .zoomReset: setZoom(Int(app.preferences.textSize))

@@ -653,8 +653,8 @@ impl Pages {
                 chrome_tab,
             } => {
                 let facts = self.facts_mut(tab_id);
-                facts.browser_id = browser_id;
-                facts.chrome_tab = chrome_tab;
+                facts.browser_id = i64::from(browser_id);
+                facts.chrome_tab = chrome_tab.map_or(0, i64::from);
             }
             PageEvent::Crashed => {
                 if !quitting {
@@ -902,15 +902,17 @@ fn is_blank(url: &str) -> bool {
 
 /// The engine's report of the page (NNCoreWebView's "navigation").
 #[derive(Clone, Debug, Default, Deserialize, PartialEq)]
-#[serde(rename_all = "camelCase", default)]
+#[serde(rename_all = "camelCase")]
 pub struct Navigation {
     pub url: String,
     pub title: String,
     pub can_go_back: bool,
     pub can_go_forward: bool,
     pub is_loading: bool,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
     pub theme_color: Option<String>,
     /// The page the view has committed to (WebKit's only): not `url` while a navigation is pending.
+    #[serde(default)]
     pub committed_url: String,
     /// Native document starts, when supported. Title/theme reports keep this unchanged.
     pub document_epoch: Option<u64>,
@@ -973,6 +975,8 @@ pub struct Point {
     pub y: f64,
 }
 
+pub use bay_engine_api::{BrowserId, ChromeTabId};
+
 /// What a page view reports, by NNCoreWebView's event names (CefModule.swift turns them into the TS handlers).
 #[derive(Clone, Debug, PartialEq)]
 pub enum PageEvent {
@@ -1004,8 +1008,8 @@ pub enum PageEvent {
         url: String,
     },
     Ready {
-        browser_id: i64,
-        chrome_tab: i64,
+        browser_id: BrowserId,
+        chrome_tab: Option<ChromeTabId>,
     },
     Status(String),
     Fullscreen(bool),
@@ -1059,7 +1063,7 @@ pub enum PageEvent {
 }
 
 impl PageEvent {
-    pub fn parse(name: &str, payload: &Value) -> Self {
+    pub fn parse(name: &str, payload: &Value) -> Option<Self> {
         let text = |key: &str| {
             payload
                 .get(key)
@@ -1074,9 +1078,10 @@ impl PageEvent {
                 .unwrap_or_default()
         };
         let number = |key: &str| payload.get(key).and_then(Value::as_f64).unwrap_or_default();
-        match name {
+        Some(match name {
             "navigation" => {
-                Self::Navigation(serde_json::from_value(payload.clone()).unwrap_or_default())
+                payload.as_object()?;
+                Self::Navigation(Navigation::deserialize(payload).ok()?)
             }
             "progress" => Self::Progress(number("progress")),
             "favicon" => Self::Favicon(text("url")),
@@ -1110,10 +1115,13 @@ impl PageEvent {
             "discarded" => Self::Discarded {
                 url: to_app_url(&text("url")),
             },
-            "ready" => Self::Ready {
-                browser_id: number("browserId") as i64,
-                chrome_tab: number("tabId") as i64,
-            },
+            "ready" => {
+                let (browser_id, chrome_tab) = bay_engine_api::ready_ids(payload)?;
+                Self::Ready {
+                    browser_id,
+                    chrome_tab,
+                }
+            }
             "status" => Self::Status(text("text")),
             "fullscreen" => Self::Fullscreen(flag("fullscreen")),
             "fullscreenPip" => Self::FullscreenPip {
@@ -1153,7 +1161,7 @@ impl PageEvent {
             },
             "splitLink" => Self::SplitLink(to_app_url(&text("url"))),
             _ => Self::Other,
-        }
+        })
     }
 }
 

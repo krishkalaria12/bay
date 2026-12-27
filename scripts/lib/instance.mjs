@@ -27,10 +27,11 @@ import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
-import { dirname, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
 // No packages: the release's launch check (release.yml's sign job) runs this file without node_modules.
+/** @param {unknown} value @returns {value is string} */
 const isString = (value) => Object.prototype.toString.call(value) === "[object String]";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -41,12 +42,19 @@ const here = fileURLToPath(import.meta.url);
 
 // MARK: Processes
 
+/** @param {import("node:net").Server} server */
+function listeningPort(server) {
+  const address = server.address();
+  if (!address || typeof address === "string") throw new Error("Expected a TCP listener");
+  return address.port;
+}
+
 /** A port nothing listens on yet (another instance's DevTools would answer for the wrong app). */
 export const freePort = () =>
   new Promise((resolve) => {
     const probe = createNetServer();
     probe.listen(0, "127.0.0.1", () => {
-      const { port } = probe.address();
+      const port = listeningPort(probe);
       probe.close(() => resolve(port));
     });
   });
@@ -161,14 +169,22 @@ export const onScreenWindows = (pid) =>
 const profileColors = ["plum", "blue", "green", "orange", "red"];
 
 /**
+ * @typedef {{ id?: string, name?: string, color?: string } & Record<string, unknown>} SpaceFixture
+ * @typedef {{ id?: string, spaceId?: string, tabIds?: string[], activeTabIds?: Record<string, string> } & Record<string, unknown>} WindowFixture
+ * @typedef {{ id: string, windowId?: string, spaceId?: string } & Record<string, unknown>} TabFixture
+ */
+
+/**
  * A session.json the app restores at launch (store version 2). Everything is optional and filled in:
  *   spaces: ["Personal", "Work"] or [{ id, name, color }] (the first one's id is "default")
  *   windows:  [{ id, spaceId, tabIds, activeTabIds, frame, sidebarOpen, incognito }] (default one window, w1)
  *   tabs:     [{ id, windowId, spaceId, url, title, pinned, … }] (windowId defaults to the first window)
  * and anything else the store keeps (settings, groups, splits, focusedWindowId…) is passed through.
+ * @param {{ spaces?: (string | SpaceFixture)[], windows?: WindowFixture[], tabs?: TabFixture[] } & Record<string, unknown>} [options]
  */
 export function session({ spaces = ["Personal"], windows = [{}], tabs = [], ...rest } = {}) {
   const ps = spaces.map((p, i) => {
+    /** @type {SpaceFixture} */
     const o = isString(p) ? { name: p } : p;
 
     return { id: o.id ?? (i ? o.name.toLowerCase() : "default"), name: o.name ?? o.id, color: o.color ?? profileColors[i % 5], icon: null, createdAt: i, ...o };
@@ -242,14 +258,14 @@ async function metroProxyMain(data, metroPort) {
   });
 
   proxy.on("upgrade", (req, socket) => socket.destroy());
-  await new Promise((r) => proxy.listen(0, "127.0.0.1", r));
-  process.stdout.write(`${proxy.address().port}\n`);
+  await new Promise((r) => proxy.listen(0, "127.0.0.1", () => r(undefined)));
+  process.stdout.write(`${listeningPort(proxy)}\n`);
   let seen = Date.now();
   setInterval(() => {
     let pid = null;
 
     try {
-      pid = JSON.parse(readFileSync(join(data, "instance.json"), "utf8")).pid;
+      pid = readInstance(join(data, "instance.json")).pid;
     } catch {}
 
     if (pid && isAlive(pid)) seen = Date.now();
@@ -332,7 +348,10 @@ export async function devtools(target, { name = target.url } = {}) {
   return {
     target,
     send,
-    /** The expression's value (awaited, by value); throws on an exception in the page. */
+    /** The expression's value (awaited, by value); throws on an exception in the page.
+     * @param {string} expression
+     * @param {{userGesture?: boolean, awaitPromise?: boolean, timeout?: number}} [options]
+     */
     async eval(expression, { userGesture = false, awaitPromise = true, timeout } = {}) {
       const r = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise, userGesture }, { timeout });
 
@@ -374,11 +393,74 @@ const devToolsAnswers = async (port) => {
   }
 };
 
+/**
+ * @typedef {{mode: string, metroPort: number, pid?: number, port?: number}} InstanceJS
+ * @typedef {{app: string, binary: string, data: string, log: string, launchedAt: number,
+ *   pid: number, port: number, started: string | null, js: InstanceJS, meta: Record<string, unknown>}} InstanceRecord
+ */
+
+/** @param {unknown} value @returns {value is Record<string, unknown>} */
+const isRecord = (value) => typeof value === "object" && value !== null && !Array.isArray(value);
+/** @param {unknown} value @returns {value is string} */
+const isPath = (value) => typeof value === "string" && isAbsolute(value) && !value.includes("\0");
+/** @param {unknown} value @returns {value is number} */
+const isPid = (value) => typeof value === "number" && Number.isInteger(value) && value > 0 && value <= 0x7fffffff;
+/** @param {unknown} value @returns {value is number} */
+const isPort = (value) => isPid(value) && value <= 65535;
+
+/** @param {unknown} value @returns {value is string | null} */
+const isStartTime = (value) => (typeof value === "string" && value.trim().length > 0) || (desktopHost && value === null);
+
+/** @param {unknown} value @returns {InstanceRecord} */
+function parseInstance(value) {
+  if (!isRecord(value)) throw new Error("Invalid instance record");
+  const { app, binary, data, log, launchedAt, pid, port, started, js, meta } = value;
+  if (
+    !isPath(app) ||
+    !isPath(binary) ||
+    !isPath(data) ||
+    !isPath(log) ||
+    typeof launchedAt !== "number" ||
+    !Number.isSafeInteger(launchedAt) ||
+    launchedAt < 0 ||
+    !isPid(pid) ||
+    !isPort(port) ||
+    !isStartTime(started) ||
+    !isRecord(meta) ||
+    !isRecord(js) ||
+    typeof js.mode !== "string" ||
+    !isPort(js.metroPort)
+  )
+    throw new Error("Invalid instance record");
+
+  // Only copy known fields. Extra JSON keys must not shadow Instance methods.
+  const script = { mode: js.mode, metroPort: js.metroPort };
+  const record = { app, binary, data, log, launchedAt, pid, port, started, meta };
+  if (js.mode !== "pinned") return { ...record, js: script };
+  if (!isPid(js.pid) || !isPort(js.port)) throw new Error("Invalid instance proxy");
+  return { ...record, js: { ...script, pid: js.pid, port: js.port } };
+}
+
+/** @param {string} file */
+function readInstance(file) {
+  return parseInstance(JSON.parse(readFileSync(file, "utf8")));
+}
+
 class Instance {
   // DevTools sessions on the host's documents, by "coordinator" or window id.
   #documents = new Map();
+  /** @param {InstanceRecord} record */
   constructor(record) {
-    Object.assign(this, record);
+    this.app = record.app;
+    this.binary = record.binary;
+    this.data = record.data;
+    this.port = record.port;
+    this.log = record.log;
+    this.launchedAt = record.launchedAt;
+    this.js = record.js;
+    this.pid = record.pid;
+    this.started = record.started;
+    this.meta = record.meta;
     this.evalQueue = Promise.resolve();
     this.evalSeq = 0;
   }
@@ -407,6 +489,8 @@ class Instance {
   /**
    * Runs `body` (a function body: `return …`, may return a promise) in the app's JS through the dev harness. On Linux
    * and Windows that is the coordinator document, which holds the store, or `window`'s, which holds its views.
+   * @param {string} body
+   * @param {{timeout?: number, window?: string}} [options]
    */
   eval(body, { timeout = 20000, window } = {}) {
     const run = this.evalQueue.then(() => (desktopHost ? this.#evalDocument(body, timeout, window) : this.#eval(body, timeout)));
@@ -624,7 +708,7 @@ export async function launch(app, opts = {}) {
   let previous = null;
 
   try {
-    previous = JSON.parse(readFileSync(join(data, "instance.json"), "utf8"));
+    previous = readInstance(join(data, "instance.json"));
   } catch {}
 
   for (const f of ["dev-eval.js", "dev-eval-result.json", "instance.json"]) rmSync(join(data, f), { force: true });
@@ -707,6 +791,7 @@ async function startMac(app, binary, { env, log, port, args, urls, startTimeout 
   let owned = null;
 
   for (const end = Date.now() + startTimeout; !owned && Date.now() < end; await sleep(100)) {
+    /** @type {ReturnType<typeof processInfo>} */
     let info;
     const pid = ownedCandidate(listenerPids(port), before, (p) => (info = processInfo(p))?.command, binary);
 
@@ -728,6 +813,7 @@ async function startDesktop(binary, { env, log, port, args = [], urls = [], swit
     stdio: ["ignore", output, output],
   });
 
+  /** @type {Error | null} */
   let failed = null;
   child.on("error", (error) => (failed = error));
   child.unref();
@@ -751,7 +837,7 @@ export function attach(dir) {
   const file = [join(dir, "instance.json"), join(dir, "data", "instance.json")].find(existsSync);
 
   if (!file) throw new Error(`no instance recorded in ${dir}`);
-  const instance = new Instance(JSON.parse(readFileSync(file, "utf8")));
+  const instance = new Instance(readInstance(file));
 
   if (!instance.stillOwned()) throw Object.assign(new Error(`the instance in ${dirname(file)} (pid ${instance.pid}) has gone`), { gone: true, instance });
 
@@ -795,13 +881,16 @@ export function reporter(logFile, { name = "run" } = {}) {
     /**
      * Records a check's outcome: `error` null for a pass, `skip` a reason it didn't run, `ms` its time (left out of
      * the line when not given). The lines logged since the last record go under a failure.
+     * @param {string} checkName
+     * @param {{ms?: number, error?: unknown, evidence?: unknown, skip?: string}} [options]
      */
     record(checkName, { ms, error = null, evidence, skip } = {}) {
+      const failure = isRecord(error) ? (error.message ?? error) : error;
       const status = skip ? "SKIP" : error ? "FAIL" : "PASS";
       const time = skip ? ` (${skip})` : ms !== undefined ? ` ${ms}ms` : "";
       const logged = section;
       section = [];
-      results.push({ name: checkName, ok: !error, skipped: !!skip, ms, error: error ? String(error.message ?? error) : undefined, evidence });
+      results.push({ name: checkName, ok: !error, skipped: !!skip, ms, error: error ? String(failure) : undefined, evidence });
       appendFileSync(logFile, `${status} ${checkName}${time}${evidence !== undefined ? ` ${text(evidence)}` : ""}${error ? `: ${text(error)}` : ""}\n`);
 
       if (!error) {
@@ -810,14 +899,18 @@ export function reporter(logFile, { name = "run" } = {}) {
         return;
       }
 
-      const message = String(error.message ?? error).split("\n");
+      const message = String(failure).split("\n");
       const detail = [...message.slice(1), ...logged].filter((l) => l.trim()).slice(0, 19);
       console.log(`FAIL ${checkName}${time}: ${message[0].slice(0, 400)}`);
 
       for (const l of detail) console.log(`  ${l.slice(0, 300)}`);
       console.log(`  (log: ${logFile})`);
     },
-    /** Runs one check: fn's return value is its evidence (logged), a throw its failure. */
+    /** Runs one check: fn's return value is its evidence (logged), a throw its failure.
+     * @param {string} checkName
+     * @param {() => unknown} fn
+     * @param {{onFail?: (error: unknown) => unknown}} [options]
+     */
     async check(checkName, fn, { onFail } = {}) {
       section = [];
       appendFileSync(logFile, `\n## ${checkName}\n`);
@@ -868,6 +961,38 @@ if (process.argv[1] === here) {
   if (args[0] === "--metro-proxy") await metroProxyMain(args[1], Number(args[2]));
   else if (args[0] === "--self-test") {
     const bin = "/tmp/Bay.app/Contents/MacOS/Bay";
+    const record = {
+      app: here,
+      binary: here,
+      data: dirname(here),
+      log: here,
+      launchedAt: 1,
+      pid: 7,
+      port: 9474,
+      started: "Wed Sep 30 18:44:18 2026",
+      js: { mode: "pinned", metroPort: 8081, pid: 8, port: 9475 },
+      meta: {},
+    };
+    assert.deepEqual(parseInstance({ ...record, stillOwned: false }), record);
+    for (const mode of ["live", "none", "localhost:8082"]) {
+      const saved = { ...record, js: { mode, metroPort: 8081 } };
+      assert.deepEqual(parseInstance(saved), saved);
+    }
+    const desktop = { ...record, started: null, js: { mode: "none", metroPort: 8081 } };
+    if (desktopHost) assert.deepEqual(parseInstance(desktop), desktop);
+    else assert.throws(() => parseInstance(desktop), /Invalid instance/);
+    for (const invalid of [
+      null,
+      [],
+      {},
+      { ...record, pid: -1 },
+      { ...record, port: "9474" },
+      { ...record, started: "" },
+      { ...record, data: "relative" },
+      { ...record, js: { ...record.js, pid: 0 } },
+      { ...record, js: { ...record.js, port: 65536 } },
+    ])
+      assert.throws(() => parseInstance(invalid), /Invalid instance/);
     const cmd = (map) => (pid) => map[pid];
     assert.equal(parsePort("9474"), 9474);
 

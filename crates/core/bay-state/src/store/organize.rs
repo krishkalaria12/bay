@@ -73,13 +73,11 @@ impl Browser {
 
     /// How long a space's tabs stay unused before they're cleaned up automatically, in hours: never if None.
     pub fn clean_up_hours(&self, space_id: &str) -> Option<f64> {
-        match self
-            .spaces
-            .get(space_id)
-            .and_then(|s| s.clean_up_after_hours)
-        {
-            Some(own) => own.map(|h| h.0),
-            None => self
+        use super::CleanupPolicy;
+        match self.spaces.get(space_id).map(|s| s.cleanup_policy()) {
+            Some(CleanupPolicy::AfterHours(hours)) => Some(hours.get()),
+            Some(CleanupPolicy::Never) => None,
+            Some(CleanupPolicy::Inherit) | None => self
                 .settings
                 .value("cleanUpInactiveTabsAfterHours")
                 .and_then(Value::as_f64),

@@ -15,7 +15,7 @@ function send(path: string, body?: string, token?: string, method = "POST") {
   const headers = new Headers({ "X-Bay-Key": "bay-cli-v1" });
   if (body) headers.set("Content-Length", String(new TextEncoder().encode(body).length));
   if (token) headers.set("Authorization", "Bearer " + token);
-  const init: RequestInit = { method, body, headers };
+  const init: RequestInit = { method, body: body ?? null, headers };
   return feedback(new Request("https://baybrowser.in/api/feedback" + path, init), bindings);
 }
 const report = {
@@ -40,6 +40,16 @@ test("reject malformed or oversized attachments before storing a report", async 
   }
   expect((await send("", JSON.stringify({ ...report, title: "a".repeat(68) }))).status).toBe(400);
   expect((await send("", "a".repeat(65_537))).status).toBe(413);
+});
+
+test("invalid stored attachment metadata blocks both upload and completion", async () => {
+  const created = await send("", JSON.stringify({ ...report, attachments: [file] }));
+  const { id, upload_token } = await created.json<{ id: string; upload_token: string }>();
+  await bindings.DB.prepare("UPDATE feedback SET attachments=? WHERE id=?")
+    .bind(JSON.stringify([file, file]), id)
+    .run();
+  expect((await send(`/${id}/files/${file.name}`, "data", upload_token, "PUT")).status).toBe(503);
+  expect((await send(`/${id}/complete`, undefined, upload_token)).status).toBe(503);
 });
 
 test("one private D1 attachment and one receipt survive retries", async () => {
@@ -112,7 +122,7 @@ test("a rejected issue can be retried without exposing report contents or duplic
     expect((await complete()).status).toBe(200);
     expect((await complete()).status).toBe(200);
     expect(post).toHaveBeenCalledTimes(2);
-    expect(post.mock.calls[1][1]?.body).toBe(JSON.stringify(publicIssue(id, report.kind)));
+    expect(post.mock.calls[1]?.[1]?.body).toBe(JSON.stringify(publicIssue(id, report.kind)));
     expect(await bindings.DB.prepare("SELECT issue_number FROM feedback WHERE id=?").bind(id).first("issue_number")).toBe(43);
   } finally {
     post.mockRestore();

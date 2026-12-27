@@ -1,3 +1,4 @@
+import { required } from "../../src/required.ts";
 // Run with Node 24. Render the complete stereo score offline so Studio can
 // scrub through every cut without having to prime an audio context.
 import { writeFileSync } from "node:fs";
@@ -18,8 +19,9 @@ function add(at: number, seconds: number, pan: number, voice: (t: number) => num
     r = Math.sqrt(1 + pan);
   for (let i = 0; i < count; i++) {
     const v = voice(i / rate);
-    left[start + i] += l * v;
-    right[start + i] += r * v;
+    if (start + i < 0) continue;
+    left[start + i] = required(left[start + i]) + l * v;
+    right[start + i] = required(right[start + i]) + r * v;
   }
 }
 
@@ -30,7 +32,7 @@ function noise(seconds: number, low: number, high: number) {
   for (const [hz, sign] of [
     [low, -1],
     [high, 1],
-  ]) {
+  ] as const) {
     const k = Math.tan((Math.PI * hz) / rate);
     const scale = 1 / (1 + Math.SQRT2 * k + k * k);
     const b = (sign === 1 ? k * k : 1) * scale;
@@ -41,7 +43,7 @@ function noise(seconds: number, low: number, high: number) {
       y1 = 0,
       y2 = 0;
     for (let i = 0; i < signal.length; i++) {
-      const x = signal[i];
+      const x = required(signal[i]);
       const y = b * (x + sign * 2 * x1 + x2) - a1 * y1 - a2 * y2;
       signal[i] = y;
       x2 = x1;
@@ -51,7 +53,7 @@ function noise(seconds: number, low: number, high: number) {
     }
   }
   const rms = Math.sqrt(signal.reduce((sum, v) => sum + v * v, 0) / signal.length);
-  return (t: number) => signal[samples(t)] / rms;
+  return (t: number) => required(signal[samples(t)]) / rms;
 }
 
 const env = (t: number, attack: number, decay: number) => (1 - Math.exp(-t / attack)) * Math.exp(-t / decay);
@@ -76,7 +78,7 @@ shots.forEach(({ start, name, length, cue }, i) => {
     [369.99, 1, 0.09],
     [440, 0.72, -0.04],
     [554.37, 0.46, 0.06],
-  ];
+  ] as const;
   notes.forEach(([hz, amp, side], n) => {
     const pitch = hz * (1 + normal() * 0.0018);
     add(at, 0.56, side, (t) => {
@@ -113,11 +115,11 @@ shots.forEach(({ start, name, length, cue }, i) => {
   }
 });
 
-const bits = shots.find((s) => s.name === "bits")!.start;
+const bits = required(shots.find((s) => s.name === "bits")).start;
 for (const [beat, side] of [
   [bits + 5, -0.41],
   [bits + 9, 0.41],
-]) {
+] as const) {
   key(beat / clock, side, 0.31);
   add(beat / clock, 0.12, side, (t) => 0.27 * ping(t, 246, 1.1) * env(t, 0.0005, 0.019));
 }
@@ -137,20 +139,20 @@ for (const [freq, side] of [
   [587.33, -0.4],
   [880, 0.4],
   [1108.73, 0.15],
-]) {
+] as const) {
   add(end + 0.009, 0.68, side, (t) => 0.071 * ping(t, freq, 0) * env(t, 0.012, 0.13));
 }
-const dry = left.map((v, i) => (v + right[i]) / 2);
+const dry = left.map((v, i) => (v + required(right[i])) / 2);
 let bass = 0;
 for (let i = 0; i < dry.length; i++) {
-  bass += 0.056 * (dry[i] - bass);
-  dry[i] -= bass;
+  bass += 0.056 * (required(dry[i]) - bass);
+  dry[i] = required(dry[i]) - bass;
 }
 for (const channel of [left, right]) {
   for (let n = 0; n < 96; n++) {
     const delay = 0.008 + (n + rng()) * 0.003;
     const gain = 0.035 * Math.exp(-delay / 0.053) * (rng() < 0.5 ? -1 : 1);
-    for (let i = samples(delay), j = 0; i < channel.length; i++, j++) channel[i] += gain * dry[j];
+    for (let i = samples(delay), j = 0; i < channel.length; i++, j++) channel[i] = required(channel[i]) + gain * required(dry[j]);
   }
 }
 
@@ -158,9 +160,9 @@ const audio = new Float64Array(left.length * 2);
 let peak = 0;
 for (let i = 0; i < left.length; i++) {
   const fade = Math.min(1, (left.length - 1 - i) / 2999);
-  audio[2 * i] = Math.tanh(1.22 * left[i]) * fade;
-  audio[2 * i + 1] = Math.tanh(1.22 * right[i]) * fade;
-  peak = Math.max(peak, Math.abs(audio[2 * i]), Math.abs(audio[2 * i + 1]));
+  audio[2 * i] = Math.tanh(1.22 * required(left[i])) * fade;
+  audio[2 * i + 1] = Math.tanh(1.22 * required(right[i])) * fade;
+  peak = Math.max(peak, Math.abs(required(audio[2 * i])), Math.abs(required(audio[2 * i + 1])));
 }
 // Little-endian stereo PCM.
 const wav = Buffer.alloc(44 + audio.length * 2);

@@ -1,3 +1,4 @@
+import { required } from "../required";
 // Procedural backdrops. Cache the coastline and wave phases, never prior frames,
 // so the same frame renders identically in Studio and parallel workers.
 import { randomStream } from "./timeline";
@@ -11,7 +12,7 @@ function palette(...stops: number[]) {
   return Uint32Array.from({ length: 256 }, (_, i) => {
     const u = (i * (stops.length - 1)) / 255,
       j = min(stops.length - 2, Math.floor(u));
-    const channel = (shift: number) => Math.floor(((stops[j] >> shift) & 255) * (1 - u + j) + ((stops[j + 1] >> shift) & 255) * (u - j));
+    const channel = (shift: number) => Math.floor(((required(stops[j]) >> shift) & 255) * (1 - u + j) + ((required(stops[j + 1]) >> shift) & 255) * (u - j));
     // ImageData uses RGBA byte order.
     return 0xff000000 | (channel(0) << 16) | (channel(8) << 8) | channel(16);
   });
@@ -21,7 +22,7 @@ const water = palette(0x130f21, 0x462239, 0x9a4145, 0xf56838, 0xffa660, 0xfff0b1
 const print = palette(0x2c1215, 0x8f201c, 0xf94a21, 0xff9051, 0xfff2cc);
 const mesh = palette(0x1b1023, 0x5c1817, 0xf3431d, 0xff9361, 0xffeebd);
 const dots = palette(0x100f10, 0x171314, 0x251816, 0x49241b);
-const color = (table: Uint32Array, v: number) => table[(clamp(v) * 255) | 0];
+const color = (table: Uint32Array, v: number) => required(table[(clamp(v) * 255) | 0]);
 
 function noiseField(width: number, height: number, seed: number) {
   const rng = randomStream(seed),
@@ -41,9 +42,10 @@ function noiseField(width: number, height: number, seed: number) {
           col = Math.floor(u),
           right = min(col + 1, w - 1);
         const fx = u - col;
-        const a = grid[row * w + col] * (1 - fx) + grid[row * w + right] * fx;
-        const b = grid[next * w + col] * (1 - fx) + grid[next * w + right] * fx;
-        field[y * width + x] += weight * (a * (1 - fy) + b * fy);
+        const a = required(grid[row * w + col]) * (1 - fx) + required(grid[row * w + right]) * fx;
+        const b = required(grid[next * w + col]) * (1 - fx) + required(grid[next * w + right]) * fx;
+        const index = y * width + x;
+        field[index] = required(field[index]) + weight * (a * (1 - fy) + b * fy);
       }
     }
   }
@@ -58,13 +60,13 @@ const waves = [
   [93, 146, 13],
   [-121, 178, 14],
   [133, 249, 16],
-];
+] as const;
 const ridges = [
   [0.54, 1, 206, 91, 59],
   [0.57, -1, 149, 58, 57],
   [0.62, 1, 78, 38, 53],
   [0.64, -1, 39, 27, 46],
-];
+] as const;
 const horizon = 0.582;
 const period = 16384;
 const cosine = Float32Array.from({ length: period }, (_, i) => cos((i * 2 * PI) / period));
@@ -95,19 +97,19 @@ function coastline(w: number, h: number) {
         index = j * w + i;
       screen[index] = 0.103 * (cos(((x * 16) / 9 + y) * 425) + sin(((x * 16) / 9 - y) * 425));
       if (y < horizon) {
-        base[index] = color(sky, (y + 0.056 * field[index] + 0.12 * exp(-abs(x) * 6)) * 1.56);
+        base[index] = color(sky, (y + 0.056 * required(field[index]) + 0.12 * exp(-abs(x) * 6)) * 1.56);
         for (let k = 0; k < edges.length; k++) {
-          if (y <= edges[k][i]) continue;
-          const [, , r, g, b] = ridges[k],
-            shade = Math.round(field[index] * 4);
+          if (y <= required(edges[k]?.[i])) continue;
+          const [, , r, g, b] = required(ridges[k]),
+            shade = Math.round(required(field[index]) * 4);
           base[index] = 0xff000000 | ((b + shade) << 16) | ((g + shade) << 8) | (r + shade);
         }
       } else {
         const u = x / (max(0.001, z) + 0.184),
           v = 1 / (max(0.001, z) + 0.2);
         for (let k = 0; k < waves.length; k++) {
-          const [a, b] = waves[k];
-          const phase = a * u + v * b + sin(u * 8 + v * 8 + k) * 2 + field[index] * k * 0.53;
+          const [a, b] = required(waves[k]);
+          const phase = a * u + v * b + sin(u * 8 + v * 8 + k) * 2 + required(field[index]) * k * 0.53;
           phases[(index - first) * waves.length + k] = Math.round((phase * period) / (2 * PI));
         }
       }
@@ -119,22 +121,22 @@ function coastline(w: number, h: number) {
 const coasts = new Map<number, ReturnType<typeof coastline>>();
 function coast(out: Uint32Array, w: number, h: number, t: number, halftone: boolean) {
   if (!coasts.has(w)) coasts.set(w, coastline(w, h));
-  const { base, phases, first, screen } = coasts.get(w)!;
+  const { base, phases, first, screen } = required(coasts.get(w));
   out.set(base);
   const offsets = waves.map(([, , speed]) => Math.round((t * speed * period) / (2 * PI)));
   for (let index = first, p = 0; index < out.length; index++) {
     const x = (index % w) / w - 0.5,
       z = max(0.001, Math.floor(index / w) / h - horizon);
     let amp = 0;
-    for (let k = 0; k < waves.length; k++) amp += cosine[(phases[p++] + offsets[k]) & (period - 1)] / (1 + k * 0.14);
+    for (let k = 0; k < waves.length; k++) amp += required(cosine[(required(phases[p++]) + required(offsets[k])) & (period - 1)]) / (1 + k * 0.14);
     const glint = exp(-abs(x + 0.019 * amp) / (z * 0.29 + 0.027));
     out[index] = color(water, 0.44 - z * 1.03 + glint * 0.46 + amp * 0.09 + clamp((glint * 1.5 + amp * 0.42 - 1.08) * 2));
   }
   if (halftone) {
     for (let i = 0; i < out.length; i++) {
-      const c = out[i],
+      const c = required(out[i]),
         l = (0.299 * (c & 255) + 0.587 * ((c >> 8) & 255) + 0.114 * ((c >> 16) & 255)) / 255;
-      out[i] = color(print, (l + screen[i]) * 1.19 - 0.06);
+      out[i] = color(print, (l + required(screen[i])) * 1.19 - 0.06);
     }
   }
 }
@@ -150,11 +152,11 @@ function texture(out: Uint32Array, w: number, h: number, t: number, signature: b
       sy = sin(y * 0.333);
     for (let i = 0; i < w; i++) {
       if (signature) {
-        const r = Math.sqrt((xs[i] * 0.8) ** 2 + y * y);
-        out[j * w + i] = color(dots, (sx[i] * sy + 0.48 * sin(r * 0.022 - t * 4)) * 0.38 + 0.23);
+        const r = Math.sqrt((required(xs[i]) * 0.8) ** 2 + y * y);
+        out[j * w + i] = color(dots, (required(sx[i]) * sy + 0.48 * sin(r * 0.022 - t * 4)) * 0.38 + 0.23);
       } else {
-        const u = us[i] + du,
-          v = y + vs[i];
+        const u = required(us[i]) + du,
+          v = y + required(vs[i]);
         const field = 0.51 + 0.26 * sin((u + v * 0.04) * 0.009 - t * 8) + 0.24 * cos(v * 0.015 + t * 13);
         const grid = 0.55 + 0.19 * cos(u * 0.81) + 0.13 * sin(v * 1.42) + 0.08 * cos(v * 2.97);
         out[j * w + i] = color(mesh, grid * field + (cos(0.041 * u + t * 19) > 0.93 ? 0.2 : 0));
@@ -180,7 +182,8 @@ export function plate(c: CanvasRenderingContext2D, kind: "coast" | "surf" | "ras
     surface.width = w;
     surface.height = h;
   }
-  const ctx = surface.getContext("2d")!;
+  const ctx = surface.getContext("2d");
+  if (!ctx) throw new Error("Canvas 2D context unavailable");
   const data = ctx.createImageData(w, h);
   const pixels = new Uint32Array(data.data.buffer);
   if (kind === "coast" || kind === "surf") coast(pixels, w, h, t, kind === "surf");

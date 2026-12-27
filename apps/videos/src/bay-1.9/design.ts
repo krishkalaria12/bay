@@ -1,3 +1,4 @@
+import { required } from "../required";
 import { c, T, W, H, stroke, cover, even, rounded, scoped, vertical, rgba, ink, paper, box, shadow, type Color } from "../bay-horizon/pen";
 import { mark } from "../bay-horizon/mark";
 import { swing, smooth, unit, lerp } from "../bay-horizon/time";
@@ -51,9 +52,9 @@ const cells = [
   [786, 54],
   [228, 451],
   [786, 451],
-];
+] as const;
 export function pane(p: Photos, id: number, x: number, y: number, w: number, h: number, zoom = 1) {
-  const [left, top] = cells[id]!;
+  const [left, top] = required(cells[id]);
   const k = Math.max(w / 550, h / 346) * zoom;
   scoped(() => {
     c.beginPath();
@@ -118,7 +119,7 @@ export function iris(p: Photos, t: number, kind: "open" | "close") {
     logo(X, Y, 180, paper);
   } else if (n === 4) {
     solid(ink);
-    for (const j of [0, 1, 2, 3, 4]) {
+    for (const j of [0, 1, 2, 3, 4] as const) {
       const d = j - 2;
       const w = 440;
       scoped(() => {
@@ -196,7 +197,7 @@ export function end(p: Photos) {
     solid(ink);
     const k = 1.924 + 0.085 * t;
     const cx = 672;
-    c.drawImage(p[names[id]], X - cx * k, Y - 405 * k, 1344 * k, 806 * k);
+    c.drawImage(p[required(names[id])], X - cx * k, Y - 405 * k, 1344 * k, 806 * k);
     box(X - 137, Y - 137, 274, 274, 73, ink, 0.94);
     logo(X, Y, 182, paper);
     return;

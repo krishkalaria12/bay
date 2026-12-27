@@ -70,7 +70,7 @@ pub fn access(manifest: &Manifest) -> BTreeSet<String> {
             claims.insert("v1.links".into());
         }
         for setting in &manifest.settings {
-            if setting.kind == "secret" {
+            if setting.is_secret() {
                 claims.insert(json!({"v1.secret":setting.key}).to_string());
             }
         }

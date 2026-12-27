@@ -219,7 +219,7 @@ fn app_adapters(
         Box::new(DeviceAdapter::new(&doc.device_id, &deps.device_name)),
         Box::new(ProfilesAdapter {
             store: store.clone(),
-            links: doc.spaces.clone().unwrap_or_default(),
+            links: saved_bindings(doc, false),
         }),
     ]
 }
@@ -229,10 +229,10 @@ fn space_adapters(
     doc: &SyncDoc,
     store: &Arc<dyn StoreAccess>,
     deps: &CycleDeps,
-    space_id: &str,
-    main: bool,
+    binding: &SpaceBinding,
     retired: bool,
 ) -> Vec<Box<dyn Adapter>> {
+    let space_id = binding.local.0.as_str();
     let retired_tabs = || -> Box<dyn Adapter> {
         Box::new(RetiredAdapter {
             prefix: "tabs:",
@@ -257,21 +257,21 @@ fn space_adapters(
     } else {
         adapters.push(retired_tabs());
     }
-    if !main {
+    if binding.local.0 != PERSONAL_SPACE_ID {
         return adapters;
     }
     // The computer's default profile is the phone's personal space: its bookmarks and history are the ones that sync.
     if doc.types.bookmarks {
         adapters.push(Box::new(BookmarksAdapter {
             store: store.clone(),
-            space_id: PERSONAL_SPACE_ID.into(),
+            space_id: space_id.into(),
             bar_title: deps.bar_title.clone(),
         }));
     }
     if doc.types.history {
         adapters.push(Box::new(HistoryAdapter {
             store: store.clone(),
-            space_id: PERSONAL_SPACE_ID.into(),
+            space_id: space_id.into(),
             limit: deps.history_limit,
             now: deps.now.clone(),
         }));
@@ -329,6 +329,10 @@ pub async fn run_cycle(
     deps: &CycleDeps,
     retired: bool,
 ) -> Result<CycleResult, ScopeError> {
+    // Check before ProfilesAdapter can publish a rename through a legacy link.
+    if !retired {
+        validate_links(doc)?;
+    }
     let now = deps.now.clone();
     let mut clock = Clock::new(
         &doc.device_id,
@@ -398,21 +402,21 @@ pub async fn run_cycle(
                 dirty = true;
             }
         }
-        if d.profile.is_some() && !retired && link_spaces(&mut d, &store, deps) {
-            dirty = true;
+        if d.profile.is_some() && !retired {
+            validate_links(&d)?;
+            dirty |= link_spaces(&mut d, &store, deps);
         }
-        space_scopes(&d, &store)
+        space_scopes(&d, retired)?
     };
 
     let expired: Expired = Arc::new(history_expired);
-    for (space_id, sync_id) in scopes_to_sync {
-        let scope = format!("p:{sync_id}");
+    for binding in scopes_to_sync {
+        let scope = format!("p:{}", binding.profile.0);
         let (existed, mut state, mut adapters) = {
             let mut d = shared
                 .lock()
                 .unwrap_or_else(|poisoned| poisoned.into_inner());
-            let main = d.profile.as_deref() == Some(sync_id.as_str());
-            let adapters = space_adapters(&d, &store, deps, &space_id, main, retired);
+            let adapters = space_adapters(&d, &store, deps, &binding, retired);
             let existed = d.scopes.contains_key(&scope);
             let state = d
                 .scopes
@@ -464,7 +468,7 @@ pub async fn run_cycle(
     })
 }
 
-/// Links the phone's spaces to the computer's: the first to its default space, its others by name or as new spaces
+/// Links the phone's spaces to the computer's: Personal to its default space, its others by name or as new spaces
 /// here, and each space made here to a profile of its own, which the computer then offers to add.
 /// Returns whether `doc.spaces` changed.
 fn link_spaces(doc: &mut SyncDoc, store: &Arc<dyn StoreAccess>, deps: &CycleDeps) -> bool {
@@ -479,11 +483,12 @@ fn link_spaces(doc: &mut SyncDoc, store: &Arc<dyn StoreAccess>, deps: &CycleDeps
     let links = doc.spaces.get_or_insert_with(IndexMap::new);
     links.retain(|id, _| spaces.iter().any(|space| &space.id == id));
     let mut linked: std::collections::HashSet<String> = links.values().cloned().collect();
-    if let (Some(profile), Some(first)) = (&profile, spaces.first())
+    if let Some(profile) = &profile
+        && spaces.iter().any(|space| space.id == PERSONAL_SPACE_ID)
         && !linked.contains(profile)
-        && !links.contains_key(&first.id)
+        && !links.contains_key(PERSONAL_SPACE_ID)
     {
-        links.insert(first.id.clone(), profile.clone());
+        links.insert(PERSONAL_SPACE_ID.into(), profile.clone());
         linked.insert(profile.clone());
     }
     let mut added: Vec<BrowserSpace> = Vec::new();
@@ -495,6 +500,11 @@ fn link_spaces(doc: &mut SyncDoc, store: &Arc<dyn StoreAccess>, deps: &CycleDeps
             .iter()
             .find(|space| !links.contains_key(&space.id) && space.name == record.n);
         let id = named.map_or_else(|| format!("sync-{sync_id}"), |space| space.id.clone());
+        if named.is_none() && (links.contains_key(&id) || spaces.iter().any(|space| space.id == id))
+        {
+            // A generated local ID must never overwrite a saved link.
+            continue;
+        }
         if named.is_none() {
             added.push(BrowserSpace {
                 id: id.clone(),
@@ -524,22 +534,61 @@ fn link_spaces(doc: &mut SyncDoc, store: &Arc<dyn StoreAccess>, deps: &CycleDeps
     !had_spaces || doc.spaces != prev_links
 }
 
-/// The scopes a cycle syncs: each linked space's, and the default profile's before any space is linked to it.
-fn space_scopes(doc: &SyncDoc, store: &Arc<dyn StoreAccess>) -> Vec<(String, String)> {
-    let mut pairs: Vec<(String, String)> =
-        doc.spaces.clone().unwrap_or_default().into_iter().collect();
-    if let Some(profile) = &doc.profile
-        && !pairs.iter().any(|(_, sync_id)| sync_id == profile)
-    {
-        let first = store
-            .shared_data()
-            .spaces
-            .first()
-            .map(|space| space.id.clone())
-            .unwrap_or_default();
-        pairs.insert(0, (first, profile.clone()));
+pub(super) struct LocalSpaceId(pub(super) String);
+pub(super) struct SyncProfileId(pub(super) String);
+
+pub(super) struct SpaceBinding {
+    pub(super) local: LocalSpaceId,
+    pub(super) profile: SyncProfileId,
+}
+
+fn saved_bindings(doc: &SyncDoc, retired: bool) -> Vec<SpaceBinding> {
+    if doc.profile.is_none() && !retired {
+        return Vec::new();
     }
-    pairs
+    doc.spaces
+        .iter()
+        .flatten()
+        .map(|(local, profile)| SpaceBinding {
+            local: LocalSpaceId(local.clone()),
+            profile: SyncProfileId(profile.clone()),
+        })
+        .collect()
+}
+
+// Never swap or drop previously synced links to repair a noncanonical pairing.
+fn validate_links(doc: &SyncDoc) -> Result<(), ScopeError> {
+    let mut seen = std::collections::HashSet::new();
+    for (local, profile) in doc.spaces.iter().flatten() {
+        if local.is_empty()
+            || profile.is_empty()
+            || !seen.insert(profile)
+            || doc
+                .profile
+                .as_ref()
+                .is_some_and(|default| (local == PERSONAL_SPACE_ID) != (profile == default))
+        {
+            return Err(ScopeError::InvalidSpaceLinks);
+        }
+    }
+    Ok(())
+}
+
+fn space_scopes(doc: &SyncDoc, retired: bool) -> Result<Vec<SpaceBinding>, ScopeError> {
+    // Retirement removes this device's records even from a conflicting legacy scope.
+    if !retired {
+        validate_links(doc)?;
+    }
+    let mut bindings = saved_bindings(doc, retired);
+    if let Some(profile) = &doc.profile
+        && !bindings.iter().any(|b| &b.profile.0 == profile)
+    {
+        bindings.push(SpaceBinding {
+            local: LocalSpaceId(PERSONAL_SPACE_ID.into()),
+            profile: SyncProfileId(profile.clone()),
+        });
+    }
+    Ok(bindings)
 }
 
 /// The computer's default profile's sync id, from its record in the app's scope.
@@ -598,7 +647,7 @@ pub fn synced_devices(doc: &SyncDoc) -> Vec<SyncedDevice> {
 pub use crate::sync::tab_search::{RemoteTab, RemoteTabs};
 
 pub fn remote_tabs(doc: &SyncDoc) -> Vec<RemoteTabs> {
-    profile_tabs(doc, doc.profile.as_ref())
+    space_tabs(doc, PERSONAL_SPACE_ID)
 }
 
 pub fn space_tabs(doc: &SyncDoc, space: &str) -> Vec<RemoteTabs> {
@@ -606,10 +655,11 @@ pub fn space_tabs(doc: &SyncDoc, space: &str) -> Vec<RemoteTabs> {
 }
 
 pub(crate) fn space_profile<'a>(doc: &'a SyncDoc, space: &str) -> Option<&'a String> {
-    match &doc.spaces {
-        Some(links) => links.get(space),
-        None if space == PERSONAL_SPACE_ID => doc.profile.as_ref(),
-        None => None,
+    validate_links(doc).ok()?;
+    if space == PERSONAL_SPACE_ID && doc.profile.is_some() {
+        doc.profile.as_ref()
+    } else {
+        doc.spaces.as_ref()?.get(space)
     }
 }
 

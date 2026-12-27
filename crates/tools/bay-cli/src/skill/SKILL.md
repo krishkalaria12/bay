@@ -52,8 +52,13 @@ Pick the fastest tool for the job:
   bay history --limit 20
   bay bookmarks
   bay call workspace.get
+  bay call settings.schema
+  bay call spaces.update --params '{"spaceId":"work","cleanUpPolicy":{"kind":"inherit"}}'
   bay apply '[{"op":"tabs.open","params":{"url":"https://example.com"}}]'
   ```
+  For `spaces.update`, omit both cleanup fields to keep the current policy. Use `{"kind":"never"}` or `{"kind":"afterHours","hours":6}` for an override. Legacy `cleanUpAfterHours` accepts positive hours or null for never. Send only one form. Read `cleanUpPolicy` to distinguish inheritance from never.
+
+  For live `settings.set`, pass `key` with `value` or a `values` object. The entire patch must pass validation. Use `settings.reset` with just `key` for one setting. Empty parameters reset every unprotected managed setting.
 - **Persist site-specific tips auto-injected at the top of `snapshot`:**
   ```sh
   bay notes set github.com "Press / to focus search"

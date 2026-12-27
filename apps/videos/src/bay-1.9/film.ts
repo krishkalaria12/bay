@@ -1,3 +1,4 @@
+import { required } from "../required";
 import { c, T, W, H, ink, paper, box, rounded, scoped, shadow, stroke, circle, vertical, cover, rgba } from "../bay-horizon/pen";
 import { arrow } from "../bay-horizon/footage";
 import { swing, lerp, unit } from "../bay-horizon/time";
@@ -11,9 +12,9 @@ type Camera = [number, number, number]; // Left, top and pixels per point.
 const full = (k: number, dy = 0): Camera => [X - 672 * k, Y - 403 * k + dy, k];
 function value(t: number, rows: Key[]) {
   let i = 0;
-  while (i < rows.length - 2 && rows[i + 1][0] < t) i++;
-  const [a, x] = rows[i],
-    [b, y] = rows[i + 1];
+  while (i < rows.length - 2 && required(rows[i + 1])[0] < t) i++;
+  const [a, x] = required(rows[i]),
+    [b, y] = required(rows[i + 1]);
   return lerp(x, y, unit((t - a) / (b - a)));
 }
 // Map the music clock to each recording. Keep every release and its resulting layout together.
@@ -87,10 +88,14 @@ function tween(a: Camera, b: Camera, k: number): Camera {
 }
 function compose(keys: [number, Camera][]) {
   let i = 0;
-  while (i < keys.length - 2 && T > keys[i + 1][0]) i++;
-  const [start, a] = keys[i],
-    [end, b] = keys[i + 1];
+  while (i < keys.length - 2 && T > required(keys[i + 1])[0]) i++;
+  const [start, a] = required(keys[i]),
+    [end, b] = required(keys[i + 1]);
   return tween(a, b, swing((T - start) / (end - start)));
+}
+function pointerSample(row: number[] | undefined): [number, number, number, number] {
+  const [time, x, y, pressed] = required(row);
+  return [required(time), required(x), required(y), required(pressed)];
 }
 function cursor(name: keyof typeof tracks, time: number, x: number, y: number, k: number) {
   const tr = tracks[name];
@@ -98,10 +103,10 @@ function cursor(name: keyof typeof tracks, time: number, x: number, y: number, k
   const t = time - offset;
   const j = Math.max(
     0,
-    tr.findLastIndex((q) => q[0] <= t),
+    tr.findLastIndex((q) => required(q[0]) <= t),
   );
-  const a = tr[j],
-    b = tr[j + 1] ?? a;
+  const a = pointerSample(tr[j]),
+    b = pointerSample(tr[j + 1] ?? a);
   const q = unit((t - a[0]) / Math.max(0.001, b[0] - a[0]));
   const px = x + lerp(a[1], b[1], q) * k,
     py = y + lerp(a[2], b[2], q) * k;
@@ -156,7 +161,7 @@ function cutaway(p: Photos) {
   const t = T - 16.75;
   solid(ink);
   const names = ["sun", "earth", "moon", "stars"] as const;
-  for (let j = 0; j < 4; j++) {
+  for (const [j, name] of names.entries()) {
     const k = move(16.75 + 0.098 * j, 0.58),
       shut = move(18.46 + 0.055 * j, 0.42);
     const gap = 8,
@@ -165,7 +170,7 @@ function cutaway(p: Photos) {
     scoped(() => {
       c.clip(rounded(j * 640 + gap / 2, y, wide, H, 20));
       const z = ((1.05 + 0.06 * t) * H) / 768;
-      c.drawImage(p[names[j]], (j + 0.5) * 640 - (j === 3 ? 862 : 1017) * z, y + Y - 404 * z, 1344 * z, 806 * z);
+      c.drawImage(p[name], (j + 0.5) * 640 - (j === 3 ? 862 : 1017) * z, y + Y - 404 * z, 1344 * z, 806 * z);
     });
   }
   const a = move(17.03, 0.52),

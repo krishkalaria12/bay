@@ -240,39 +240,38 @@ extension BrowserModel {
   }
 
   /// Only the same picker, selection and site may commit an asynchronous page reply.
-  func editElement(_ op: String, delta: Int = 0, rule: String = "") {
+  func editElement(_ op: ElementEdit) {
     guard let view = activeView, picking == .hide else { return }
     let host = hostOf(url: activeUrl)
     let revision = pickerRevision
     let selector = picked?.selector ?? ""
     let labels = [strings.t("picker.move"), strings.t("picker.resize")]
     Task { [weak self] in
-      let result = try? await view.runScript(.editElements, args: [
-        "op": op, "selector": selector, "delta": delta, "rule": rule, "labels": labels,
-      ])
+      let result = try? await view.editElement(op, selector: selector, labels: labels)
       guard let self, pickerRevision == revision, activeView === view, hostOf(url: activeUrl) == host else { return }
       switch op {
-      case "preview":
-        previewPaused = result != "true"
+      case let .preview(rule):
+        previewPaused = result != .accepted
         previewRule = rule
-      case "clear":
+      case .clear:
+        guard result == .accepted else { return }
         pickerRevision += 1
         picked = nil
         editingLayout = false
         previewRule = nil
-      case "hide", "save":
-        guard let result, let next = saveElementRule(rules: activeHidden, host: host, json: result, layout: op == "save") else {
+      case .hide, .save:
+        guard let result = result?.ruleJSON, let next = saveElementRule(rules: activeHidden, host: host, json: result, layout: op == .save) else {
           showNotice(strings.t("picker.paused"))
           return
         }
         setHidden(next)
         if activeTab?.private == false {
-          app.telemetry.browserAction(action: op == "save" ? .elementLayout : .elementHidden, nowMs: AppModel.now())
+          app.telemetry.browserAction(action: op == .save ? .elementLayout : .elementHidden, nowMs: AppModel.now())
         }
-      case "begin":
-        editingLayout = result == "true"
+      case .begin:
+        editingLayout = result == .accepted
         if !editingLayout { showNotice(strings.t("picker.paused")) }
-      default: break
+      case .step: break
       }
     }
   }
@@ -281,7 +280,7 @@ extension BrowserModel {
     let rules = activeHidden
     guard !rules.isEmpty else { return }
     let index = previewRule.flatMap { rules.firstIndex(of: $0) } ?? -1
-    editElement("preview", rule: rules[(index + 1) % rules.count])
+    editElement(.preview(rules[(index + 1) % rules.count]))
   }
 
   func restoreRule() {
@@ -289,7 +288,7 @@ extension BrowserModel {
     setHidden(activeHidden.filter { $0 != previewRule })
   }
 
-  func hidePicked() { editElement("hide") }
+  func hidePicked() { editElement(.hide) }
 
   func undoHide() {
     if let previous = elementUndo.popLast() { setHidden(previous, remember: false) }

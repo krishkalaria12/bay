@@ -1,6 +1,36 @@
+import { boundedText } from "./text.ts";
+
+type Translation =
+  | { op: "probe"; id: string; url?: string; hintOnly?: boolean }
+  | { op: "restore"; id: string }
+  | { op: "batch"; id: string; sequence: number; values?: string[] | null };
+
+function validTranslation(value: unknown): value is Translation {
+  if (!value || typeof value !== "object") return false;
+  const args = value as Record<string, unknown>;
+  if (typeof args.id !== "string" || !args.id) return false;
+  switch (args.op) {
+    case "probe":
+      return (args.url === undefined || typeof args.url === "string") && (args.hintOnly === undefined || typeof args.hintOnly === "boolean");
+    case "restore":
+      return true;
+    case "batch":
+      return (
+        typeof args.sequence === "number" &&
+        Number.isSafeInteger(args.sequence) &&
+        args.sequence >= 0 &&
+        (args.values == null || (Array.isArray(args.values) && args.values.every((v) => typeof v === "string")))
+      );
+    default:
+      return false;
+  }
+}
+
 // Only text crosses the provider boundary. The isolated world owns the nodes, original whitespace and
 // batch identity. A cancelled native task can request the same pending batch when its tab returns.
 export const TRANSLATE_PAGE_SCRIPT = String.raw`
+if (typeof args === "undefined" || !(${validTranslation})(args)) return null;
+${boundedText}
 const key = Symbol.for("bay.translation");
 const previous = window[key];
 if (args.op !== "probe") {
@@ -32,7 +62,7 @@ function* texts(container) {
 let sample = "";
 if (!args.hintOnly) {
   for (const node of texts(root)) {
-    if (eligible(node)) sample += " " + node.data.trim().slice(0, 1024);
+    if (eligible(node)) sample += " " + boundedText(node.data.trim(), 1024);
     if (sample.length >= 1024) break;
   }
 }
@@ -154,9 +184,9 @@ function batch({values, sequence}) {
       if (pending.length) break;
     }
   }
-  return {sequence:seq, texts:pending.map(item => item.text), applied:changed.size};
+  return {sequence:seq, texts:pending.map(item => boundedText(item.text, maxChars)), applied:changed.size};
 }
 window[key] = {id:args.id, batch, restore};
 window.addEventListener("pagehide", restore, {once:true});
-return {language:(document.documentElement.lang || "").slice(0, 40), sample:sample.trim().slice(0, 1024)};
+return {language:boundedText(document.documentElement.lang || "", 40), sample:boundedText(sample.trim(), 1024)};
 `;

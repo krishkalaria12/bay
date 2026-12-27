@@ -83,14 +83,16 @@ pub use organize::{
 pub use pages::{LivePatch, TabPatch};
 pub use peeks::{ClosedPeek, Peek};
 pub use placing::TabPlacement;
-pub use settings::{EngineInput, normalize_awake_site, site_from_input};
+pub use settings::{
+    EngineInput, SYNCED_SETTINGS, SettingDescriptor, normalize_awake_site, site_from_input,
+};
 pub use shared::{ShareRefused, SharedItem, SharedLinkChanges};
 pub use sidebar::{Entry, SidebarEntries, StripEntry};
 pub use sidebar_undo::{ActiveChange, Change, SidebarEdit};
 pub use space_copy::SpaceCopyUndo;
 pub use spaces::{
-    Isolated, SPACE_EMOJI, SpacePatch, engine_id_of, isolate_saved_spaces, profile_id_of,
-    theme_of_color, unused_space_color, unused_space_look,
+    CleanupPolicy, Isolated, PositiveHours, SPACE_EMOJI, SpacePatch, engine_id_of,
+    isolate_saved_spaces, profile_id_of, theme_of_color, unused_space_color, unused_space_look,
 };
 pub use splits::{OpenPane, PaneRefused, Slot, SplitSide, slots_of};
 pub use synced::{SyncedPin, SyncedPinGroup, SyncedPins};
@@ -630,6 +632,14 @@ impl Browser {
         let mut adaptive_dark = false;
         let was_split = self.one_window_per_space();
         for (key, value) in patch {
+            let value = if let Some(setting) = Settings::descriptor(&key) {
+                let Some(decoded) = setting.decode(&value) else {
+                    continue;
+                };
+                decoded
+            } else {
+                value
+            };
             adaptive_dark |= adaptive_dark::KEYS.contains(&key.as_str());
             self.settings.0.insert(key, value);
         }

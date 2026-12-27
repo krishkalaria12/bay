@@ -1,5 +1,7 @@
 {
   "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
     "strict": true,
     "target": "ES2022",
     "lib": ["ES2022"],

@@ -12,10 +12,10 @@ use std::time::Duration;
 
 use crate::app::data_dir;
 use crate::platform::webkit;
+use bay_runtime::PageEvent;
 use bay_runtime::page_engines::sign_ins::{self, Ledger};
 use bay_runtime::page_engines::visits::WebKitPage;
 use bay_runtime::page_engines::{self as engines, OfferAnswer, PageEngines, ProtectedVideo};
-use bay_runtime::pages::Navigation;
 use bay_state::store::{CHROMIUM, WEBKIT, engine_name, site_domain_of, site_of};
 use futures::StreamExt;
 use futures::channel::{mpsc, oneshot};
@@ -311,6 +311,7 @@ pub fn page_event(
     token: u64,
     name: &str,
     payload: &Value,
+    event: &PageEvent,
     cx: &mut Context<Shell>,
 ) {
     if !cx.has_global::<EngineState>() {
@@ -318,7 +319,9 @@ pub fn page_event(
     }
     match name {
         "navigation" => {
-            let nav: Navigation = serde_json::from_value(payload.clone()).unwrap_or_default();
+            let PageEvent::Navigation(nav) = event else {
+                return;
+            };
             let engine = shell.store.tab_engine(tab_id);
             if engine == WEBKIT {
                 let profile = shell
@@ -743,6 +746,7 @@ pub fn dev(command: &Value, shell: &mut Shell, cx: &mut Context<Shell>) {
                 token,
                 "pageMessage",
                 &json!({ "kind": "drm" }),
+                &PageEvent::Other,
                 cx,
             )
         }

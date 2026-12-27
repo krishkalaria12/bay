@@ -1,7 +1,7 @@
 //! Plugins' toolbar buttons (components/plugins/PluginButtons.tsx), beside the extensions': a command to run or a
 //! sidebar view to open, with the title and badge the plugin last set (bay.toolbar.set).
 
-use bay_plugins::manifest::ToolbarButton;
+use bay_plugins::manifest::{ToolbarButton, ToolbarTarget};
 use bay_theme::design::{Roles, TextRole, corner};
 use bay_widgets::ui::{IconButton, ink, typed};
 use gpui::{AnyElement, App, SharedString, div, prelude::*, px};
@@ -29,10 +29,11 @@ pub fn count() -> usize {
 }
 
 fn act(window_id: &str, plugin: &str, button: &ToolbarButton, cx: &mut App) {
-    if let Some(view) = &button.view {
-        panel::toggle(window_id, plugin, view, cx);
-    } else if let Some(command) = &button.command {
-        crate::run_command(window_id, plugin, command, crate::Source::Toolbar, None, cx);
+    match &button.target {
+        ToolbarTarget::View(view) => panel::toggle(window_id, plugin, view, cx),
+        ToolbarTarget::Command(command) => {
+            crate::run_command(window_id, plugin, command, crate::Source::Toolbar, None, cx)
+        }
     }
 }
 

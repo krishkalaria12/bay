@@ -1,5 +1,6 @@
 import BayCore
 import BayDesign
+import BayEngine
 import SwiftUI
 
 /// Find in page: takes the bar's place, on the keyboard, until Done. The first Next closes the keyboard, so the page can be
@@ -15,7 +16,7 @@ struct FindBar: View {
     let matches = (find.count ?? 0) > 0
     let status =
       find.query.isEmpty || find.count == nil
-      ? "" : find.count == 0 ? strings.t("find.noMatches") : strings.t("find.matchCount", ["index": "\(find.index + 1)", "count": "\(find.count ?? 0)"])
+      ? "" : find.count == 0 ? strings.t("find.noMatches") : strings.t("find.matchCount", ["index": "\(find.index.map { $0 + 1 } ?? 0)", "count": "\(find.count ?? 0)"])
     HStack(spacing: 0) {
       options(find)
       // A closure, not the method itself: Xcode 26's compiler crashes converting a main-actor method to the setter.
@@ -24,15 +25,15 @@ struct FindBar: View {
         .textInputAutocapitalization(.never)
         .disableAutocorrection(true)
         .submitLabel(.search)
-        .onSubmit { browser.findStep(1) }
+        .onSubmit { browser.findStep(.next) }
         .onFieldEscape(browser.endFind)
         .accessibilityLabel(Text(verbatim: strings.t("find.placeholder")))
         .accessibilityIdentifier("find-input")
       BayText(status, variant: .footnote, tone: .muted)
         .lineLimit(1).minimumScaleFactor(0.8).layoutPriority(1).padding(.horizontal, Space.xs)
         .accessibilityIdentifier("find-count")
-      button(.up, id: "find-previous", label: strings.t("find.previous"), disabled: !matches) { step(-1) }
-      button(.down, id: "find-next", label: strings.t("find.next"), disabled: !matches) { step(1) }
+      button(.up, id: "find-previous", label: strings.t("find.previous"), disabled: !matches) { step(.previous) }
+      button(.down, id: "find-next", label: strings.t("find.next"), disabled: !matches) { step(.next) }
       button(.close, id: "find-done", label: strings.t("find.done"), disabled: false) { browser.endFind() }
     }
     .padding(.horizontal, Space.xxs)
@@ -49,9 +50,9 @@ struct FindBar: View {
     .loadOutline(browser, into: $outline)
   }
 
-  private func step(_ way: Int) {
+  private func step(_ direction: FindDirection) {
     focused = false
-    browser.findStep(way)
+    browser.findStep(direction)
   }
 
   private func options(_ find: BrowserModel.FindState) -> some View {

@@ -3,7 +3,7 @@ import test from "node:test";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 
-import { FIND_CLEAR_SCRIPT, findScript, findStepScript, MAX_MATCHES } from "../src/find.ts";
+import { FIND_SCRIPT, FIND_STEP_SCRIPT, FIND_CLEAR_SCRIPT, findScript, findStepScript, MAX_MATCHES } from "../src/find.ts";
 
 function fixture(html: string) {
   const dom = new JSDOM(html, { runScripts: "outside-only" });
@@ -33,6 +33,7 @@ function fixture(html: string) {
     window,
     document,
     marks,
+    run,
     find: (query: string, options = {}) => run(findScript(query, options)),
     step: (step: 1 | -1) => run(findStepScript(step)),
     clear: () => run(FIND_CLEAR_SCRIPT),
@@ -171,4 +172,12 @@ test("The selection fallback preserves a user selection made after a search", ()
   selection.addRange(other);
   page.clear();
   assert.equal(selection.toString(), "second");
+});
+
+test("invalid find requests leave the current search intact", () => {
+  const page = fixture("<p>one one</p>");
+  page.find("one");
+  assert.equal(page.run('const args = { query: "one", matchCase: 1 };' + FIND_SCRIPT), null);
+  assert.equal(page.run('const args = { step: "1" };' + FIND_STEP_SCRIPT), null);
+  assert.deepEqual(page.step(1), { count: 2, index: 1 });
 });

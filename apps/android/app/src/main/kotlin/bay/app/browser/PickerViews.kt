@@ -1,5 +1,7 @@
 package bay.app.browser
 
+import bay.engine.ElementEdit
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -100,20 +102,20 @@ fun PickerCard(browser: BrowserModel, strings: Strings, mode: PickMode) {
         }
         if (mode == PickMode.HIDE) {
             if (browser.editingLayout) {
-                val axes = listOf("x", "y", "width", "height")
+                val axes = ElementEdit.Axis.entries
                 var axis by remember { mutableIntStateOf(0) }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    ToolButton("layout-axis", strings.t("picker." + axes[axis])) { axis = (axis + 1) % axes.size }
-                    ToolButton("layout-minus", "−1 px") { browser.editElement(axes[axis], -1) }
-                    ToolButton("layout-plus", "+1 px") { browser.editElement(axes[axis], 1) }
+                    ToolButton("layout-axis", strings.t("picker." + axes[axis].name.lowercase())) { axis = (axis + 1) % axes.size }
+                    ToolButton("layout-minus", "−1 px") { browser.editElement(ElementEdit.Step(axes[axis], ElementEdit.Direction.DECREASE)) }
+                    ToolButton("layout-plus", "+1 px") { browser.editElement(ElementEdit.Step(axes[axis], ElementEdit.Direction.INCREASE)) }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    ToolButton("layout-cancel", strings.t("save.cancel")) { browser.editElement("clear") }
-                    ToolButton("layout-save", strings.t("pageMenu.save"), primary = true) { browser.editElement("save") }
+                    ToolButton("layout-cancel", strings.t("save.cancel")) { browser.editElement(ElementEdit.Clear) }
+                    ToolButton("layout-save", strings.t("pageMenu.save"), primary = true) { browser.editElement(ElementEdit.Save) }
                 }
             } else if (review != null) {
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
-                    ToolButton("hide-back", strings.t("save.cancel")) { browser.editElement("clear") }
+                    ToolButton("hide-back", strings.t("save.cancel")) { browser.editElement(ElementEdit.Clear) }
                     if (browser.activeHidden.size > 1) ToolButton("hide-next", strings.t("picker.next"), onClick = browser::previewNextRule)
                     ToolButton("hide-restore", strings.t(if (browser.previewPaused) "picker.remove" else "picker.restore"), primary = true, onClick = browser::restoreRule)
                 }
@@ -130,7 +132,7 @@ fun PickerCard(browser: BrowserModel, strings: Strings, mode: PickMode) {
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(Space.sm)) {
                     if (picked != null) {
-                        ToolButton("layout-start", strings.t("picker.layout")) { browser.editElement("begin") }
+                        ToolButton("layout-start", strings.t("picker.layout")) { browser.editElement(ElementEdit.Begin) }
                     } else if (!none) {
                         ToolButton("hide-review", strings.t("picker.review"), onClick = browser::previewNextRule)
                     }

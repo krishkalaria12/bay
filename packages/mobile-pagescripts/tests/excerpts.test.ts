@@ -104,3 +104,18 @@ test("confirmation belongs to one document and validates the displayed URLs at r
   discover("newer");
   assert.equal(f.run(check), false, "a later chooser supersedes an older one");
 });
+
+test("Reader titles never split a surrogate pair", () => {
+  const f = reader();
+  for (const n of [238, 239, 240]) {
+    const prefix = "a".repeat(n);
+    Object.assign(f.state, { title: prefix + "😀" });
+    assert.equal(f.collect().title, prefix + (n === 238 ? "😀" : ""));
+  }
+});
+
+test("Reader repairs lone surrogates from page content", () => {
+  const f = reader();
+  Object.assign(f.state, { title: "a\ud800b\udfff" });
+  assert.equal(f.collect().title, "a�b�");
+});

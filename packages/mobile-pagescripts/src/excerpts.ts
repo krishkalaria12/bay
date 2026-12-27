@@ -1,5 +1,8 @@
+import { boundedText } from "./text.ts";
+
 // Only Reader's sanitized article. The native sheet holds sentences and opaque references, never selectors.
 export const READER_HIGHLIGHTS_SCRIPT = String.raw`
+${boundedText}
 const reader = window[Symbol.for("bay.reader")];
 const root = reader?.main;
 const jump = typeof args !== "undefined" && args;
@@ -30,7 +33,7 @@ for (const p of root.querySelectorAll("p:not(.site):not(.byline)")) {
 }
 const token = crypto.getRandomValues(new Uint32Array(4)).join("-");
 reader.highlights = { token, entries, url: location.href };
-return { token, title: (reader.title || location.hostname).slice(0, 240), paragraphs: entries.map(e => e.text) };
+return { token, title: boundedText(reader.title || location.hostname, 240), paragraphs: entries.map(e => boundedText(e.text, 8192)) };
 `;
 
 // No fetches. Prefer links in the results/article area. The core checks every candidate before display.
