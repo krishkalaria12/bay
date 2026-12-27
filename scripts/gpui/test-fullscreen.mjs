@@ -42,7 +42,7 @@ movie.addEventListener("leavepictureinpicture", () => {
 const settled = () => {
   if (!document.fullscreenElement) return;
   // The page's own window can take a moment to close.
-  if (documentPictureInPicture.window) return requestAnimationFrame(settled);
+  if (document.pictureInPictureElement || documentPictureInPicture.window) return requestAnimationFrame(settled);
   document.title = "Full";
   back = setTimeout(() => color = "lime", 2000);
 };
@@ -180,6 +180,13 @@ try {
     // Away long enough for the video to have played on.
     if (!incoming) await until("live video over the page", async () => (await state()).live);
     await delay(1500);
+    if (scenario === "video") {
+      // Reverse the swipe before the Space takes focus. The same video should float again.
+      await action("fakeOcclusion:visible");
+      await until("video PiP closed before focus", () => title("Inline"));
+      await action("fakeOcclusion:occluded");
+      await until("video PiP after reversing the swipe", () => title("PiP"));
+    }
     const away = frames.at(-1);
     frames.length = moves = 0;
     await action("fakeOcclusion:visible");
@@ -195,7 +202,8 @@ try {
     assert.equal(swiping.covered, incoming);
     assert.equal(swiping.hasFrame, true);
     assert.equal(swiping.returning, !incoming);
-    if (!incoming) assert.ok(await title(pipTitle), "PiP should keep playing until the window gets focus");
+    if (scenario === "video") assert.ok(await title("Inline"), "video PiP still covers the returning player");
+    if (scenario === "document") assert.ok(await title(pipTitle), "the page's own window waits for focus");
     frames.length = 0;
     await action("return");
     if (!incoming) {
