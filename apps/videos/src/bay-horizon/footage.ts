@@ -26,7 +26,7 @@ const KEPT = 3;
 /** Decoding on is cheaper than seeking back to a keyframe for about this many frames. */
 const REACH = 30;
 
-class Clip {
+export class Clip {
   private readonly plates = new Map<number, Plate>();
   private samples?: AsyncGenerator<VideoSample, void, unknown>;
   private next = 0;
@@ -65,6 +65,12 @@ class Clip {
       sample.close();
       if (found) return;
     }
+  }
+
+  async close() {
+    await this.samples?.return();
+    this.samples = undefined;
+    this.plates.clear();
   }
 
   private keep(n: number, sample: VideoSample) {
