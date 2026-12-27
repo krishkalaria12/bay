@@ -87,16 +87,52 @@ fn measured_glass_is_between_the_shades_text_is_checked_against() {
 }
 
 #[test]
-fn a_glass_panel_takes_its_spaces_colour() {
+fn a_glass_panel_shows_the_page_and_never_its_spaces_colour() {
     for mode in ["light", "dark"] {
-        let tint = |look: &str| {
-            theme_for(&format!("{look}:{mode}:glass"))
-                .surface(SurfaceRole::Palette, GlassState::On)
-                .tint
-                .expect("a palette is glass")
-        };
-        let (red, blue) = (tint("red"), tint("blue"));
-        assert!(red.r > red.b + 0.03 && blue.b > blue.r + 0.03, "{mode}");
+        for role in SurfaceRole::ALL.into_iter().filter(|role| is_glass(*role)) {
+            for look in LOOKS {
+                let theme = theme_for(&format!("{look}:{mode}:glass"));
+                let sited = theme_for(&format!("{look}:{mode}:glass@#E0245E"));
+                for theme in [theme, sited] {
+                    let tint = theme.surface(role, GlassState::On).tint;
+                    let tint = tint.expect("a glass surface has a tint");
+                    assert!(
+                        tint.r == tint.g && tint.g == tint.b,
+                        "{look}:{mode} {role:?}: {tint:?}"
+                    );
+                    assert!(tint.a <= 0.55, "{look}:{mode} {role:?} hides the page");
+                }
+            }
+        }
+    }
+}
+
+/// What a panel is over a black, a white and an orange page, as measured in the app on macOS 27.
+#[test]
+fn text_reads_on_the_glass_macos_draws() {
+    let drawn = [
+        ("light", [[228, 228, 228], [255, 255, 255], [255, 240, 221]]),
+        ("dark", [[29, 29, 29], [59, 59, 59], [85, 48, 31]]),
+    ];
+    for (mode, pages) in drawn {
+        let r = theme_for(&format!("{DEFAULT_SPACE}:{mode}:glass"))
+            .surface(SurfaceRole::Palette, GlassState::On)
+            .roles;
+        for page in pages {
+            let [red, green, blue] = page.map(|v| v as f32 / 255.);
+            let ground = Rgba {
+                r: red,
+                g: green,
+                b: blue,
+                a: 1.,
+            };
+            for under in [ground, over(r.hovered, ground), over(r.selected, ground)] {
+                for text in [r.text, r.text_second, r.text_faint] {
+                    let got = contrast_on(text, &[under]);
+                    assert!(got >= TEXT_CONTRAST, "{mode} {page:?}: {got:.2}");
+                }
+            }
+        }
     }
 }
 

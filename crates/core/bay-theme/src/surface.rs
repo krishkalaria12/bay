@@ -1,11 +1,11 @@
 //! What floats over a window, and what it's made of: one decision from what the surface is for, the space's look and
-//! what this window can show. Glass is for tools that float over a page; what asks, reports or holds text to read is
-//! solid. `bay_widgets::ui::Surface` draws what this decides.
+//! what this window can show. Glass is for tools that float over a page, and its colour is the page's behind it, never
+//! the space's, which is the window's own. What asks, reports or holds text to read is solid.
+//! `bay_widgets::ui::Surface` draws what this decides.
 
 use crate::design::{
     Depth, Ground, Roles, Shadow, TEXT_CONTRAST, corner, motion, over, readable, rgb,
 };
-use crate::tint::glass_color;
 use crate::{Rgba, Theme};
 
 /// What a floating surface is for.
@@ -57,15 +57,7 @@ impl SurfaceRole {
 
     /// Whether it's glass where the window can show it.
     pub const fn can_be_glass(self) -> bool {
-        self.glass_tint().is_some()
-    }
-
-    /// How much of the panel's colour is over the glass, or `None` for what's always solid.
-    const fn glass_tint(self) -> Option<f32> {
-        match self {
-            Self::Palette | Self::Popover => Some(0.70),
-            Self::Dialog | Self::Sheet | Self::Toast => None,
-        }
+        matches!(self, Self::Palette | Self::Popover)
     }
 }
 
@@ -101,9 +93,10 @@ impl GlassState {
     }
 }
 
-/// How much of the space's colour is in a glass panel's own. A window that isn't active shows none of it.
-const SPACE_SHARE_DARK: f32 = 0.45;
-const SPACE_SHARE_LIGHT: f32 = 0.28;
+/// The grey over a panel's glass, and how much of it. Liquid Glass shows a tint darker than it is, so in dark it's lighter
+/// than a solid panel's: with that one's, a panel is as black as a black page. More of either hides the page's colour.
+const GLASS_TINT_LIGHT: (u32, f32) = (0xff_ffff, 0.45);
+const GLASS_TINT_DARK: (u32, f32) = (0x40_4040, 0.55);
 
 /// The shades Liquid Glass gives a black and a white page under its tint, in light and in dark, with a little to spare.
 /// Measured on macOS 27: 0x68 to 0xff in light and 0x20 to 0x5a in dark; coloured pages fall between.
@@ -164,27 +157,21 @@ impl Theme {
     /// The look of a surface in a window whose glass is `glass`.
     pub fn surface(&self, role: SurfaceRole, glass: GlassState) -> SurfaceLook {
         let solid = self.roles(Ground::Panel);
-        let share = role
-            .glass_tint()
-            .filter(|_| self.glass && glass == GlassState::On);
-        let Some(share) = share else {
+        if !(role.can_be_glass() && self.glass && glass == GlassState::On) {
             return SurfaceLook {
                 role,
                 tint: None,
                 roles: solid,
             };
-        };
-        let [r, g, b] =
-            glass_color(&self.backdrop.tint_color, self.dark).map(|v| (v / 255.) as f32);
-        let a = if self.dark {
-            SPACE_SHARE_DARK
+        }
+        let (grey, share) = if self.dark {
+            GLASS_TINT_DARK
         } else {
-            SPACE_SHARE_LIGHT
+            GLASS_TINT_LIGHT
         };
-        let toward_space = Rgba { r, g, b, a };
         let tint = Rgba {
             a: share,
-            ..over(toward_space, solid.panel)
+            ..rgb(grey)
         };
         let shades = glass_shades(self.dark);
         let roles = self.roles_over(&shades.map(|shade| over(tint, shade)), solid.panel);
