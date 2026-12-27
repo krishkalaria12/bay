@@ -31,6 +31,7 @@
 #include "bay/filter/mojom/scriptlets.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
+#include "third_party/blink/public/common/web_preferences/web_preferences.h"
 #include "third_party/blink/public/platform/scheduler/web_agent_group_scheduler.h"
 #include "third_party/blink/public/platform/task_type.h"
 #include "third_party/blink/public/platform/web_isolated_world_info.h"
@@ -42,6 +43,8 @@
 #include "third_party/blink/public/web/web_element.h"
 #include "third_party/blink/public/web/web_local_frame.h"
 #include "third_party/blink/public/web/web_script_source.h"
+#include "third_party/blink/public/web/web_settings.h"
+#include "third_party/blink/public/web/web_view.h"
 #include "third_party/blink/public/mojom/frame/user_activation_notification_type.mojom.h"
 #include "url/gurl.h"
 #include "url/origin.h"
@@ -110,6 +113,9 @@ std::vector<mojom::NNBoostPtr>& Boosts() {
 // variables, nor it theirs), far above the IDs extensions take from
 // ISOLATED_WORLD_ID_EXTENSIONS upwards and below Blink's embedder limit (1 << 29).
 constexpr int32_t kBoostWorldId = (1 << 28) + 1;
+// The desktop's input observers need unmodified DOM APIs and trusted event
+// checks. Never give their native hooks to the page or to a user Boost.
+constexpr int32_t kInputWorldId = (1 << 28) + 2;
 
 // As TypeScript's boostHost: lowercase, without a trailing dot or leading "www.".
 std::string BoostHost(const GURL& url) {
@@ -407,7 +413,11 @@ class NNPageObserver : public content::RenderFrameObserver,
     blink::WebLocalFrame* frame = render_frame()->GetWebFrame();
     v8::Isolate* isolate = frame->GetAgentGroupScheduler()->Isolate();
     v8::HandleScope handle_scope(isolate);
-    v8::Local<v8::Context> context = frame->MainWorldScriptContext();
+    const bool input = frame->IsOutermostMainFrame() &&
+                       code.starts_with("/*bay:page-interactions*/");
+    v8::Local<v8::Context> context =
+        input ? frame->GetScriptContextFromWorldId(isolate, kInputWorldId)
+              : frame->MainWorldScriptContext();
     if (context.IsEmpty()) {
       std::move(callback).Run(std::nullopt);
       return;
@@ -415,22 +425,38 @@ class NNPageObserver : public content::RenderFrameObserver,
     v8::Context::Scope context_scope(context);
     // Strict, so a page function it calls can't walk up to it (`arguments.callee.caller`
     // is null for a strict caller) and take `post` to answer for it.
-    v8::Local<v8::Value> fn = frame->ExecuteScriptAndReturnValue(
-        Source("(function(post){'use strict';\n" + code + "\n})",
-               "bay://evaluate"));
+    v8::Local<v8::Value> fn;
+    if (input) {
+      fn = frame->ExecuteScriptInIsolatedWorldAndReturnValue(
+          kInputWorldId,
+          Source("(function(post, pageInput){'use strict';\n" + code + "\n})",
+                 "bay://page-interactions"),
+          blink::BackForwardCacheAware::kAllow);
+    } else {
+      fn = frame->ExecuteScriptAndReturnValue(
+          Source("(function(post){'use strict';\n" + code + "\n})",
+                 "bay://evaluate"));
+    }
     if (fn.IsEmpty() || !fn->IsFunction()) {
       std::move(callback).Run(std::nullopt);
       return;
     }
     const int id = ++last_evaluation_;
     evaluations_[id] = std::move(callback);
-    v8::Local<v8::Value> post = PostFunction(isolate, context, id);
+    v8::Local<v8::Value> args[2] = {PostFunction(isolate, context, id)};
+    if (input) {
+      args[1] = gin::CreateFunctionTemplate(
+                    isolate, base::BindRepeating(&NNPageObserver::PageInput,
+                                                 weak_factory_.GetWeakPtr()))
+                    ->GetFunction(context)
+                    .ToLocalChecked();
+    }
     v8::Local<v8::Value> result;
     base::WeakPtr<NNPageObserver> alive = weak_factory_.GetWeakPtr();
     const bool ran = frame
                          ->CallFunctionEvenIfScriptDisabled(
-                             fn.As<v8::Function>(), v8::Undefined(isolate), 1,
-                             &post)
+                             fn.As<v8::Function>(), v8::Undefined(isolate),
+                             input ? 2 : 1, args)
                          .ToLocal(&result);
     if (alive && !ran) {
       // It threw (an answer posted before the throw still counts).
@@ -439,6 +465,26 @@ class NNPageObserver : public content::RenderFrameObserver,
   }
 
  private:
+  // Called synchronously from the isolated observer. Blink decides whether
+  // to summon the native menu immediately after dispatching mouse down/up.
+  // Only defer a candidate press. Never replay or synthesize a click.
+  void PageInput(const std::string& action) {
+    auto* frame = render_frame()->GetWebFrame();
+    if (!frame || !frame->IsOutermostMainFrame() || !frame->View()) {
+      return;
+    }
+    if (action == "menuOnRelease" || action == "restoreMenu") {
+      auto* view = frame->View();
+      view->GetSettings()->SetShowContextMenuOnMouseUp(
+          action == "menuOnRelease" ||
+          view->GetWebPreferences().context_menu_on_mouse_up);
+    } else if (action == "scrollPip") {
+      // As with the host's tab-switch PiP request, Blink consumes this
+      // activation synchronously in requestPictureInPicture.
+      NotifyUserActivation();
+    }
+  }
+
   // As CEF's EvaluateWithGesture: a transient activation, as a click would give.
   void NotifyUserActivation() {
     render_frame()->GetWebFrame()->NotifyUserActivation(

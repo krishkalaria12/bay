@@ -166,6 +166,7 @@ jobs:
         run: |
           pnpm turbo run test --filter=@bay/mobile-pagescripts
           node --test "apps/android/scripts/*.test.ts"
+          node --test crates/app/bay-runtime/src/page_interactions.test.mjs
           node --test packages/chromium/macos/theme_sampler.test.mjs
       - name: Shell script syntax
         run: |

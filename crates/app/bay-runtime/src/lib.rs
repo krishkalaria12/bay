@@ -58,6 +58,7 @@ pub mod onboarding;
 pub mod open;
 pub mod overlay_motion;
 pub mod page_engines;
+pub mod page_interactions;
 pub mod pages;
 pub mod palette_menu;
 pub mod palette_start;
