@@ -359,8 +359,20 @@ class AppModel(context: Context, barTitle: String) {
     /** Joins with the recovery phrase; the problem with it when it doesn't read. */
     suspend fun join(phrase: String): String? = runCatching { sync.joinWithPhrase(phrase) }.exceptionOrNull()?.message
 
+    internal var leavingSync = false
+        private set
+
     fun leave() {
-        scope.launch { sync.leave() }
+        if (leavingSync) return
+        leavingSync = true
+        clearWidgetTabs(application)
+        scope.launch {
+            try {
+                sync.leave()
+            } finally {
+                leavingSync = false
+            }
+        }
     }
 
     private fun storeChanged() {

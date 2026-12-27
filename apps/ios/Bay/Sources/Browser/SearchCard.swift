@@ -316,6 +316,11 @@ struct SearchCard: View {
   }
 
   private func fetch() {
+    guard !session.fromShortcut else {
+      remote.request(nil) { _ in [] }
+      siteResults.request(nil) { _ in [] }
+      return
+    }
     let enabled = app.preferences.searchSuggestions && !privately && !words.untouched && !addressSearch(words.text).localOnly
     let typed = words.text
     if let scope = words.scope {
@@ -454,7 +459,7 @@ struct SearchCard: View {
     guard was.text != next.text || was.scope != next.scope else { return }
     (confirmSpace, expanded, picked) = (nil, nil, nil)
     // A space after a site's keyword or name ("yt ", "imdb ", "!w ") turns the field into its chip.
-    if next.scope == nil, was.scope == nil, next.text.hasSuffix(" "), !next.text.dropLast().contains(" "), search.scope == .web,
+    if !(session.fromShortcut && next.text == session.draft), next.scope == nil, was.scope == nil, next.text.hasSuffix(" "), !next.text.dropLast().contains(" "), search.scope == .web,
        search.commands.isEmpty, let found = app.store.searchScope(text: String(next.text.dropLast())),
        !privately || (found.engineId != "opensearch" && found.kind != .history) {
       enter(found)

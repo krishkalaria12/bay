@@ -19,8 +19,11 @@ import kotlinx.coroutines.launch
 import org.json.JSONObject
 
 internal fun BrowserModel.translate() {
-    if (translations[app.activeTabId]?.running == true) stopTranslation(app.activeTabId)
-    else translate(strings.locale)
+    val page = translations[app.activeTabId]
+    if (page?.running == true) {
+        if (page.automatic && page.reported) page.record(this, "reverted")
+        stopTranslation(app.activeTabId)
+    } else translate(page?.target ?: strings.locale)
 }
 
 internal fun BrowserModel.translate(locale: String) {

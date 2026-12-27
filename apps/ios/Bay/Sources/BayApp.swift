@@ -68,6 +68,12 @@ struct BayApp: App {
         }
       }
       .onAppear(perform: launch)
+      .onReceive(model.$syncView) { _ in model.publishWidgetTabs(strings) }
+      .onReceive(NotificationCenter.default.publisher(for: UIApplication.protectedDataDidBecomeAvailableNotification)) { _ in
+        model.publishWidgetTabs(strings, afterUnlock: true)
+      }
+      .onChange(of: model.spaces) { _ in model.publishWidgetTabs(strings) }
+      .onChange(of: strings.locale) { _ in model.publishWidgetTabs(strings) }
       .onOpenURL { IncomingLinks.shared.arrive($0.absoluteString) }
       // Settings › General › Show welcome again.
       .onChange(of: model.preferences.welcomed) { welcomed in
@@ -95,16 +101,26 @@ struct BayApp: App {
         #if BAY_LAB
         if ForegroundLab.seeded { return }
         #endif
+        model.publishWidgetTabs(strings)
+        browser.downloadActivities.refresh()
         model.startSyncing()
         model.refreshBangs()
-        if launched { cameBack() }
+        if launched {
+          cameBack()
+          if welcome == nil { takeLinks() }
+        }
         // The phone's theme may have changed, which a private page is told of rather than seeing it.
         if browser.inPrivate { browser.preferencesChanged() }
         browser.returnToPreviews()
       case .inactive:
+        // An intent may arrive during authentication. Deliver it after the foreground transition.
+        LookupInbox.shared.receiver = nil
+        IncomingLinks.shared.receiver = nil
         // On the way to the app switcher (or under Control Center): its picture of Bay leaves out a private page.
         if browser.privateShowing { PrivacyShield.show() }
       case .background:
+        IncomingLinks.shared.receiver = nil
+        LookupInbox.shared.receiver = nil
         if browser.privateShowing { PrivacyShield.show() }
         browser.appLeft()
         model.stopSyncing()
@@ -123,13 +139,14 @@ extension BayApp {
   private func launch() {
     guard !launched else { return }
     launched = true
+    browser.downloadActivities.refresh()
     model.sweepClosedTabs()
     let opened = model.store.startFresh(now: AppModel.now(), newTabId: UUID().uuidString)
     guard model.preferences.welcomed else {
       showWelcome()
       return
     }
-    if model.preferences.openSearchOnLaunch {
+    if model.preferences.openSearchOnLaunch, !LookupInbox.shared.waiting {
       // Over a page, a new search starts a new tab and leaves the page as it was.
       browser.search(inNewTab: !opened && !(browser.activeTab?.url.isEmpty ?? true))
     }
@@ -138,18 +155,22 @@ extension BayApp {
 
   /// The browser takes links from other apps from now on, starting with one that waited for it. Settings goes first.
   private func takeLinks() {
+    guard scenePhase == .active else { return }
+    LookupInbox.shared.receiver = { [browser, settings] phrase in
+      if browser.presentLookup(phrase) { settings.close() }
+    }
     IncomingLinks.shared.receiver = { [browser, settings] url in
-      if browser.openIncoming(url) { settings.close() }
+      if !browser.handleWidget(url, settings: settings), browser.openIncoming(url) { settings.close() }
     }
   }
 
   /// Back in front: a fresh start page after a long time away, ready to type too.
   private func cameBack() {
-    guard welcome == nil, model.store.startFresh(now: AppModel.now(), newTabId: UUID().uuidString) else { return }
+    guard welcome == nil, !browser.privateShowing, model.store.startFresh(now: AppModel.now(), newTabId: UUID().uuidString) else { return }
     browser.overlay = .none
     browser.panel = nil
     settings.close()
-    if model.preferences.openSearchOnLaunch { browser.search(inNewTab: false) }
+    if model.preferences.openSearchOnLaunch, !LookupInbox.shared.waiting { browser.search(inNewTab: false) }
   }
 
   private func showWelcome() {
@@ -157,11 +178,12 @@ extension BayApp {
     settings.close()
     // Links wait under the welcome, and open once it's done.
     IncomingLinks.shared.receiver = nil
+    LookupInbox.shared.receiver = nil
     welcome = FirstRun(strings: strings) { [model, browser] openField in
       model.dispatch(.preferences(update: .welcomedNow))
       welcome = nil
       // Skipped early: the glass hands over to the real field.
-      if openField { browser.search(inNewTab: false) }
+      if openField, !LookupInbox.shared.waiting { browser.search(inNewTab: false) }
       takeLinks()
     }
   }

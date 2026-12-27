@@ -203,6 +203,7 @@ final class BrowserModel: ObservableObject {
   private var privateWatch: AnyCancellable?
   /// The download the toast above the bar shows: the latest one, until six seconds after it settles.
   @Published var downloadToastId: String?
+  lazy var downloadActivities = DownloadActivities(browser: self)
   var downloadToastTimer: Task<Void, Never>?
   @Published var focusedDownload: String?
   /// Files that came in since the downloads were last looked at.
@@ -428,20 +429,22 @@ final class BrowserModel: ObservableObject {
     refreshMounted()
   }
 
-  func openSyncedTab(_ match: SyncedTabMatch, source: SyncedTabSource, resume: Bool = false) {
+  @discardableResult
+  func openSyncedTab(_ match: SyncedTabMatch, source: SyncedTabSource, resume: Bool = false) -> SyncedTabSource? {
     // A peer can leave while its choices are expanded. Recheck the active space before opening.
     guard let current = app.syncedTabMatches(query: match.url).first(where: { $0.url == match.url })?
-      .sources.first(where: { $0.deviceId == source.deviceId }) else { return }
+      .sources.first(where: { $0.deviceId == source.deviceId }) else { return nil }
     let blank = activeTab.flatMap { !$0.private && $0.url.isEmpty ? $0.id : nil }
     let tab = Self.blankTab(spaceId: app.activeSpaceId, url: match.url)
     leaveCurrentTab()
-    guard app.dispatch(.newTab(tab: tab, background: false)) else { return }
+    guard app.dispatch(.newTab(tab: tab, background: false)) else { return nil }
     if resume {
       app.reading.resumeSynced(space: tab.spaceId, tabId: tab.id, url: tab.url, privateTab: tab.private, percent: current.percent)
     }
     if let blank { close(blank) }
     didSelectTab()
     app.telemetry.browserAction(action: .remoteTabOpened, nowMs: AppModel.now())
+    return current
   }
 
   /// Only new links enter routing. Explicit tab copies, same-tab loads, restores and preview
@@ -745,6 +748,9 @@ final class BrowserModel: ObservableObject {
     inPrivate || (overlay == .search && searching?.privately == true)
   }
 
+  /// A private draft can still be in memory during the card's dismissal transition.
+  var protectingPrivateInput: Bool { inPrivate || searching?.privately == true }
+
   /// Face ID, Touch ID or the passcode unlocks the private tabs.
   func unlock() {
     let context = LAContext()
@@ -871,6 +877,7 @@ final class BrowserModel: ObservableObject {
 
   func setReadingEnabled(_ enabled: Bool) {
     app.reading.setEnabled(enabled: enabled)
+    app.publishWidgetTabs(strings)
     for tab in app.allTabs where views[tab.id] != nil { observeReading(tab) }
     objectWillChange.send()
   }

@@ -30,8 +30,8 @@ function article(html: string) {
     for (const run of frames) run(0);
     frames.clear();
   };
-  const run = (op: string, values?: string[], sequence = 1, id = "article") => {
-    const source = withArgs(TRANSLATE_PAGE_SCRIPT, { op, id, sequence, values: values ?? null });
+  const run = (op: string, values?: string[], sequence = 1, id = "article", url = "", hintOnly = false) => {
+    const source = withArgs(TRANSLATE_PAGE_SCRIPT, { op, id, sequence, values: values ?? null, url, hintOnly });
     return JSON.parse(vm.runInContext(`JSON.stringify((() => { ${source} })())`, dom.getInternalVMContext()));
   };
   return { window, document, run, flush, messages };
@@ -154,4 +154,25 @@ test("Reader and the underlying document have independent original text", () => 
   assert.equal(document.body.textContent, "Underlying page");
   run("restore");
   assert.equal(main.textContent, "Article");
+});
+
+test("a hint-only probe reads no sample and a delayed probe cannot revert a different page", () => {
+  const { document, run } = article("<p>Bonjour</p>");
+  assert.deepEqual(run("probe", [], 1, "article", "about:blank", true), { language: "fr", sample: "" });
+  run("batch");
+  run("batch", ["Hello"]);
+  assert.equal(run("probe", [], 1, "old", "https://old.example/"), null);
+  assert.equal(document.body.textContent, "Hello");
+  assert.equal(run("restore"), true);
+  assert.equal(document.body.textContent, "Bonjour");
+});
+
+test("a route change rejects pending provider text before the native navigation report", () => {
+  const { document, window, run } = article("<p>Bonjour</p>");
+  run("probe");
+  const batch = run("batch");
+  window.location.hash = "new-route";
+  assert.equal(run("batch", ["Hello"], batch.sequence), null);
+  assert.equal(document.body.textContent, "Bonjour");
+  assert.equal(run("restore"), true);
 });

@@ -10,6 +10,7 @@ import org.json.JSONObject
 enum class PageScript(val key: String) {
   CLEAR_SITE_DATA("clear-site-data"),
   CLOSE_READER("close-reader"),
+  COMPARISON_LINKS("comparison-links"),
   FAVICON("favicon"),
   FIND("find"),
   FIND_CLEAR("find-clear"),
@@ -31,6 +32,7 @@ enum class PageScript(val key: String) {
   PAUSE_MEDIA("pause-media"),
   PICK_PARENT("pick-parent"),
   PIP_MEDIA("pip-media"),
+  READER_HIGHLIGHTS("reader-highlights"),
   SEEK_MEDIA("seek-media"),
   START_PICKER("start-picker"),
   STOP_PICKER("stop-picker"),

@@ -28,6 +28,7 @@ pub enum PageMenuItem {
     Reload,
     Stop,
     Outline,
+    CompareSources,
     PinToStart,
     HideElements,
     ShowHidden,
@@ -62,6 +63,7 @@ impl PageMenuItem {
             Self::Reload => "page-reload",
             Self::Stop => "page-stop",
             Self::Outline => "page-outline",
+            Self::CompareSources => "page-compare",
             Self::PinToStart => "page-pin",
             Self::HideElements => "page-hide-elements",
             Self::ShowHidden => "page-show-hidden",
@@ -191,6 +193,7 @@ fn more(context: PageMenuContext) -> Vec<PageMenuEntry> {
     entries(
         [
             (Item::Outline, context.outline),
+            (Item::CompareSources, !context.privately && context.reader),
             (Item::PinToStart, !context.privately),
             (Item::HideElements, true),
             (Item::ShowHidden, context.hidden),
@@ -273,6 +276,7 @@ mod tests {
             items(&menu.more),
             [
                 Item::Outline,
+                Item::CompareSources,
                 Item::PinToStart,
                 Item::HideElements,
                 Item::ShowHidden,
@@ -328,6 +332,7 @@ mod tests {
         });
         let more = items(&menu.more);
         assert!(more.contains(&Item::CloseTab));
+        assert!(!more.contains(&Item::CompareSources));
         assert!(!more.contains(&Item::ArchiveTab) && !more.contains(&Item::PinToStart));
         assert_eq!(more.last(), Some(&Item::Inspect));
         assert_eq!(items(&menu.rows), items(&page_menu(PAGE).rows));

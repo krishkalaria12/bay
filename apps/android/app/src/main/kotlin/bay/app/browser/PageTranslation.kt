@@ -29,9 +29,11 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import bay.app.AppModel
 import bay.app.Strings
+import bay.app.featureOutcome
 import bay.core.BrowserAction
 import bay.core.locales
 import bay.core.translationFallback
+import bay.core.translationLanguage
 import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayText
@@ -59,10 +61,11 @@ import org.json.JSONObject
 @RequiresApi(31)
 private class DeviceProvider(private val manager: TranslationManager, private val executor: Executor) {
     private val pairs = manager.getOnDeviceTranslationCapabilities(TranslationSpec.DATA_FORMAT_TEXT, TranslationSpec.DATA_FORMAT_TEXT)
-    val languages = pairs.flatMap { listOf(it.sourceSpec.locale.language, it.targetSpec.locale.language) }
+    private fun language(spec: TranslationSpec) = translationLanguage(spec.locale.toLanguageTag())
+    val languages = pairs.flatMap { listOf(language(it.sourceSpec), language(it.targetSpec)) }
 
     fun pair(source: String, target: String) = pairs.filter {
-        it.sourceSpec.locale.language == source && it.targetSpec.locale.language == target
+        language(it.sourceSpec) == source && language(it.targetSpec) == target
     }.maxByOrNull { it.state == TranslationCapability.STATE_ON_DEVICE }
 
     fun settings(): PendingIntent? = manager.onDeviceTranslationSettingsActivityIntent
@@ -95,19 +98,38 @@ private class DeviceProvider(private val manager: TranslationManager, private va
     }
 }
 
-internal class PageTranslation(private val view: BayEngineView, val tab: String, val url: String, locale: String) {
+internal class PageTranslation(
+    private val view: BayEngineView,
+    val tab: String,
+    val url: String,
+    locale: String,
+    val automatic: Boolean = false,
+) {
     enum class Status { CHECKING, INSTALLED, DOWNLOAD, UNAVAILABLE, FAILED, RUNNING }
     private val id = UUID.randomUUID().toString()
     private var provider: DeviceProvider? = null
-    private var reported = false
+    var reported by mutableStateOf(false)
+        private set
     private var settings: PendingIntent? = null
     var languages by mutableStateOf(locales().map { it.id.substringBefore('-') })
     var source by mutableStateOf("")
-    var target by mutableStateOf(locale.substringBefore('-'))
+    var target by mutableStateOf(translationLanguage(locale))
     var status by mutableStateOf(Status.CHECKING)
     var revision by mutableIntStateOf(0)
     val running get() = status == Status.RUNNING
     val fallback get() = translationFallback(url, target, view.isPrivate)
+
+    fun current(browser: BrowserModel): Boolean {
+        val active = browser.activeTab ?: return false
+        return active.id == tab && active.url == url && active.spaceId == view.profile &&
+            active.private == view.isPrivate && active.private == browser.app.showingPrivate &&
+            !(active.private && browser.locked) && browser.translations[tab] === this &&
+            browser.views[tab] === view && browser.navigation[tab]?.url == url
+    }
+
+    fun record(browser: BrowserModel, outcome: String) {
+        if (!view.isPrivate && current(browser)) browser.app.telemetry.featureOutcome("translation_rule_result", outcome)
+    }
 
     fun wake() { if (running) revision++ }
 
@@ -124,35 +146,68 @@ internal class PageTranslation(private val view: BayEngineView, val tab: String,
         runCatching { checkNotNull(settings).send() }.onFailure { status = Status.FAILED }
     }
 
-    suspend fun checkPair() {
+    @RequiresApi(31)
+    private suspend fun deviceProvider(): DeviceProvider? {
+        val context = view.context.applicationContext
+        return withContext(Dispatchers.IO) {
+            context.getSystemService(TranslationManager::class.java)?.let { DeviceProvider(it, context.mainExecutor) }
+        }
+    }
+
+    suspend fun checkPair(browser: BrowserModel) {
+        if (!current(browser)) return
         status = Status.CHECKING
         if (Build.VERSION.SDK_INT < 31) {
             status = Status.UNAVAILABLE
             return
         }
         try {
-            val probe = JSONObject(view.runScript(PageScript.TRANSLATE_PAGE, mapOf("op" to "probe", "id" to id)))
+            val probe = JSONObject(view.runScript(PageScript.TRANSLATE_PAGE, mapOf("op" to "probe", "id" to id, "url" to url, "hintOnly" to automatic)))
             val context = view.context.applicationContext
             if (source.isEmpty()) {
-                val hint = Locale.forLanguageTag(probe.optString("language")).language
-                source = hint.ifEmpty {
+                // Android does not guarantee that a system text classifier stays local.
+                // Automatic matching uses the document language without passing a sample.
+                val hint = translationLanguage(probe.optString("language"))
+                source = if (automatic) hint else hint.ifEmpty {
                     withContext(Dispatchers.IO) {
                         val classifier = context.getSystemService(TextClassificationManager::class.java)?.textClassifier
                         val detection = classifier?.detectLanguage(TextLanguage.Request.Builder(probe.getString("sample")).build())
-                        if (detection != null && detection.localeHypothesisCount > 0) detection.getLocale(0).language else ""
+                        if (detection != null && detection.localeHypothesisCount > 0) translationLanguage(detection.getLocale(0).toLanguageTag()) else ""
                     }
                 }
             }
-            val device = withContext(Dispatchers.IO) {
-                context.getSystemService(TranslationManager::class.java)?.let { DeviceProvider(it, context.mainExecutor) }
+            if (!current(browser)) return
+            if (automatic) {
+                val saved = browser.app.store.translationPlan(tab, url, source, null).target
+                if (saved == null) {
+                    browser.stopTranslation(tab)
+                    return
+                }
+                target = saved
             }
+            val device = deviceProvider()
+            if (!current(browser)) return
             provider = device
             languages = (languages + device?.languages.orEmpty()).distinct()
-            status = when (device?.pair(source, target)?.state) {
+            val state = device?.pair(source, target)?.state
+            if (automatic) {
+                val plan = browser.app.store.translationPlan(tab, url, source, target.takeIf { state == TranslationCapability.STATE_ON_DEVICE })
+                if (plan.apply) {
+                    status = Status.RUNNING
+                    return
+                }
+                if (plan.excluded) record(browser, "excluded")
+                if (plan.target != target) {
+                    browser.stopTranslation(tab)
+                    return
+                }
+                record(browser, "unsupported")
+            }
+            status = when (state) {
                 TranslationCapability.STATE_ON_DEVICE -> Status.INSTALLED
                 TranslationCapability.STATE_AVAILABLE_TO_DOWNLOAD, TranslationCapability.STATE_DOWNLOADING -> {
-                    settings = withContext(Dispatchers.IO) { device.settings() }
-                    if (settings != null) Status.DOWNLOAD else Status.UNAVAILABLE
+                    settings = if (automatic) null else withContext(Dispatchers.IO) { device.settings() }
+                    if (automatic || settings != null) Status.DOWNLOAD else Status.UNAVAILABLE
                 }
                 else -> Status.UNAVAILABLE
             }
@@ -165,7 +220,10 @@ internal class PageTranslation(private val view: BayEngineView, val tab: String,
     @RequiresApi(31)
     suspend fun translate(browser: BrowserModel) {
         try {
-            val device = checkNotNull(provider)
+            if (!current(browser)) return
+            // The user may have removed a pack while this tab was in the background.
+            val device = checkNotNull(if (automatic) deviceProvider() else provider)
+            if (!current(browser)) return
             val pair = checkNotNull(device.pair(source, target))
             check(pair.state == TranslationCapability.STATE_ON_DEVICE)
             val translator = withTimeout(15_000) { device.open(pair) }
@@ -174,10 +232,20 @@ internal class PageTranslation(private val view: BayEngineView, val tab: String,
                 var sequence = 0
                 while (true) {
                     currentCoroutineContext().ensureActive()
+                    if (!current(browser)) return
+                    if (automatic) {
+                        val rule = browser.app.store.translationPlan(tab, url, source, target)
+                        if (rule.excluded || (!reported && !rule.apply)) {
+                            browser.stopTranslation(tab)
+                            return
+                        }
+                    }
                     val args = mapOf("op" to "batch", "id" to id, "sequence" to sequence, "values" to values)
                     val result = JSONObject(view.runScript(PageScript.TRANSLATE_PAGE, args))
+                    if (!current(browser)) return
                     if (!reported && result.getInt("applied") > 0) {
                         reported = true
+                        if (automatic) record(browser, "applied")
                         if (!view.isPrivate) browser.app.telemetry.browserAction(BrowserAction.TRANSLATION_APPLIED, AppModel.now())
                     }
                     val texts = result.getJSONArray("texts")
@@ -190,19 +258,23 @@ internal class PageTranslation(private val view: BayEngineView, val tab: String,
             }
         } catch (_: Exception) {
             currentCoroutineContext().ensureActive()
-            if (browser.translations[tab] !== this) return
+            if (!current(browser)) return
             restore()
             currentCoroutineContext().ensureActive()
-            if (browser.translations[tab] !== this) return
+            if (!current(browser)) return
             status = Status.FAILED
-            if (browser.app.activeTabId == tab && browser.panel == null) browser.panel = Panel.TRANSLATION
+            if (automatic) {
+                if (!reported) record(browser, "unsupported")
+            } else if (browser.app.activeTabId == tab && browser.panel == null) {
+                browser.panel = Panel.TRANSLATION
+            }
         }
     }
 }
 
 @Composable
 internal fun TranslationPanel(browser: BrowserModel, strings: Strings, page: PageTranslation) {
-    key(page) { TranslationContent(browser, strings, page) }
+    if (page.current(browser)) key(page) { TranslationContent(browser, strings, page) }
 }
 
 @Composable
@@ -211,15 +283,19 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
         LaunchedEffect(page.revision) { if (Build.VERSION.SDK_INT >= 31) page.translate(browser) }
         return
     }
+    if (page.automatic) {
+        LaunchedEffect(page) { if (page.status == PageTranslation.Status.CHECKING) page.checkPair(browser) }
+        return
+    }
     if (browser.panel != Panel.TRANSLATION) return
     // Re-check after the system's language manager closes.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         if (page.status == PageTranslation.Status.DOWNLOAD) page.status = PageTranslation.Status.CHECKING
     }
-    LaunchedEffect(page.status) { if (page.status == PageTranslation.Status.CHECKING) page.checkPair() }
+    LaunchedEffect(page.status) { if (page.status == PageTranslation.Status.CHECKING) page.checkPair(browser) }
     var choosing by remember { mutableStateOf<String?>(null) }
     val locale = Locale.forLanguageTag(strings.locale)
-    fun name(code: String) = if (code.isEmpty()) strings.t("translation.choose") else Locale.forLanguageTag(code).getDisplayLanguage(locale)
+    fun name(code: String) = if (code.isEmpty()) strings.t("translation.choose") else Locale.forLanguageTag(code).getDisplayName(locale)
     val title = strings.t("pageMenu.translatePage")
     PanelSheet(true, title, "translation", strings.sheetWords(title), onClose = { browser.panel = null },
         onBack = if (choosing != null) ({ choosing = null }) else null,
@@ -247,13 +323,18 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
                 PageTranslation.Status.CHECKING -> BayText(strings.t("tabLife.loading"), Modifier.padding(vertical = Space.md))
                 PageTranslation.Status.INSTALLED -> RowGroup {
                     ActionRow(strings.t("translation.local"), "translation-start", icon = BayIcon.TRANSLATE) {
+                        if (!page.current(browser)) return@ActionRow
                         page.status = PageTranslation.Status.RUNNING
                         browser.panel = null
                     }
                 }
                 PageTranslation.Status.DOWNLOAD, PageTranslation.Status.UNAVAILABLE, PageTranslation.Status.FAILED -> {
                     if (page.status == PageTranslation.Status.DOWNLOAD) {
-                        RowGroup { ActionRow(strings.t("translation.settings"), "translation-download", onClick = page::download) }
+                        RowGroup {
+                            ActionRow(strings.t("translation.settings"), "translation-download") {
+                                if (page.current(browser)) page.download()
+                            }
+                        }
                     } else {
                         val message = if (page.status == PageTranslation.Status.FAILED) "translation.failed" else "translation.unsupported"
                         BayText(strings.t(message), Modifier.padding(vertical = Space.md), variant = TextVariant.SUBHEAD)
@@ -267,7 +348,7 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
                         BayText(strings.t("translation.disclosure"), Modifier.padding(vertical = Space.md), variant = TextVariant.SUBHEAD)
                         RowGroup {
                             ActionRow(strings.t("translation.web"), "translation-web") {
-                                if (browser.app.activeTabId == page.tab && browser.activeUrl == page.url && browser.translations[page.tab] === page) {
+                                if (page.current(browser) && !page.automatic) {
                                     browser.panel = null
                                     browser.app.telemetry.browserAction(BrowserAction.TRANSLATION_WEB, AppModel.now())
                                     browser.navigate(page.tab, fallback)
@@ -277,6 +358,48 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
                     }
                 }
                 PageTranslation.Status.RUNNING -> Unit
+            }
+        }
+    }
+}
+
+/** The active tab's composition owns the worker. A sleeping tab gets a fresh
+ * availability check when its newly mounted document finishes loading. */
+internal fun BrowserModel.considerTranslation(tab: String, url: String) {
+    if (Build.VERSION.SDK_INT < 31 || translations[tab] != null) return
+    val view = views[tab] ?: return
+    val plan = app.store.translationPlan(tab, url, "", null)
+    if (plan.excluded && !view.isPrivate) app.telemetry.featureOutcome("translation_rule_result", "excluded")
+    if (plan.detect) translations[tab] = PageTranslation(view, tab, url, strings.locale, automatic = true)
+}
+
+@Composable
+internal fun TranslationMenuRows(browser: BrowserModel, strings: Strings) {
+    val tab = browser.app.activeTabId
+    val url = browser.activeUrl
+    val page = browser.translations[tab]
+    val store = browser.app.store
+    var rule by remember(tab, url, page, page?.source) { mutableStateOf(store.translationPlan(tab, url, page?.source.orEmpty(), null)) }
+    if (page != null && !rule.excluded && (rule.target == page.target || (page.running && page.reported))) {
+        val locale = Locale.forLanguageTag(strings.locale)
+        val title = strings.t("translation.always", mapOf(
+            "source" to Locale.forLanguageTag(page.source).getDisplayName(locale),
+            "target" to Locale.forLanguageTag(page.target).getDisplayName(locale),
+        ))
+        val enabled = rule.target == page.target
+        ActionRow(title, "translation-always", toggle = enabled) {
+            if (page.current(browser) && store.setTranslationPair(tab, url, page.source, page.target, !enabled)) {
+                rule = store.translationPlan(tab, url, page.source, null)
+                if (enabled && !page.running) browser.stopTranslation(tab)
+            }
+        }
+    }
+    if (page?.running == true || rule.excluded || rule.detect) {
+        ActionRow(strings.t("translation.never"), "translation-never", toggle = rule.excluded) {
+            if (browser.app.activeTabId == tab && browser.activeUrl == url && store.setTranslationExcluded(tab, url, !rule.excluded)) {
+                browser.stopTranslation(tab)
+                rule = store.translationPlan(tab, url, "", null)
+                if (!rule.excluded) browser.considerTranslation(tab, url)
             }
         }
     }

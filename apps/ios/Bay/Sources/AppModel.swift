@@ -298,8 +298,16 @@ final class AppModel: ObservableObject {
     }
   }
 
+  private(set) var leavingSync = false
+
   func leave() {
-    Task { [sync] in await sync.leave() }
+    guard !leavingSync else { return }
+    leavingSync = true
+    clearWidgetTabs()
+    Task {
+      await sync.leave()
+      leavingSync = false
+    }
   }
 
   /// Deletes the pictures and saved page states of tabs that are gone from the tabs and the archive both. When the tabs

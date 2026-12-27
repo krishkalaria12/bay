@@ -67,6 +67,7 @@ const STYLE = [
   "h1.title{font-size:1.65em;line-height:1.2;margin:0 0 10px;}",
   ".byline{color:var(--bay-muted);font-size:.85em;margin:0 0 26px;}",
   "a{color:var(--bay-link);}",
+  "p:focus{outline:2px solid var(--bay-link);outline-offset:5px;scroll-margin-block:1em;}",
   "img,video,figure,picture,svg{max-width:100%;height:auto;}",
   "figure{margin:1.4em 0;}figcaption{color:var(--bay-muted);font-size:.8em;}",
   "pre,code{font-family:ui-monospace,Menlo,monospace;font-size:.85em;}pre{overflow-x:auto;padding:12px;border-radius:10px;background:color-mix(in srgb,var(--bay-text) 7%,transparent);}",
@@ -82,6 +83,8 @@ const STYLE = [
 export const OPEN_READER_SCRIPT = `
 const state = (window[Symbol.for("bay.reader")] ??= {});
 state.Readability ??= ${READABILITY};
+const articleUrl = location.href.split("#")[0];
+if (state.articleUrl !== articleUrl) state.close?.();
 if (state.host && state.host.isConnected) {
   for (const [name, value] of Object.entries(args.variables)) state.host.style.setProperty(name, value);
   return { ok: true, title: state.title };
@@ -114,6 +117,7 @@ const overflow = document.documentElement.style.getPropertyValue("overflow");
 const priority = document.documentElement.style.getPropertyPriority("overflow");
 document.documentElement.style.overflow = "hidden";
 document.documentElement.append(host);
+state.articleUrl = articleUrl;
 state.host = host;
 state.main = main;
 window[Symbol.for("bay.outline")]?.transfer?.(main);
@@ -129,6 +133,7 @@ state.close = () => {
   else document.documentElement.style.removeProperty("overflow");
   state.host = null;
   state.main = null;
+  state.highlights = null;
   state.close = null;
 };
 return { ok: true, title: title.textContent };

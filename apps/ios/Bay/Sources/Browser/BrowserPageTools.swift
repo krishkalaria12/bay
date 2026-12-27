@@ -122,10 +122,12 @@ extension BrowserModel {
   }
 
   func translate() {
-    if translations[app.activeTabId]?.status == .running {
+    let page = translations[app.activeTabId]
+    if let page, page.status == .running {
+      if page.automatic && page.reported { page.record(self, "reverted") }
       stopTranslation(app.activeTabId)
     } else {
-      translate(to: strings.locale)
+      translate(to: page?.target ?? strings.locale)
     }
   }
 

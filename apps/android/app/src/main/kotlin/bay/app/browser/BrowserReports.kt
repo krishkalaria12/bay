@@ -49,6 +49,7 @@ internal fun BrowserModel.receive(tabId: String, event: EngineEvent) {
         is EngineEvent.Download -> lifecycle.download(tabId, event.url)
         EngineEvent.WorkChanged -> lifecycle.changed()
         EngineEvent.DocumentChanged -> {
+            stopTranslation(tabId)
             lifecycle.changed()
             views[tabId]?.let { view -> scope.launch { runCatching { view.runScript(PageScript.WATCH_ACTIVITY) } } }
         }
@@ -57,6 +58,7 @@ internal fun BrowserModel.receive(tabId: String, event: EngineEvent) {
             lifecycle.rendererChanged(tabId, event.state)
         }
         is EngineEvent.Failure -> {
+            stopTranslation(tabId)
             failed += tabId
             failures[tabId] = PageFailure(tabId, event.url.ifEmpty { navigation[tabId]?.url.orEmpty() }, event.message, event.code)
         }
@@ -183,8 +185,8 @@ internal fun BrowserModel.navigated(tabId: String, state: NavigationState) {
         restoredHost = null
         applyBlockingPauses()
     }
+    if (started || before?.url != state.url) stopTranslation(tabId)
     if (started) {
-        stopTranslation(tabId)
         blocked.remove(tabId)
         if (tabId == app.activeTabId) {
             endFind()
@@ -239,6 +241,7 @@ internal fun BrowserModel.navigated(tabId: String, state: NavigationState) {
         return
     }
     app.dispatch(Action.UpdateTab(tabId, TabUpdate(state.url, state.title.takeUnless { state.isLoading && it.isEmpty() }, null, null, null)))
+    if (finished || moved) considerTranslation(tabId, state.url)
     // Private pages stay out of history.
     val tab = app.allTabs.firstOrNull { it.id == tabId } ?: return
     if (tab.private) return

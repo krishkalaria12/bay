@@ -10,7 +10,7 @@ import WebKit
 /// tab closes.
 ///
 /// Leaving Bay doesn't stop a download (Android does the same with a foreground service and a progress notification):
-/// iOS 26 runs each one as a continued-processing task, which the system shows with its own progress and a stop
+/// iOS 26 can run a public download as a continued-processing task, which shows its own progress and a stop
 /// button; older versions, or when the system turns the task down, get the usual background time.
 final class BayDownloads: NSObject, WKDownloadDelegate {
   static let shared = BayDownloads()
@@ -138,11 +138,13 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
         completionHandler(nil)
         return
       }
-      askToNotify()
+      if !entry.isPrivate { askToNotify() }
       let destination = Self.uniqueDestination(for: suggestedFilename)
       entries[ObjectIdentifier(download)]?.filename = destination.lastPathComponent
       entries[ObjectIdentifier(download)]?.destination = destination
-      startContinuedProcessing(id: entry.id, title: Self.systemTitle(destination.lastPathComponent, isPrivate: entry.isPrivate))
+      // A continued-processing task has its own Lock Screen presentation. Private
+      // transfers keep the ordinary background time acquired by track(), without one.
+      if !entry.isPrivate { startContinuedProcessing(id: entry.id, title: "Bay") }
       report(download, state: "started", received: 0, total: max(response.expectedContentLength, 0))
       observe(download)
       completionHandler(destination)
@@ -218,9 +220,9 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
   /// A finished or failed download says so outside Bay, as Android's notification does. Only while Bay isn't on
   /// screen: in the foreground the download toast already says it. Tapping the notification opens Bay.
   private func notifyDone(id: String, filename: String, isPrivate: Bool, success: Bool, size: Int64, error: String?) {
-    guard UIApplication.shared.applicationState != .active else { return }
+    guard !isPrivate, UIApplication.shared.applicationState != .active else { return }
     let content = UNMutableNotificationContent()
-    content.title = Self.systemTitle(filename, isPrivate: isPrivate)
+    content.title = filename
     content.body = success ? "Download complete · \(Self.formatBytes(size))" : (error ?? "The download failed.")
     content.sound = .default
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "bay-download-\(id)", content: content, trigger: nil))
@@ -237,7 +239,7 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
       waiting: waiting, private: entry.isPrivate, profile: entry.profile
     ))
     if #available(iOS 26.0, *), let task = entry.task as? BGContinuedProcessingTask {
-      Self.update(task, title: Self.systemTitle(entry.filename, isPrivate: entry.isPrivate), received: received, total: total)
+      Self.update(task, title: "Bay", received: received, total: total)
     }
   }
 
@@ -315,7 +317,7 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
 
   @available(iOS 26.0, *)
   private func attach(_ task: BGContinuedProcessingTask, to id: String) {
-    guard let download = downloads[id], let entry = entries[ObjectIdentifier(download)] else {
+    guard let download = downloads[id], entries[ObjectIdentifier(download)]?.isPrivate == false else {
       // It finished before the system got the task going.
       task.setTaskCompleted(success: true)
       return
@@ -326,7 +328,7 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
     }
     task.progress.totalUnitCount = 100
     entries[ObjectIdentifier(download)]?.task = task
-    Self.update(task, title: Self.systemTitle(entry.filename, isPrivate: entry.isPrivate), received: download.progress.completedUnitCount, total: download.progress.totalUnitCount)
+    Self.update(task, title: "Bay", received: download.progress.completedUnitCount, total: download.progress.totalUnitCount)
   }
 
   @available(iOS 26.0, *)
@@ -340,12 +342,6 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
       subtitle = received > 0 ? "\(formatBytes(received)) so far" : "Starting…"
     }
     task.updateTitle(title, subtitle: subtitle)
-  }
-
-  /// The system shows the task outside Bay (Lock Screen included): a private tab's file isn't named there, as Android
-  /// keeps a private download's notification private.
-  private static func systemTitle(_ filename: String, isPrivate: Bool) -> String {
-    isPrivate ? "Private download" : filename
   }
 
   private static func formatBytes(_ bytes: Int64) -> String {

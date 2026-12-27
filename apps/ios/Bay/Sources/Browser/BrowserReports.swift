@@ -12,12 +12,14 @@ extension BrowserModel {
       failures[tabId] = nil
       switch status {
       case .recovering:
+        stopTranslation(tabId)
         recovering.insert(tabId)
       case .recovered:
         recovering.remove(tabId)
         recordLifecycle(.rendererRecovered, tabId)
         capture(tabId)
       case .stopped:
+        stopTranslation(tabId)
         recovering.remove(tabId)
         rendererStopped.insert(tabId)
         recordLifecycle(.rendererStopped, tabId)
@@ -28,6 +30,7 @@ extension BrowserModel {
       scheduleRefresh()
     case .navigation(let state): navigated(tabId, state)
     case .failure(let error):
+      stopTranslation(tabId)
       failed.insert(tabId)
       scheduleRefresh()
       // The web view is on no page by now, so the tab says what was being opened.
@@ -127,8 +130,8 @@ extension BrowserModel {
       self.restoredHost = nil
       applyBlockingPauses()
     }
+    if started || moved { stopTranslation(tabId) }
     if started {
-      stopTranslation(tabId)
       if tabId == app.activeTabId { bar.show() }
       blocked[tabId] = nil
       if tabId == app.activeTabId { endFind() }
@@ -191,6 +194,7 @@ extension BrowserModel {
         id: tabId,
         update: TabUpdate(
           url: state.url, title: state.isLoading && state.title.isEmpty ? nil : state.title, favicon: nil, lastVisit: nil, snapshot: nil)))
+    if finished || movedWithin { considerTranslation(tabId, url: state.url) }
     // Private pages stay out of history.
     guard let tab = app.allTabs.first(where: { $0.id == tabId }), !tab.private else { return }
     #if BAY_LAB

@@ -14,6 +14,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -59,7 +60,7 @@ private const val MENU_SHARE = 0.85f
 private const val ROOMY_TEXT = 1.5f
 
 /** Where in the menu's sheet one is: a step in from the menu, or for [SITE] what the sheet opened on. */
-internal enum class MenuStep { MORE, OUTLINE, READER, TRANSLATE, SITE, FONT, ROUTES, REPAIR, CLEAR }
+internal enum class MenuStep { MORE, OUTLINE, COMPARE, READER, TRANSLATE, SITE, FONT, ROUTES, REPAIR, CLEAR }
 
 /** Closes the menu, then does what was picked. */
 internal typealias MenuAct = (() -> Unit) -> () -> Unit
@@ -80,7 +81,7 @@ fun PageMenu(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
     if (visible) fromBar = panel == Panel.PAGE
     val floor = if (fromBar) 0 else 1
     // What was about to be cleared belonged to the page that was there.
-    LaunchedEffect(browser.activeUrl) { if (MenuStep.CLEAR in steps) steps = steps - MenuStep.CLEAR }
+    LaunchedEffect(browser.activeUrl) { steps = steps - MenuStep.CLEAR - MenuStep.COMPARE }
     val back = if (steps.size > floor) ({ steps = steps.dropLast(1) }) else null
     val level = steps.size - floor
     val close = { browser.panel = null }
@@ -93,6 +94,9 @@ fun PageMenu(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
     val page = when (steps.lastOrNull()) {
         MenuStep.MORE -> morePage(browser, strings, outline, ::act, back, level, open)
         MenuStep.OUTLINE -> outlinePage(browser, strings, outline, back, level)
+        MenuStep.COMPARE -> key(panel, browser.activeView, browser.activeUrl, browser.activeNavigation.isLoading, browser.inPrivate) {
+            comparisonPage(browser, strings, back, level)
+        }
         MenuStep.READER -> readerPage(browser, strings, ::act, back, level)
         MenuStep.TRANSLATE -> translatePage(browser, strings, ::act, back, level)
         MenuStep.SITE -> sitePage(browser, strings, ::act, back, level, open, act(onSettings))
@@ -180,14 +184,19 @@ private fun MenuRow(browser: BrowserModel, strings: Strings, entry: PageMenuEntr
             ChoicesRow(label, id, BayIcon.READER, onChoices = { open(MenuStep.READER) }, enabled = on) { browser.openReader() }
         }
         PageMenuItem.TRANSLATE -> {
-            val translated = browser.translations[browser.app.activeTabId]?.running == true
-            val label = strings.t(if (translated) "translation.original" else "pageMenu.translate")
+            val label = when (browser.translations[browser.app.activeTabId]?.status) {
+                PageTranslation.Status.RUNNING -> strings.t("translation.original")
+                PageTranslation.Status.DOWNLOAD -> strings.t("translation.setup")
+                else -> strings.t("pageMenu.translate")
+            }
             ChoicesRow(label, id, BayIcon.TRANSLATE, onChoices = { open(MenuStep.TRANSLATE) }, enabled = on, onClick = act(browser::translate))
+            TranslationMenuRows(browser, strings)
         }
         PageMenuItem.ZOOM -> SiteZoomRow(browser, strings, "page-zoom-value", "page-zoom-out", "page-zoom-in")
         PageMenuItem.SITE_SETTINGS -> ActionRow(strings.t("pageMenu.siteSettings"), id, icon = BayIcon.TUNE, value = blockedHere(browser, strings), chevron = true) { open(MenuStep.SITE) }
         PageMenuItem.MORE -> ActionRow(strings.t("bar.more"), id, icon = BayIcon.MORE, chevron = true) { open(MenuStep.MORE) }
         PageMenuItem.OUTLINE -> ActionRow(strings.t("pageMenu.outline"), id, icon = BayIcon.FILE, chevron = true) { open(MenuStep.OUTLINE) }
+        PageMenuItem.COMPARE_SOURCES -> ActionRow(strings.t("compare.title"), id, icon = BayIcon.GLOBE, chevron = true) { open(MenuStep.COMPARE) }
         PageMenuItem.PIN_TO_START -> {
             val pinned = browser.isPinned
             ActionRow(strings.t(if (pinned) "pageMenu.unpin" else "pageMenu.pinToStart"), id, icon = if (pinned) BayIcon.UNPIN else BayIcon.PIN, onClick = act(browser::togglePin))
