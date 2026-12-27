@@ -7,6 +7,7 @@ mod integration {
     mod link_rules;
     mod portable_space;
     mod sidebar;
+    mod space_copy;
     mod store_downloads;
     mod store_engines;
     mod store_folders;

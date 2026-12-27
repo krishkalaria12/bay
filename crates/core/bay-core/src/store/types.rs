@@ -467,6 +467,8 @@ pub struct BrowserPreferences {
     pub hidden_elements: HashMap<String, Vec<String>>,
     /// Overrides kept per site (host without www.).
     pub site_settings: HashMap<String, SiteSetting>,
+    #[serde(default, skip_serializing_if = "HashMap::is_empty")]
+    pub translation_rules: HashMap<String, crate::translation::TranslationRules>,
     pub wallpaper: WallpaperId,
     /// The user's photo, copied into the app's documents (a file:// URI).
     pub wallpaper_photo: Option<String>,
@@ -516,6 +518,7 @@ impl Default for BrowserPreferences {
             },
             hidden_elements: HashMap::new(),
             site_settings: HashMap::new(),
+            translation_rules: HashMap::new(),
             wallpaper: WallpaperId::Bay,
             wallpaper_photo: None,
             wallpaper_color: WallpaperColor::default(),

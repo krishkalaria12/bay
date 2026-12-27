@@ -58,6 +58,10 @@ fn preset(color: &str) -> SpaceColor {
 }
 
 pub(super) fn preview_export(data: &BrowserData, space_id: &str) -> Option<SpacePreview> {
+    export(data, space_id, false)
+}
+
+pub(super) fn export(data: &BrowserData, space_id: &str, pins_only: bool) -> Option<SpacePreview> {
     let space = data.spaces.iter().find(|s| s.id == space_id)?;
     let details = data.portable_details.get(space_id);
     let color = details
@@ -126,6 +130,11 @@ pub(super) fn preview_export(data: &BrowserData, space_id: &str) -> Option<Space
         {
             file.anchor_folder(i, target);
         }
+    }
+    if pins_only {
+        file.icon = None;
+        file.theme = None;
+        return file.preview(true, skipped);
     }
     for tab in data
         .tabs

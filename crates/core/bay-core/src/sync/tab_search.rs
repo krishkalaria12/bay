@@ -135,6 +135,26 @@ pub fn tab_matches(
     if words.is_empty() {
         return Vec::new();
     }
+    let mut results = grouped_tabs(devices, now_ms, reading);
+    results.retain(|group| {
+        let mut haystack = format!("{} {}", group.url, group.title).to_lowercase();
+        for source in &group.sources {
+            haystack.push(' ');
+            haystack.push_str(&source.name.to_lowercase());
+        }
+        words.iter().all(|word| haystack.contains(word))
+    });
+    // Revalidation uses the complete URL. It must survive the cap even with many newer child URLs.
+    results.sort_by_key(|group| (group.url != query, Reverse(group.sources[0].active_ms)));
+    results.truncate(8);
+    results
+}
+
+pub(super) fn grouped_tabs(
+    devices: &[RemoteTabs],
+    now_ms: i64,
+    reading: bool,
+) -> Vec<SyncedTabMatch> {
     let mut groups: IndexMap<String, SyncedTabMatch> = IndexMap::new();
     for device in devices {
         if device.last_seen_ms <= 0
@@ -176,28 +196,16 @@ pub fn tab_matches(
             }
         }
     }
-    let mut results: Vec<_> = groups
+    groups
         .into_values()
-        .filter_map(|mut group| {
-            let mut haystack = format!("{} {}", group.url, group.title).to_lowercase();
-            for source in &group.sources {
-                haystack.push(' ');
-                haystack.push_str(&source.name.to_lowercase());
-            }
-            if !words.iter().all(|word| haystack.contains(word)) {
-                return None;
-            }
+        .map(|mut group| {
             group.sources.sort_by_key(|s| Reverse(s.active_ms));
             if group.title.trim().is_empty() {
                 group.title.clone_from(&group.url)
             }
-            Some(group)
+            group
         })
-        .collect();
-    // Revalidation uses the complete URL. It must survive the cap even with many newer child URLs.
-    results.sort_by_key(|group| (group.url != query, Reverse(group.sources[0].active_ms)));
-    results.truncate(8);
-    results
+        .collect()
 }
 
 #[cfg(test)]
@@ -232,6 +240,66 @@ mod tests {
             })));
         }
         doc
+    }
+
+    #[test]
+    fn widget_only_resolves_current_public_rows_in_the_original_space_and_chain() {
+        use crate::store::{BrowserSpace, SpaceColor};
+        use crate::sync::widget::project;
+        let spaces = [BrowserSpace {
+            id: "home".into(),
+            name: "Home".into(),
+            color: SpaceColor::Blue,
+            icon: None,
+        }];
+        let mut doc = linked();
+        doc.scopes["p:main"].records["tabs:mac"].v = Some(json!({"tabs":[
+            {"u":"https://private.test/", "private":true, "at": NOW},
+            {"u":"file:///bad", "at": NOW},
+            tab_record("https://example.test/old", "Old", NOW-10, 0),
+            tab_record("https://example.test/3", "Third", NOW-3, 0),
+            tab_record("https://example.test/2", "Second", NOW-2, 0),
+            tab_record("https://example.test/?secret", "First", NOW-1, 62)
+        ]}));
+        let (groups, _) = project(&doc, &spaces, NOW, true, None);
+        assert_eq!(groups.len(), 2);
+        let rows = &groups.iter().find(|g| g.device == "MacBook").unwrap().rows;
+        assert_eq!(
+            rows.iter()
+                .map(|row| row.title.as_str())
+                .collect::<Vec<_>>(),
+            ["First", "Second", "Third"]
+        );
+        assert_eq!(rows[0].percent, 62);
+        let key = rows[0].key.as_str();
+        assert_eq!(key.len(), 64);
+        let resolve = |doc: &SyncDoc| project(doc, &spaces, NOW, false, Some(key)).1;
+        let target = resolve(&doc).unwrap();
+        assert_eq!(target.space_id, "home");
+        assert_eq!(target.tab.sources[0].percent, 0);
+        assert_eq!(target.tab.sources[0].device_id, "mac");
+        assert!(project(&doc, &[], NOW, true, Some(key)).1.is_none());
+        assert!(
+            project(&doc, &spaces, NOW + 91 * 86_400_000, true, Some(key))
+                .1
+                .is_none()
+        );
+        doc.scopes
+            .insert("p:other".into(), doc.scopes["p:main"].clone());
+        doc.spaces = Some(IndexMap::from([("home".into(), "other".into())]));
+        assert!(resolve(&doc).is_none());
+        doc.spaces = Some(IndexMap::from([("home".into(), "main".into())]));
+        doc.types.tabs = false;
+        assert!(resolve(&doc).is_none());
+        doc.types.tabs = true;
+        doc.device_id = "rejoined".into();
+        assert!(resolve(&doc).is_none());
+        doc.device_id = "local".into();
+        doc.scopes["app"].records["dev:mac"].v = None;
+        assert!(resolve(&doc).is_none());
+        doc.scopes["app"].records["dev:mac"].v = Some(json!({"n":"MacBook"}));
+        doc.scopes["p:main"].records["tabs:mac"].v = None;
+        assert!(resolve(&doc).is_none());
     }
 
     #[test]

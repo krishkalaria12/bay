@@ -354,6 +354,30 @@ impl PhoneTelemetry {
         );
     }
 
+    /// Mobile hosts supply the clock. Only these fixed categories and the registry's
+    /// allowed outcome values can enter the consented queue.
+    pub fn record_feature_outcome(&self, event: &str, outcome: &str, now_ms: i64) {
+        if !matches!(
+            event,
+            "widget_open_result"
+                | "space_copy_result"
+                | "translation_rule_result"
+                | "highlight_jump_result"
+                | "download_activity_result"
+                | "lookup_intent_result"
+                | "source_compare_result"
+        ) {
+            return;
+        }
+        let mut state = self.lock();
+        if state.client.saved.sharing {
+            let now = now_ms as f64;
+            state
+                .client
+                .record(event, json!({"outcome": outcome}), random_id(now), now);
+        }
+    }
+
     /// Counts successful subscriptions without the feed or Space identity.
     pub fn feed_subscribed(&self, now_ms: i64) {
         let mut state = self.lock();
@@ -496,6 +520,21 @@ mod tests {
         assert_eq!(sink.0.lock().unwrap().len(), 1);
         fs::write(dir.path().join(DAILY_DOC), "{").unwrap();
         assert!(!open(dir.path(), SettingsPlatform::Ios, true).daily_count());
+    }
+
+    #[test]
+    fn phone_feature_outcomes_are_consent_gated_and_closed_to_arbitrary_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Ios, true);
+        phone.record_feature_outcome("widget_open_result", "resumed", START + 1);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        let before = phone.lock().client.queued();
+        phone.record_feature_outcome("widget_open_result", "not a category", START + 3);
+        phone.record_feature_outcome("pin_shortcut_result", "focused", START + 4);
+        assert_eq!(phone.lock().client.queued(), before);
+        phone.record_feature_outcome("widget_open_result", "resumed", START + 5);
+        assert_eq!(phone.lock().client.queued(), before + 1);
     }
 
     #[test]

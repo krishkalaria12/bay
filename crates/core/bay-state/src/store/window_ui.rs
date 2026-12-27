@@ -33,6 +33,7 @@ pub struct FindState {
     pub active: u32,
     pub focus_request: Option<u64>,
     pub replace: Option<bool>,
+    pub replacement: String,
 }
 
 /// A download shows in the window: a private window's own, else every one not private.
@@ -182,6 +183,14 @@ impl Browser {
                 ui.download_focus = Some(id.to_owned());
             }
         }
+    }
+
+    /// Find belongs to the front document. A fullscreen pane covers even its own Peek.
+    pub fn find_target(&self, window: &str, fullscreen: bool) -> Option<&str> {
+        if !fullscreen && let Some(peek) = self.shown_peek(window) {
+            return Some(&peek.tab_id);
+        }
+        self.active_tab_id_ref(window, None)
     }
 
     /// Changes the tab's Find; the fields of `patch` that are set win.

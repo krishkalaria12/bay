@@ -442,3 +442,39 @@ fn a_parent_moved_to_a_different_profile_releases_its_preview() {
     assert_eq!(b.tabs[&a].space_id, work);
     assert!(b.peeks.is_empty() && !b.tabs.contains_key(&child));
 }
+
+#[test]
+fn find_follows_only_the_visible_document_and_preserves_the_parent_match() {
+    let Setup {
+        mut b, w, mail, a, ..
+    } = setup();
+    b.set_find(&mail, |f| {
+        f.open = true;
+        f.query = "parent".into();
+        f.count = Some(5);
+        f.active = 3;
+    });
+    let saved = b.find[&mail].clone();
+    let child = b
+        .open_peek(&mail, "https://example.org", None, None)
+        .unwrap();
+    assert_eq!(b.find_target(&w, false), Some(child.as_str()));
+    assert_eq!(b.find_target(&w, true), Some(mail.as_str()));
+    b.set_find(&child, |f| {
+        f.query = "child".into();
+        f.open = true;
+    });
+    b.activate(&a, Some(&w));
+    assert_eq!(b.find_target(&w, false), Some(a.as_str()));
+    b.activate(&mail, Some(&w));
+    assert_eq!(b.find_target(&w, false), Some(child.as_str()));
+    b.close_peek(&w);
+    assert_eq!(b.find_target(&w, false), Some(mail.as_str()));
+    assert_eq!(b.find[&mail], saved);
+    assert!(!b.find.contains_key(&child));
+    let kept = b
+        .open_peek(&mail, "https://example.org", None, None)
+        .unwrap();
+    b.keep_peek(&w);
+    assert_eq!(b.find_target(&w, false), Some(kept.as_str()));
+}
