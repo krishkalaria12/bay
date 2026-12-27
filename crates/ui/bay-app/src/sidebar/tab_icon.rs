@@ -4,7 +4,7 @@
 use bay_runtime::site::address::own_page;
 use bay_theme::Theme;
 use bay_theme::design::Ground;
-use bay_widgets::ui::letter_tile;
+use bay_widgets::ui::{ink, letter_tile};
 use bay_widgets::{Icon, color};
 use gpui::{AnyElement, div, prelude::*, px};
 
@@ -50,6 +50,11 @@ pub fn new_tab_mark(size: f32, dark: bool) -> AnyElement {
 /// The symbol of the app's own page, else the host's initial on a rounded tile, or a globe for an address without one
 /// (FaviconFallback).
 pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
+    inked_fallback(url, size, false, theme)
+}
+
+/// The fallback mark, without its letter's own color when `gray`.
+pub(super) fn inked_fallback(url: &str, size: f32, gray: bool, theme: &Theme) -> AnyElement {
     let own = own_page(url).map(|page| page.symbol);
     let initial = bay_runtime::tab_icon::host_initial(url);
     if own.is_some() || initial.is_empty() {
@@ -66,14 +71,18 @@ pub fn fallback(url: &str, size: f32, theme: &Theme) -> AnyElement {
             )
             .into_any_element();
     }
-    let tile = (size * 14. / 16.).round();
+    let roles = theme.roles(Ground::Window);
+    let letter = letter_tile(&roles, &initial, (size * 14. / 16.).round()).when(gray, |tile| {
+        tile.bg(ink(roles.control_pressed))
+            .text_color(ink(roles.text_second))
+    });
     div()
         .size(px(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
-        .child(letter_tile(&theme.roles(Ground::Window), &initial, tile))
+        .child(letter)
         .into_any_element()
 }
 
