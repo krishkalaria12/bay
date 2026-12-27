@@ -29,6 +29,8 @@ pub enum Place {
     Boosts,
     /// Extensions & Apps: the bay command, and the row that opens Coding agents.
     Automation,
+    /// Advanced: Linux can install Widevine from the Components row.
+    Widevine,
 }
 
 /// How a search of the settings ended.

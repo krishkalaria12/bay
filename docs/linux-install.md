@@ -67,6 +67,18 @@ sandbox for AppImages: start it once from a terminal and run the two commands it
 `bay-<version>-linux-x64.tar.xz` holds the same `/opt/bay` tree the packages install. Run `opt/bay/bay-wrapper` from
 where you unpack it.
 
+## Protected playback
+
+When a site needs Widevine, Bay can offer to install it. You can also open
+**Settings › Advanced › Components** and choose **Install** beside Widevine.
+Bay downloads the proprietary component from Google after you confirm and keeps it updated for all spaces.
+Restart Bay when prompted, then try playback again. If you choose **Later**, quit and reopen Bay when ready.
+
+To stop updates and remove Bay’s copy, choose **Remove** in the same row and restart Bay.
+
+Streaming services decide which browsers and video quality they support. Installing Widevine does not guarantee
+playback on every site.
+
 ## Checking a download
 
 ```bash

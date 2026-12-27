@@ -66,6 +66,7 @@ after the follow-up ends, and new events stop carrying the report reference.
 | services.helium.imput.net | Using DuckDuckGo-style search shortcuts | The list of shortcuts (bangs) |
 | open.er-api.com, api.frankfurter.dev, cdn.jsdelivr.net | Converting currencies in the command bar | Exchange rates |
 | chromewebstore.google.com, clients2.google.com | Adding or updating extensions; importing another browser's extensions | The Chrome Web Store and its download service |
+| update.googleapis.com and the download hosts Google returns | Choosing Install for Widevine on Linux, then periodically while enabled | Check the component version and download signed updates for protected playback. The check includes browser, platform and component information but no page address. |
 | accounts.google.com, oauth2.googleapis.com, www.googleapis.com | Connecting Google Calendar or Drive | Sign-in and the calendar and Drive data the live folders and meeting groups show |
 | api.github.com, github.com | Connecting a GitHub live folder | Pull requests and their previews |
 | api.notion.com | Connecting a Notion live folder | Its pages |

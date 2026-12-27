@@ -100,6 +100,7 @@ fn every_setting_is_on_a_page_and_has_its_own_id() {
 #[test]
 fn a_search_leads_to_what_it_names_before_what_is_about_it() {
     assert!(found("").is_empty());
+    assert_eq!(first("widevine"), Found::Setting(Setting::Widevine));
     assert_eq!(first("downloads"), Found::Setting(Setting::TidyDownloads));
     assert_eq!(
         first("warn quit"),

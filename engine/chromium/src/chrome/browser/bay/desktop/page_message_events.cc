@@ -14,6 +14,7 @@
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/strings/utf_string_conversions.h"
+#include "build/build_config.h"
 #include "chrome/browser/bay/desktop/page_script.g.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/content_settings/host_content_settings_map_factory.h"
@@ -388,6 +389,13 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
               kind == "captureGesture" || kind == "boost" ||
               kind == "reading") && data) {
     filtered = value.Clone();
+#if BUILDFLAG(IS_LINUX)
+  } else if (kind == "drm" && data &&
+             frame->GetLastCommittedURL().SchemeIs("https") &&
+             Text(data, "keySystem", 64) == "com.widevine.alpha") {
+    // Only signal a stalled player. Page data never specifies a host action.
+    filtered = base::Value(base::DictValue());
+#endif
   } else if (kind == "scroll" && data) {
     const auto state = Text(data, "state", 8);
     if (state != "up" && state != "down" && state != "top")

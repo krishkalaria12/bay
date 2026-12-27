@@ -30,7 +30,7 @@ fn turned_off(host: &Host, roles: &Roles) -> Vec<AnyElement> {
 
 /// The section: what Bay turned off, the page engines, and the browser's own parts.
 pub(super) fn advanced(
-    view: &SettingsWindow,
+    view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
@@ -42,16 +42,27 @@ pub(super) fn advanced(
             .child(SharedString::from(text))
             .into_any_element()
     };
-    let (widevine, plays) = match &view.widevine {
-        None => (Some(value("…".to_owned())), true),
-        Some(Some(version)) => (Some(value(version.clone())), true),
-        Some(None) => (None, false),
-    };
-    let widevine_detail = if plays {
-        "Plays protected video, like Netflix."
+    let mut components = vec![row(
+        roles,
+        Setting::Chromium,
+        Some("Draws most pages."),
+        Some(value(version.unwrap_or_else(|| "…".to_owned()))),
+    )];
+    if cfg!(target_os = "linux") {
+        components.extend(host.sections(crate::Place::Widevine, view, roles, cx));
     } else {
-        "Not in this build, so protected video, like Netflix, won’t play."
-    };
+        let (widevine, plays) = match &view.widevine {
+            None => (Some(value("…".to_owned())), true),
+            Some(Some(version)) => (Some(value(version.clone())), true),
+            Some(None) => (None, false),
+        };
+        let detail = if plays {
+            "Plays protected video, like Netflix."
+        } else {
+            "Not in this build, so protected video, like Netflix, won’t play."
+        };
+        components.push(row(roles, "Widevine", Some(detail), widevine));
+    }
     let mut out = turned_off(&host, roles);
     out.extend(super::engines::sections(view, roles, cx));
     out.extend([
@@ -71,18 +82,7 @@ pub(super) fn advanced(
             )],
         ),
         section_header(roles, "Components", None),
-        group(
-            roles,
-            vec![
-                row(
-                    roles,
-                    Setting::Chromium,
-                    Some("Draws most pages."),
-                    Some(value(version.unwrap_or_else(|| "…".to_owned()))),
-                ),
-                row(roles, "Widevine", Some(widevine_detail), widevine),
-            ],
-        ),
+        group(roles, components),
     ]);
     out
 }

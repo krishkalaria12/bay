@@ -7,6 +7,7 @@ use super::pages::Page;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Only {
     Mac,
+    Linux,
     AppIcon,
     LittleBay,
     WebKit,
@@ -230,6 +231,7 @@ settings! {
     EngineDifferences = "advanced.engineDifferences", "How engines differ", "extensions ad blocking devtools passkeys sign ins webkit chromium", only WebKit;
     ShowBookmarksImport = "advanced.showBookmarksImport", "Show the Import Bookmarks button", "bookmarks bar";
     Chromium = "advanced.chromium", "Chromium", "web engine version";
+    Widevine = "advanced.widevine", "Widevine", "drm protected media streaming video audio netflix spotify", only Linux;
 
     // streaming
     ProtectedMedia = "streaming.protectedMedia", "Open streaming sites in WebKit", "engine webkit safari netflix disney prime video hulu max spotify apple tv drm protected media fairplay widevine";

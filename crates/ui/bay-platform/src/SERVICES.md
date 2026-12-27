@@ -130,6 +130,7 @@ Native Windows/Linux execution remains unverified.
 | release_notes_url() | Info.plist NNReleaseNotesURL | cached BayApp.systemInfo `releaseNotesURL`, validated HTTP(S); None if absent, matching the WebUI | wired; Changelog hidden until the host provides its page |
 | engine_info(done) | shell::engine_info | BayCEF.engineInfo via `call` | wired |
 | components(done) | shell::components | BayCEF.components | wired |
+| widevine(action, done) | unavailable | BayCEF.widevine on Linux | wired |
 
 ## Desktop integration (`platform::desktop`)
 

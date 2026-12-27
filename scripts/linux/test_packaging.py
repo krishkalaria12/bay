@@ -1,5 +1,6 @@
 """Linux packaging against fixture engine archives: no engine build or Linux desktop needed."""
 import base64
+import configparser
 import datetime
 import gzip
 import hashlib
@@ -170,6 +171,17 @@ class BuildAppTests(unittest.TestCase):
 
 
 RELEASE = HERE / "release.sh"
+
+
+class FlatpakConfigTests(unittest.TestCase):
+    def test_zypak_exposes_the_cdm_in_bays_default_data_directory(self):
+        cobalt = configparser.ConfigParser()
+        cobalt.optionxform = str
+        cobalt.read(HERE.parents[1] / "packaging/linux/flatpak/cobalt.ini")
+        self.assertTrue(cobalt.getboolean("Zypak", "ExposeWidevine"))
+        config = pathlib.PurePosixPath(cobalt["Application"]["ConfigDir"])
+        cdm = cobalt.get("Zypak", "WidevinePath", fallback="WidevineCdm")
+        self.assertEqual(str(config / cdm), "Bay/WidevineCdm")
 
 
 class SnapInvocationTests(unittest.TestCase):

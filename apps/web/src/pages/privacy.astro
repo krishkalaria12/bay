@@ -7,7 +7,7 @@ const url = `${site.url}/privacy/`;
 const title = "Privacy";
 const description =
   "What Bay keeps on your computer, what it sends and when: update checks, crash reports only if you turn them on, and pages only when you share them.";
-const updated = "2026-12-24";
+const updated = "2026-12-26";
 
 // The app's own list (crates/ui/bay-app/src/settings/panes/privacy.rs, WHATS_SENT) says the same in
 // Settings › Privacy & Security.
@@ -62,6 +62,7 @@ const sections = [
     heading: "Websites and extensions",
     body: [
       "The sites you visit and the extensions you install see what they would in any Chromium browser, under their own privacy policies. Extensions are installed and updated from the Chrome Web Store.",
+      "On Linux, if you choose to install Widevine for protected playback, Bay contacts Google to download it and check for updates. These checks include browser, platform and component information. They don’t include the address of the page you’re visiting.",
     ],
   },
   {
@@ -131,7 +132,7 @@ const schema: JsonLd[] = [
           <li aria-hidden="true">/</li>
           <li aria-current="page" class="text-muted">Privacy</li>
           <li aria-hidden="true" class="ml-2">·</li>
-          <li>Updated <time datetime={updated}>12 December 2026</time></li>
+          <li>Updated <time datetime={updated}>26 December 2026</time></li>
         </ol>
       </nav>
     </PageHero>
