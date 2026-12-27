@@ -8,6 +8,8 @@ Follow the [authoring guide](plugins/build.md) to create a typed starter, test i
 install it and invoke a named command from the terminal. Settings › Extensions & Apps › Plugins also offers the bundled
 Focus dashboard and Tiling shell. Both are available offline.
 
+To change how Bay draws its own sidebar, a [mod](plugins/mods.md) needs only a manifest. It runs no code.
+
 For v2, see [declarations](#static-checking-and-v2-declarations), the [desktop runtime](#desktop-v2-runtime)
 and [approval and updates](#approval-and-updates). The [Hello Bay example](plugins/hello-bay) uses v1.
 
@@ -103,7 +105,7 @@ Bay rejects symbolic links and files with multiple hard links. It skips hidden f
 such as `.git` during installation.
 
 Bay can turn plugins off for a release with a kill switch (the feature `plugins`, signed by
-`scripts/release/sign-switches.mjs`).
+`scripts/release/sign-switches.mjs`). The feature `mods` turns off only [mods](plugins/mods.md).
 
 ## Static checking and v2 declarations
 
@@ -144,7 +146,7 @@ Reload starts a new generation. Mute a contribution in the inspector to isolate 
 
 ### Safe Mode
 
-Safe Mode stops every plugin while preserving enable choices. Start with `BAY_PLUGIN_SAFE_MODE=1` to force it
+Safe Mode stops every plugin and bypasses every mod while preserving enable choices. Start with `BAY_PLUGIN_SAFE_MODE=1` to force it
 on for a launch. An unreadable Safe Mode preference pauses plugins.
 
 Press **Ctrl + Alt + Shift + Esc** (Control + Option + Shift + Esc on macOS) in Bay to restore the
