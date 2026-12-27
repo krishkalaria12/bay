@@ -5,4 +5,5 @@ mod integration {
     mod settings_fixtures;
     mod shared_collection_fixtures;
     mod store_fixtures;
+    mod url_properties;
 }

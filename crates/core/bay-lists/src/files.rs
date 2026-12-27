@@ -600,6 +600,70 @@ mod tests {
     }
 
     #[test]
+    fn regional_list_comments_cannot_cost_a_download_its_blocks_or_exceptions() {
+        // 37409cdc2: the old 512-byte sniff split Croatian and Vietnamese characters.
+        // A stray legacy byte later in the file also defeated a strict full-file read.
+        for letter in ["č", "ệ", "🌐"] {
+            for split in 0..letter.len() {
+                let mut list = b"||ads.example^\n! ".to_vec();
+                list.resize(512 - split, b'x');
+                list.extend_from_slice(letter.as_bytes());
+                if split == 0 {
+                    // The prefix alone decodes cleanly in this case.
+                    list.extend_from_slice(b" caf\xe9");
+                }
+                list.extend_from_slice(b"\n@@||safe.ads.example^\n");
+                let dir = tempfile::tempdir().unwrap();
+                assert_eq!(
+                    store(dir.path(), "regional", &list, 1.0).unwrap(),
+                    Stored::Changed,
+                    "{letter} split={split}"
+                );
+                let built = build(dir.path(), &sources(&["regional"]), None, true);
+                assert!(blocks(&built, "ads.example"), "{letter} split={split}");
+                assert!(
+                    !blocks(&built, "safe.ads.example"),
+                    "{letter} split={split}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn cached_cross_origin_transforms_require_both_trust_and_a_listed_source() {
+        // 8c04ba95b: a trailing regex flag could swallow domain=, authorizing
+        // the same redirect on unrelated pages. Only uAssets lists may use it.
+        let rule = br"||cdn.example^$script,uritransform=/cdn\.example/mirror.example/i,domain=news.example|~pay.news.example";
+        for (id, trusted) in [("ublock-filters", true), ("custom", false)] {
+            let dir = tempfile::tempdir().unwrap();
+            assert_eq!(store(dir.path(), id, rule, 1.0).unwrap(), Stored::Changed);
+            for expected in [Source::Lists, Source::Cache] {
+                let built = build(dir.path(), &sources(&[id]), None, true);
+                assert_eq!(built.source, expected);
+                for (page, listed) in [
+                    ("news.example", true),
+                    ("a.news.example", true),
+                    ("pay.news.example", false),
+                    ("othernews.example", false),
+                ] {
+                    let result = built.blocker.match_request(
+                        "https://cdn.example/app.js",
+                        &format!("https://{page}/"),
+                        "script",
+                        "GET",
+                    );
+                    let allowed = trusted && listed;
+                    assert_eq!(
+                        (result.rewrite.as_deref(), result.rewrite_any_origin),
+                        (allowed.then_some("https://mirror.example/app.js"), allowed),
+                        "{id} {expected:?} {page}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn the_stand_in_blocks_until_the_lists_are_compiled() {
         let bundled = tempfile::tempdir().unwrap();
         let bundled = bundled.path();

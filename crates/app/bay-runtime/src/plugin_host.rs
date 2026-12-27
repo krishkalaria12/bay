@@ -272,6 +272,42 @@ mod tests {
         }
     }
 
+    // dea13eb11, 668d71322: a torn write must never look like a fresh
+    // profile, even during cleanup of another plugin's locked secrets.
+    #[test]
+    fn interrupted_removal_saves_preserve_the_other_plugins_state_or_fail() {
+        let mut saved = Saved::default();
+        for id in ["demo", "demo-extra"] {
+            saved.enabled.insert(id.into(), true);
+            saved
+                .settings
+                .entry(id.into())
+                .or_default()
+                .insert("title".into(), json!("café"));
+            saved
+                .storage
+                .entry(id.into())
+                .or_default()
+                .insert("items".into(), json!([1, {"owner": id}]));
+            saved.mark_secret(id, "token", true);
+        }
+        for (id, other) in [("demo", "demo-extra"), ("demo-extra", "demo")] {
+            let mut pending = saved.clone();
+            pending.begin_removal(id, &BTreeSet::from(["@v2:token".into()]));
+            let text = serde_json::to_string(&pending).unwrap();
+            for (cut, _) in text.char_indices() {
+                assert!(Saved::read(Some(&text[..cut])).is_err(), "{id} at {cut}");
+            }
+            let mut restored = Saved::read(Some(&text)).unwrap();
+            assert_eq!(restored, pending);
+            restored.forget(id);
+            assert_eq!(restored.storage[other], saved.storage[other]);
+            assert_eq!(restored.settings[other], saved.settings[other]);
+            assert!(restored.enabled[other] && restored.secret_set(other, "token"));
+            assert!(!restored.secret_set(id, "@v2:token"));
+        }
+    }
+
     #[test]
     fn queued_messages_and_exits_cannot_reach_a_replacement_sandbox() {
         for event in [
