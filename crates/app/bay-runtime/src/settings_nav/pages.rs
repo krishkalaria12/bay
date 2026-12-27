@@ -198,7 +198,7 @@ pub const PAGES: [Page; 21] = [
         "apps",
         "plugins",
         "Plugins",
-        "plugin add install script manifest commands toolbar sidebar view themes",
+        "plugin mod add install script manifest commands toolbar sidebar view themes",
     ),
     page("apps", "calendar", "Calendar", "meetings events alerts"),
     page(
