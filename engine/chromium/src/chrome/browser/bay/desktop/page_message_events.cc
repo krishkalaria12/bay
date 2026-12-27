@@ -386,7 +386,7 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
                                  .Set("rect", std::move(rect)));
   } else if ((kind == "devMode" || kind == "capture" ||
               kind == "captureGesture" || kind == "boost" ||
-              kind == "reading") && data) {
+              kind == "reading" || kind == "pageInteractions") && data) {
     filtered = value.Clone();
   } else if (kind == "scroll" && data) {
     const auto state = Text(data, "state", 8);

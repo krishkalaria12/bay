@@ -1627,7 +1627,7 @@ const char kPageReportsKey = 0;
   } else if ([kind isEqualToString:@"devMode"] && main && dict) {
     // Developer Mode's inspector, which the app put in the page (bay-app scripts/inspectorScript.ts).
     [self emit:@"pageMessage" payload:@{@"kind" : @"devMode", @"data" : dict}];
-  } else if ([kind isEqualToString:@"reading"] && main && dict) {
+  } else if (([kind isEqualToString:@"reading"] || [kind isEqualToString:@"pageInteractions"]) && main && dict) {
     [self emit:@"pageMessage" payload:@{@"kind" : kind, @"data" : dict}];
   } else if (([kind isEqualToString:@"capture"] || [kind isEqualToString:@"captureGesture"]) && main && dict) {
     // Capture's selection, which the app put in the page (bay-runtime capture), and ⌘⇧ with a drag
@@ -1688,6 +1688,7 @@ const char kPageReportsKey = 0;
     NSString *pipKind = [dict[@"kind"] isEqual:@"document"] ? @"document" : @"video";
     if (!active) return;
     _inPictureInPicture = active.boolValue;
+    if (!_inPictureInPicture && !_returnWindow) _autoPictureInPictureActive = NO;
     [self emit:@"pictureInPicture" payload:@{@"kind" : pipKind, @"active" : active}];
     // Chrome's video window, styled and handled as on CEF (NNCorePictureInPicture).
     if ([pipKind isEqual:@"video"]) nncore_pip::VideoChanged(self, [NSURL URLWithString:tab.url ?: @""].host ?: @"", frameId, active.boolValue);
@@ -2261,17 +2262,17 @@ static NSString *const kCoverPlayer = @R"JS(
 }
 
 // Auto Picture in Picture (Arc's): a playing video goes into PiP when the user leaves it (-seenByUser). A page the user
-// sees again takes its video back, however it went into PiP (ours, the app's menus, the page's own button).
+// sees again only takes back a window this departure opened. A manual or scroll window has its own lifetime.
 - (void)updateAutoPictureInPicture {
   if (!_tab) return;
   if (_seenByUser) {
-    if (_autoPictureInPictureActive || _inPictureInPicture) [self exitAutoPictureInPicture];
+    if (_autoPictureInPictureActive) [self exitAutoPictureInPicture];
     else [self cancelFullScreenReturn]; // Back before the capture finished.
     return;
   }
   const NSUInteger departure = ++_pipDeparture;
   _openingVideoPip = NO;
-  if (_returnWindow && _inPictureInPicture) return;
+  if (_inPictureInPicture) return;
   BOOL wantsDocument;
   if (![self wantsAutoPictureInPicture:&wantsDocument]) return;
 
@@ -2325,8 +2326,11 @@ static NSString *const kCoverPlayer = @R"JS(
       NNCoreWebView *view = weakSelf;
       if (!view || view->_pipDeparture != departure) return;
       view->_openingVideoPip = NO;
-      if (!ok) [view cancelFullScreenReturn];
-      if (view->_seenByUser) [view exitAutoPictureInPicture];
+      if (!ok) {
+        view->_autoPictureInPictureActive = NO;
+        return [view cancelFullScreenReturn];
+      }
+      if (view->_seenByUser && view->_autoPictureInPictureActive) [view exitAutoPictureInPicture];
     }];
   }
 }
@@ -2590,6 +2594,7 @@ static NSString *const kCoverPlayer = @R"JS(
 - (void)tab:(NNCoreTab *)tab didChangePictureInPicture:(NSDictionary<NSString *, id> *)state {
   if (![state[@"kind"] isEqual:@"document"]) return;
   _inPictureInPicture = [state[@"active"] boolValue];
+  if (!_inPictureInPicture && !_returnWindow) _autoPictureInPictureActive = NO;
   [self emit:@"pictureInPicture" payload:@{@"kind" : @"document", @"active" : @([state[@"active"] boolValue])}];
 }
 

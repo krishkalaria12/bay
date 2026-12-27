@@ -197,18 +197,19 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     updateAutoPictureInPicture()
   }
 
-  // A playing video goes into Picture in Picture as the user leaves the page and back as they return, however it went
-  // in, as on a Chromium page (NNCoreWebView updateAutoPictureInPicture).
+  // Only return a window this departure opened. Manual and scroll windows have their own lifetimes.
   private func updateAutoPictureInPicture() {
     let playingVideo = nowPlaying?["hasVideo"] as? Bool == true && nowPlaying?["playbackState"] as? String == "playing"
     if !seenByUser, autoPictureInPicture, playingVideo, !inPictureInPicture {
       autoPictureInPictureActive = true
       setPictureInPicture(true) { [weak self] ok in
-        guard let self, ok, self.seenByUser else { return }
+        guard let self else { return }
+        guard ok else { self.autoPictureInPictureActive = false; return }
+        guard self.seenByUser, self.autoPictureInPictureActive else { return }
         self.autoPictureInPictureActive = false
         self.setPictureInPicture(false) { _ in }
       }
-    } else if seenByUser, autoPictureInPictureActive || inPictureInPicture {
+    } else if seenByUser, autoPictureInPictureActive {
       autoPictureInPictureActive = false
       setPictureInPicture(false) { _ in }
     }
@@ -765,7 +766,7 @@ final class WebKitTab: NSView, WKNavigationDelegate, WKUIDelegate {
     case "scroll":
       guard main, let state = dict?["state"] as? String, ["down", "up", "top"].contains(state) else { return }
       emit("pageMessage", ["kind": "scroll", "data": ["state": state]])
-    case "capture", "reading":
+    case "capture", "reading", "pageInteractions":
       guard main, let dict else { return }
       emit("pageMessage", ["kind": kind, "data": dict])
     default: break
