@@ -126,7 +126,14 @@ function settingsScreens({ ask, menu }) {
     }
   };
 
-  return PANES.map((pane) => [`settings-${pane}`, () => open(pane), "Search Settings"]);
+  const mod = (step) => ask({ app: "plugins", do: "mod", step, id: "ghost-tabs" });
+
+  return [
+    ...PANES.map((pane) => [`settings-${pane}`, () => open(pane), "Search Settings"]),
+    // Previewing a mod shows the plugins page's Mods, which stay up once it's added.
+    ["settings-mod-preview", () => open("plugins").then(() => mod("choose")), "What it changes", () => mod("apply")],
+    ["settings-mods", () => open("plugins"), "Mods you added"],
+  ];
 }
 
 /** Waits until the screen stops changing, and says how often it still draws. */
