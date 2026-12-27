@@ -9,7 +9,7 @@ use crate::settings::controls::{
 use crate::settings::kit::{self, rich_row};
 use bay_platform::files::FileAction;
 use bay_platform::files::file_action;
-use bay_plugins::manifest::Setting;
+use bay_plugins::manifest::{Setting, SettingKind};
 use bay_plugins_ui::{self as plugins, Entry, recovery};
 use bay_runtime::plugin_host::status_text;
 use bay_runtime::plugin_resources::inspector;
@@ -47,15 +47,15 @@ fn open_sheet(
     let mut fields = BTreeMap::new();
     let mut blurs = Vec::new();
     for setting in &entry.manifest.settings {
-        match setting.kind.as_str() {
-            "text" => {
-                let value = setting_value(&id, setting);
+        match &setting.kind {
+            SettingKind::Text { .. } => {
+                let value = plugins::setting(&id, setting);
                 let field = kit::text_field("", value.as_str().unwrap_or_default(), cx);
                 let focus = gpui::Focusable::focus_handle(&field, cx);
                 blurs.push(cx.on_blur(&focus, window, |view, _, cx| save_texts(view, cx)));
                 fields.insert(setting.key.clone(), field);
             }
-            "secret" => {
+            SettingKind::Secret { .. } => {
                 let field = kit::text_field("", "", cx);
                 field.update(cx, |field, cx| field.set_masked(true, cx));
                 fields.insert(setting.key.clone(), field);
@@ -87,11 +87,6 @@ pub(super) fn close_sheet(view: &mut SettingsWindow, cx: &mut Context<SettingsWi
     cx.notify();
 }
 
-/// What a setting is now: what the person set, or its default.
-fn setting_value(id: &str, setting: &Setting) -> Value {
-    plugins::setting(id, &setting.key).unwrap_or_else(|| setting.default.clone())
-}
-
 fn set(id: &str, key: &str, value: Value, cx: &mut gpui::App) {
     if let Err(error) = plugins::set_setting(id, key, value, cx) {
         eprintln!("bay: plugin {id}'s {key} wasn't saved: {error}");
@@ -113,10 +108,10 @@ fn save_texts(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
         .manifest
         .settings
         .iter()
-        .filter(|s| s.kind == "text")
+        .filter(|s| matches!(s.kind, SettingKind::Text { .. }))
         .filter_map(|s| {
             let text = sheet.fields.get(&s.key)?.read(cx).text().to_owned();
-            (setting_value(&sheet.id, s).as_str() != Some(text.as_str()))
+            (plugins::setting(&sheet.id, s).as_str() != Some(text.as_str()))
                 .then(|| (s.key.clone(), text))
         })
         .collect();
@@ -233,10 +228,10 @@ fn setting_row(
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let about = setting.description.as_deref();
-    let value = setting_value(id, setting);
+    let value = plugins::setting(id, setting);
     let (pid, key) = (id.to_owned(), setting.key.clone());
-    let control = match (setting.kind.as_str(), field) {
-        ("toggle", _) => {
+    let control = match (&setting.kind, field) {
+        (SettingKind::Toggle { .. }, _) => {
             let on = value == Value::Bool(true);
             Switch::new(
                 SharedString::from(format!("plugin-setting-{id}-{key}")),
@@ -248,11 +243,10 @@ fn setting_row(
             .on_click(move |_, _, cx| set(&pid, &key, json!(!on), cx))
             .into_any_element()
         }
-        ("choice", _) => kit::pop_up_control(
+        (SettingKind::Choice { options, .. }, _) => kit::pop_up_control(
             format!("plugin-choice-{id}-{key}"),
             setting.title.clone(),
-            setting
-                .options
+            options
                 .iter()
                 .map(|o| Choice::Option(o.value.clone(), o.title.clone()))
                 .collect(),
@@ -261,7 +255,7 @@ fn setting_row(
             move |v, cx| set(&pid, &key, json!(v), cx),
         )
         .into_any_element(),
-        ("secret", Some(field)) => {
+        (SettingKind::Secret { .. }, Some(field)) => {
             let kept = plugins::secret_set(id, &key);
             let empty = field.read(cx).text().is_empty();
             let placeholder = if kept {

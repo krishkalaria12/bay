@@ -1,0 +1,44 @@
+[
+  {
+    "error": "needs a command or a view",
+    "fields": { "contributes": { "toolbar": [{ "id": "go", "title": "Go" }] } }
+  },
+  {
+    "error": "needs a command or a view",
+    "fields": { "contributes": { "toolbar": [{ "id": "go", "title": "Go", "command": "run", "view": "panel" }] } }
+  },
+  {
+    "error": "default isn’t true or false",
+    "fields": { "settings": [{ "key": "flag", "title": "Flag", "type": "toggle", "default": "false" }] }
+  },
+  {
+    "error": "choice with no options",
+    "fields": { "settings": [{ "key": "mode", "title": "Mode", "type": "choice" }] }
+  },
+  {
+    "error": "choice with no options",
+    "fields": { "settings": [{ "key": "mode", "title": "Mode", "type": "choice", "options": [] }] }
+  },
+  {
+    "error": "can’t have a default",
+    "fields": { "settings": [{ "key": "token", "title": "Token", "type": "secret", "default": "example" }] }
+  },
+  {
+    "fields": {
+      "settings": [
+        { "key": "token", "title": "Token", "type": "secret", "default": null },
+        { "key": "flag", "title": "Flag", "type": "toggle", "default": null },
+        { "key": "name", "title": "Name", "type": "text" },
+        { "key": "mode", "title": "Mode", "type": "choice", "options": [{ "value": "a", "title": "A" }], "default": null }
+      ],
+      "contributes": {
+        "commands": [{ "id": "run", "title": "Run" }],
+        "sidebarViews": [{ "id": "panel", "title": "Panel" }],
+        "toolbar": [
+          { "id": "go", "title": "Go", "command": "run" },
+          { "id": "open", "title": "Open", "view": "panel" }
+        ]
+      }
+    }
+  }
+]

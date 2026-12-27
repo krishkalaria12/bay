@@ -5,7 +5,7 @@
 use serde_json::{Map, Value};
 use url::Url;
 
-use crate::manifest::{Manifest, Setting};
+use crate::manifest::{Manifest, Setting, SettingKind};
 
 /// The most a message from a sandbox may be.
 pub const MAX_MESSAGE: usize = 8 * 1024 * 1024;
@@ -585,15 +585,25 @@ pub fn link_decision(value: &Value) -> Option<LinkDecision> {
 
 /// A setting's value as its manifest allows it, or None (a secret is never one of these).
 pub fn setting_value(setting: &Setting, value: &Value) -> Option<Value> {
-    let fits = match setting.kind.as_str() {
-        "text" => value.as_str().is_some_and(|s| s.chars().count() <= 4096),
-        "toggle" => value.is_boolean(),
-        "choice" => value
+    let fits = match &setting.kind {
+        SettingKind::Text { .. } => value.as_str().is_some_and(|s| s.chars().count() <= 4096),
+        SettingKind::Toggle { .. } => value.is_boolean(),
+        SettingKind::Choice { options, .. } => value
             .as_str()
-            .is_some_and(|s| setting.options.iter().any(|o| o.value == s)),
-        _ => false,
+            .is_some_and(|s| options.iter().any(|o| o.value == s)),
+        SettingKind::Secret { .. } => false,
     };
     fits.then(|| value.clone())
+}
+
+/// Recheck persisted preferences against the installed version. Secrets live separately.
+pub fn saved_setting(setting: &Setting, saved: Option<&Value>, secret: Option<&str>) -> Value {
+    if setting.is_secret() {
+        return secret.map_or(Value::Null, |s| Value::String(s.to_owned()));
+    }
+    saved
+        .and_then(|value| setting_value(setting, value))
+        .unwrap_or_else(|| setting.default_value())
 }
 
 #[cfg(test)]
@@ -883,19 +893,62 @@ mod tests {
     }
 
     #[test]
+    fn upgrades_recheck_preferences_and_keep_secrets_separate() {
+        let installed = crate::manifest::check(
+            &json!({
+                "manifestVersion": 1, "id": "demo", "version": "2", "name": "Demo",
+                "settings": [
+                    {"key":"flag", "title":"Flag", "type":"toggle", "default":true},
+                    {"key":"mode", "title":"Mode", "type":"choice", "default":"b",
+                     "options":[{"value":"a","title":"A"}, {"value":"b","title":"B"}]},
+                    {"key":"token", "title":"Token", "type":"secret"},
+                    {"key":"name", "title":"Name", "type":"text", "default":"new"}
+                ]
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let settings = &installed.settings;
+        assert_eq!(
+            saved_setting(&settings[0], Some(&json!("false")), None),
+            json!(true)
+        );
+        assert_eq!(
+            saved_setting(&settings[1], Some(&json!("removed")), None),
+            json!("b")
+        );
+        assert_eq!(
+            saved_setting(&settings[1], Some(&json!("a")), None),
+            json!("a")
+        );
+        assert_eq!(
+            saved_setting(&settings[2], Some(&json!("plaintext")), None),
+            Value::Null
+        );
+        assert_eq!(
+            saved_setting(&settings[2], Some(&json!("plaintext")), Some("keychain")),
+            json!("keychain")
+        );
+        assert_eq!(
+            saved_setting(&settings[3], None, Some("keychain")),
+            json!("new")
+        );
+    }
+
+    #[test]
     fn a_secret_is_never_a_setting_value() {
         let mut setting = Setting {
             key: "key".into(),
             title: "Key".into(),
             description: None,
-            kind: "secret".into(),
-            default: Value::Null,
-            options: Vec::new(),
+            kind: SettingKind::Secret { default: () },
         };
         assert_eq!(setting_value(&setting, &json!("secret")), None);
-        setting.kind = "text".into();
+        setting.kind = SettingKind::Text {
+            default: String::new(),
+        };
         assert_eq!(setting_value(&setting, &json!("text")), Some(json!("text")));
-        setting.kind = "toggle".into();
+        setting.kind = SettingKind::Toggle { default: false };
         assert_eq!(setting_value(&setting, &json!("text")), None);
     }
 }

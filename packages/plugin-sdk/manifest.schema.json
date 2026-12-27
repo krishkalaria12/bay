@@ -100,6 +100,64 @@
               "key",
               "title",
               "type"
+            ],
+            "oneOf": [
+              {
+                "properties": {
+                  "type": {
+                    "const": "text"
+                  },
+                  "default": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 4096
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "secret"
+                  },
+                  "default": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "toggle"
+                  },
+                  "default": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "choice"
+                  },
+                  "default": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "options": {
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "options"
+                ]
+              }
             ]
           }
         },
@@ -454,6 +512,64 @@
               "key",
               "title",
               "type"
+            ],
+            "oneOf": [
+              {
+                "properties": {
+                  "type": {
+                    "const": "text"
+                  },
+                  "default": {
+                    "type": [
+                      "string",
+                      "null"
+                    ],
+                    "maxLength": 4096
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "secret"
+                  },
+                  "default": {
+                    "type": "null"
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "toggle"
+                  },
+                  "default": {
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
+                  }
+                }
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "choice"
+                  },
+                  "default": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "options": {
+                    "minItems": 1
+                  }
+                },
+                "required": [
+                  "options"
+                ]
+              }
             ]
           }
         },

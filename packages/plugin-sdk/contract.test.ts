@@ -1,4 +1,5 @@
 // Compile with the repository's TypeScript version, using --strict --noEmit.
+import "./manifest-fixtures.test";
 import type { Capability, HostMethod, Manifest } from "./index";
 
 const manifest = {

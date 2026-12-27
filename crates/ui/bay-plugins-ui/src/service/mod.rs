@@ -601,9 +601,7 @@ async fn settings_of(manifest: &Manifest, cx: &AsyncApp) -> Value {
         .settings
         .iter()
         .filter(|setting| {
-            manifest.manifest_version == 1
-                && setting.kind == "secret"
-                && secrets.contains(&setting.key)
+            manifest.manifest_version == 1 && setting.is_secret() && secrets.contains(&setting.key)
         })
         .map(|setting| {
             (
@@ -628,16 +626,11 @@ async fn settings_of(manifest: &Manifest, cx: &AsyncApp) -> Value {
     };
     let mut values = Map::new();
     for setting in &manifest.settings {
-        let value = if setting.kind == "secret" {
-            loaded_secrets
-                .get(&setting.key)
-                .cloned()
-                .map_or(Value::Null, Value::String)
-        } else {
-            mine.get(&setting.key)
-                .cloned()
-                .unwrap_or_else(|| setting.default.clone())
-        };
+        let value = protocol::saved_setting(
+            setting,
+            mine.get(&setting.key),
+            loaded_secrets.get(&setting.key).map(String::as_str),
+        );
         values.insert(setting.key.clone(), value);
     }
     Value::Object(values)
@@ -716,8 +709,17 @@ pub fn view_items(key: &str) -> Option<Vec<Value>> {
 }
 
 /// A setting's value as the pane shows it: what the person set, or its default.
-pub fn setting(id: &str, key: &str) -> Option<Value> {
-    MODEL.with_borrow(|m| m.saved.settings.get(id)?.get(key).cloned())
+pub fn setting(id: &str, declaration: &bay_plugins::manifest::Setting) -> Value {
+    MODEL.with_borrow(|m| {
+        protocol::saved_setting(
+            declaration,
+            m.saved
+                .settings
+                .get(id)
+                .and_then(|values| values.get(&declaration.key)),
+            None,
+        )
+    })
 }
 
 /// Whether a secret setting has a value in the keychain.
@@ -869,7 +871,7 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
     if !manifest
         .settings
         .iter()
-        .any(|s| s.key == key && s.kind == "secret")
+        .any(|s| s.key == key && s.is_secret())
     {
         return Err("No such secret".into());
     }
