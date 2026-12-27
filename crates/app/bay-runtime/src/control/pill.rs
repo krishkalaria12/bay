@@ -4,7 +4,7 @@
 //! Once shown, the pill lingers for `PILL_LINGER_SECS` after the last active connection ends
 //! so rapid bursts display one steady indicator without flickering.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::caller::{CallerInfo, CallerKind};
 
@@ -20,11 +20,18 @@ pub struct PillDisplay {
     pub label: String,
 }
 
+/// Display-only attribution. A native session is always keyed by the server's connection ID.
+#[derive(Debug, Default)]
+pub struct NativeSession {
+    pub caller: Option<CallerInfo>,
+    pub tabs: BTreeSet<String>,
+}
+
 /// Pure state machine driving Control Pill visibility and caller attribution.
 #[derive(Debug, Default)]
 pub struct ControlPillState {
     /// Active native control socket connections that triggered the pill.
-    native_active: HashSet<u64>,
+    native_active: BTreeMap<u64, NativeSession>,
     /// Active Chromium DevTools control connections reported by `nn_cli_control`.
     devtools_connections: u64,
     /// Most recent attributed caller while active or lingering.
@@ -43,25 +50,56 @@ impl ControlPillState {
         caller: Option<CallerInfo>,
         now: f64,
     ) {
-        self.native_active.insert(connection_id);
+        let session = self.native_active.entry(connection_id).or_default();
+        session.caller.clone_from(&caller);
         self.linger_until = Some(now + PILL_LINGER_SECS);
-        if caller.is_some() {
-            self.last_caller = caller;
-        }
+        self.last_caller = caller;
     }
 
     /// Updates the caller label without forcing the pill visible unless `active` is true.
     pub fn set_caller(&mut self, connection_id: u64, caller: CallerInfo, active: bool, now: f64) {
         self.last_caller = Some(caller.clone());
-        if active {
+        if active || self.native_active.contains_key(&connection_id) {
             self.note_native_activity(connection_id, Some(caller), now);
         }
     }
 
     /// Marks a native control connection as closed; starts the linger window if none remain.
     pub fn note_native_disconnect(&mut self, connection_id: u64, now: f64) {
-        if self.native_active.remove(&connection_id) && self.active_count() == 0 {
+        if self.native_active.remove(&connection_id).is_none() {
+            return;
+        }
+        if let Some(session) = self.native_active.values().next_back() {
+            self.last_caller.clone_from(&session.caller);
+        } else if self.devtools_connections > 0 {
+            self.last_caller = None;
+        } else {
             self.linger_until = Some(now + PILL_LINGER_SECS);
+        }
+    }
+
+    pub fn sessions(&self) -> &BTreeMap<u64, NativeSession> {
+        &self.native_active
+    }
+
+    pub fn devtools_count(&self) -> u64 {
+        self.devtools_connections
+    }
+
+    /// Remember only successful, public targets, never names from a request.
+    pub fn note_tabs(
+        &mut self,
+        id: u64,
+        tabs: impl IntoIterator<Item = String>,
+        b: &bay_state::Browser,
+    ) {
+        if let Some(session) = self.native_active.get_mut(&id) {
+            session.tabs.extend(tabs);
+            session.tabs.retain(|id| {
+                b.tabs
+                    .get(id)
+                    .is_some_and(|tab| super::is_public_tab(b, tab))
+            });
         }
     }
 

@@ -48,11 +48,25 @@ pub enum ControlEvent {
 type Stream = std::os::unix::net::UnixStream;
 #[cfg(not(unix))]
 type Stream = std::net::TcpStream;
+// A late disconnect or a queued UI action must never refer to a new server's client.
+static NEXT_CONNECTION: AtomicU64 = AtomicU64::new(1);
+
 type OpenStreams = Arc<Mutex<HashMap<u64, Connection>>>;
 
 struct Connection {
     stream: Stream,
     subscription: Option<Subscription>,
+    // Closing the reply wakes the worker and invalidates queued UI work, including confirmations.
+    pending: Option<async_channel::Receiver<Value>>,
+}
+
+impl Connection {
+    fn shutdown(self) {
+        if let Some(pending) = self.pending {
+            pending.close();
+        }
+        let _ = self.stream.shutdown(std::net::Shutdown::Both);
+    }
 }
 
 // Keep a slow subscriber's backlog bounded. Only subscribers get a writer thread,
@@ -141,12 +155,14 @@ impl ControlServer {
     }
 
     /// Forcefully disconnects one client connection (e.g. after revocation).
-    pub fn disconnect(&self, connection_id: u64) {
+    pub fn disconnect(&self, connection_id: u64) -> bool {
         if let Ok(mut guard) = self.open.lock()
             && let Some(connection) = guard.remove(&connection_id)
         {
-            let _ = connection.stream.shutdown(std::net::Shutdown::Both);
+            connection.shutdown();
+            return true;
         }
+        false
     }
 
     /// Stops the server and disconnects every active client immediately.
@@ -162,7 +178,7 @@ impl ControlServer {
         }
         if let Ok(mut guard) = self.open.lock() {
             for (_, connection) in guard.drain() {
-                let _ = connection.stream.shutdown(std::net::Shutdown::Both);
+                connection.shutdown();
             }
         }
         if let Some(handle) = self.thread.take() {
@@ -241,6 +257,13 @@ fn serve_stream(
                 subscribing = request.method == "events.subscribe";
                 let req_id = request.id.clone();
                 let (reply_tx, reply_rx) = async_channel::bounded::<Value>(1);
+                {
+                    let Ok(mut streams) = open.lock() else { break };
+                    let Some(connection) = streams.get_mut(&connection_id) else {
+                        break;
+                    };
+                    connection.pending = Some(reply_rx.clone());
+                }
                 let inbound = Box::new(InboundRequest {
                     connection_id,
                     request,
@@ -249,7 +272,15 @@ fn serve_stream(
                 if tx.send_blocking(ControlEvent::Request(inbound)).is_err() {
                     break;
                 }
-                match recv_with_timeout(&reply_rx, REPLY_TIMEOUT, &stop) {
+                let response = recv_with_timeout(&reply_rx, REPLY_TIMEOUT, &stop);
+                {
+                    let Ok(mut streams) = open.lock() else { break };
+                    let Some(connection) = streams.get_mut(&connection_id) else {
+                        break;
+                    };
+                    connection.pending = None;
+                }
+                match response {
                     Some(val) => val,
                     None if stop.load(Ordering::Acquire) => break,
                     None => reply_err(
@@ -518,7 +549,6 @@ mod unix_impl {
         stop: Arc<AtomicBool>,
         open: OpenStreams,
     ) {
-        let next_conn = AtomicU64::new(1);
         let active_count = Arc::new(AtomicUsize::new(0));
         let mut fds = [
             libc::pollfd {
@@ -565,7 +595,7 @@ mod unix_impl {
                         let _ = stream.set_nonblocking(false);
                         let _ = stream.set_read_timeout(Some(IDLE_READ_TIMEOUT));
                         let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-                        let conn_id = next_conn.fetch_add(1, Ordering::AcqRel);
+                        let conn_id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
                         if let Ok(cloned) = stream.try_clone()
                             && let Ok(mut guard) = open.lock()
                         {
@@ -574,6 +604,7 @@ mod unix_impl {
                                 Connection {
                                     stream: cloned,
                                     subscription: None,
+                                    pending: None,
                                 },
                             );
                         }
@@ -691,7 +722,6 @@ mod tcp_impl {
         stop: Arc<AtomicBool>,
         open: OpenStreams,
     ) {
-        let next_conn = AtomicU64::new(1);
         let active_count = Arc::new(AtomicUsize::new(0));
         while !stop.load(Ordering::Acquire) {
             let Ok((stream, _)) = listener.accept() else {
@@ -705,7 +735,7 @@ mod tcp_impl {
             }
             let _ = stream.set_read_timeout(Some(IDLE_READ_TIMEOUT));
             let _ = stream.set_write_timeout(Some(Duration::from_secs(10)));
-            let conn_id = next_conn.fetch_add(1, Ordering::AcqRel);
+            let conn_id = NEXT_CONNECTION.fetch_add(1, Ordering::Relaxed);
             if let Ok(cloned) = stream.try_clone()
                 && let Ok(mut guard) = open.lock()
             {
@@ -714,6 +744,7 @@ mod tcp_impl {
                     Connection {
                         stream: cloned,
                         subscription: None,
+                        pending: None,
                     },
                 );
             }
@@ -822,6 +853,46 @@ mod tests {
             reader.read_line(&mut line).unwrap();
             assert_eq!(serde_json::from_str::<Value>(&line).unwrap(), expected);
         }
+    }
+
+    #[test]
+    fn disconnect_one_during_a_command_invalidates_only_its_queued_work() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tx, rx) = channel();
+        let mut server = ControlServer::start(dir.path().join("BayControl.sock"), tx).unwrap();
+        let connect = || {
+            let mut client = Stream::connect(server.path()).unwrap();
+            client
+                .set_read_timeout(Some(Duration::from_secs(2)))
+                .unwrap();
+            write_frame(&mut client, &json!({"id":1,"method":"caller","params":{"caller":{"name":"Tool"},"active":true}})).unwrap();
+            let ControlEvent::Request(req) = rx.recv_blocking().unwrap() else {
+                panic!("client disconnected")
+            };
+            (BufReader::new(client), req)
+        };
+        let (mut a, first) = connect();
+        let (mut b, second) = connect();
+        assert_ne!(first.connection_id, second.connection_id);
+        assert!(server.disconnect(first.connection_id));
+        assert!(!server.disconnect(first.connection_id));
+        assert_eq!(a.read_line(&mut String::new()).unwrap(), 0);
+        assert!(first.reply.is_closed());
+        assert!(first.reply.try_send(Value::Null).is_err());
+        second.reply.try_send(json!({"ok":true})).unwrap();
+        let mut line = String::new();
+        b.read_line(&mut line).unwrap();
+        assert_eq!(line.trim(), r#"{"ok":true}"#);
+        write_frame(b.get_mut(), &json!({"id":2,"method":"ping"})).unwrap();
+        let ping = loop {
+            if let ControlEvent::Request(req) = rx.recv_blocking().unwrap() {
+                break req;
+            }
+        };
+        assert_eq!(second.connection_id, ping.connection_id);
+        server.stop();
+        assert!(ping.reply.is_closed());
+        assert_eq!(b.read_line(&mut String::new()).unwrap(), 0);
     }
 
     #[test]

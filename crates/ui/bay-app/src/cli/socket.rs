@@ -26,7 +26,7 @@ pub(super) struct SocketRuntime {
     data_dir: Option<PathBuf>,
     server: Option<ControlServer>,
     callers: HashMap<u64, CallerInfo>,
-    pill: ControlPillState,
+    pub(super) pill: ControlPillState,
     pub(super) pill_view: PillView,
     linger_scheduled: bool,
     pub(super) driving: Driving,
@@ -142,19 +142,41 @@ pub(super) fn sync(on: bool, cx: &mut App) {
 }
 
 /// Immediately disables terminal control, tears down the native socket, and hides the Control Pill.
-pub(super) fn stop_from_pill(cx: &mut App) {
+pub(super) fn stop_from_pill(public: bool, cx: &mut App) {
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         return;
     };
-    record_pill_action("stop", cx);
+    if public {
+        record_pill_action("stop", cx);
+        crate::telemetry::record("control_stop_scope", json!({"outcome":"all"}));
+    }
     with(cx, |s| s.socket.stop_all());
     turn_control_off(&shell, cx);
     cx.refresh_windows();
 }
 
+/// A stale button must never fall back to another connection or the global switch.
+pub(super) fn disconnect_from_pill(id: u64, public: bool, cx: &mut App) {
+    let disconnected = with(cx, |s| {
+        s.socket.pill.sessions().contains_key(&id)
+            && s.socket
+                .server
+                .as_ref()
+                .is_some_and(|server| server.disconnect(id))
+    }) == Some(true);
+    if public {
+        let outcome = if disconnected { "one" } else { "unavailable" };
+        crate::telemetry::record("control_stop_scope", json!({"outcome":outcome}));
+    }
+    // Remove subscriptions and the row synchronously. The worker's later notification is harmless.
+    handle_event(ControlEvent::Disconnected(id), cx);
+}
+
 /// Hides the Control Pill, until control is turned off and on again, without disabling control.
-pub(super) fn dismiss_pill(cx: &mut App) {
-    record_pill_action("dismiss", cx);
+pub(super) fn dismiss_pill(public: bool, cx: &mut App) {
+    if public {
+        record_pill_action("dismiss", cx);
+    }
     with(cx, |s| s.socket.dismiss_pill());
     cx.refresh_windows();
 }
@@ -270,6 +292,9 @@ fn handle_event(event: ControlEvent, cx: &mut App) {
 }
 
 fn handle_request(inbound: InboundRequest, cx: &mut App) {
+    if inbound.reply.is_closed() {
+        return;
+    }
     let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
         let _ = inbound
             .reply
@@ -336,9 +361,12 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
             return;
         };
         cx.spawn(async move |cx| {
+            if reply.is_closed() || !cx.update(|cx| control_on(&shell, cx)) {
+                return;
+            }
             let outcome = crate::plugins::control::request(&frame, cx).await;
             let still_on = cx.update(|cx| control_on(&shell, cx));
-            if !still_on {
+            if reply.is_closed() || !still_on {
                 send_error(
                     id,
                     ControlError::control_off(),
@@ -455,6 +483,7 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
         _ => {
             super::dispatch::dispatch(
                 super::dispatch::DispatchContext {
+                    connection_id: conn_id,
                     id,
                     method,
                     params,
