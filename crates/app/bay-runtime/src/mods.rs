@@ -402,7 +402,11 @@ pub const BUNDLED: &[Bundled] = bundled![
     "active-stripe",
     "ghost-tabs",
     "big-essentials",
-    "square-tabs"
+    "square-tabs",
+    "nord",
+    "catppuccin",
+    "paper",
+    "terminal"
 ];
 
 const BUNDLED_SOURCE: &str = "bundled:";
