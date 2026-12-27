@@ -63,6 +63,75 @@ impl Options {
     }
 }
 
+#[derive(Debug, Clone, Copy, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ScrollOutcome {
+    Opened,
+    Returned,
+    Dismissed,
+    Denied,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct StrokeMetrics {
+    dx: f64,
+    left: f64,
+    right: f64,
+    vertical: f64,
+}
+
+impl StrokeMetrics {
+    pub fn classify(self) -> Stroke {
+        classify(self.dx, self.left, self.right, self.vertical)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub enum Interaction {
+    Start,
+    Move(StrokeMetrics),
+    End(StrokeMetrics),
+    Cancel,
+    ScrollOutcome(ScrollOutcome),
+}
+
+impl Interaction {
+    /// Each page_interactions.js message has exactly one tag. Only move and
+    /// end carry the four extrema and displacement fields.
+    pub fn decode(data: &serde_json::Value) -> Option<(u64, Self)> {
+        let fields = data.as_object()?;
+        let epoch = fields.get("epoch")?.as_u64()?;
+        let action = match (fields.get("phase"), fields.get("outcome"), fields.len()) {
+            (None, Some(outcome), 2) if outcome.is_string() => {
+                Self::ScrollOutcome(serde::Deserialize::deserialize(outcome).ok()?)
+            }
+            (Some(phase), None, 2) => match phase.as_str()? {
+                "start" => Self::Start,
+                "cancel" => Self::Cancel,
+                _ => return None,
+            },
+            (Some(phase), None, 6) => {
+                let metrics = StrokeMetrics {
+                    dx: fields.get("dx")?.as_f64()?,
+                    left: fields.get("left")?.as_f64()?,
+                    right: fields.get("right")?.as_f64()?,
+                    vertical: fields.get("vertical")?.as_f64()?,
+                };
+                if !valid_metrics(metrics.dx, metrics.left, metrics.right, metrics.vertical) {
+                    return None;
+                }
+                match phase.as_str()? {
+                    "move" => Self::Move(metrics),
+                    "end" => Self::End(metrics),
+                    _ => return None,
+                }
+            }
+            _ => return None,
+        };
+        Some((epoch, action))
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Stroke {
     Menu,
@@ -71,16 +140,19 @@ pub enum Stroke {
     Forward,
 }
 
+fn valid_metrics(dx: f64, left: f64, right: f64, vertical: f64) -> bool {
+    [dx, left, right, vertical].iter().all(|v| v.is_finite())
+        && left >= 0.
+        && right >= 0.
+        && vertical >= 0.
+        && dx >= -left
+        && dx <= right
+}
+
 /// Keep the entire excursion, so returning to the start after a long drag isn't
 /// mistaken for a click. A reversal or a large vertical excursion cancels.
 pub fn classify(dx: f64, left: f64, right: f64, vertical: f64) -> Stroke {
-    if ![dx, left, right, vertical].iter().all(|v| v.is_finite())
-        || left < 0.
-        || right < 0.
-        || vertical < 0.
-        || dx < -left
-        || dx > right
-    {
+    if !valid_metrics(dx, left, right, vertical) {
         return Stroke::Cancelled;
     }
     let peak = left.max(right);
@@ -155,5 +227,48 @@ mod tests {
         assert_eq!(classify(70., 0., 95., 0.), Cancelled);
         assert_eq!(classify(f64::NAN, 0., 0., 0.), Cancelled);
         assert_eq!(classify(90., 0., 0., 0.), Cancelled);
+    }
+
+    #[test]
+    fn only_complete_unambiguous_interactions_decode() {
+        use Interaction::*;
+        let mut stroke = json!({"epoch":7,"phase":"end","dx":-95,"left":95,"right":0,"vertical":0});
+        assert!(
+            matches!(Interaction::decode(&stroke), Some((7, End(m))) if m.classify() == Stroke::Back)
+        );
+        stroke["phase"] = json!("move");
+        assert!(matches!(Interaction::decode(&stroke), Some((7, Move(_)))));
+        for key in ["epoch", "dx", "left", "right", "vertical"] {
+            let mut partial = stroke.clone();
+            partial.as_object_mut().unwrap().remove(key);
+            assert!(Interaction::decode(&partial).is_none());
+        }
+        stroke["left"] = json!(20);
+        for bad in [
+            stroke,
+            json!({"epoch":7,"phase":"unknown"}),
+            json!({"epoch":7,"phase":"cancel","outcome":"opened"}),
+            json!({"epoch":7,"phase":"start","dx":0}),
+            json!({"epoch":7,"phase":"end","dx":-95}),
+            json!({"epoch":7,"outcome":"unknown"}),
+            json!({"epoch":7,"outcome":{"opened":null}}),
+            json!({"epoch":7.5,"phase":"start"}),
+        ] {
+            assert!(Interaction::decode(&bad).is_none(), "{bad}");
+        }
+        assert!(matches!(
+            Interaction::decode(&json!({"epoch":7,"phase":"start"})),
+            Some((7, Start))
+        ));
+        assert!(matches!(
+            Interaction::decode(&json!({"epoch":7,"phase":"cancel"})),
+            Some((7, Cancel))
+        ));
+        for outcome in ["opened", "returned", "dismissed", "denied"] {
+            assert!(matches!(
+                Interaction::decode(&json!({"epoch":7,"outcome":outcome})),
+                Some((7, ScrollOutcome(_)))
+            ));
+        }
     }
 }

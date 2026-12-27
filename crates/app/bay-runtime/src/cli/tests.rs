@@ -31,7 +31,7 @@ fn window(b: &mut Browser, url: &str) -> (String, String) {
 
 fn ready(pages: &mut Pages, b: &mut Browser, tab: &str, chrome_tab: i64) {
     let payload = json!({ "browserId": 4, "tabId": chrome_tab });
-    pages.apply(b, tab, PageEvent::parse("ready", &payload), false);
+    pages.apply(b, tab, PageEvent::parse("ready", &payload).unwrap(), false);
 }
 
 /// Runs a future that never waits for anything outside it.
@@ -62,7 +62,8 @@ fn the_active_target_is_chromes_tab_id_once_its_chromium_page_exists() {
     b.hide_new_tab(&tab);
     assert_eq!(shown(&b, &pages), Some(81));
 
-    let discarded = PageEvent::parse("discarded", &json!({ "url": "https://example.com" }));
+    let discarded =
+        PageEvent::parse("discarded", &json!({ "url": "https://example.com" })).unwrap();
     pages.apply(&mut b, &tab, discarded, false);
     assert_eq!(shown(&b, &pages), None, "asleep");
     ready(&mut pages, &mut b, &tab, 81);

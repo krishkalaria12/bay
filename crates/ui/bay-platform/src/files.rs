@@ -3,6 +3,7 @@
 //! Pickers answer through a callback on every desktop: the Chromium host's pickers are asynchronous.
 
 use super::services::ServiceParent;
+use bay_runtime::library::screenshots::Shot;
 
 pub use bay_engine::host::FileAction;
 
@@ -21,15 +22,52 @@ pub fn accept_drop(
     );
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenshotError {
+    AccessDenied,
+    Temporary,
+    Unavailable,
+}
+
+fn decode_screenshots(
+    folder: &str,
+    value: serde_json::Value,
+) -> Result<Vec<Shot>, ScreenshotError> {
+    let serde_json::Value::Array(rows) = value else {
+        return Err(
+            match value.get("error").and_then(serde_json::Value::as_str) {
+                Some("access") => ScreenshotError::AccessDenied,
+                Some("temporary") => ScreenshotError::Temporary,
+                _ => ScreenshotError::Unavailable,
+            },
+        );
+    };
+    let empty = rows.is_empty();
+    let shots: Vec<_> = rows
+        .into_iter()
+        .filter_map(|row| serde_json::from_value::<Shot>(row).ok())
+        .filter(|shot| {
+            !shot.id.is_empty()
+                && std::path::Path::new(&shot.path).parent() == Some(std::path::Path::new(folder))
+        })
+        .collect();
+    if shots.is_empty() && !empty {
+        return Err(ScreenshotError::Unavailable);
+    }
+    Ok(shots)
+}
+
 /// Read system capture metadata only in the Library folder chosen by the user.
 pub fn screenshots(
     folder: &str,
     since_ms: i64,
-) -> impl Future<Output = serde_json::Value> + 'static {
-    super::services::answer(
+) -> impl Future<Output = Result<Vec<Shot>, ScreenshotError>> + 'static {
+    let result = super::services::answer(
         "localFiles.screenshots",
         serde_json::json!({"root": folder, "since": since_ms}),
-    )
+    );
+    let folder = folder.to_owned();
+    async move { decode_screenshots(&folder, result.await) }
 }
 
 /// Open File…: the chosen files as file:// addresses (none when cancelled).
@@ -289,5 +327,36 @@ mod chromium {
             );
         }
         ICONS.with_borrow(|cache| cache.get(&key).cloned().flatten())
+    }
+}
+
+#[cfg(test)]
+mod screenshot_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn distinguishes_empty_access_and_failed_listings() {
+        let decode = |value| decode_screenshots("/shots", value);
+        assert!(decode(json!([])).unwrap().is_empty());
+        for value in [json!(null), json!([{}]), json!({"error":"unknown"})] {
+            assert_eq!(decode(value).err(), Some(ScreenshotError::Unavailable));
+        }
+        assert_eq!(
+            decode(json!({"error":"access"})).err(),
+            Some(ScreenshotError::AccessDenied)
+        );
+        assert_eq!(
+            decode(json!({"error":"temporary"})).err(),
+            Some(ScreenshotError::Temporary)
+        );
+        let shots = decode(json!([
+            {"id":"1","path":"/shots/a","created":12},
+            {"id":"2","path":"/shots/b","created":"bad"},
+            {"id":"3","path":"/other/c","created":13}
+        ]))
+        .unwrap();
+        assert_eq!(shots.len(), 1);
+        assert_eq!(shots[0].id, "1");
     }
 }

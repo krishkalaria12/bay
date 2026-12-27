@@ -2215,8 +2215,12 @@ impl Shell {
                     }
                     return;
                 }
-                let payload = serde_json::from_str(&json).unwrap_or_default();
-                let event = PageEvent::parse(&name, &payload);
+                let Ok(payload) = serde_json::from_str(&json) else {
+                    return;
+                };
+                let Some(event) = PageEvent::parse(&name, &payload) else {
+                    return;
+                };
                 let counted = self.nonprivate_tab(&tab_id).is_some();
                 if counted {
                     crate::diagnostics::page_event(token, &event, &payload, || {
@@ -2344,7 +2348,7 @@ impl Shell {
                 });
                 crate::desktop::page_event(self, &tab_id, &name, &payload, cx);
                 crate::site::page_event(self, &tab_id, &name, &payload, cx);
-                crate::page_engines::page_event(self, &tab_id, token, &name, &payload, cx);
+                crate::page_engines::page_event(self, &tab_id, token, &name, &payload, &event, cx);
                 if let PageEvent::LoadError {
                     url,
                     network_failure: true,

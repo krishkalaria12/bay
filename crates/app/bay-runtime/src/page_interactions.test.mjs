@@ -328,7 +328,14 @@ test("drag measures both directions, suppresses only the release menu, and never
     assert.equal(p.captured(), 1);
     p.emit("pointerup", { clientX: 125 + dx });
     assert.deepEqual(p.phases(), ["start", "move", "end"]);
-    assert.equal(p.messages.at(-1).dx, dx);
+    assert.deepEqual(p.messages.at(-1), {
+      epoch: 7,
+      phase: "end",
+      dx,
+      left: Math.max(0, -dx),
+      right: Math.max(0, dx),
+      vertical: 0,
+    });
     assert.equal(p.captured(), null);
     assert.equal(p.emit("contextmenu"), true);
     assert.equal(p.emit("contextmenu"), false);

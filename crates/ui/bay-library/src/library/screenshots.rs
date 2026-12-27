@@ -2,7 +2,7 @@
 use super::recent;
 use crate::Host;
 use bay_host::{FeatureOutcome, Toast};
-use bay_platform::{capabilities::CURRENT, services};
+use bay_platform::{capabilities::CURRENT, files::ScreenshotError, services};
 use bay_runtime::library::lists::public_window;
 use bay_runtime::library::screenshots::{DAY_MS, FILE, Shot, Source};
 use bay_theme::design::Roles;
@@ -15,13 +15,31 @@ struct Feed {
     source: Source,
     shots: Vec<Shot>,
     request: u64,
+    error: Option<ScreenshotError>,
+    loading: bool,
 }
 
 impl Global for Feed {}
 
+impl Feed {
+    fn finish(&mut self, ticket: u64, result: Result<Vec<Shot>, ScreenshotError>) -> bool {
+        if !self.loading || ticket != self.request {
+            return false;
+        }
+        self.loading = false;
+        match result {
+            Ok(shots) => self.shots = shots,
+            Err(error) => self.error = Some(error),
+        }
+        true
+    }
+}
+
 fn clear(cx: &mut App) {
     let feed = cx.global_mut::<Feed>();
     feed.request += 1;
+    feed.error = None;
+    feed.loading = false;
     for shot in std::mem::take(&mut feed.shots) {
         super::images::forget(&shot.path, cx);
     }
@@ -90,6 +108,7 @@ pub fn toggle(host: &Host, window: &str, cx: &mut App) {
             if let Some(folder) = path
                 && public_window(host.store(cx), &window)
             {
+                clear(cx);
                 cx.global_mut::<Feed>().source = Source::selected(folder);
                 save(&host, &window, "enabled", cx);
             }
@@ -103,15 +122,15 @@ pub fn refresh(cx: &mut App) {
     }
     let now = bay_host::host(cx).store(cx).now() as i64;
     clear(cx);
-    let feed = cx.global::<Feed>();
+    let feed = cx.global_mut::<Feed>();
+    feed.loading = true;
     let ticket = feed.request;
     let result = bay_platform::files::screenshots(&feed.source.folder, now - DAY_MS);
     cx.spawn(async move |cx| {
-        let shots = serde_json::from_value(result.await).unwrap_or_default();
+        let result = result.await;
         cx.update(|cx| {
             let feed = cx.global_mut::<Feed>();
-            if feed.request == ticket {
-                feed.shots = shots;
+            if feed.finish(ticket, result) {
                 cx.refresh_windows();
             }
         });
@@ -134,9 +153,20 @@ fn hide(host: &Host, window: &str, shot: &Shot, cx: &mut App) {
 }
 
 pub fn rows(host: &Host, window: &str, roles: &Roles, limit: usize, cx: &mut App) -> Vec<ListRow> {
-    let Some(feed) = cx.try_global::<Feed>().filter(|f| !f.shots.is_empty()) else {
+    let Some(feed) = cx.try_global::<Feed>() else {
         return Vec::new();
     };
+    if feed.loading {
+        return vec![ListRow::new("shots-loading", "Loading screenshots…", roles)];
+    }
+    if let Some(error) = feed.error {
+        let message = match error {
+            ScreenshotError::AccessDenied => "Allow access to the screenshots folder",
+            ScreenshotError::Temporary => "Screenshots temporarily unavailable",
+            ScreenshotError::Unavailable => "Couldn’t load screenshots",
+        };
+        return vec![ListRow::new("shots-error", message, roles)];
+    }
     let browser = host.store(cx);
     let downloads = browser.downloads_in(window);
     let shots = feed.source.recent(
@@ -180,4 +210,30 @@ pub fn rows(host: &Host, window: &str, roles: &Roles, limit: usize, cx: &mut App
             }))
         })
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stale_success_cannot_restore_revoked_screenshots() {
+        let mut feed = Feed {
+            loading: true,
+            request: 2,
+            ..Feed::default()
+        };
+        let success = || {
+            Ok(vec![Shot {
+                id: "1".into(),
+                path: "/shots/a".into(),
+                created: 1,
+            }])
+        };
+        assert!(!feed.finish(1, success()));
+        assert!(feed.finish(2, Err(ScreenshotError::AccessDenied)));
+        assert!(!feed.finish(1, success()));
+        assert!(feed.shots.is_empty());
+        assert_eq!(feed.error, Some(ScreenshotError::AccessDenied));
+    }
 }

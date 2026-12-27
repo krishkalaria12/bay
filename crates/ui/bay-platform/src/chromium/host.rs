@@ -670,17 +670,17 @@ impl shell::WindowListener for Adapter {
     }
     fn ime_edit(&self, edit: shell::ImeEdit) {
         let snapshot = self.snapshot.borrow();
-        if edit.focus_token == 0 || edit.focus_token != snapshot.token {
+        if !edit.targets(snapshot.token) {
             return;
         }
         let focus = snapshot.focus;
         drop(snapshot);
-        if edit.kind == ffi::IME_COMMAND {
+        if let shell::ImeAction::Command(command) = edit.action {
             if let (Some(window), Some(focus)) = (self.registration.get(), focus) {
                 self.applied_edit.set(edit.serial);
                 let handler = EDIT_HANDLER.with_borrow(Clone::clone);
                 if let Some(handler) = handler {
-                    handler(window, focus, edit.text);
+                    handler(window, focus, command);
                 }
             }
             return;
@@ -695,24 +695,26 @@ impl shell::WindowListener for Adapter {
                 if handler.focus_id() != focus || !handler.query_accepts_focused_text_input() {
                     return;
                 }
-                match edit.kind {
-                    ffi::IME_SELECT => {
-                        if let Some(range) = edit.range {
-                            handler.set_selected_text_range(range);
-                        }
+                let Some(adapter) = weak.upgrade() else {
+                    return;
+                };
+                if !edit.targets(adapter.snapshot.borrow().token) {
+                    return;
+                }
+                match edit.action {
+                    shell::ImeAction::Select(range) => handler.set_selected_text_range(range),
+                    shell::ImeAction::Replace { range, text } => {
+                        handler.replace_text_in_range(range, &text)
                     }
-                    ffi::IME_REPLACE => handler.replace_text_in_range(edit.range, &edit.text),
-                    ffi::IME_MARK => handler.replace_and_mark_text_in_range(
-                        edit.range,
-                        &edit.text,
-                        edit.selection,
-                    ),
-                    ffi::IME_UNMARK => handler.unmark_text(),
-                    _ => return,
+                    shell::ImeAction::Mark {
+                        range,
+                        text,
+                        selection,
+                    } => handler.replace_and_mark_text_in_range(range, &text, selection),
+                    shell::ImeAction::Unmark => handler.unmark_text(),
+                    shell::ImeAction::Command(_) => return,
                 }
-                if let Some(adapter) = weak.upgrade() {
-                    adapter.applied_edit.set(edit.serial);
-                }
+                adapter.applied_edit.set(edit.serial);
             },
             move |_| {
                 if let Some(adapter) = answer.upgrade() {
