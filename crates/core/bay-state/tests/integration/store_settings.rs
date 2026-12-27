@@ -37,6 +37,13 @@ fn defaults_fill_what_wasnt_saved_and_older_names_move_to_todays() {
 }
 
 #[test]
+fn sidebar_reading_progress_is_off_unless_enabled() {
+    assert!(!Settings::default().show_sidebar_reading_progress());
+    assert!(!restore(json!({})).show_sidebar_reading_progress());
+    assert!(restore(json!({"showSidebarReadingProgress": true})).show_sidebar_reading_progress());
+}
+
+#[test]
 fn a_new_window_is_glass_on_a_mac_and_a_saved_material_stays() {
     let material = |saved| restore(saved).str("windowMaterial").map(str::to_owned);
     let default = if cfg!(target_os = "macos") {

@@ -168,6 +168,13 @@ fn what_is_found_says_what_it_needs_until_it_has_it() {
     let need = hide.unmet(&settings("top"), false).expect("tabs on top");
     assert_eq!(need, Need::SidebarTabs);
     assert_eq!(need.decided_by(), Setting::TabLayout);
+    let progress = Found::Setting(Setting::ShowSidebarReadingProgress);
+    assert_eq!(first("blue line"), progress);
+    assert_eq!(progress.unmet(&settings("sidebar"), false), None);
+    assert_eq!(
+        progress.unmet(&settings("top"), false),
+        Some(Need::SidebarTabs)
+    );
     let side = Found::Setting(Setting::SidebarPosition);
     assert_eq!(side.unmet(&settings("top"), false), None);
 

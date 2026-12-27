@@ -140,6 +140,14 @@ fn layout(
             ));
         }
         rows.push(setting_toggle(host, roles, "hideSingleSpaceHeader", Setting::HideSingleSpaceHeader, Some("Leaves out the space’s name and keeps pinned tabs open until you add another space."), cx));
+        rows.push(setting_toggle(
+            host,
+            roles,
+            "showSidebarReadingProgress",
+            Setting::ShowSidebarReadingProgress,
+            Some("A line under each tab title shows how far you’ve scrolled."),
+            cx,
+        ));
         if bay_platform::capabilities::CURRENT.window_controls_bar {
             rows.push(setting_toggle(
                 host,

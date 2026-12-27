@@ -43,6 +43,7 @@
   "sidebarPosition": "left",
   "showSidebarOnOption": true,
   "hideSingleSpaceHeader": false,
+  "showSidebarReadingProgress": false,
   "hideWindowControls": false,
   "extensionSidePanelWidth": 360,
   "showFullUrl": false,

@@ -2260,7 +2260,9 @@ impl Shell {
                 }
                 crate::boosts::page_event(self, &tab_id, &name, &payload, cx);
                 if name == "pageMessage" && payload["kind"] == "reading" {
-                    if self.reading_message(&tab_id, &payload["data"]) {
+                    if self.reading_message(&tab_id, &payload["data"])
+                        && self.store.settings.show_sidebar_reading_progress()
+                    {
                         self.redraw_pane(&tab_id, cx);
                     }
                     return;

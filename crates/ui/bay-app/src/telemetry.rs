@@ -203,7 +203,8 @@ impl Telemetry {
                 json!({"setting_tabs":there.tabs,"setting_windows":there.windows,"setting_spaces":there.spaces,
                 "setting_glass":glass_state(b, glass.unwrap_or(false)).name(),
                 "setting_one_window_per_space":b.one_window_per_space(),
-                "setting_window_controls_hidden":b.settings.flag("hideWindowControls")==Some(true)}),
+                "setting_window_controls_hidden":b.settings.flag("hideWindowControls")==Some(true),
+                "setting_sidebar_reading_progress":b.settings.show_sidebar_reading_progress()}),
             );
             self.client.saved.settings_day = Some(today);
         }

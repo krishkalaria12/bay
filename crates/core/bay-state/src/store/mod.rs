@@ -241,6 +241,11 @@ impl Settings {
         self.str("newTabPosition") != Some("bottom")
     }
 
+    /// Controls only the tab indicator. Remembering the page position is independent.
+    pub fn show_sidebar_reading_progress(&self) -> bool {
+        self.flag("showSidebarReadingProgress") == Some(true)
+    }
+
     /// ⌘-clicking a link opens it in a group with its opener.
     pub fn cmd_click_creates_tab_group(&self) -> bool {
         self.flag("cmdClickCreatesTabGroup").unwrap_or(false)

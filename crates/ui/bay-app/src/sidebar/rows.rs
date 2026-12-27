@@ -50,6 +50,7 @@ pub struct RowContext {
     pub(super) roles: Roles,
     card: SelectedRow,
     metrics: bay_runtime::sidebar::Metrics,
+    show_reading_progress: bool,
     active: Option<String>,
     selection: Vec<String>,
     /// The row the keyboard is on, and whether it's on the row itself rather than on a button in it.
@@ -124,6 +125,7 @@ impl RowContext {
             card: SelectedRow::new(theme, &roles),
             roles,
             metrics: bay_runtime::sidebar::metrics(b),
+            show_reading_progress: b.settings.show_sidebar_reading_progress(),
             active,
             selection: b.selection.get(&view.id).cloned().unwrap_or_default(),
             keyboard_row: view.sidebar.keyboard_row.clone(),
@@ -901,7 +903,11 @@ impl RowContext {
                 update_store(&close, cx, |b| close_row(b, &t_close));
             });
         let spinner = (loading && !renaming).then(|| Spinner::new(roles.icon).size(LOADING));
-        let percent = self.shell.read(cx).reading_percent(tab_id, false);
+        let percent = if self.show_reading_progress {
+            self.shell.read(cx).reading_percent(tab_id, false)
+        } else {
+            0
+        };
         let accessible = if percent > 0 {
             format!("{spoken}, {percent}% read")
         } else {
