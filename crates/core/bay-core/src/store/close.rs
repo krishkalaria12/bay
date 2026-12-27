@@ -151,11 +151,7 @@ impl TabClose {
         for id in &self.order {
             if let Some(tab) = pending.next_if(|tab| &tab.id == id) {
                 let mut tab = tab.clone();
-                tab.folder_id = tab.folder_id.filter(|folder| {
-                    data.folders
-                        .iter()
-                        .any(|f| &f.space_id == space && &f.id == folder)
-                });
+                super::model::FolderLocation::repair(&data.folders, &mut tab);
                 run.push(tab);
             } else if let Some(&pos) = positions.get(id) {
                 if !run.is_empty() {

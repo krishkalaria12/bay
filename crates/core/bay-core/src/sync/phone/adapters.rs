@@ -1094,7 +1094,7 @@ pub fn remote_profiles(records: &IndexMap<String, Value>) -> Vec<(String, Profil
 /// renamed or given an emoji on either side changes on the other; the computer's colour is kept unless changed here.
 pub struct ProfilesAdapter {
     pub store: Arc<dyn StoreAccess>,
-    pub links: IndexMap<String, String>,
+    pub(super) links: Vec<super::engine::SpaceBinding>,
 }
 
 impl ProfilesAdapter {
@@ -1102,7 +1102,9 @@ impl ProfilesAdapter {
         let data = self.store.shared_data();
         self.links
             .iter()
-            .flat_map(|(id, sync_id)| {
+            .flat_map(|binding| {
+                let id = &binding.local.0;
+                let sync_id = &binding.profile.0;
                 data.spaces
                     .iter()
                     .filter(|space| &space.id == id)

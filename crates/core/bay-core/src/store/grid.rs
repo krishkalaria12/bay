@@ -277,13 +277,8 @@ pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<()> {
             let tabs = selected(data, ids)?;
             let space = &tabs[0].space_id;
             if pin_ids.len() != ids.len()
-                || folder_id.as_ref().is_some_and(|id| {
-                    *kind != PinKind::Row
-                        || !data
-                            .folders
-                            .iter()
-                            .any(|f| &f.id == id && &f.space_id == space)
-                })
+                || (*kind != PinKind::Row && folder_id.is_some())
+                || super::model::FolderLocation::new(data, space, folder_id.as_deref()).is_none()
             {
                 return None;
             }

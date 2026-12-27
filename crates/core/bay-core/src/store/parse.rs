@@ -392,9 +392,8 @@ pub fn parse_browser_data(
                 let mut tab = parse_tab(entry)?;
                 let entry = entry.as_object()?;
                 tab.space_id = space_of(entry, PERSONAL_SPACE_ID);
-                tab.folder_id = string(entry.get("folderId"))
-                    .filter(|id| folders.iter().any(|folder| folder.id == *id))
-                    .map(str::to_owned);
+                tab.folder_id = string(entry.get("folderId")).map(str::to_owned);
+                super::model::FolderLocation::repair(&folders, &mut tab);
                 Some(tab)
             })
             .collect(),
@@ -446,21 +445,20 @@ pub fn parse_browser_data(
         })
         .collect();
     // Once per space; a pinned row whose folder went is loose in its space.
-    let pinned_sites: Vec<PinnedSite> = unique_by(pinned_sites, |site| {
-        (site.space_id.clone(), site.url.clone())
-    })
-    .into_iter()
-    .map(|mut site| {
-        if site.folder_id.as_ref().is_some_and(|id| {
-            !folders
-                .iter()
-                .any(|folder| &folder.id == id && folder.space_id == site.space_id)
-        }) {
-            site.folder_id = None;
-        }
-        site
-    })
-    .collect();
+    let pinned_sites: Vec<PinnedSite> =
+        unique_by(pinned_sites, |site| {
+            (site.space_id.clone(), site.url.clone())
+        })
+        .into_iter()
+        .map(|mut site| {
+            if site.folder_id.as_deref().is_some_and(|id| {
+                !super::model::FolderLocation::owned(&folders, &site.space_id, id)
+            }) {
+                site.folder_id = None;
+            }
+            site
+        })
+        .collect();
 
     let mut archive: Vec<ArchivedTab> = array(get("archive"))
         .iter()

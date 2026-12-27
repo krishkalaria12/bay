@@ -354,6 +354,10 @@ impl Default for ScopeOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ScopeError {
+    #[error(
+        "Sync paused because saved space links conflict with the default profile or each other."
+    )]
+    InvalidSpaceLinks,
     #[error(transparent)]
     Relay(RelayError),
     #[error("{0}")]

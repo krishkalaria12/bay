@@ -561,3 +561,110 @@ fn phone_transport_failure_mid_cycle_preserves_doc_and_recovers_on_retry() {
     pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
     assert_eq!(doc.scopes.len(), scopes_before);
 }
+
+#[test]
+fn personal_tracks_the_default_across_reorder_rename_and_restart() {
+    for work_first in [false, true] {
+        let chain = Arc::new(Chain::default());
+        let mut mac = Computer::new();
+        let store = phone(mac.now);
+        store.dispatch(Action::CreateSpace {
+            space: crate::store::BrowserSpace {
+                id: "local-work".into(),
+                name: "Work".into(),
+                color: crate::store::SpaceColor::Violet,
+                icon: None,
+            },
+            blank_tab: create_tab(
+                "work-tab",
+                mac.now,
+                "https://work.example/",
+                false,
+                "local-work",
+            ),
+        });
+        store.dispatch(Action::RenameSpace {
+            id: "personal".into(),
+            name: "Home".into(),
+        });
+        if work_first {
+            store.dispatch(Action::ReorderSpace {
+                id: "local-work".into(),
+                to: 0,
+            });
+        }
+        let deps = deps(&chain, &store, mac.now);
+        let mut doc = SyncDoc::new("phone");
+        mac.sync(&chain);
+        for _ in 0..2 {
+            pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+        }
+        let links = json!({"personal":"personal","local-work":"work"});
+        assert_eq!(json!(doc.spaces), links);
+        doc = serde_json::from_value(json!(doc)).unwrap();
+        store.dispatch(Action::ReorderSpace {
+            id: "local-work".into(),
+            to: i64::from(work_first),
+        });
+        store.dispatch(Action::RenameSpace {
+            id: "local-work".into(),
+            name: "Office".into(),
+        });
+        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+        mac.sync(&chain);
+        assert_eq!(store.data().spaces.len(), 2);
+        assert_eq!(json!(doc.spaces), links);
+        let seen = mac.sees();
+        assert_eq!(
+            seen["p:personal"]["tabs:phone"]["tabs"],
+            json!([{"u":"https://phone.example/","t":"On the phone","at":mac.now}])
+        );
+        assert_eq!(
+            seen["p:work"]["tabs:phone"]["tabs"],
+            json!([{"u":"https://work.example/","t":"","at":mac.now}])
+        );
+        assert_eq!(
+            seen["p:personal"]["h:https://phone.example/"],
+            json!({"t":"On the phone","n":1,"vt":[mac.now-1000]})
+        );
+        assert!(seen["p:work"].get("h:https://phone.example/").is_none());
+        assert!(
+            store
+                .data()
+                .pinned_sites
+                .iter()
+                .any(|p| p.space_id == "local-work" && p.url == "https://mail.example/")
+        );
+    }
+}
+
+#[test]
+fn join_waits_for_a_default_and_conflicting_links_are_preserved() {
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    mac.scopes["app"].shift_remove("prof:personal");
+    mac.sync(&chain);
+    let store = phone(mac.now);
+    let deps = deps(&chain, &store, mac.now);
+    let mut doc = SyncDoc::new("phone");
+    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    assert!(doc.profile.is_none() && doc.spaces.is_none());
+    assert_eq!(store.data().spaces.len(), 1);
+    doc.profile = Some("remote-default".into());
+    doc.spaces = Some(IndexMap::new());
+    assert_eq!(
+        super::engine::space_profile(&doc, "personal"),
+        doc.profile.as_ref()
+    );
+    doc.spaces = Some(IndexMap::from([
+        ("work".into(), "remote-default".into()),
+        ("personal".into(), "other".into()),
+    ]));
+    let saved = doc.clone();
+    assert!(matches!(
+        pollster::block_on(run_cycle(&mut doc, &deps, false)),
+        Err(crate::sync::scope::ScopeError::InvalidSpaceLinks)
+    ));
+    assert_eq!(doc, saved);
+    assert!(super::engine::space_profile(&doc, "work").is_none());
+}
