@@ -6,6 +6,7 @@ import { spawn, execFileSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { isDeepStrictEqual } from "node:util";
 import { binaryOf } from "../lib/instance.mjs";
 import { gpuiRequest } from "./desktop-platform.mjs";
 
@@ -80,7 +81,8 @@ async function quit() {
   }
 }
 
-const PLAIN = { radius: null, stripe: false, muted: false, largeEssentials: false };
+const PLAIN_WINDOW = { font: null, accent: null, colors: [], intensity: null };
+const PLAIN = { radius: null, stripe: false, muted: false, largeEssentials: false, textStep: 0, ...PLAIN_WINDOW };
 
 /** Waits until the window's rows were drawn with `want` over Bay's own look. */
 async function drawn(window, want, why) {
@@ -89,7 +91,7 @@ async function drawn(window, want, why) {
   try {
     await until(why, async () => {
       last = (await mods()).windows[window];
-      return last && Object.entries(expected).every(([key, value]) => last[key] === value);
+      return last && Object.entries(expected).every(([key, value]) => isDeepStrictEqual(last[key], value));
     });
   } catch (error) {
     throw Error(`${error.message}: ${window} has ${JSON.stringify(last)}, not ${JSON.stringify(expected)}`);
@@ -191,6 +193,23 @@ try {
   await drawn("w1", { ...all, radius: 8 }, "the look before the last move");
   assert.equal((await mods()).undo, false);
   console.log("Conflicts, order and undo passed");
+
+  // A whole look: its font and colors reach a window with tabs at the top too, and never a private one.
+  const paper = { font: "serif", accent: "#B5651D", colors: ["#E8D5B0", "#C9A66B"], intensity: 40 };
+  await apply("paper");
+  await drawn("w1", { ...all, ...paper, radius: 4, textStep: 2 }, "a whole look");
+  const secret = await ask({ run: "createWindow", args: { incognito: true } });
+  await drawn(secret, {}, "a private window beside a whole look");
+  await ask({ run: "closeWindow", args: { id: secret } });
+  await step("choose", "terminal");
+  await preview("terminal");
+  const tried = (await mods()).preview.window;
+  await drawn(tried, { ...all, font: "mono", accent: "#3FB950", colors: ["#1F6F3A", "#30363D"], intensity: 35, textStep: -1 }, "another look tried");
+  await drawn(tried === "w1" ? other : "w1", { ...all, ...paper, radius: 4, textStep: 2 }, "the other window meanwhile");
+  await step("cancel");
+  await ask({ app: "plugins", do: "remove", id: "paper" });
+  await drawn("w1", { ...all, radius: 8 }, "the look before");
+  console.log("Whole looks passed");
 
   // A refused package, new or an update, leaves what's installed as it was.
   const kept = readFileSync(file("Plugins/soft-focus/manifest.json"), "utf8");
