@@ -127,6 +127,7 @@ settings! {
     Appearance = "appearance.appearance", "Appearance theme", "dark light mode";
     AdaptiveDarkMode = "appearance.adaptiveDarkMode", "Adaptive dark mode", "dark websites dark pages force dark dark reader night mode invert darken web content color scheme";
     Density = "appearance.density", "Density", "comfortable compact rows icons size";
+    InterfaceFont = "appearance.interfaceFont", "Interface font", "typeface text family sidebar rounded serif monospace";
     WindowMaterial = "appearance.windowMaterial", "Window", "solid glass transparent material background";
     ExtendWebsiteColor = "appearance.extendWebsiteColor", "Extend website color into the tab bar", "color tint", needs TopTabs;
     AppIcon = "appearance.appIcon", "App icon", "dock", only AppIcon;

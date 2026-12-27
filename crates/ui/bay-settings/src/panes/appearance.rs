@@ -3,14 +3,68 @@
 use super::{choice_card, choice_cards};
 use crate::SettingsWindow;
 use crate::artwork::{glass_window, mini_window, mode_window};
-use crate::controls::{next_group, section_header, set_setting, setting_toggle};
+use crate::controls::{next_group, row, section_header, set_setting, setting_toggle};
+use bay_runtime::mods::{SYSTEM_FONTS, font_name};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::{Roles, corner};
-use bay_widgets::ui::RadioCard;
+use bay_widgets::MenuItem;
+use bay_widgets::fonts;
+use bay_widgets::ui::{ButtonSize, RadioCard, Select};
 use gpui::{AnyElement, Context, SharedString, div, prelude::*, px};
 use serde_json::json;
 
-/// The light or dark mode, density, the window's material, and the app's icon.
+/// Bay's own font first, the system's other faces, then every installed font. They're listed as the menu opens.
+fn font_row(view: &SettingsWindow, roles: &Roles, cx: &Context<SettingsWindow>) -> AnyElement {
+    const NAME: &str = "Interface font";
+    let b = view.host.store(cx);
+    let current = b
+        .settings
+        .str("interfaceFont")
+        .unwrap_or_default()
+        .to_owned();
+    let is_missing = !current.is_empty() && fonts::family(&current, cx).is_none();
+    let about = if bay_theme::window_style(b, None).font.is_some() {
+        "A mod sets the font now. This one shows when the mod is off."
+    } else if is_missing {
+        "This font isn’t on your computer, so Bay uses the system’s."
+    } else {
+        "For Bay’s own windows. Websites and code keep their fonts."
+    };
+    let shown = match current.as_str() {
+        "" => "System",
+        font => font_name(font),
+    };
+    let host = view.host.clone();
+    let control = Select::new("setting-interfaceFont", NAME, shown.to_owned(), roles)
+        .size(ButtonSize::Small)
+        .about(Some(SharedString::from(about)))
+        .on_click(move |_, window, cx| {
+            let item = |value: &str, title: &str| {
+                MenuItem::action(format!("font:{value}"), title.to_owned())
+                    .checked(value == current)
+            };
+            let faces = SYSTEM_FONTS
+                .iter()
+                .filter(|(word, _)| fonts::family(word, cx).is_some());
+            let items = std::iter::once(item("", "System"))
+                .chain(faces.map(|(word, name)| item(word, name)))
+                .chain([MenuItem::separator()])
+                .chain(fonts::installed(cx).iter().map(|name| item(name, name)))
+                .collect();
+            let host = host.clone();
+            bay_platform::menus::show(window, items, cx, move |answer, cx| {
+                if let Ok(Some(choice)) = answer
+                    && let Some(font) = choice.strip_prefix("font:")
+                {
+                    set_setting(&host, "interfaceFont", json!(font), cx);
+                }
+            });
+        })
+        .into_any_element();
+    row(roles, Setting::InterfaceFont, Some(about), Some(control))
+}
+
+/// The light or dark mode, density, the font, the window's material, and the app's icon.
 pub(super) fn appearance(
     view: &SettingsWindow,
     roles: &Roles,
@@ -108,6 +162,7 @@ pub(super) fn appearance(
             Some("The size of sidebar rows, pinned tiles and the address field."),
         ),
         choice_cards(densities.into_iter().collect()),
+        next_group(roles, vec![font_row(view, roles, cx)]),
         section_header(
             roles,
             Setting::WindowMaterial,

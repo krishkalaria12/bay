@@ -376,12 +376,13 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs, excluding private windows and Peek. Bay reports whether you use one window per space, hide the window controls bar or show reading progress in the sidebar. It also reports your choice of Solid or Glass and whether platform support or an accessibility setting prevents Glass from showing.",
+      "line": "Daily counts of spaces, windows and tabs, excluding private windows and Peek. Bay reports whether you use one window per space, hide the window controls bar or show reading progress in the sidebar. It also reports your choice of Solid or Glass and whether platform support or an accessibility setting prevents Glass from showing. For the interface font it reports only whether you kept the system’s, chose one of its other styles or chose another font, never which.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
         "setting_tabs": "number",
         "setting_glass": ["solid", "glass", "unsupported", "accessibility"],
+        "setting_font": ["system", "rounded", "serif", "mono", "other"],
         "setting_one_window_per_space": "boolean",
         "setting_window_controls_hidden": "boolean",
         "setting_sidebar_reading_progress": "boolean"
