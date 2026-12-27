@@ -63,6 +63,27 @@ await withScratchApp({ tabs }, async ({ ask, run }) => {
   await click(await inLibrary(), "library-back");
   await onTabs();
 
+  // A short two-finger swipe used to reveal the other page and then snap back.
+  // Library precedes the first Space on either side of the window.
+  async function shortSwipe(point, direction) {
+    await scroll(point, "began", direction * 6);
+    await scroll(point, "changed", direction * width * 0.35);
+    await scroll(point, "ended");
+  }
+  for (const sidebarPosition of ["right", "left"]) {
+    await run("updateSettings", { sidebarPosition });
+    const frame = await until(`tabs on the ${sidebarPosition}`, (f) => {
+      const rows = find(f, "sidebar-rows");
+      if (!rows) return false;
+      const side = rows.bounds.x > rows.bounds.width ? "right" : "left";
+      return side === sidebarPosition;
+    });
+    await shortSwipe(center(frame, "sidebar-rows"), 1);
+    await shortSwipe(center(await inLibrary(), "library-sidebar"), -1);
+    assert.equal(rowY(await onTabs()), y, "short swipes kept the tab list position");
+    assert.equal((await browser()).shown, selected);
+  }
+
   const second = await run("createSpace", { name: "Second" });
   await scroll(at, "began", 6);
   await scroll(at, "changed", -width);

@@ -157,10 +157,15 @@ impl LibrarySwipe {
         (self.start + travel / self.width).clamp(0., 1.)
     }
 
-    /// Unlike a flick between Spaces, a short swipe never crosses this boundary.
+    /// Require deliberate travel, capped at one history swipe on wider sidebars.
+    /// Use the same distance in both directions, even as the Library expands.
     pub fn commits(self, travel: f64, cancelled: bool) -> bool {
         let toward = if self.from_library { -travel } else { travel };
-        !cancelled && toward >= self.width * 0.5
+        !cancelled && toward >= (self.width / 3.).min(crate::history::SWIPE_UNIT)
+    }
+
+    pub fn short_swipe(self, travel: f64) -> bool {
+        travel.abs() < self.width * 0.5
     }
 }
 
@@ -233,10 +238,25 @@ mod frame_tests {
             assert_eq!(drag.progress(direction * 50.), start + direction * 0.25);
             assert_eq!(drag.progress(direction * 300.), 1. - start);
             assert_eq!(drag.progress(-direction * 50.), start);
-            assert!(!drag.commits(direction * 99., false));
+            assert!(!drag.commits(direction * 50., false));
             assert!(!drag.commits(-direction * 150., false));
             assert!(!drag.commits(direction * 150., true));
-            assert!(drag.commits(direction * 100., false));
+            assert!(drag.commits(direction * 75., false));
+        }
+    }
+
+    #[test]
+    fn library_swipes_cross_in_both_directions_without_dragging_half_the_sidebar() {
+        for (open, direction) in [(false, 1.), (true, -1.)] {
+            for (width, threshold) in [(180., 60.), (225., 75.), (400., 75.)] {
+                let drag = LibrarySwipe::new(open, f64::from(open), width);
+                assert!(!drag.commits(direction * (threshold - 1.), false));
+                assert!(drag.commits(direction * threshold, false));
+                assert!(drag.short_swipe(direction * threshold));
+                assert!(!drag.short_swipe(direction * width / 2.));
+                assert!(!drag.commits(direction * threshold, true));
+                assert!(!drag.commits(-direction * threshold, false));
+            }
         }
     }
 

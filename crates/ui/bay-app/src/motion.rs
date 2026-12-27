@@ -272,17 +272,23 @@ impl crate::window::BrowserWindow {
         {
             self.motion.pager.release_at(sample, now(), true);
             let open = crate::library::sidebar_section(&self.id, cx).is_some();
-            if drag.commits(travel, cancelled) && open == drag.from_library {
+            if drag.commits(travel, cancelled)
+                && open == drag.from_library
+                && (open || self.library_edge(cx))
+            {
                 if open {
                     crate::library::close_sidebar(&self.id, cx);
                     crate::diagnostics::hit("library_swipes_closed");
-                } else if self.library_edge(cx) {
+                } else {
                     crate::library::show_sidebar(
                         &self.id,
                         bay_runtime::library::Section::Media,
                         cx,
                     );
                     crate::diagnostics::hit("library_swipes_opened");
+                }
+                if drag.short_swipe(travel) {
+                    crate::diagnostics::hit("library_short_swipes");
                 }
             }
             return true;
