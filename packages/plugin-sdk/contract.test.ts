@@ -145,6 +145,19 @@ void either;
 // @ts-expect-error a mod has no script
 const scripted: ModManifest = { ...mod, main: "main.js" };
 void scripted;
+const look: ModManifest = {
+  ...mod,
+  contributes: {
+    styles: { window: { font: "JetBrains Mono", accent: "#88C0D0", colors: ["#5E81AC", "#4C566A"], intensity: "default" } },
+  },
+};
+void look;
+const muddle: ModManifest = {
+  ...mod,
+  // @ts-expect-error three colors at most
+  contributes: { styles: { window: { colors: ["#111111", "#222222", "#333333", "#444444"] } } },
+};
+void muddle;
 const glow: ModManifest = {
   manifestVersion: 2,
   apiVersion: 1,

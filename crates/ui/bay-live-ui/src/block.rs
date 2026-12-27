@@ -13,7 +13,7 @@ use bay_live::{CompletionState, FolderState, LiveItem};
 use bay_runtime::sidebar;
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
-use bay_widgets::ui::{IconButton, IconButtonSize, Spinner, ink, raised, text, typed};
+use bay_widgets::ui::{IconButton, IconButtonSize, Spinner, ink, raised, text, typed_larger};
 use bay_widgets::{Icon, color};
 use gpui::{
     AnyElement, App, Div, Entity, MouseButton, SharedString, Stateful, div, img, prelude::*, px,
@@ -146,6 +146,8 @@ pub struct BlockContext {
     pub rename_field: Option<Entity<bay_widgets::text_input::TextInput>>,
     /// The rows of its stray tabs, drawn as tab rows.
     pub strays: Vec<(String, AnyElement)>,
+    /// Points a mod adds to the names' size.
+    pub text_step: f32,
 }
 
 /// What a row is drawn with.
@@ -214,8 +216,8 @@ fn row_corner() -> f32 {
 }
 
 /// A row's title, after its icon.
-fn label(role: TextRole, words: impl Into<SharedString>) -> Div {
-    typed(div(), role)
+fn label(role: TextRole, text_step: f32, words: impl Into<SharedString>) -> Div {
+    typed_larger(div(), role, text_step)
         .ml(px(sidebar::TITLE_GAP))
         .flex_1()
         .min_w_0()
@@ -520,6 +522,7 @@ fn header(ctx: &BlockContext, look: Look, folder_id: &str, cx: &mut App) -> AnyE
             .into_any_element(),
         None => label(
             TextRole::Label,
+            ctx.text_step,
             if paused {
                 format!("{} · Paused", folder.name)
             } else {
@@ -777,13 +780,15 @@ fn item_row(
                 .justify_center()
                 .child(icon),
         )
-        .child(label(title, item.title.clone()).text_color(if active {
-            ctx.selected.text
-        } else if completion.is_some() {
-            ink(r.text_second)
-        } else {
-            ink(r.text)
-        }))
+        .child(
+            label(title, ctx.text_step, item.title.clone()).text_color(if active {
+                ctx.selected.text
+            } else if completion.is_some() {
+                ink(r.text_second)
+            } else {
+                ink(r.text)
+            }),
+        )
         .children(position.map(|position| {
             text(TextRole::Badge, r.text_second, position.to_string())
                 .flex_none()
@@ -847,7 +852,7 @@ fn lead(symbol: &'static str, roles: &Roles) -> Icon {
 
 /// `label` of a smaller row, in the second color.
 fn quiet(words: impl Into<SharedString>, roles: &Roles) -> Div {
-    label(TextRole::Support, words).text_color(ink(roles.text_second))
+    label(TextRole::Support, 0., words).text_color(ink(roles.text_second))
 }
 
 fn stack_row(look: Look, id: &str, repo: &str, count: usize, collapsed: bool) -> AnyElement {

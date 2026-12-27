@@ -1,5 +1,6 @@
-//! Mods: script-free packages that pick how Bay draws its own sidebar. This works out what the ones that are on add up
-//! to. A window's rows read the finished [`SidebarLook`], so painting never looks at a package or a file.
+//! Mods: script-free packages that pick how Bay draws its own windows and sidebar. This works out what the ones that are
+//! on add up to. A window reads the finished [`WindowStyle`] and its rows the [`SidebarLook`], so painting never looks at
+//! a package or a file.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
@@ -7,6 +8,7 @@ use std::path::Path;
 use bay_plugins::manifest::{Manifest, Refusal, valid_id};
 use bay_plugins::styles::{StyleProperty, StyleValue, Styles};
 use bay_state::Browser;
+use bay_theme::WindowStyle;
 use serde::{Deserialize, Serialize};
 
 use crate::plugin_install::{self, Prepared};
@@ -30,6 +32,27 @@ pub struct SidebarLook {
     pub muted: bool,
     /// A larger icon in the pinned tiles.
     pub large_essentials: bool,
+    pub text: TextSize,
+}
+
+/// How large the names in the sidebar are.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum TextSize {
+    Small,
+    #[default]
+    Default,
+    Large,
+}
+
+impl TextSize {
+    /// Points to add to a name's size.
+    pub const fn step(self) -> f32 {
+        match self {
+            Self::Small => -1.,
+            Self::Default => 0.,
+            Self::Large => 2.,
+        }
+    }
 }
 
 /// A mod's part in the result: what it's called in the plugins folder and what it asks for.
@@ -59,6 +82,7 @@ pub struct Choice {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Resolved {
     pub look: SidebarLook,
+    pub window: WindowStyle,
     pub choices: BTreeMap<StyleProperty, Choice>,
 }
 
@@ -71,26 +95,46 @@ pub fn resolve<'a>(layers: impl IntoIterator<Item = Layer<'a>>) -> Resolved {
                 .entry(property)
                 .and_modify(|choice| choice.overridden.push(layer.id.to_owned()))
                 .or_insert_with(|| Choice {
-                    value,
+                    value: value.clone(),
                     source: layer.id.to_owned(),
                     overridden: Vec::new(),
                 });
         }
     }
-    let mut look = SidebarLook::default();
+    let mut out = Resolved::default();
+    let (look, window) = (&mut out.look, &mut out.window);
     for (property, choice) in &choices {
         let changed = !choice.value.is_default();
-        match (property, choice.value) {
-            (StyleProperty::SidebarTabRadius, StyleValue::Whole(radius)) => {
-                look.radius = Some(radius);
+        match (property, &choice.value) {
+            (StyleProperty::WindowFont, StyleValue::Font(font)) => window.font = Some(font.clone()),
+            (StyleProperty::WindowAccent, StyleValue::Color(color)) => {
+                window.accent = Some(color.clone());
             }
-            (StyleProperty::SidebarTabRadius, StyleValue::Word(_)) => look.radius = None,
+            (StyleProperty::WindowColors, StyleValue::Colors(colors)) => {
+                window.colors.clone_from(colors);
+            }
+            (StyleProperty::WindowIntensity, StyleValue::Whole(percent)) => {
+                window.intensity = Some(*percent);
+            }
+            (StyleProperty::SidebarTextSize, StyleValue::Word(word)) => {
+                look.text = match *word {
+                    "small" => TextSize::Small,
+                    "large" => TextSize::Large,
+                    _ => TextSize::Default,
+                };
+            }
+            (StyleProperty::SidebarTabRadius, StyleValue::Whole(radius)) => {
+                look.radius = Some(*radius);
+            }
             (StyleProperty::SidebarTabActiveIndicator, _) => look.stripe = changed,
             (StyleProperty::SidebarTabUnloadedTone, _) => look.muted = changed,
             (StyleProperty::SidebarEssentialIconSize, _) => look.large_essentials = changed,
+            // Bay's own look.
+            _ => {}
         }
     }
-    Resolved { look, choices }
+    out.choices = choices;
+    out
 }
 
 impl Resolved {
@@ -223,14 +267,23 @@ pub enum Inactive {
 }
 
 impl Inactive {
+    /// Whether the window's font and colors are Bay's own too, not just its sidebar.
+    pub fn is_whole_window(self) -> bool {
+        matches!(self, Self::SafeMode | Self::Halted | Self::Private)
+    }
+
     pub fn reason(self) -> &'static str {
         match self {
             Self::SafeMode => "Safe Mode is on, so Bay draws its own sidebar.",
             Self::Halted => "Bay turned mods off for this release. Your choices are kept.",
             Self::Private => "Mods don’t change Incognito windows.",
-            Self::SmallWindow => "This window has no sidebar.",
-            Self::TopTabs => "Tabs are at the top of the window. Mods change the sidebar.",
-            Self::Replaced => "A plugin draws this window’s sidebar.",
+            Self::SmallWindow => "This window has no sidebar. Mods still set its font and colors.",
+            Self::TopTabs => {
+                "Tabs are at the top of the window. Mods still set its font and colors."
+            }
+            Self::Replaced => {
+                "A plugin draws this window’s sidebar. Mods still set its font and colors."
+            }
             Self::SidebarHidden => "The sidebar is hidden. Mods show again with it.",
         }
     }
@@ -258,6 +311,11 @@ pub fn inactive_in(b: &Browser, window: &str, replaced: bool) -> Option<Inactive
 /// What a property changes, as a line in a review or a list.
 pub fn property_name(property: StyleProperty) -> &'static str {
     match property {
+        StyleProperty::WindowFont => "Font",
+        StyleProperty::WindowAccent => "Accent color",
+        StyleProperty::WindowColors => "Window colors",
+        StyleProperty::WindowIntensity => "Color intensity",
+        StyleProperty::SidebarTextSize => "Sidebar text",
         StyleProperty::SidebarTabRadius => "Sidebar row corners",
         StyleProperty::SidebarTabActiveIndicator => "Selected tab",
         StyleProperty::SidebarTabUnloadedTone => "Unloaded tabs",
@@ -265,23 +323,57 @@ pub fn property_name(property: StyleProperty) -> &'static str {
     }
 }
 
+/// Whether it changes the whole window rather than its sidebar.
+pub fn is_window_style(property: StyleProperty) -> bool {
+    matches!(
+        property,
+        StyleProperty::WindowFont
+            | StyleProperty::WindowAccent
+            | StyleProperty::WindowColors
+            | StyleProperty::WindowIntensity
+    )
+}
+
 /// What a value does to it: “4 pt”, “A stripe in the accent color”.
-pub fn value_name(property: StyleProperty, value: StyleValue) -> String {
-    if value.is_default() {
-        return "Bay’s own look".into();
-    }
-    match (property, value) {
-        (_, StyleValue::Whole(0)) => "Square".into(),
-        (_, StyleValue::Whole(points)) => format!("Rounded by {points} pt"),
-        (StyleProperty::SidebarTabActiveIndicator, _) => "A stripe in the accent color".into(),
-        (StyleProperty::SidebarTabUnloadedTone, _) => "Fainter, with gray icons".into(),
-        (StyleProperty::SidebarEssentialIconSize, _) => "Larger".into(),
-        (StyleProperty::SidebarTabRadius, StyleValue::Word(word)) => word.into(),
+pub fn value_name(property: StyleProperty, value: &StyleValue) -> String {
+    match value {
+        value if value.is_default() => "Bay’s own look".into(),
+        StyleValue::Whole(percent) if property == StyleProperty::WindowIntensity => {
+            format!("{percent}%")
+        }
+        StyleValue::Whole(0) => "Square".into(),
+        StyleValue::Whole(points) => format!("Rounded by {points} pt"),
+        StyleValue::Color(color) => color.clone(),
+        StyleValue::Colors(colors) => colors.join(", "),
+        StyleValue::Font(font) => font_name(font).into(),
+        StyleValue::Word(word) => match property {
+            StyleProperty::SidebarTextSize if *word == "small" => "Smaller".into(),
+            StyleProperty::SidebarTextSize | StyleProperty::SidebarEssentialIconSize => {
+                "Larger".into()
+            }
+            StyleProperty::SidebarTabActiveIndicator => "A stripe in the accent color".into(),
+            StyleProperty::SidebarTabUnloadedTone => "Fainter, with gray icons".into(),
+            _ => (*word).into(),
+        },
     }
 }
 
+/// The system's own faces that a font can be called by, with the name people see.
+pub const SYSTEM_FONTS: [(&str, &str); 3] = [
+    ("rounded", "System Rounded"),
+    ("serif", "System Serif"),
+    ("mono", "System Mono"),
+];
+
+pub fn font_name(font: &str) -> &str {
+    SYSTEM_FONTS
+        .iter()
+        .find(|(word, _)| *word == font)
+        .map_or(font, |(_, name)| name)
+}
+
 /// “Selected tab: a stripe…”, with the name the manifest uses for people who write mods.
-pub fn style_line(property: StyleProperty, value: StyleValue) -> String {
+pub fn style_line(property: StyleProperty, value: &StyleValue) -> String {
     format!(
         "{}: {}",
         property_name(property),
@@ -394,6 +486,54 @@ mod tests {
         // Without the first, the second's radius counts and its stripe stays.
         let alone = look(&[&soft]);
         assert_eq!((alone.look.radius, alone.look.stripe), (Some(8), true));
+    }
+
+    #[test]
+    fn a_look_and_a_small_mod_add_up() {
+        let look_mod = styles(
+            "nord-like",
+            json!({"window": {"font": "mono", "accent": "#88C0D0", "colors": ["#5E81AC"], "intensity": 60},
+                "sidebar.text": {"size": "small"}}),
+        );
+        let plain_font = styles(
+            "plain-font",
+            json!({"window": {"font": "default"}, "sidebar.text": {"size": "large"}}),
+        );
+        let resolved = look(&[&plain_font, &look_mod]);
+        assert_eq!(
+            resolved.window,
+            WindowStyle {
+                font: None,
+                accent: Some("#88C0D0".into()),
+                colors: vec!["#5E81AC".into()],
+                intensity: Some(60),
+            }
+        );
+        assert_eq!(resolved.look.text, TextSize::Large);
+        let alone = look(&[&look_mod]);
+        assert_eq!(alone.window.font.as_deref(), Some("mono"));
+        assert_eq!(alone.look.text, TextSize::Small);
+    }
+
+    #[test]
+    fn values_read_as_words() {
+        let line = |property, value| style_line(property, &value);
+        assert_eq!(
+            line(StyleProperty::WindowFont, StyleValue::Font("serif".into())),
+            "Font: System Serif"
+        );
+        assert_eq!(
+            line(StyleProperty::WindowIntensity, StyleValue::Whole(0)),
+            "Color intensity: 0%"
+        );
+        assert_eq!(
+            line(StyleProperty::SidebarTextSize, StyleValue::Word("small")),
+            "Sidebar text: Smaller"
+        );
+        assert_eq!(
+            line(StyleProperty::WindowColors, StyleValue::Word("default")),
+            "Window colors: Bay’s own look"
+        );
     }
 
     #[test]

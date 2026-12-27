@@ -12,7 +12,7 @@ use bay_runtime::local_files::{
 use bay_state::Browser;
 use bay_state::store::FileDescriptor;
 use bay_theme::design::{Roles, TextRole, corner, space};
-use bay_widgets::ui::{ink, picture_button, typed};
+use bay_widgets::ui::{ink, picture_button, typed, typed_larger};
 use bay_widgets::{Icon, MenuItem};
 use futures::StreamExt;
 use futures::channel::mpsc;
@@ -473,8 +473,14 @@ fn drags(event: &MouseMoveEvent) -> bool {
 /// The box a file's symbol is in.
 const ICON: f32 = 16.;
 
-/// A file's row, or the line under one.
-pub fn render(place: Place, row: &FileRow, roles: &Roles, keyboard: bool) -> AnyElement {
+/// A file's row, or the line under one. A mod adds `text_step` points to its name.
+pub fn render(
+    place: Place,
+    row: &FileRow,
+    roles: &Roles,
+    text_step: f32,
+    keyboard: bool,
+) -> AnyElement {
     let FileRowKind::Item {
         name,
         path,
@@ -531,7 +537,7 @@ pub fn render(place: Place, row: &FileRow, roles: &Roles, keyboard: bool) -> Any
                 .child(Icon::new(symbol).size(ICON - 2.).color(ink(roles.icon))),
         )
         .child(
-            typed(div(), TextRole::Body)
+            typed_larger(div(), TextRole::Body, text_step)
                 .flex_1()
                 .min_w_0()
                 .ml(px(TITLE_GAP))

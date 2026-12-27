@@ -139,7 +139,8 @@ pub struct BrowserWindow {
     bar_was_open: bool,
     layout_timing: bay_widgets::frames::LayoutTiming,
     frame_pending: Rc<std::cell::Cell<Option<u64>>>,
-    last_placeholder: Option<gpui::Rgba>,
+    /// The rename field's placeholder color and text size, once given.
+    last_rename_style: Option<(gpui::Rgba, bay_runtime::mods::TextSize)>,
     /// The only bands outside the page area a masked report may show.
     pub(crate) report_bands: (f32, f32, bool),
 }
@@ -343,7 +344,7 @@ impl BrowserWindow {
             bar_was_open: false,
             layout_timing,
             frame_pending,
-            last_placeholder: None,
+            last_rename_style: None,
             report_bands: (0., 0., false),
         }
     }
@@ -971,6 +972,12 @@ impl Render for BrowserWindow {
         let theme = self.theme(window, cx);
         let theme = self.fade_page_color(theme, cx);
         bay_widgets::theme_tooltips(&theme, window, cx);
+        let (fonts, text) = {
+            let b = &self.shell.read(cx).store;
+            let fonts = bay_theme::window_fonts(b, Some(&self.id));
+            (fonts, crate::plugins::mods::look(b, &self.id).text)
+        };
+        bay_widgets::fonts::follow(&fonts, window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);
         crate::telemetry::glass_supported(window.liquid_glass_available());
@@ -986,10 +993,10 @@ impl Render for BrowserWindow {
         self.tools = glass_state(&theme, window);
         let roles = theme.roles(Ground::Window);
         let placeholder = ink(roles.text_faint);
-        if self.last_placeholder != Some(placeholder) {
-            self.last_placeholder = Some(placeholder);
+        if self.last_rename_style != Some((placeholder, text)) {
+            self.last_rename_style = Some((placeholder, text));
             self.rename_field.update(cx, |field, cx| {
-                field.style(placeholder.into(), TextRole::Body.size(), cx)
+                field.style(placeholder.into(), TextRole::Body.size() + text.step(), cx)
             });
         }
         let plugin_profile = {

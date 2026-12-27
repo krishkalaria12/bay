@@ -1,5 +1,6 @@
-//! What a mod asks of the controls Bay draws: a few named properties, each a word or a whole number. There are no
-//! selectors, nesting or free text, so a mod can only pick a look Bay already knows how to draw.
+//! What a mod asks of the windows and controls Bay draws: a few named properties, each a word, a whole number, a few
+//! colors or a font's name. There are no selectors or nesting, so a mod can only pick a look Bay already knows how to
+//! draw, and Bay decides where a color would be too hard to read.
 
 use std::collections::{BTreeMap, HashSet};
 
@@ -13,17 +14,23 @@ pub use crate::styles_generated::{Accepts, StyleProperty};
 /// The word every property that isn't a number takes for Bay's own look.
 pub const DEFAULT: &str = "default";
 
-/// What a mod sets a property to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// What a mod sets a property to, written as a manifest spells it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+#[serde(untagged)]
 pub enum StyleValue {
     Word(&'static str),
     Whole(u8),
+    /// `#RRGGBB`, in capitals.
+    Color(String),
+    Colors(Vec<String>),
+    /// `rounded`, `serif`, `mono` or a family that may not be installed.
+    Font(String),
 }
 
 impl StyleValue {
     /// Whether it asks for Bay's own look.
-    pub fn is_default(self) -> bool {
-        self == Self::Word(DEFAULT)
+    pub fn is_default(&self) -> bool {
+        *self == Self::Word(DEFAULT)
     }
 }
 
@@ -32,12 +39,12 @@ impl StyleValue {
 pub struct Styles(BTreeMap<StyleProperty, StyleValue>);
 
 impl Styles {
-    pub fn get(&self, property: StyleProperty) -> Option<StyleValue> {
-        self.0.get(&property).copied()
+    pub fn get(&self, property: StyleProperty) -> Option<&StyleValue> {
+        self.0.get(&property)
     }
 
-    pub fn iter(&self) -> impl Iterator<Item = (StyleProperty, StyleValue)> + '_ {
-        self.0.iter().map(|(&property, &value)| (property, value))
+    pub fn iter(&self) -> impl Iterator<Item = (StyleProperty, &StyleValue)> + '_ {
+        self.0.iter().map(|(&property, value)| (property, value))
     }
 }
 
@@ -48,7 +55,13 @@ impl StyleProperty {
     }
 
     fn read(self, value: &Value) -> Result<StyleValue, Refusal> {
-        let (read, wants) = match self.accepts() {
+        let accepts = self.accepts();
+        let or_default = |wants: String| format!("{wants}, or “{DEFAULT}”");
+        let asks_default = !matches!(accepts, Accepts::OneOf(_)) && value.as_str() == Some(DEFAULT);
+        if asks_default {
+            return Ok(StyleValue::Word(DEFAULT));
+        }
+        let (read, wants) = match accepts {
             Accepts::OneOf(words) => (
                 value
                     .as_str()
@@ -66,11 +79,47 @@ impl StyleProperty {
                     .and_then(|n| u8::try_from(n).ok())
                     .filter(|n| (min..=max).contains(n))
                     .map(StyleValue::Whole),
-                format!("a whole number from {min} to {max}"),
+                or_default(format!("a whole number from {min} to {max}")),
+            ),
+            Accepts::Color => (
+                color(value).map(StyleValue::Color),
+                or_default("a color like “#4C8DF6”".into()),
+            ),
+            Accepts::Colors { most } => (
+                value
+                    .as_array()
+                    .filter(|list| (1..=most).contains(&list.len()))
+                    .and_then(|list| list.iter().map(color).collect::<Option<_>>())
+                    .map(StyleValue::Colors),
+                or_default(format!("one to {most} colors like “#4C8DF6”")),
+            ),
+            Accepts::Font => (
+                value
+                    .as_str()
+                    .filter(|name| is_font_name(name))
+                    .map(|name| StyleValue::Font(name.to_owned())),
+                or_default("“rounded”, “serif”, “mono”, the name of a font".into()),
             ),
         };
         read.ok_or_else(|| Refusal(format!("{} must be {wants}", self.path())))
     }
+}
+
+/// `#RRGGBB`, in capitals.
+fn color(value: &Value) -> Option<String> {
+    let hex = value.as_str()?.strip_prefix('#')?;
+    let valid = hex.len() == 6 && hex.bytes().all(|c| c.is_ascii_hexdigit());
+    valid.then(|| format!("#{}", hex.to_ascii_uppercase()))
+}
+
+/// Whether it can name a font family: letters, digits, spaces, dots, hyphens and underscores. A leading dot would name
+/// one of the system's private fonts.
+pub fn is_font_name(name: &str) -> bool {
+    name.len() <= 64
+        && name.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && name
+            .bytes()
+            .all(|c| c.is_ascii_alphanumeric() || b" ._-".contains(&c))
 }
 
 /// A mod's `contributes.styles`: known targets and properties only, and something in each.
@@ -105,12 +154,8 @@ pub(crate) fn parse(value: Option<&Value>) -> Result<Styles, Refusal> {
 /// Written as the manifest nests them.
 impl Serialize for Styles {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut targets: BTreeMap<&str, BTreeMap<&str, Value>> = BTreeMap::new();
+        let mut targets: BTreeMap<&str, BTreeMap<&str, &StyleValue>> = BTreeMap::new();
         for (property, value) in self.iter() {
-            let value = match value {
-                StyleValue::Word(word) => Value::from(word),
-                StyleValue::Whole(n) => Value::from(n),
-            };
             targets
                 .entry(property.target())
                 .or_default()
