@@ -281,6 +281,73 @@ fn a_failed_save_is_tried_again_without_another_change() {
 }
 
 #[test]
+fn independent_write_failures_never_lose_edits_made_during_backoff() {
+    // 7ea4be3f9. Either file can recover first. Each successful write must
+    // include the latest edits, even when tick reports the other file's error.
+    for session_failures in 0..=3 {
+        for download_failures in 0..=3 {
+            let scratch = tempfile::tempdir().unwrap();
+            let dir = DataDir::new(scratch.path());
+            let mut b = browser();
+            let mut saver = Saver::new(dir.clone());
+            let mut urls = Vec::new();
+            let mut downloads = Vec::new();
+            let files = [
+                ("session.json", session_failures),
+                ("downloads.json", download_failures),
+            ];
+            for attempt in 0..=3 {
+                for (name, failures) in files {
+                    let path = dir.path(name).unwrap();
+                    if attempt == 0 && failures > 0 {
+                        std::fs::create_dir(&path).unwrap();
+                    } else if attempt == failures && failures > 0 {
+                        std::fs::remove_dir(&path).unwrap();
+                    }
+                }
+                // The final retry gets no further change notification.
+                if attempt < 3 {
+                    let url = format!("https://page-{attempt}.example/");
+                    window(&mut b, &url);
+                    urls.push(url);
+                    let id = format!("file-{attempt}");
+                    b.upsert_download(
+                        serde_json::from_value(serde_json::json!({
+                            "id": id, "state": "finished"
+                        }))
+                        .unwrap(),
+                    );
+                    downloads.insert(0, id);
+                    saver.changed(&b);
+                }
+                b.advance(60_000.);
+                let blocked = attempt < session_failures.max(download_failures);
+                assert_eq!(saver.tick(&b).is_err(), blocked);
+                assert_eq!(saver.pending(), blocked);
+                if attempt >= session_failures {
+                    let saved = bay_state::Session::load(&dir, b.now()).unwrap().unwrap();
+                    assert_eq!(
+                        saved.tabs.into_iter().map(|t| t.url).collect::<Vec<_>>(),
+                        urls
+                    );
+                }
+                if attempt >= download_failures {
+                    let saved = bay_state::Downloads::load(&dir).unwrap().unwrap();
+                    assert_eq!(
+                        saved
+                            .downloads
+                            .into_iter()
+                            .map(|d| d.id)
+                            .collect::<Vec<_>>(),
+                        downloads
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn the_session_saves_once_the_store_is_quiet() {
     let dir = tempfile::tempdir().unwrap();
     let mut b = browser();

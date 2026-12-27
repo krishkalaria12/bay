@@ -60,6 +60,47 @@ fn bookmarks_go_straight_into_empty_roots_then_into_a_folder() {
 }
 
 #[test]
+fn fractional_dates_and_long_titles_preserve_every_bookmark_in_order() {
+    // RN 068997649. Firefox supplies microseconds, including fractions of a millisecond
+    // on either side of the rounding boundary. Check the stored tree, not just the count.
+    for epoch in [0_u64, 1_700_000_000_000] {
+        let mut b = store();
+        let s = space(&b);
+        let micros = [0, 1, 499, 500, 501, 999];
+        let links: Vec<_> = micros
+            .iter()
+            .enumerate()
+            .map(|(i, fraction)| {
+                json!({
+                    "type": "url", "url": format!("https://example.test/{i}"),
+                    "title": "🦀".repeat(TITLE_CHARS - 2 + i),
+                    "dateAdded": (epoch * 1000 + fraction) as f64 / 1000.,
+                })
+            })
+            .collect();
+        let root = json!({"children": [{"type": "folder", "role": "toolbar", "children": links}]});
+        assert_eq!(import_bookmarks(&mut b, &s, &root, "Firefox"), micros.len());
+        let bar = &b.bookmarks.roots[&s].bar;
+        let ids = b.bookmarks.nodes[bar].children();
+        assert_eq!(ids.len(), micros.len());
+        for (i, id) in ids.iter().enumerate() {
+            let BookmarkNode::Url {
+                url,
+                title,
+                added_at,
+                ..
+            } = &b.bookmarks.nodes[id]
+            else {
+                panic!("expected a link at {i}");
+            };
+            assert_eq!(url, &format!("https://example.test/{i}"));
+            assert_eq!(title, &"🦀".repeat((TITLE_CHARS - 2 + i).min(TITLE_CHARS)));
+            assert_eq!(added_at.0, (epoch + u64::from(micros[i] >= 500)) as f64);
+        }
+    }
+}
+
+#[test]
 fn history_brings_the_new_addresses() {
     let mut b = store();
     let s = space(&b);

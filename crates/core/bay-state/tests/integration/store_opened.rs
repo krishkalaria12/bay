@@ -108,3 +108,56 @@ fn a_restored_session_and_moves_count_nothing_and_a_moved_tab_opens_only_its_win
     b.move_tabs_to_window(&[tab], None);
     assert_eq!(b.opened(), tally(before.tabs, before.windows + 1, 1));
 }
+
+// c995efdfc: a private window can be focused while a regular peek is kept,
+// and replacing a peek can leave a delayed dismissal for its old child.
+#[test]
+fn concurrent_peeks_count_only_regular_promotions() {
+    for regular_action in 0..3 {
+        for private_action in 0..3 {
+            for private_first in [false, true] {
+                let (mut b, main, opener) = setup();
+                let (mut opened, mut current) = (b.opened(), b.regular_counts());
+                let private = b.create_window(CreateWindow {
+                    incognito: true,
+                    url: Some("https://private.example".into()),
+                    ..Default::default()
+                });
+                let secret = b.active_tab_id(&private, None).unwrap();
+                let mut actions = [
+                    (&main, opener, regular_action),
+                    (&private, secret, private_action),
+                ];
+                for (_, tab, _) in &actions {
+                    let old = b
+                        .open_peek(tab, "https://example.com/old", None, None)
+                        .unwrap();
+                    b.open_peek(tab, "https://example.com/new", None, None)
+                        .unwrap();
+                    b.close_peek_tab(&old);
+                    assert_eq!((b.opened(), b.regular_counts()), (opened, current));
+                }
+                if private_first {
+                    actions.reverse();
+                }
+                for (window, _, action) in actions {
+                    let child = b.shown_peek(window).unwrap().tab_id.clone();
+                    match action {
+                        0 => b.close_peek(window),
+                        1 => {
+                            b.keep_peek(window).unwrap();
+                        }
+                        _ => b.split_peek(window),
+                    }
+                    b.close_peek_tab(&child);
+                    assert_eq!(b.tabs.contains_key(&child), action != 0);
+                    if window == &main && action != 0 {
+                        opened.tabs += 1;
+                        current.tabs += 1;
+                    }
+                    assert_eq!((b.opened(), b.regular_counts()), (opened, current));
+                }
+            }
+        }
+    }
+}

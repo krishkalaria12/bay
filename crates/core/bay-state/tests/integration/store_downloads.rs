@@ -159,6 +159,73 @@ fn undoing_a_clear_keeps_every_record() {
 }
 
 #[test]
+fn replaying_engine_history_preserves_removals_and_the_last_rename_per_download() {
+    // RN 3b4da2d33 and GPUI 560b1b3b8. Both engine profiles can replay their
+    // original paths after a restart, including files already removed in Bay.
+    let history: Vec<_> = (0..4)
+        .map(|i| {
+            let mut d = report(&format!("file-{i}"), i, "finished");
+            let profile = if i % 2 == 0 { "personal" } else { "work" };
+            d.profile = Some(profile.into());
+            d.extra.insert("engineProfile".into(), json!(profile));
+            d
+        })
+        .collect();
+    for removed in 0..16 {
+        let mut b = browser();
+        let mut expected = Vec::new();
+        for (i, d) in history.iter().enumerate() {
+            b.upsert_download(d.clone());
+            b.update_download_file(&d.id, "draft.pdf", &format!("/tmp/{i}/draft.pdf"));
+            if removed & (1 << i) != 0 {
+                b.remove_download(&d.id);
+            } else {
+                let name = format!("final-{i}.pdf");
+                let path = format!("/final/{name}");
+                b.update_download_file(&d.id, &name, &path);
+                expected.insert(0, (d.id.clone(), name, path, Some(d.path.clone())));
+            }
+        }
+        let scratch = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(scratch.path());
+        let mut b = relaunch(&b, &dir, &history);
+        for d in history.iter().rev() {
+            b.upsert_download(d.clone());
+        }
+        let rows: Vec<_> = b
+            .downloads
+            .iter()
+            .map(|d| {
+                (
+                    d.id.clone(),
+                    d.filename.clone(),
+                    d.path.clone(),
+                    d.renamed_from.clone(),
+                )
+            })
+            .collect();
+        assert_eq!(rows, expected, "removed={removed:04b}");
+
+        // A profile that has not listed its history yet must not receive erasures.
+        b.advance(10_000.);
+        for profile in ["work", "personal"] {
+            let ready = HashSet::from([profile.to_owned()]);
+            let erase = b.take_downloads_to_erase(&ready);
+            let wanted: HashSet<_> = history
+                .iter()
+                .enumerate()
+                .filter(|(i, d)| removed & (1 << i) != 0 && d.engine_profile() == Some(profile))
+                .map(|(_, d)| d.id.clone())
+                .collect();
+            assert!(erase.iter().all(|(owner, _)| owner == profile));
+            let actual: HashSet<_> = erase.into_iter().flat_map(|(_, ids)| ids).collect();
+            assert_eq!(actual, wanted, "profile={profile} removed={removed:04b}");
+            assert!(b.take_downloads_to_erase(&ready).is_empty());
+        }
+    }
+}
+
+#[test]
 fn a_tidied_name_lasts_after_a_restart() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = DataDir::new(scratch.path());

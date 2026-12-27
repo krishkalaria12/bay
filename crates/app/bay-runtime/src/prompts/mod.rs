@@ -558,6 +558,44 @@ mod tests {
     }
 
     #[test]
+    fn only_the_current_pages_first_popup_reply_can_change_the_prompt_once() {
+        // bd7fb3b53. Deliver older lookups on either side of the current answer.
+        for stale_before in 0..8 {
+            for manual in [None, Some(true), Some(false)] {
+                for default in [false, true] {
+                    let mut p = PagePrompts::default();
+                    let old = ["a", "b", "c"];
+                    for id in old.into_iter().chain(["current"]) {
+                        p.navigated("t", &format!("https://news.example/{id}"));
+                        assert!(p.popup_blocked("t", popup(id)));
+                    }
+                    assert!(!p.popup_blocked("t", popup("later")));
+                    if let Some(open) = manual {
+                        p.show_popups("t", open);
+                    }
+                    for (i, id) in old.iter().enumerate() {
+                        if stale_before & (1 << i) != 0 {
+                            p.popup_setting("t", id, !manual.unwrap_or(false));
+                        }
+                    }
+                    assert_eq!(p.popups["t"].open, manual.unwrap_or(false));
+                    p.popup_setting("t", "current", default);
+                    let expected = manual.unwrap_or(default);
+                    assert_eq!(p.popups["t"].open, expected);
+                    for (i, id) in old.iter().enumerate() {
+                        if stale_before & (1 << i) == 0 {
+                            p.popup_setting("t", id, !expected);
+                        }
+                    }
+                    p.popup_setting("t", "later", !expected);
+                    p.popup_setting("t", "current", !expected);
+                    assert_eq!(p.popups["t"].open, expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn closing_and_reopening_the_popup_prompt_keeps_its_pending_rows() {
         let mut p = PagePrompts::default();
         p.popup_blocked("t", popup("1"));

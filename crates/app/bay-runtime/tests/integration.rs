@@ -8,6 +8,7 @@ mod integration {
     mod history;
     mod history_page;
     mod import_apply;
+    mod interaction_properties;
     mod library;
     mod lifecycle;
     mod mac_integration;

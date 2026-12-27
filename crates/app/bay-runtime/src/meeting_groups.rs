@@ -469,6 +469,63 @@ mod tests {
         assert!(!doc.contains("Private meeting"));
     }
 
+    // 3e870eca4: rewrite a legacy document containing every ordering of
+    // three regular, private or orphaned records, including repeated kinds.
+    #[test]
+    fn rewriting_meeting_groups_removes_only_private_and_missing_records() {
+        use crate::live_doc::{meeting_groups, with_meeting_groups};
+
+        for case in 0..27 {
+            let (mut b, main) = browser();
+            let private = b.create_window(CreateWindow {
+                incognito: true,
+                ..Default::default()
+            });
+            let mut legacy = MeetingGroups::new();
+            let mut expected = MeetingGroups::new();
+            for slot in 0..3 {
+                let kind = case / 3_i32.pow(slot) % 3;
+                let mut record = MeetingGroup {
+                    title: format!("meeting-{slot}"),
+                    occurrence: Some(format!("event-{slot}@1")),
+                    ..Default::default()
+                };
+                if kind == 2 {
+                    record.group_id = format!("missing-{slot}");
+                    record.call_tab_id = format!("closed-{slot}");
+                } else {
+                    let window = if kind == 0 { &main } else { &private };
+                    record.call_tab_id = open(&mut b, window, CALL, None);
+                    record.group_id = b
+                        .create_group(
+                            std::slice::from_ref(&record.call_tab_id),
+                            Some(&record.title),
+                            None,
+                            None,
+                        )
+                        .unwrap();
+                }
+                if kind == 0 {
+                    expected.insert(record.group_id.clone(), record.clone());
+                }
+                legacy.insert(record.group_id.clone(), record);
+            }
+            let old = with_meeting_groups(None, &legacy);
+            let filtered = regular_groups(&b, &meeting_groups(Some(&old)));
+            let rewritten = with_meeting_groups(Some(&old), &filtered);
+            assert_eq!(meeting_groups(Some(&rewritten)), expected, "case {case}");
+            for (id, record) in &legacy {
+                if !expected.contains_key(id) {
+                    assert!(!rewritten.contains(&record.title), "case {case}");
+                    assert!(
+                        !rewritten.contains(record.occurrence.as_ref().unwrap()),
+                        "case {case}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn groups_a_call_and_reuses_its_group() {
         let (mut b, w) = browser();

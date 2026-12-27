@@ -119,6 +119,68 @@ fn synced_space_moves_survive_either_scope_order_without_reusing_another_profile
 }
 
 #[test]
+fn simultaneous_pin_moves_converge_in_every_space_delivery_order() {
+    // 4f2a48941. A single snapshot can both delete an outgoing pin and
+    // receive another one. Include swaps, cycles, and many-to-one moves.
+    let ids = ["alpha", "bravo", "charlie"];
+    let snapshot = |owners: [usize; 3], space| {
+        let mut synced = SyncedPins::default();
+        for (i, id) in ids.iter().enumerate() {
+            if owners[i] == space {
+                synced.pins.insert(
+                    (*id).into(),
+                    SyncedPin {
+                        url: format!("https://{id}.example/"),
+                        position: format!("a{i}"),
+                        ..Default::default()
+                    },
+                );
+            } else if i == space {
+                synced.gone_pins.push((*id).into());
+            }
+        }
+        synced
+    };
+    for case in 0..27 {
+        let owners = [case % 3, case / 3 % 3, case / 9];
+        for first in 0..3 {
+            for second in 0..3 {
+                if first == second {
+                    continue;
+                }
+                let order = [first, second, 3 - first - second];
+                let mut b = browser();
+                let spaces = [
+                    b.settings.default_space_id().to_owned(),
+                    b.create_space("Work", None, None, None, None),
+                    b.create_space("School", None, None, None, None),
+                ];
+                for (i, space) in spaces.iter().enumerate() {
+                    b.apply_synced_pins(space, &snapshot([0, 1, 2], i));
+                }
+                for delivery in [order, [order[2], order[1], order[0]]] {
+                    for i in delivery {
+                        b.apply_synced_pins(&spaces[i], &snapshot(owners, i));
+                    }
+                    for (i, space) in spaces.iter().enumerate() {
+                        let expected: Vec<_> = ids
+                            .iter()
+                            .zip(owners)
+                            .filter_map(|(&id, owner)| (owner == i).then_some(id))
+                            .collect();
+                        assert_eq!(b.list_ids(space), expected, "{owners:?} {delivery:?}");
+                        for id in expected {
+                            assert_eq!(&b.tabs[id].space_id, space);
+                            assert!(b.tabs[id].pinned);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn a_remote_move_wakes_the_source_windows_saved_successor_without_switching_spaces() {
     let mut b = browser();
     let destination = b.settings.default_space_id().to_owned();

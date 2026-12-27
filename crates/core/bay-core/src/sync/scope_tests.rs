@@ -637,6 +637,108 @@ fn an_old_snapshot_put_back_after_its_tombstones_went_does_not_bring_records_bac
 }
 
 #[test]
+fn snapshots_fill_every_gap_without_reintroducing_expired_records() {
+    // 08d773683 (scope.ts). An applied batch may be beyond a gap in the version vector.
+    let mut writer = Device::new("writer", &Arc::default(), ScopeOptions::default());
+    for i in 0..6 {
+        writer.set(&format!("x:{i}"), json!(i));
+        writer.sync().unwrap();
+    }
+    let snapshot = SnapshotFile {
+        v: 1,
+        kind: SnapshotKind::Snapshot,
+        device: writer.id.clone(),
+        at: writer.folder.now(),
+        vv: writer.state.vv.clone(),
+        seen: writer.state.seen.clone(),
+        records: writer.state.records.clone(),
+    };
+    let logs = writer.journal.lock().unwrap();
+    assert_eq!(logs.len(), 6);
+    for mask in 0..1 << logs.len() {
+        let mut reader = Device::new("reader", &Arc::default(), ScopeOptions::default());
+        let mut changed = IndexSet::new();
+        let mut expected = writer.store.lock().unwrap().clone();
+        for (i, log) in logs.values().enumerate().rev() {
+            if mask & (1 << i) != 0 {
+                ingest_log(&mut reader.state, log, &mut reader.clock, &mut changed);
+                expected.shift_remove(&format!("x:{i}"));
+            }
+        }
+        // Expire just the records this reader has received, then deliver the old snapshot.
+        reader.options.expired = Some(Arc::new(|_, _, _| true));
+        let transport = reader.transport();
+        pollster::block_on(compact(
+            &mut reader.state,
+            &transport,
+            "s",
+            &reader.id,
+            1,
+            &reader.options,
+            true,
+        ))
+        .unwrap();
+        assert!(reader.state.records.is_empty());
+        changed.clear();
+        ingest_snapshot(
+            &mut reader.state,
+            &snapshot,
+            &mut reader.clock,
+            &mut changed,
+        );
+        assert_eq!(
+            visible(&reader.state, "x:"),
+            expected,
+            "received={mask:06b}"
+        );
+        changed.clear();
+        for log in logs.values() {
+            ingest_log(&mut reader.state, log, &mut reader.clock, &mut changed);
+        }
+        assert!(changed.is_empty(), "received={mask:06b}");
+    }
+}
+
+#[test]
+fn journal_recovery_retries_only_the_unconfirmed_suffix_at_every_checkpoint() {
+    // 08d773683. A crash can leave the saved scope behind both the journal and the writes.
+    let mut writer = Device::new("writer", &Arc::default(), ScopeOptions::default());
+    let mut checkpoints = vec![writer.state.clone()];
+    for i in 0..8 {
+        let key = format!("x:{}", i % 3);
+        if i % 4 == 3 {
+            writer.delete(&key);
+        } else {
+            writer.set(&key, json!(i));
+        }
+        writer.sync().unwrap();
+        checkpoints.push(writer.state.clone());
+    }
+    let batches: Vec<_> = writer.journal.lock().unwrap().values().cloned().collect();
+    assert_eq!(batches.len(), 8);
+    for (saved, checkpoint) in checkpoints.iter().enumerate() {
+        for written in saved..=batches.len() {
+            let mut state = checkpoint.clone();
+            let mut clock = Clock::new("writer", None, Box::new(|| 0));
+            let mut recovered = batches.clone();
+            recovered.reverse();
+            restore_journal(&mut state, &recovered, &mut clock, written as i64);
+            restore_journal(&mut state, &recovered, &mut clock, written as i64);
+            let case = format!("saved={saved} written={written}");
+            assert_eq!(state.seq, writer.state.seq, "{case}");
+            assert_eq!(written_seq(&state), written as i64, "{case}");
+            assert_eq!(
+                state.journal.as_deref().unwrap_or_default(),
+                &batches[written..],
+                "{case}"
+            );
+            assert_eq!(state.records, writer.state.records, "{case}");
+            assert_eq!(state.base, writer.state.base, "{case}");
+        }
+    }
+}
+
+#[test]
 fn a_failed_write_is_retried_as_the_same_batch() {
     let folder = Arc::new(Folder::default());
     let mut a = Device::new("devA", &folder, ScopeOptions::default());

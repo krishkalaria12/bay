@@ -501,6 +501,66 @@ mod tests {
         }
     }
 
+    // c995efdfc and 3b53c0d38: opt-in must deliver on the next due tick, but
+    // neither a previous consent period nor the daily count grants permission.
+    #[test]
+    fn phone_delivery_obeys_both_switches_after_revocation() {
+        for platform in [SettingsPlatform::Ios, SettingsPlatform::Android] {
+            for mask in 0..8 {
+                let daily = mask & 1 != 0;
+                let sharing = mask & 2 != 0;
+                let reopen = mask & 4 != 0;
+                let dir = tempfile::tempdir().unwrap();
+                let mut phone = open(dir.path(), platform, true);
+                assert!(phone.set_sharing(true, START));
+                phone.browser_action(BrowserAction::SelectionOpen, START + 1);
+                assert_eq!(phone.set_daily_count(daily, START + 2), daily);
+                assert!(!phone.set_sharing(false, START + 3));
+                if reopen {
+                    drop(phone);
+                    phone = open(dir.path(), platform, true);
+                }
+                assert!(!phone.sharing());
+                assert_eq!(phone.daily_count(), daily);
+                phone.browser_action(BrowserAction::FindCase, START + 4);
+                assert_eq!(phone.set_sharing(sharing, START + 5), sharing);
+                phone.browser_action(BrowserAction::NetworkSignIn, START + 6);
+
+                let sink = Arc::new(Sink::default());
+                pollster::block_on(phone.tick(sink.clone(), START + 600_000));
+                let requests = sink.0.lock().unwrap();
+                assert_eq!(
+                    requests.len(),
+                    usize::from(daily) + usize::from(sharing),
+                    "{platform:?} {mask}"
+                );
+                let mut sent_daily = false;
+                let mut sent_action = false;
+                for request in requests.iter() {
+                    let body = std::str::from_utf8(request.body.as_ref().unwrap()).unwrap();
+                    assert!(!body.contains("selection_open") && !body.contains("find_case"));
+                    if body.contains("daily_active") {
+                        assert!(!body.contains("distinct_id") && !body.contains("$session_id"));
+                        assert!(
+                            !body.contains("browser_action") && !body.contains("sharing_turned_on")
+                        );
+                        sent_daily = true;
+                    } else {
+                        assert!(
+                            body.contains("sharing_turned_on") && body.contains("network_sign_in")
+                        );
+                        sent_action = true;
+                    }
+                }
+                assert_eq!(
+                    (sent_daily, sent_action),
+                    (daily, sharing),
+                    "{platform:?} {mask}"
+                );
+            }
+        }
+    }
+
     #[test]
     fn both_switches_off_send_nothing_and_a_reopened_app_stays_off() {
         let dir = tempfile::tempdir().unwrap();
