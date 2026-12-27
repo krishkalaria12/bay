@@ -176,3 +176,17 @@ test("a route change rejects pending provider text before the native navigation 
   assert.equal(document.body.textContent, "Bonjour");
   assert.equal(run("restore"), true);
 });
+
+test("invalid operations cannot consume outstanding translations", () => {
+  const { run, document } = article("<p>Bonjour</p>");
+  run("probe");
+  const pending = run("batch");
+  assert.equal(run("restroe", ["Hello"]), null);
+  assert.equal(run("batch", ["Hello"], 1, "stale"), null);
+  assert.deepEqual(run("batch", ["Hello"], 2), pending);
+  assert.deepEqual(run("batch", ["Hello", "extra"]), pending);
+  assert.equal(document.body.textContent, "Bonjour");
+  assert.equal(run("restore"), true);
+  assert.equal(run("batch", ["Hello"]), null);
+  assert.equal(document.body.textContent, "Bonjour");
+});

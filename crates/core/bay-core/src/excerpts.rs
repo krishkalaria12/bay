@@ -376,6 +376,22 @@ mod tests {
     }
 
     #[test]
+    fn reader_accepts_bounded_titles_and_rejects_malformed_utf16() {
+        let paragraphs: Vec<_> = (0..8)
+            .map(|i| {
+                format!("Island {i}. {QUOTE} {i} has a different harbour on its northern coast.")
+            })
+            .collect();
+        for n in [238, 239, 240] {
+            let title = crate::js::slice(&format!("{}😀", "a".repeat(n)), 240);
+            let document =
+                json!({"title": title, "token": "here", "paragraphs": paragraphs}).to_string();
+            assert_eq!(reader_highlights(document.clone()).unwrap().title, title);
+            assert!(reader_highlights(document.replace(&title, r"\ud800")).is_none());
+        }
+    }
+
+    #[test]
     fn highlights_are_distinct_in_order_and_address_the_original_paragraph() {
         let mut paragraphs = vec![QUOTE.to_owned(), QUOTE.repeat(2), QUOTE.to_lowercase()];
         paragraphs.extend(

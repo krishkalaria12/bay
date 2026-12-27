@@ -245,10 +245,14 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   func applyScriptlets(for url: URL) {
     let controller = webView.configuration.userContentController
     controller.removeAllUserScripts()
-    controller.addUserScript(WKUserScript(source: "(async () => {\n\(PageScript.watchActivity.source())\n})();",
-      injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+    if let activity = try? PageScript.watchActivity.source() {
+      controller.addUserScript(WKUserScript(source: "(async () => {\n\(activity)\n})();",
+        injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
+    }
     controller.addUserScript(WKUserScript(source: Self.failedLoadScript, injectionTime: .atDocumentStart, forMainFrameOnly: false, in: .defaultClient))
-    controller.addUserScript(WKUserScript(source: PageScript.imageBackdrop.source(), injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+    if let backdrop = try? PageScript.imageBackdrop.source() {
+      controller.addUserScript(WKUserScript(source: backdrop, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .defaultClient))
+    }
     guard let script = BayContentBlocker.shared.scriptlets(for: url) else { return }
     NSLog("BayContentBlocker: scriptlets for %@: %d chars", url.host ?? "", script.count)
     controller.addUserScript(WKUserScript(source: "try{\(script)}catch(e){}", injectionTime: .atDocumentStart, forMainFrameOnly: true, in: .page))

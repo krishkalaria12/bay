@@ -4,6 +4,7 @@ import android.view.KeyEvent
 import android.view.KeyboardShortcutInfo
 import bay.app.Strings
 import bay.core.BrowserTab
+import bay.engine.FindDirection
 
 /** Keys pressed together. */
 internal data class Chord(val key: Int, val ctrl: Boolean = true, val shift: Boolean = false, val alt: Boolean = false) {
@@ -128,8 +129,8 @@ private fun BrowserModel.pageKey(key: BrowserKey): Boolean {
         BrowserKey.RELOAD -> reload()
         BrowserKey.STOP -> stop()
         BrowserKey.FIND -> startFind()
-        BrowserKey.FIND_NEXT -> if (find == null) startFind() else findStep(1)
-        BrowserKey.FIND_PREVIOUS -> if (find == null) startFind() else findStep(-1)
+        BrowserKey.FIND_NEXT -> if (find == null) startFind() else findStep(FindDirection.NEXT)
+        BrowserKey.FIND_PREVIOUS -> if (find == null) startFind() else findStep(FindDirection.PREVIOUS)
         BrowserKey.ZOOM_IN -> stepZoom(1)
         BrowserKey.ZOOM_OUT -> stepZoom(-1)
         BrowserKey.ZOOM_RESET -> setZoom(app.preferences.textSize.toInt())

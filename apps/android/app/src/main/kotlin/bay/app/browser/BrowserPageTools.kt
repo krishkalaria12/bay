@@ -13,6 +13,9 @@ import bay.core.readerVariables
 import bay.core.saveElementRule
 import bay.core.youtubeSelectors
 import bay.engine.BayEngineView
+import bay.engine.ElementEdit
+import bay.engine.ElementEditResult
+import bay.engine.editElement
 import bay.engine.PageScript
 import bay.engine.runScript
 import kotlinx.coroutines.launch
@@ -125,7 +128,7 @@ internal fun BrowserModel.pickParent() {
 }
 
 /** Only the same picker, selection and site may commit an asynchronous page reply. */
-internal fun BrowserModel.editElement(op: String, delta: Int = 0, rule: String = "") {
+internal fun BrowserModel.editElement(op: ElementEdit) {
     val view = activeView ?: return
     if (picking != PickMode.HIDE) return
     val host = hostOf(activeUrl)
@@ -134,35 +137,35 @@ internal fun BrowserModel.editElement(op: String, delta: Int = 0, rule: String =
     val labels = listOf(strings.t("picker.move"), strings.t("picker.resize"))
     scope.launch {
         val result = runCatching {
-            view.runScript(PageScript.EDIT_ELEMENTS, mapOf(
-                "op" to op, "selector" to selector, "delta" to delta, "rule" to rule, "labels" to labels,
-            ))
+            view.editElement(op, selector, labels)
         }.getOrNull()
         if (revision != pickerRevision || activeView !== view || hostOf(activeUrl) != host) return@launch
         when (op) {
-            "preview" -> {
-                previewPaused = result != "true"
-                previewRule = rule
+            is ElementEdit.Preview -> {
+                previewPaused = result != ElementEditResult.Accepted
+                previewRule = op.rule
             }
-            "clear" -> {
+            ElementEdit.Clear -> {
+                if (result != ElementEditResult.Accepted) return@launch
                 pickerRevision++
                 picked = null
                 editingLayout = false
                 previewRule = null
             }
-            "hide", "save" -> {
-                val next = result?.let { saveElementRule(activeHidden, host, it, op == "save") }
+            ElementEdit.Hide, ElementEdit.Save -> {
+                val next = (result as? ElementEditResult.Rule)?.json?.let { saveElementRule(activeHidden, host, it, op == ElementEdit.Save) }
                 if (next == null) {
                     showNotice(strings.t("picker.paused"))
                     return@launch
                 }
                 setHidden(next)
                 if (activeTab?.private == false) {
-                    app.telemetry.browserAction(if (op == "save") BrowserAction.ELEMENT_LAYOUT else BrowserAction.ELEMENT_HIDDEN, AppModel.now())
+                    app.telemetry.browserAction(if (op == ElementEdit.Save) BrowserAction.ELEMENT_LAYOUT else BrowserAction.ELEMENT_HIDDEN, AppModel.now())
                 }
             }
-            "begin" -> {
-                editingLayout = result == "true"
+            is ElementEdit.Step -> Unit
+            ElementEdit.Begin -> {
+                editingLayout = result == ElementEditResult.Accepted
                 if (!editingLayout) showNotice(strings.t("picker.paused"))
             }
         }
@@ -173,7 +176,7 @@ internal fun BrowserModel.previewNextRule() {
     val rules = activeHidden
     if (rules.isEmpty()) return
     val index = previewRule?.let { rules.indexOf(it) } ?: -1
-    editElement("preview", rule = rules[(index + 1) % rules.size])
+    editElement(ElementEdit.Preview(rules[(index + 1) % rules.size]))
 }
 
 internal fun BrowserModel.restoreRule() {
@@ -181,7 +184,7 @@ internal fun BrowserModel.restoreRule() {
     if (rule in activeHidden) setHidden(activeHidden - rule)
 }
 
-internal fun BrowserModel.hidePicked() = editElement("hide")
+internal fun BrowserModel.hidePicked() = editElement(ElementEdit.Hide)
 
 internal fun BrowserModel.undoHide() {
     val previous = elementUndo.lastOrNull() ?: activeHidden.dropLast(1)

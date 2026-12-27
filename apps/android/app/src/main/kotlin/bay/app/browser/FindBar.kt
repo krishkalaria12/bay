@@ -56,6 +56,7 @@ import bay.design.baySurface
 import bay.design.elevated
 import bay.design.pressFeedback
 import bay.design.style
+import bay.engine.FindDirection
 
 /** Find on page: in the bar's place and shape, resting on the keyboard. */
 @Composable
@@ -66,15 +67,15 @@ fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifi
     val status = when {
         find.query.isEmpty() || find.count == null -> ""
         find.count == 0 -> strings.t("find.noMatches")
-        else -> strings.t("find.matchCount", mapOf("index" to "${find.index + 1}", "count" to "${find.count}"))
+        else -> strings.t("find.matchCount", mapOf("index" to "${find.index?.plus(1) ?: 0}", "count" to "${find.count}"))
     }
     val focus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     LaunchedEffect(Unit) { runCatching { focus.requestFocus() } }
     // Going from match to match is for reading, so the keyboard goes with the first step.
-    fun step(by: Int) {
+    fun step(direction: FindDirection) {
         keyboard?.hide()
-        browser.findStep(by)
+        browser.findStep(direction)
     }
     Row(
         modifier.imePadding().fillMaxWidth().height(BarSize.height).elevated(Elevation.floating, CircleShape)
@@ -95,7 +96,7 @@ fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifi
                 textStyle = TextVariant.BODY.style(color = colors.foreground),
                 cursorBrush = SolidColor(colors.accent),
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { step(1) }),
+                keyboardActions = KeyboardActions(onSearch = { step(FindDirection.NEXT) }),
                 decorationBox = { inner ->
                     Box {
                         if (find.query.isEmpty()) BayText(strings.t("find.placeholder"), tone = TextTone.MUTED, maxLines = 1)
@@ -106,8 +107,8 @@ fun FindBar(browser: BrowserModel, strings: Strings, modifier: Modifier = Modifi
             // TalkBack reads each new count as it changes.
             BayText(status, Modifier.testTag("find-count").semantics { liveRegion = LiveRegionMode.Polite }, variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED, maxLines = 1)
         }
-        FindButton("find-previous", BayIcon.UP, strings.t("find.previous"), matches) { step(-1) }
-        FindButton("find-next", BayIcon.DOWN, strings.t("find.next"), matches) { step(1) }
+        FindButton("find-previous", BayIcon.UP, strings.t("find.previous"), matches) { step(FindDirection.PREVIOUS) }
+        FindButton("find-next", BayIcon.DOWN, strings.t("find.next"), matches) { step(FindDirection.NEXT) }
         FindButton("find-done", BayIcon.CLOSE, strings.t("find.done"), true, browser::endFind)
     }
 }

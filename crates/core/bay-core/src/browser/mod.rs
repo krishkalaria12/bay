@@ -7,6 +7,7 @@ mod elements;
 mod errors;
 mod favicons;
 mod filter_lists;
+mod find;
 mod fonts;
 mod icons;
 mod links;
@@ -25,6 +26,7 @@ pub use elements::{element_rule_label, save_element_rule};
 pub use errors::{PageErrorId, PageErrorNotice, page_error_notice};
 pub use favicons::Favicons;
 pub use filter_lists::{FilterGroup, FilterList, FilterListStore, ListsOnDisk, filter_lists};
+pub use find::{FindResult, parse_find_result};
 pub use fonts::{
     SITE_FONTS, SiteFontFace, SiteFontFile, site_font_face, site_font_label, site_fonts,
 };

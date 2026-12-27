@@ -12,11 +12,8 @@ enum class PageScript(val key: String) {
   CLOSE_READER("close-reader"),
   COMPARISON_LINKS("comparison-links"),
   FAVICON("favicon"),
-  FIND("find"),
   FIND_CLEAR("find-clear"),
-  FIND_STEP("find-step"),
   FORCE_DARK("force-dark"),
-  EDIT_ELEMENTS("edit-elements"),
   HIDE_ELEMENTS("hide-elements"),
   IMAGE_BACKDROP("image-backdrop"),
   INSPECT("inspect"),
@@ -37,7 +34,6 @@ enum class PageScript(val key: String) {
   START_PICKER("start-picker"),
   STOP_PICKER("stop-picker"),
   TOGGLE_MEDIA("toggle-media"),
-  TRANSLATE_PAGE("translate-page"),
   UPDATE_READER("update-reader"),
   WATCH_ACTIVITY("watch-activity"),
   WATCH_IMAGES("watch-images"),
@@ -47,12 +43,9 @@ enum class PageScript(val key: String) {
   WATCH_MEDIA("watch-media");
 
   /** The script's text, with `args` declared ahead of it as JSON when it takes arguments. */
-  fun source(context: Context, args: Map<String, Any?>? = null): String {
-    val body = sources(context).optString(key, "return null;")
-    return if (args == null) body else "const args = ${JSONObject(args)};\n$body"
-  }
+  internal fun source(context: Context, args: Map<String, Any?>? = null): String = scriptSource(context, key, args)
 
-  private companion object {
+  internal companion object {
     @Volatile private var table: JSONObject? = null
 
     fun sources(context: Context): JSONObject =
@@ -64,3 +57,83 @@ enum class PageScript(val key: String) {
 
 /** Runs one of Bay's page scripts and answers with its result as JSON text (see `evaluate`). */
 suspend fun BayEngineView.runScript(script: PageScript, args: Map<String, Any?>? = null): String = evaluate(script.source(context, args))
+
+private fun scriptSource(context: Context, key: String, args: Map<String, Any?>?): String {
+  val body = PageScript.sources(context).get(key) as String
+  require(body.isNotEmpty()) { "Empty script: $key" }
+  if (args == null) return body
+  val json = checkNotNull(JSONObject(args).toString())
+  return "const args = $json;\n$body"
+}
+
+private enum class TypedScript(val key: String) {
+  FIND("find"),
+  FIND_STEP("find-step"),
+  EDIT_ELEMENTS("edit-elements"),
+  TRANSLATE_PAGE("translate-page");
+}
+
+private suspend fun BayEngineView.runTyped(script: TypedScript, args: Map<String, Any?>): String =
+  evaluate(scriptSource(context, script.key, args))
+
+suspend fun BayEngineView.findMatches(query: String, matchCase: Boolean, wholeWords: Boolean): String =
+  runTyped(TypedScript.FIND, mapOf("query" to query, "matchCase" to matchCase, "wholeWords" to wholeWords))
+
+enum class FindDirection { PREVIOUS, NEXT }
+
+suspend fun BayEngineView.stepMatch(direction: FindDirection): String {
+  val step = when (direction) {
+    FindDirection.PREVIOUS -> -1
+    FindDirection.NEXT -> 1
+  }
+  return runTyped(TypedScript.FIND_STEP, mapOf("step" to step))
+}
+
+sealed interface TranslationRequest {
+  data class Probe(val id: String, val url: String, val hintOnly: Boolean) : TranslationRequest
+  data class Batch(val id: String, val sequence: Int, val values: List<String>) : TranslationRequest
+  data class Restore(val id: String) : TranslationRequest
+}
+
+suspend fun BayEngineView.translate(request: TranslationRequest): String = runTyped(TypedScript.TRANSLATE_PAGE,
+  when (request) {
+    is TranslationRequest.Probe -> mapOf("op" to "probe", "id" to request.id, "url" to request.url, "hintOnly" to request.hintOnly)
+    is TranslationRequest.Batch -> mapOf("op" to "batch", "id" to request.id, "sequence" to request.sequence, "values" to request.values)
+    is TranslationRequest.Restore -> mapOf("op" to "restore", "id" to request.id)
+  }
+)
+
+sealed interface ElementEdit {
+  enum class Axis { X, Y, WIDTH, HEIGHT }
+  enum class Direction(val delta: Int) { DECREASE(-1), INCREASE(1) }
+  data class Preview(val rule: String) : ElementEdit
+  data class Step(val axis: Axis, val direction: Direction) : ElementEdit
+  data object Clear : ElementEdit
+  data object Begin : ElementEdit
+  data object Save : ElementEdit
+  data object Hide : ElementEdit
+}
+
+sealed interface ElementEditResult {
+  data object Accepted : ElementEditResult
+  data object Rejected : ElementEditResult
+  data class Rule(val json: String) : ElementEditResult
+}
+
+suspend fun BayEngineView.editElement(edit: ElementEdit, selector: String, labels: List<String>): ElementEditResult {
+  val args = when (edit) {
+    is ElementEdit.Preview -> mapOf("op" to "preview", "rule" to edit.rule)
+    is ElementEdit.Step -> mapOf("op" to edit.axis.name.lowercase(), "delta" to edit.direction.delta)
+    ElementEdit.Clear -> mapOf("op" to "clear")
+    ElementEdit.Begin -> mapOf("op" to "begin")
+    ElementEdit.Save -> mapOf("op" to "save")
+    ElementEdit.Hide -> mapOf("op" to "hide")
+  }
+  val result = runTyped(TypedScript.EDIT_ELEMENTS, args + mapOf("selector" to selector, "labels" to labels))
+  return when {
+    edit == ElementEdit.Hide || edit == ElementEdit.Save ->
+      if (result.startsWith("{")) ElementEditResult.Rule(result) else ElementEditResult.Rejected
+    result == "true" -> ElementEditResult.Accepted
+    else -> ElementEditResult.Rejected
+  }
+}

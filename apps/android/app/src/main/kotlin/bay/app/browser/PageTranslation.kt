@@ -43,8 +43,8 @@ import bay.design.RowGroup
 import bay.design.Space
 import bay.design.TextVariant
 import bay.engine.BayEngineView
-import bay.engine.PageScript
-import bay.engine.runScript
+import bay.engine.TranslationRequest as PageTranslationRequest
+import bay.engine.translate
 import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.Executor
@@ -106,6 +106,18 @@ internal class PageTranslation(
     val automatic: Boolean = false,
 ) {
     enum class Status { CHECKING, INSTALLED, DOWNLOAD, UNAVAILABLE, FAILED, RUNNING }
+    private data class Probe(val language: String, val sample: String)
+    private data class Batch(val sequence: Int, val applied: Int, val texts: List<String>)
+
+    private fun decodeBatch(json: String): Batch {
+        val result = JSONObject(json)
+        val sequence = result.get("sequence") as Int
+        val applied = result.get("applied") as Int
+        val texts = result.getJSONArray("texts")
+        require(sequence > 0 && applied >= 0 && texts.length() <= 12)
+        return Batch(sequence, applied, List(texts.length()) { texts.get(it) as String })
+    }
+
     private val id = UUID.randomUUID().toString()
     private var provider: DeviceProvider? = null
     var reported by mutableStateOf(false)
@@ -135,7 +147,7 @@ internal class PageTranslation(
 
     suspend fun restore() {
         try {
-            view.runScript(PageScript.TRANSLATE_PAGE, mapOf("op" to "restore", "id" to id))
+            view.translate(PageTranslationRequest.Restore(id))
         } catch (_: Exception) {
             // A discarded document already lost its translation state.
             currentCoroutineContext().ensureActive()
@@ -162,16 +174,18 @@ internal class PageTranslation(
             return
         }
         try {
-            val probe = JSONObject(view.runScript(PageScript.TRANSLATE_PAGE, mapOf("op" to "probe", "id" to id, "url" to url, "hintOnly" to automatic)))
+            val probe = JSONObject(view.translate(PageTranslationRequest.Probe(id, url, hintOnly = automatic))).let {
+                Probe(it.get("language") as String, it.get("sample") as String)
+            }
             val context = view.context.applicationContext
             if (source.isEmpty()) {
                 // Android does not guarantee that a system text classifier stays local.
                 // Automatic matching uses the document language without passing a sample.
-                val hint = translationLanguage(probe.optString("language"))
+                val hint = translationLanguage(probe.language)
                 source = if (automatic) hint else hint.ifEmpty {
                     withContext(Dispatchers.IO) {
                         val classifier = context.getSystemService(TextClassificationManager::class.java)?.textClassifier
-                        val detection = classifier?.detectLanguage(TextLanguage.Request.Builder(probe.getString("sample")).build())
+                        val detection = classifier?.detectLanguage(TextLanguage.Request.Builder(probe.sample).build())
                         if (detection != null && detection.localeHypothesisCount > 0) translationLanguage(detection.getLocale(0).toLanguageTag()) else ""
                     }
                 }
@@ -240,18 +254,16 @@ internal class PageTranslation(
                             return
                         }
                     }
-                    val args = mapOf("op" to "batch", "id" to id, "sequence" to sequence, "values" to values)
-                    val result = JSONObject(view.runScript(PageScript.TRANSLATE_PAGE, args))
+                    val result = decodeBatch(view.translate(PageTranslationRequest.Batch(id, sequence, values)))
                     if (!current(browser)) return
-                    if (!reported && result.getInt("applied") > 0) {
+                    if (!reported && result.applied > 0) {
                         reported = true
                         if (automatic) record(browser, "applied")
                         if (!view.isPrivate) browser.app.telemetry.browserAction(BrowserAction.TRANSLATION_APPLIED, AppModel.now())
                     }
-                    val texts = result.getJSONArray("texts")
-                    if (texts.length() == 0) break
-                    sequence = result.getInt("sequence")
-                    values = withTimeout(30_000) { device.translate(translator, List(texts.length(), texts::getString)) }
+                    if (result.texts.isEmpty()) break
+                    sequence = result.sequence
+                    values = withTimeout(30_000) { device.translate(translator, result.texts) }
                 }
             } finally {
                 translator.destroy()

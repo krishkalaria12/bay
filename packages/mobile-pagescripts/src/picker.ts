@@ -178,7 +178,30 @@ state.root = state.host = state.box = state.current = state.touch = state.pick =
 return true;
 `;
 
+function validEdit(value: unknown): boolean {
+  if (!value || typeof value !== "object") return false;
+  const args = value as Record<string, unknown>;
+  if (args.op === "clear") return true;
+  if (args.op === "preview") return typeof args.rule === "string";
+  if (typeof args.selector !== "string") return false;
+  switch (args.op) {
+    case "hide":
+    case "save":
+      return true;
+    case "begin":
+      return Array.isArray(args.labels) && args.labels.length === 2 && args.labels.every((label) => typeof label === "string");
+    case "x":
+    case "y":
+    case "width":
+    case "height":
+      return args.delta === 1 || args.delta === -1;
+    default:
+      return false;
+  }
+}
+
 export const EDIT_ELEMENTS_SCRIPT = `
+if (typeof args === "undefined" || !(${validEdit})(args)) return false;
 const state = window[Symbol.for("bay.picker")];
 return state?.active ? state.edit(args) : false;
 `;

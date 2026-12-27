@@ -2,6 +2,10 @@ package bay.app.browser
 
 import bay.app.AppModel
 import bay.core.BrowserAction
+import bay.core.parseFindResult
+import bay.engine.FindDirection
+import bay.engine.findMatches
+import bay.engine.stepMatch
 import bay.engine.PageScript
 import bay.engine.runScript
 import kotlinx.coroutines.cancel
@@ -53,13 +57,10 @@ internal fun BrowserModel.findOptions(matchCase: Boolean, wholeWords: Boolean) {
     search(find?.copy(matchCase = matchCase, wholeWords = wholeWords, reportedMatch = false) ?: return)
 }
 
-private fun BrowserModel.found(json: String?): Pair<Int, Int>? =
-    json?.let { runCatching { JSONObject(it) }.getOrNull() }?.let { it.optInt("count") to it.optInt("index", -1) }
-
 internal fun BrowserModel.search(request: FindState, debounce: Boolean = false) {
     findTimer?.cancel()
     // Stepping never uses a previous query's result while the new search is pending.
-    find = request.copy(count = null, index = -1)
+    find = request.copy(count = null, index = null)
     val view = activeView ?: return
     findTimer = scope.launch {
         if (request.query.isEmpty()) {
@@ -68,10 +69,12 @@ internal fun BrowserModel.search(request: FindState, debounce: Boolean = false) 
         }
         if (debounce) delay(150)
         if (activeView !== view) return@launch
-        val args = mapOf("query" to request.query, "matchCase" to request.matchCase, "wholeWords" to request.wholeWords)
-        val (count, index) = found(runCatching { view.runScript(PageScript.FIND, args) }.getOrNull()) ?: (0 to -1)
+        val result = runCatching { view.findMatches(request.query, request.matchCase, request.wholeWords) }
+            .getOrNull()?.let(::parseFindResult)
+        val count = result?.count ?: 0
+        val index = result?.index
         if (!isActive || activeView !== view) return@launch
-        val report = index >= 0 && !request.reportedMatch && activeTab?.private == false
+        val report = index != null && !request.reportedMatch && activeTab?.private == false
         if (report) {
             val action = when {
                 request.matchCase && request.wholeWords -> BrowserAction.FIND_BOTH
@@ -85,7 +88,7 @@ internal fun BrowserModel.search(request: FindState, debounce: Boolean = false) 
     }
 }
 
-internal fun BrowserModel.findStep(step: Int) {
+internal fun BrowserModel.findStep(direction: FindDirection) {
     val current = find ?: return
     val view = activeView ?: return
     if (current.query.isEmpty()) return
@@ -93,8 +96,8 @@ internal fun BrowserModel.findStep(step: Int) {
     if (current.count == 0) return
     findTimer?.cancel()
     findTimer = scope.launch {
-        val (count, index) = found(runCatching { view.runScript(PageScript.FIND_STEP, mapOf("step" to step)) }.getOrNull()) ?: return@launch
-        if (isActive && activeView === view) find = current.copy(count = count, index = index)
+        val result = runCatching { view.stepMatch(direction) }.getOrNull()?.let(::parseFindResult) ?: return@launch
+        if (isActive && activeView === view) find = current.copy(count = result.count, index = result.index)
     }
 }
 

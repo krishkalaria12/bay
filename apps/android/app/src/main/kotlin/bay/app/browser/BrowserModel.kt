@@ -64,7 +64,7 @@ data class FindState(
     val matchCase: Boolean = false,
     val wholeWords: Boolean = false,
     val count: Int? = null,
-    val index: Int = -1,
+    val index: Int? = null,
     val reportedMatch: Boolean = false,
 )
 

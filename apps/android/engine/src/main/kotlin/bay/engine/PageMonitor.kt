@@ -132,12 +132,13 @@ internal class PageMonitor(
       done(true)
     }
     if (childrenNow.isEmpty()) return finish()
+    val activity = runCatching { source() }.getOrElse { return done(false) }
     val script = """
       (() => {
         if (window.__bayActivity) return window.__bayActivity.read();
         let result;
         const post = flags => { result = flags; };
-        ${source()}
+        $activity
         return result;
       })()
     """.trimIndent()

@@ -1,3 +1,4 @@
+import BayEngine
 import BayCore
 import BayDesign
 import SwiftUI
@@ -8,7 +9,7 @@ struct PickerCard: View {
   @ObservedObject var browser: BrowserModel
   let mode: BrowserModel.PickMode
   @State private var axis = 0
-  private let axes = ["x", "y", "width", "height"]
+  private let axes = ElementEdit.Axis.allCases
 
   var body: some View {
     let picked = browser.picked
@@ -32,17 +33,17 @@ struct PickerCard: View {
       if mode == .hide {
         if browser.editingLayout {
           HStack(spacing: Space.sm) {
-            ToolButton(id: "layout-axis", label: strings.t("picker." + axes[axis])) { axis = (axis + 1) % axes.count }
-            ToolButton(id: "layout-minus", label: "−1 px") { browser.editElement(axes[axis], delta: -1) }
-            ToolButton(id: "layout-plus", label: "+1 px") { browser.editElement(axes[axis], delta: 1) }
+            ToolButton(id: "layout-axis", label: strings.t("picker." + axes[axis].rawValue)) { axis = (axis + 1) % axes.count }
+            ToolButton(id: "layout-minus", label: "−1 px") { browser.editElement(.step(axes[axis], .decrease)) }
+            ToolButton(id: "layout-plus", label: "+1 px") { browser.editElement(.step(axes[axis], .increase)) }
           }
           HStack(spacing: Space.sm) {
-            ToolButton(id: "layout-cancel", label: strings.t("save.cancel")) { browser.editElement("clear") }
-            ToolButton(id: "layout-save", label: strings.t("pageMenu.save"), primary: true) { browser.editElement("save") }
+            ToolButton(id: "layout-cancel", label: strings.t("save.cancel")) { browser.editElement(.clear) }
+            ToolButton(id: "layout-save", label: strings.t("pageMenu.save"), primary: true) { browser.editElement(.save) }
           }
         } else if review != nil {
           HStack(spacing: Space.sm) {
-            ToolButton(id: "hide-back", label: strings.t("save.cancel")) { browser.editElement("clear") }
+            ToolButton(id: "hide-back", label: strings.t("save.cancel")) { browser.editElement(.clear) }
             if browser.activeHidden.count > 1 {
               ToolButton(id: "hide-next", label: strings.t("picker.next"), action: browser.previewNextRule)
             }
@@ -61,7 +62,7 @@ struct PickerCard: View {
           }
           HStack(spacing: Space.sm) {
             if picked != nil {
-              ToolButton(id: "layout-start", label: strings.t("picker.layout")) { axis = 0; browser.editElement("begin") }
+              ToolButton(id: "layout-start", label: strings.t("picker.layout")) { axis = 0; browser.editElement(.begin) }
             } else if !none {
               ToolButton(id: "hide-review", label: strings.t("picker.review"), action: browser.previewNextRule)
             }
