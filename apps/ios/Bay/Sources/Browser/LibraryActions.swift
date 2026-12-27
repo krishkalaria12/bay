@@ -11,6 +11,7 @@ struct LibraryActions: View {
   @ObservedObject var library: LibraryState
   @State private var moving = false
   @State private var preview: BookmarkTreeRow?
+  @State private var copying: String?
 
   private var picked: Set<String> { library.selected ?? [] }
 
@@ -21,6 +22,9 @@ struct LibraryActions: View {
         if let only = onlyBookmark {
           if only.folder {
             action(.visibility, "folder.preview", "preview") { preview = only }
+            if !browser.inPrivate {
+              action(.copy, "save.newSpace", "space-copy") { copying = only.id }
+            }
           } else {
             action(.share, "drawer.share", "share") { done { browser.share(only.url) } }
           }
@@ -46,6 +50,13 @@ struct LibraryActions: View {
       }
     }
     .accessibilityElement(children: .contain)
+    .baySheet(isPresented: Binding(get: { copying != nil }, set: { if !$0 { copying = nil } })) {
+      if let copying {
+        SpaceCopySheet(spaceID: app.activeSpaceId, folderID: copying) { self.copying = nil }
+          .environmentObject(app)
+          .environmentObject(strings)
+      }
+    }
     .baySheet(isPresented: $moving) {
       MoveBookmarks(ids: picked, close: { moving = false }) { folder in
         moving = false

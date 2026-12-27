@@ -19,6 +19,8 @@ struct SearchSession: Equatable, Identifiable {
   var draft = ""
   /// It starts listening as it opens: the widget's microphone (C7).
   var listening = false
+  /// Shortcuts input stays local until the person explicitly submits it.
+  var fromShortcut = false
 }
 
 /// Words typed for a new search that was closed, waiting in case it opens again soon.
@@ -40,12 +42,13 @@ extension BrowserModel {
     overlay == .tabs || (overlay == .search && searching?.origin == .tabs)
   }
 
-  func search(inNewTab: Bool, privately: Bool = false, listening: Bool = false, draft: String? = nil) {
+  func search(inNewTab: Bool, privately: Bool = false, listening: Bool = false, draft: String? = nil, fromShortcut: Bool = false) {
     let origin: SearchSession.Origin = tabsUp ? .tabs : hasPage ? .page : .start
     let address = inNewTab ? "" : activeTab?.url ?? ""
     var session = SearchSession(
       inNewTab: inNewTab, privately: privately || (!inNewTab && inPrivate), origin: origin, address: address)
     session.listening = listening
+    session.fromShortcut = fromShortcut
     let waiting = session.privately ? nil : searchDraft?.text(at: Date())
     if address.isEmpty { session.draft = draft ?? waiting ?? "" }
     searchEnd?.cancel()
@@ -82,7 +85,7 @@ extension BrowserModel {
   func dismissSearch(typed: String = "") {
     guard overlay == .search, let session = searching else { return }
     if session.address.isEmpty {
-      searchDraft = typed.isEmpty || session.privately ? nil : SearchDraft(text: typed, at: Date())
+      searchDraft = typed.isEmpty || session.privately || session.fromShortcut ? nil : SearchDraft(text: typed, at: Date())
     } else if !session.privately {
       count(.addressDismissed)
     }

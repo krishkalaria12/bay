@@ -8,7 +8,10 @@ if (args.op !== "probe") {
   if (args.op === "restore") return previous.restore();
   return previous.batch(args);
 }
+// A probe queued before navigation must not reset a newer document's undo state.
+if (args.url && args.url !== location.href) return null;
 previous?.restore();
+const address = location.href;
 const root = window[Symbol.for("bay.reader")]?.main || document.body;
 if (!root) return null;
 const exclude = 'script,style,noscript,template,svg,math,canvas,iframe,pre,code,kbd,samp,var,input,textarea,select,option,datalist,[contenteditable],[role="textbox"],[role="searchbox"],[translate="no" i],.notranslate,[hidden],[inert],[aria-hidden="true" i]';
@@ -27,9 +30,11 @@ function* texts(container) {
   }
 }
 let sample = "";
-for (const node of texts(root)) {
-  if (eligible(node)) sample += " " + node.data.trim().slice(0, 1024);
-  if (sample.length >= 1024) break;
+if (!args.hintOnly) {
+  for (const node of texts(root)) {
+    if (eligible(node)) sample += " " + node.data.trim().slice(0, 1024);
+    if (sample.length >= 1024) break;
+  }
 }
 
 const changed = new Map();
@@ -105,7 +110,7 @@ function restore() {
   return true;
 }
 function batch({values, sequence}) {
-  if (!root.isConnected) return null;
+  if (!root.isConnected || location.href !== address) return null;
   waking = false;
   if (!observing) {
     observing = true;

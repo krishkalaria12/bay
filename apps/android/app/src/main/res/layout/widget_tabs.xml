@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@android:id/background"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:paddingHorizontal="12dp"
+    android:paddingVertical="6dp">
+
+    <TextView
+        android:id="@+id/widget_tabs_header"
+        style="@style/WidgetTabRow"
+        android:gravity="center_vertical"
+        android:maxLines="2"
+        android:ellipsize="end"
+        android:text="@string/widget_tabs_name"
+        android:textStyle="bold" />
+    <TextView android:id="@+id/widget_tab_0" style="@style/WidgetTabRow" android:visibility="gone" />
+    <TextView android:id="@+id/widget_tab_1" style="@style/WidgetTabRow" android:visibility="gone" />
+    <TextView android:id="@+id/widget_tab_2" style="@style/WidgetTabRow" android:visibility="gone" />
+</LinearLayout>

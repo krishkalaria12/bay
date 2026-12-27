@@ -220,6 +220,7 @@ extension BrowserModel {
       view.onEvent = nil
       view.removeFromSuperview()
     }
+    translations.removeAll()
     views = [:]
     navigation = [:]
     timing = [:]

@@ -3,7 +3,7 @@ import BayDesign
 import SwiftUI
 
 /// A step in from the page menu, or for `site` what its sheet opened on.
-enum MenuStep: Hashable { case more, outline, reader, translate, site, font, routes, repair, clear }
+enum MenuStep: Hashable { case more, outline, compare, reader, translate, site, font, routes, repair, clear }
 
 /// The page menu, which grows up out of the bar and keeps the bar's row as its foot: Bay's own places on top, then this
 /// page's reading and its site, then what's done to a page most, nearest the thumb. More, Site settings and every list
@@ -35,7 +35,7 @@ struct MenuSheet: View {
     SheetLevels(step, depth: step == nil ? 0 : steps.count) { page(step) }
       .loadOutline(browser, into: $outline)
       // What was about to be cleared, or where links would open, belonged to the page that was there.
-      .onChange(of: browser.activeUrl) { _ in leave([.clear, .routes]) }
+      .onChange(of: browser.activeUrl) { _ in leave([.clear, .routes, .compare]) }
       .onChange(of: app.activeTabId) { _ in steps = first.map { [$0] } ?? [] }
   }
 
@@ -59,6 +59,7 @@ struct MenuSheet: View {
     case .more: MorePage(browser: browser, entries: menu.more, open: open, act: act, back: back)
     case .outline:
       if let outline { OutlinePage(browser: browser, outline: outline, back: back) }
+    case .compare: ComparisonSheet(browser: browser, back: back)
     case .reader: ReaderChoices(browser: browser, act: act, back: back)
     case .translate: TranslateChoices(browser: browser, act: act, back: back)
     case .site:

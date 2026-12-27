@@ -135,6 +135,9 @@ class MainActivity : ComponentActivity(), EngineHost {
             // The stand-in screens (the engine check, the store check, the parts gallery) in debug builds, behind a long
             // press on Settings or straight from a computer: `adb shell am start -n <app> --es checks gallery`.
             var checks by remember { mutableStateOf(if (BuildConfig.DEBUG) intent.getStringExtra("checks") else null) }
+            LaunchedEffect(model.syncView, model.spaces, strings.locale) {
+                model.publishWidgetTabs(applicationContext, strings)
+            }
             // No picture in recents while something private is on screen. Recents shows Bay live at first, with Bay still
             // resumed but no longer focused: the private cover stands in for the screen then.
             val hidden = browser.privateShowing
@@ -247,7 +250,7 @@ class MainActivity : ComponentActivity(), EngineHost {
 
     /** Back in front: a fresh start page after a long time away, ready to type too. */
     private fun cameBack() {
-        if (!model.preferences.welcomed || !model.store.startFresh(AppModel.now(), UUID.randomUUID().toString())) return
+        if (!model.preferences.welcomed || browser.privateShowing || !model.store.startFresh(AppModel.now(), UUID.randomUUID().toString())) return
         browser.overlay = Overlay.NONE
         browser.panel = null
         settings.close()
@@ -261,6 +264,8 @@ class MainActivity : ComponentActivity(), EngineHost {
 
     override fun onResume() {
         super.onResume()
+        // Revalidate before restoring titles. The account or tab sharing may have changed since the last launch.
+        model.publishWidgetTabs(applicationContext, browser.strings, refresh = true)
         openIncoming()
     }
 
@@ -286,7 +291,7 @@ class MainActivity : ComponentActivity(), EngineHost {
         val value = incoming ?: return
         if (!welcomed) return
         incoming = null
-        if (browser.openIncoming(value)) settings.close()
+        if (!browser.handleWidget(value, settings) && browser.openIncoming(value)) settings.close()
     }
 
     override fun onDestroy() {

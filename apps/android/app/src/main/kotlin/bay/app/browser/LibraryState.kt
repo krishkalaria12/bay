@@ -24,6 +24,8 @@ enum class LibraryPart(val id: String, val icon: BayIcon) {
 
 /** A bookmark or folder being renamed, or bookmarks being moved, in a sheet over the Library. */
 internal sealed interface LibraryEdit {
+    class Copy(val spaceId: String, val folderId: String) : LibraryEdit
+
     class Rename(val row: BookmarkTreeRow) : LibraryEdit
 
     class Move(val ids: List<String>) : LibraryEdit

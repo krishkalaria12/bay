@@ -29,6 +29,9 @@ internal fun libraryActions(browser: BrowserModel, bookmarks: List<BookmarkTreeR
             LibraryPart.BOOKMARKS -> {
                 val only = picked.singleOrNull()?.let { id -> bookmarks.firstOrNull { it.id == id } }
                 if (only?.folder == true) add(action("preview", "folder.preview", BayIcon.VISIBILITY) { browser.previewBookmarks(only) })
+                if (only?.folder == true && !browser.inPrivate) {
+                    add(action("space-copy", "save.newSpace", BayIcon.COPY) { library.edit = LibraryEdit.Copy(browser.app.activeSpaceId, only.id) })
+                }
                 if (only?.folder == false) add(action("share", "drawer.share", BayIcon.SHARE) { browser.share(only.url) })
                 if (only != null) add(action("rename", "drawer.rename", BayIcon.EDIT) { library.edit = LibraryEdit.Rename(only) })
                 add(action("move", "drawer.move", BayIcon.FOLDER) { library.edit = LibraryEdit.Move(browser.outermost(picked)) })

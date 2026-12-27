@@ -16,6 +16,11 @@ let design = "../../packages/design"
 /// builds made with TUIST_BAY_DEFAULT_BROWSER=1 claim it (and say so to the app); others sign as before.
 let claimsBrowser = Environment.bayDefaultBrowser.getBoolean(default: false)
 
+let widgetGroup: Plist.Value = ["group.$(BASE_BUNDLE_ID).widgets"]
+let appEntitlements: [String: Plist.Value] = claimsBrowser
+  ? ["com.apple.security.application-groups": widgetGroup, "com.apple.developer.web-browser": true]
+  : ["com.apple.security.application-groups": widgetGroup]
+
 let baseSettings: SettingsDictionary = [
   "SWIFT_VERSION": "6.0",
   "SWIFT_STRICT_CONCURRENCY": "complete",
@@ -64,6 +69,7 @@ let project = Project(
           "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight",
         ],
         "ITSAppUsesNonExemptEncryption": false,
+        "NSSupportsLiveActivities": true,
         // Pages: plain http in web content only (the app's own requests keep ATS), media that keeps playing in the
         // background, and what pages and the engine may ask for.
         "NSAppTransportSecurity": ["NSAllowsArbitraryLoadsInWebContent": true],
@@ -91,14 +97,14 @@ let project = Project(
         // Whether this build may ask iOS if it's the default browser (DefaultBrowserStatus.swift).
         "BayCanBeDefaultBrowser": .boolean(claimsBrowser),
       ]),
-      sources: ["Bay/Sources/**"],
+      sources: ["Bay/Sources/**", "WidgetShared/**"],
       resources: [
         "Bay/Resources/**",
         // The fonts pages can show in, and their licences, one set shared with Android (packages/design/fonts).
         "\(design)/fonts/*.woff2",
         "\(design)/fonts/OFL-*.txt",
       ],
-      entitlements: claimsBrowser ? .dictionary(["com.apple.developer.web-browser": true]) : nil,
+      entitlements: .dictionary(appEntitlements),
       dependencies: [
         .target(name: "BayCore"), .target(name: "BayDesign"), .target(name: "BayEngine"), .target(name: "BayShare"), .target(name: "BayWidgets"),
       ],
@@ -143,21 +149,22 @@ let project = Project(
       sources: ["BayShare/**"],
       settings: .settings(base: extensionSettings)
     ),
-    // The search widgets: each opens Bay at a `bay://` command. Their buttons use OpenURLIntent, from iOS 18; older
-    // phones keep Bay without the widget.
+    // Live Activities from 16.2, configured tabs from 17 and the original search buttons from 18.
     .target(
       name: "BayWidgets",
       destinations: [.iPhone, .iPad],
       product: .appExtension,
       bundleId: "$(BASE_BUNDLE_ID).widgets",
-      deploymentTargets: .iOS("18.0"),
+      deploymentTargets: .iOS("16.2"),
       infoPlist: .extendingDefault(with: [
         "CFBundleDisplayName": "Bay",
         "CFBundleShortVersionString": "$(MARKETING_VERSION)",
         "CFBundleVersion": "$(CURRENT_PROJECT_VERSION)",
         "NSExtension": ["NSExtensionPointIdentifier": "com.apple.widgetkit-extension"],
       ]),
-      sources: ["BayWidget/**"],
+      sources: ["BayWidget/**", "WidgetShared/**"],
+      resources: ["WidgetResources/**"],
+      entitlements: .dictionary(["com.apple.security.application-groups": widgetGroup]),
       dependencies: [.sdk(name: "WidgetKit", type: .framework), .sdk(name: "SwiftUI", type: .framework)],
       settings: .settings(base: extensionSettings)
     ),

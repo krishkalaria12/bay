@@ -29,6 +29,7 @@ struct SpaceTransfer: View {
   @EnvironmentObject private var app: AppModel
   @EnvironmentObject private var strings: Strings
   let spaceID: String
+  @State private var copying = false
   @State private var choosing = false
   @State private var saving = false
   @State private var reading = false
@@ -39,6 +40,8 @@ struct SpaceTransfer: View {
   var body: some View {
     VStack(alignment: .leading, spacing: Space.sm) {
       RowGroup {
+        ActionRow(strings.t("spaceCopy.save"), testID: "space-copy-save", disabled: reading) { copying = true }
+        RowDivider()
         ActionRow(strings.t("spaceTransfer.export"), testID: "space-export", disabled: reading) {
           show(app.store.previewSpaceExport(spaceId: spaceID), exporting: true)
         }
@@ -50,6 +53,11 @@ struct SpaceTransfer: View {
       }
       if reading { ProgressView() }
       if let status { BayText(strings.t(status), variant: .footnote) }
+    }
+    .baySheet(isPresented: $copying) {
+      SpaceCopySheet(spaceID: spaceID, folderID: nil) { copying = false }
+        .environmentObject(app)
+        .environmentObject(strings)
     }
     .fileImporter(isPresented: $choosing, allowedContentTypes: [.json]) { result in
       guard case .success(let url) = result else { return }
@@ -125,6 +133,120 @@ struct SpaceTransfer: View {
           RowDivider()
           ActionRow(strings.t("tabs.cancel"), testID: "space-transfer-cancel") { review = nil }
         }
+      }
+    }
+  }
+}
+
+/// The same sheet reviews both directions. Keep Undo beside the result, and
+/// never pass an edited copy back for removal until its new tree is shown.
+struct SpaceCopySheet: View {
+  @EnvironmentObject private var app: AppModel
+  @EnvironmentObject private var strings: Strings
+  let spaceID: String
+  let folderID: String?
+  let close: () -> Void
+  @State private var preview: SpaceCopyPreview?
+  @State private var undo: SpaceCopyUndo?
+  @State private var reviewing = false
+  @State private var failed = false
+  @State private var busy = true
+
+  var body: some View {
+    let title = strings.t(folderID == nil ? "spaceCopy.save" : "spaceCopy.create")
+    PanelSheet(title: title, testID: "space-copy", words: strings.sheetWords(title), onClose: cancel) {
+      if failed {
+        BayText(strings.t("spaceCopy.error"), tone: .danger)
+        ActionRow(strings.t("find.done"), testID: "space-copy-done", action: close)
+      } else if let p = preview {
+        VStack(alignment: .leading, spacing: Space.md) {
+          BayText(p.name, variant: .headline)
+          if undo != nil && !reviewing {
+            BayText(strings.t("spaceCopy.created"))
+            RowGroup {
+              ActionRow(strings.t("toast.undo"), testID: "space-copy-undo", icon: .undo, disabled: busy, action: apply)
+              RowDivider()
+              ActionRow(strings.t("find.done"), testID: "space-copy-done", disabled: busy, action: close)
+            }
+          } else {
+            BayText(strings.t(reviewing ? "spaceCopy.edited" : folderID == nil ? "spaceCopy.reverse" : "spaceCopy.forward"),
+                    tone: reviewing ? .danger : .default)
+            BayText(strings.t("spaceCopy.summary", [
+              "pins": String(p.pins), "folders": String(p.folders), "skipped": String(p.skipped)
+            ]), variant: .subhead, tone: .muted)
+            LazyVStack(alignment: .leading, spacing: Space.sm) {
+              ForEach(p.rows.indices, id: \.self) { index in
+                let row = p.rows[index]
+                HStack(alignment: .top, spacing: Space.sm) {
+                  BayIconView(row.url == nil ? .folder : .link, size: IconSize.inline)
+                  VStack(alignment: .leading) {
+                    if !row.title.isEmpty { BayText(row.title) }
+                    if let url = row.url { BayText(url, variant: .footnote, tone: .muted) }
+                  }
+                }
+                .padding(.leading, Space.md * CGFloat(row.depth))
+              }
+            }
+            RowGroup {
+              ActionRow(reviewing ? strings.t("spaceCopy.remove") : title, testID: "space-copy-confirm",
+                        destructive: reviewing, disabled: busy, action: apply)
+              RowDivider()
+              ActionRow(strings.t("tabs.cancel"), testID: "space-copy-cancel", disabled: busy, action: cancel)
+            }
+          }
+        }
+      } else {
+        ProgressView()
+      }
+    }
+    .task {
+      let store = app.store
+      let space = spaceID
+      let folder = folderID
+      preview = await Task.detached { store.previewSpaceCopy(spaceId: space, folderId: folder) }.value
+      busy = false
+      if preview == nil { fail() }
+    }
+  }
+
+  private func record(_ outcome: String) {
+    if !app.showingPrivate { app.telemetry.featureOutcome("space_copy_result", outcome) }
+  }
+
+  private func cancel() {
+    guard !busy else { return }
+    if !failed && undo == nil { record("skipped") }
+    close()
+  }
+
+  private func fail() {
+    failed = true
+    record("failed")
+  }
+
+  private func apply() {
+    guard !busy, let preview, !app.showingPrivate else { return }
+    busy = true
+    let store = app.store
+    let now = AppModel.now()
+    Task {
+      defer { busy = false }
+      if let undo {
+        if await Task.detached(operation: { store.undoSpaceCopy(undo: undo, now: now) }).value {
+          record("undone")
+          close()
+        } else if let updated = await Task.detached(operation: { store.reviewSpaceCopyUndo(undo: undo) }).value {
+          self.undo = updated
+          self.preview = updated.preview()
+          reviewing = true
+        } else {
+          fail()
+        }
+      } else if let created = await Task.detached(operation: { store.commitSpaceCopy(preview: preview, now: now) }).value {
+        undo = created
+        record("created")
+      } else {
+        fail()
       }
     }
   }

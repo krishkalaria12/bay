@@ -31,7 +31,7 @@ private enum BayLink {
 }
 
 /// The "Bay" wallpaper's sky, in light and dark.
-private struct BayBackground: View {
+struct BayBackground: View {
   @Environment(\.colorScheme) private var scheme
 
   var body: some View {
@@ -46,6 +46,7 @@ private struct BayBackground: View {
 }
 
 /// The search capsule: tapping it opens Bay ready to type.
+@available(iOS 18.0, *)
 private struct SearchCapsule: View {
   var label: String
 
@@ -66,6 +67,7 @@ private struct SearchCapsule: View {
 }
 
 /// A round button with a symbol, and a label under it in the medium widget.
+@available(iOS 18.0, *)
 private struct RoundButton: View {
   var symbol: String
   var label: String?
@@ -88,6 +90,7 @@ private struct RoundButton: View {
   }
 }
 
+@available(iOS 18.0, *)
 struct BaySmallView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 10) {
@@ -104,6 +107,7 @@ struct BaySmallView: View {
   }
 }
 
+@available(iOS 18.0, *)
 struct BayMediumView: View {
   var body: some View {
     VStack(alignment: .leading, spacing: 12) {
@@ -121,6 +125,7 @@ struct BayMediumView: View {
 }
 
 /// The Lock Screen's round widget: the search glass. The whole widget is one tap.
+@available(iOS 18.0, *)
 struct BayCircularView: View {
   var body: some View {
     ZStack {
@@ -133,6 +138,7 @@ struct BayCircularView: View {
 }
 
 /// The Lock Screen's wide widget: a search field to tap.
+@available(iOS 18.0, *)
 struct BayRectangularView: View {
   var body: some View {
     HStack(spacing: 6) {
@@ -148,6 +154,7 @@ struct BayRectangularView: View {
   }
 }
 
+@available(iOS 18.0, *)
 struct BayWidgetView: View {
   @Environment(\.widgetFamily) private var family
 
@@ -161,6 +168,7 @@ struct BayWidgetView: View {
   }
 }
 
+@available(iOS 18.0, *)
 struct BaySearchWidget: Widget {
   // The kind stays the first widget's, so a search widget already on a home screen keeps working.
   let kind = "BaySearchWidget"
@@ -178,6 +186,8 @@ struct BaySearchWidget: Widget {
 @main
 struct BayWidgets: WidgetBundle {
   var body: some Widget {
-    BaySearchWidget()
+    if #available(iOS 18.0, *) { BaySearchWidget() }
+    if #available(iOS 17.0, *) { SyncedTabsWidget() }
+    DownloadActivityWidget()
   }
 }

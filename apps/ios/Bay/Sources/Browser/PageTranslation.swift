@@ -18,16 +18,30 @@ final class PageTranslation: ObservableObject {
   @Published var languages = locales().map { String($0.id.prefix(2)) }
   @Published var status = Status.checking
   @Published var wake = 0
-  private var reported = false
+  @Published private(set) var reported = false
+  let automatic: Bool
 
-  init(view: EngineView, tab: String, url: String, target: String) {
+  init(view: EngineView, tab: String, url: String, target: String, automatic: Bool = false) {
     self.view = view
     self.tab = tab
     self.url = url
-    self.target = String(target.prefix(2))
+    self.target = translationLanguage(tag: target)
+    self.automatic = automatic
   }
 
   var fallback: String? { translationFallback(url: url, target: target, privately: view.isPrivate) }
+
+  func current(_ browser: BrowserModel) -> Bool {
+    guard let active = browser.activeTab, active.id == tab, active.url == url, active.spaceId == view.profile,
+          active.private == view.isPrivate, active.private == browser.app.showingPrivate,
+          !active.private || !browser.locked else { return false }
+    return browser.translations[tab] === self && browser.views[tab] === view && browser.navigation[tab]?.url == url
+  }
+
+  func record(_ browser: BrowserModel, _ outcome: String) {
+    guard !view.isPrivate, current(browser) else { return }
+    browser.app.telemetry.featureOutcome("translation_rule_result", outcome)
+  }
 
   func restore() {
     Task { _ = try? await view.runScript(.translatePage, args: ["op": "restore", "id": id]) }
@@ -35,32 +49,74 @@ final class PageTranslation: ObservableObject {
 
   @available(iOS 18, *)
   private nonisolated static func supportedLanguages() async -> [String] {
-    await LanguageAvailability().supportedLanguages.compactMap { $0.languageCode?.identifier }
+    await LanguageAvailability().supportedLanguages.map { translationLanguage(tag: $0.minimalIdentifier) }
   }
 
-  func check() async {
+  func check(_ browser: BrowserModel) async {
     struct Probe: Decodable { let language: String; let sample: String }
     status = .checking
     guard #available(iOS 18, *) else { status = .unavailable; return }
-    guard let json = try? await view.runScript(.translatePage, args: ["op": "probe", "id": id]),
-          let probe = try? JSONDecoder().decode(Probe.self, from: Data(json.utf8)), !Task.isCancelled
-    else { status = .failed; return }
+    guard current(browser), !Task.isCancelled else { return }
+    guard let json = try? await view.runScript(.translatePage, args: ["op": "probe", "id": id, "url": url]),
+          let probe = try? JSONDecoder().decode(Probe.self, from: Data(json.utf8))
+    else {
+      if !Task.isCancelled { status = .failed }
+      return
+    }
+    guard current(browser), !Task.isCancelled else { return }
     if source.isEmpty {
       let detected = NLLanguageRecognizer.dominantLanguage(for: probe.sample)?.rawValue ?? ""
       let language = probe.language.isEmpty ? detected : probe.language
-      source = String(language.prefix(while: { $0 != "-" && $0 != "_" })).lowercased()
-      let supported = await Self.supportedLanguages()
-      guard !Task.isCancelled else { return }
-      languages = Set(languages + supported).sorted()
+      source = translationLanguage(tag: language)
+      if !automatic {
+        let supported = await Self.supportedLanguages()
+        guard current(browser), !Task.isCancelled else { return }
+        languages = Set(languages + supported).sorted()
+      }
+    }
+    if automatic {
+      guard current(browser), !Task.isCancelled else { return }
+      let rule = browser.app.store.translationPlan(tabId: tab, url: url, source: source, installedTarget: nil)
+      guard let saved = rule.target else { browser.stopTranslation(tab); return }
+      target = saved
     }
     guard !source.isEmpty, source != target else { status = .unavailable; return }
     let availability = await LanguageAvailability().status(from: .init(identifier: source), to: .init(identifier: target))
-    guard !Task.isCancelled else { return }
+    guard current(browser), !Task.isCancelled else { return }
+    if automatic {
+      let rule = browser.app.store.translationPlan(tabId: tab, url: url, source: source, installedTarget: availability == .installed ? target : nil)
+      if rule.apply {
+        status = .running
+        browser.objectWillChange.send()
+        return
+      }
+      if rule.excluded { record(browser, "excluded") }
+      guard rule.target == target else { browser.stopTranslation(tab); return }
+      record(browser, "unsupported")
+    }
     switch availability {
     case .installed: status = .installed
     case .supported: status = .download
     default: status = .unavailable
     }
+    if automatic { browser.objectWillChange.send() }
+  }
+
+  /// A worker can resume after the user removed a language in Settings.
+  @available(iOS 18, *)
+  func ready(_ browser: BrowserModel) async -> Bool {
+    guard current(browser), !Task.isCancelled else { return false }
+    if !automatic { return true }
+    let availability = await LanguageAvailability().status(from: .init(identifier: source), to: .init(identifier: target))
+    guard current(browser), !Task.isCancelled else { return false }
+    guard availability == .installed else {
+      restore()
+      status = availability == .supported ? .download : .unavailable
+      if !reported { record(browser, "unsupported") }
+      browser.objectWillChange.send()
+      return false
+    }
+    return true
   }
 
   struct Batch: Decodable {
@@ -69,16 +125,27 @@ final class PageTranslation: ObservableObject {
     let applied: Int
   }
 
-  func next(_ sequence: Int, _ values: [String]) async throws -> Batch {
+  func next(_ sequence: Int, _ values: [String], _ browser: BrowserModel) async throws -> Batch {
     try Task.checkCancellation()
+    guard current(browser) else { throw CancellationError() }
+    if automatic {
+      let plan = browser.app.store.translationPlan(tabId: tab, url: url, source: source, installedTarget: target)
+      if plan.excluded || (!reported && !plan.apply) {
+        browser.stopTranslation(tab)
+        throw CancellationError()
+      }
+    }
     let args: [String: Any] = ["op": "batch", "id": id, "sequence": sequence, "values": values]
     let json = try await view.runScript(.translatePage, args: args)
+    try Task.checkCancellation()
+    guard current(browser) else { throw CancellationError() }
     return try JSONDecoder().decode(Batch.self, from: Data(json.utf8))
   }
 
   func applied(_ browser: BrowserModel) {
-    guard !reported else { return }
+    guard !reported, current(browser), !Task.isCancelled else { return }
     reported = true
+    if automatic { record(browser, "applied") }
     if !view.isPrivate { browser.app.telemetry.browserAction(action: .translationApplied, nowMs: AppModel.now()) }
   }
 }
@@ -86,11 +153,15 @@ final class PageTranslation: ObservableObject {
 /// Keep the system's translation task on the browser, so closing the options sheet doesn't end it.
 @available(iOS 18, *)
 struct TranslationWorker: View {
-  let browser: BrowserModel
+  @ObservedObject var browser: BrowserModel
   @ObservedObject var page: PageTranslation
 
   var body: some View {
-    if page.status == .running {
+    if !page.current(browser) {
+      EmptyView()
+    } else if page.automatic && page.status == .checking {
+      Color.clear.frame(width: 0, height: 0).task { await page.check(browser) }
+    } else if page.status == .running {
       Color.clear.frame(width: 0, height: 0)
         .translationTask(source: .init(identifier: page.source), target: .init(identifier: page.target),
                          action: Self.translate(page, browser))
@@ -102,22 +173,27 @@ struct TranslationWorker: View {
   private nonisolated static func translate(_ page: PageTranslation, _ browser: BrowserModel) -> (TranslationSession) async -> Void {
     { session in
       do {
-        try await session.prepareTranslation()
-        var batch = try await page.next(0, [])
+        guard await page.ready(browser) else { return }
+        if !page.automatic { try await session.prepareTranslation() }
+        var batch = try await page.next(0, [], browser)
         while !batch.texts.isEmpty {
           let requests = batch.texts.map { TranslationSession.Request(sourceText: $0) }
           let responses = try await session.translations(from: requests)
           guard responses.count == requests.count else { throw TranslationError.internalError }
           let values = responses.map(\.targetText)
-          batch = try await page.next(batch.sequence, values)
+          batch = try await page.next(batch.sequence, values, browser)
           if batch.applied > 0 { await page.applied(browser) }
         }
       } catch {
         await MainActor.run {
-          guard !Task.isCancelled, browser.translations[page.tab] === page else { return }
+          guard !Task.isCancelled, page.current(browser) else { return }
           page.restore()
           page.status = .failed
-          if browser.app.activeTabId == page.tab && browser.panel == nil { browser.panel = .translation }
+          if page.automatic {
+            if !page.reported { page.record(browser, "unsupported") }
+          } else if browser.app.activeTabId == page.tab && browser.panel == nil {
+            browser.panel = .translation
+          }
         }
       }
     }
@@ -137,14 +213,16 @@ struct TranslationPanel: View {
 
   private func name(_ code: String) -> String {
     if code.isEmpty { return strings.t("translation.choose") }
-    return Locale(identifier: strings.locale).localizedString(forLanguageCode: code) ?? code
+    return Locale(identifier: strings.locale).localizedString(forIdentifier: code) ?? code
   }
 
   var body: some View {
-    SheetLevels(choosing, depth: choosing == nil ? 0 : 1) {
-      if let choosing { languages(choosing) } else { main }
+    if !page.automatic && page.current(browser) {
+      SheetLevels(choosing, depth: choosing == nil ? 0 : 1) {
+        if let choosing { languages(choosing) } else { main }
+      }
+      .task(id: revision) { if page.status == .checking { await page.check(browser) } }
     }
-    .task(id: revision) { if page.status == .checking { await page.check() } }
   }
 
   private func languages(_ side: Side) -> some View {
@@ -176,7 +254,7 @@ struct TranslationPanel: View {
       case .installed, .download:
         RowGroup {
           ActionRow(strings.t(page.status == .download ? "translation.download" : "translation.local"), testID: "translation-start", icon: .translate) {
-            guard browser.translations[page.tab] === page, browser.app.activeTabId == page.tab else { return }
+            guard page.current(browser), browser.app.activeTabId == page.tab else { return }
             page.status = .running
             browser.panel = nil
           }
@@ -196,8 +274,7 @@ struct TranslationPanel: View {
           BayText(strings.t("translation.disclosure"), variant: .subhead).padding(.vertical, Space.md)
           RowGroup {
             ActionRow(strings.t("translation.web"), testID: "translation-web") {
-              guard browser.app.activeTabId == page.tab, browser.activeUrl == page.url,
-                    browser.translations[page.tab] === page else { return }
+              guard page.current(browser), !page.automatic else { return }
               browser.panel = nil
               browser.app.telemetry.browserAction(action: .translationWeb, nowMs: AppModel.now())
               browser.navigate(page.tab, fallback)
@@ -205,6 +282,47 @@ struct TranslationPanel: View {
           }
         }
       case .running: EmptyView()
+      }
+    }
+  }
+}
+
+extension BrowserModel {
+  /// The worker runs only while the tab is visible. Navigation and retirement
+  /// remove the page, invalidating every outstanding probe and provider batch.
+  func considerTranslation(_ tab: String, url: String) {
+    guard #available(iOS 18, *), let view = views[tab], translations[tab] == nil else { return }
+    let rule = app.store.translationPlan(tabId: tab, url: url, source: "", installedTarget: nil)
+    if rule.excluded && !view.isPrivate { app.telemetry.featureOutcome("translation_rule_result", "excluded") }
+    guard rule.detect else { return }
+    translations[tab] = PageTranslation(view: view, tab: tab, url: url, target: strings.locale, automatic: true)
+  }
+}
+
+/// Observe the worker itself so a successful first batch can reveal the choice
+/// even when the menu was already open.
+struct TranslationMenuRows: View {
+  @EnvironmentObject private var strings: Strings
+  @ObservedObject var browser: BrowserModel
+  @ObservedObject var page: PageTranslation
+
+  var body: some View {
+    if page.current(browser) {
+      let rule = browser.app.store.translationPlan(tabId: page.tab, url: page.url, source: page.source, installedTarget: nil)
+      let enabled = rule.target == page.target
+      if !rule.excluded && (enabled || (page.reported && page.status == .running)) {
+        let locale = Locale(identifier: strings.locale)
+        let title = strings.t("translation.always", [
+          "source": locale.localizedString(forIdentifier: page.source) ?? page.source,
+          "target": locale.localizedString(forIdentifier: page.target) ?? page.target,
+        ])
+        RowDivider()
+        ActionRow(title, testID: "translation-always", toggle: enabled) {
+          guard page.current(browser) else { return }
+          let changed = browser.app.store.setTranslationPair(tabId: page.tab, url: page.url, source: page.source, target: page.target, enabled: !enabled)
+          if changed && enabled && page.status != .running { browser.stopTranslation(page.tab) }
+          browser.objectWillChange.send()
+        }
       }
     }
   }

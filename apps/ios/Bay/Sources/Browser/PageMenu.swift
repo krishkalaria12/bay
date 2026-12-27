@@ -130,15 +130,32 @@ private struct MenuRows: View {
         label: strings.t(reading ? "pageMenu.readerSettings" : "pageMenu.reader"), testID: id, icon: .reader, enabled: entry.enabled,
         onChoices: { open(.reader) }, action: browser.openReader)
     case .translate:
-      let translated = browser.translations[app.activeTabId]?.status == .running
+      let status = browser.translations[app.activeTabId]?.status
+      let translated = status == .running
+      let label = translated ? "translation.original" : (status == .download ? "translation.setup" : "pageMenu.translate")
       ChoicesRow(
-        label: strings.t(translated ? "translation.original" : "pageMenu.translate"), testID: id, icon: .translate, enabled: entry.enabled,
+        label: strings.t(label), testID: id, icon: .translate, enabled: entry.enabled,
         onChoices: { open(.translate) }, action: act { browser.translate() })
+      let tab = app.activeTabId
+      let url = browser.activeUrl
+      let rule = app.store.translationPlan(tabId: tab, url: url, source: "", installedTarget: nil)
+      if let page = browser.translations[tab] { TranslationMenuRows(browser: browser, page: page) }
+      if translated || rule.excluded || rule.detect {
+        RowDivider()
+        ActionRow(strings.t("translation.never"), testID: "translation-never", toggle: rule.excluded) {
+          guard app.activeTabId == tab, browser.activeUrl == url,
+                app.store.setTranslationExcluded(tabId: tab, url: url, excluded: !rule.excluded) else { return }
+          browser.stopTranslation(tab)
+          if rule.excluded { browser.considerTranslation(tab, url: url) }
+          browser.objectWillChange.send()
+        }
+      }
     case .zoom: ZoomRow(zoom: browser.pageZoom, onZoom: browser.setZoom)
     case .siteSettings:
       ActionRow(strings.t("pageMenu.siteSettings"), testID: id, icon: .tune, value: browser.blockedHere, chevron: true) { open(.site) }
     case .more: ActionRow(strings.t("bar.more"), testID: id, icon: .more, chevron: true) { open(.more) }
     case .outline: ActionRow(strings.t("pageMenu.outline"), testID: id, icon: .file, chevron: true) { open(.outline) }
+    case .compareSources: ActionRow(strings.t("compare.title"), testID: id, icon: .globe, chevron: true) { open(.compare) }
     case .pinToStart:
       let pinned = browser.isPinned
       ActionRow(strings.t(pinned ? "pageMenu.unpin" : "pageMenu.pinToStart"), testID: id, icon: pinned ? .unpin : .pin, action: act(browser.togglePin))

@@ -5,6 +5,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import bay.app.AppModel
+import bay.app.publishWidgetTabs
 import bay.core.Action
 import bay.core.BayCommand
 import bay.core.BrowserAction
@@ -129,17 +130,18 @@ internal fun BrowserModel.didSelectTab() {
 }
 
 /** A peer can leave while its choices are expanded. Recheck the active space before opening. */
-internal fun BrowserModel.openSyncedTab(match: bay.core.SyncedTabMatch, source: bay.core.SyncedTabSource, resume: Boolean = false) {
+internal fun BrowserModel.openSyncedTab(match: bay.core.SyncedTabMatch, source: bay.core.SyncedTabSource, resume: Boolean = false): bay.core.SyncedTabSource? {
     val current = app.syncedTabMatches(match.url).firstOrNull { it.url == match.url }
-        ?.sources?.firstOrNull { it.deviceId == source.deviceId } ?: return
+        ?.sources?.firstOrNull { it.deviceId == source.deviceId } ?: return null
     val blank = activeTab?.takeIf { !it.private && it.url.isEmpty() }?.id
     val tab = BrowserModel.blankTab(app.activeSpaceId, match.url)
     leaveCurrentTab()
-    if (!app.dispatch(Action.NewTab(tab, false))) return
+    if (!app.dispatch(Action.NewTab(tab, false))) return null
     if (resume) app.reading.resumeSynced(tab.spaceId, tab.id, tab.url, tab.private, current.percent)
     blank?.let(::close)
     didSelectTab()
     app.telemetry.browserAction(bay.core.BrowserAction.REMOTE_TAB_OPENED, AppModel.now())
+    return current
 }
 
 /** New links only. Restores, duplicates, same-tab loads and live preview promotions retain their own session. */
@@ -391,6 +393,7 @@ internal fun BrowserModel.readingPercent(tab: BrowserTab, unfinishedOnly: Boolea
 
 internal fun BrowserModel.setReadingEnabled(enabled: Boolean) {
     app.reading.setEnabled(enabled)
+    app.publishWidgetTabs(context, strings)
     app.allTabs.filter { it.id in views }.forEach(::observeReading)
     readingRevision++
 }

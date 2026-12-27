@@ -126,6 +126,7 @@ internal fun BrowserModel.closeAllPages() {
         (view.parent as? android.view.ViewGroup)?.removeView(view)
         view.dispose()
     }
+    translations.clear()
     views.clear()
     navigation.clear()
     timing.clear()

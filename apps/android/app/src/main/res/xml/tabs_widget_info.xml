@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:configure="bay.app.ChooseWidgetTabs"
+    android:initialLayout="@layout/widget_tabs"
+    android:minHeight="204dp"
+    android:minResizeHeight="108dp"
+    android:minWidth="250dp"
+    android:previewLayout="@layout/widget_tabs"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="3"
+    android:targetCellWidth="4"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen|not_keyguard"
+    android:widgetFeatures="reconfigurable" />

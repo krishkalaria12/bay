@@ -64,6 +64,7 @@ internal fun LibraryEdits(browser: BrowserModel, strings: Strings) {
     val library = browser.library
     val edit = library.edit
     val close = { library.edit = null }
+    if (edit is LibraryEdit.Copy) SpaceCopyDialog(browser.app, strings, edit.spaceId, edit.folderId, close)
     // Each keeps what it showed while it slides away.
     var rename by remember { mutableStateOf<LibraryEdit.Rename?>(null) }
     var move by remember { mutableStateOf<LibraryEdit.Move?>(null) }

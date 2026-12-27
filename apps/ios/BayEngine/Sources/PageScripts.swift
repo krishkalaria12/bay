@@ -5,6 +5,7 @@ import Foundation
 public enum PageScript: String, CaseIterable, Sendable {
   case clearSiteData = "clear-site-data"
   case closeReader = "close-reader"
+  case comparisonLinks = "comparison-links"
   case favicon
   case find
   case findClear = "find-clear"
@@ -26,6 +27,7 @@ public enum PageScript: String, CaseIterable, Sendable {
   case pauseMedia = "pause-media"
   case pickParent = "pick-parent"
   case pipMedia = "pip-media"
+  case readerHighlights = "reader-highlights"
   case seekMedia = "seek-media"
   case startPicker = "start-picker"
   case stopPicker = "stop-picker"

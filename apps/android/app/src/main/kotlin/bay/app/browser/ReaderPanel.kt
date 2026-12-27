@@ -14,6 +14,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -55,10 +59,24 @@ private val FONTS = listOf(ReaderFont.SERIF to "reader.fontSerif", ReaderFont.SA
 fun ReaderPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val settings = browser.app.preferences.reader
     val steps = readerSizeSteps(settings.size)
-    val title = strings.t("reader.title")
+    var highlights by remember(visible, browser.app.activeTabId) { mutableStateOf(false) }
+    val showingHighlights = highlights
+    val title = strings.t(if (showingHighlights) "reader.highlights" else "reader.title")
     val change = { next: ReaderSettings -> browser.changeReader(next) }
-    PanelSheet(visible, title, "reader-settings", strings.sheetWords(title), { browser.panel = null }) {
-        RowGroup { ActionRow(strings.t("reader.exit"), "reader-exit", icon = BayIcon.CLOSE, onClick = browser::exitReader) }
+    PanelSheet(
+        visible, title, if (highlights) "highlights-sheet" else "reader-settings", strings.sheetWords(title),
+        { browser.panel = null }, onBack = if (highlights) ({
+            if (browser.readerTab == browser.app.activeTabId) highlights = false else browser.panel = null
+        }) else null,
+    ) {
+        if (showingHighlights) {
+            HighlightRows(browser, strings) { highlights }
+            return@PanelSheet
+        }
+        RowGroup {
+            ActionRow(strings.t("reader.highlights"), "reader-highlights", icon = BayIcon.FILE, chevron = true) { highlights = true }
+            ActionRow(strings.t("reader.exit"), "reader-exit", icon = BayIcon.CLOSE, onClick = browser::exitReader)
+        }
         SectionLabel(strings.t("reader.textSize"))
         Row(horizontalArrangement = Arrangement.spacedBy(Space.sm), verticalAlignment = Alignment.CenterVertically) {
             Choice("reader-smaller", strings.t("reader.smaller"), enabled = steps.smaller) { change(settings.copy(size = settings.size - 1)) }
