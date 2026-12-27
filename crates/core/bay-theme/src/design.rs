@@ -403,17 +403,16 @@ impl Theme {
         self.roles_over(&ground, panel)
     }
 
-    /// The start page's own controls, and what's under them where they need it: clear like the frame's on glass, the
-    /// panel's color where the window doesn't suit the appearance, else nothing, on `ground`.
+    /// Glass frame colors already account for the desktop. Only add a panel when needed for contrast.
     pub fn start_page_roles(&self, ground: Ground) -> (Roles, Option<Rgba>) {
-        if self.glass {
-            let roles = self.roles(Ground::Window);
-            (roles, Some(roles.control))
-        } else if self.backdrop_plate {
+        if self.backdrop_plate || (self.glass && self.contrast) {
             let roles = self.roles(Ground::Panel);
             (roles, Some(roles.panel))
         } else {
-            (self.roles(ground), None)
+            (
+                self.roles(if self.glass { Ground::Window } else { ground }),
+                None,
+            )
         }
     }
 

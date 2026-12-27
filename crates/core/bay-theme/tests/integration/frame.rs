@@ -84,18 +84,28 @@ fn text_reads_on_a_sites_color_over_any_desktop() {
 }
 
 #[test]
+fn increased_contrast_keeps_a_solid_start_page_fallback() {
+    for mode in ["dark", "light"] {
+        let theme = theme_for(&format!("blue:{mode}:glass!contrast"));
+        let (roles, plate) = theme.start_page_roles(Ground::Window);
+        assert_eq!(plate, Some(roles.panel));
+    }
+}
+
+#[test]
 fn the_start_page_reads_on_glass_over_any_desktop() {
     for look in LOOKS.into_iter().chain(STRONGEST) {
         for (mode, dark) in [("dark", true), ("light", false)] {
             let theme = theme_for(&format!("{look}:{mode}:glass"));
             let sheet = parse_color(&theme.card).expect("the sheet is a color");
-            let (roles, plate) = theme.start_page_roles(Ground::Page);
-            let plate = plate.expect("glass has a plate");
+            let (roles, plate) = theme.start_page_roles(Ground::Color(&theme.card));
+            assert!(plate.is_none());
+            assert!(theme.start_page_roles(Ground::Window).1.is_none());
             for (desktop, shade) in DESKTOPS {
                 let ground = theme
                     .frame_glass()
                     .over(gray(material(dark, shade)))
-                    .map(|under| over(plate, over(sheet, under)));
+                    .map(|under| over(sheet, under));
                 for text in [roles.text, roles.text_second, roles.icon] {
                     let got = contrast_on(text, &ground);
                     assert!(
