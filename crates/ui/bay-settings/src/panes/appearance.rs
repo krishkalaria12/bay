@@ -112,9 +112,9 @@ pub(super) fn appearance(
             roles,
             Setting::WindowMaterial,
             Some(if cfg!(target_os = "macos") {
-                "Solid takes the page’s color, or your space’s. Glass lets the desktop show through, unless Reduce Transparency is on."
+                "Both take your space’s color, or the page’s. Glass also lets the desktop show through, unless Reduce Transparency is on."
             } else {
-                "Solid takes the page’s color, or your space’s. Glass stays opaque on this system."
+                "Both take your space’s color, or the page’s. Glass stays opaque on this system."
             }),
         ),
         choice_cards(materials.into_iter().collect()),

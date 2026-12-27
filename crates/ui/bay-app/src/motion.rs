@@ -25,6 +25,8 @@ pub struct WindowMotion {
     pub pager: bay_runtime::motion::Pager,
     /// The width a space's page takes (the sidebar's).
     pub page_width: f32,
+    /// The window's colours on their way to another page's.
+    pub page_fade: bay_theme::fade::PageFade,
     swipe: Swipe,
     // The list can consume the first delta before the sidebar knows the gesture's axis.
     initial_scroll: gpui::Point<gpui::Pixels>,
@@ -57,6 +59,7 @@ impl Default for WindowMotion {
             sidebar_settling: Default::default(),
             pager: bay_runtime::motion::Pager::new(0, 1),
             page_width: 250.,
+            page_fade: Default::default(),
             swipe: Swipe::Idle,
             initial_scroll: Default::default(),
             paused_from: None,
@@ -127,6 +130,7 @@ impl crate::window::BrowserWindow {
             || crate::little_bay::moving(&self.id)
             || (self.motion.pager.moving() && !self.motion.pager.tracking())
             || self.motion.flight.is_some()
+            || self.motion.page_fade.moving(now)
             || crate::live::motion::moving(&self.id)
             || bay_widgets::motion::moving(&self.id, cx)
             || crate::toast::moving(&self.id, cx)

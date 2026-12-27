@@ -2,7 +2,7 @@
 
 use bay_theme::design::{Ground, TEXT_CONTRAST, contrast_on, over};
 use bay_theme::frame::material;
-use bay_theme::{Rgba, theme_for};
+use bay_theme::{Rgba, parse_color, smooth_stops, theme_for};
 
 const LOOKS: [&str; 10] = [
     "plum",
@@ -23,6 +23,8 @@ const STRONGEST: [&str; 4] = [
     "custom|#F2F2B0|1.00|0.00",
     "custom|#B0F2B0,#F2B0F2|1.00|0.00",
 ];
+/// A site's color on glass, over a space's own at the foot.
+const PAGES: [&str; 3] = ["#FFFF00", "#0000FF", "#1D9BF0"];
 const DESKTOPS: [(&str, f32); 3] = [("black", 0.), ("gray", 0.5), ("white", 1.)];
 
 fn gray(shade: f32) -> Rgba {
@@ -37,7 +39,11 @@ fn gray(shade: f32) -> Rgba {
 /// Checks each text role on the frame over each desktop, seen through the light or dark material.
 fn text_reads(look: &str, dark: bool, dark_material: bool) {
     let mode = if dark { "dark" } else { "light" };
-    let theme = theme_for(&format!("{look}:{mode}:glass"));
+    key_reads(&format!("{look}:{mode}:glass"), dark_material);
+}
+
+fn key_reads(key: &str, dark_material: bool) {
+    let theme = theme_for(key);
     let roles = theme.roles(Ground::Window);
     for (desktop, shade) in DESKTOPS {
         let ground = theme
@@ -52,7 +58,7 @@ fn text_reads(look: &str, dark: bool, dark_material: bool) {
             let got = contrast_on(text, &ground);
             assert!(
                 got >= TEXT_CONTRAST,
-                "{look}:{mode} {name} over a {desktop} desktop: {got:.2}"
+                "{key} {name} over a {desktop} desktop: {got:.2}"
             );
         }
     }
@@ -63,6 +69,83 @@ fn text_reads_on_the_glass_frame_over_any_desktop() {
     for look in LOOKS.into_iter().chain(STRONGEST) {
         for dark in [false, true] {
             text_reads(look, dark, dark);
+        }
+    }
+}
+
+#[test]
+fn text_reads_on_a_sites_color_over_any_desktop() {
+    for look in LOOKS.into_iter().chain(STRONGEST) {
+        for page in PAGES {
+            key_reads(&format!("{look}:dark:glass@{page}"), true);
+            key_reads(&format!("{look}:light:glass@{page}"), false);
+        }
+    }
+}
+
+#[test]
+fn the_start_page_reads_on_glass_over_any_desktop() {
+    for look in LOOKS.into_iter().chain(STRONGEST) {
+        for (mode, dark) in [("dark", true), ("light", false)] {
+            let theme = theme_for(&format!("{look}:{mode}:glass"));
+            let sheet = parse_color(&theme.card).expect("the sheet is a color");
+            let (roles, plate) = theme.start_page_roles(Ground::Page);
+            let plate = plate.expect("glass has a plate");
+            for (desktop, shade) in DESKTOPS {
+                let ground = theme
+                    .frame_glass()
+                    .over(gray(material(dark, shade)))
+                    .map(|under| over(plate, over(sheet, under)));
+                for text in [roles.text, roles.text_second, roles.icon] {
+                    let got = contrast_on(text, &ground);
+                    assert!(
+                        got >= TEXT_CONTRAST,
+                        "{look}:{mode} over {desktop}: {got:.2}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn a_gradient_through_three_colors_keeps_its_ends_and_leans_to_the_middle() {
+    let color = |r: f32, b: f32| Rgba {
+        r,
+        g: 0.3,
+        b,
+        a: 0.4,
+    };
+    let (top, middle, foot) = (color(0.6, 0.2), color(0.2, 0.6), color(0.6, 0.2));
+    let stops: [Rgba; 9] = smooth_stops([top, middle, foot]);
+    assert!(apart(stops[0], top) < 0.01 && apart(stops[8], foot) < 0.01);
+    assert!(apart(stops[4], middle) < apart(stops[4], top) + 0.02);
+    for pair in stops.windows(2) {
+        assert!(apart(pair[0], pair[1]) < 0.16, "no step stands out");
+    }
+}
+
+/// How far apart two colors are, from 0 to about 1.7.
+fn apart(a: Rgba, b: Rgba) -> f32 {
+    ((a.r - b.r).powi(2) + (a.g - b.g).powi(2) + (a.b - b.b).powi(2)).sqrt()
+}
+
+#[test]
+fn spaces_tell_apart_on_glass_over_the_same_desktop() {
+    for (mode, dark) in [("dark", true), ("light", false)] {
+        for (_, desktop) in DESKTOPS {
+            let top = |look: &str| {
+                theme_for(&format!("{look}:{mode}:glass"))
+                    .frame_glass()
+                    .over(gray(material(dark, desktop)))[0]
+            };
+            for (a, b) in [("blue", "red"), ("green", "purple"), ("yellow", "blue")] {
+                let got = apart(top(a), top(b));
+                assert!(got > 0.10, "{a} and {b} in {mode}: {got:.3}");
+            }
+            // A gray space stays gray.
+            let neutral = top("neutral");
+            assert!(apart(neutral, gray(neutral.r)) < 0.01, "{mode}");
         }
     }
 }
@@ -84,9 +167,8 @@ fn the_layer_is_thicker_only_where_text_needs_it() {
     };
     for look in LOOKS {
         assert_eq!(layer(look, "light"), 0.35, "{look}");
-        assert!(layer(look, "dark") <= 0.45 + f32::EPSILON, "{look}");
+        assert!(layer(look, "dark") <= 0.35 + f32::EPSILON, "{look}");
     }
-    assert_eq!(layer("neutral", "dark"), 0.40);
     for look in STRONGEST {
         assert!(layer(look, "light") <= 0.60, "{look}");
         assert!(layer(look, "dark") <= 0.65, "{look}");
@@ -101,7 +183,8 @@ fn an_inactive_glass_frame_has_the_colors_of_its_solid_one() {
             // AppKit's own fill for a material in a window that isn't active.
             let fill = if theme.dark { 0.157 } else { 0.941 };
             let shown = theme.frame_glass().over(gray(fill));
-            for (shown, solid) in shown.iter().zip(theme.roles(Ground::Window).ground) {
+            let ends = [shown[0], shown[2]];
+            for (shown, solid) in ends.iter().zip(theme.roles(Ground::Window).ground) {
                 for (a, b) in [(shown.r, solid.r), (shown.g, solid.g), (shown.b, solid.b)] {
                     assert!((a - b).abs() < 0.03, "{look}:{mode}: {a} {b}");
                 }

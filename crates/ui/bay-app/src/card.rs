@@ -941,11 +941,7 @@ fn open_elsewhere(view: &BrowserWindow, r: &Roles, tab_id: &str) -> AnyElement {
 /// through.
 fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
     const PLUS: f32 = 34.;
-    let r = theme.roles(if theme.backdrop_plate {
-        Ground::Panel
-    } else {
-        Ground::Color(&theme.card)
-    });
+    let (r, plate) = theme.start_page_roles(Ground::Color(&theme.card));
     let shell = view.shell.clone();
     let window_id = view.id.clone();
     let picture = div()
@@ -956,7 +952,7 @@ fn blank_surface(view: &BrowserWindow, theme: &Theme) -> AnyElement {
         .items_center()
         .gap(px(space::GROUP))
         .rounded(px(corner::PALETTE))
-        .when(theme.backdrop_plate, |d| d.bg(ink(r.panel)))
+        .when_some(plate, |d, plate| d.bg(ink(plate)))
         .group("open-search")
         .child(Icon::new("plus").size(PLUS).weight(300).color(ink(r.icon)))
         .child(

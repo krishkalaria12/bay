@@ -388,21 +388,37 @@ impl Theme {
             Ground::Window => {
                 let shown = [read(&self.window_tint[0]), read(&self.window_tint[1])];
                 if !self.glass {
-                    return self.roles_over(shown, panel);
+                    let middle = read(&self.window_middle);
+                    return self.roles_over(&[shown[0], middle, shown[1]], panel);
                 }
                 return Roles {
                     ground: shown,
-                    ..self.roles_over(self.frame_at_worst(), panel).on_glass()
+                    ..self.roles_over(&self.frame_at_worst(), panel).on_glass()
                 };
             }
             Ground::Page => [read(self.page_color()); 2],
             Ground::Panel => [panel; 2],
             Ground::Color(color) => [read(color); 2],
         };
-        self.roles_over(ground, panel)
+        self.roles_over(&ground, panel)
     }
 
-    pub(crate) fn roles_over(&self, ground: [Rgba; 2], panel: Rgba) -> Roles {
+    /// The start page's own controls, and what's under them where they need it: clear like the frame's on glass, the
+    /// panel's color where the window doesn't suit the appearance, else nothing, on `ground`.
+    pub fn start_page_roles(&self, ground: Ground) -> (Roles, Option<Rgba>) {
+        if self.glass {
+            let roles = self.roles(Ground::Window);
+            (roles, Some(roles.control))
+        } else if self.backdrop_plate {
+            let roles = self.roles(Ground::Panel);
+            (roles, Some(roles.panel))
+        } else {
+            (self.roles(ground), None)
+        }
+    }
+
+    /// The colours of controls that read on each of `ground`, of which `Roles::ground` is the first and the last.
+    pub(crate) fn roles_over(&self, ground: &[Rgba], panel: Rgba) -> Roles {
         let (dark, more) = (self.dark, self.contrast);
         let least = if more {
             TEXT_CONTRAST_INCREASED
@@ -415,8 +431,8 @@ impl Theme {
         } else {
             (rgb(BLACK), rgb(WHITE))
         };
-        let text = if contrast_on(own, &ground) < TEXT_CONTRAST
-            && contrast_on(other, &ground) > contrast_on(own, &ground)
+        let text = if contrast_on(own, ground) < TEXT_CONTRAST
+            && contrast_on(other, ground) > contrast_on(own, ground)
         {
             other
         } else {
@@ -429,11 +445,11 @@ impl Theme {
         Roles {
             dark,
             contrast: more,
-            ground,
+            ground: [ground[0], ground[ground.len() - 1]],
             text,
-            text_second: readable(text, 0.66, least + 1., &ground),
-            text_faint: readable(text, 0.5, least, &ground),
-            icon: readable(text, 0.72, least, &ground),
+            text_second: readable(text, 0.66, least + 1., ground),
+            text_faint: readable(text, 0.5, least, ground),
+            icon: readable(text, 0.72, least, ground),
             action: pick(rgb(0xf2f2f4), rgb(0x1c1c1e)),
             action_hover: pick(rgb(0xe2e2e6), rgb(0x2f2f32)),
             action_pressed: pick(rgb(0xcfcfd5), rgb(0x3f3f43)),

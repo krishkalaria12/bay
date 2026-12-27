@@ -58,36 +58,45 @@ fn text_on_glass_reads_over_the_darkest_and_lightest_page() {
     }
 }
 
-/// The colour a page's own colour turned into under each surface's tint, as measured in the app in the default space:
-/// the contrast above holds only while real glass stays between the shades it's worked out from.
+/// What real glass makes of a black and a white page before a surface's tint, as measured in the app: the contrast above
+/// holds only while that stays between the shades it's worked out from.
 #[test]
 fn measured_glass_is_between_the_shades_text_is_checked_against() {
-    let measured = [
-        (
-            "light",
-            SurfaceRole::Palette,
-            [189, 199, 203],
-            [234, 238, 240],
-        ),
-        (
-            "light",
-            SurfaceRole::Popover,
-            [188, 197, 202],
-            [236, 239, 241],
-        ),
-        ("dark", SurfaceRole::Palette, [41, 45, 47], [58, 62, 64]),
-        ("dark", SurfaceRole::Popover, [40, 43, 45], [60, 64, 65]),
-    ];
-    for (mode, role, black, white) in measured {
+    for (mode, black, white) in [("light", 0x68, 0xff), ("dark", 0x20, 0x5a)] {
         let theme = theme_for(&format!("{DEFAULT_SPACE}:{mode}:glass"));
-        let [darkest, lightest] = theme.surface(role, GlassState::On).roles.ground;
-        let bytes = |c: Rgba| [c.r, c.g, c.b].map(|v| (v * 255.).round() as i32);
-        for (channel, (low, high)) in bytes(darkest).into_iter().zip(bytes(lightest)).enumerate() {
-            assert!(
-                low <= black[channel] + 1 && white[channel] <= high + 1,
-                "{mode} {role:?}: {low}..{high}"
-            );
+        for role in [SurfaceRole::Palette, SurfaceRole::Popover] {
+            let surface = theme.surface(role, GlassState::On);
+            let tint = surface.tint.expect("a glass surface has a tint");
+            let shown = |shade: u8| {
+                let v = f32::from(shade) / 255.;
+                over(
+                    tint,
+                    Rgba {
+                        r: v,
+                        g: v,
+                        b: v,
+                        a: 1.,
+                    },
+                )
+            };
+            let [darkest, lightest] = surface.roles.ground;
+            assert!(darkest.r <= shown(black).r, "{mode} {role:?}");
+            assert!(shown(white).r <= lightest.r, "{mode} {role:?}");
         }
+    }
+}
+
+#[test]
+fn a_glass_panel_takes_its_spaces_colour() {
+    for mode in ["light", "dark"] {
+        let tint = |look: &str| {
+            theme_for(&format!("{look}:{mode}:glass"))
+                .surface(SurfaceRole::Palette, GlassState::On)
+                .tint
+                .expect("a palette is glass")
+        };
+        let (red, blue) = (tint("red"), tint("blue"));
+        assert!(red.r > red.b + 0.03 && blue.b > blue.r + 0.03, "{mode}");
     }
 }
 

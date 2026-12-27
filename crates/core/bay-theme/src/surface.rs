@@ -5,7 +5,8 @@
 use crate::design::{
     Depth, Ground, Roles, Shadow, TEXT_CONTRAST, corner, motion, over, readable, rgb,
 };
-use crate::{Rgba, Theme, parse_color};
+use crate::tint::glass_color;
+use crate::{Rgba, Theme};
 
 /// What a floating surface is for.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -62,8 +63,7 @@ impl SurfaceRole {
     /// How much of the panel's colour is over the glass, or `None` for what's always solid.
     const fn glass_tint(self) -> Option<f32> {
         match self {
-            Self::Palette => Some(0.70),
-            Self::Popover => Some(0.65),
+            Self::Palette | Self::Popover => Some(0.70),
             Self::Dialog | Self::Sheet | Self::Toast => None,
         }
     }
@@ -101,8 +101,9 @@ impl GlassState {
     }
 }
 
-/// How much of the space's colour is in glass.
-const SPACE_SHARE: f32 = 0.15;
+/// How much of the space's colour is in a glass panel's own. A window that isn't active shows none of it.
+const SPACE_SHARE_DARK: f32 = 0.45;
+const SPACE_SHARE_LIGHT: f32 = 0.28;
 
 /// The shades Liquid Glass gives a black and a white page under its tint, in light and in dark, with a little to spare.
 /// Measured on macOS 27: 0x68 to 0xff in light and 0x20 to 0x5a in dark; coloured pages fall between.
@@ -173,17 +174,20 @@ impl Theme {
                 roles: solid,
             };
         };
-        let space = parse_color(&self.backdrop.tint_color).unwrap_or(solid.panel);
-        let toward_space = Rgba {
-            a: SPACE_SHARE,
-            ..space
+        let [r, g, b] =
+            glass_color(&self.backdrop.tint_color, self.dark).map(|v| (v / 255.) as f32);
+        let a = if self.dark {
+            SPACE_SHARE_DARK
+        } else {
+            SPACE_SHARE_LIGHT
         };
+        let toward_space = Rgba { r, g, b, a };
         let tint = Rgba {
             a: share,
             ..over(toward_space, solid.panel)
         };
         let shades = glass_shades(self.dark);
-        let roles = self.roles_over(shades.map(|shade| over(tint, shade)), solid.panel);
+        let roles = self.roles_over(&shades.map(|shade| over(tint, shade)), solid.panel);
         // What's behind glass changes, so its second text also reads on a chosen row, and there's none fainter.
         let second = roles.text_second;
         let chosen = roles.ground.map(|under| over(roles.selected, under));

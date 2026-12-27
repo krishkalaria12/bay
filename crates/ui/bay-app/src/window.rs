@@ -869,6 +869,22 @@ impl BrowserWindow {
         ))
     }
 
+    /// This frame's look on its way to `theme`, where another page's color came into the window.
+    fn fade_page_color(&mut self, theme: Rc<Theme>, cx: &App) -> Rc<Theme> {
+        let space = self
+            .shell
+            .read(cx)
+            .store
+            .windows
+            .get(&self.id)
+            .map_or_else(String::new, |w| w.space_id.clone());
+        // Between two spaces the pager blends their looks.
+        let still = cx.reduce_motion() || self.motion.pager_offset().abs() > 0.001;
+        self.motion
+            .page_fade
+            .frame(&space, theme, crate::motion::now(), still)
+    }
+
     pub fn space_theme(&self, space: &str, window: &Window, cx: &App) -> Rc<Theme> {
         self.plain_theme(Some(space), window, cx)
     }
@@ -925,6 +941,7 @@ impl Render for BrowserWindow {
         // Sample once before deriving the backdrop, rows and footer for this frame.
         self.motion.pager.frame(crate::motion::now());
         let theme = self.theme(window, cx);
+        let theme = self.fade_page_color(theme, cx);
         bay_widgets::theme_tooltips(&theme, window, cx);
         let library_host = crate::library_host::host(&self.shell);
         crate::boosts::follow(&library_host, &self.id, &theme, cx);

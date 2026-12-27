@@ -123,18 +123,14 @@ pub fn extras(
         open = false;
     }
     let w = view.id.to_owned();
-    let roles = theme.roles(if theme.backdrop_plate {
-        Ground::Panel
-    } else {
-        Ground::Window
-    });
+    let (roles, plate) = theme.start_page_roles(Ground::Window);
     let button = over_page(div())
         .child(motion::probe(view.id, "personalize"))
         .absolute()
         .right(px(INSET))
         .bottom(px(INSET - GLYPH_DROP))
         .rounded(px(corner::CONTROL))
-        .when(theme.backdrop_plate, |d| d.bg(ink(roles.panel)))
+        .when_some(plate, |d, plate| d.bg(ink(plate)))
         .child(
             IconButton::new("personalize", "paintpalette", "Personalize", &roles)
                 .open(open)

@@ -7,18 +7,17 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use bay_theme::Theme;
-use bay_theme::design::Depth;
+use bay_theme::design::{Depth, rgb};
 use bay_theme::frame::{FrameGlass, GRAIN_SHARE};
 use bay_theme::surface::{GLASS_SHADOWS, GlassState};
+use bay_theme::{Theme, parse_color, smooth_stops};
 use gpui::{
     App, BackdropAppearance, Bounds, ColorSpace, Corners, InteractiveElement, IntoElement,
-    ParentElement, Pixels, RenderImage, RenderOnce, Rgba, Styled, VisualEffectBlending,
+    ParentElement, Pixels, RenderImage, RenderOnce, Styled, VisualEffectBlending,
     VisualEffectMaterial, VisualEffectState, Window, div, linear_color_stop, linear_gradient,
     liquid_glass, px, visual_effect,
 };
 
-use crate::color;
 use crate::ui::{box_shadow, ink, outside_shadows};
 
 /// Grain cells a tile holds on a side.
@@ -76,14 +75,48 @@ fn cover() -> gpui::Div {
     div().absolute().inset_0()
 }
 
-/// Two colours from the top to the foot.
-fn gradient([top, foot]: [Rgba; 2]) -> gpui::Background {
-    linear_gradient(
-        180.,
-        linear_color_stop(top, 0.),
-        linear_color_stop(foot, 1.),
-    )
-    .color_space(ColorSpace::Oklab)
+/// Parts a gradient through three colours is drawn in.
+const RUNS: usize = 8;
+
+/// A layer of three colours, at the top, halfway down and at the foot, with corners of `radius`. A gradient has two
+/// stops, so it's several, which meet on a pixel: where they're clear, a gap or an overlap would show as a line.
+fn gradient(colors: [bay_theme::Rgba; 3], radius: Pixels) -> gpui::Div {
+    let stops = smooth_stops::<{ RUNS + 1 }>(colors).map(ink);
+    let runs = gpui::canvas(
+        |_, _, _| (),
+        move |bounds: Bounds<Pixels>, (), window, _| {
+            let scale = window.scale_factor();
+            let edge = |at: usize| {
+                let y = (bounds.top() + bounds.size.height * (at as f32 / RUNS as f32)).as_f32();
+                match at {
+                    0 => bounds.top(),
+                    RUNS => bounds.bottom(),
+                    _ => px((y * scale).round() / scale),
+                }
+            };
+            for run in 0..RUNS {
+                let corner = |at_end: bool| if at_end { radius } else { px(0.) };
+                let (first, last) = (corner(run == 0), corner(run + 1 == RUNS));
+                let fill = linear_gradient(
+                    180.,
+                    linear_color_stop(stops[run], 0.),
+                    linear_color_stop(stops[run + 1], 1.),
+                )
+                .color_space(ColorSpace::Oklab);
+                let part = Bounds::from_corners(
+                    gpui::point(bounds.left(), edge(run)),
+                    gpui::point(bounds.right(), edge(run + 1)),
+                );
+                window.paint_quad(gpui::fill(part, fill).corner_radii(Corners {
+                    top_left: first,
+                    top_right: first,
+                    bottom_right: last,
+                    bottom_left: last,
+                }));
+            }
+        },
+    );
+    cover().child(runs.size_full())
 }
 
 /// What the frame's colors are over.
@@ -111,7 +144,8 @@ struct Floating {
 #[derive(IntoElement)]
 pub struct WindowBackdrop {
     ground: Ground,
-    solid: [Rgba; 2],
+    /// The top, halfway down and the foot.
+    solid: [bay_theme::Rgba; 3],
     grain: f32,
     dark: bool,
     corner: f32,
@@ -173,7 +207,12 @@ impl WindowBackdrop {
         };
         Self {
             ground,
-            solid: [color(&theme.window_tint[0]), color(&theme.window_tint[1])],
+            solid: [
+                &theme.window_tint[0],
+                &theme.window_middle,
+                &theme.window_tint[1],
+            ]
+            .map(|shade| parse_color(shade).unwrap_or(rgb(0))),
             grain: (theme.grain * share) as f32,
             dark: theme.dark,
             corner: 0.,
@@ -183,10 +222,12 @@ impl WindowBackdrop {
 
     /// Only the colour of the frame's top, for what's no taller than the tabs there.
     pub fn top(mut self) -> Self {
-        self.solid[1] = self.solid[0];
+        self.solid = [self.solid[0]; 3];
         match &mut self.ground {
             Ground::Solid => {}
-            Ground::Desktop(glass) | Ground::Page(glass, _) => glass.tint[1] = glass.tint[0],
+            Ground::Desktop(glass) | Ground::Page(glass, _) => {
+                glass.tint = [glass.tint[0]; 3];
+            }
         }
         self
     }
@@ -281,10 +322,10 @@ impl RenderOnce for WindowBackdrop {
         let tinted = |glass: FrameGlass| {
             [
                 cover().rounded(radius).bg(ink(glass.layer)),
-                cover().rounded(radius).bg(gradient(glass.tint.map(ink))),
+                gradient(glass.tint, radius),
             ]
         };
-        let solid = cover().rounded(radius).bg(gradient(self.solid));
+        let solid = gradient(self.solid, radius);
         let fill = match self.ground {
             Ground::Solid => solid.opacity(left).children(grain),
             Ground::Desktop(glass) => {

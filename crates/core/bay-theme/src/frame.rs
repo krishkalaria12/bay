@@ -3,12 +3,12 @@
 
 use crate::design::{TEXT_CONTRAST, contrast, gray, over};
 use crate::surface::glass_shades;
-use crate::tint::{BackdropTint, tint_share};
-use crate::{Rgba, Theme, parse_color};
+use crate::tint::{BackdropTint, glass_color, glass_share};
+use crate::{Rgba, Theme};
 
 /// How much of the layer covers the material: white in light and black in dark. More only where text needs it.
 const LAYER_LIGHT: f32 = 0.35;
-const LAYER_DARK: f32 = 0.40;
+const LAYER_DARK: f32 = 0.25;
 const LAYER_STEP: f32 = 0.05;
 /// The least of the layer on the part of the frame that slides out over a page, which keeps the page calm behind it.
 const LAYER_OVER_PAGE: f32 = 0.35;
@@ -39,24 +39,24 @@ fn layer_of(dark: bool, share: f32) -> Rgba {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct FrameGlass {
     pub layer: Rgba,
-    /// The space's colors, from the top to the foot.
-    pub tint: [Rgba; 2],
+    /// The space's colors: the top, halfway down and the foot.
+    pub tint: [Rgba; 3],
 }
 
 impl FrameGlass {
     fn new(tint: &BackdropTint, dark: bool, layer: f32) -> Self {
-        let a = tint_share(tint, dark) as f32;
+        let a = glass_share(tint) as f32;
         Self {
             layer: layer_of(dark, layer),
-            tint: [&tint.tint_color, &tint.tint_end].map(|color| Rgba {
-                a,
-                ..parse_color(color).unwrap_or(gray(0.5))
+            tint: [&tint.tint_color, &tint.tint_middle, &tint.tint_end].map(|color| {
+                let [r, g, b] = glass_color(color, dark).map(|v| (v / 255.) as f32);
+                Rgba { r, g, b, a }
             }),
         }
     }
 
     /// The frame's colors where the material is `behind`.
-    pub fn over(&self, behind: Rgba) -> [Rgba; 2] {
+    pub fn over(&self, behind: Rgba) -> [Rgba; 3] {
         let under = over(self.layer, behind);
         self.tint.map(|tint| over(tint, under))
     }
@@ -119,7 +119,7 @@ impl Theme {
     }
 
     /// The frame's colors where the desktop makes them hardest to read on.
-    pub(crate) fn frame_at_worst(&self) -> [Rgba; 2] {
+    pub(crate) fn frame_at_worst(&self) -> [Rgba; 3] {
         self.frame_glass().over(gray(self.frame_layer.behind))
     }
 }

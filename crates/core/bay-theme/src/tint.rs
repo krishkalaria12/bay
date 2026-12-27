@@ -1,6 +1,8 @@
 //! The window's tint (lib/windowTint.ts): a space's colour laid over the window's grey, and page colours fitted to
 //! the appearance.
 
+use crate::Rgba;
+
 /// AppKit makes the visual-effect fill opaque when inactive or Reduce Transparency is on.
 const TINT_LIGHTNESS: f64 = 0.25;
 const INACTIVE_FILL_DARK: [f64; 3] = [40.7, 33.1, 31.8];
@@ -12,17 +14,30 @@ const SOLID_FILL_LIGHT: [f64; 3] = [235.0, 235.0, 237.0];
 #[derive(Clone, Debug, PartialEq)]
 pub struct BackdropTint {
     pub tint_color: String,
+    /// Halfway down: a custom look's second colour of three, else between the other two.
+    pub tint_middle: String,
     /// The gradient's foot: a custom look's last colour, else the tint a little lighter.
     pub tint_end: String,
     pub tint_alpha: f64,
 }
 
+/// How much of a preset colour is in a window.
+pub(crate) const PRESET_ALPHA: f64 = 0.36;
+
 pub(crate) fn backdrop_tint(color: &str, neutral: bool) -> BackdropTint {
+    let tint_end = hex(lighten(rgb(color), TINT_LIGHTNESS));
     BackdropTint {
         tint_color: color.to_owned(),
-        tint_end: hex(lighten(rgb(color), TINT_LIGHTNESS)),
-        tint_alpha: if neutral { 0.12 } else { 0.36 },
+        tint_middle: between(color, &tint_end),
+        tint_end,
+        tint_alpha: if neutral { 0.12 } else { PRESET_ALPHA },
     }
+}
+
+/// The colour halfway between two, as a gradient has it.
+pub(crate) fn between(a: &str, b: &str) -> String {
+    let (a, b) = (oklab(rgb(a)), oklab(rgb(b)));
+    hex(from_oklab([0, 1, 2].map(|i| (a[i] + b[i]) / 2.0)))
 }
 
 pub(crate) fn rgb(hex: &str) -> [f64; 3] {
@@ -51,25 +66,63 @@ pub(crate) fn hex(c: [f64; 3]) -> String {
     format!("#{}{}{}", part(c[0]), part(c[1]), part(c[2]))
 }
 
-/// How much of its space's colour is in a window.
-pub(crate) fn tint_share(tint: &BackdropTint, dark: bool) -> f64 {
+/// How much of its space's colour is in a solid window.
+fn tint_share(tint: &BackdropTint, dark: bool) -> f64 {
     tint.tint_alpha * if dark { 0.5 } else { 0.75 }
 }
 
-/// The window's colours with nothing showing through: a solid window's, or glass's under a `layer` that thick.
-pub(crate) fn opaque_tint(tint: &BackdropTint, dark: bool, layer: Option<f32>) -> [String; 2] {
-    let a = tint_share(tint, dark);
+/// How much of its space's colour is in a glass window: more than in a solid one, or the desktop and the layer over it
+/// leave every space the same grey.
+pub(crate) fn glass_share(tint: &BackdropTint) -> f64 {
+    tint.tint_alpha * 1.15
+}
+
+/// A colour as glass shows it: the same hue, at a lightness the appearance's text reads on, and stronger, since the
+/// material greys it. Darker colours stay the darker ones, and a grey stays grey.
+pub(crate) fn glass_color(color: &str, dark: bool) -> [f64; 3] {
+    let [l, a, b] = oklab(rgb(color));
+    let (lightness, gain, most): (f64, f64, f64) = if dark {
+        (0.28 + 0.30 * l, 1.35, 0.16)
+    } else {
+        (0.70 + 0.24 * l, 1.20, 0.12)
+    };
+    let chroma = a.hypot(b);
+    let mut share = if chroma > 0.0 {
+        gain.min(most / chroma)
+    } else {
+        0.0
+    };
+    // The strongest that a screen has at that lightness.
+    for _ in 0..24 {
+        let shown = from_oklab([lightness, a * share, b * share]);
+        if shown.iter().all(|v| (-0.5..=255.5).contains(v)) {
+            break;
+        }
+        share *= 0.94;
+    }
+    from_oklab([lightness, a * share, b * share]).map(|v| v.clamp(0.0, 255.0))
+}
+
+/// The window's colours with nothing showing through, from the top through the middle to the foot: a solid window's, or
+/// glass's under a `layer` that thick.
+pub(crate) fn opaque_tint(tint: &BackdropTint, dark: bool, layer: Option<f32>) -> [String; 3] {
+    let a = match layer {
+        None => tint_share(tint, dark),
+        Some(_) => glass_share(tint),
+    };
     let under = match (layer.map(f64::from), dark) {
         (None, true) => SOLID_FILL_DARK,
         (None, false) => SOLID_FILL_LIGHT,
         (Some(layer), true) => INACTIVE_FILL_DARK.map(|f| (1.0 - layer) * f),
         (Some(layer), false) => INACTIVE_FILL_LIGHT.map(|f| layer * 255.0 + (1.0 - layer) * f),
     };
-    let over = |color: &str| {
-        let c = rgb(color);
+    [&tint.tint_color, &tint.tint_middle, &tint.tint_end].map(|color| {
+        let c = match layer {
+            None => rgb(color),
+            Some(_) => glass_color(color, dark),
+        };
         hex([0, 1, 2].map(|i| a * c[i] + (1.0 - a) * under[i]))
-    };
-    [over(&tint.tint_color), over(&tint.tint_end)]
+    })
 }
 
 /// A preset swatch's hue at Dia's saturation and lightness (grey for neutral).
@@ -108,6 +161,74 @@ pub(crate) fn page_tint(color: &str, dark: bool) -> String {
     }
     let [h, s, _] = hsl(rgb(color));
     hex(from_hsl(h, s.min(0.45), if dark { 0.14 } else { 0.92 }))
+}
+
+/// A page's colour on glass, or `None` for a black, white or grey page, which has none to give.
+pub(crate) fn glass_page_tint(color: &str) -> Option<String> {
+    const LEAST_CHROMA: f64 = 0.035;
+    let [_, a, b] = oklab(rgb(color));
+    (a.hypot(b) >= LEAST_CHROMA).then(|| color.to_owned())
+}
+
+/// Steps of a gradient through three colours: a curve drawn toward the middle one, since two straight runs that meet
+/// there show a band.
+pub fn smooth_stops<const N: usize>(stops: [Rgba; 3]) -> [Rgba; N] {
+    let alpha = stops.map(|c| f64::from(c.a));
+    let stops = stops.map(|c| oklab([c.r, c.g, c.b].map(|v| f64::from(v) * 255.0)));
+    std::array::from_fn(|step| {
+        let t = step as f64 / (N.max(2) - 1) as f64;
+        let weights = [(1.0 - t) * (1.0 - t), 2.0 * t * (1.0 - t), t * t];
+        let mix = |of: [f64; 3]| (0..3).map(|i| of[i] * weights[i]).sum::<f64>();
+        let shown = from_oklab([0, 1, 2].map(|i| mix(stops.map(|c| c[i]))));
+        let [r, g, b] = shown.map(|v| (v / 255.0).clamp(0.0, 1.0) as f32);
+        Rgba {
+            r,
+            g,
+            b,
+            a: mix(alpha) as f32,
+        }
+    })
+}
+
+/// A colour from 0 to 255 in OKLab, where equal steps look equal.
+fn oklab(c: [f64; 3]) -> [f64; 3] {
+    let [r, g, b] = c.map(|v| {
+        let v = v / 255.0;
+        if v <= 0.04045 {
+            v / 12.92
+        } else {
+            ((v + 0.055) / 1.055).powf(2.4)
+        }
+    });
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_994_9 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    [
+        0.210_454_255_3 * l + 0.793_617_785_0 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205_0 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766_0 * s,
+    ]
+}
+
+/// An OKLab colour from 0 to 255, outside that where no screen shows it.
+fn from_oklab([l, a, b]: [f64; 3]) -> [f64; 3] {
+    let cube = |v: f64| v * v * v;
+    let x = cube(l + 0.396_337_777_4 * a + 0.215_803_757_3 * b);
+    let y = cube(l - 0.105_561_345_8 * a - 0.063_854_172_8 * b);
+    let z = cube(l - 0.089_484_177_5 * a - 1.291_485_548_0 * b);
+    [
+        4.076_741_662_1 * x - 3.307_711_591_3 * y + 0.230_969_929_2 * z,
+        -1.268_438_004_6 * x + 2.609_757_401_1 * y - 0.341_319_396_5 * z,
+        -0.004_196_086_3 * x - 0.703_418_614_7 * y + 1.707_614_701_0 * z,
+    ]
+    .map(|v| {
+        255.0
+            * if v <= 0.003_130_8 {
+                12.92 * v
+            } else {
+                1.055 * v.powf(1.0 / 2.4) - 0.055
+            }
+    })
 }
 
 pub fn hsl([r, g, b]: [f64; 3]) -> [f64; 3] {

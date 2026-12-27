@@ -1,11 +1,12 @@
 //! The desktop app's look: its colour tokens in light and dark, each space's theme
-//! (a preset colour's, or its own gradient), the window's tint, a page's colour on a solid window, and high
+//! (a preset colour's, or its own gradient), the window's tint, a page's colour, and high
 //! contrast. Colours stay as the documents hold them ("#RRGGBBAA", "rgba(…)"); `color` reads them for GPUI.
 //! A theme is computed from its key, so a window's look is one string: "plum:dark", "custom|…:light:glass",
-//! "plum:dark@#202124", "…!contrast".
+//! "plum:dark@#202124", "plum:dark:glass@#1D9BF0", "…!contrast".
 
 mod color;
 pub mod design;
+pub mod fade;
 pub mod frame;
 pub mod look;
 pub mod surface;
@@ -19,8 +20,10 @@ use bay_state::model::Space;
 
 pub use color::{Rgba, parse_color};
 use frame::FrameLayer;
-pub use tint::{BackdropTint, from_hsl, hsl, is_light_color};
-use tint::{backdrop_tint, opaque_tint, page_tint, tint_for_hue};
+pub use tint::{BackdropTint, from_hsl, hsl, is_light_color, smooth_stops};
+use tint::{
+    PRESET_ALPHA, backdrop_tint, between, glass_page_tint, opaque_tint, page_tint, tint_for_hue,
+};
 
 /// A custom theme's own colours.
 #[derive(Clone, Debug, PartialEq)]
@@ -44,10 +47,14 @@ pub struct Theme {
     pub light_palette: Option<LightPalette>,
     pub backdrop: BackdropTint,
     frame_layer: FrameLayer,
-    /// What a solid window shows, or a glass one when inactive.
+    /// What a solid window shows, or a glass one when inactive: its top and its foot.
     pub window_tint: [String; 2],
-    /// Start-page controls need their own surface on glass or where the endpoints disagree.
+    /// The same, halfway down.
+    pub window_middle: String,
+    /// Start-page controls need a surface of their own: on a solid window whose colour doesn't suit the appearance.
     pub backdrop_plate: bool,
+    /// The page's colour in the window's, where it takes one.
+    pub page: Option<String>,
     /// Glass (Appearance › Window): the desktop shows through the window.
     pub glass: bool,
     /// Increase Contrast is on.
@@ -81,11 +88,52 @@ impl Theme {
         for (from, to) in self.window_tint.iter_mut().zip(&other.window_tint) {
             *from = mix_color(from, to);
         }
+        self.window_middle = mix_color(&self.window_middle, &other.window_middle);
+        self.backdrop.tint_middle =
+            mix_color(&self.backdrop.tint_middle, &other.backdrop.tint_middle);
         self.backdrop.tint_color = mix_color(&self.backdrop.tint_color, &other.backdrop.tint_color);
         self.backdrop.tint_end = mix_color(&self.backdrop.tint_end, &other.backdrop.tint_end);
         self.backdrop.tint_alpha += (other.backdrop.tint_alpha - self.backdrop.tint_alpha) * weight;
         self.frame_layer.blend(&other.frame_layer, weight as f32);
         self.grain += (other.grain - self.grain) * weight;
+    }
+
+    /// The same look with `backdrop` as its window's colours, over the light or dark material where it's glass.
+    fn framed(mut self, backdrop: BackdropTint, dark_material: bool) -> Self {
+        self.frame_layer = FrameLayer::new(&backdrop, self.dark, dark_material);
+        let layer = self.glass.then_some(self.frame_layer.share);
+        let [top, middle, foot] = opaque_tint(&backdrop, self.dark, layer);
+        self.window_tint = [top, foot];
+        self.window_middle = middle;
+        self.backdrop = backdrop;
+        if self.glass {
+            // Enough of a sheet to set the start page off from the frame, and the glass still shows.
+            self.card = s(if self.dark {
+                "rgba(18,18,18,0.26)"
+            } else {
+                "rgba(255,255,255,0.45)"
+            });
+        }
+        self
+    }
+
+    /// This look with a page's colour: a solid window is filled with it, and on glass it comes in at the top and runs
+    /// into the space's own at the foot, so the space still tells apart.
+    fn with_page(mut self, page: &str) -> Self {
+        self.page = Some(page.to_owned());
+        if !self.glass {
+            self.window_tint = [page.to_owned(), page.to_owned()];
+            page.clone_into(&mut self.window_middle);
+            return self;
+        }
+        let dark = self.dark;
+        let backdrop = BackdropTint {
+            tint_color: page.to_owned(),
+            tint_middle: between(page, &self.backdrop.tint_end),
+            tint_end: self.backdrop.tint_end.clone(),
+            tint_alpha: self.backdrop.tint_alpha.max(PRESET_ALPHA),
+        };
+        self.framed(backdrop, dark)
     }
 }
 
@@ -112,6 +160,8 @@ fn base(dark: bool) -> Theme {
             accent: s("#4A77D4"),
             light_palette: None,
             window_tint: [String::new(), String::new()],
+            window_middle: String::new(),
+            page: None,
             backdrop: empty_tint,
             frame_layer,
             glass: false,
@@ -133,6 +183,8 @@ fn base(dark: bool) -> Theme {
             accent: s("#6395FC"),
             light_palette: None,
             window_tint: [String::new(), String::new()],
+            window_middle: String::new(),
+            page: None,
             backdrop: empty_tint,
             frame_layer,
             glass: false,
@@ -288,19 +340,20 @@ fn custom_theme(key: &str) -> Theme {
         tint_alpha: 0.08 + 0.52 * intensity,
         ..backdrop_tint(&colors[0], false)
     };
-    if let [_, .., last] = colors.as_slice() {
+    if let [first, between_ends @ .., last] = colors.as_slice() {
         backdrop.tint_end = last.clone();
+        backdrop.tint_middle = match between_ends.get(between_ends.len() / 2) {
+            Some(middle) => middle.clone(),
+            None => between(first, last),
+        };
     }
-    let frame_layer = FrameLayer::new(&backdrop, dark, dark);
     Theme {
         light_palette: Some(LightPalette::Colors(colors)),
-        window_tint: opaque_tint(&backdrop, dark, (!solid).then_some(frame_layer.share)),
-        backdrop,
-        frame_layer,
         glass: !solid,
         grain: custom_grain(grain),
         ..base(dark)
     }
+    .framed(backdrop, dark)
 }
 
 fn preset_theme(key: &str) -> Theme {
@@ -308,28 +361,22 @@ fn preset_theme(key: &str) -> Theme {
     let color = parts.next().unwrap_or_default();
     let dark = parts.next() == Some("dark");
     let solid = parts.next() != Some("glass");
-    let (backdrop, dark, frame_layer) = if color == "incognito" {
-        let backdrop = backdrop_tint(INCOGNITO_TINT, true);
+    let (backdrop, dark, dark_material) = if color == "incognito" {
         // The app around it can be light, and then so is the material.
-        let layer = FrameLayer::new(&backdrop, true, false);
-        (backdrop, true, layer)
+        (backdrop_tint(INCOGNITO_TINT, true), true, false)
     } else {
         let spec = space_color(color);
         let neutral = color == "neutral";
         let tint = spec
             .tint
             .map_or_else(|| tint_for_hue(spec.swatch, neutral), str::to_owned);
-        let backdrop = backdrop_tint(&tint, neutral);
-        let layer = FrameLayer::new(&backdrop, dark, dark);
-        (backdrop, dark, layer)
+        (backdrop_tint(&tint, neutral), dark, dark)
     };
     Theme {
-        window_tint: opaque_tint(&backdrop, dark, (!solid).then_some(frame_layer.share)),
-        backdrop,
-        frame_layer,
         glass: !solid,
         ..base(dark)
     }
+    .framed(backdrop, dark_material)
 }
 
 /// High contrast: opaque text and icons, and no grain.
@@ -355,20 +402,15 @@ pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
     let mut theme = if let Some(own) = key.strip_suffix(CONTRAST) {
         contrasted(theme_for(own))
     } else if let Some(at) = key.find(SITE) {
-        // A solid window filled with its page's colour, its space's theme in the look that reads on it.
-        let page = key[at + 1..].to_owned();
-        Theme {
-            window_tint: [page.clone(), page],
-            ..theme_for(&key[..at])
-        }
+        theme_for(&key[..at]).with_page(&key[at + 1..])
     } else if key.starts_with(CUSTOM) {
         custom_theme(key)
     } else {
         preset_theme(key)
     };
-    // Sample once when a window look enters the cache. Glass can reveal arbitrary desktop imagery.
-    theme.backdrop_plate = theme.glass
-        || theme.window_tint.iter().any(|stop| {
+    // Sample once when a window look enters the cache. Text on glass is worked out for any desktop.
+    theme.backdrop_plate = !theme.glass
+        && theme.window_tint.iter().any(|stop| {
             let light = tint::luminance(stop);
             !light.is_finite()
                 || if theme.dark {
@@ -416,8 +458,9 @@ fn site_color(b: &Browser, window_id: &str, space_id: &str) -> Option<String> {
     ok.then(|| color[..7].to_ascii_uppercase())
 }
 
-/// A window's theme key for a space (its own by default): a solid one takes its page's colour, glass its space's. A
-/// space's own theme always shows; only a preset colour gives way to the page.
+/// A window's theme key for a space (its own by default), with its page's colour where the space takes it: a preset
+/// colour does unless it's told not to, a space's own theme only when it's told to. A solid window takes any page's; on
+/// glass a black, white or grey page leaves the space's own.
 pub fn theme_key(
     b: &Browser,
     window_id: Option<&str>,
@@ -463,13 +506,20 @@ pub fn theme_key(
         };
         let has_theme = theme.is_some_and(|t| !t.colors.is_empty());
         let follow = follow_site.unwrap_or(!has_theme);
-        let page_color = (w.is_some() && !glass && !look.contrast && follow)
+        let page_color = (w.is_some() && !look.contrast && follow)
             .then(|| site_color(b, id, space_id))
-            .flatten();
+            .flatten()
+            .and_then(|color| {
+                if glass {
+                    glass_page_tint(&color)
+                } else {
+                    Some(page_tint(&color, look.app_dark))
+                }
+            });
         let max_intensity = look.contrast.then_some(CONTRAST_INTENSITY);
         let key = theme_key_from_parts(color, theme, max_intensity, look.app_dark, glass);
         match page_color {
-            Some(c) => format!("{key}{SITE}{}", page_tint(&c, look.app_dark)),
+            Some(color) => format!("{key}{SITE}{color}"),
             None => key,
         }
     };
