@@ -6,7 +6,7 @@ use std::sync::Arc;
 use gpui::{App, Global, RenderImage};
 
 enum Thumbnail {
-    Loading,
+    Loading(Arc<()>),
     Failed,
     Ready(Arc<RenderImage>),
 }
@@ -27,16 +27,22 @@ pub fn file_there(path: &str, cx: &mut App) -> bool {
     there
 }
 
+/// A removed source must not repopulate the cache when its pending loads complete.
+pub fn forget(path: &str, cx: &mut App) {
+    cx.default_global::<Images>().0.remove(path);
+}
+
 pub fn get(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     if let Some(image) = cx.default_global::<Images>().0.get(path) {
         return match image {
             Thumbnail::Ready(image) => Some(image.clone()),
-            Thumbnail::Loading | Thumbnail::Failed => None,
+            Thumbnail::Loading(_) | Thumbnail::Failed => None,
         };
     }
+    let ticket = Arc::new(());
     cx.default_global::<Images>()
         .0
-        .insert(path.to_owned(), Thumbnail::Loading);
+        .insert(path.to_owned(), Thumbnail::Loading(ticket.clone()));
     let path = path.to_owned();
     let input = path.clone();
     let task = cx.background_executor().spawn(async move {
@@ -56,7 +62,12 @@ pub fn get(path: &str, cx: &mut App) -> Option<Arc<RenderImage>> {
     cx.spawn(async move |cx| {
         let image = task.await.map_or(Thumbnail::Failed, Thumbnail::Ready);
         cx.update(|cx| {
-            cx.default_global::<Images>().0.insert(path, image);
+            let images = &mut cx.default_global::<Images>().0;
+            if !matches!(images.get(&path), Some(Thumbnail::Loading(t)) if Arc::ptr_eq(&ticket, t))
+            {
+                return;
+            }
+            images.insert(path, image);
             cx.refresh_windows();
         });
     })

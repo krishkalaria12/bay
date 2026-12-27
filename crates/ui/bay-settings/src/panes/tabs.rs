@@ -59,6 +59,55 @@ pub(super) fn tabs(
             }
         },
     );
+    let input = bay_runtime::page_interactions::CHROMIUM_INPUT
+        .get()
+        .copied();
+    let unavailable = if input.is_none() {
+        "Open a Chromium page to check availability."
+    } else {
+        "This version of the Chromium engine does not support this feature."
+    };
+    let automatic = setting_on(host, "autoPictureInPicture", cx);
+    let float = if !automatic {
+        "Turn on Automatic Picture in Picture to float videos while scrolling."
+    } else if input == Some(true) {
+        "Float a playing video until it comes back into view."
+    } else if bay_platform::capabilities::CURRENT.webkit_pages {
+        "Available on supported WebKit pages. Float a playing video until it comes back into view."
+    } else {
+        unavailable
+    };
+    let option = |key: &'static str, title: Setting, description: &str, enabled: bool| {
+        if enabled {
+            setting_toggle(host, roles, key, title, Some(description), cx)
+        } else {
+            switch_row(
+                roles,
+                gpui::SharedString::from(format!("setting-{key}")),
+                title,
+                Some(description),
+                false,
+                false,
+                |_, _, _| {},
+            )
+        }
+    };
+    let scroll = option(
+        "scrollPictureInPicture",
+        Setting::ScrollPictureInPicture,
+        float,
+        automatic && (input == Some(true) || bay_platform::capabilities::CURRENT.webkit_pages),
+    );
+    let drag = option(
+        "rightDragNavigation",
+        Setting::RightDragNavigation,
+        if input == Some(true) {
+            "On Chromium pages, hold the right mouse button and drag left for Back or right for Forward. Press Escape to cancel."
+        } else {
+            unavailable
+        },
+        input == Some(true),
+    );
     out.extend([
         section_header(roles, "Tabs", None),
         group(
@@ -68,6 +117,8 @@ pub(super) fn tabs(
                 setting_toggle(host, roles, "unreadBadges", Setting::UnreadBadges, Some("For Gmail, Slack, Discord and other sites with a count in their title, also while asleep."), cx),
                 setting_toggle(host, roles, "tabReorderHaptics", Setting::TabReorderHaptics, None, cx),
                 setting_toggle(host, roles, "autoPictureInPicture", Setting::AutoPictureInPicture, Some("A video or call pops out when you leave its tab or window, and returns when you come back."), cx),
+                scroll,
+                drag,
                 setting_toggle(host, roles, "autoGroupMeetingTabs", Setting::AutoGroupMeetingTabs, None, cx),
                 page_row(roles, "previews", Some("Hover a folder, group or tab to see what\u{2019}s there."), Some(previews_on(host, cx)), cx),
             ],

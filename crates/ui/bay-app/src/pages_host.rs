@@ -46,6 +46,9 @@ impl PagesHost for ShellHost {
             _ => return None,
         })
     }
+    fn copy_folder_to_space(&self, window: &str, space: &str, folder: &str, cx: &mut App) {
+        crate::sidebar::space_copy::open(&self.0, window, space, Some(folder), cx);
+    }
     fn show_bookmark_dialog(&self, request: DialogRequest, cx: &mut App) {
         self.0.update(cx, |shell, cx| {
             shell.bookmark_dialog = Some(request);

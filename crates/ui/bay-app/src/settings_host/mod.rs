@@ -161,6 +161,24 @@ impl SettingsHost for ShellHost {
         crate::menu_bar::shortcut_list(b)
     }
 
+    fn pin_key_taken(&self, b: &Browser, combo: &bay_runtime::shortcuts::Combo) -> Option<String> {
+        crate::menu_bar::pin_key_taken(b, combo)
+    }
+
+    fn pin_shortcut_rejected(&self, b: &Browser, paused: bool) {
+        if b.ui
+            .focused_window_id
+            .as_deref()
+            .is_some_and(|w| crate::feature_metrics::counted(b, w))
+        {
+            let outcome = if paused { "paused" } else { "conflict" };
+            crate::telemetry::record(
+                "pin_shortcut_result",
+                serde_json::json!({"outcome":outcome}),
+            );
+        }
+    }
+
     fn little_bay_shortcut_taken(&self) -> bool {
         crate::little_bay::shortcut_taken()
     }

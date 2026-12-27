@@ -86,6 +86,9 @@ fn set(window_id: &str, open: bool, cx: &mut App) {
     p.ticket += 1;
     if p.open != open {
         p.open = open;
+        if open {
+            super::screenshots::refresh(cx);
+        }
         cx.refresh_windows();
     }
 }
@@ -124,7 +127,7 @@ pub fn close(window_id: &str, cx: &mut App) {
 }
 
 /// A file as a row that opens it.
-fn file_row(
+pub(super) fn file_row(
     id: String,
     name: &str,
     path: &str,
@@ -143,19 +146,19 @@ fn file_row(
         .justify_center()
         .when(!exists, |d| d.opacity(0.45))
         .child(picture);
-    ListRow::new(SharedString::from(id), name.to_owned(), roles)
+    ListRow::new(SharedString::from(id.clone()), name.to_owned(), roles)
         .lead(picture)
         .gone(!exists)
         .on_click(move |_, _, cx| {
             cx.stop_propagation();
-            if exists {
+            if exists && !bay_parts::downloads::was_dragged(&id) {
                 close(&w, cx);
                 bay_platform::files::open_with_feedback(&path, &w, "Couldn’t open file", cx);
             }
         })
 }
 
-fn thumbnail(path: &str, roles: &Roles, cx: &mut App) -> AnyElement {
+pub(super) fn thumbnail(path: &str, roles: &Roles, cx: &mut App) -> AnyElement {
     let color = ink(roles.icon);
     let photo = move || {
         Icon::new("photo")
@@ -225,7 +228,13 @@ pub fn preview(
             bay_runtime::new_tab::tab_layout(b, window_id) == "top",
         )
     };
-    let nothing = media.is_empty() && downloads.is_empty();
+    let screenshots = if open {
+        super::screenshots::rows(host, window_id, &r, SHOWN, cx)
+    } else {
+        Vec::new()
+    };
+    let nothing = media.is_empty() && downloads.is_empty() && screenshots.is_empty();
+    let show_screenshots = nothing && open && super::screenshots::enabled(cx);
     let (library_host, library_w) = (host.clone(), window_id.to_owned());
     let library = MenuRow::new("library-recent-all", "Open Library", &r)
         .role(gpui::Role::Button)
@@ -269,11 +278,16 @@ pub fn preview(
         .overflow_y_scroll()
         .p(px(space::LABEL))
         .children(error.map(|error| words(error.into())))
+        .children(part("Screenshots", screenshots))
         .children(part("Recent Media", media))
         .children(part("Recent Downloads", downloads))
         .when(nothing, |d| {
             d.child(words(
-                if types.media || types.downloads {
+                if show_screenshots && !types.media && !types.downloads {
+                    "No screenshots from the last 24 hours in the selected folder."
+                } else if show_screenshots {
+                    "Recent screenshots and other files you choose appear here."
+                } else if types.media || types.downloads {
                     "Saved images and finished downloads appear here."
                 } else {
                     "Right-click Library to choose what appears here."

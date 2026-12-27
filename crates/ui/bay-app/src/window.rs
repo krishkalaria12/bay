@@ -179,6 +179,7 @@ impl BrowserWindow {
             "switcher": self.switcher.as_ref().map(switcher::TabSwitcher::dev_state),
             "hover": self.sidebar.hover.as_ref().map(|h| format!("{:?}", h.target)),
             "findText": self.find_field.read(cx).text(),
+            "chromiumPageInput": bay_runtime::page_interactions::CHROMIUM_INPUT.get(),
             "replacement": self.replace_field.read(cx).text(),
         })
     }
@@ -252,6 +253,20 @@ impl BrowserWindow {
             |this, field, _: &TextChanged, _, cx| {
                 let query = field.read(cx).text().to_owned();
                 this.find_changed(query, cx);
+            },
+        )
+        .detach();
+        cx.subscribe_in(
+            &replace_field,
+            window,
+            |this, field, _: &TextChanged, _, cx| {
+                let Some(tab) = this.shown_find_tab(cx) else {
+                    return;
+                };
+                let replacement = field.read(cx).text().to_owned();
+                this.shell.update(cx, |shell, _| {
+                    shell.store.set_find(&tab, |f| f.replacement = replacement);
+                });
             },
         )
         .detach();
@@ -450,9 +465,18 @@ impl BrowserWindow {
             .as_ref()
             .and_then(|id| b.tabs.get(id))
             .is_some_and(|t| t.url.is_empty());
-        let find = active
+        let target = shell.find_target(&self.id);
+        // A covered field is detached. Restore it on return even if the preview
+        // never requested Find and the parent's request number hasn't changed.
+        if self
+            .find_request
             .as_ref()
-            .and_then(|id| b.find.get(id).map(|f| (id.clone(), f.clone())));
+            .is_some_and(|(owner, _)| target != Some(owner.as_str()))
+        {
+            self.find_request = None;
+            self.outline = None;
+        }
+        let find = target.and_then(|id| b.find.get(id).map(|f| (id.to_owned(), f.clone())));
         if panel_open {
             self.bar_was_open = true;
             return;
@@ -463,8 +487,10 @@ impl BrowserWindow {
             && self.find_request.as_ref() != Some(&(tab.clone(), request))
         {
             let query = f.query.clone();
+            let replacement = f.replacement.clone();
             // Opened with a query (⌘E, ⌘G with nothing found yet): the page looks for it at once.
             if !query.is_empty()
+                && f.count.is_none()
                 && let Some(live) = shell.live(&tab)
             {
                 live.page().find(&query, true, false);
@@ -476,6 +502,8 @@ impl BrowserWindow {
             self.load_outline(&tab, cx);
             self.find_field
                 .update(cx, |field, cx| field.set_text(query, cx));
+            self.replace_field
+                .update(cx, |field, cx| field.set_text(replacement, cx));
             window.focus(&self.find_field.focus_handle(cx), cx);
             return;
         }
@@ -740,10 +768,10 @@ impl BrowserWindow {
     /// The shown page's keyboard focus, else the window's.
     pub fn focus_handle_for_page(&self, cx: &App) -> FocusHandle {
         let shell = self.shell.read(cx);
-        let tab = shell.store.active_tab_id(&self.id, None);
-        tab.and_then(|id| match shell.live(&id) {
+        let tab = shell.find_target(&self.id);
+        tab.and_then(|id| match shell.live(id) {
             Some(live) => Some(live.native.focus_handle(cx)),
-            None => self.pages.focus_handle(&id),
+            None => self.pages.focus_handle(id),
         })
         .unwrap_or_else(|| self.focus.clone())
     }

@@ -9,7 +9,7 @@ use crate::controls::{
     Choice, centered, group, search_field, section_header, set_setting, text_in,
 };
 use bay_runtime::shortcuts::{
-    self as keys, Combo, Filter, MenuShortcut, Overrides, effective, format_shortcut,
+    self as keys, Combo, Filter, MenuShortcut, Overrides, effective, format_shortcut, pins,
 };
 use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::Icon;
@@ -24,17 +24,88 @@ const CLEAR: f32 = 16.;
 
 /// The person's shortcuts, as the store has them.
 pub(super) fn overrides(host: &Host, cx: &App) -> Overrides {
-    keys::overrides_of(host.store(cx).settings.value("shortcuts"))
+    let b = host.store(cx);
+    let mut all = keys::overrides_of(b.settings.value("shortcuts"));
+    all.retain(|id, _| !id.starts_with(pins::PREFIX));
+    if pins::visible(b) {
+        all.extend(pins::saved(b));
+    }
+    all
 }
 
-fn save(host: &Host, overrides: &Overrides, cx: &mut App) {
-    set_setting(host, "shortcuts", keys::overrides_value(overrides), cx);
-}
-
-/// Sets an action's keys (None: back to its own).
 fn set_shortcut(host: &Host, id: &str, combo: Option<&Combo>, cx: &mut App) {
-    let next = keys::with_shortcut(&overrides(host, cx), id, combo);
-    save(host, &next, cx);
+    let pin = id.starts_with(pins::PREFIX);
+    let setting = if pin { pins::SETTING } else { "shortcuts" };
+    let current = keys::overrides_of(host.store(cx).settings.value(setting));
+    let next = keys::with_shortcut(&current, id, combo);
+    set_setting(host, setting, keys::overrides_value(&next), cx);
+}
+
+pub(super) fn actions(host: &Host, cx: &App) -> Vec<MenuShortcut> {
+    let b = host.store(cx);
+    let mut items = if pins::visible(b) {
+        pins::rows(b)
+    } else {
+        Vec::new()
+    };
+    items.extend(host.menu_shortcuts(b));
+    items
+}
+
+fn record_action(view: &mut SettingsWindow, item: MenuShortcut, cx: &mut Context<SettingsWindow>) {
+    view.pane_state.shortcut_error = None;
+    let target = RecordTarget::Action(item.id.clone());
+    start_recording(view, target, cx, move |view, combo, cx| {
+        let kept = keys::recorded(&item, combo);
+        save_action(view, &item, kept.as_ref(), cx);
+    });
+}
+
+fn save_action(
+    view: &mut SettingsWindow,
+    item: &MenuShortcut,
+    kept: Option<&Combo>,
+    cx: &mut Context<SettingsWindow>,
+) {
+    view.pane_state.shortcut_error = None;
+    if kept.is_none() && item.default_key.is_empty() {
+        return set_shortcut(&view.host, &item.id, None, cx);
+    }
+    let host = &view.host;
+    let b = host.store(cx);
+    let items = actions(host, cx);
+    let pin = item.id.starts_with(pins::PREFIX);
+    let proposed = keys::with_shortcut(&overrides(host, cx), &item.id, kept);
+    let combo = effective(item, &proposed);
+    let missing = pin && !items.iter().any(|i| i.id == item.id);
+    let problem = if missing {
+        Some("This pin is no longer available.".to_owned())
+    } else if let Some(other) = pins::conflict(&items, &proposed, item) {
+        Some(format!(
+            "Already used by {}. Choose another shortcut.",
+            other.title
+        ))
+    } else if pin && pins::reserved(&combo, cfg!(target_os = "macos")) {
+        Some(
+            if cfg!(target_os = "macos") {
+                "Use a Command shortcut that isn’t reserved for editing."
+            } else {
+                "Use a Ctrl shortcut that isn’t reserved for editing."
+            }
+            .to_owned(),
+        )
+    } else if pin {
+        host.pin_key_taken(b, &combo)
+            .map(|title| format!("Already used by {title}. Choose another shortcut."))
+    } else {
+        None
+    };
+    if let Some(problem) = problem {
+        host.pin_shortcut_rejected(b, missing);
+        view.pane_state.shortcut_error = Some((item.id.clone(), problem));
+        return;
+    }
+    set_shortcut(host, &item.id, kept, cx);
 }
 
 /// Starts recording for `target`: the next key pressed in the app is given to `done`, Escape alone stops.
@@ -235,10 +306,13 @@ fn action_row(
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
     let host = view.host.clone();
-    let (text, clash) = keys::row_description(items, overrides, item);
+    let (text, clash) = match &view.pane_state.shortcut_error {
+        Some((id, problem)) if id == &item.id => (Some(problem.clone()), true),
+        _ => keys::row_description(items, overrides, item),
+    };
     let mut controls = Vec::new();
     if overrides.contains_key(&item.id) {
-        let (host, id) = (host.clone(), item.id.clone());
+        let item = item.clone();
         controls.push(
             kit::icon_button(
                 format!("reset-{}", item.id),
@@ -247,25 +321,24 @@ fn action_row(
                 false,
                 roles,
             )
-            .on_click(move |_, _, cx| set_shortcut(&host, &id, None, cx))
+            .on_click(cx.listener(move |view, _, _, cx| {
+                save_action(view, &item, None, cx);
+            }))
             .into_any_element(),
         );
     }
     let target = RecordTarget::Action(item.id.clone());
     let recording = view.pane_state.recording(&target);
     let record = {
-        let (host, item) = (host.clone(), item.clone());
+        let item = item.clone();
         move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
-            let (host, item) = (host.clone(), item.clone());
-            start_recording(view, target.clone(), cx, move |_, combo, cx| {
-                let kept = keys::recorded(&item, combo);
-                set_shortcut(&host, &item.id, kept.as_ref(), cx);
-            });
+            record_action(view, item.clone(), cx);
         }
     };
     let clear = {
         let item = item.clone();
-        move |_: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
+        move |view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>| {
+            view.pane_state.shortcut_error = None;
             set_shortcut(&host, &item.id, keys::cleared(&item).as_ref(), cx);
         }
     };
@@ -305,7 +378,22 @@ pub(super) fn pane(
         .get_or_insert_with(|| kit::text_field("Search actions", "", cx))
         .clone();
     let host = view.host.clone();
-    let items = host.menu_shortcuts(host.store(cx));
+    let mut items = actions(&host, cx);
+    if let Some(id) = view.pane_state.assign_pin.take()
+        && let Some(item) = items
+            .iter()
+            .find(|item| item.id.strip_prefix(pins::PREFIX) == Some(id.as_str()))
+    {
+        view.pane_state.featured_pin = Some(item.id.clone());
+        view.scroll.set_offset(gpui::point(px(0.), px(0.)));
+        record_action(view, item.clone(), cx);
+    }
+    if let Some(id) = &view.pane_state.featured_pin
+        && let Some(at) = items.iter().position(|item| &item.id == id)
+    {
+        let first = items.remove(at);
+        items.insert(0, first);
+    }
     let overrides = overrides(&host, cx);
     let filter = view.pane_state.shortcut_filter;
     let typed = query.read(cx).text().to_owned();
@@ -338,7 +426,16 @@ pub(super) fn pane(
             kit::Kind::Normal,
             true,
             roles,
-            move |_, _, cx| save(&host, &Overrides::new(), cx),
+            cx.listener(move |view, _, _, cx| {
+                view.pane_state.shortcut_error = None;
+                let reset_pins = pins::visible(host.store(cx));
+                host.edit(cx, |b| {
+                    b.settings.set("shortcuts", serde_json::json!({}));
+                    if reset_pins {
+                        b.settings.set(pins::SETTING, serde_json::json!({}));
+                    }
+                });
+            }),
         )
     });
     let mut out = vec![
@@ -356,9 +453,6 @@ pub(super) fn pane(
             .child(filter_pop_up)
             .into_any_element(),
     ];
-    if shown.is_empty() {
-        out.push(Notice::empty("magnifyingglass", "No matches", roles).into_any_element());
-    }
     for menu in menus {
         out.push(section_header(roles, &menu, None));
         let rows = shown
@@ -367,6 +461,54 @@ pub(super) fn pane(
             .map(|item| action_row(view, &items, &overrides, item, roles, cx))
             .collect();
         out.push(group(roles, rows));
+    }
+    // Missing identities remain removable, but do not participate in conflict checks.
+    let paused = overrides
+        .keys()
+        .filter(|id| id.starts_with(pins::PREFIX) && !items.iter().any(|i| &i.id == *id))
+        .map(|id| MenuShortcut {
+            id: id.clone(),
+            title: "Missing pin".to_owned(),
+            path: vec!["Paused".to_owned()],
+            default_key: String::new(),
+            default_modifiers: Vec::new(),
+            remappable: false,
+        })
+        .collect::<Vec<_>>();
+    let paused = keys::shown(&paused, &overrides, &typed, filter);
+    if !paused.is_empty() {
+        out.push(section_header(
+            roles,
+            "Paused",
+            Some("These shortcuts are inactive until the original pin returns."),
+        ));
+        let rows = paused
+            .iter()
+            .map(|item| {
+                let host = host.clone();
+                let id = item.id.clone();
+                rich_row(
+                    roles,
+                    SharedString::from(format!(
+                        "Missing pin · {}",
+                        format_shortcut(&effective(item, &overrides))
+                    )),
+                    None,
+                    vec![kit::action(
+                        format!("remove-{id}"),
+                        "Remove",
+                        kit::Kind::Normal,
+                        true,
+                        roles,
+                        move |_, _, cx| set_shortcut(&host, &id, None, cx),
+                    )],
+                )
+            })
+            .collect();
+        out.push(group(roles, rows));
+    }
+    if shown.is_empty() && paused.is_empty() {
+        out.push(Notice::empty("magnifyingglass", "No matches", roles).into_any_element());
     }
     out
 }

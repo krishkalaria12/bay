@@ -764,6 +764,14 @@ impl SettingsWindow {
         ))
     }
 
+    /// A row menu opened Shortcuts. Start recording after the pane change resets its fields.
+    pub fn assign_pin_shortcut(&mut self, id: String, cx: &mut Context<Self>) {
+        self.pane_state.assign_pin = Some(id);
+        self.pane_state.shortcut_query = None;
+        self.pane_state.shortcut_filter = Default::default();
+        cx.notify();
+    }
+
     /// Where a link from outside Settings leads.
     fn arrive(&mut self, pane: &str, space: Option<&str>, cx: &mut Context<Self>) {
         match moved(pane).map(Found::Setting) {
@@ -979,6 +987,11 @@ impl Render for SettingsWindow {
             self.pane_state.asked_passkeys = false;
             self.pane_state.shortcut_query = None;
             self.pane_state.shortcut_filter = Default::default();
+            self.pane_state.featured_pin = None;
+            self.pane_state.shortcut_error = None;
+            if self.nav.pane != "shortcuts" {
+                self.pane_state.assign_pin = None;
+            }
             self.pane_state.hovered_field = None;
             self.awake_field
                 .update(cx, |field, cx| field.set_text("", cx));

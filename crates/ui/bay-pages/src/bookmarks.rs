@@ -249,6 +249,13 @@ impl BookmarksPage {
                 vec![
                     MenuItem::action("openAll", format!("Open All ({count})")),
                     MenuItem::action("openAllWindow", "Open All in New Window"),
+                    MenuItem::action("spaceCopy", "Copy to New Space…").enabled(
+                        self.host
+                            .store(cx)
+                            .windows
+                            .get(&self.window_id)
+                            .is_some_and(|w| !w.incognito && !w.is_small()),
+                    ),
                     MenuItem::separator(),
                     MenuItem::action("edit", "Rename…"),
                 ]
@@ -295,6 +302,11 @@ impl BookmarksPage {
                     }
                     Some("edit") => {
                         this.edit(Some(id), false, cx);
+                        None
+                    }
+                    Some("spaceCopy") => {
+                        this.host
+                            .copy_folder_to_space(&this.window_id, &space, id, cx);
                         None
                     }
                     Some("openAll") => {

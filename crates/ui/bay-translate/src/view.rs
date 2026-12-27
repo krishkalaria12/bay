@@ -10,6 +10,28 @@ use serde_json::json;
 
 use super::Host;
 
+pub(super) fn label(key: &str) -> String {
+    bay_runtime::translate::label(&super::default_target(), key)
+}
+
+fn always(browser: &bay_state::Browser, tab: &str) -> Option<(String, bool)> {
+    let (source, target, checked) = super::always_choice(browser, tab)?;
+    let title = label("translation.always")
+        .replace("{source}", &super::language_name(&source))
+        .replace("{target}", &super::language_name(&target));
+    Some((title, checked))
+}
+
+fn translate_to(browser: &bay_state::Browser, tab: &str) -> String {
+    if super::state(tab).needs_download {
+        return label("translation.download");
+    }
+    label("translation.toLanguage").replace(
+        "{target}",
+        &super::language_name(&super::target(browser, tab)),
+    )
+}
+
 pub fn button(host: impl FnOnce() -> Host, theme: &Theme, tab: &str) -> Option<AnyElement> {
     let state = super::state(tab);
     if !super::available() || !state.offered() {
@@ -18,11 +40,14 @@ pub fn button(host: impl FnOnce() -> Host, theme: &Theme, tab: &str) -> Option<A
     let translated = state.status != Status::Idle;
     let tip = if translated {
         format!(
-            "Show Original ({})",
+            "{} ({})",
+            label("translation.original"),
             super::language_name(state.source.as_deref().unwrap_or_default())
         )
+    } else if state.needs_download {
+        label("translation.download")
     } else {
-        "Translate This Page".to_owned()
+        label("pageMenu.translatePage")
     };
     let host = host();
     let (host1, tab1, host2, tab2) = (host.clone(), tab.to_owned(), host, tab.to_owned());
@@ -59,12 +84,9 @@ fn menu(host: &Host, tab: &str, window: &gpui::Window, cx: &mut App) {
         MenuItem::action(
             "toggle",
             if translated {
-                "Show Original".to_owned()
+                label("translation.original")
             } else {
-                format!(
-                    "Translate to {}",
-                    super::language_name(&super::default_target())
-                )
+                translate_to(host.store(cx), tab)
             },
         )
         .symbol(if translated {
@@ -72,24 +94,33 @@ fn menu(host: &Host, tab: &str, window: &gpui::Window, cx: &mut App) {
         } else {
             "translate"
         }),
-        MenuItem::action("choose", "Choose Another Language…").symbol("globe"),
+        MenuItem::action("choose", label("translation.another")).symbol("globe"),
     ];
-    if !bay_state::store::is_incognito_space(&t.space_id) {
-        items.extend([
-            MenuItem::separator(),
-            MenuItem::action("never", "Never Translate This Site")
-                .checked(never_translate_tab(host.store(cx), tab)),
-        ]);
+    let never = super::plan(host.store(cx), tab, "", None).excluded;
+    items.push(MenuItem::separator());
+    if let Some((title, checked)) = always(host.store(cx), tab) {
+        items.push(MenuItem::action("always", title).checked(checked));
     }
+    items.push(
+        MenuItem::action("never", label("translation.never"))
+            .checked(never)
+            .enabled(
+                !super::private(host.store(cx), tab) || !never_translate_tab(host.store(cx), tab),
+            ),
+    );
     // Parent on the clicked window; the stale check stays the tab's owner and URL.
+    let generation = super::generation(tab);
     let (window_id, original_url) = (t.window_id.clone(), t.url.clone());
     let origin = bay_platform::menus::MenuParent::capture(window);
-    // "Choose Another Language…" shows its list on the same window once the languages arrive.
+    // Show the language picker on the same window once the languages arrive.
     let follow_up = bay_platform::menus::MenuParent::capture(window);
     let (weak, tab) = (host.downgrade(), tab.to_owned());
     origin.show(items, cx, move |answer, cx| {
         let Ok(choice) = answer else { return };
         let Some(host) = weak() else { return };
+        if super::generation(&tab) != generation {
+            return;
+        }
         if !host
             .store(cx)
             .tabs
@@ -102,9 +133,8 @@ fn menu(host: &Host, tab: &str, window: &gpui::Window, cx: &mut App) {
         match choice.as_deref() {
             Some("toggle") => super::toggle(host, tab, cx),
             Some("choose") => choose(host, tab, follow_up, cx),
-            Some("never") => {
-                super::set_never(host, tab, !never_translate_tab(host.store(cx), tab), cx)
-            }
+            Some("always") => super::set_always(host, tab, cx),
+            Some("never") => super::set_never(host, tab, !never, cx),
             _ => {}
         }
     });
@@ -114,6 +144,7 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
     let Some(t) = host.store(cx).tabs.get(tab) else {
         return;
     };
+    let generation = super::generation(tab);
     let (window_id, original_url) = (t.window_id.clone(), t.url.clone());
     let (weak, tab) = (host.downgrade(), tab.to_owned());
     cx.spawn(async move |cx| {
@@ -123,6 +154,9 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
         let languages = bay_runtime::translate::language_options(&ids, super::language_name);
         cx.update(|cx| {
             let Some(host) = weak() else { return };
+            if super::generation(&tab) != generation {
+                return;
+            }
             if !host
                 .store(cx)
                 .tabs
@@ -142,6 +176,9 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
             origin.show(items, cx, move |answer, cx| {
                 let Ok(Some(choice)) = answer else { return };
                 let Some(host) = weak() else { return };
+                if super::generation(&tab) != generation {
+                    return;
+                }
                 if host
                     .store(cx)
                     .tabs
@@ -158,7 +195,7 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
 
 pub fn rows(host: &Host, r: &Roles, tab: &str, cx: &App) -> Vec<AnyElement> {
     let s = super::state(tab);
-    let never = never_translate_tab(host.store(cx), tab);
+    let never = super::plan(host.store(cx), tab, "", None).excluded;
     if !super::available() || (!s.offered() && !never) {
         return Vec::new();
     }
@@ -167,14 +204,12 @@ pub fn rows(host: &Host, r: &Roles, tab: &str, cx: &App) -> Vec<AnyElement> {
         let translated = s.status != Status::Idle;
         let title = if translated {
             format!(
-                "Show Original ({})",
+                "{} ({})",
+                label("translation.original"),
                 super::language_name(s.source.as_deref().unwrap_or_default())
             )
         } else {
-            format!(
-                "Translate to {}",
-                super::language_name(&super::default_target())
-            )
+            translate_to(host.store(cx), tab)
         };
         let (host1, tab1, host2, tab2) =
             (host.clone(), tab.to_owned(), host.clone(), tab.to_owned());
@@ -192,7 +227,7 @@ pub fn rows(host: &Host, r: &Roles, tab: &str, cx: &App) -> Vec<AnyElement> {
                 .into_any_element(),
         );
         rows.push(
-            MenuRow::new("site-translate-language", "Choose Another Language…", r)
+            MenuRow::new("site-translate-language", label("translation.another"), r)
                 .icon("globe")
                 .on_click(move |_, window, cx| {
                     let origin = bay_platform::menus::MenuParent::capture(window);
@@ -202,31 +237,38 @@ pub fn rows(host: &Host, r: &Roles, tab: &str, cx: &App) -> Vec<AnyElement> {
                 .into_any_element(),
         );
     }
-    if host
-        .store(cx)
-        .tabs
-        .get(tab)
-        .is_some_and(|t| !bay_state::store::is_incognito_space(&t.space_id))
-    {
+    if let Some((title, checked)) = always(host.store(cx), tab) {
         let (host, tab) = (host.clone(), tab.to_owned());
         rows.push(
-            MenuRow::new("site-never-translate", "Never translate this site", r)
-                .icon("nosign")
+            MenuRow::new("site-always-translate", title.clone(), r)
+                .icon("translate")
                 .control(
-                    Switch::new(
-                        "site-never-translate-toggle",
-                        "Never translate this site",
-                        never,
-                        r,
-                    )
-                    .on_click(move |_, _, cx| {
-                        cx.stop_propagation();
-                        super::set_never(&host, &tab, !never, cx);
-                    }),
+                    Switch::new("site-always-translate-toggle", title, checked, r).on_click(
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            super::set_always(&host, &tab, cx);
+                        },
+                    ),
                 )
                 .into_any_element(),
         );
     }
+    let inherited = super::private(host.store(cx), tab) && never_translate_tab(host.store(cx), tab);
+    let (host, tab) = (host.clone(), tab.to_owned());
+    let title = label("translation.never");
+    rows.push(
+        MenuRow::new("site-never-translate", title.clone(), r)
+            .icon("nosign")
+            .control(
+                Switch::new("site-never-translate-toggle", title, never, r)
+                    .disabled(inherited)
+                    .on_click(move |_, _, cx| {
+                        cx.stop_propagation();
+                        super::set_never(&host, &tab, !never, cx);
+                    }),
+            )
+            .into_any_element(),
+    );
     rows.push(separator(r).into_any_element());
     rows
 }

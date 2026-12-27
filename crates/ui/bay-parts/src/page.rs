@@ -29,6 +29,7 @@ pub trait PagesHost: AppHost {
         window: &mut Window,
         cx: &mut App,
     ) -> Option<AnyView>;
+    fn copy_folder_to_space(&self, window: &str, space: &str, folder: &str, cx: &mut App);
     fn show_bookmark_dialog(&self, request: DialogRequest, cx: &mut App);
     fn close_bookmark_dialog(&self, request: &DialogRequest, cx: &mut App);
     fn clear_reading(&self, space: &str, cx: &App);

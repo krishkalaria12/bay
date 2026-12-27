@@ -41,6 +41,9 @@ pub struct EngineRuleSheet {
 pub struct PaneState {
     pub shortcut_query: Option<Entity<TextInput>>,
     pub shortcut_filter: Filter,
+    pub assign_pin: Option<String>,
+    pub featured_pin: Option<String>,
+    pub shortcut_error: Option<(String, String)>,
     pub recording: Option<Recording>,
     /// The shortcut field the pointer is over (its Remove button shows).
     pub hovered_field: Option<String>,

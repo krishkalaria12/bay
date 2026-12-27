@@ -22,10 +22,26 @@ pub trait TranslateHost: AppHost {
 
 pub type Host = std::rc::Rc<dyn TranslateHost>;
 
+#[derive(PartialEq)]
+enum RuleDecision {
+    // Automatic matching has finished or the person took over.
+    Done,
+    Applied,
+}
+
+struct Request {
+    generation: u64,
+    space: String,
+    private: bool,
+}
+
 #[derive(Default)]
 struct State {
     tabs: Translations,
-    requests: HashMap<String, u64>,
+    requests: HashMap<String, Request>,
+    private_rules: HashMap<String, model::TranslationRules>,
+    // Repeated navigation reports must not undo Show Original.
+    decided: HashMap<String, RuleDecision>,
     seq: u64,
     progress: model::ProgressToasts,
     #[cfg(debug_assertions)]
@@ -108,62 +124,239 @@ async fn language(sample: &Sample) -> Option<String> {
     sample.language(detected.as_str())
 }
 
-fn request(tab: &str, cx: &mut App) -> u64 {
+fn request(host: &Host, tab: &str, cx: &mut App) -> u64 {
     hide_progress(STATE.with_borrow_mut(|s| s.progress.cancel(tab)), cx);
+    let browser = host.store(cx);
     STATE.with_borrow_mut(|s| {
         s.seq += 1;
-        s.requests.insert(tab.to_owned(), s.seq);
+        if let Some(t) = browser.tabs.get(tab) {
+            s.requests.insert(
+                tab.to_owned(),
+                Request {
+                    generation: s.seq,
+                    space: t.space_id.clone(),
+                    private: private(browser, tab),
+                },
+            );
+        }
         s.seq
     })
 }
 
-fn current(tab: &str, generation: u64) -> bool {
-    STATE.with_borrow(|s| s.requests.get(tab) == Some(&generation))
+fn generation(tab: &str) -> Option<u64> {
+    STATE.with_borrow(|s| s.requests.get(tab).map(|r| r.generation))
 }
 
-/// Reads the language after a load finishes, ignoring a reply from an older URL or translation request.
+fn current(tab: &str, expected: u64) -> bool {
+    generation(tab) == Some(expected)
+}
+
+fn private(browser: &bay_state::Browser, tab: &str) -> bool {
+    browser.tabs.get(tab).is_none_or(|t| {
+        bay_state::store::is_incognito_space(&t.space_id)
+            || browser
+                .windows
+                .get(&t.window_id)
+                .is_none_or(|w| w.incognito)
+    })
+}
+
+fn rules(browser: &bay_state::Browser, tab: &str) -> model::TranslationRules {
+    let Some(t) = browser.tabs.get(tab) else {
+        return Default::default();
+    };
+    let mut rules = if private(browser, tab) {
+        STATE.with_borrow(|s| s.private_rules.get(tab).cloned().unwrap_or_default())
+    } else {
+        model::space_rules(browser, &t.space_id)
+    };
+    // Keep existing per-space exceptions, including the default space's private-window policy.
+    if model::never_translate_tab(browser, tab) {
+        rules.set_excluded(&t.url, true);
+    }
+    rules
+}
+
+fn plan(
+    browser: &bay_state::Browser,
+    tab: &str,
+    source: &str,
+    installed: Option<&str>,
+) -> model::TranslationPlan {
+    let Some(t) = browser.tabs.get(tab) else {
+        return Default::default();
+    };
+    rules(browser, tab).plan(&t.url, source, installed)
+}
+
+/// Offer a new rule only after a successful write. An existing choice can
+/// still be removed after its language pack has been uninstalled.
+fn always_choice(browser: &bay_state::Browser, tab: &str) -> Option<(String, String, bool)> {
+    let s = state(tab);
+    let source = s.source?;
+    let choice = plan(browser, tab, &source, None);
+    if choice.excluded {
+        return None;
+    }
+    let target = match s.status {
+        Status::Translated => model::base_language(&s.target?),
+        Status::Idle => choice.target.clone()?,
+        Status::Translating => return None,
+    };
+    let checked = choice.target.as_ref() == Some(&target);
+    Some((source, target, checked))
+}
+
+fn set_always(host: &Host, tab: &str, cx: &mut App) {
+    let browser = host.store(cx);
+    let Some(t) = browser.tabs.get(tab) else {
+        return;
+    };
+    let Some((source, target, checked)) = always_choice(browser, tab) else {
+        return;
+    };
+    let enabled = !checked;
+    let mut choices = rules(browser, tab);
+    if private(browser, tab) {
+        STATE.with_borrow_mut(|s| {
+            s.private_rules
+                .entry(tab.to_owned())
+                .or_default()
+                .set_pair(&source, &target, enabled);
+        });
+    } else if choices.set_pair(&source, &target, enabled) {
+        let space = t.space_id.clone();
+        host.edit(cx, |b| model::save_pairs(b, &space, &choices));
+    }
+    if state(tab).status == Status::Idle {
+        STATE.with_borrow_mut(|s| s.decided.remove(tab));
+        detect(host, tab, cx);
+    }
+    cx.refresh_windows();
+}
+
+fn target(browser: &bay_state::Browser, tab: &str) -> String {
+    plan(
+        browser,
+        tab,
+        state(tab).source.as_deref().unwrap_or_default(),
+        None,
+    )
+    .target
+    .unwrap_or_else(default_target)
+}
+
+fn period(host: &Host, tab: &str, cx: &App) -> Option<u64> {
+    host.sharing_period()
+        .filter(|_| !private(host.store(cx), tab))
+}
+
+/// One probe per document. Recheck the URL, request generation and current rules after
+/// language detection and the provider's availability query, including on wake.
 pub fn detect(host: &Host, tab: &str, cx: &mut App) {
-    if !available() {
+    if !available()
+        || host
+            .store(cx)
+            .live
+            .get(tab)
+            .is_some_and(|live| live.is_loading)
+        || STATE.with_borrow(|s| s.decided.contains_key(tab))
+    {
         return;
     }
     let Some(url) = host.store(cx).tabs.get(tab).map(|t| t.url.clone()) else {
         return;
     };
-    STATE.with_borrow_mut(|s| s.tabs.retain(|id| host.store(cx).tabs.contains_key(id)));
+    let generation = request(host, tab, cx);
+    let period = period(host, tab, cx);
     if model::site_of(&url).is_empty() {
+        STATE.with_borrow_mut(|s| s.tabs.clear(tab));
+        return;
+    }
+    if plan(host.store(cx), tab, "", None).excluded {
         STATE.with_borrow_mut(|s| {
             s.tabs.clear(tab);
-            s.requests.remove(tab);
+            s.decided.insert(tab.to_owned(), RuleDecision::Done);
         });
+        host.finished(
+            period,
+            bay_host::FeatureOutcome::TranslationRule("excluded"),
+        );
+        cx.refresh_windows();
         return;
     }
     let (host, tab) = (host.clone(), tab.to_owned());
-    let generation = STATE.with_borrow(|s| s.requests.get(&tab).copied());
     cx.spawn(async move |cx| {
-        let Some(value) = page(&host, &tab, "sample", &[], cx).await else {
+        if !current(&tab, generation) {
+            return;
+        }
+        let probe = generation.to_string();
+        let Some(value) = page(&host, &tab, "sample", &[json!(probe), json!(url)], cx).await else {
             return;
         };
         let Some(sample) = Sample::parse(&value) else {
             return;
         };
         let found = language(&sample).await;
-        let mut source = model::source_language(found.as_deref(), &user_languages());
-        if let Some(from) = &source {
-            let status = pair_status(from, &default_target()).await;
-            if status == "unsupported" {
+        if !current(&tab, generation) {
+            return;
+        }
+        let from = found.as_deref().unwrap_or_default();
+        let saved = cx
+            .update(|cx| plan(host.store(cx), &tab, from, None))
+            .target;
+        let mut source = if saved.is_some() {
+            found.clone()
+        } else {
+            model::source_language(found.as_deref(), &user_languages())
+        };
+        let target = saved.clone().unwrap_or_else(default_target);
+        let status = if let Some(source_id) = &source {
+            let status = pair_status(source_id, &target).await;
+            if status == "unsupported" && saved.is_none() {
                 source = None;
             }
-        }
+            status
+        } else {
+            String::new()
+        };
         cx.update(|cx| {
-            if host.store(cx).tabs.get(&tab).is_none_or(|t| t.url != url)
-                || STATE.with_borrow(|s| s.requests.get(&tab).copied()) != generation
+            if !current(&tab, generation)
+                || host.store(cx).tabs.get(&tab).is_none_or(|t| t.url != url)
             {
                 return;
             }
-            if model::never_translate_tab(host.store(cx), &tab) {
+            let choice = plan(
+                host.store(cx),
+                &tab,
+                from,
+                (status == "installed").then_some(target.as_str()),
+            );
+            if choice.excluded {
                 source = None;
             }
-            STATE.with_borrow_mut(|s| s.tabs.detected(&tab, sample.active, source));
+            STATE.with_borrow_mut(|s| {
+                s.tabs.detected(&tab, sample.active, source);
+                s.tabs.needs_download(&tab, status == "supported");
+                if saved.is_some() {
+                    s.decided.insert(tab.clone(), RuleDecision::Done);
+                }
+            });
+            if saved.is_some() && !sample.active {
+                if choice.apply {
+                    start(&host, &tab, &target, Some((from.to_owned(), probe)), cx);
+                } else if choice.excluded {
+                    host.finished(
+                        period,
+                        bay_host::FeatureOutcome::TranslationRule("excluded"),
+                    );
+                } else if choice.target == saved {
+                    host.finished(
+                        period,
+                        bay_host::FeatureOutcome::TranslationRule("unsupported"),
+                    );
+                }
+            }
             cx.refresh_windows();
         });
     })
@@ -172,19 +365,33 @@ pub fn detect(host: &Host, tab: &str, cx: &mut App) {
 
 /// A navigation cancels work even on a reload to the same URL.
 pub fn loading(tab: &str, cx: &mut App) {
-    request(tab, cx);
-    STATE.with_borrow_mut(|s| s.tabs.clear(tab));
+    let progress = STATE.with_borrow_mut(|s| {
+        s.tabs.clear(tab);
+        s.requests.remove(tab);
+        s.decided.remove(tab);
+        s.progress.cancel(tab)
+    });
+    hide_progress(progress, cx);
 }
 
 pub fn follow(browser: &bay_state::Browser, cx: &mut App) {
-    let closed = STATE.with_borrow_mut(|s| s.progress.closed(|id| browser.tabs.contains_key(id)));
+    let closed = STATE.with_borrow_mut(|s| {
+        // Moving a tab can replace its profile without changing its ID or URL.
+        s.requests.retain(|id, request| {
+            browser.tabs.get(id).is_some_and(|t| {
+                t.space_id == request.space && private(browser, id) == request.private
+            })
+        });
+        let requests = &s.requests;
+        s.tabs.retain(|id| requests.contains_key(id));
+        s.decided.retain(|id, _| requests.contains_key(id));
+        s.private_rules
+            .retain(|id, _| browser.tabs.contains_key(id) && private(browser, id));
+        s.progress.closed(|id| requests.contains_key(id))
+    });
     for toast in closed {
         hide_progress(Some(toast), cx);
     }
-    STATE.with_borrow_mut(|s| {
-        s.tabs.retain(|id| browser.tabs.contains_key(id));
-        s.requests.retain(|id, _| browser.tabs.contains_key(id));
-    });
 }
 
 async fn pair_status(source: &str, target: &str) -> String {
@@ -209,8 +416,15 @@ fn toast(host: &Host, tab: &str, title: String, cx: &mut App) {
 
 /// Show Original cancels pending work before it puts the original text back.
 fn revert(host: &Host, tab: &str, quiet: bool, cx: &mut App) {
-    let generation = request(tab, cx);
+    let generation = request(host, tab, cx);
+    let automatic = STATE.with_borrow(|s| s.decided.get(tab) == Some(&RuleDecision::Applied));
     let before = STATE.with_borrow_mut(|s| s.tabs.revert(tab));
+    if !quiet && before.translated && automatic {
+        host.finished(
+            period(host, tab, cx),
+            bay_host::FeatureOutcome::TranslationRule("reverted"),
+        );
+    }
     if !quiet
         && before.translated
         && let Some(source) = before.source
@@ -240,7 +454,7 @@ fn hide_progress(progress: Option<model::ProgressToast>, cx: &mut App) {
 
 pub fn toggle(host: &Host, tab: &str, cx: &mut App) {
     if state(tab).status == Status::Idle {
-        translate(host, tab, &default_target(), cx);
+        translate(host, tab, &target(host.store(cx), tab), cx);
     } else {
         revert(host, tab, false, cx);
     }
@@ -251,21 +465,34 @@ fn set_never(host: &Host, tab: &str, on: bool, cx: &mut App) {
     let Some(t) = s.tabs.get(tab) else {
         return;
     };
-    let Some(sites) = model::never_translate_sites(
+    if private(s, tab) {
+        if model::never_translate_tab(s, tab) {
+            return;
+        }
+        STATE.with_borrow_mut(|state| {
+            state
+                .private_rules
+                .entry(tab.to_owned())
+                .or_default()
+                .set_excluded(&t.url, on);
+        });
+    } else if let Some(sites) = model::never_translate_sites(
         s.settings.value("neverTranslateSites"),
         &t.space_id,
         &t.url,
         on,
-    ) else {
+    ) {
+        host.edit(cx, |b| {
+            b.update_settings([("neverTranslateSites".to_owned(), sites)])
+        });
+    } else {
         return;
-    };
-    host.edit(cx, |b| {
-        b.update_settings([("neverTranslateSites".to_owned(), sites)])
-    });
+    }
     if on {
         revert(host, tab, true, cx);
         STATE.with_borrow_mut(|s| s.tabs.forget_source(tab));
     } else {
+        STATE.with_borrow_mut(|s| s.decided.remove(tab));
         detect(host, tab, cx);
     }
     cx.refresh_windows();
@@ -278,6 +505,7 @@ struct Job {
     target: String,
     generation: u64,
     started: Instant,
+    applied: bool,
 }
 
 async fn ours(host: &Host, job: &Job, cx: &mut AsyncApp) -> bool {
@@ -290,7 +518,12 @@ async fn ours(host: &Host, job: &Job, cx: &mut AsyncApp) -> bool {
             == Some(&job.token)
 }
 
-async fn drain(host: &Host, job: &Job, progress: bool, cx: &mut AsyncApp) -> Result<bool, String> {
+async fn drain(
+    host: &Host,
+    job: &mut Job,
+    progress: bool,
+    cx: &mut AsyncApp,
+) -> Result<bool, String> {
     loop {
         if !ours(host, job, cx).await {
             return Ok(false);
@@ -329,13 +562,12 @@ async fn drain(host: &Host, job: &Job, progress: bool, cx: &mut AsyncApp) -> Res
                     })
                     .collect()
             } else {
-                model::parse_blocks(
-                &bay_platform::services::answer(
+                let answer = bay_platform::services::answer(
                     "translate.blocks",
                     json!({ "source": job.source, "target": job.target, "blocks": batch.blocks() }),
                 )
-                .await,
-            )
+                .await;
+                model::parse_blocks(&answer)
             };
             let (mut results, loose) = batch.split(&translated);
             if !loose.is_empty() {
@@ -371,8 +603,10 @@ async fn drain(host: &Host, job: &Job, progress: bool, cx: &mut AsyncApp) -> Res
                     cx,
                 )
                 .await;
-                if applied != Some(json!(true)) {
-                    return Ok(false);
+                match applied {
+                    Some(Value::Bool(true)) => job.applied = true,
+                    Some(Value::Null) => {} // The site replaced every node in this batch.
+                    _ => return Ok(false),
                 }
             }
         }
@@ -410,6 +644,10 @@ async fn drain(host: &Host, job: &Job, progress: bool, cx: &mut AsyncApp) -> Res
 
 /// Starts a translation from the original document, then follows text added to it until it is replaced.
 fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
+    start(host, tab, target, None, cx);
+}
+
+fn start(host: &Host, tab: &str, target: &str, automatic: Option<(String, String)>, cx: &mut App) {
     if !available() {
         return;
     }
@@ -419,22 +657,17 @@ fn translate(host: &Host, tab: &str, target: &str, cx: &mut App) {
     if model::site_of(&url).is_empty() {
         return;
     }
-    let generation = request(tab, cx);
+    let generation = request(host, tab, cx);
     let window = host.store(cx).tabs[tab].window_id.clone();
     STATE.with_borrow_mut(|s| {
         s.tabs.revert(tab);
+        s.decided.insert(tab.to_owned(), RuleDecision::Done);
         s.progress.start(tab, &window, generation);
     });
-    let private = host
-        .store(cx)
-        .windows
-        .get(&window)
-        .is_none_or(|w| w.incognito);
-    // A private window's translations aren't counted.
-    let period = host.sharing_period().filter(|_| !private);
+    let period = period(host, tab, cx);
     let (host, tab, target) = (host.clone(), tab.to_owned(), target.to_owned());
     cx.spawn(async move |cx| {
-        let outcome = run(&host, &tab, &target, generation, period, cx).await;
+        let outcome = run(&host, &tab, &target, generation, period, automatic, cx).await;
         cx.update(|cx| {
             hide_progress(
                 STATE.with_borrow_mut(|s| s.progress.finish(&tab, generation)),
@@ -461,22 +694,31 @@ async fn run(
     target: &str,
     generation: u64,
     period: Option<u64>,
+    automatic: Option<(String, String)>,
     cx: &mut AsyncApp,
 ) -> Outcome {
     if !current(tab, generation) {
         return Outcome::Stopped;
     }
-    page(host, tab, "revert", &[], cx).await;
-    let sample = page(host, tab, "sample", &[], cx)
-        .await
-        .and_then(|v| Sample::parse(&v));
-    let source = if let Some(sample) = sample {
-        language(&sample).await
+    let auto = automatic.is_some();
+    let (source, probe) = if let Some(saved) = automatic {
+        saved
     } else {
-        None
-    };
-    let Some(source) = source else {
-        return Outcome::UnknownLanguage;
+        page(host, tab, "revert", &[], cx).await;
+        if !current(tab, generation) {
+            return Outcome::Stopped;
+        }
+        let probe = generation.to_string();
+        let Some(sample) = page(host, tab, "sample", &[json!(probe)], cx)
+            .await
+            .and_then(|v| Sample::parse(&v))
+        else {
+            return Outcome::UnknownLanguage;
+        };
+        let Some(source) = language(&sample).await else {
+            return Outcome::UnknownLanguage;
+        };
+        (source, probe)
     };
     if model::base_language(&source) == model::base_language(target) {
         return Outcome::SameLanguage {
@@ -487,13 +729,32 @@ async fn run(
     if !current(tab, generation) {
         return Outcome::Stopped;
     }
+    if auto {
+        let choice = cx.update(|cx| {
+            plan(
+                host.store(cx),
+                tab,
+                &source,
+                (status == "installed").then_some(target),
+            )
+        });
+        if !choice.apply {
+            let outcome = if choice.excluded {
+                "excluded"
+            } else {
+                "unsupported"
+            };
+            host.finished(period, bay_host::FeatureOutcome::TranslationRule(outcome));
+            return Outcome::Stopped;
+        }
+    }
     if status == "unsupported" {
         return Outcome::Unsupported {
             source,
             target: target.to_owned(),
         };
     }
-    if status == "supported" {
+    if !auto && status == "supported" {
         let answer = bay_platform::services::answer(
             "translate.prepare",
             json!({ "source": source, "target": target }),
@@ -510,24 +771,34 @@ async fn run(
     }
     let salt = cx.update(|cx| host.store(cx).now() as u64);
     let token = STATE.with_borrow_mut(|s| s.tabs.begin(tab, &source, target, salt));
-    let job = Job {
+    let mut job = Job {
         tab: tab.to_owned(),
         token,
         source,
         target: target.to_owned(),
         generation,
         started: Instant::now(),
+        applied: false,
     };
     cx.update(|cx| cx.refresh_windows());
-    if page(host, tab, "start", &[json!(job.token)], cx).await != Some(json!(true)) {
+    if page(host, tab, "start", &[json!(job.token), json!(probe)], cx).await != Some(json!(true)) {
         STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
         return Outcome::Failed {
             reason: "the page isn’t ready".to_owned(),
         };
     }
-    match drain(host, &job, true, cx).await {
-        Ok(true) => {}
-        result => {
+    loop {
+        let result = drain(host, &mut job, true, cx).await;
+        if result == Ok(true) {
+            if job.applied {
+                break;
+            }
+            // A page can start with no visible passages. Keep watching until
+            // one was actually written before offering a rule or reporting it.
+            cx.background_executor()
+                .timer(Duration::from_millis(model::FOLLOW_MS))
+                .await;
+        } else {
             if current(tab, generation) {
                 page(host, tab, "revert", &[], cx).await;
                 STATE.with_borrow_mut(|s| s.tabs.ended(tab, &job.token));
@@ -538,7 +809,18 @@ async fn run(
             };
         }
     }
-    STATE.with_borrow_mut(|s| s.tabs.translated(tab, &job.token));
+    if !current(tab, generation) {
+        return Outcome::Stopped;
+    }
+    STATE.with_borrow_mut(|s| {
+        s.tabs.translated(tab, &job.token);
+        if auto {
+            s.decided.insert(tab.to_owned(), RuleDecision::Applied);
+        }
+    });
+    if auto {
+        host.finished(period, bay_host::FeatureOutcome::TranslationRule("applied"));
+    }
     host.finished(period, bay_host::FeatureOutcome::Translated(true));
     cx.update(|cx| {
         hide_progress(
@@ -548,7 +830,7 @@ async fn run(
         toast(
             host,
             tab,
-            format!("Translated to {}", language_name(target)),
+            view::label("translation.translated").replace("{target}", &language_name(target)),
             cx,
         );
         cx.refresh_windows();
@@ -560,7 +842,7 @@ async fn run(
         if !current(tab, generation) {
             return Outcome::Stopped;
         }
-        if drain(host, &job, false, cx).await == Ok(true) {
+        if drain(host, &mut job, false, cx).await == Ok(true) {
             continue;
         }
         if ours(host, &job, cx).await {
@@ -577,6 +859,7 @@ pub fn dev(command: &Value, host: &Host, cx: &mut App) {
     let tab = text("tab");
     match text("do") {
         "fixture" if std::env::var_os("BAY_BACKGROUND").is_some() => {
+            request(host, tab, cx);
             let source = command["source"].as_str().unwrap_or("es");
             let target = command["target"].as_str().unwrap_or("en");
             STATE.with_borrow_mut(|s| {
@@ -614,6 +897,7 @@ pub fn dev(command: &Value, host: &Host, cx: &mut App) {
             cx,
         ),
         "revert" => revert(host, tab, false, cx),
+        "always" => set_always(host, tab, cx),
         "never" => set_never(
             host,
             tab,

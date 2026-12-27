@@ -88,6 +88,15 @@ function windowScreens({ ask, run, menu, keys }) {
     ["search-tabs", () => menu("searchTabs"), "Search Tabs", escape],
     ["find", () => menu("findInPage"), "Next match", escape],
     ["find-replace", () => menu("findAndReplace"), "Replace All", escape],
+    [
+      "peek-find",
+      () =>
+        start()
+          .then(() => run("openPeek", { from: "tab-0", url: "http://pages.example/Preview" }))
+          .then(() => menu("findInPage")),
+      "Next match",
+      () => escape().then(() => menu("closeTab")),
+    ],
     ["site-panel", site(), "This site", site()],
     ["zoom", site("zoom"), "Zoom: 100%", site("zoom")],
     ["new-menu", () => ask({ app: "newMenu", do: "toggle" }), "New Folder", () => ask({ app: "newMenu", do: "close" })],

@@ -6,6 +6,7 @@ use std::collections::BTreeMap;
 use std::rc::Rc;
 
 use bay_runtime::menu_lists::BookmarkMenus;
+use bay_runtime::shortcuts::{Combo, combo_id, pins};
 use bay_state::Browser;
 use bay_widgets::{MenuItem, MenuState};
 #[cfg(target_os = "macos")]
@@ -70,6 +71,7 @@ struct Dynamic {
     extensions: Vec<(String, String, String)>,
     /// The person's shortcuts (Settings › Shortcuts).
     shortcuts: bay_runtime::shortcuts::Overrides,
+    pins: Vec<(String, Combo)>,
 }
 
 /// The bookmark menus last built, with the space and the bookmarks revision they were built from.
@@ -131,6 +133,7 @@ impl Dynamic {
                 |id| crate::extensions::menu_bar_items_for_window(b, id),
             ),
             shortcuts: bay_runtime::shortcuts::overrides_of(b.settings.value("shortcuts")),
+            pins: pins::bindings(b, owner.or(b.ui.focused_window_id.as_deref())),
         }
     }
 }
@@ -156,6 +159,7 @@ impl Dynamic {
                 .eq(other.spaces.iter().map(|(id, name, _)| (id, name)))
             && self.extensions == other.extensions
             && self.shortcuts == other.shortcuts
+            && self.pins == other.pins
             && self.windows.len() == other.windows.len()
             && self
                 .windows
@@ -358,14 +362,40 @@ impl BarState {
         target: BarTarget<'_>,
     ) {
         if self.built.as_ref() != Some(&dynamic) {
+            // A paused chord is deliberately uninstalled, so count the transition here.
+            #[cfg(target_os = "macos")]
+            let front = true;
+            #[cfg(any(target_os = "windows", target_os = "linux"))]
+            let front = matches!(&target, BarTarget::Window(native)
+                if Some(native.id()) == b.ui.focused_window_id.as_deref());
+            if front
+                && pins::visible(b)
+                && let Some(previous) = self.built.as_ref()
+                && previous.pins != dynamic.pins
+                && let Some(saved) = b.settings.value(pins::SETTING)
+            {
+                for (id, _) in &previous.pins {
+                    if saved.get(id).is_some()
+                        && id
+                            .strip_prefix(pins::PREFIX)
+                            .is_some_and(|tab| pins::row(b, tab).is_none())
+                    {
+                        crate::telemetry::record(
+                            "pin_shortcut_result",
+                            serde_json::json!({"outcome":"paused"}),
+                        );
+                    }
+                }
+            }
             match &target {
                 #[cfg(target_os = "macos")]
                 BarTarget::Application(sender) => {
                     if !self.replace_history(&dynamic) {
                         let items = bar(&dynamic);
+                        let mut items = with_shortcuts(items, &dynamic.shortcuts);
+                        install_pins(&mut items, &dynamic.pins);
                         self.ids = command_ids(&items);
                         self.states.clear();
-                        let items = with_shortcuts(items, &dynamic.shortcuts);
                         let bookmarks_only = self
                             .built
                             .as_ref()
@@ -381,14 +411,16 @@ impl BarState {
                 #[cfg(any(target_os = "windows", target_os = "linux"))]
                 BarTarget::Window(native) => {
                     let items = bar(&dynamic);
-                    self.ids = command_ids(&items);
-                    self.states.clear();
-                    native.set(&native_items(
+                    let mut items = native_items(
                         items,
                         b.settings.value("shortcuts"),
                         cfg!(target_os = "linux"),
                         dynamic.small,
-                    ));
+                    );
+                    install_pins(&mut items, &dynamic.pins);
+                    self.ids = command_ids(&items);
+                    self.states.clear();
+                    native.set(&items);
                 }
             }
             self.built = Some(dynamic.clone());
@@ -1042,6 +1074,61 @@ fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
     items
 }
 
+/// Inspect the final menu, including alternate keys and dynamic Space commands
+/// omitted from the editable list. Existing actions always take precedence.
+fn taken(items: &[MenuItem], chord: &str) -> Option<String> {
+    for item in items {
+        if let Some(children) = &item.children {
+            if let Some(title) = taken(children, chord) {
+                return Some(title);
+            }
+        } else if !item.key.is_empty()
+            && combo_id(&Combo {
+                key: item.key.clone(),
+                modifiers: item.modifiers.clone(),
+            }) == chord
+        {
+            return Some(item.title.clone());
+        }
+    }
+    None
+}
+
+pub(crate) fn pin_key_taken(b: &Browser, combo: &Combo) -> Option<String> {
+    let dynamic = Dynamic::of(b, &mut None);
+    let items = bar(&dynamic);
+    #[cfg(target_os = "macos")]
+    let items = with_shortcuts(items, &dynamic.shortcuts);
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let items = native_items(
+        items,
+        b.settings.value("shortcuts"),
+        cfg!(target_os = "linux"),
+        false,
+    );
+    let chord = combo_id(combo);
+    if bay_runtime::links_pane::little_bay_combo(b.settings.value("littleBayShortcut"))
+        .is_some_and(|other| combo_id(&other) == chord)
+    {
+        return Some("Little Bay".into());
+    }
+    taken(&items, &chord)
+}
+
+fn install_pins(items: &mut [MenuItem], bindings: &[(String, Combo)]) {
+    for (id, combo) in bindings {
+        if taken(items, &combo_id(combo)).is_some() {
+            continue;
+        }
+        if let Some(children) = items.first_mut().and_then(|menu| menu.children.as_mut()) {
+            let mut item = cmd("Focus Pin", id).hidden();
+            item.key.clone_from(&combo.key);
+            item.modifiers.clone_from(&combo.modifiers);
+            children.push(item);
+        }
+    }
+}
+
 /// The bar's actions with their own keys, for Settings › Shortcuts (Menus.swift shortcutList).
 pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
     shortcut_list_for(
@@ -1141,8 +1228,6 @@ fn native_items(
     small: bool,
 ) -> Vec<MenuItem> {
     use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-
-    use bay_runtime::shortcuts::{Combo, combo_id};
 
     const MACOS_ONLY_SELECTORS: &[&str] = &[
         "orderFrontStandardAboutPanel:",
@@ -1432,6 +1517,21 @@ mod tests {
                 None => out.push(item),
             }
         }
+    }
+
+    #[test]
+    fn pin_shortcut_install_respects_hidden_menu_alternates() {
+        let mut menu = bar(&Dynamic::default());
+        install_pins(
+            &mut menu,
+            &[
+                ("focusPin|taken".into(), Combo::new(PAGE_DOWN, CTRL)),
+                ("focusPin|free".into(), Combo::new("8", CMD_OPT_SHIFT)),
+            ],
+        );
+        let ids = command_ids(&menu);
+        assert!(!ids.contains(&"focusPin|taken".to_owned()));
+        assert!(ids.contains(&"focusPin|free".to_owned()));
     }
 
     #[test]

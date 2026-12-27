@@ -1,4 +1,19 @@
 import AppKit
+import UniformTypeIdentifiers
+
+// Spotlight may not have indexed a new file yet, or indexing may be disabled
+// for the selected folder. Read the same metadata directly in that case.
+private func isScreenCapture(_ url: URL) -> Bool {
+  let key = "kMDItemIsScreenCapture"
+  if let flag = NSMetadataItem(url: url)?.value(forAttribute: key) as? Bool { return flag }
+  var buffer = [UInt8](repeating: 0, count: 512)
+  let count = buffer.withUnsafeMutableBytes { bytes in
+    getxattr(url.path, "com.apple.metadata:" + key, bytes.baseAddress, bytes.count, 0, XATTR_NOFOLLOW)
+  }
+  guard count > 0, let flag = try? PropertyListSerialization.propertyList(
+    from: Data(buffer.prefix(count)), options: [], format: nil) else { return false }
+  return (flag as? Bool) == true || (flag as? String) == "1"
+}
 
 /// Finder files in the sidebar (packages/desktop/macos/LocalFileAccess.swift): the access a drop or the file picker gave,
 /// the folders' entries and their changes, and files dragged out of a row.
@@ -8,6 +23,31 @@ func registerLocalFileServices() {
     MacServices.on(name) { args, reply in
       let (root, relative) = path(args)
       localFileQueue.async { reply(work(root, relative)) }
+    }
+  }
+  // Read only direct children of the folder selected in Library. Index lookups
+  // run on the file queue. A screenshot-like filename never qualifies by itself.
+  MacServices.on("localFiles.screenshots") { args, reply in
+    guard let root = args["root"] as? String, root.hasPrefix("/"), let since = args["since"] as? Double else {
+      return reply(nil)
+    }
+    localFileQueue.async {
+      let folder = URL(fileURLWithPath: root, isDirectory: true)
+      let keys: Set<URLResourceKey> = [.creationDateKey, .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey]
+      guard (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
+            let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+      else { return reply(nil) }
+      let rows: [[String: Any]] = files.compactMap { url in
+        guard let info = try? url.resourceValues(forKeys: keys),
+              info.isRegularFile == true, info.isSymbolicLink == false,
+              let created = info.creationDate?.timeIntervalSince1970, created * 1000 >= since,
+              info.contentType?.conforms(to: .image) == true,
+              isScreenCapture(url),
+              let attributes = try? FileManager.default.attributesOfItem(atPath: url.path),
+              let number = attributes[.systemFileNumber] as? NSNumber else { return nil }
+        return ["id": number.stringValue, "created": Int64(created * 1000), "path": url.path]
+      }
+      reply(rows)
     }
   }
   onQueue("localFiles.inspect") { LocalFileBookmarks.shared.inspect($0, $1) }

@@ -119,7 +119,14 @@ if (!window[KEY]) {
     watchedCount: 0,
     observer: null,
     visibility: null,
-    sample() {
+    sample(probe, address) {
+      if (address && address !== location.href) return null;
+      if (probe) {
+        // A same-document route change can leave an old translator installed.
+        if (this.active && this.probe !== probe) this.revert();
+        this.probe = probe;
+        this.address = location.href;
+      }
       const w = document.createTreeWalker(root(), NodeFilter.SHOW_TEXT);
       let text = "";
       for (let n = w.nextNode(), i = 0; n && text.length < 2500 && i < 20000; n = w.nextNode(), i++) if (eligible(n)) text += n.nodeValue.trim() + " ";
@@ -163,9 +170,11 @@ if (!window[KEY]) {
       for (let n = w.nextNode(); n; n = w.nextNode()) if (eligible(n) && !this.records.has(n) && blockOf(n.parentElement) === block) out.push(n);
       return out;
     },
-    start(token) {
+    start(token, probe) {
+      if (probe && (probe !== this.probe || location.href !== this.address)) return false;
       if (this.active) return this.token === token;
       this.active = true;
+      this.address = location.href.split("#")[0];
       this.token = token;
       this.visibility = new IntersectionObserver((entries) => {
         for (const e of entries) {
@@ -192,7 +201,7 @@ if (!window[KEY]) {
     },
     // Only for the translation that started here: a new document isn't translated behind your back.
     next(token, max, maxChars) {
-      if (!this.active || this.token !== token) return { passages: [], more: false, gone: true, done: 0, total: 0 };
+      if (!this.active || this.identity() !== token) return { passages: [], more: false, gone: true, done: 0, total: 0 };
       const passages = [];
       let chars = 0;
       while (this.queue.length && passages.length < max && chars < maxChars) {
@@ -216,7 +225,8 @@ if (!window[KEY]) {
       return { passages, more: this.queue.length > 0, gone: false, done: this.done, total: this.done + this.queue.length };
     },
     apply(results, token) {
-      if (!this.active || this.token !== token) return false;
+      if (!this.active || this.identity() !== token) return false;
+      let applied = false;
       for (const [id, text] of results) {
         const node = this.byId.get(id);
         this.byId.delete(id);
@@ -229,12 +239,13 @@ if (!window[KEY]) {
         const origTrail = rec.orig.match(/\s*$/)[0];
         rec.applied = (origLead || textLead) + body + (origTrail || textTrail);
         node.nodeValue = rec.applied;
+        applied = true;
       }
-      return true;
+      return applied ? true : null;
     },
     // The token this document's translation runs under. A document that was replaced has another one, or none.
     identity() {
-      return this.token;
+      return location.href.split("#")[0] === this.address ? this.token : null;
     },
     revert() {
       this.active = false;
@@ -265,29 +276,46 @@ pub fn translator_call(op: &str, args: &[Value]) -> String {
 
 // MARK: Languages and sites
 
-/// The language a page is written in, as the app writes it: "fr-CA" is "fr"; Chinese keeps its script.
-pub fn base_language(language: &str) -> String {
-    let mut parts = language.split(['-', '_']);
-    let lang = parts.next().unwrap_or_default().to_lowercase();
-    if lang == "zh" {
-        let traditional = parts
-            .next()
-            .is_some_and(|s| matches!(s.to_lowercase().as_str(), "hant" | "tw" | "hk" | "mo"));
-        return if traditional { "zh-Hant" } else { "zh-Hans" }.to_owned();
-    }
-    lang
+pub use bay_core::translation::{
+    TranslationPlan, TranslationRules, site_of, translation_language as base_language,
+};
+
+/// The desktop uses its system language. Keep the rule controls in the phone catalog.
+pub fn label(locale: &str, key: &str) -> String {
+    let locale = bay_core::i18n::match_locale(Some(locale.to_owned()));
+    bay_core::i18n::message(&locale, key).to_owned()
 }
 
-/// The site a page belongs to, for an http(s) page: its host without "www.".
-pub fn site_of(url: &str) -> String {
-    let Ok(parsed) = url::Url::parse(url) else {
-        return String::new();
-    };
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return String::new();
+pub const PAIRS: &str = "translationPairs";
+
+pub fn space_rules(browser: &bay_state::Browser, space: &str) -> TranslationRules {
+    TranslationRules {
+        pairs: browser
+            .settings
+            .value(PAIRS)
+            .and_then(|v| v.get(space))
+            .and_then(|v| serde_json::from_value(v.clone()).ok())
+            .unwrap_or_default(),
+        excluded_sites: Vec::new(),
     }
-    let host = parsed.host_str().unwrap_or_default();
-    host.strip_prefix("www.").unwrap_or(host).to_owned()
+}
+
+pub fn save_pairs(browser: &mut bay_state::Browser, space: &str, rules: &TranslationRules) {
+    if bay_state::store::is_incognito_space(space) {
+        return;
+    }
+    let mut all = browser
+        .settings
+        .value(PAIRS)
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    if rules.pairs.is_empty() {
+        all.remove(space);
+    } else {
+        all.insert(space.to_owned(), json!(rules.pairs));
+    }
+    browser.update_settings([(PAIRS.to_owned(), Value::Object(all))]);
 }
 
 /// Whose list of never-translated sites a space uses: a private window follows the default space's.
@@ -550,6 +578,7 @@ pub struct TranslateState {
     /// The language the page is in, when it's one to offer translating from.
     pub source: Option<String>,
     pub status: Status,
+    pub needs_download: bool,
     pub target: Option<String>,
     /// The token the running translation owns: a page translated again has another one.
     pub token: Option<String>,
@@ -649,6 +678,7 @@ impl Translations {
         *self.entry(tab_id) = TranslateState {
             source: Some(source.to_owned()),
             status: Status::Translating,
+            needs_download: false,
             target: Some(target.to_owned()),
             token: Some(token.clone()),
         };
@@ -707,6 +737,10 @@ impl Translations {
         }
     }
 
+    pub fn needs_download(&mut self, tab_id: &str, missing: bool) {
+        self.entry(tab_id).needs_download = missing;
+    }
+
     /// Forgets the tabs that closed.
     pub fn retain(&mut self, open: impl Fn(&str) -> bool) {
         self.states.retain(|id, _| open(id));
@@ -737,6 +771,21 @@ mod tests {
         browser.update_settings([("neverTranslateSites".into(), sites)]);
         assert!(never_translate_tab(&browser, &tab));
         assert!(!never_translate_tab(&browser, "missing"));
+    }
+
+    #[test]
+    fn translation_pairs_are_scoped_to_a_space_and_never_saved_for_private_tabs() {
+        let mut browser =
+            bay_state::Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let mut choices = TranslationRules::default();
+        choices.set_pair("es", "fr", true);
+        save_pairs(&mut browser, "work", &choices);
+        save_pairs(&mut browser, "incognito:1", &choices);
+        assert_eq!(space_rules(&browser, "work"), choices);
+        assert!(space_rules(&browser, "home").pairs.is_empty());
+        assert!(space_rules(&browser, "incognito:1").pairs.is_empty());
+        browser.settings.forget_space("work", "home");
+        assert!(space_rules(&browser, "work").pairs.is_empty());
     }
 
     #[test]

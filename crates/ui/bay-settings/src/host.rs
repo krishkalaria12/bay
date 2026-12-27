@@ -84,6 +84,8 @@ pub trait SettingsHost: bay_host::AppHost {
     fn kill_switches(&self) -> Vec<Active>;
     /// The menus' shortcuts, as Shortcuts lists them.
     fn menu_shortcuts(&self, b: &Browser) -> Vec<MenuShortcut>;
+    fn pin_key_taken(&self, b: &Browser, combo: &bay_runtime::shortcuts::Combo) -> Option<String>;
+    fn pin_shortcut_rejected(&self, b: &Browser, paused: bool);
     /// Another app holds Little Bay's shortcut.
     fn little_bay_shortcut_taken(&self) -> bool;
     /// The calendars the development fixture stands in with, in place of the Mac's.

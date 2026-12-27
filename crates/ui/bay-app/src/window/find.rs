@@ -35,9 +35,14 @@ pub(super) fn bind_keys(cx: &mut App) {
 
 impl BrowserWindow {
     pub(super) fn shown_find_tab(&self, cx: &App) -> Option<String> {
-        let b = &self.shell.read(cx).store;
-        b.active_tab_id(&self.id, None)
-            .filter(|id| b.find.get(id).is_some_and(|f| f.open))
+        let shell = self.shell.read(cx);
+        let id = shell.find_target(&self.id)?;
+        shell
+            .store
+            .find
+            .get(id)
+            .filter(|f| f.open)
+            .map(|_| id.to_owned())
     }
 
     /// The query changed: the page looks for it as it's typed.
@@ -45,15 +50,17 @@ impl BrowserWindow {
         let Some(tab) = self.shown_find_tab(cx) else {
             return;
         };
+        // A batch of edits can deliver multiple notifications for the same
+        // final field text. Repeating a search advances the engine's selection.
+        if self.shell.read(cx).store.find[&tab].query == query {
+            return;
+        }
         let shell = self.shell.clone();
         shell.update(cx, |shell, cx| {
-            let empty = query.is_empty();
             shell.store.set_find(&tab, |find| {
                 find.query.clone_from(&query);
-                if empty {
-                    find.count = None;
-                    find.active = 0;
-                }
+                find.count = None;
+                find.active = 0;
             });
             if let Some(live) = shell.live(&tab) {
                 live.page().find(&query, true, false);
@@ -79,11 +86,7 @@ impl BrowserWindow {
         self.let_go_of_find(tab, cx);
         let shell = self.shell.clone();
         shell.update(cx, |shell, cx| {
-            shell.store.set_find(tab, |find| {
-                find.open = false;
-                find.count = None;
-                find.active = 0;
-            });
+            shell.finish_find(tab);
             if let Some(live) = shell.live(tab) {
                 let native = live.native.clone();
                 window.focus(&native.focus_handle(cx), cx);
@@ -117,7 +120,7 @@ impl BrowserWindow {
             return;
         }
         let tab = tab.clone();
-        let active = b.active_tab_id(&self.id, None).as_ref() == Some(&tab);
+        let active = self.shell.read(cx).find_target(&self.id) == Some(&tab);
         self.let_go_of_find(&tab, cx);
         if active {
             window.focus(&self.focus_handle_for_page(cx), cx);
@@ -128,7 +131,9 @@ impl BrowserWindow {
     fn move_find(&self, tab: &str, cx: &mut Context<Self>) {
         update_store(&self.shell, cx, |b| {
             let at = b.now() as u64;
-            b.activate(tab, None);
+            if b.tabs.get(tab).is_some_and(|t| t.peek_of.is_none()) {
+                b.activate(tab, None);
+            }
             b.set_find(tab, |find| find.focus_request = Some(at));
         });
     }
@@ -148,7 +153,7 @@ impl BrowserWindow {
         let Some(live) = shell.live(tab) else {
             return;
         };
-        let replacement = self.replace_field.read(cx).text().to_owned();
+        let replacement = shell.store.find[tab].replacement.clone();
         let args = serde_json::to_string(&(query.clone(), replacement, all)).unwrap_or_default();
         let code = format!(
             "({})({})",
@@ -157,6 +162,7 @@ impl BrowserWindow {
         );
         let view = cx.entity().downgrade();
         let tab = tab.to_owned();
+        let stamp = live.document_stamp();
         let async_cx = cx.to_async();
         live.page().evaluate(&code, move |answer| {
             let result: Option<serde_json::Value> =
@@ -177,6 +183,15 @@ impl BrowserWindow {
                 all.then(|| format!("{count} replaced"))
             };
             let _ = view.update(&mut async_cx.clone(), |this, cx| {
+                let shell = this.shell.read(cx);
+                if this.shown_find_tab(cx).as_ref() != Some(&tab)
+                    || !shell
+                        .live(&tab)
+                        .is_some_and(|l| l.document_stamp() == stamp)
+                    || !shell.store.find.get(&tab).is_some_and(|f| f.query == query)
+                {
+                    return;
+                }
                 this.find_note = note.map(|note| (tab.clone(), note));
                 this.find_note_version += 1;
                 let version = this.find_note_version;
@@ -220,7 +235,16 @@ pub(crate) fn bar(
     window: &mut Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
-    let find = view.shell.read(cx).store.find.get(tab_id)?.clone();
+    let shell = view.shell.read(cx);
+    if shell
+        .store
+        .shown_peek(&view.id)
+        .is_some_and(|p| p.from_id == tab_id)
+        && !shell.pages_fullscreen(tab_id)
+    {
+        return None;
+    }
+    let find = shell.store.find.get(tab_id)?.clone();
     let open = find.open;
     let look = view.tools_look(theme);
     let r = look.roles;
@@ -303,7 +327,7 @@ pub(crate) fn bar(
         .child(buttons);
 
     let replace = find.replace.unwrap_or(false).then(|| {
-        let words = view.replace_field.read(cx).text().to_owned();
+        let words = find.replacement.clone();
         let words = field(
             &REPLACEMENT,
             &view.replace_field,

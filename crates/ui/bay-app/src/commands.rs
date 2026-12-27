@@ -33,6 +33,7 @@ const RUNS: &[&str] = &[
     "tabBack",
     "tabForward",
     "selectTab",
+    "focusPin",
     "selectLastTab",
     "moveTabDown",
     "moveTabUp",
@@ -204,6 +205,17 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         return;
     }
     let _command = crate::diagnostics::span("command");
+    if command == "focusPin" {
+        // Bypass the generic command trace: a binding contains a persistent tab ID.
+        if let (Some(window), Some(tab)) = (target.as_deref(), arg)
+            && bay_runtime::shortcuts::pins::public_window(&shell.store, window)
+        {
+            let focused = bay_runtime::shortcuts::pins::focus(&mut shell.store, window, tab);
+            let outcome = if focused { "focused" } else { "paused" };
+            crate::telemetry::record("pin_shortcut_result", json!({"outcome": outcome}));
+        }
+        return;
+    }
     if command == "copyLastFreeze" {
         return crate::diagnostics::copy_last(cx);
     }
@@ -367,18 +379,6 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             return;
         }
         "toggleOpenLinksInLittleBay" => return bay_runtime::little_bay::toggle_default(b),
-        "findQuery" => {
-            if let Some((tab, query)) = arg.and_then(|a| a.split_once('\u{1f}')) {
-                let at = b.now() as u64;
-                let q = query.to_owned();
-                b.set_find(tab, |find| {
-                    find.open = true;
-                    find.query = q;
-                    find.focus_request = Some(at);
-                });
-            }
-            return;
-        }
         "toggleFullUrl" => {
             let full = b
                 .settings
@@ -427,7 +427,20 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         }
         return;
     };
-    let tab_id = b.active_tab_id(&window_id, None);
+    let tab_id = if matches!(
+        command,
+        "findInPage"
+            | "findAndReplace"
+            | "findNext"
+            | "findPrevious"
+            | "useSelectionForFind"
+            | "jumpToSelection"
+    ) {
+        shell.find_target(&window_id).map(str::to_owned)
+    } else {
+        b.active_tab_id(&window_id, None)
+    };
+    let b = &mut shell.store;
     let tab = tab_id.as_ref().and_then(|id| b.tabs.get(id)).cloned();
     let page = tab.clone().filter(|t| !t.url.is_empty());
     match command {
@@ -484,16 +497,14 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             b.open_panel(&window_id, &url);
         }
         "closeTab" => {
-            let find_open = tab_id
-                .as_ref()
-                .and_then(|id| b.find.get(id))
-                .is_some_and(|f| f.open);
             if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) {
                 b.close_panel(&window_id);
-            } else if let Some(peek) = b.shown_peek(&window_id) {
+            } else if let Some(id) = shell.find_target(&window_id).map(str::to_owned)
+                && shell.store.find.get(&id).is_some_and(|f| f.open)
+            {
+                shell.finish_find(&id);
+            } else if let Some(peek) = shell.store.shown_peek(&window_id) {
                 crate::peek::dismiss(&window_id, &peek.tab_id, cx);
-            } else if let (true, Some(id)) = (find_open, &tab_id) {
-                b.set_find(id, |find| find.open = false);
             } else if let Some(id) = tab_id.clone() {
                 shell.close_tab(&id, cx);
             }
@@ -625,11 +636,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         "useSelectionForFind" => {
             if let (Some(t), Some(live)) = (&page, page.as_ref().and_then(|t| shell.live(&t.id))) {
                 let tab = t.id.clone();
+                let stamp = live.document_stamp();
                 let to = shell.queue();
                 live.page().evaluate("post('result', JSON.stringify(String(getSelection() || '').trim().slice(0, 500)))", move |answer| {
                     let query: String = answer.and_then(|a| serde_json::from_str(&a).ok()).unwrap_or_default();
                     if !query.is_empty() {
-                        let _ = to.unbounded_send(crate::app::Inbound::Menu(format!("findQuery|{tab}\u{1f}{query}")));
+                        let _ = to.unbounded_send(crate::app::Inbound::FindSelection { window: window_id, tab, stamp, query });
                     }
                 });
             }
@@ -975,6 +987,7 @@ fn states_in(
                 "closeTab" | "togglePin" | "togglePinRow" | "duplicateTab" | "moveTabDown"
                 | "moveTabUp" | "moveTabToWindow" => tab.is_some(),
                 "moveTabToSpace" => tab.is_some() && main,
+                "focusPin" => main,
                 "nextSpace" | "previousSpace" | "switchSpace" | "showSpaceOverview" => main,
                 "closeWindow" | "toggleSidebar" | "nextTab" | "previousTab" | "selectTab"
                 | "selectLastTab" | "mergeAllWindows" | "toggleTabLayout" | "focusCommandBar"

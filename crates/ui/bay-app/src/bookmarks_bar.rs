@@ -475,21 +475,33 @@ fn open_all(shell: &Entity<Shell>, window_id: &str, folder: &str, mode: FolderMo
     }
 }
 
-fn menu_items(entries: Vec<FolderEntry>) -> Vec<MenuItem> {
-    entries
+fn menu_items(entries: Vec<FolderEntry>, folder: Option<&str>, copy: bool) -> Vec<MenuItem> {
+    let mut items: Vec<_> = entries
         .into_iter()
         .map(|entry| match entry {
             FolderEntry::Link { id, title } => {
                 MenuItem::action(format!("open:{id}"), title).symbol("globe")
             }
             FolderEntry::Folder {
-                title, children, ..
-            } => MenuItem::submenu(title, menu_items(children)).symbol("folder"),
+                id,
+                title,
+                children,
+            } => MenuItem::submenu(title, menu_items(children, Some(&id), copy)).symbol("folder"),
             FolderEntry::Empty => MenuItem::action("empty", "Empty").enabled(false),
             FolderEntry::Separator => MenuItem::separator(),
             FolderEntry::Action { id, title } => MenuItem::action(id, title),
         })
-        .collect()
+        .collect();
+    if let Some(id) = folder
+        && copy
+    {
+        items.push(MenuItem::separator());
+        items.push(MenuItem::action(
+            format!("spaceCopy:{id}"),
+            "Copy to New Space…",
+        ));
+    }
+    items
 }
 
 /// A folder's bookmarks, or the ones that don't fit, as a menu (openFolderMenu).
@@ -500,11 +512,22 @@ fn folder_menu(
     folder: Option<&str>,
     cx: &mut App,
 ) {
-    let entries = folder_entries(&shell.read(cx).store.bookmarks, ids, folder);
+    let b = &shell.read(cx).store;
+    let entries = folder_entries(&b.bookmarks, ids, folder);
+    let copy = b
+        .windows
+        .get(window_id)
+        .is_some_and(|w| !w.incognito && !w.is_small());
+    let folder = folder.filter(|id| {
+        b.bookmarks
+            .nodes
+            .get(*id)
+            .is_some_and(|n| n.parent_id().is_some())
+    });
     crate::sidebar::menus::open_popup(
         shell,
         window_id,
-        menu_items(entries),
+        menu_items(entries, folder, copy),
         cx,
         |shell, w, choice, cx| {
             let Some((action, id)) = choice.split_once(':') else {
@@ -517,6 +540,11 @@ fn folder_menu(
                         _ => return,
                     };
                     open(shell, w, &url, OpenMode::Current, cx);
+                }
+                "spaceCopy" => {
+                    let space =
+                        bay_runtime::bookmarks_page::bookmark_space_id(&shell.read(cx).store, w);
+                    crate::sidebar::space_copy::open(shell, w, &space, Some(id), cx);
                 }
                 "openAll" => open_all(shell, w, id, FolderMode::Tabs, cx),
                 "openAllWindow" => open_all(shell, w, id, FolderMode::Window, cx),
@@ -554,6 +582,11 @@ fn bar_menu(
             let links = b.bookmarks.folder_links(id).len();
             vec![
                 MenuItem::action("openAll", format!("Open All ({links})")).enabled(links > 0),
+                MenuItem::action("spaceCopy", "Copy to New Space…").enabled(
+                    b.windows
+                        .get(window_id)
+                        .is_some_and(|w| !w.incognito && !w.is_small()),
+                ),
                 MenuItem::action("openAllWindow", "Open All in New Window").enabled(links > 0),
                 MenuItem::action("openAllIncognito", "Open All in Incognito Window")
                     .enabled(links > 0),
@@ -605,6 +638,9 @@ fn bar_menu(
             ("split", Some(url), _) => open(shell, w, &url, OpenMode::Split, cx),
             ("copy", Some(url), _) => {
                 crate::site::copy_text(&bay_core::input::clean::clean_url(&url), cx);
+            }
+            ("spaceCopy", _, Some(id)) => {
+                crate::sidebar::space_copy::open(shell, w, &space, Some(&id), cx);
             }
             ("openAll", _, Some(id)) => open_all(shell, w, &id, FolderMode::Tabs, cx),
             ("openAllWindow", _, Some(id)) => open_all(shell, w, &id, FolderMode::Window, cx),

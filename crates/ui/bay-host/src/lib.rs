@@ -56,6 +56,8 @@ pub enum FeatureOutcome {
     },
     PasskeyAccessRequested(bool),
     Translated(bool),
+    ScreenshotTray(&'static str),
+    TranslationRule(&'static str),
     Imported {
         kind: &'static str,
         success: bool,

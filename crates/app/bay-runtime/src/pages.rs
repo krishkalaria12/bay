@@ -592,10 +592,16 @@ impl Pages {
                 },
                 None,
             ),
-            PageEvent::Find { count, active } => b.set_find(tab_id, |find| {
-                find.count = Some(count);
-                find.active = active;
-            }),
+            PageEvent::Find { count, active } => {
+                if !b.parked_peek(tab_id)
+                    && let Some(find) = b.find.get_mut(tab_id)
+                    && find.open
+                    && !find.query.is_empty()
+                {
+                    find.count = Some(count);
+                    find.active = active;
+                }
+            }
             PageEvent::OpenWindow(request) => open_from_page(b, tab_id, request),
             PageEvent::WindowClose => {
                 if !quitting {
