@@ -1,9 +1,10 @@
 //! Settings › Plugins (components/settings/panes/Plugins.tsx): the plugins in Bay's plugins folder, each on or off, its
 //! details and settings, Add Plugin…, and the folders there Bay can't run. The plugin service owns their state.
 
+use super::mods;
 use crate::settings::SettingsWindow;
 use crate::settings::controls::{
-    Choice, centered, empty_row, field_box, group, icon_row, loading_row, next_group, row,
+    Choice, centered, empty_row, field_box, first, group, icon_row, loading_row, next_group, row,
     section_header, switch_row,
 };
 use crate::settings::kit::{self, rich_row};
@@ -26,6 +27,7 @@ use std::collections::BTreeMap;
 #[derive(Default)]
 pub struct PluginsPane {
     pub sheet: Option<PluginSheet>,
+    pub filter: mods::Filter,
 }
 
 /// A plugin's details while they show: its text and secret settings' fields, by key.
@@ -37,7 +39,7 @@ pub struct PluginSheet {
     _refresh: gpui::Task<()>,
 }
 
-fn open_sheet(
+pub(super) fn open_sheet(
     view: &mut SettingsWindow,
     entry: &Entry,
     window: &mut Window,
@@ -336,6 +338,9 @@ pub fn plugin_sheet(
         view.slot::<PluginsPane>().sheet = None;
         return None;
     };
+    if entry.manifest.is_mod() {
+        return Some(mods::details(view, &entry, roles, cx));
+    }
     let fields = sheet.fields.clone();
     let manifest = entry.manifest;
     let byline = [
@@ -507,13 +512,85 @@ pub fn added() -> usize {
     plugins::entries().len()
 }
 
+/// The switch that pauses plugins and mods alike, and why it couldn't be saved.
+fn safe_mode_rows(roles: &Roles) -> Vec<AnyElement> {
+    let paused = recovery::safe_mode();
+    let forced = recovery::forced();
+    let explanation = if forced {
+        "BAY_PLUGIN_SAFE_MODE is set. Restart Bay without it to use the saved setting."
+    } else if paused {
+        "Every plugin and mod is paused. Turn off the one causing trouble before you leave Safe Mode."
+    } else {
+        "Pauses every plugin and mod until you turn it off. Your choices and their settings are kept."
+    };
+    let mut rows = vec![switch_row(
+        roles,
+        "plugin-safe-mode",
+        "Plugin Safe Mode",
+        Some(explanation),
+        paused,
+        !forced,
+        move |_, _, cx| recovery::set_safe_mode(!paused, cx),
+    )];
+    if let Some(error) = recovery::error() {
+        rows.push(row(
+            roles,
+            "Recovery setting unavailable",
+            Some(&error),
+            None,
+        ));
+    }
+    rows
+}
+
+/// The folders Bay can't read, and why.
+fn problem_folders(roles: &Roles, problems: &[(String, String)]) -> Vec<AnyElement> {
+    if problems.is_empty() {
+        return Vec::new();
+    }
+    let again = kit::action(
+        "plugins-check-again",
+        "Check Again",
+        kit::Kind::Normal,
+        true,
+        roles,
+        |_, _, cx| plugins::reload(cx),
+    );
+    let header = kit::header_with_action(
+        roles,
+        "Folders Bay can’t run",
+        Some("They’re in the plugins folder, but this Bay can’t read them as plugins."),
+        vec![again],
+    );
+    let folders = group(
+        roles,
+        problems
+            .iter()
+            .map(|(folder, error)| {
+                rich_row(
+                    roles,
+                    SharedString::from(folder.clone()),
+                    Some(kit::description(roles, error.clone(), Some(roles.problem))),
+                    Vec::new(),
+                )
+            })
+            .collect(),
+    );
+    vec![header, folders]
+}
+
 /// Settings › Extensions & Apps › Plugins.
 pub fn pane(
-    _view: &mut SettingsWindow,
+    view: &mut SettingsWindow,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
     let (entries, problems) = (plugins::entries(), plugins::problems());
+    let entries: Vec<Entry> = entries
+        .into_iter()
+        .filter(|e| !e.manifest.is_mod())
+        .collect();
+    let (shown, filter) = mods::filter(view, roles, cx);
     let halted = plugins::halted();
     let actions = vec![
         kit::action(
@@ -538,38 +615,22 @@ pub fn pane(
             |_, _, cx| plugins::add::choose(cx),
         ),
     ];
-    let mut out = vec![kit::header_with_action(
+    let safe_mode = safe_mode_rows(roles);
+    let filter = first(div().child(filter)).into_any_element();
+    if shown == mods::Filter::Mods {
+        let mut out = vec![filter];
+        out.extend(mods::pane(roles, cx));
+        out.push(next_group(roles, safe_mode));
+        out.extend(problem_folders(roles, &problems));
+        return out;
+    }
+    let header = kit::header_with_action(
         roles,
         "Added to Bay",
         Some("Bay shows what a plugin can do before it’s added."),
         actions,
-    )];
-    let paused = recovery::safe_mode();
-    let forced = recovery::forced();
-    let explanation = if forced {
-        "BAY_PLUGIN_SAFE_MODE is set. Restart Bay without it to use the saved setting."
-    } else if paused {
-        "Every plugin is paused. Turn off the one causing trouble before you leave Safe Mode."
-    } else {
-        "Pauses every plugin until you turn it off. Your plugins and their settings are kept."
-    };
-    let mut recovery_rows = vec![switch_row(
-        roles,
-        "plugin-safe-mode",
-        "Plugin Safe Mode",
-        Some(explanation),
-        paused,
-        !forced,
-        move |_, _, cx| recovery::set_safe_mode(!paused, cx),
-    )];
-    if let Some(error) = recovery::error() {
-        recovery_rows.push(row(
-            roles,
-            "Recovery setting unavailable",
-            Some(&error),
-            None,
-        ));
-    }
+    );
+    let mut out = vec![filter, header];
     if halted {
         out.push(group(
             roles,
@@ -599,7 +660,7 @@ pub fn pane(
     } else {
         group(roles, rows)
     });
-    out.push(next_group(roles, recovery_rows));
+    out.push(next_group(roles, safe_mode));
     out.push(section_header(
         roles,
         "Plugin catalog",
@@ -647,35 +708,6 @@ pub fn pane(
         })
         .collect();
     out.push(group(roles, catalog));
-    if !problems.is_empty() {
-        let again = kit::action(
-            "plugins-check-again",
-            "Check Again",
-            kit::Kind::Normal,
-            true,
-            roles,
-            |_, _, cx| plugins::reload(cx),
-        );
-        out.push(kit::header_with_action(
-            roles,
-            "Folders Bay can’t run",
-            Some("They’re in the plugins folder, but this Bay can’t read them as plugins."),
-            vec![again],
-        ));
-        out.push(group(
-            roles,
-            problems
-                .iter()
-                .map(|(folder, error)| {
-                    rich_row(
-                        roles,
-                        SharedString::from(folder.clone()),
-                        Some(kit::description(roles, error.clone(), Some(roles.problem))),
-                        Vec::new(),
-                    )
-                })
-                .collect(),
-        ));
-    }
+    out.extend(problem_folders(roles, &problems));
     out
 }
