@@ -23,8 +23,6 @@ cef mac cef-window-devtools.patch
 cef mac cef-devtools-toolbox.patch
 cef mac cef-media-router-shutdown.patch
 cef mac cef-media-source.patch
-cef mac cef-open-url-params.patch
-cef mac cef-pump-wake.patch
 cef mac cef-alloy-history.patch
 cef mac cef-bay-layer.patch
 
