@@ -196,10 +196,3 @@ internal fun StartRow(app: AppModel, strings: Strings, url: String?, title: Stri
 internal fun CustomizeButton(browser: BrowserModel, strings: Strings) {
     PillButton(strings.t("start.customize"), Modifier.testTag("start-customize"), compact = true) { browser.panel = Panel.START_CUSTOMIZE }
 }
-
-/** Opens a page from another device where it was read to there. */
-internal fun BrowserModel.openDevicePage(url: String, device: String) {
-    val match = app.syncedTabMatches(url).firstOrNull { it.url == url }
-    val source = match?.sources?.firstOrNull { it.deviceId == device }
-    if (source == null) open(OpenTarget.Url(url), privately = false) else openSyncedTab(match, source, resume = true)
-}

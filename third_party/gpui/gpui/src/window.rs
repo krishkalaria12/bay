@@ -1745,6 +1745,7 @@ pub struct Window {
     mouse_hit_test: HitTest,
     modifiers: Modifiers,
     capslock: Capslock,
+    interface_scale: f32,
     scale_factor: f32,
     pub(crate) bounds_observers: SingleSubscriberSet<AnyObserver>,
     appearance: WindowAppearance,
@@ -2228,11 +2229,12 @@ impl Window {
 
         let display_id = platform_window.display().map(|display| display.id());
         let sprite_atlas = platform_window.sprite_atlas();
-        let mouse_position = platform_window.mouse_position();
+        let interface_scale = cx.interface_scale();
+        let mouse_position = platform_window.mouse_position() / interface_scale;
         let modifiers = platform_window.modifiers();
         let capslock = platform_window.capslock();
-        let content_size = platform_window.content_size();
-        let scale_factor = platform_window.scale_factor();
+        let content_size = platform_window.content_size().map(|p| p / interface_scale);
+        let scale_factor = platform_window.scale_factor() * interface_scale;
         let appearance = platform_window.appearance();
         let text_system = Rc::new(WindowTextSystem::new(cx.text_system().clone()));
         let invalidator = WindowInvalidator::new(handle.window_id());
@@ -2830,7 +2832,11 @@ impl Window {
             let mut cx = cx.to_async();
             Box::new(move |event| {
                 handle
-                    .update(&mut cx, |_, window, cx| window.dispatch_event(event, cx))
+                    .update(&mut cx, |_, window, cx| {
+                        let mut event = event;
+                        event.convert_to_interface_coordinates(window.interface_scale);
+                        window.dispatch_event(event, cx)
+                    })
                     .with_context(|| {
                         format!("dispatching input for window {:?}", handle.window_id())
                     })
@@ -3039,6 +3045,7 @@ impl Window {
             mouse_hit_test: HitTest::default(),
             modifiers,
             capslock,
+            interface_scale,
             scale_factor,
             bounds_observers: SingleSubscriberSet::new(),
             appearance,
@@ -3830,16 +3837,19 @@ impl Window {
     /// the platform window, then notifies observers. Normally called automatically
     /// by the platform's resize callback, but exposed publicly for test infrastructure.
     pub fn bounds_changed(&mut self, cx: &mut App) {
-        let scale_factor = self.platform_window.scale_factor();
+        let scale_factor = self.platform_window.scale_factor() * self.interface_scale;
         if self.scale_factor != scale_factor {
             self.scale_factor = scale_factor;
             if let Some(layout_engine) = self.layout_engine.as_mut() {
                 layout_engine.clear_layout_cache();
             }
         }
-        self.viewport_size = self.platform_window.content_size();
+        self.viewport_size = self
+            .platform_window
+            .content_size()
+            .map(|p| p / self.interface_scale);
         cx.sync_window_update_display(self);
-        self.mouse_position = self.platform_window.mouse_position();
+        self.mouse_position = self.platform_window.mouse_position() / self.interface_scale;
 
         self.refresh();
 
@@ -3987,7 +3997,9 @@ impl Window {
     /// During drawing this is a consistent frame snapshot. Outside drawing it
     /// reflects the latest platform sample, not a synchronous geometry query.
     pub fn visual_viewport_bounds(&self) -> Bounds<Pixels> {
-        self.platform_window.visual_viewport_bounds()
+        self.platform_window
+            .visual_viewport_bounds()
+            .map(|p| p / self.interface_scale)
     }
 
     /// Returns a conservative rectangle avoiding platform-known obscured content.
@@ -3995,7 +4007,11 @@ impl Window {
     /// Intersects the visual viewport with the full layout area inset by system
     /// safe areas and keyboard occlusion. Unknown overlays cannot be excluded.
     pub fn fully_visible_bounds(&self) -> Bounds<Pixels> {
-        let insets = self.platform_window.insets().effective();
+        let insets = self
+            .platform_window
+            .insets()
+            .effective()
+            .map(|p| *p / self.interface_scale);
         let viewport = self.viewport_size();
         let left = insets.left.max(Pixels::ZERO).min(viewport.width);
         let top = insets.top.max(Pixels::ZERO).min(viewport.height);
@@ -4048,7 +4064,8 @@ impl Window {
 
     /// Opens the native title bar context menu, useful when implementing client side decorations (Wayland and X11)
     pub fn show_window_menu(&self, position: Point<Pixels>) {
-        self.platform_window.show_window_menu(position)
+        self.platform_window
+            .show_window_menu(position * self.interface_scale)
     }
 
     /// Handle window movement for Linux and macOS.
@@ -4204,6 +4221,11 @@ impl Window {
     /// be rendered as two pixels on screen.
     pub fn scale_factor(&self) -> f32 {
         self.scale_factor
+    }
+
+    /// Convert GPUI coordinates to platform points with this frame's interface scale.
+    pub fn interface_scale(&self) -> f32 {
+        self.interface_scale
     }
 
     /// The size of an em for the base font of the application. Adjusting this value allows the
@@ -4586,6 +4608,16 @@ impl Window {
         #[cfg(feature = "profiler")]
         self.window_profiler.begin_draw();
 
+        // Adopt a preference change atomically at a frame boundary. Until then the
+        // platform continues to hit-test in the previous frame's coordinates.
+        if self.interface_scale != cx.interface_scale() {
+            self.interface_scale = cx.interface_scale();
+            self.bounds_changed(cx);
+            // Virtual lists read the preceding frame's measured viewport while
+            // building rows. Recompute visible bands with the new height, keeping
+            // scroll offsets in the same logical units as their row anchors.
+            self.on_next_frame(|window, _| window.refresh());
+        }
         if self.platform_window.prepare_frame() {
             self.refresh();
         }

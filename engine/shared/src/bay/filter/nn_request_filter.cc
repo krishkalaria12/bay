@@ -1,5 +1,7 @@
 #include "bay/filter/nn_request_filter.h"
 
+#include "bay/filter/nn_blocking_repair.h"
+
 #include <algorithm>
 #include <atomic>
 #include <cstdlib>
@@ -40,6 +42,8 @@
 #include "content/public/browser/shared_cors_origin_access_list.h"
 #include "content/public/browser/storage_partition.h"
 #include "content/public/browser/web_contents.h"
+#include "content/public/browser/web_contents_observer.h"
+#include "content/public/browser/web_contents_user_data.h"
 #include "mojo/public/cpp/bindings/callback_helpers.h"
 #include "mojo/public/cpp/bindings/pending_receiver.h"
 #include "mojo/public/cpp/bindings/pending_remote.h"
@@ -111,6 +115,76 @@ bool IsWeb(const GURL& url) {
 // The URL of an origin, "" for an opaque one (a sandboxed frame's).
 std::string OriginURL(const url::Origin& origin) {
   return origin.opaque() ? std::string() : origin.GetURL().spec();
+}
+
+// A blob URL may inherit a web origin. Leaving the web page still ends
+// its repair, even if the replacement document shares its origin.
+std::string RepairOrigin(const GURL& url) {
+  return url.SchemeIsHTTPOrHTTPS() ? OriginURL(url::Origin::Create(url))
+                                  : std::string();
+}
+
+// Revoke before a departure (including a server redirect), and also on
+// activation of a different page from the back/forward cache or prerender.
+class TabRepair : public content::WebContentsObserver,
+                  public content::WebContentsUserData<TabRepair> {
+ public:
+  ~TabRepair() override = default;
+
+  void DidStartNavigation(content::NavigationHandle* navigation) override {
+    if (navigation->IsInPrimaryMainFrame() && repair.lease().active()) {
+      repair.Navigate(RepairOrigin(navigation->GetURL()));
+    }
+  }
+
+  void DidRedirectNavigation(content::NavigationHandle* navigation) override {
+    DidStartNavigation(navigation);
+  }
+
+  void PrimaryPageChanged(content::Page&) override {
+    repair.Navigate(RepairOrigin(web_contents()->GetLastCommittedURL()));
+  }
+
+  void WebContentsDestroyed() override { repair.Resume(); }
+
+  BlockingRepair repair;
+
+ private:
+  friend class content::WebContentsUserData<TabRepair>;
+  explicit TabRepair(content::WebContents* contents)
+      : content::WebContentsObserver(contents),
+        content::WebContentsUserData<TabRepair>(*contents) {}
+  WEB_CONTENTS_USER_DATA_KEY_DECL();
+};
+
+WEB_CONTENTS_USER_DATA_KEY_IMPL(TabRepair);
+
+BlockingRepair::Lease RepairFor(content::RenderFrameHost* frame) {
+  if (!frame) {
+    return {};
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(frame);
+  auto* tab = contents ? TabRepair::FromWebContents(contents) : nullptr;
+  // Prerendered and cached pages can share the same WebContents and origin.
+  if (!tab || !frame->GetOutermostMainFrame()->IsInPrimaryMainFrame()) {
+    return {};
+  }
+  return tab->repair.lease();
+}
+
+// Match the destination on every hop of a top-level navigation. For a
+// document's own traffic use only the browser-supplied top frame origin.
+bool PausedFor(const BlockingRepair::Lease& repair,
+               bool main_frame,
+               const GURL& url,
+               const std::string& top) {
+  if (!repair.active()) {
+    return false;
+  }
+  if (main_frame) {
+    return repair.Allows(RepairOrigin(url));
+  }
+  return repair.Allows(top);
 }
 
 // adblock-rust's request types (crates/core/bay-adblock), by what the request is for.
@@ -214,6 +288,12 @@ struct FilterHop {
   std::unique_ptr<const BayFilterRequest, void (*)(const BayFilterRequest*)> request{nullptr,
                                                                                      nullptr};
   int64_t navigation_id = 0;
+  BlockingRepair::Lease repair;
+  bool main_frame = false;
+
+  bool Paused(const network::ResourceRequest& resource, const std::string& top) const {
+    return PausedFor(repair, main_frame, resource.url, top);
+  }
 
   void Prepare(const std::string& url, const std::string& source, const char* type,
                const char* method) {
@@ -229,7 +309,7 @@ struct FilterHop {
 Decision Match(const network::ResourceRequest& request, const std::string& factory_source,
                const std::string& factory_top, FilterHop& hop, bool reuse = false) {
   RequestFilter filter = g_filter.load(std::memory_order_acquire);
-  if (!filter || !IsWeb(request.url)) {
+  if (!filter || !IsWeb(request.url) || hop.Paused(request, factory_top)) {
     hop.request.reset();
     return {};
   }
@@ -344,7 +424,8 @@ void AddContentSecurityPolicy(const FilterHop& hop, const network::ResourceReque
                               network::mojom::URLResponseHead& head) {
   ContentSecurityPolicySource policy_source =
       g_csp_source.load(std::memory_order_acquire);
-  if (!policy_source || !head.headers || !request.url.SchemeIsHTTPOrHTTPS()) {
+  if (!policy_source || !head.headers || !request.url.SchemeIsHTTPOrHTTPS() ||
+      hop.Paused(request, factory_top)) {
     return;
   }
   const RequestContext context = ContextOf(request, factory_source, factory_top);
@@ -403,7 +484,8 @@ ResponseVerdict ApplyResponseFilter(const FilterHop& hop, const network::Resourc
                                     network::mojom::URLResponseHead& head) {
   ResponseVerdict verdict;
   ResponseFilter filter = g_response_filter.load(std::memory_order_acquire);
-  if (!filter || !head.headers || !request.url.SchemeIsHTTPOrHTTPS()) {
+  if (!filter || !head.headers || !request.url.SchemeIsHTTPOrHTTPS() ||
+      hop.Paused(request, factory_top)) {
     return verdict;
   }
   const RequestContext context = ContextOf(request, factory_source, factory_top);
@@ -818,7 +900,7 @@ class FilteringLoader : public network::mojom::URLLoader,
   }
 
   bool NeedsCookieClient() const {
-    if (!request_.url.SchemeIsHTTPOrHTTPS() ||
+    if (hop_.Paused(request_, top_) || !request_.url.SchemeIsHTTPOrHTTPS() ||
         !g_response_filter.load(std::memory_order_acquire)) {
       return false;
     }
@@ -843,7 +925,8 @@ class FilteringLoader : public network::mojom::URLLoader,
   // yet (the network service adds it), so a rule that reads it waits for the cookie store.
   void CheckRequestHeaders(base::OnceClosure next) {
     RequestHeaderNames names = g_request_header_names.load(std::memory_order_acquire);
-    if (!names || navigation_ || !request_.url.SchemeIsHTTPOrHTTPS()) {
+    if (!names || navigation_ || !request_.url.SchemeIsHTTPOrHTTPS() ||
+        hop_.Paused(request_, top_)) {
       return std::move(next).Run();
     }
     const RequestContext context = ContextOf(request_, source_, top_);
@@ -908,7 +991,8 @@ class FilteringLoader : public network::mojom::URLLoader,
   // answer the network stack got, so once the request has gone.
   bool BlockedByCname(const network::mojom::URLResponseHead& head) {
     CnameFilter filter = g_cname_filter.load(std::memory_order_acquire);
-    if (!filter || head.dns_aliases.empty() || !request_.url.SchemeIsHTTPOrHTTPS()) {
+    if (!filter || head.dns_aliases.empty() || !request_.url.SchemeIsHTTPOrHTTPS() ||
+        hop_.Paused(request_, top_)) {
       return false;
     }
     const RequestContext context = ContextOf(request_, source_, top_);
@@ -950,6 +1034,7 @@ class FilteringLoader : public network::mojom::URLLoader,
   bool WantsBody(const network::mojom::URLResponseHead& head) {
     BodyFilterGate gate = g_body_filter_gate.load(std::memory_order_acquire);
     if (!gate || !g_body_filter.load(std::memory_order_acquire) || !head.headers ||
+        hop_.Paused(request_, top_) ||
         !request_.url.SchemeIsHTTPOrHTTPS() ||
         !head.client_side_content_decoding_types.empty()) {
       return false;
@@ -1230,9 +1315,9 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
                      mojo::PendingRemote<network::mojom::URLLoaderFactory> target,
                      std::string source, std::string top,
                      std::optional<content::GlobalRenderFrameHostId> frame, bool navigation,
-                     bool main_frame, int64_t navigation_id) {
+                     bool main_frame, int64_t navigation_id, BlockingRepair::Lease repair) {
     new FilteringFactory(std::move(receiver), std::move(target), std::move(source), std::move(top),
-                         frame, navigation, main_frame, navigation_id);
+                         frame, navigation, main_frame, navigation_id, std::move(repair));
   }
 
   FilteringFactory(const FilteringFactory&) = delete;
@@ -1249,6 +1334,8 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
       const net::MutableNetworkTrafficAnnotationTag& annotation) override {
     FilterHop hop;
     hop.navigation_id = navigation_id_;
+    hop.repair = repair_;
+    hop.main_frame = main_frame_;
     const Decision decision = Match(request, source_, top_, hop);
     if (decision.blocked && !navigation_) {
       return CompleteBlocked(std::move(client), decision, frame_, request.url);
@@ -1268,14 +1355,16 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
   FilteringFactory(mojo::PendingReceiver<network::mojom::URLLoaderFactory> receiver,
                    mojo::PendingRemote<network::mojom::URLLoaderFactory> target, std::string source,
                    std::string top, std::optional<content::GlobalRenderFrameHostId> frame,
-                   bool navigation, bool main_frame, int64_t navigation_id)
+                   bool navigation, bool main_frame, int64_t navigation_id,
+                   BlockingRepair::Lease repair)
       : target_(std::move(target)),
         source_(std::move(source)),
         top_(std::move(top)),
         frame_(frame),
         navigation_(navigation),
         main_frame_(main_frame),
-        navigation_id_(navigation_id) {
+        navigation_id_(navigation_id),
+        repair_(std::move(repair)) {
     receivers_.Add(this, std::move(receiver));
     receivers_.set_disconnect_handler(base::BindRepeating(
         &FilteringFactory::OnReceiverGone, base::Unretained(this)));
@@ -1302,6 +1391,7 @@ class FilteringFactory : public network::mojom::URLLoaderFactory {
   const bool navigation_;
   const bool main_frame_;
   const int64_t navigation_id_;
+  const BlockingRepair::Lease repair_;
   base::WeakPtrFactory<FilteringFactory> weak_factory_{this};
 };
 
@@ -1376,7 +1466,9 @@ class RequestFilterThrottle : public content::NavigationThrottle {
     content::NavigationHandle* navigation = navigation_handle();
     const GURL& url = navigation->GetURL();
     content::RenderFrameHost* parent = navigation->GetParentFrameOrOuterDocument();
-    if (!filter || !parent || !IsWeb(url)) {
+    if (!filter || !parent || !IsWeb(url) ||
+        RepairFor(parent).Allows(OriginURL(
+            parent->GetOutermostMainFrame()->GetLastCommittedOrigin()))) {
       return PROCEED;
     }
     // The network loader sees the initiator origin. For web parents only the
@@ -1430,6 +1522,11 @@ class MainFrameThrottle : public content::NavigationThrottle {
                          },
                          navigation->GetWebContents()->GetWeakPtr()));
       return CANCEL;
+    }
+    if (navigation->IsInPrimaryMainFrame() &&
+        RepairFor(navigation->GetWebContents()->GetPrimaryMainFrame())
+            .Allows(RepairOrigin(navigation->GetURL()))) {
+      return PROCEED;
     }
     if (!NavigationBlocked(hop_, filter, navigation, url, url, "document")) {
       return PROCEED;
@@ -1533,6 +1630,38 @@ bool HasRequestFilter() {
   return g_filter.load(std::memory_order_acquire) != nullptr;
 }
 
+bool BlockingPaused(content::WebContents* contents) {
+  if (!contents) {
+    return false;
+  }
+  auto* frame = contents->GetPrimaryMainFrame();
+  return RepairFor(frame).Allows(OriginURL(frame->GetLastCommittedOrigin()));
+}
+
+std::optional<bool> TabBlockingRepair(content::WebContents* contents,
+                                      const std::string& origin,
+                                      std::optional<bool> pause) {
+  if (!contents || !HasRequestFilter()) {
+    return std::nullopt;
+  }
+  const auto& committed = contents->GetPrimaryMainFrame()->GetLastCommittedOrigin();
+  if (!contents->GetLastCommittedURL().SchemeIsHTTPOrHTTPS() ||
+      committed.opaque() || committed.Serialize() != origin ||
+      (pause.value_or(false) && contents->GetController().GetPendingEntry())) {
+    return std::nullopt;
+  }
+  if (pause) {
+    TabRepair::CreateForWebContents(contents);
+    auto& repair = TabRepair::FromWebContents(contents)->repair;
+    if (*pause) {
+      repair.Pause(OriginURL(committed));
+    } else {
+      repair.Resume();
+    }
+  }
+  return BlockingPaused(contents);
+}
+
 bool ShouldBlockWebSocket(content::RenderFrameHost* frame,
                          const GURL& url,
                          const net::SiteForCookies& site_for_cookies) {
@@ -1551,6 +1680,9 @@ bool ShouldBlockWebSocket(content::RenderFrameHost* frame,
   const std::string top =
       frame ? OriginURL(frame->GetOutermostMainFrame()->GetLastCommittedOrigin())
             : source;
+  if (RepairFor(frame).Allows(top)) {
+    return false;
+  }
   return filter(url.spec().c_str(), source.c_str(), top.c_str(), "websocket",
                 "GET", nullptr, nullptr);
 }
@@ -1595,8 +1727,17 @@ ResponseCookieFilterInstaller MaybeFilterURLLoaderFactory(
     top = OriginURL(*isolation_info.top_frame_origin());
   }
   const bool main_frame = navigation && (!frame || !frame->GetParentOrOuterDocument());
+  // Shared/service workers and requests without a frame cannot prove tab
+  // ownership and always retain their normal protection.
+  auto repair = navigation || type == Type::kDocumentSubResource
+                    ? RepairFor(frame)
+                    : BlockingRepair::Lease();
   auto policy = base::BindRepeating(
-      [](std::string source, std::string top, bool main_frame, const GURL& url) {
+      [](std::string source, std::string top, bool main_frame,
+         const BlockingRepair::Lease& repair, const GURL& url) {
+        if (PausedFor(repair, main_frame, url, top)) {
+          return false;
+        }
         network::ResourceRequest request;
         request.url = url;
         if (main_frame) {
@@ -1604,13 +1745,14 @@ ResponseCookieFilterInstaller MaybeFilterURLLoaderFactory(
         }
         return DiscardsResponseCookies(request, source, top);
       },
-      OriginURL(request_initiator), top, main_frame);
+      OriginURL(request_initiator), top, main_frame, repair);
   auto [receiver, target] = factory_builder.Append();
   FilterTaskRunner()->PostTask(
       FROM_HERE, base::BindOnce(&FilteringFactory::Create, std::move(receiver), std::move(target),
                                 OriginURL(request_initiator), std::move(top),
                                 frame ? std::make_optional(frame->GetGlobalId()) : std::nullopt,
-                                navigation, main_frame, navigation ? navigation_id : 0));
+                                navigation, main_frame, navigation ? navigation_id : 0,
+                                std::move(repair)));
   return base::BindOnce(
       [](ResponseCookiePolicy policy, scoped_refptr<base::SequencedTaskRunner> runner,
          mojo::PendingRemote<network::mojom::TrustedURLLoaderHeaderClient>* client) {

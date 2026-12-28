@@ -76,7 +76,7 @@ const ALLOWED_OPS: &[&str] = &[
     "settings.set",
     "settings.reset",
     "workspace.tidy",
-    "workspace.cleanUp",
+    // workspace.cleanUp requires asynchronous page checks outside an atomic layout edit.
 ];
 
 #[derive(serde::Deserialize)]

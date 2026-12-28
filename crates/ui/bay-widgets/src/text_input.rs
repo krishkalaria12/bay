@@ -296,6 +296,20 @@ impl TextInput {
         cx.notify();
     }
 
+    pub fn selection(&self) -> (Range<usize>, bool) {
+        (self.selected_range.clone(), self.selection_reversed)
+    }
+
+    pub fn restore_selection(
+        &mut self,
+        text: String,
+        selection: (Range<usize>, bool),
+        cx: &mut Context<Self>,
+    ) {
+        self.set_text_selected(text, selection.0, cx);
+        self.selection_reversed = selection.1;
+    }
+
     /// Replaces the text with `range` of it selected (byte offsets): a completion filled in after what was typed.
     pub fn set_text_selected(
         &mut self,

@@ -598,7 +598,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                         );
                     }
                     "unsplit" => b.remove_tab_from_split(&tab),
-                    "close" => b.close_tab(&tab),
+                    "close" => bay_runtime::sidebar::close_tab_target(b, w, &tab),
                     other => {
                         if let Some(group) = other.strip_prefix("group:") {
                             b.add_tabs_to_group(group, &ids);
@@ -651,7 +651,11 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         item("window", "Move to New Window", "macwindow.on.rectangle"),
         item("copy", "Copy URLs", "link"),
         MenuItem::separator(),
-        item("close", &format!("Close {count} Tabs"), "xmark"),
+        item(
+            "close",
+            &bay_runtime::desktop_text::close_tabs("desktop.close", count),
+            "xmark",
+        ),
     ];
     if !private {
         items.insert(5, item("share", "Share Items…", "square.and.arrow.up"));
@@ -1103,20 +1107,29 @@ pub fn space_menu(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &m
 
 /// The sidebar's own menu, on its empty room (openSidebarMenu).
 pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
-    let muted = {
-        let b = &shell.read(cx).store;
-        let view = b.view_tab_ids(window_id, None);
-        !view.is_empty()
-            && view
-                .iter()
-                .all(|id| b.tabs.get(id).is_some_and(|t| t.muted))
+    let b = &shell.read(cx).store;
+    let Some(window) = b.windows.get(window_id) else {
+        return;
     };
+    let view = b.view_tab_ids(window_id, None);
+    let muted = !view.is_empty()
+        && view
+            .iter()
+            .all(|id| b.tabs.get(id).is_some_and(|t| t.muted));
     let mut items = vec![
         item("newTab", "New Tab", "plus").shortcut("t", &["command"]),
         item("search", "Search Tabs…", "magnifyingglass").shortcut("a", &["shift", "command"]),
         MenuItem::separator(),
-        item("clean", "Clean Up Tabs", "wand.and.stars").shortcut("k", &["option", "command"]),
-        item("tidy", "Tidy Tabs", "rectangle.stack"),
+        item(
+            "clean",
+            &bay_runtime::cleanup::inactive_label(b, window_id),
+            "wand.and.stars",
+        )
+        .enabled(b.clean_up_hours(&window.space_id).is_some())
+        .shortcut("k", &["option", "command"]),
+        item("duplicates", "Review duplicates…", "square.stack")
+            .enabled(!b.duplicate_groups(window_id, &window.space_id).is_empty()),
+        item("tidy", "Group tabs", "rectangle.stack"),
         item(
             "mute",
             if muted {
@@ -1225,10 +1238,19 @@ pub fn sidebar_menu(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
             if choice == "tidy" {
                 return crate::tidy::tidy_tabs(window_id, cx);
             }
+            if choice == "clean" {
+                return shell.update(cx, |shell, _| {
+                    shell.request_archive(
+                        window_id,
+                        bay_state::model::CleanupSource::Inactive,
+                        None,
+                    )
+                });
+            }
+            if choice == "duplicates" {
+                return super::overflow::duplicates(shell, window_id, None, cx);
+            }
             edit(shell, window_id, cx, |b, w| match choice.as_str() {
-                "clean" => {
-                    b.clean_up_tabs(w, None, None);
-                }
                 "mute" => {
                     let view = b.view_tab_ids(w, None);
                     b.set_muted(&view, !muted);

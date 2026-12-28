@@ -105,6 +105,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", KeyEnter, c),
         KeyBinding::new("space", KeySpace, c),
         KeyBinding::new("backspace", KeyClose, c),
+        KeyBinding::new("delete", KeyClose, c),
         KeyBinding::new("m", KeyMute, c),
         KeyBinding::new(
             bay_widgets::tokens::key_spec("cmd-enter", "ctrl-enter"),
@@ -171,6 +172,8 @@ pub struct SidebarState {
     last_pointer: Option<(Point<Pixels>, Instant)>,
     /// The row the keyboard is on, while the rows or a button in one has it.
     pub keyboard_row: Option<String>,
+    /// Pane under the keyboard within a split row, independent of the visible page.
+    pub(crate) keyboard_pane: Option<String>,
     /// The rows themselves have the keyboard, rather than a button in one: `keyboard_row` is outlined.
     pub(crate) keyboard_here: bool,
     /// The rows, or a button in one, had the keyboard when last drawn.
@@ -297,7 +300,14 @@ pub fn render(
     let resize = resize_handle(right, cx);
     let player = crate::media::sidebar_player(view, theme, cx);
     let player_room = player.as_ref().map_or(0., |(room, _)| *room);
+    let warning = view.shell.read(cx).save_warning();
+    let warning_height = if warning.is_some() {
+        WARNING_HEIGHT
+    } else {
+        0.
+    };
     let footer_height = FOOTER
+        + warning_height
         + if update_row::shown(cx) {
             update_row::HEIGHT
         } else {
@@ -312,7 +322,7 @@ pub fn render(
         .size_full()
         .key_context("Sidebar")
         .role(Role::Navigation)
-        .aria_label("Sidebar")
+        .aria_label(bay_runtime::desktop_text::label("desktop.sidebar"))
         .on_action(cx.listener(BrowserWindow::sidebar_up))
         .on_action(cx.listener(BrowserWindow::sidebar_down))
         .on_action(cx.listener(BrowserWindow::sidebar_home))
@@ -377,6 +387,13 @@ pub fn render(
                 .right_0()
                 .bottom_0()
                 .h(px(footer_height))
+                .children(warning.map(|status| {
+                    saving_controls(view, roles, status)
+                        .absolute()
+                        .bottom(px(FOOTER))
+                        .left_0()
+                        .right_0()
+                }))
                 .children(update_row)
                 .child(
                     div()
@@ -717,6 +734,81 @@ fn list(
             },
         ))
         .into_any_element()
+}
+
+const WARNING_HEIGHT: f32 = 54.;
+
+fn saving_controls(
+    view: &BrowserWindow,
+    roles: &Roles,
+    (title, export): (&'static str, bool),
+) -> gpui::Div {
+    let shell = view.shell.clone();
+    let id = view.id.clone();
+    let action_shell = shell.clone();
+    let action_window = id.clone();
+    typed(div(), TextRole::Support)
+        .h(px(WARNING_HEIGHT))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .px(px(8.))
+        .text_color(ink(roles.text))
+        .child(
+            div()
+                .id("saving-status")
+                .role(Role::Button)
+                .aria_label(title)
+                .cursor_pointer()
+                .keyboard_stop(Ring::Around(corner::CONTROL), roles)
+                .on_click(move |_, _, cx| {
+                    crate::app::Shell::review_saving(
+                        action_shell.clone(),
+                        action_window.clone(),
+                        cx,
+                    )
+                })
+                .child(title),
+        )
+        .when(export, |d| {
+            d.child(
+                div()
+                    .id("export-tabs")
+                    .role(Role::Button)
+                    .aria_label(bay_runtime::desktop_text::label("desktop.copy"))
+                    .cursor_pointer()
+                    .keyboard_stop(Ring::Around(corner::CONTROL), roles)
+                    .text_color(ink(roles.link))
+                    .child(bay_runtime::desktop_text::label("desktop.copy"))
+                    .on_click(move |_, _, cx| {
+                        crate::app::Shell::export_tabs(shell.clone(), id.clone(), cx)
+                    }),
+            )
+        })
+}
+
+/// Top tabs and a hidden sidebar have no visible footer for the recovery controls.
+pub(crate) fn floating_warning(
+    view: &BrowserWindow,
+    theme: &Theme,
+    cx: &App,
+) -> Option<AnyElement> {
+    let status = view.shell.read(cx).save_warning()?;
+    let roles = &theme.roles(Ground::Window);
+    Some(
+        saving_controls(view, roles, status)
+            .id("floating-save-warning")
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.))
+            .w(px(264.))
+            .occlude()
+            .rounded(px(corner::CONTROL))
+            .bg(ink(roles.panel))
+            .border_1()
+            .border_color(ink(roles.panel_edge))
+            .into_any_element(),
+    )
 }
 
 /// The footer (Sidebar.tsx): the Library button, the spaces' icons (dots past those that fit) and + for a new space.
@@ -1109,6 +1201,7 @@ impl BrowserWindow {
         let came = within && !std::mem::replace(&mut self.sidebar.keyboard_within, within);
         self.sidebar.keyboard_here = here;
         if !within {
+            self.sidebar.keyboard_pane = None;
             self.sidebar.keyboard_row = None;
         } else if came && here && window.last_input_was_keyboard() {
             if crate::feature_metrics::counted(&self.shell.read(cx).store, &self.id) {
@@ -1126,6 +1219,7 @@ impl BrowserWindow {
             Some(at) => stops.rows.get(next(&stops, at)).map(|r| r.0.clone()),
             None => self.keyboard_start(&stops, cx),
         };
+        self.sidebar.keyboard_pane = None;
         self.sidebar.keyboard_row = row;
         self.reveal_row(cx);
         cx.notify();
@@ -1246,10 +1340,33 @@ impl BrowserWindow {
         });
     }
 
+    fn move_in_split(&mut self, key: &str, step: isize, cx: &mut Context<Self>) -> bool {
+        let Some(id) = key.strip_prefix("s:") else {
+            return false;
+        };
+        let b = &self.shell.read(cx).store;
+        let next = bay_runtime::sidebar::split_target(
+            b,
+            &self.id,
+            id,
+            self.sidebar.keyboard_pane.as_deref(),
+            step,
+        );
+        if next != self.row_tab(key, cx) && crate::feature_metrics::counted(b, &self.id) {
+            crate::diagnostics::hit("split_pane_keys");
+        }
+        self.sidebar.keyboard_pane = next;
+        cx.notify();
+        true
+    }
+
     fn sidebar_left(&mut self, _: &KeyLeft, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, parent, collapsed)) = self.keyboard_entry(window, cx) else {
             return;
         };
+        if self.move_in_split(&key, -1, cx) {
+            return;
+        }
         if collapsed == Some(false) {
             self.fold(&key, true, window, cx);
         } else if let Some(parent) = parent {
@@ -1265,6 +1382,9 @@ impl BrowserWindow {
         let Some((key, _, collapsed)) = self.keyboard_entry(window, cx) else {
             return;
         };
+        if self.move_in_split(&key, 1, cx) {
+            return;
+        }
         match collapsed {
             Some(true) => self.fold(&key, false, window, cx),
             Some(false) => self.keyboard_way(Way::Down, cx),
@@ -1316,7 +1436,13 @@ impl BrowserWindow {
         let b = &self.shell.read(cx).store;
         match key.split_once(':') {
             Some(("t", id)) => Some(id.to_owned()),
-            Some(("s", id)) => b.splits.get(id).and_then(|s| s.tab_ids.first().cloned()),
+            Some(("s", id)) => bay_runtime::sidebar::split_target(
+                b,
+                &self.id,
+                id,
+                self.sidebar.keyboard_pane.as_deref(),
+                0,
+            ),
             Some(("li" | "lx", id)) => id
                 .split_once('|')
                 .and_then(|(folder, item)| crate::live::item_tab(b, &self.id, folder, item)),
@@ -1354,6 +1480,30 @@ impl BrowserWindow {
         let Some((key, parent, _)) = self.keyboard_entry(window, cx) else {
             return;
         };
+        if let Some(split) = key.strip_prefix("s:") {
+            if let Some(tab) = self.row_tab(&key, cx) {
+                let w = self.id.clone();
+                let mut sibling = None;
+                update_store(&self.shell, cx, |b| {
+                    b.record_sidebar_edit(Some(&w), |b| {
+                        sibling = bay_runtime::sidebar::close_split_target(b, &w, split, &tab);
+                    })
+                });
+                let stops = self.stops(cx);
+                self.sidebar.keyboard_pane = sibling.clone();
+                self.sidebar.keyboard_row = if stops.at(Some(&key)).is_some() {
+                    Some(key)
+                } else {
+                    sibling
+                        .map(|id| format!("t:{id}"))
+                        .filter(|key| stops.at(Some(key)).is_some())
+                        .or_else(|| self.keyboard_start(&stops, cx))
+                };
+                self.reveal_row(cx);
+                cx.notify();
+            }
+            return;
+        }
         // A file in a pinned folder only closes its page: its row stays.
         if parent.is_none() || !bay_runtime::local_files::is_file_row(&key) {
             self.keyboard_move(
@@ -1372,14 +1522,6 @@ impl BrowserWindow {
         update_store(&shell, cx, |b| {
             b.record_sidebar_edit(Some(&w), |b| match key.split_once(':') {
                 Some(("t", id)) => rows::close_row(b, id),
-                Some(("s", id)) => {
-                    let tabs = b
-                        .splits
-                        .get(id)
-                        .map(|s| s.tab_ids.clone())
-                        .unwrap_or_default();
-                    b.close_tabs(&tabs);
-                }
                 Some(("g", id)) => b.close_group(id),
                 Some(("li" | "lx", _)) => {
                     if let Some(tab) = crate::live::keyboard::tab_id(b, &w, &key) {
@@ -1424,22 +1566,26 @@ impl BrowserWindow {
         };
         let (shell, w) = (self.shell.clone(), self.id.clone());
         let below = self.under_row(&key, cx);
-        bay_platform::menus::open_at(below, || match key.split_once(':') {
-            Some(("t" | "s", _)) => {
-                if let Some(tab) = self.row_tab(&key, cx) {
-                    menus::tab_menu(&shell, &w, &tab, cx);
+        bay_platform::menus::open_at(below.map(|point| point * window.interface_scale()), || {
+            match key.split_once(':') {
+                Some(("t" | "s", _)) => {
+                    if let Some(tab) = self.row_tab(&key, cx) {
+                        menus::tab_menu(&shell, &w, &tab, cx);
+                    }
                 }
-            }
-            Some(("g", id)) => menus::group_menu(&shell, &w, id, cx),
-            Some(("f", id)) => menus::folder_menu(&shell, &w, id, cx),
-            Some(("l", id)) => crate::live::menus::folder_menu(&crate::live::host(cx), &w, id, cx),
-            None if key == "space-title" => {
-                let space = shell.read(cx).store.windows.get(&w);
-                if let Some(space) = space.map(|w| w.space_id.clone()) {
-                    menus::space_menu(&shell, &w, &space, cx);
+                Some(("g", id)) => menus::group_menu(&shell, &w, id, cx),
+                Some(("f", id)) => menus::folder_menu(&shell, &w, id, cx),
+                Some(("l", id)) => {
+                    crate::live::menus::folder_menu(&crate::live::host(cx), &w, id, cx)
                 }
+                None if key == "space-title" => {
+                    let space = shell.read(cx).store.windows.get(&w);
+                    if let Some(space) = space.map(|w| w.space_id.clone()) {
+                        menus::space_menu(&shell, &w, &space, cx);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         });
     }
 

@@ -72,7 +72,11 @@ fn open_now(browser: Option<String>, cx: &mut App) {
         bay_platform::AuxiliaryWindowKind::Import,
         options,
         move |window, cx| {
-            let flow = cx.new(|cx| ImportFlow::new(bay_host::host(cx), browser, cx));
+            let flow = cx
+                .default_global::<bay_parts::import::BackgroundImport>()
+                .0
+                .take()
+                .unwrap_or_else(|| cx.new(|cx| ImportFlow::new(bay_host::host(cx), browser, cx)));
             cx.new(|cx| ImportWindow::new(flow, window, cx))
         },
     );

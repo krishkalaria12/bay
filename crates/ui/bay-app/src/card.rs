@@ -251,6 +251,17 @@ fn active_outline(rect: Rect, r: &Roles) -> Div {
         .rounded(px(layout::CARD_RADIUS + edge))
         .border(px(edge))
         .border_color(ink(r.accent))
+        .pointer_events_none()
+        .child(
+            div()
+                .absolute()
+                .top_0()
+                .left(px((rect.width as f32 - 30.) / 2.))
+                .w(px(30.))
+                .h(px(3.))
+                .rounded_full()
+                .bg(ink(r.text)),
+        )
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -537,7 +548,9 @@ fn pane(
     let bar = if toolbar {
         Some(toolbar_bar(view, &bars, &plan, &tab, developer, marks, cx))
     } else if compact {
-        Some(split_controls::header(view, theme, &plan, &tab, focused))
+        Some(split_controls::header(
+            view, theme, &plan, &tab, focused, cx,
+        ))
     } else {
         None
     };
@@ -627,9 +640,16 @@ fn sidebar_toggle(view: &BrowserWindow, r: &Roles, plan: &fit::Plan) -> Option<D
 }
 
 /// The active pane's button, in a split.
-fn split_button(view: &BrowserWindow, r: &Roles, plan: &fit::Plan, tab_id: &str) -> Option<Div> {
-    let button = split_controls::button(view, r, tab_id, button_size(plan));
-    Some(placed(plan, plan.split?, button))
+fn split_button(
+    view: &BrowserWindow,
+    r: &Roles,
+    plan: &fit::Plan,
+    tab_id: &str,
+    cx: &gpui::App,
+) -> Option<Div> {
+    let left = plan.split?;
+    let button = split_controls::button(view, r, tab_id, button_size(plan), cx);
+    Some(placed(plan, left, button))
 }
 
 /// The address and what's in its field.
@@ -764,7 +784,7 @@ fn toolbar_bar(
                 .items_center()
         }))
         .children(extras.map(|extras| placed(plan, plan.extras_at, extras)))
-        .children(split_button(view, r, plan, &tab.id))
+        .children(split_button(view, r, plan, &tab.id, cx))
         .when(!tab.url.is_empty(), |bar| {
             bar.child(line(TOOLBAR_LINE).right_0().bg(ink(r.separator)))
         })
@@ -835,14 +855,18 @@ fn restoring(
 fn sad_tab(view: &BrowserWindow, r: &Roles, tab_id: &str) -> AnyElement {
     let shell = view.shell.clone();
     let tab = tab_id.to_owned();
-    let reload = Button::new("sad-reload", "Reload", r)
-        .kind(ButtonKind::Main)
-        .on_click(move |_, _, cx| {
-            shell.update(cx, |shell, cx| {
-                shell.reload_stopped_page(&tab);
-                cx.notify();
-            })
-        });
+    let reload = Button::new(
+        "sad-reload",
+        bay_runtime::desktop_text::label("pageMenu.reload"),
+        r,
+    )
+    .kind(ButtonKind::Main)
+    .on_click(move |_, _, cx| {
+        shell.update(cx, |shell, cx| {
+            shell.reload_stopped_page(&tab);
+            cx.notify();
+        })
+    });
     Notice::error("This tab needs to reload", r)
         .detail("Something went wrong with this tab. Reloading often fixes it.")
         .action(reload)
@@ -888,7 +912,11 @@ fn blocked_page(
     let (t1, t2) = (tab_id.to_owned(), tab_id.to_owned());
     let leave = Button::new(
         "blocked-back",
-        if can_go_back { "Go Back" } else { "Close Tab" },
+        if can_go_back {
+            bay_runtime::desktop_text::label("pageMenu.back")
+        } else {
+            bay_runtime::desktop_text::label("pin.close")
+        },
         r,
     )
     .kind(ButtonKind::Main)

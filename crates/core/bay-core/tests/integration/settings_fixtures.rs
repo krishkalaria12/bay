@@ -262,16 +262,34 @@ fn the_search_looks_inside_choices_and_shows_the_real_row() {
 
 #[test]
 fn the_search_finds_tabs_open_on_other_devices() {
-    let ctx = context("en");
-    let groups = settings_search("bay.example", ctx);
+    let mut ctx = context("en");
+    ctx.active_space_id = "work".into();
+    ctx.sync.status = bay_core::sync::service::SyncStatus::Offline;
+    ctx.sync.remote_tabs[0].last_seen_ms = ctx.now - 120_000;
+    let groups = settings_search("bay.example", ctx.clone());
     let device = groups.iter().find(|group| group.id == "device.mac");
     let device = device.expect("the computer's tabs");
     assert_eq!(device.title, "Tabs on MacBook");
     assert!(device.pages.is_empty());
     assert!(matches!(
         &device.results[0].row.kind,
-        RowKind::Action { action: SettingsAction::OpenSyncedTab { url } } if url == "https://bay.example/"
+        RowKind::Action { action: SettingsAction::OpenSyncedTab { space_id, device_id, url } }
+            if space_id == "work" && device_id == "mac" && url == "https://bay.example/"
     ));
+    assert!(
+        device.results[0]
+            .row
+            .detail
+            .as_deref()
+            .unwrap()
+            .contains("Offline · Synced 2 min ago")
+    );
+    ctx.sync.types.tabs = false;
+    assert!(
+        settings_search("bay.example", ctx)
+            .iter()
+            .all(|group| group.id != "device.mac")
+    );
 }
 
 #[test]

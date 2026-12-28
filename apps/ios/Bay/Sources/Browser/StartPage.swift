@@ -18,6 +18,7 @@ struct StartPage: View {
   let safeBottom: CGFloat
   @State private var customizing = false
   @State private var adding = false
+  @State private var allDevices = false
   /// How tall the greeting is, and what stands under it.
   @State private var greetingHeight: CGFloat = 0
   @State private var listsHeight: CGFloat = 0
@@ -87,17 +88,36 @@ struct StartPage: View {
       ? app.store.recentPages(spaceId: app.activeSpaceId, limit: Self.recentCount, besideEssentials: shown.essentials) : []
     let bookmarks = shown.bookmarks ? Array(app.store.bookmarkTreeRows(spaceId: app.activeSpaceId, open: []).prefix(Self.bookmarkCount)) : []
     // The device used last: where its owner most likely stopped.
-    let device = shown.devices ? devicePages(sync: app.syncView, now: AppModel.now(), limit: Self.deviceCount).first : nil
+    let space = app.activeSpaceId
+    let showDevices = shown.devices && !app.leavingSync && app.syncView.status != .off && app.syncView.types.tabs
+    let devices = showDevices ? devicePages(sync: app.spaceSyncView, now: AppModel.now(), limit: Self.deviceCount) : []
     // Customize stands beside the first list's name, or alone when there's no list.
-    let first: StartPart? = !recent.isEmpty ? .recent : !bookmarks.isEmpty ? .bookmarks : device != nil ? .devices : nil
+    let first: StartPart? = !recent.isEmpty ? .recent : !bookmarks.isEmpty ? .bookmarks : showDevices ? .devices : nil
     return VStack(alignment: .leading, spacing: Space.section) {
       if shown.essentials { essentials(pins).id(StartPart.essentials) }
       if !recent.isEmpty { recentList(recent, customize: first == .recent).id(StartPart.recent) }
       if !bookmarks.isEmpty { bookmarkList(bookmarks, customize: first == .bookmarks).id(StartPart.bookmarks) }
-      if let device {
-        deviceList(device, customize: first == .devices).id(StartPart.devices)
-          .accessibilityElement(children: .contain)
-          .accessibilityIdentifier("start-devices")
+      if showDevices {
+        VStack(alignment: .leading, spacing: Space.md) {
+          if devices.isEmpty {
+            StartList(title: strings.t("search.otherDevices")) {
+              if first == .devices { customizeButton }
+            } rows: {
+              BayText(strings.t("handoff.empty"), variant: .footnote, tone: .muted).padding(Space.md)
+            }
+          }
+          ForEach(Array(devices.prefix(allDevices ? devices.count : 1).enumerated()), id: \.element.deviceId) { index, device in
+            deviceList(device, space: space, index: index, customize: first == .devices && index == 0)
+          }
+          if devices.count > 1 {
+            PillButton(strings.t(allDevices ? "handoff.less" : "handoff.all"), compact: true) { allDevices.toggle() }
+              .accessibilityIdentifier("start-all-devices")
+          }
+        }
+        .id(StartPart.devices)
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("start-devices")
+        .onChange(of: space) { _ in allDevices = false }
       }
       if first == nil { customizeButton.frame(maxWidth: .infinity, alignment: .trailing) }
     }
@@ -187,13 +207,16 @@ struct StartPage: View {
     }
   }
 
-  private func deviceList(_ device: DevicePages, customize: Bool) -> some View {
-    StartList(title: strings.t("sync.tabsOn", ["device": device.name])) {
+  private func deviceList(_ device: DevicePages, space: String, index deviceIndex: Int, customize: Bool) -> some View {
+    let status = app.syncView.status == .offline ? strings.t("sync.status.offline") : nil
+    let title = [status, strings.t("sync.tabsOn", ["device": device.name]), snapshotAge(device.seenMs)].compactMap { $0 }.joined(separator: " · ")
+    let prefix = deviceIndex == 0 ? "start-device" : "start-device-\(deviceIndex)"
+    return StartList(title: title) {
       if customize { customizeButton }
     } rows: {
       ForEach(Array(device.pages.enumerated()), id: \.element.url) { index, page in
-        StartRow(url: page.url, title: pageTitle(title: page.title, url: page.url), divided: index > 0, testID: "start-device-\(index)") {
-          browser.openDevicePage(page.url, from: device)
+        StartRow(url: page.url, title: pageTitle(title: page.title, url: page.url), divided: index > 0, testID: "\(prefix)-\(index)") {
+          browser.reviewHandoff(space: space, device: device.deviceId, url: page.url)
         }
       }
     }

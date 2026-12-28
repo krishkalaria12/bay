@@ -279,6 +279,27 @@ fn list(words: &[String]) -> String {
     }
 }
 
+/// Keep the complete engine description when the catalog cannot describe every requested capability.
+pub fn describe_localized(request: &PermissionRequest, locale: &str) -> PermissionDescription {
+    let mut description = describe(request);
+    let key = match request.permissions.as_slice() {
+        [one] => match one.as_str() {
+            "camera" => "pageRequest.wants.camera",
+            "microphone" => "pageRequest.wants.microphone",
+            "location" => "pageRequest.wants.location",
+            "notifications" => "desktop.notifications",
+            _ => return description,
+        },
+        [a, b] if (a == "camera" && b == "microphone") || (a == "microphone" && b == "camera") => {
+            "pageRequest.wants.cameraMicrophone"
+        }
+        _ => return description,
+    };
+    description.question =
+        bay_core::i18n::message(locale, key).replace("{site}", &host_of(&request.origin));
+    description
+}
+
 /// The prompt's icons and question (describePermission).
 pub fn describe(request: &PermissionRequest) -> PermissionDescription {
     let site = host_of(&request.origin);
@@ -327,6 +348,20 @@ pub fn describe(request: &PermissionRequest) -> PermissionDescription {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn desktop_text_permission_preserves_site_and_unknown_capabilities() {
+        let mut req = request("p", 1);
+        req.permissions.insert(0, "microphone".into());
+        let localized = describe_localized(&req, "de");
+        assert_eq!(
+            localized.question,
+            "a.test möchte deine Kamera und dein Mikrofon verwenden"
+        );
+        assert_eq!(localized.icons, describe(&req).icons);
+        req.permissions.push("newCapability".into());
+        assert_eq!(describe_localized(&req, "de"), describe(&req));
+    }
 
     fn request(id: &str, browser_id: i64) -> PermissionRequest {
         PermissionRequest {

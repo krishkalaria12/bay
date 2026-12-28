@@ -12,6 +12,7 @@
 #include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
 #include "bay/core/nn_tab_events.h"
+#include "bay/filter/nn_request_filter.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_entry.h"
 #include "content/public/browser/navigation_handle.h"
@@ -269,18 +270,44 @@ void PageChannel::PrimaryPageChanged(content::Page& page) {
   main_page_.reset();
 }
 
+std::optional<bool> PageChannel::BlockingRepair(const std::string& origin,
+                                                 std::optional<bool> pause) {
+  auto result = TabBlockingRepair(web_contents(), origin, pause);
+  if (pause && result) {
+    used_blocking_repair_ = true;
+  }
+  return result;
+}
+
 void PageChannel::ReadyToCommitNavigation(
     content::NavigationHandle* navigation) {
+  // The process-wide scriptlet service has no tab identity. Configure each
+  // frame before document start, including a reset on frame reuse.
+  if (navigation->IsSameDocument() ||
+      (!navigation->IsInPrimaryMainFrame() && !used_blocking_repair_)) {
+    return;
+  }
+  auto* frame = navigation->GetRenderFrameHost();
+  auto page = PageOf(frame);
+  if (page && used_blocking_repair_) {
+    // A prerender shares this WebContents. Only send the repair origin to
+    // the primary page and its descendants, even on a same-origin prerender.
+    const bool primary = navigation->IsInPrimaryMainFrame() ||
+                         frame->GetOutermostMainFrame()->IsInPrimaryMainFrame();
+    auto* top = web_contents()->GetPrimaryMainFrame();
+    page->SetBlockingRepairOrigin(primary && BlockingPaused(web_contents())
+                                      ? top->GetLastCommittedOrigin().Serialize()
+                                      : std::string());
+  }
   // Send the serialized palette and all host tints before document start or BFCache
   // activation, including an empty descriptor that clears stale state in a reused frame.
-  if (!navigation->IsInPrimaryMainFrame() ||
-      navigation->IsSameDocument()) {
+  if (!navigation->IsInPrimaryMainFrame()) {
     return;
   }
   if (BoostsPaused() && BoostHost(navigation->GetURL()) != paused_boost_host_) {
     paused_boost_host_.clear();
   }
-  if (auto page = PageOf(navigation->GetRenderFrameHost())) {
+  if (page) {
     page->SetBoostStyle(BoostsPaused() ? kPausedBoostStyle : boost_style_);
   }
 }

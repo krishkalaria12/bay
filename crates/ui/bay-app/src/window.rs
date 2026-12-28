@@ -138,6 +138,7 @@ pub struct BrowserWindow {
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
     layout_timing: bay_widgets::frames::LayoutTiming,
+    activation_frame: Rc<std::cell::Cell<Option<(u64, u64)>>>,
     frame_pending: Rc<std::cell::Cell<Option<u64>>>,
     /// The rename field's placeholder color and text size, once given.
     last_rename_style: Option<(gpui::Rgba, bay_runtime::mods::TextSize)>,
@@ -204,7 +205,8 @@ impl BrowserWindow {
         window
             .on_frame_presented(move |_, _, _| submitted.set(None))
             .detach();
-        cx.on_release(|view, _| {
+        cx.on_release(|view, cx| {
+            crate::tidy::preview::forget(&view.id, cx);
             crate::platform::caption::forget(&view.id);
             if view.switcher.is_some() {
                 switcher::capture(false);
@@ -279,6 +281,24 @@ impl BrowserWindow {
             .collect();
         let host = std::rc::Rc::new(crate::host::ShellHost(shell.clone()));
         let command_bar = cx.new(|cx| CommandBar::new(host.clone(), id.clone(), window, cx));
+        let activation_frame = Rc::new(std::cell::Cell::new(None));
+        let pending = activation_frame.clone();
+        let owner = shell.downgrade();
+        let field = command_bar.downgrade();
+        let destination = id.clone();
+        window
+            .on_frame_presented(move |_, window, cx| {
+                if let Some(ticket) = pending.take()
+                    && let Some(owner) = owner.upgrade()
+                {
+                    let ready = field
+                        .upgrade()
+                        .and_then(|bar| bar.read(cx).input_focus_if_open(cx))
+                        .is_some_and(|focus| focus.is_focused(window));
+                    crate::diagnostics::submitted(owner.read(cx), &destination, ticket, ready);
+                }
+            })
+            .detach();
         let downloads_panel = cx.new(|cx| {
             crate::pages::downloads_panel::DownloadsPanel::new(host.clone(), id.clone(), window, cx)
         });
@@ -343,6 +363,7 @@ impl BrowserWindow {
             launch_tabs,
             bar_was_open: false,
             layout_timing,
+            activation_frame,
             frame_pending,
             last_rename_style: None,
             report_bands: (0., 0., false),
@@ -365,18 +386,28 @@ impl BrowserWindow {
         crate::ask::follow(self, window, cx);
         self.follow_closed_find(window, cx);
         // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
-        let (rename, focus) = self.shell.update(cx, |shell, _| {
+        let (rename, focus, expand) = self.shell.update(cx, |shell, _| {
             let rename = shell
                 .rename_request
                 .take_if(|(w, _)| *w == self.id)
                 .map(|(_, key)| key);
             let focus = shell
                 .focus_sidebar_request
-                .take_if(|w| *w == self.id)
+                .take_if(|(w, _)| *w == self.id)
+                .map(|(_, direction)| direction);
+            let expand = shell
+                .expand_tab_search
+                .take_if(|id| *id == self.id)
                 .is_some();
-            (rename, focus)
+            (rename, focus, expand)
         });
-        if focus {
+        if expand {
+            self.command_bar.update(cx, |bar, cx| bar.expand_tabs(cx));
+        }
+        if let Some(direction) = focus {
+            if let Some(reverse) = direction {
+                return self.cycle_region(reverse, window, cx);
+            }
             self.focus_tabs(window, cx);
         }
         let switch = self.shell.update(cx, |shell, _| {
@@ -740,6 +771,71 @@ impl BrowserWindow {
         }
     }
 
+    /// The page panes in layout order, followed by the address field and tab list.
+    fn cycle_region(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let b = &self.shell.read(cx).store;
+        let active = b.active_tab_id(&self.id, None);
+        let split = active.as_deref().and_then(|id| b.split_of(id));
+        let pages = split.map_or(1, |s| s.tab_ids.len().max(1));
+        let current = if b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open) {
+            pages
+        } else if self.sidebar_focus.contains_focused(window, cx)
+            || self.strip_focus.contains_focused(window, cx)
+        {
+            pages + 1
+        } else {
+            split
+                .and_then(|s| s.tab_ids.iter().position(|id| Some(id) == active.as_ref()))
+                .unwrap_or(0)
+        };
+        let next = bay_runtime::desktop_shortcuts::adjacent_region(current, pages, reverse);
+        if crate::telemetry::sharing() && crate::feature_metrics::counted(b, &self.id) {
+            crate::diagnostics::hit("focus_region_cycle");
+        }
+        self.sidebar.keyboard_row = None;
+        if next == pages + 1 {
+            let top = b.windows.get(&self.id).is_some_and(|w| {
+                w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top")
+            });
+            self.bar_was_open = false;
+            self.shell.update(cx, |shell, cx| {
+                shell.store.close_panel(&self.id);
+                shell.changed(cx);
+            });
+            window.focus(
+                if top {
+                    &self.strip_focus
+                } else {
+                    &self.sidebar_focus
+                },
+                cx,
+            );
+            cx.notify();
+        } else if next == pages {
+            let url = active
+                .as_ref()
+                .and_then(|id| b.tabs.get(id))
+                .map(|t| t.url.clone())
+                .unwrap_or_default();
+            self.shell.update(cx, |shell, cx| {
+                shell.store.open_panel(&self.id, &url);
+                shell.changed(cx);
+            });
+        } else {
+            let target = split.and_then(|s| s.tab_ids.get(next)).cloned();
+            self.shell.update(cx, |shell, cx| {
+                shell.store.close_panel(&self.id);
+                if let Some(id) = target.filter(|id| Some(id) != active.as_ref()) {
+                    shell.store.activate(&id, Some(&self.id));
+                }
+                shell.changed(cx);
+            });
+            self.bar_was_open = false;
+            self.focused_tab = self.shell.read(cx).store.active_tab_id(&self.id, None);
+            window.focus(&self.focus_handle_for_page(cx), cx);
+        }
+    }
+
     /// Focus Sidebar: the keyboard goes to the tabs, down the side or across the top, which show if they're hidden.
     fn focus_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let b = &self.shell.read(cx).store;
@@ -958,6 +1054,8 @@ impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut timing = self.layout_timing.begin();
         let _render = crate::diagnostics::span("render");
+        self.activation_frame
+            .set(crate::diagnostics::rendering(&self.id));
         let period = crate::telemetry::epoch();
         if self
             .frame_pending
@@ -1039,6 +1137,7 @@ impl Render for BrowserWindow {
                 })
                 .children(crate::toast::toast_layer(self, &theme, cx))
                 .children(crate::cli::control_pill_layer(&theme, window, cx))
+                .children(crate::tidy::preview::overlay(&self.id, cx))
                 .children(crate::onboarding::overlay(&self.id, cx))
                 .children(crate::prompts::dialog_overlay(&self.id, cx))
                 .into_any_element();
@@ -1088,8 +1187,11 @@ impl Render for BrowserWindow {
             self.motion.page_width = f32::from(window.viewport_size().width);
         }
         let right = b.settings.str("sidebarPosition") == Some("right") && !tab_layout_top;
-        let w_sidebar_open = w.sidebar_open;
-        let sidebar_open = w.sidebar_open && !fullscreen_page && !tab_layout_top;
+        // Keyboard-only reveal never writes the saved auto-hide preference.
+        let w_sidebar_open = w.sidebar_open
+            || self.sidebar_focus.contains_focused(window, cx)
+            || self.strip_focus.contains_focused(window, cx);
+        let sidebar_open = w_sidebar_open && !fullscreen_page && !tab_layout_top;
         let address_in_sidebar = b.settings.str("addressBar") == Some("sidebar") && !tab_layout_top;
         let panel_open = b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open);
         let small = w.is_small();
@@ -1215,7 +1317,7 @@ impl Render for BrowserWindow {
             width: (f32::from(viewport.width) - slot - end - panel_room - docks.width).max(0.),
             height: (f32::from(viewport.height) - top - bottom - docks.height).max(0.),
             tab_layout_top,
-            sidebar_open: w.sidebar_open,
+            sidebar_open: w_sidebar_open,
             sidebar_right: right,
             address_in_sidebar,
             small,
@@ -1310,7 +1412,10 @@ impl Render for BrowserWindow {
             };
             crate::app::Lights {
                 mode,
-                center,
+                center: center.map(|(x, y)| {
+                    let scale = f64::from(window.interface_scale());
+                    (x * scale, y * scale)
+                }),
                 opacity,
                 color: {
                     let c = color(&theme.window_tint[0]);
@@ -1355,10 +1460,11 @@ impl Render for BrowserWindow {
         }
         let switcher = self.render_switcher(&theme, window, cx);
         // The hovered row's card, beside the sidebar or its peek. A panel or the tab switcher ends it.
-        if !extension_overlays.is_empty() || self.panel_is_open(cx) || self.switcher.is_some() {
-            self.dismiss_hover(cx);
-        }
-        let hover_card = if window.is_window_active()
+        let hover_card = if extension_overlays.is_empty()
+            && self.shell.read(cx).store.shown_peek(&self.id).is_none()
+            && !self.panel_is_open(cx)
+            && self.switcher.is_none()
+            && window.is_window_active()
             && (sidebar_open
                 || (can_peek && self.peek_out)
                 || (strip.is_some() && !crate::tab_strip::drag::is_active(&self.id)))
@@ -1369,7 +1475,7 @@ impl Render for BrowserWindow {
             } else {
                 edge
             };
-            self.render_hover_card(&theme, left, sidebar_width, right, cx)
+            self.render_hover_card(&theme, left, sidebar_width, right, window, cx)
         } else {
             // With what it was beside gone, it doesn't come back when that does.
             self.dismiss_hover(cx);
@@ -1737,6 +1843,12 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
+            .when(
+                !small
+                    && !fullscreen_page
+                    && (tab_layout_top || library.open || (!sidebar_open && !peeking)),
+                |root| root.children(sidebar::floating_warning(self, &theme, cx)),
+            )
             .children(extension_overlays)
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())
@@ -1764,6 +1876,7 @@ impl Render for BrowserWindow {
             )
             .children(self.render_overview(&theme, cx))
             .children(live_icon)
+            .children(crate::tidy::preview::overlay(&self.id, cx))
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))
             .children(design_samples(&theme, window, cx))

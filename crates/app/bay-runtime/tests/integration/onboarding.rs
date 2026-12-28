@@ -82,13 +82,27 @@ fn fresh_setup_uses_sidebar_and_system_appearance_and_preserves_existing_choices
 
 #[test]
 fn check_in_only_applies_when_requesting_a_new_default() {
+    assert!(trial_patch(false, true, 500.).is_none());
+    assert!(trial_patch(true, false, 500.).is_none());
+    assert_eq!(
+        trial_patch(true, true, 500.).unwrap()["defaultBrowserTrialStartedAt"],
+        500.
+    );
+    let doc = patched(
+        None,
+        &serde_json::json!({"completedAt":10,"quickStart":true}),
+    );
+    assert_eq!(
+        at_launch(Some(&doc), false, false, false),
+        AtLaunch::Nothing
+    );
     assert_eq!(
         system_picked(true, false, false, true, false, false),
-        ["Bay is your default browser", "In your Dock"]
+        ["Check default browser in Settings", "In your Dock"]
     );
     assert_eq!(
         system_picked(true, true, false, false, false, false),
-        ["Default browser with a 7-day check-in"]
+        ["Check default in Settings · Check-in only if confirmed"]
     );
     assert!(system_picked(false, true, false, false, false, false).is_empty());
     assert!(system_picked(true, true, true, true, true, false).is_empty());

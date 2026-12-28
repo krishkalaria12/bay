@@ -2,6 +2,7 @@
 //! windows and NNCoreWebView pages), and what they report back. Everything runs on the main thread inside Chromium's
 //! loop; the engine's and AppKit's reports are queued and handled on the next turn, so none runs inside a GPUI update.
 
+mod cleanup;
 #[cfg(feature = "harness")]
 mod harness;
 #[cfg(not(feature = "harness"))]
@@ -11,6 +12,7 @@ pub(crate) mod markdown;
 mod media_host;
 mod page_interactions;
 mod portal;
+mod recovery;
 mod resources;
 use resources::SleepRequest;
 
@@ -86,9 +88,18 @@ pub enum Inbound {
     TabStrip(serde_json::Value),
     Switcher(String),
     Markdown(markdown::Event),
+    ArchiveChecked {
+        ticket: u64,
+        id: String,
+        idle: bool,
+    },
     SleepChecked {
         request: SleepRequest,
         reason: Option<String>,
+    },
+    DestinationDrawn {
+        ticket: (u64, u64),
+        stamp: (u64, u64),
     },
     RecoveryDrawn {
         token: u64,
@@ -539,7 +550,8 @@ pub struct Shell {
     pending_offers: host::adoption::PendingOffers,
     renderer_recovery: host::adoption::RendererRecovery,
     saver: Option<Saver>,
-    /// Why launch couldn't load the saved session, until the person is told.
+    save_warnings: [bool; 2],
+    /// Keep the preserved path available for read-only review throughout this run.
     launch_problem: Option<LaunchProblem>,
     harness: harness::Harness,
     open: HashMap<String, Open>,
@@ -559,6 +571,7 @@ pub struct Shell {
     little_bay: crate::little_bay::LittleBay,
     next_sweep: f64,
     next_clean_up: f64,
+    cleanup: cleanup::Queue,
     /// The recent tabs still to reopen at launch, and when the next one does.
     reopening: (Vec<String>, f64),
     /// A window ⌃⇥ asked to show the tab switcher in, and whether it goes backward.
@@ -566,7 +579,8 @@ pub struct Shell {
     /// Window that requested the All Spaces overview.
     pub overview_request: Option<String>,
     /// A window ⌘. gave the sidebar to, for it to take the keyboard.
-    pub focus_sidebar_request: Option<String>,
+    pub focus_sidebar_request: Option<(String, Option<bool>)>,
+    pub expand_tab_search: Option<String>,
     /// A row a menu asked to rename, for its window to start: (window, row key).
     pub rename_request: Option<(String, String)>,
     /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
@@ -623,6 +637,7 @@ impl Shell {
             pending_offers: Default::default(),
             renderer_recovery: Default::default(),
             saver,
+            save_warnings: [false; 2],
             launch_problem,
             harness: harness::Harness::from_env(),
             open: HashMap::new(),
@@ -634,6 +649,7 @@ impl Shell {
             rename_request: None,
             overview_request: None,
             focus_sidebar_request: None,
+            expand_tab_search: None,
             switcher_request: None,
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
             media: Default::default(),
@@ -641,6 +657,7 @@ impl Shell {
             sleep_queue: Default::default(),
             next_sweep: 0.,
             next_clean_up: 0.,
+            cleanup: Default::default(),
             reopening: (Vec::new(), 0.),
             edit_space: None,
             bookmark_dialog: None,
@@ -739,7 +756,7 @@ impl Shell {
 
     /// Says that the tabs open now aren't the ones last saved, and where those are.
     fn tell_launch_problem(&mut self, cx: &mut Context<Self>) {
-        let (Some(problem), Some(window)) = (self.launch_problem.take(), self.launch_window())
+        let (Some(problem), Some(window)) = (self.launch_problem.as_ref(), self.launch_window())
         else {
             return;
         };
@@ -749,20 +766,21 @@ impl Shell {
                 other_version,
             } => bay_host::Toast::new(
                 "exclamationmark.triangle",
-                if other_version {
-                    "Your saved tabs are from another version of Bay"
+                if *other_version {
+                    bay_runtime::desktop_text::label("desktop.version")
                 } else {
-                    "Bay couldn’t read your saved tabs"
+                    bay_runtime::desktop_text::label("desktop.read")
                 },
             )
-            .message("Bay started fresh and kept the old file.")
+            .message(bay_runtime::desktop_text::label("desktop.kept"))
             .reveal(kept.to_string_lossy().into_owned())
             .stays_ms(30_000),
-            LaunchProblem::NotSaving(_) => {
-                bay_host::Toast::new("exclamationmark.triangle", "Bay can’t open your saved tabs")
-                    .message("Tabs you open now won’t be saved. Check your disk, then restart Bay.")
-                    .stays_ms(30_000)
-            }
+            LaunchProblem::NotSaving(_) => bay_host::Toast::new(
+                "exclamationmark.triangle",
+                bay_runtime::desktop_text::label("desktop.open"),
+            )
+            .message(bay_runtime::desktop_text::label("desktop.disk"))
+            .stays_ms(30_000),
         };
         cx.defer(move |cx| crate::toast::show(cx, &window, toast));
     }
@@ -795,6 +813,7 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        crate::diagnostics::selection(self);
         self.store.record_tab_visits();
         for token in self.pending_offers.removed(&self.store) {
             host::release_page_offer(&token);
@@ -962,11 +981,11 @@ impl Shell {
         }
         let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
         let options = crate::prompts::ConfirmOptions::new(
-            &format!("Close {count} tabs?"),
+            &bay_runtime::desktop_text::close_tabs("desktop.closeQuestion", count),
             &message,
-            &format!("Close {count} Tabs"),
+            &bay_runtime::desktop_text::close_tabs("desktop.close", count),
         )
-        .always("Always Close Tabs")
+        .always(bay_runtime::desktop_text::label("desktop.always"))
         .within(window_id);
         crate::prompts::confirm(options, cx, move |confirmed, suppressed, cx| {
             crate::prompts::change_store(cx, move |b| {
@@ -1041,10 +1060,10 @@ impl Shell {
                 |done| {
                     host::dialogs::confirm(
                         parent,
-                        "Are you sure you want to quit Bay?",
-                        "Your windows and tabs will be restored the next time you open it.",
-                        "Quit",
-                        Some("Don’t ask again"),
+                        bay_runtime::desktop_text::label("desktop.quitQuestion"),
+                        bay_runtime::desktop_text::label("desktop.quitSaving"),
+                        bay_runtime::desktop_text::label("desktop.quit"),
+                        Some(bay_runtime::desktop_text::label("desktop.dontAsk")),
                         move |ok, suppressed| done((ok, suppressed)),
                     )
                 },
@@ -1337,6 +1356,20 @@ impl Shell {
         let _sync = crate::diagnostics::span("sync");
         self.harness.saw(None, !self.store.peeks.is_empty());
         self.sync_due = false;
+        let scale = self.store.settings.interface_scale();
+        if scale != cx.interface_scale() {
+            if !self.open.is_empty()
+                && self
+                    .store
+                    .ui
+                    .focused_window_id
+                    .as_ref()
+                    .is_some_and(|id| crate::feature_metrics::counted(&self.store, id))
+            {
+                crate::diagnostics::hit("interface_scale_changes");
+            }
+            cx.set_interface_scale(scale);
+        }
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         if appearance != self.appearance {
@@ -1485,6 +1518,7 @@ impl Shell {
             crate::calendar::follow(&mut self.store, cx);
             crate::sidebar::tab_pictures::follow(self, cx);
             self.little_bay.follow(&self.store);
+            self.archive_notice(cx);
             crate::capture::follow(self, cx);
             crate::extensions::follow(
                 &self.store,
@@ -2561,12 +2595,7 @@ impl Shell {
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
-            Inbound::App(AppEvent::Quit) => {
-                cx.defer(|cx| {
-                    crate::cli::emit_control_event("app.quitting", serde_json::json!({}), cx)
-                });
-                self.quit(cx);
-            }
+            Inbound::App(AppEvent::Quit) => self.quit(cx),
             #[cfg(unix)]
             Inbound::Terminated(saving) => {
                 self.terminated(cx);
@@ -2582,6 +2611,9 @@ impl Shell {
                     self.changed(cx);
                 }
             }
+            Inbound::DestinationDrawn { ticket, stamp } => {
+                crate::diagnostics::destination_drawn(self, ticket, stamp);
+            }
             Inbound::RecoveryDrawn { token, epoch } => {
                 if let Some(id) = self.tokens.get(&token)
                     && let Some(live) = self.live.get_mut(id)
@@ -2592,6 +2624,7 @@ impl Shell {
                     self.tab_metric(id, "renderer_recovered");
                 }
             }
+            Inbound::ArchiveChecked { ticket, id, idle } => self.archive_reply(ticket, &id, idle),
             Inbound::SleepChecked { request, reason } => {
                 self.sleep_checked(request, reason.as_deref())
             }
@@ -2600,7 +2633,9 @@ impl Shell {
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
                 crate::desktop::set_active(active);
-                if !active {
+                if active {
+                    self.archive_notice(cx);
+                } else {
                     let shell = cx.entity();
                     cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
                 }
@@ -2807,6 +2842,32 @@ impl Shell {
             host::reply_terminate(false);
             return;
         }
+        if self
+            .saver
+            .as_mut()
+            .is_none_or(|s| s.prepare_quit(&self.store).is_err())
+        {
+            cx.refresh_windows();
+            let shell = cx.entity();
+            crate::prompts::confirm(
+                crate::prompts::ConfirmOptions::new(
+                    bay_runtime::desktop_text::label("desktop.quitUnsaved"),
+                    bay_runtime::desktop_text::label("desktop.quitDetail"),
+                    bay_runtime::desktop_text::label("desktop.quitAnyway"),
+                )
+                .destructive(),
+                cx,
+                move |ok, _, cx| {
+                    if ok {
+                        shell.update(cx, |s, cx| {
+                            s.save_and_stop(crate::sync::QUIT_DEADLINE, false, cx)
+                        });
+                    }
+                    host::reply_terminate(ok);
+                },
+            );
+            return;
+        }
         self.save_and_stop(crate::sync::QUIT_DEADLINE, false, cx);
         host::reply_terminate(true);
     }
@@ -2824,6 +2885,11 @@ impl Shell {
 
     fn save_and_stop(&mut self, sync_deadline: Duration, terminated: bool, cx: &mut Context<Self>) {
         self.quitting = true;
+        if !terminated {
+            cx.defer(|cx| {
+                crate::cli::emit_control_event("app.quitting", serde_json::json!({}), cx)
+            });
+        }
         crate::easel::flush(cx);
         crate::library::flush(cx);
         crate::live::flush();
@@ -2881,6 +2947,9 @@ impl Shell {
             .as_ref()
             .filter(|_| !self.quitting)
             .and_then(Saver::due_at);
+        if self.saver.as_ref().is_some_and(Saver::writing_or_retrying) {
+            wait = wait.min(1000.);
+        }
         let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
         let loaded = self.loaded_tabs();
         let freeze_due = (!self.quitting)
@@ -2894,6 +2963,7 @@ impl Shell {
             saving,
             reopening,
             self.sleep_queue.due(),
+            self.cleanup.due(),
             self.live
                 .values()
                 .filter_map(|live| live.recovery.deadline())
@@ -2970,7 +3040,16 @@ impl Shell {
         // Bay's archive: tabs left long enough are cleaned up (runtime/services.ts, every half hour).
         if now >= self.next_clean_up && !self.quitting {
             self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
-            changed |= self.store.clean_up_inactive_tabs() > 0;
+            for (window, space) in self.store.cleanup_spaces() {
+                self.queue_archive(
+                    &window,
+                    &space,
+                    bay_state::model::CleanupSource::Automatic,
+                    None,
+                    None,
+                    None,
+                );
+            }
         }
         // The calendar's reads and alert, and the sweep of the call groups.
         if !self.quitting {
@@ -2979,7 +3058,18 @@ impl Shell {
         }
         // Little Bays left alone are put away (putAway.ts).
         if !self.quitting {
-            changed |= self.little_bay.put_away(&mut self.store);
+            for window in self.little_bay.due_windows(&self.store) {
+                let space = self.store.windows[&window].space_id.clone();
+                self.queue_archive(
+                    &window,
+                    &space,
+                    bay_state::model::CleanupSource::Automatic,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            changed |= self.advance_archive(cx);
         }
         // The recent tabs reopening at launch, one at a time, while the Mac stays free.
         if !self.reopening.0.is_empty() && now >= self.reopening.1 {
@@ -3002,6 +3092,11 @@ impl Shell {
         {
             if let Err(error) = saver.tick(&self.store) {
                 eprintln!("bay: the session couldn't be saved: {error}");
+            }
+            let warnings = saver.health().map(|h| h.warning());
+            if self.save_warnings != warnings {
+                self.save_warnings = warnings;
+                cx.refresh_windows();
             }
             let report = saver.take_report();
             if report.failed > 0 {

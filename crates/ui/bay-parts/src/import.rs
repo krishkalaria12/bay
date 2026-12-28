@@ -13,6 +13,11 @@ mod flow;
 
 pub use flow::ImportFlow;
 
+/// An import handed off by setup remains the same job when opened in the import window.
+#[derive(Default)]
+pub struct BackgroundImport(pub Option<gpui::Entity<ImportFlow>>);
+impl gpui::Global for BackgroundImport {}
+
 /// Where the importer looks. BAY_IMPORT_ROOT (an Application Support folder) and BAY_IMPORT_APPS (Applications
 /// folders, ':' between) point it at stand-in profiles; a test instance (BAY_BACKGROUND) without them reads none, so a
 /// check never opens the person's own browsers' data.

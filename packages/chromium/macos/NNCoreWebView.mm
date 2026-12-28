@@ -1565,7 +1565,8 @@ const char kPageReportsKey = 0;
     NSString *origin = OriginOf(main ? frameURL : tab.url);
     // The content blocker's cosmetic filters for the new document: its site's sheet now, its scriptlets in its main
     // world, and generic hiding for the classes and ids the page script then reports ("cosmetic").
-    NSDictionary *cosmetic = nncore_host::ContentBlockerCosmetics(frameURL ?: @"", (main ? frameURL : tab.url) ?: @"");
+    const BOOL paused = [tab respondsToSelector:@selector(blockingPaused)] && tab.blockingPaused;
+    NSDictionary *cosmetic = paused ? nil : nncore_host::ContentBlockerCosmetics(frameURL ?: @"", (main ? frameURL : tab.url) ?: @"");
     if (cosmetic[@"css"] && frameId.length && [tab respondsToSelector:@selector(insertUserStyle:frame:origin:)])
       [tab insertUserStyle:cosmetic[@"css"] frame:frameId origin:frameURL];
     if (cosmetic[@"script"] && frameId.length) [tab executeJavaScript:cosmetic[@"script"] frame:frameId];
@@ -1607,6 +1608,7 @@ const char kPageReportsKey = 0;
       answer(NO);
     }
   } else if ([kind isEqualToString:@"cosmetic"] && dict && frameId.length) {
+    if ([tab respondsToSelector:@selector(blockingPaused)] && tab.blockingPaused) return;
     // Classes and ids new in a frame's document (page_script.js › Content blocker): the generic rules that hide them.
     NSString *frameURL = Text(dict, @"url", 8192);
     if (frameURL.length && [tab respondsToSelector:@selector(insertUserStyle:frame:origin:)]) {
@@ -1930,6 +1932,11 @@ const char kPageReportsKey = 0;
 - (void)setMuted:(BOOL)muted {
   _muted = muted;
   if ([_tab respondsToSelector:@selector(setMuted:)]) _tab.muted = muted;
+}
+
+- (NSNumber *)blockingRepairForOrigin:(NSString *)origin pause:(NSNumber *)pause {
+  if (![_tab respondsToSelector:@selector(blockingRepairForOrigin:pause:)]) return nil;
+  return [_tab blockingRepairForOrigin:origin pause:pause];
 }
 
 - (void)setBoostStyle:(NSString *)css {

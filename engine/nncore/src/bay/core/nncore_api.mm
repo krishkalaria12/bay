@@ -2469,6 +2469,20 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   }
 }
 
+- (BOOL)blockingPaused {
+  return nncore::BlockingPaused(_contents);
+}
+
+- (NSNumber*)blockingRepairForOrigin:(NSString*)origin pause:(NSNumber*)pause {
+  if (!_contents) {
+    return nil;
+  }
+  const auto result = nncore::PageChannel::GetOrCreate(_contents)->BlockingRepair(
+      base::SysNSStringToUTF8(origin),
+      pause ? std::make_optional(bool(pause.boolValue)) : std::nullopt);
+  return result ? @(*result) : nil;
+}
+
 - (void)setBoostStyle:(NSString*)css {
   if (_contents) {
     nncore::PageChannel::GetOrCreate(_contents)->SetBoostStyle(

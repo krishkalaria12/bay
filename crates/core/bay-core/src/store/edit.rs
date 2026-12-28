@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet};
 
 #[derive(uniffi::Object)]
 pub struct TabEdit {
+    pin_folder_missing: bool,
     change: Change,
     links: grid::Links,
 }
@@ -179,6 +180,14 @@ fn reduce_edit(data: &BrowserData, action: &Action) -> Option<BrowserData> {
     Some(next)
 }
 
+#[uniffi::export]
+impl TabEdit {
+    /// Captured with the edit so a later sync cannot change the Undo notice.
+    pub fn pin_folder_missing(&self) -> bool {
+        self.pin_folder_missing
+    }
+}
+
 impl TabEdit {
     pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<Self> {
         let next = reduce_edit(data, action)?;
@@ -279,7 +288,24 @@ impl TabEdit {
         };
         let links = grid::Metadata::read(data).diff(&next);
         *data = next;
-        Some(Self { change, links })
+        let pin_folder_missing = match action {
+            Action::MovePin {
+                kind: super::PinKind::Row,
+                folder_id: Some(id),
+                ..
+            }
+            | Action::PinTabs {
+                kind: super::PinKind::Row,
+                folder_id: Some(id),
+                ..
+            } => !data.folders.iter().any(|folder| &folder.id == id),
+            _ => false,
+        };
+        Some(Self {
+            change,
+            links,
+            pin_folder_missing,
+        })
     }
 
     pub(super) fn restore(&self, data: &mut BrowserData) -> bool {

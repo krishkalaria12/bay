@@ -156,7 +156,7 @@ pub fn open_then(
     let bounds = Bounds::centered(None, size(px(820.), px(640.)), cx);
     let options = WindowOptions {
         titlebar: Some(TitlebarOptions {
-            title: Some("Settings".into()),
+            title: Some(bay_runtime::desktop_text::label("settings.title").into()),
             appears_transparent: true,
             traffic_light_position: None,
         }),
@@ -820,7 +820,11 @@ impl SettingsWindow {
             .pt(px(space::ITEM))
             .pb(px(space::BLOCK));
         div()
-            .w(px(SIDEBAR_WIDTH))
+            .w(px(if bay_runtime::desktop_text::language() == "en" {
+                SIDEBAR_WIDTH
+            } else {
+                290.
+            }))
             .flex_none()
             .h_full()
             .flex()
@@ -849,7 +853,7 @@ impl SettingsWindow {
             .gap(px(space::HAIR))
             .children(SECTIONS.map(|section| {
                 let id = section.id;
-                ui::MenuRow::new(id, section.title, roles)
+                ui::MenuRow::new(id, section.display_title(), roles)
                     .role(gpui::Role::Button)
                     .lead(section_tile(section))
                     .selected(id == shown)
@@ -877,7 +881,7 @@ impl SettingsWindow {
         if detail.is_some() {
             above.push(page);
         }
-        let title = detail.unwrap_or_else(|| page.title.to_owned());
+        let title = detail.unwrap_or_else(|| page.display_title().to_owned());
         // A name's button has this much each side of it, so the first starts where a section's title does and every
         // mark sits midway between two names.
         let room = px(ui::ButtonSize::Small.padding());
@@ -890,7 +894,7 @@ impl SettingsWindow {
             .children(above.into_iter().flat_map(|up| {
                 let to = ui::Button::new(
                     gpui::SharedString::from(format!("settings-up-{}", up.id)),
-                    up.title,
+                    up.display_title(),
                     roles,
                 )
                 .kind(ui::ButtonKind::Plain)
@@ -962,14 +966,24 @@ impl SettingsWindow {
             .flex_none()
             .gap(px(space::HAIR))
             .child(
-                IconButton::new("settings-back", "chevron.left", "Back", roles)
-                    .disabled(!self.can_turn_back())
-                    .on_click(cx.listener(|this, _, _, cx| this.turn_back(cx))),
+                IconButton::new(
+                    "settings-back",
+                    "chevron.left",
+                    bay_runtime::desktop_text::label("pageMenu.back"),
+                    roles,
+                )
+                .disabled(!self.can_turn_back())
+                .on_click(cx.listener(|this, _, _, cx| this.turn_back(cx))),
             )
             .child(
-                IconButton::new("settings-forward", "chevron.right", "Forward", roles)
-                    .disabled(!self.nav.can_go_forward())
-                    .on_click(cx.listener(|this, _, _, cx| this.turn_forward(cx))),
+                IconButton::new(
+                    "settings-forward",
+                    "chevron.right",
+                    bay_runtime::desktop_text::label("pageMenu.forward"),
+                    roles,
+                )
+                .disabled(!self.nav.can_go_forward())
+                .on_click(cx.listener(|this, _, _, cx| this.turn_forward(cx))),
             )
     }
 }

@@ -1,5 +1,6 @@
 //! Close-window and move-to-space questions (lib/windowClose.ts and lib/actions.ts).
 
+use crate::desktop_text::{label, language, tabs as tab_count};
 use bay_state::Browser;
 
 /// The close question's message, grouped by the spaces whose tabs close.
@@ -20,17 +21,20 @@ pub fn closing_message(b: &Browser, window: &str, tabs: &[String]) -> String {
         }
     }
     let name = |id: &str| b.spaces.get(id).map_or("Incognito", |s| s.name.as_str());
-    let count = |n: usize| format!("{n} {}", if n == 1 { "tab" } else { "tabs" });
+    let count = |n| tab_count(language(), n);
     if counts.len() <= 1 {
-        return format!(
-            "This window has {} open in your {} space.",
-            count(tabs.len()),
-            name(&w.space_id)
-        );
+        return label("desktop.single")
+            .replace("{tabs}", &count(tabs.len()))
+            .replace("{space}", name(&w.space_id));
     }
-    let mut message = "Closing this window closes all tabs open across spaces:".to_owned();
+    let mut message = label("desktop.multiple").to_owned();
     for (space, n) in counts {
-        message.push_str(&format!("\n  • {} in {}", count(n), name(space)));
+        message.push_str("\n  • ");
+        message.push_str(
+            &label("desktop.inSpace")
+                .replace("{tabs}", &count(n))
+                .replace("{space}", name(space)),
+        );
     }
     message
 }

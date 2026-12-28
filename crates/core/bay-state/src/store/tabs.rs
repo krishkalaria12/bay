@@ -170,6 +170,15 @@ impl Browser {
 
     /// The new tab's id, or None when the window is gone.
     pub(crate) fn with_new_tab(&mut self, window_id: &str, o: &NewTab) -> Option<String> {
+        self.insert_new_tab(window_id, o, None)
+    }
+
+    pub(super) fn insert_new_tab(
+        &mut self,
+        window_id: &str,
+        o: &NewTab,
+        restored_id: Option<&str>,
+    ) -> Option<String> {
         let w = self.windows.get(window_id)?;
         let space_id = match &o.space_id {
             _ if w.incognito => w.space_id.clone(),
@@ -211,6 +220,12 @@ impl Browser {
             .or(o.snapshot.as_ref().map(|s| s.pinned))
             .unwrap_or(false);
         let mut tab = self.make_tab(window_id, &space_id, &url, o.snapshot.as_ref(), pinned);
+        if let Some(id) = restored_id {
+            if self.tabs.contains_key(id) {
+                return None;
+            }
+            tab.id = id.to_owned();
+        }
         // The space it opens in, whatever space a snapshot names (a closed tab whose space has gone since). The
         // TypeScript store kept the snapshot's, leaving the tab in no list that shows it.
         tab.space_id.clone_from(&space_id);
@@ -373,6 +388,7 @@ impl Browser {
                         extra: Default::default(),
                     });
                     closed.push(ClosedTab {
+                        batch: None,
                         kind: "tab".to_owned(),
                         id: self.new_id("ct"),
                         tab: snapshot_tab(t),
@@ -552,6 +568,7 @@ impl Browser {
                     .position(|x| x == id)
                     .unwrap_or(0);
                 let entry = ClosedTab {
+                    batch: None,
                     kind: "tab".to_owned(),
                     id: self.new_id("ct"),
                     tab: snapshot_tab(&t),

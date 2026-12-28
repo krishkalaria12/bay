@@ -174,6 +174,7 @@ char *bay_menu_describe(const char *json) {
 @interface BayPopupRequest : NSObject
 @property(nonatomic, weak) NSWindow *parent;
 @property(nonatomic) NSPoint location;
+@property(nonatomic) CGFloat scale;
 @property(nonatomic) BOOL closed;
 @property(nonatomic, strong) id closeObserver;
 @property(nonatomic, strong) NSMenu *menu;
@@ -207,6 +208,32 @@ void *bay_menu_popup_capture_window(void *nativeWindow) {
 
 void *bay_menu_popup_capture(void *nativeView) {
   return bay_menu_popup_capture_window((__bridge void *)((__bridge NSView *)nativeView).window);
+}
+
+void bay_menu_popup_scale(void *parent, double scale) {
+  BayPopupRequest *request = (__bridge BayPopupRequest *)parent;
+  request.scale = scale;
+}
+
+static void ScaleMenu(NSMenu *menu, CGFloat scale) {
+  NSFont *font = [NSFont menuFontOfSize:0];
+  menu.font = [NSFont menuFontOfSize:font.pointSize * scale];
+  for (NSMenuItem *item in menu.itemArray) {
+    if (item.image) {
+      NSImage *image = [item.image copy];
+      NSImageSymbolConfiguration *configuration =
+          [NSImageSymbolConfiguration configurationWithPointSize:menu.font.pointSize
+                                                          weight:NSFontWeightRegular];
+      NSImage *symbol = [image imageWithSymbolConfiguration:configuration];
+      if (symbol) {
+        item.image = symbol;
+      } else {
+        image.size = NSMakeSize(image.size.width * scale, image.size.height * scale);
+        item.image = image;
+      }
+    }
+    if (item.submenu) ScaleMenu(item.submenu, scale);
+  }
 }
 
 void bay_menu_popup_place(void *parent, double x, double y) {
@@ -256,6 +283,7 @@ void bay_menu_popup_show(void *parent, const char *json, bool harness, const cha
       gPopup = request;
       BayMenuChoice *target = [[BayMenuChoice alloc] init];
       request.menu = Build(items, target);
+      if (request.scale > 1) ScaleMenu(request.menu, request.scale);
       NSView *view = window.contentView;
       NSPoint local = [view convertPoint:[window convertPointFromScreen:request.location] fromView:nil];
       [request.menu popUpMenuPositioningItem:nil atLocation:local inView:view];

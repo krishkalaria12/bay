@@ -1,7 +1,7 @@
 //! What a page's prompts look like: a question under the address, one at a time, whoever asks it — the page (a
 //! permission, another app, a device, pop-ups) or Chrome (passwords, addresses, cards).
 
-use bay_runtime::prompts::permission::describe;
+use bay_runtime::prompts::permission::describe_localized;
 use bay_runtime::prompts::{
     AutofillAnswer, AutofillPrompt, ChooserBody, ChooserState, DeviceOption, ExternalAppState,
     PasswordAnswer, PasswordState, PermissionRequest, PermissionResult, PopupsState, PromptKind,
@@ -110,11 +110,17 @@ pub fn under_address(
     let prompt_width = WIDTH.min(width - 2. * MARGIN);
     let left = address_left.min(width - prompt_width - MARGIN).max(MARGIN);
     let key = SharedString::from(key);
-    Popover::new(key, "Site prompt", look, Side::Left(left), space::TIGHT)
-        .width(prompt_width)
-        .on_escape(move |_, cx| close(cx))
-        .child(body)
-        .into_any_element()
+    Popover::new(
+        key,
+        bay_runtime::desktop_text::label("desktop.prompt"),
+        look,
+        Side::Left(left),
+        space::TIGHT,
+    )
+    .width(prompt_width)
+    .on_escape(move |_, cx| close(cx))
+    .child(body)
+    .into_any_element()
 }
 
 /// One of a prompt's answers.
@@ -162,22 +168,22 @@ fn list(id: &'static str, rows: impl IntoIterator<Item = AnyElement>) -> gpui::S
 }
 
 fn permission(look: &SurfaceLook, tab_id: &str, request: &PermissionRequest) -> AnyElement {
-    let description = describe(request);
+    let description = describe_localized(request, bay_runtime::desktop_text::language());
     let send = |result: PermissionResult| {
         let (tab, id) = (tab_id.to_owned(), request.id.clone());
         move |cx: &mut App| super::answer_permission(&tab, &id, result, cx)
     };
     let mut question = Question::new(description.question, look)
-        .message("You can change this in Site Controls.")
+        .message(bay_runtime::desktop_text::label("desktop.controls"))
         .answer(answer(
             "permission-deny",
-            "Don’t Allow",
+            bay_runtime::desktop_text::label("pageRequest.dontAllow"),
             look,
             send(PermissionResult::Deny),
         ))
         .answer(main_answer(
             "permission-allow",
-            "Allow",
+            bay_runtime::desktop_text::label("pageRequest.allow"),
             look,
             send(PermissionResult::Accept),
         ))
@@ -350,7 +356,12 @@ fn external_app(
     }
     if request.app.is_some() {
         question
-            .answer(answer("external-cancel", "Cancel", look, send(false)))
+            .answer(answer(
+                "external-cancel",
+                bay_runtime::desktop_text::label("pageRequest.cancel"),
+                look,
+                send(false),
+            ))
             .answer(main_answer("external-open", "Open", look, send(true)))
     } else {
         question.answer(answer("external-close", "Close", look, send(false)))

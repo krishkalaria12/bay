@@ -4,13 +4,13 @@ use std::{rc::Rc, time::Duration};
 /// A toast's own button: its title and what it runs.
 #[derive(Clone)]
 pub struct ToastAction {
-    pub title: &'static str,
+    pub title: String,
     pub run: Rc<dyn Fn(&mut App)>,
 }
 
 impl std::fmt::Debug for ToastAction {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.title)
+        f.write_str(&self.title)
     }
 }
 
@@ -32,6 +32,7 @@ pub struct Toast {
     /// The tab whose selection its Copy Quote Link copies a link to.
     pub quote_link: Option<String>,
     pub action: Option<ToastAction>,
+    pub secondary: Option<ToastAction>,
     /// A toast that changes in place: one with the same key keeps its entrance, and can be taken away by it.
     pub key: Option<String>,
     /// How long it stays, when not the usual time.
@@ -48,6 +49,7 @@ impl Toast {
             reveal: None,
             quote_link: None,
             action: None,
+            secondary: None,
             key: None,
             stays: None,
         }
@@ -79,9 +81,17 @@ impl Toast {
     }
 
     /// A button that runs `run` and takes the toast away.
-    pub fn action(mut self, title: &'static str, run: impl Fn(&mut App) + 'static) -> Self {
+    pub fn action(mut self, title: impl Into<String>, run: impl Fn(&mut App) + 'static) -> Self {
         self.action = Some(ToastAction {
-            title,
+            title: title.into(),
+            run: Rc::new(run),
+        });
+        self
+    }
+
+    pub fn secondary(mut self, title: impl Into<String>, run: impl Fn(&mut App) + 'static) -> Self {
+        self.secondary = Some(ToastAction {
+            title: title.into(),
             run: Rc::new(run),
         });
         self

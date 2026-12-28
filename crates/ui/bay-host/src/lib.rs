@@ -35,6 +35,9 @@ pub enum DownloadPlace {
 /// Completed browser operations. Feature implementations never pass a URL,
 /// profile name, extension ID, translated text or a native error message.
 pub enum FeatureOutcome {
+    DefaultBrowserConfirmed(bool),
+    PreviousWorkOpened,
+    CheckInHelp,
     SetupChoices {
         sidebar: bool,
         system_appearance: bool,
@@ -49,6 +52,7 @@ pub enum FeatureOutcome {
     PreferencesExported,
     DownloadsCleared,
     DownloadsRestored,
+    ArchiveRestored(bay_runtime::cleanup::Restored),
     DownloadAction(DownloadPlace),
     /// The tour of the window, and whether it was seen to its end.
     TourEnded {

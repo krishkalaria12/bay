@@ -32,6 +32,7 @@ pub struct ImportFlow {
     pub kinds: BTreeSet<String>,
     /// The space the first profile's data goes into.
     pub target: String,
+    pub first_tab: Option<String>,
     pub status: Vec<(String, Status)>,
     pub failures: Vec<Failure>,
     pub counts: Counts,
@@ -68,6 +69,7 @@ impl ImportFlow {
             spaces: Vec::new(),
             kinds: BTreeSet::new(),
             target,
+            first_tab: None,
             status: Vec::new(),
             failures: Vec::new(),
             counts: Counts::default(),
@@ -105,6 +107,23 @@ impl ImportFlow {
                     .map(|b| b.id.clone());
                 if let Some(id) = first {
                     flow.choose(&id, cx);
+                    if flow.requested.as_ref() == Some(&id)
+                        && let Some(saved) = flow
+                            .host
+                            .data_dir()
+                            .and_then(|d| d.read("onboarding.json").ok().flatten())
+                        && let Ok(doc) = serde_json::from_str::<Value>(&saved)
+                    {
+                        let receipt = &doc["lastImport"];
+                        if receipt["state"] == "partial"
+                            && receipt["source"] == id
+                            && receipt["space"] == flow.target
+                            && let Some(kinds) = receipt["retry"].as_array()
+                            && !kinds.is_empty()
+                        {
+                            flow.kinds.retain(|kind| kinds.iter().any(|k| k == kind));
+                        }
+                    }
                 }
                 flow.step = Step::Choose;
                 cx.notify();
@@ -162,6 +181,9 @@ impl ImportFlow {
     }
 
     pub fn set_step(&mut self, step: Step, cx: &mut Context<Self>) {
+        if self.step == Step::Done && step == Step::Choose && !self.failures.is_empty() {
+            self.kinds = logic::retry_kinds(&self.kinds, &self.failures);
+        }
         if self.step != step
             && matches!(
                 self.step,
@@ -340,6 +362,36 @@ impl ImportFlow {
         run::start(self, kinds, cx);
     }
 
+    /// Store references only. Opening a receipt never replays any native reads or writes.
+    fn receipt(&self, state: &str) {
+        let Some(dir) = self.host.data_dir() else {
+            return;
+        };
+        let saved = dir.read("onboarding.json").ok().flatten();
+        // A late completion must not revive a dismissed row or replace a newer job.
+        if state != "started" && self.source.is_some() {
+            let current = saved
+                .as_deref()
+                .and_then(|s| serde_json::from_str::<Value>(s).ok());
+            if current
+                .as_ref()
+                .is_none_or(|doc| doc["lastImport"]["job"] != self.job)
+            {
+                return;
+            }
+        }
+        let patch = serde_json::json!({"lastImport":{
+            "job":self.job, "state":state, "space":self.target,"tab":self.first_tab,
+            "source":self.source.as_ref().map(|s| &s.id),
+            "retry":logic::retry_kinds(&self.kinds,&self.failures),
+            "bookmarks":self.counts.bookmarks, "history":self.counts.history,
+        }});
+        let doc = bay_runtime::onboarding::patched(saved.as_deref(), &patch);
+        if let Err(error) = dir.write("onboarding.json", &doc) {
+            eprintln!("bay: could not save import result: {error}");
+        }
+    }
+
     fn report_import(&mut self) {
         let kind = match self.source.as_ref().map(|source| source.id.as_str()) {
             Some("chrome") => "chrome",
@@ -353,6 +405,7 @@ impl ImportFlow {
             _ => "other",
         };
         let success = self.error.is_none() && self.failures.is_empty() && self.locked.is_empty();
+        self.receipt(if success { "done" } else { "partial" });
         self.host.finished(
             self.sharing_period.take(),
             bay_host::FeatureOutcome::Imported {
@@ -425,6 +478,8 @@ impl ImportFlow {
         self.notes.clear();
         self.status = vec![("bookmarks".into(), Status::Done)];
         self.source = None;
+        self.first_tab = None;
+        self.receipt("done");
         self.step = Step::Done;
         cx.notify();
     }

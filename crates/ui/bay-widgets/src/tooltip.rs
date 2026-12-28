@@ -72,6 +72,7 @@ impl Render for Tooltip {
         let r = theme.roles(Ground::Panel);
         div().py(px(ROOM)).child(
             text(TextRole::Support, r.text, self.text.clone())
+                .max_w((window.viewport_size().width - px(16.)).clamp(px(64.), px(420.)))
                 .px(px(space::SMALL))
                 .py(px(space::TIGHT))
                 .rounded(px(corner::SMALL))

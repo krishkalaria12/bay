@@ -64,10 +64,10 @@ final class SearchTests: XCTestCase {
     let found = SearchFound()
     let session = SearchSession(inNewTab: true, privately: false, origin: .start)
     var asked = 0
-    func look(_ text: String) {
+    func look(_ text: String, space: String = "home") {
       var words = SearchWords(session)
       words.text = text
-      let question = SearchFound.Question(session: session, words: words, asking: false, engine: [], site: [], page: nil, locked: false)
+      let question = SearchFound.Question(session: session, words: words, asking: false, engine: [], site: [], page: nil, locked: false, space: space, sync: nil)
       _ = found.answer(to: question) {
         asked += 1
         return .init(search: AddressSearch(scope: .web, query: text, commands: [], localOnly: false), rows: .init(), synced: [])
@@ -78,6 +78,8 @@ final class SearchTests: XCTestCase {
     XCTAssertEqual(asked, 1)
     look("ab")
     XCTAssertEqual(asked, 2)
+    look("ab", space: "work")
+    XCTAssertEqual(asked, 3)
   }
 
   func testAFloatingKeyboardLiftsNothing() {

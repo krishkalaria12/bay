@@ -6,6 +6,7 @@ void *bay_menu_popup_capture(void *view);
 void *bay_menu_popup_capture_window(void *window);
 // Moves the menu from the pointer to a point in the window, in points from its top left.
 void bay_menu_popup_place(void *parent, double x, double y);
+void bay_menu_popup_scale(void *parent, double scale);
 // Where the menu opens, in the same points: the pointer when it was captured, or where it was placed. False once the
 // window is gone.
 bool bay_menu_popup_point(void *parent, double *x, double *y);

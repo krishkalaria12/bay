@@ -402,6 +402,25 @@ mod tests {
     }
 
     #[test]
+    fn narrow_split_keeps_its_keyboard_menu_at_each_interface_scale() {
+        for scale in [1., 1.1, 1.25] {
+            for titled in [false, true] {
+                let pane = Toolbar {
+                    split: true,
+                    titled,
+                    window_start: 70.,
+                    address_fixed: WARNED,
+                    ..bar(288. / scale)
+                };
+                let plan = plan(&pane);
+                let left = plan.split.unwrap();
+                assert!(left >= plan.address + plan.address_width);
+                assert!((left + plan.button) * scale <= 288.);
+            }
+        }
+    }
+
+    #[test]
     fn a_narrow_split_keeps_the_site_over_its_buttons() {
         let pane = Toolbar {
             window_start: 70.,

@@ -11,6 +11,8 @@ import { parseArgs } from "node:util";
 import { binaryOf, desktopHost, launch, session, sleep } from "../../lib/instance.mjs";
 import { checkedBuild, gpuiRequest, prepareDesktopDocuments } from "../../gpui/desktop-platform.mjs";
 
+import { uxSeed, measureUx } from "./ux.mjs";
+
 const fixture = readFileSync(new URL("./fixture.html", import.meta.url));
 export function seed(origin, mode) {
   return session({
@@ -162,11 +164,11 @@ async function stress(ask) {
   }
 }
 
-async function pass(appPath, origin, mode, run, device, checkBatch) {
+async function pass(appPath, origin, mode, run, device, checkBatch, count) {
   const data = mkdtempSync(join(tmpdir(), "bay-foreground-"));
   let app;
   try {
-    const fixture = seed(origin, mode);
+    const fixture = count ? uxSeed(origin, count) : seed(origin, mode);
     if (desktopHost) prepareDesktopDocuments(data, fixture);
     app = await launch(appPath, {
       data,
@@ -182,6 +184,7 @@ async function pass(appPath, origin, mode, run, device, checkBatch) {
       },
     });
     const ask = (command) => gpuiRequest(data, command);
+    if (count) return await measureUx({ app, ask, origin, count, frames, residentBytes }).then((rows) => rows.map((row) => ({ ...device, run, ...row })));
     const warmup = await frames(app, origin + "/a");
     const cadence = [...warmup.framesMs].sort((a, b) => a - b)[24];
     assert(cadence > 0 && cadence < 40, "Foreground frame clock unavailable");
@@ -239,7 +242,12 @@ async function pass(appPath, origin, mode, run, device, checkBatch) {
 
 async function main() {
   const { values } = parseArgs({
-    options: { stress: { type: "boolean" }, app: { type: "string", default: "target/gpui/Bay GPUI.app" }, runs: { type: "string", default: "3" } },
+    options: {
+      "ux-power": { type: "string" },
+      stress: { type: "boolean" },
+      app: { type: "string", default: "target/gpui/Bay GPUI.app" },
+      runs: { type: "string", default: "3" },
+    },
   });
   const appPath = realpathSync(resolve(values.app));
   if (desktopHost) checkedBuild(appPath, resolve(import.meta.dirname, "../../.."));
@@ -259,7 +267,7 @@ async function main() {
       .slice(0, 16),
   };
   const server = createServer((req, res) => {
-    if (!/^\/[abcd]$/.test(req.url)) {
+    if (!/^\/[abcd]$/.test(req.url.split("?")[0])) {
       res.writeHead(404).end();
       return;
     }
@@ -268,6 +276,16 @@ async function main() {
   await new Promise((done, fail) => server.once("error", fail).listen(0, "127.0.0.1", done));
   try {
     const origin = "http://127.0.0.1:" + server.address().port;
+    const power = values["ux-power"];
+    if (power !== undefined) {
+      assert(["plugged", "saver"].includes(power));
+      for (let run = 1; run <= runs; run++)
+        for (const count of [10, 100, 500]) {
+          const records = await pass(appPath, origin, "full", run, { ...device, power }, false, count);
+          for (const record of records) console.log(JSON.stringify(record));
+        }
+      return;
+    }
     for (let run = 1; run <= runs; run++) {
       for (const mode of run % 2 ? ["minimal", "full"] : ["full", "minimal"]) {
         console.error("Foreground run", run, mode, device.build);

@@ -18,6 +18,8 @@ import bay.app.browser.closeAllPages
 import bay.app.browser.inPrivate
 import bay.app.browser.openTab
 import bay.app.browser.refreshMounted
+import bay.app.browser.reviewHandoff
+import bay.app.browser.spaceSyncView
 import bay.app.welcome.DefaultBrowserStatus
 import bay.core.Action
 import bay.core.BrowserAction
@@ -185,7 +187,8 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
                 clear = clearing,
                 engineClears = ENGINE_CLEARS,
                 reports = reports.toList(),
-                sync = app.syncView,
+                activeSpaceId = app.activeSpaceId,
+                sync = app.spaceSyncView,
                 now = AppModel.now(),
             )
         }
@@ -294,8 +297,8 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
             SettingsAction.ShowWelcome -> app.dispatch(Action.WelcomeAgain)
             is SettingsAction.OpenLink -> openLink(action.url)
             is SettingsAction.OpenSyncedTab -> {
-                openLink(action.url)
-                count(BrowserAction.REMOTE_TAB_OPENED)
+                close()
+                browser.reviewHandoff(action.spaceId, action.deviceId, action.url)
             }
             SettingsAction.SyncNow -> app.syncNow()
             is SettingsAction.SetSyncType -> app.sync.setType(action.kind, action.on)

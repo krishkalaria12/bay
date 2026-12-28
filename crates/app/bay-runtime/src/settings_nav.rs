@@ -94,10 +94,10 @@ pub enum Found {
 }
 
 impl Found {
-    pub const fn title(self) -> &'static str {
+    pub fn title(self) -> &'static str {
         match self {
             Self::Setting(setting) => setting.title(),
-            Self::Page(page) => page.title,
+            Self::Page(page) => page.display_title(),
         }
     }
 
@@ -195,7 +195,10 @@ pub fn find(query: &str, offered: impl Fn(Found) -> bool) -> Vec<Found> {
         return Vec::new();
     }
     let ranked = |found: Found, words: &str| {
-        let rank = rank(&terms, found.title(), words)?;
+        let rank = rank(&terms, found.title(), words).or_else(|| match found {
+            Found::Page(page) => rank(&terms, page.title, words),
+            _ => None,
+        })?;
         offered(found).then_some((rank, found))
     };
     let mut settings: Vec<(Rank, Found)> = if query.trim().chars().count() < 2 {

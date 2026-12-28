@@ -1141,6 +1141,55 @@ impl ImportWindow {
             );
             footer.push(again.into_any_element());
         }
+        if let Some(tab) = flow.first_tab.clone().filter(|id| {
+            bay_runtime::import_apply::can_open_imported_page(flow.host.store(cx), &flow.target, id)
+        }) {
+            let host = flow.host.clone();
+            let target = flow.target.clone();
+            footer.push(
+                button(
+                    roles,
+                    "open-imported",
+                    "Open a page",
+                    ButtonKind::Normal,
+                    Rc::new(move |window, cx| {
+                        host.edit(cx, |b| {
+                            if let Some(w) = bay_runtime::import_apply::regular_window_id(b)
+                                && bay_runtime::import_apply::can_open_imported_page(
+                                    b, &target, &tab,
+                                )
+                            {
+                                b.show_tab(&tab, &w);
+                            }
+                        });
+                        window.remove_window();
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
+        if flow.counts.bookmarks > 0 {
+            let host = flow.host.clone();
+            let target = flow.target.clone();
+            footer.push(
+                button(
+                    roles,
+                    "import-bookmarks",
+                    "Bookmarks",
+                    ButtonKind::Normal,
+                    Rc::new(move |window, cx| {
+                        if let Some(w) =
+                            bay_runtime::import_apply::regular_window_id(host.store(cx))
+                        {
+                            host.edit(cx, |b| b.switch_space(&w, &target));
+                            host.run_command(&w, "manageBookmarks", cx);
+                            window.remove_window();
+                        }
+                    }),
+                )
+                .into_any_element(),
+            );
+        }
         let (finish, main) = main_button(roles, "finish", "Done", true, close());
         footer.push(finish.into_any_element());
         Screen::new(content, footer).main(main)

@@ -2,8 +2,17 @@ import BayCore
 import Foundation
 
 extension AppModel {
+  var spaceSyncView: SyncView {
+    if showingPrivate || leavingSync {
+      var view = syncView
+      view.remoteTabs = []
+      return view
+    }
+    return activeSpaceId == "personal" ? syncView : sync.viewForSpace(space: activeSpaceId)
+  }
+
   func syncedTabMatches(query: String) -> [SyncedTabMatch] {
-    guard syncView.types.tabs, !syncView.devices.isEmpty,
+    guard !leavingSync, syncView.types.tabs, !syncView.devices.isEmpty,
       !query.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty else { return [] }
     return sync.tabMatches(space: activeSpaceId, query: query, nowMs: Self.now())
   }
@@ -17,9 +26,11 @@ extension SyncedTabMatch {
 }
 
 extension SyncedTabSource {
-  var age: String {
-    let formatter = RelativeDateTimeFormatter()
-    formatter.unitsStyle = .abbreviated
-    return formatter.localizedString(for: Date(timeIntervalSince1970: Double(activeMs) / 1000), relativeTo: Date())
-  }
+  var age: String { snapshotAge(seenMs) }
+}
+
+func snapshotAge(_ seenMs: Int64) -> String {
+  let formatter = RelativeDateTimeFormatter()
+  formatter.unitsStyle = .abbreviated
+  return formatter.localizedString(for: Date(timeIntervalSince1970: Double(seenMs) / 1000), relativeTo: Date())
 }

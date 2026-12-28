@@ -114,18 +114,8 @@ pub fn dispatch_store_method(
                 json!({ "grouped": grouped, "windowId": wid }),
             ))
         }
-        "workspace.cleanUp" => {
-            let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-            let sid = match str_opt(params, "spaceId") {
-                Some(s) => Some(resolve_public_space(b, Some(s))?),
-                None => None,
-            };
-            let inactive = params.get("inactiveForMs").and_then(Value::as_f64);
-            let cleaned = b.clean_up_tabs(&wid, inactive, sid.as_deref());
-            Some(OpOutcome::ok(
-                json!({ "cleaned": cleaned, "windowId": wid }),
-            ))
-        }
+        // Requires a live renderer check and a coordinated session flush in bay-app.
+        "workspace.cleanUp" => None,
         "workspace.undoSidebar" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             let undone = b.undo_sidebar_edit(&wid).is_some();

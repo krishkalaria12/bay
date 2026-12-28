@@ -213,6 +213,7 @@ mod native {
         fn bay_menu_popup_capture(view: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_capture_window(window: *mut c_void) -> *mut c_void;
         fn bay_menu_popup_place(parent: *mut c_void, x: f64, y: f64);
+        fn bay_menu_popup_scale(parent: *mut c_void, scale: f64);
         fn bay_menu_popup_point(parent: *mut c_void, x: *mut f64, y: *mut f64) -> bool;
         fn bay_menu_popup_release(parent: *mut c_void);
         fn bay_menu_popup_show(
@@ -247,6 +248,12 @@ mod native {
         pub unsafe fn from_window(window: *mut c_void) -> Option<Self> {
             // SAFETY: forwarded caller contract; native capture owns its request.
             NonNull::new(unsafe { bay_menu_popup_capture_window(window) }).map(Self)
+        }
+
+        /// Uses the originating interface's scale throughout the menu tree.
+        pub fn set_scale(&self, scale: f32) {
+            // SAFETY: the retained request is live until show or drop.
+            unsafe { bay_menu_popup_scale(self.0.as_ptr(), f64::from(scale)) };
         }
 
         /// Opens the menu at a point in the window, from its top left, rather than at the pointer.

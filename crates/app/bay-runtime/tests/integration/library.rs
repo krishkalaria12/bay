@@ -109,3 +109,28 @@ fn archived_tabs_list_closed_and_cleaned_up_newest_first() {
     assert_eq!(archive_entries(&b, "a.example", false).0.len(), 1);
     assert!(archive_entries(&b, "", true).0.is_empty());
 }
+
+#[test]
+fn archive_includes_searchable_items_beyond_the_menu_and_a_scoped_batch_header() {
+    let (mut b, w, _) = browser();
+    for n in 1..=25 {
+        b.new_tab(
+            &w,
+            bay_state::store::NewTab {
+                url: Some(format!("https://items.example/page-{n}")),
+                background: true,
+                ..Default::default()
+            },
+        )
+        .unwrap();
+    }
+    assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 25);
+    let (rows, _) = archive_entries(&b, "", false);
+    let batch = &rows[0];
+    assert_eq!(batch.title, "Clear · 25 tabs");
+    assert_eq!(rows.len(), 26);
+    assert_eq!(archive_entries(&b, "page-21", false).0.len(), 1);
+    let space = batch.batch_space.as_ref().unwrap();
+    assert_eq!(b.restore_batch(&w, space, &batch.id), 25);
+    assert!(archive_entries(&b, "", false).0.is_empty());
+}

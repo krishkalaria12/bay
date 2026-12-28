@@ -194,10 +194,13 @@ pub(super) fn start(window: &str, cx: &mut App) {
     if !bay_host::host(cx).store(cx).windows.contains_key(window) {
         return;
     }
+    let sidebar =
+        bay_runtime::new_tab::tab_layout(bay_host::host(cx).store(cx), window) == "sidebar";
     let anchors = cx.try_global::<Anchors>();
     let stops = STOPS
         .iter()
         .enumerate()
+        .filter(|(index, _)| sidebar || !matches!(index, 1 | 2))
         .filter(|(_, (_, _, anchor))| {
             anchor
                 .is_none_or(|a| anchors.is_some_and(|s| s.0.contains_key(&(window.to_owned(), a))))

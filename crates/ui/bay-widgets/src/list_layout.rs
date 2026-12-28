@@ -134,6 +134,17 @@ mod tests {
     }
 
     #[test]
+    fn larger_interface_keeps_the_first_visible_row_and_draws_fewer_rows() {
+        let layout = rows(&[36.; 100]);
+        let top = 22. * 36. + 6.;
+        let standard = layout.visible(top, 360., 0.);
+        let enlarged = layout.visible(top, 360. / 1.25, 0.);
+        assert_eq!(standard, 22..33);
+        assert_eq!(enlarged, 22..31);
+        assert_eq!(layout.band(enlarged.start), Some((top - 6., 36.)));
+    }
+
+    #[test]
     fn seeded_layout_matches_linear_visibility() {
         const SEED: u64 = 0x1157_2026;
         let mut state = SEED;

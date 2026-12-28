@@ -75,7 +75,7 @@ blink::WebScriptSource Source(const std::string& code, const char* url) {
 // before any of its own scripts, as an extension's document_start script would be: a sync call
 // to the browser (mojom::NNScriptlets), since the page's first inline script can run as soon
 // as this returns.
-void RunScriptlets(blink::WebLocalFrame* frame) {
+void RunScriptlets(blink::WebLocalFrame* frame, const std::string& repair_origin) {
   blink::WebDocument document = frame->GetDocument();
   GURL url(document.Url());
   // An about:blank or srcdoc frame has no URL of its own, and a sandboxed frame has an opaque
@@ -88,12 +88,15 @@ void RunScriptlets(blink::WebLocalFrame* frame) {
   if (!url.SchemeIsHTTPOrHTTPS()) {
     return;
   }
+  const url::Origin top = frame->Top()->GetSecurityOrigin();
+  if (!repair_origin.empty() && top.Serialize() == repair_origin) {
+    return;
+  }
   static base::NoDestructor<mojo::Remote<mojom::NNScriptlets>> scriptlets;
   if (!scriptlets->is_bound()) {
     content::RenderThread::Get()->BindHostReceiver(
         scriptlets->BindNewPipeAndPassReceiver());
   }
-  const url::Origin top = frame->Top()->GetSecurityOrigin();
   std::string script;
   if (!(*scriptlets)->Get(url.spec(), top.opaque() ? std::string() : top.GetURL().spec(),
                           &script) ||
@@ -293,7 +296,7 @@ class NNPageObserver : public content::RenderFrameObserver,
     // Script can remove this frame (and this observer) synchronously, e.g. a same-origin
     // parent removing the iframe: check after every call into it.
     base::WeakPtr<NNPageObserver> alive = weak_factory_.GetWeakPtr();
-    RunScriptlets(frame);
+    RunScriptlets(frame, repair_origin_);
     if (!alive || PageScript().IsEmpty()) {
       return;
     }
@@ -320,6 +323,10 @@ class NNPageObserver : public content::RenderFrameObserver,
     }
     receive_.Reset(isolate, receive.As<v8::Function>());
     receive_context_.Reset(isolate, context);
+  }
+
+  void SetBlockingRepairOrigin(const std::string& origin) override {
+    repair_origin_ = origin;
   }
 
   void SetBoostStyle(const std::string& descriptor) override {
@@ -552,6 +559,7 @@ class NNPageObserver : public content::RenderFrameObserver,
   v8::Global<v8::Context> receive_context_;
   std::map<int, EvaluateCallback> evaluations_;
   int last_evaluation_ = 0;
+  std::string repair_origin_;
   // Cached serialized EngineBoostStyle and its parsed palette / host tints. The browser
   // sends it before commit; a new document selects its own host without a JS round trip.
   bool boosts_paused_ = false;

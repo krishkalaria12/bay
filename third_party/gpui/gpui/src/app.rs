@@ -953,6 +953,7 @@ enum PlatformOwnedDragState {
 /// Other [Context] derefs to this type.
 /// You need a reference to an `App` to access the state of a [Entity].
 pub struct App {
+    pub(crate) interface_scale: f32,
     pub(crate) this: Weak<AppCell>,
     pub(crate) platform: Rc<dyn Platform>,
     text_system: Arc<TextSystem>,
@@ -1099,6 +1100,7 @@ impl App {
         let app = Rc::new_cyclic(|this| AppCell {
             borrow_origin: Cell::new(None),
             app: RefCell::new(App {
+                interface_scale: 1.,
                 this: this.clone(),
                 platform: platform.clone(),
                 text_system,
@@ -1520,6 +1522,19 @@ impl App {
     /// and the members of a group whose element has one. Zero, the default, switches at once.
     pub fn set_hover_fade(&mut self, duration: Duration) {
         self.hover_fade = duration;
+    }
+
+    /// Scale GPUI's logical units across all windows, leaving the native backing scale alone.
+    pub fn set_interface_scale(&mut self, scale: f32) {
+        if scale.is_finite() && scale > 0. && self.interface_scale != scale {
+            self.interface_scale = scale;
+            self.refresh_windows();
+        }
+    }
+
+    /// The requested interface scale, also used by native pop-up menus.
+    pub fn interface_scale(&self) -> f32 {
+        self.interface_scale
     }
 
     /// Schedules all windows in the application to be redrawn. This can be called

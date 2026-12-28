@@ -148,7 +148,8 @@ final class SettingsModel: ObservableObject {
       clear: clearing,
       engineClears: EngineClears(ranged: true, cacheAlone: true),
       reports: reports,
-      sync: app.syncView,
+      activeSpaceId: app.activeSpaceId,
+      sync: app.spaceSyncView,
       now: AppModel.now())
   }
 
@@ -262,10 +263,9 @@ final class SettingsModel: ObservableObject {
     case .openLink(let url):
       close()
       browser.openTab(url)
-    case .openSyncedTab(let url):
+    case .openSyncedTab(let space, let device, let url):
       close()
-      browser.count(.remoteTabOpened)
-      browser.openTab(url)
+      browser.reviewHandoff(space: space, device: device, url: url)
     case .syncNow: app.syncNow()
     case .setSyncType(let kind, let on): app.sync.setType(kind: kind, on: on)
     case .leaveSync: app.leave()

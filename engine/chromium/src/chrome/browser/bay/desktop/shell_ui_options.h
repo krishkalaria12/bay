@@ -49,8 +49,9 @@ std::optional<ShellConfirmOptions> ParseShellConfirmOptions(
 struct ShellMenuAnchor {
   int x;
   int y;
+  double interface_scale = 1.0;
 };
-// BayShell.showMenu's optional second argument.
+// BayShell.showMenu's optional window point and interface scale.
 std::optional<ShellMenuAnchor> ParseShellMenuAnchor(
     const base::ListValue& args);
 // BayShell.showMenu's legacy WebUI and shared Rust item descriptions.

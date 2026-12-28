@@ -194,11 +194,18 @@ fn devices(
     ctx: &SettingsContext,
     words: &Words,
 ) -> Vec<(Rank, SettingsResultGroup)> {
+    if !ctx.sync.types.tabs || ctx.sync.status == crate::sync::service::SyncStatus::Off {
+        return Vec::new();
+    }
     ctx.sync
         .remote_tabs
         .iter()
         .filter_map(|device| {
             let title = words.with("sync.tabsOn", &[("device", device.name.clone())]);
+            let seen = device.last_seen_ms;
+            let status = (ctx.sync.status == crate::sync::service::SyncStatus::Offline)
+                .then(|| words.t("sync.status.offline"));
+            let age = (seen > 0).then(|| super::sync::synced_ago(seen, ctx.now, words));
             let found = device
                 .tabs
                 .iter()
@@ -217,10 +224,18 @@ fn devices(
                         "globe",
                         label,
                         SettingsAction::OpenSyncedTab {
+                            space_id: ctx.active_space_id.clone(),
+                            device_id: device.device_id.clone(),
                             url: tab.url.clone(),
                         },
                     )
-                    .detail(Some(site));
+                    .detail(Some(
+                        [status.as_deref(), age.as_deref(), Some(&site)]
+                            .into_iter()
+                            .flatten()
+                            .collect::<Vec<_>>()
+                            .join(" · "),
+                    ));
                     let (rank, option) = query.row(&row, Some(&title))?;
                     Some((rank, SettingsFound { row, option }))
                 })

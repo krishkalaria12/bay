@@ -142,7 +142,7 @@ fn restoring_one_cleaned_up_tab_puts_it_back_in_its_space_and_returns_it() {
 }
 
 #[test]
-fn cleanup_keeps_duplicate_precedence_group_differences_other_windows_and_splits() {
+fn cleanup_never_overrides_age_groups_other_windows_or_splits_for_duplicates() {
     let mut base = browser();
     let space = base.settings.default_space_id().to_owned();
     base.create_space("Work", None, None, None, None);
@@ -200,7 +200,7 @@ fn cleanup_keeps_duplicate_precedence_group_differences_other_windows_and_splits
                 make("first", json!({ "url": page })),
                 make("second", json!({ "url": page, "pinnedRow": true })),
             ],
-            vec!["first"],
+            vec![],
         ),
         case(
             vec![
@@ -208,28 +208,28 @@ fn cleanup_keeps_duplicate_precedence_group_differences_other_windows_and_splits
                 make("active", json!({ "url": page })),
                 make("newest", json!({ "url": page, "lastActiveAt": 110 })),
             ],
-            vec!["newest"],
+            vec![],
         ),
         case(
             vec![
                 make("first", json!({ "url": page, "lastActiveAt": 99 })),
                 make("active", json!({ "url": page })),
             ],
-            vec!["first"],
+            vec![],
         ),
         case(
             vec![
                 make("first", json!({ "url": page })),
                 make("second", json!({ "url": page })),
             ],
-            vec!["second"],
+            vec![],
         ),
         case(
             vec![
                 make("first", json!({ "url": page })),
                 make("newer", json!({ "url": page, "lastActiveAt": 99 })),
             ],
-            vec!["first"],
+            vec![],
         ),
         Case {
             audio: vec!["audio"],
@@ -249,7 +249,7 @@ fn cleanup_keeps_duplicate_precedence_group_differences_other_windows_and_splits
                     make("first", json!({ "url": page })),
                     make("grouped", json!({ "url": page })),
                 ],
-                vec!["grouped"],
+                vec![],
             )
         },
         Case {
@@ -571,4 +571,212 @@ fn cleanup_transitions_survive_reload_and_only_inheritance_tracks_the_default() 
     for invalid in [0.0, -1.0, f64::NAN, f64::INFINITY] {
         assert!(CleanupPolicy::after_hours(invalid).is_err());
     }
+}
+
+#[test]
+fn review_matches_whole_addresses_and_never_bypasses_age_or_selection() {
+    let (mut b, space, _, w) = setup(0.);
+    let addresses = [
+        "https://site.test/#/doc/1",
+        "https://site.test/#/doc/2",
+        "https://site.test/?a",
+        "https://site.test/?b",
+        "https://site.test/a",
+        "https://site.test/b",
+        "https://SITE.test:443/#/doc/1",
+    ];
+    let ids = addresses.map(|url| behind(&mut b, &w, url));
+    assert_eq!(
+        b.duplicate_groups(&w, &space),
+        [vec![ids[0].clone(), ids[6].clone()]]
+    );
+    let other = b.create_window(CreateWindow {
+        space_id: Some(space.clone()),
+        ..Default::default()
+    });
+    b.set_selection(&other, &[ids[0].clone(), ids[2].clone()]);
+    let last = b.tabs[&ids[6]].last_active_at.0;
+    assert!(
+        b.clean_up_candidates(&w, 12. * HOUR, last + 12. * HOUR - 1., None)
+            .is_empty()
+    );
+    let due = b.clean_up_candidates(&w, 12. * HOUR, last + 12. * HOUR, None);
+    assert!(due.contains(&ids[6]));
+    assert!(!due.contains(&ids[0]) && !due.contains(&ids[2]));
+    assert_eq!(b.duplicate_groups(&w, &space).len(), 1);
+}
+
+#[test]
+fn complete_batches_survive_restart_restore_in_order_and_leave_other_spaces_alone() {
+    for count in [99, 100, 101, 125, 500] {
+        let (mut b, personal, work, w) = setup(13.);
+        for i in 1..100 {
+            behind(&mut b, &w, &format!("https://personal.test/{i}"));
+        }
+        assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 100);
+        b.switch_space(&w, &work);
+        for i in 1..count {
+            behind(&mut b, &w, &format!("https://work.test/{i}"));
+        }
+        let before = b.view_tab_ids(&w, None);
+        b.switch_space(&w, &personal);
+        b.advance(12. * HOUR);
+        assert_eq!(b.clean_up_inactive_tabs(), count);
+        let batch = b.cleaned_tabs.last().unwrap().batch.clone().unwrap();
+        let mut restarted = browser();
+        restarted.hydrate(
+            serde_json::from_str(&b.to_session_json().unwrap()).unwrap(),
+            true,
+        );
+        let active = restarted.active_tab_id(&w, None);
+        assert_eq!(restarted.restore_batch(&w, &personal, &batch.id), 0);
+        assert_eq!(restarted.restore_batch(&w, &work, &batch.id), count);
+        assert_eq!(restarted.restore_batch(&w, &work, &batch.id), 0);
+        assert_eq!(restarted.view_tab_ids(&w, Some(&work)), before);
+        assert_eq!(restarted.active_tab_id(&w, None), active);
+        assert_eq!(restarted.cleaned_tabs.len(), 100);
+        assert!(
+            before
+                .iter()
+                .skip(1)
+                .all(|id| !restarted.tabs[id].is_loaded())
+        );
+        restarted.clear_history(&personal, None);
+        assert!(restarted.cleaned_tabs.is_empty());
+    }
+}
+
+#[test]
+fn private_batches_are_memory_only_and_a_large_manual_clear_is_one_undo() {
+    let (mut b, _, _, w) = setup(0.);
+    for i in 1..125 {
+        behind(&mut b, &w, &format!("https://bulk.test/{i}"));
+    }
+    let before = b.view_tab_ids(&w, None);
+    assert_eq!(
+        b.record_sidebar_edit(Some(&w), |b| b.clean_up_tabs(&w, Some(0.), None)),
+        125
+    );
+    assert!(b.undo_sidebar_edit(&w).is_some());
+    assert_eq!(b.view_tab_ids(&w, None), before);
+    assert!(b.cleaned_tabs.is_empty());
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    behind(&mut b, &private, "https://private-only.test/");
+    assert_eq!(b.clean_up_tabs(&private, Some(0.), None), 1);
+    assert_eq!(b.cleaned_tabs_for(&private).len(), 1);
+    assert!(!b.to_session_json().unwrap().contains("private-only"));
+    b.close_window(&private);
+    assert!(b.private_cleaned_tabs.is_empty());
+}
+
+#[test]
+fn retrying_a_failed_predecessor_restores_the_original_order() {
+    let (mut b, space, _, w) = setup(0.);
+    b.update_settings([("launchTab".to_owned(), json!("lastTab"))]);
+    behind(&mut b, &w, "https://second.test/");
+    let keeper = behind(&mut b, &w, "https://keeper.test/");
+    b.set_selection(&w, std::slice::from_ref(&keeper));
+    let before = b.view_tab_ids(&w, None);
+    let first = b.tabs[&before[1]].clone();
+    assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 2);
+    let batch = b.cleaned_tabs[0].batch.as_ref().unwrap().id.clone();
+    // An existing ID blocks reinsertion without consuming the archive entry.
+    b.tabs.insert(first.id.clone(), first);
+    assert_eq!(b.restore_batch(&w, &space, &batch), 1);
+    b.tabs.shift_remove(&before[1]);
+    let mut restarted = browser();
+    restarted.hydrate(b.to_session(), true);
+    assert_eq!(restarted.restore_batch(&w, &space, &batch), 1);
+    assert_eq!(restarted.view_tab_ids(&w, None), before);
+    assert!(restarted.cleaned_tabs.is_empty());
+}
+
+#[test]
+fn individual_restore_then_restart_and_retry_preserves_order_and_focus() {
+    let (mut b, space, _, w) = setup(0.);
+    b.update_settings([("launchTab".to_owned(), json!("lastTab"))]);
+    let middle = behind(&mut b, &w, "https://middle.test/");
+    let keeper = behind(&mut b, &w, "https://keeper.test/");
+    behind(&mut b, &w, "https://last.test/");
+    b.set_selection(&w, std::slice::from_ref(&keeper));
+    let before = b.view_tab_ids(&w, None);
+    assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 3);
+    let entry = b.cleaned_tabs[1].clone();
+    let batch = entry.batch.unwrap().id;
+    assert_eq!(
+        b.restore_cleaned(Some(&entry.id), Some(&w)),
+        Some(middle.clone())
+    );
+    assert_eq!(b.active_tab_id(&w, None), Some(middle.clone()));
+    let mut restarted = browser();
+    restarted.hydrate(b.to_session(), true);
+    assert_eq!(restarted.active_tab_id(&w, None), Some(middle.clone()));
+    assert_eq!(restarted.restore_batch(&w, &space, &batch), 2);
+    assert_eq!(restarted.restore_batch(&w, &space, &batch), 0);
+    assert_eq!(restarted.active_tab_id(&w, None), Some(middle));
+    assert_eq!(restarted.view_tab_ids(&w, None), before);
+}
+
+#[test]
+fn history_deletion_retires_manual_recovery_and_its_undo_snapshot() {
+    let (mut b, space, _, w) = setup(0.);
+    let tab = behind(&mut b, &w, "https://forgotten.test/");
+    let url = b.tabs[&tab].url.clone();
+    assert_eq!(
+        b.record_sidebar_edit(Some(&w), |b| b.clean_up_tabs(&w, Some(0.), None)),
+        2
+    );
+    b.remove_history(&space, &[url]);
+    assert_eq!(b.cleaned_tabs.len(), 1);
+    assert!(b.undo_sidebar_edit(&w).is_none());
+    assert!(!b.to_session_json().unwrap().contains("forgotten.test"));
+}
+
+#[test]
+fn oversized_archive_keeps_every_tab_and_the_previous_recovery_record() {
+    let (mut b, space, _, w) = setup(0.);
+    assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 1);
+    let previous = b.cleaned_tabs.clone();
+    let tab = behind(&mut b, &w, "https://large.test/");
+    b.tabs[&tab].title = "x".repeat(16 * 1024 * 1024);
+    assert_eq!(
+        b.try_archive_checked(
+            &w,
+            &space,
+            std::slice::from_ref(&tab),
+            0.,
+            bay_state::model::CleanupSource::Clear
+        ),
+        None
+    );
+    assert!(b.tabs.contains_key(&tab));
+    assert_eq!(b.cleaned_tabs, previous);
+}
+
+#[test]
+fn restore_all_reverses_same_tick_batches_in_removal_order() {
+    let (mut b, space, _, w) = setup(0.);
+    let second = behind(&mut b, &w, "https://second.test/");
+    let third = behind(&mut b, &w, "https://third.test/");
+    let before = b.view_tab_ids(&w, None);
+    let active = b.active_tab_id(&w, None);
+    for id in [second, third] {
+        assert_eq!(
+            b.archive_checked(
+                &w,
+                &space,
+                &[id],
+                0.,
+                bay_state::model::CleanupSource::Clear
+            ),
+            1
+        );
+    }
+    assert!(b.restore_cleaned(None, Some(&w)).is_some());
+    assert_eq!(b.view_tab_ids(&w, None), before);
+    assert_eq!(b.active_tab_id(&w, None), active);
+    assert!(b.restore_cleaned(None, Some(&w)).is_none());
 }

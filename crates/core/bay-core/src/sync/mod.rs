@@ -3,6 +3,7 @@
 //! the desktops.
 
 pub mod canon;
+pub mod handoff;
 pub mod hlc;
 pub mod http;
 pub mod order;

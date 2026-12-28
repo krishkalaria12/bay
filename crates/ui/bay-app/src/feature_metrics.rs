@@ -66,6 +66,10 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         return;
     }
     match outcome {
+        DefaultBrowserConfirmed(true) => hit("default_browser_confirmed"),
+        DefaultBrowserConfirmed(false) => hit("default_browser_unconfirmed"),
+        PreviousWorkOpened => hit("previous_work_opened"),
+        CheckInHelp => hit("check_in_help"),
         SetupChoices {
             sidebar,
             system_appearance,
@@ -92,6 +96,14 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         }
         DownloadsCleared => {
             telemetry::record("browser_action", json!({"action":"downloads_cleared"}))
+        }
+        ArchiveRestored(result) => {
+            diagnostics::add("cleanup_restored", result.tabs as u64);
+            diagnostics::add(
+                "cleanup_batches_attempted",
+                result.automatic_attempted as u64,
+            );
+            diagnostics::add("cleanup_batches_complete", result.automatic_complete as u64);
         }
         DownloadsRestored => {
             telemetry::record("browser_action", json!({"action":"downloads_restored"}))

@@ -73,7 +73,7 @@ impl StepState {
             share,
             is_default: state.step == Step::DefaultBrowser
                 && bay_platform::desktop::is_default_browser(),
-            set_default: true,
+            set_default: false,
             check_in: false,
             login,
             login_was_on: login,
@@ -122,7 +122,10 @@ fn actions(
 /// The step's Continue: what it set, and the postcard's lines.
 pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
     let w = view.state.window_id.clone();
-    let s = view.steps.clone();
+    let mut s = view.steps.clone();
+    if view.state.step == Step::DefaultBrowser {
+        s.is_default = bay_platform::desktop::is_default_browser();
+    }
     let host = view.host.clone();
     let picked = match view.state.step {
         Step::Import => return,
@@ -154,12 +157,14 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
             // A test instance never changes the Mac's default browser.
             if s.set_default && !s.is_default && bay_platform::may_focus() {
                 let check_in = s.check_in;
+                let period = host.sharing_period();
                 bay_platform::desktop::set_default_browser(move |set| {
-                    if set && check_in {
-                        super::save(
-                            host.data_dir(),
-                            serde_json::json!({"defaultBrowserTrialStartedAt": super::now()}),
-                        );
+                    host.finished(
+                        period,
+                        bay_host::FeatureOutcome::DefaultBrowserConfirmed(set),
+                    );
+                    if let Some(patch) = logic::trial_patch(set, check_in, super::now()) {
+                        super::save(host.data_dir(), patch);
                     }
                 });
             }
@@ -855,7 +860,8 @@ fn receipt(roles: &Roles, on: bool) -> AnyElement {
 // MARK: Default browser
 
 fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
-    let s = view.steps.clone();
+    let mut s = view.steps.clone();
+    s.is_default = bay_platform::desktop::is_default_browser();
     let default_on = s.is_default || s.set_default;
     let mut recommended = vec![check_row(
         roles,
@@ -986,19 +992,41 @@ fn default_browser(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> Ste
 
 fn outro(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let lines = view.state.postcard_lines();
-    let keys = div()
-        .flex()
-        .flex_col()
-        .gap(px(space::ITEM))
-        .children(SHORTCUTS.map(|(keys, label)| {
-            div()
-                .flex()
-                .items_center()
-                .gap(px(space::ROW))
-                .child(div().min_w(px(38.)).flex().child(key_hint(roles, keys)))
-                .child(text(TextRole::Body, roles.text_second, label))
-        }));
+    let keys = div().flex().flex_col().gap(px(space::ITEM)).children(
+        SHORTCUTS
+            .into_iter()
+            .take(if view.steps.look.tab_layout == "sidebar" {
+                3
+            } else {
+                2
+            })
+            .map(|(keys, label)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(space::ROW))
+                    .child(div().min_w(px(38.)).flex().child(key_hint(roles, keys)))
+                    .child(text(TextRole::Body, roles.text_second, label))
+            }),
+    );
     let mut actions = actions(roles, view.state.step, "Get Started", false, cx);
+    if view
+        .state
+        .picked
+        .iter()
+        .any(|(step, _)| *step == Step::DefaultBrowser)
+    {
+        actions.push(
+            Button::new("default-settings", "Settings", roles)
+                .kind(ButtonKind::Plain)
+                .on_click(
+                    cx.listener(|this, _, _, cx| {
+                        this.host.open_settings(Some("general"), None, cx)
+                    }),
+                )
+                .into_any_element(),
+        );
+    }
     actions.push(
         Button::new("tour", "Take the Tour", roles)
             .size(ButtonSize::Large)

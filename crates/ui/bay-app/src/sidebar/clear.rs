@@ -9,14 +9,12 @@ use gpui::{AnyElement, App, Bounds, Rgba, Window, canvas, fill, point, prelude::
 use crate::window::BrowserWindow;
 
 /// The rows Clear would put away that the list shows, where they are in the window.
-fn rows(view: &BrowserWindow, cx: &App) -> Vec<RowRect> {
+fn rows(view: &BrowserWindow, ids: &[String], cx: &App) -> Vec<RowRect> {
     let Some(settled) = &view.sidebar.settled else {
         return Vec::new();
     };
-    let b = &view.shell.read(cx).store;
-    let cleared = b
-        .clean_up_candidates(&view.id, 0., b.now(), None)
-        .into_iter()
+    let cleared = ids
+        .iter()
         .map(|id| format!("t:{id}"))
         .collect::<HashSet<_>>();
     let list = view.sidebar.scroll.bounds();
@@ -42,11 +40,11 @@ fn rows(view: &BrowserWindow, cx: &App) -> Vec<RowRect> {
 
 /// Breaks up the rows Clear is about to put away, while the window still shows them. Where a window can't be drawn to a
 /// picture (Windows, Linux) they just go.
-pub fn start(view: &mut BrowserWindow, window: &Window, cx: &mut App) {
+pub fn start(view: &mut BrowserWindow, ids: &[String], window: &Window, cx: &mut App) {
     if cx.reduce_motion() {
         return;
     }
-    let rows = rows(view, cx);
+    let rows = rows(view, ids, cx);
     if rows.is_empty() {
         return;
     }

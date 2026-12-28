@@ -34,12 +34,12 @@ import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
 import bay.app.browser.BrowserModel
-import bay.app.browser.Overlay
-import bay.app.browser.openSyncedTab
+import bay.app.browser.handoffFailed
+import bay.app.browser.reviewHandoff
 import bay.app.browser.privateShowing
 import bay.app.browser.shelveRequest
 import bay.app.browser.spaceName
-import bay.app.browser.switchSpace
+import bay.core.SyncStatus
 import bay.app.settings.SettingsModel
 import bay.core.SettingsPage
 import bay.design.BayText
@@ -53,7 +53,7 @@ import org.json.JSONObject
 private const val PREFIX = "bay://synced/"
 private const val CACHE = "groups"
 private fun Context.widgetPrefs() = getSharedPreferences("bay.widget.tabs", Context.MODE_PRIVATE)
-private fun Context.locked(): Boolean {
+internal fun Context.locked(): Boolean {
     val keyguard = getSystemService(KeyguardManager::class.java) ?: return true
     return keyguard.isDeviceLocked || keyguard.isKeyguardLocked
 }
@@ -69,6 +69,7 @@ private fun Context.groups(): List<JSONObject>? {
 internal fun AppModel.publishWidgetTabs(context: Context, strings: Strings, refresh: Boolean = false) {
     val groups = if (leavingSync) null else sync.widgetGroups(AppModel.now())
     if (groups == null) return clearWidgetTabs(context, refresh)
+    val prefix = if (syncView.status == SyncStatus.OFFLINE) strings.t("sync.status.offline") + " · " else ""
     val array = JSONArray()
     for (group in groups) {
         val space = spaces.firstOrNull { it.id == group.spaceId } ?: continue
@@ -78,7 +79,7 @@ internal fun AppModel.publishWidgetTabs(context: Context, strings: Strings, refr
             rows.put(JSONObject().put("id", row.key).put("title", row.title).put("detail", detail))
         }
         array.put(
-            JSONObject().put("id", group.key).put("label", "${group.device} · ${spaceName(space, strings)}")
+            JSONObject().put("id", group.key).put("label", "$prefix${group.device} · ${spaceName(space, strings)}")
                 .put("seen", group.seenMs).put("rows", rows),
         )
     }
@@ -223,34 +224,23 @@ internal fun BrowserModel.handleWidget(value: String, settings: SettingsModel): 
     if (!value.startsWith(PREFIX)) return false
     if (privateShowing || searching?.privately == true) return true
     if (context.locked()) {
-        app.telemetry.featureOutcome("widget_open_result", "locked")
+        handoffFailed(widget = true, locked = true)
         return true
     }
     shelveRequest()
     settings.close()
     panel = null
     closeDrawer()
-    overlay = Overlay.NONE
     link = null
     val key = value.removePrefix(PREFIX)
     if (key == "refresh") app.syncNow()
     val target = if (!app.leavingSync && key.length == 64) app.sync.resolveWidgetTab(key, AppModel.now()) else null
     val source = target?.tab?.sources?.firstOrNull()
     if (target != null && source != null) {
-        switchSpace(target.spaceId)
-        if (app.activeSpaceId == target.spaceId) {
-            val current = openSyncedTab(target.tab, source, resume = true)
-            if (current != null) {
-                app.telemetry.featureOutcome("widget_open_result", if (current.percent > 0) "resumed" else "opened")
-                return true
-            }
-        }
+        reviewHandoff(target.spaceId, source.deviceId, source.url, key)
+        return true
     }
-    when (key) {
-        "locked" -> app.telemetry.featureOutcome("widget_open_result", "locked")
-        "devices", "enable", "refresh" -> Unit
-        else -> app.telemetry.featureOutcome("widget_open_result", "stale")
-    }
+    if (key !in listOf("devices", "enable", "refresh")) handoffFailed(widget = true, locked = key == "locked")
     settings.open()
     settings.stack.show(listOf(SettingsPage.SYNC))
     return true

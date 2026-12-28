@@ -138,10 +138,47 @@ impl Browser {
             .collect();
     }
 
+    fn forget_archived(&mut self, space: &str, remove: impl Fn(&crate::model::ClosedTab) -> bool) {
+        let Some(profile) = self.history_profile(space) else {
+            return;
+        };
+        let spaces: HashSet<_> = self
+            .spaces
+            .keys()
+            .filter(|id| self.engine_profile_ref(id) == profile)
+            .cloned()
+            .collect();
+        // Undo carries its own snapshots. Retire just the edits that could
+        // recreate forgotten entries, leaving unrelated sidebar edits intact.
+        let mut forgotten = HashSet::new();
+        let mut keep = |entry: &crate::model::ClosedTab| {
+            if spaces.contains(&entry.tab.space_id) && remove(entry) {
+                forgotten.insert(entry.id.clone());
+                false
+            } else {
+                true
+            }
+        };
+        self.cleaned_tabs.retain(&mut keep);
+        self.closed_tabs.retain(keep);
+        if !forgotten.is_empty() {
+            for stack in self.sidebar_undo.values_mut() {
+                stack.retain(|edit| {
+                    !edit
+                        .cleaned_ids
+                        .iter()
+                        .chain(&edit.closed_ids)
+                        .any(|id| forgotten.contains(id))
+                });
+            }
+        }
+    }
+
     pub fn remove_history(&mut self, space_id: &str, urls: &[String]) {
         if urls.is_empty() {
             return;
         }
+        self.forget_archived(space_id, |entry| urls.contains(&entry.tab.url));
         let Some(history) = self.profile_history_mut(space_id) else {
             return;
         };
@@ -154,6 +191,9 @@ impl Browser {
 
     /// The view only, for every space sharing the profile: Clear Browsing Data deletes from the engine.
     pub fn clear_history(&mut self, space_id: &str, since: Option<f64>) {
+        self.forget_archived(space_id, |entry| {
+            since.is_none_or(|at| entry.closed_at.0 >= at)
+        });
         let Some(history) = self.profile_history_mut(space_id) else {
             return;
         };

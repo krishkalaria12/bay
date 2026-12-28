@@ -58,6 +58,8 @@
   "adaptiveDarkModeSites": {},
   "density": "comfortable",
   "interfaceFont": "",
+  "interfaceScale": "100",
+  "peekActionsSeen": false,
   "windowMaterial": "solid",
   "addressBar": "sidebar",
   "defaultSpaceId": "default",

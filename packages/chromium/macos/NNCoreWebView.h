@@ -72,6 +72,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)setMuted:(BOOL)muted;
 // The serialized Boost palette/site-style descriptor, kept for a tab this view gets later.
 - (void)setBoostStyle:(NSString *)css NS_SWIFT_NAME(setBoostStyle(_:));
+- (nullable NSNumber *)blockingRepairForOrigin:(NSString *)origin pause:(nullable NSNumber *)pause;
 - (void)setZoomFactor:(double)factor;
 - (void)zoomStep:(NSInteger)direction NS_SWIFT_NAME(zoomStep(_:));
 - (void)find:(NSString *)text forward:(BOOL)forward findNext:(BOOL)findNext;

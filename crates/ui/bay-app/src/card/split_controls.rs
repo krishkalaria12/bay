@@ -28,6 +28,7 @@ pub(super) fn button(
     r: &Roles,
     tab: &str,
     size: IconButtonSize,
+    cx: &App,
 ) -> AnyElement {
     let id = tab.to_owned();
     let drag = SidebarDrag {
@@ -40,7 +41,24 @@ pub(super) fn button(
     };
     let shell = view.shell.clone();
     let w = view.id.clone();
-    let name = "Split View Actions · Drag to swap or detach";
+    let b = &view.shell.read(cx).store;
+    let name = b.split_of(tab).map_or_else(
+        || "Split View Actions".to_owned(),
+        |split| {
+            let panes = split
+                .tab_ids
+                .iter()
+                .enumerate()
+                .filter_map(|(index, id)| {
+                    let title = bay_runtime::sidebar::pane_name(b, b.tabs.get(id)?);
+                    let active = if id == tab { " (active)" } else { "" };
+                    Some(format!("{}. {title}{active}", index + 1))
+                })
+                .collect::<Vec<_>>()
+                .join("\n");
+            format!("Split View Actions · Drag to swap or detach\n{panes}")
+        },
+    );
     let menu = IconButton::new("toolbar-split-menu", "rectangle.split.2x1", name, r)
         .size(size)
         .on_click(move |_, window, cx| {
@@ -69,6 +87,7 @@ pub(super) fn header(
     plan: &Plan,
     tab: &bay_state::model::Tab,
     focused: bool,
+    cx: &App,
 ) -> AnyElement {
     let r = &crate::site::toolbar_roles(theme, &tab.url);
     let ink = if focused { r.text } else { r.text_second };
@@ -83,10 +102,15 @@ pub(super) fn header(
         .children(super::sidebar_toggle(view, r, plan))
         .child(
             text(TextRole::Support, ink, tab_title(tab))
+                .id("split-title")
+                .tooltip(bay_widgets::tooltip(bay_runtime::sidebar::pane_name(
+                    &view.shell.read(cx).store,
+                    tab,
+                )))
                 .w(px(plan.address_width))
                 .truncate(),
         )
-        .children(super::split_button(view, r, plan, &tab.id))
+        .children(super::split_button(view, r, plan, &tab.id, cx))
         .into_any_element()
 }
 
@@ -97,6 +121,18 @@ const SIDES: [(SplitSide, &str); 4] = [
     (SplitSide::Bottom, "Below"),
 ];
 
+/// The native menu rejects the entire tree for a single title over 4096 UTF-8
+/// bytes. Keep the distinguishing suffix and allow for the pane number.
+fn menu_title(name: String) -> String {
+    let name = name.replace(['\0', '\n', '\r'], " ");
+    if name.len() <= 4080 {
+        return name;
+    }
+    let start = name.floor_char_boundary(2038);
+    let end = name.ceil_char_boundary(name.len() - 2038);
+    format!("{}…{}", &name[..start], &name[end..])
+}
+
 fn items(b: &Browser, w: &str, tab: &str, size: (f64, f64)) -> Vec<MenuItem> {
     let split = b.split_of(tab);
     let full = split.is_some_and(|s| s.tab_ids.len() >= MAX_SPLIT_PANES);
@@ -104,6 +140,22 @@ fn items(b: &Browser, w: &str, tab: &str, size: (f64, f64)) -> Vec<MenuItem> {
     let mut items = vec![];
     if let Some(split) = split {
         let index = split.tab_ids.iter().position(|id| id == tab).unwrap_or(0);
+        let panes = split
+            .tab_ids
+            .iter()
+            .enumerate()
+            .filter_map(|(i, id)| {
+                let title = bay_runtime::sidebar::pane_name(b, b.tabs.get(id)?);
+                Some(
+                    MenuItem::action(
+                        format!("focus:{i}"),
+                        format!("{}. {}", i + 1, menu_title(title)),
+                    )
+                    .checked(id == tab),
+                )
+            })
+            .collect();
+        items.push(MenuItem::submenu("Switch to Pane", panes));
         let others = split
             .tab_ids
             .iter()
@@ -112,7 +164,7 @@ fn items(b: &Browser, w: &str, tab: &str, size: (f64, f64)) -> Vec<MenuItem> {
             .filter_map(|(i, id)| {
                 Some(MenuItem::action(
                     format!("swap:{i}"),
-                    tab_title(b.tabs.get(id)?),
+                    menu_title(bay_runtime::sidebar::pane_name(b, b.tabs.get(id)?)),
                 ))
             })
             .collect();
@@ -147,7 +199,10 @@ fn items(b: &Browser, w: &str, tab: &str, size: (f64, f64)) -> Vec<MenuItem> {
                 if sides.is_empty() {
                     return None;
                 }
-                Some(MenuItem::submenu(tab_title(b.tabs.get(&id)?), sides))
+                Some(MenuItem::submenu(
+                    menu_title(tab_title(b.tabs.get(&id)?)),
+                    sides,
+                ))
             })
             .collect();
         if !choices.is_empty() {
@@ -222,9 +277,11 @@ pub(crate) fn open(origin: gpui::AnyWindowHandle, tab: String, cx: &mut App) {
             {
                 return;
             }
-            focus_page(handle, cx);
-            let Ok(Some(choice)) = answer else { return };
+            let Ok(Some(choice)) = answer else {
+                return focus_page(handle, cx);
+            };
             if choice == "share" {
+                focus_page(handle, cx);
                 if let Some(split) = split {
                     crate::sharing::share_collection(
                         &crate::library_host::host(&shell),
@@ -236,6 +293,7 @@ pub(crate) fn open(origin: gpui::AnyWindowHandle, tab: String, cx: &mut App) {
                 return;
             }
             update_store(&shell, cx, |b| apply(b, &w, &tab, size, &choice));
+            focus_page(handle, cx);
         });
     });
 }
@@ -257,6 +315,19 @@ fn focus_page(handle: WindowHandle<BrowserWindow>, cx: &mut App) {
 }
 
 fn apply(b: &mut Browser, w: &str, tab: &str, size: (f64, f64), choice: &str) {
+    if let Some(index) = choice
+        .strip_prefix("focus:")
+        .and_then(|n| n.parse::<usize>().ok())
+    {
+        if let Some(id) = b
+            .split_of(tab)
+            .and_then(|split| split.tab_ids.get(index))
+            .cloned()
+        {
+            b.activate(&id, Some(w));
+        }
+        return;
+    }
     if let Some((side, source)) = choice
         .strip_prefix("merge:")
         .and_then(|s| s.split_once(':'))
@@ -318,4 +389,16 @@ fn apply(b: &mut Browser, w: &str, tab: &str, size: (f64, f64), choice: &str) {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn native_pane_title_preserves_unicode_and_the_distinguishing_address() {
+        let long = format!("Report\n{} — docs.example/2", "📄".repeat(2000));
+        let title = super::menu_title(long);
+        assert!(title.starts_with("Report 📄"));
+        assert!(title.ends_with("docs.example/2"));
+        assert!(format!("1. {title}").len() <= 4096);
+    }
 }

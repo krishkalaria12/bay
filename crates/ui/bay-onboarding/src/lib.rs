@@ -63,7 +63,8 @@ pub fn at_launch(window: Option<String>, cx: &mut App) {
     let returning = dir
         .as_ref()
         .is_some_and(|d| d.read("session.json").ok().flatten().is_some());
-    let asked = std::env::var_os("BAY_ONBOARDING").is_some_and(|v| v == "1");
+    let quick_start = std::env::var("BAY_QUICK_START").as_deref() == Ok("1");
+    let asked = quick_start || std::env::var_os("BAY_ONBOARDING").is_some_and(|v| v == "1");
     match logic::at_launch(
         dir.as_ref().and_then(read_saved).as_deref(),
         returning,
@@ -77,6 +78,19 @@ pub fn at_launch(window: Option<String>, cx: &mut App) {
             picked,
             fresh,
         } => {
+            if fresh && window.is_some() && quick_start {
+                let at = now();
+                save(
+                    dir,
+                    serde_json::json!({"startedAt":at, "completedAt":at, "quickStart":true}),
+                );
+                cx.defer(move |cx| {
+                    if let Some(window) = window {
+                        host(cx).run_command(&window, "focusCommandBar", cx);
+                    }
+                });
+                return;
+            }
             if fresh {
                 save(dir, serde_json::json!({"startedAt": now()}));
             }
@@ -87,7 +101,10 @@ pub fn at_launch(window: Option<String>, cx: &mut App) {
 
 /// Set up Bay (startOnboarding): from the first step, in the focused window.
 pub fn start(window: Option<String>, cx: &mut App) {
-    save(host(cx).data_dir(), serde_json::json!({"introSeen": false}));
+    save(
+        host(cx).data_dir(),
+        serde_json::json!({"introSeen": false, "quickStart":false}),
+    );
     cx.defer(move |cx| show(window, logic::FIRST_STEP, Vec::new(), cx));
 }
 
@@ -140,6 +157,7 @@ fn keep_import(
     session: u64,
     cx: &mut App,
 ) {
+    cx.default_global::<bay_parts::import::BackgroundImport>().0 = Some(flow.clone());
     let f = flow.read(cx);
     if f.step != bay_runtime::import_flow::Step::Progress {
         return;
@@ -159,7 +177,7 @@ fn keep_import(
                 }
                 let host = host(cx);
                 if !host.store(cx).windows.contains_key(&window) {
-                    flow.update(cx, |f, _| f.cancel());
+                    // The importer is independent of the window that started it.
                     return true;
                 }
                 let current_session = cx.default_global::<Onboard>().session;
@@ -183,7 +201,12 @@ fn keep_import(
                         bay_runtime::import_flow::listed(&summary)
                     ));
                 }
-                host.toast(cx, &window, toast);
+                let open = host.clone();
+                host.toast(
+                    cx,
+                    &window,
+                    toast.action("View import", move |cx| open.import(None, cx)),
+                );
                 true
             });
             if finished {
@@ -374,20 +397,44 @@ impl OnboardingView {
     /// Continue with what the step set (`Some`), or Skip (`None`).
     pub fn advance(&mut self, picked: Option<Vec<String>>, cx: &mut Context<Self>) {
         if self.state.advance(picked) {
-            let step = self.state.step;
+            let mut step = self.state.step;
+            if step == Step::DefaultBrowser && self.defer_default(cx) {
+                step = Step::Outro;
+            }
             self.go(step, cx);
         } else {
             self.finish(cx);
         }
     }
 
+    fn defer_default(&self, cx: &App) -> bool {
+        std::env::var("BAY_QUICK_START").as_deref() == Ok("1")
+            && logic::history_of(self.host.store(cx), &self.state.window_id).is_empty()
+    }
+
     pub fn back(&mut self, cx: &mut Context<Self>) {
         self.state.back();
+        if self.state.step == Step::DefaultBrowser && self.defer_default(cx) {
+            self.state.back();
+        }
         let step = self.state.step;
         self.go(step, cx);
     }
 
-    /// Get Started: done for good, and the card leaves.
+    /// Leave setup immediately and give the command bar the keyboard.
+    fn browse(&mut self, cx: &mut Context<Self>) {
+        save(
+            self.host.data_dir(),
+            serde_json::json!({"quickStart":true, "completedAt":now()}),
+        );
+        self.end_intro(cx);
+        let window = self.state.window_id.clone();
+        cx.defer(move |cx| {
+            dismiss(cx);
+            host(cx).run_command(&window, "focusCommandBar", cx);
+        });
+    }
+
     pub fn finish(&mut self, cx: &mut Context<Self>) {
         if self.state.leaving {
             return;
@@ -397,7 +444,9 @@ impl OnboardingView {
             serde_json::json!({"completedAt": now()}),
         );
         self.end_intro(cx);
-        if self.handoff.background {
+        if self.handoff.background
+            || self.handoff.flow.read(cx).step == bay_runtime::import_flow::Step::Done
+        {
             keep_import(
                 self.handoff.flow.clone(),
                 self.state.window_id.clone(),

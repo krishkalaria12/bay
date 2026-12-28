@@ -110,7 +110,7 @@ impl CommandBar {
     fn other_space(&self, id: &str, cx: &App) -> Option<String> {
         let b = self.host.store(cx);
         let space = &b.tabs.get(id)?.space_id;
-        if space == &b.windows.get(&self.window_id)?.space_id {
+        if !self.search_tabs && space == &b.windows.get(&self.window_id)?.space_id {
             return None;
         }
         Some(b.spaces.get(space)?.name.clone())
@@ -287,7 +287,7 @@ impl CommandBar {
             .text_color(ink(r.text_second))
             .font_features(even_digits())
             .when(!metadata.is_empty(), |d| {
-                d.child(SharedString::from(metadata))
+                d.child(SharedString::from(metadata.clone()))
             })
             .when_some(mark, |d, name| {
                 d.child(
@@ -305,6 +305,11 @@ impl CommandBar {
             title.clone()
         } else {
             format!("{title}, {submit}")
+        };
+        let label = if metadata.is_empty() {
+            label
+        } else {
+            format!("{label}, {metadata}")
         };
         // The keyboard stays in the field, so a screen reader is told the row the arrows are on.
         let said = (selected && self.keyboard_selection).then(|| {
@@ -514,6 +519,17 @@ impl CommandBar {
             .items_center()
             .gap(px(space::ROW))
             .child(self.leading_icon(theme, r, cx))
+            .when(self.search_tabs, |d| {
+                d.child(text(
+                    TextRole::Support,
+                    r.text_second,
+                    if self.regular_window(cx) {
+                        "All Spaces"
+                    } else {
+                        "Private window"
+                    },
+                ))
+            })
             .child(
                 typed(div(), TextRole::Prompt)
                     .flex_1()
@@ -581,6 +597,8 @@ impl CommandBar {
                 cleaned_id: Some(_),
                 ..
             } => "Restore Tab",
+            Suggestion::Page { .. } | Suggestion::Result { .. } => "Open",
+            Suggestion::Search { .. } => "Search the web",
             Suggestion::Calc { .. } => "Copy Answer",
             Suggestion::Emoji { .. } => "Copy Emoji",
             _ => "",

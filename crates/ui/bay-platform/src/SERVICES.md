@@ -223,6 +223,7 @@ unsupported (`webkit_pages`): the page-engine choice and passkey access are hidd
 | --- | --- | --- |
 | boosts::set_boosts | BayCEF.setBoosts | wired |
 | boosts::set_boost_style | PageView.call setBoostStyle [css] | wired |
+| site::blocking_repair | PageView.call blockingRepair [origin, pause or null] | wired, hidden on missing reply |
 | site::set_search_engine_name | BayCEF.setSearchEngineName | wired |
 | site::share | none | unsupported (`share_sheet`) |
 | notifications::notification_action | PageView.call notificationAction [id, action] | wired |

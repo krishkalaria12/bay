@@ -31,6 +31,8 @@ fn begin(flow: &mut ImportFlow, kinds: &BTreeSet<String>, cx: &mut Context<Impor
     flow.counts = Counts::default();
     flow.error = None;
     flow.step = Step::Progress;
+    flow.first_tab = None;
+    flow.receipt("started");
     cx.notify();
 }
 
@@ -119,9 +121,11 @@ pub(super) fn start(flow: &mut ImportFlow, kinds: BTreeSet<String>, cx: &mut Con
                 }
                 if !active(&this, cx, &job, &cancel) { break }
                 let _ = this.update(cx, |f, cx| f.host.edit(cx, |store| {
+                    let before = store.tabs.len();
                     let splits = store.splits.len();
                     f.counts.tabs += import_apply::apply_tabs(store, &space, &result);
                     if let Some(data) = data { f.counts.tabs += import_apply::apply_space(store, &space, &data); }
+                    if f.first_tab.is_none() { f.first_tab = import_apply::first_imported_page(store,&f.target,before); }
                     f.counts.splits += store.splits.len().saturating_sub(splits);
                 }));
             }
@@ -413,8 +417,10 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
             }
             let target = f.target.clone();
             f.host.edit(cx, |store| {
+                let before = store.tabs.len();
                 f.counts = import_apply::apply_safari(store, &target, &data);
                 f.counts.tabs = import_apply::apply_tabs(store, &target, &data);
+                f.first_tab = import_apply::first_imported_page(store, &f.target, before);
             });
         });
         if data.get("error").is_some() || data.is_null() {
@@ -595,6 +601,7 @@ fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
                 }
                 let _ = this.update(cx, |f, cx| {
                     f.host.edit(cx, |store| {
+                        let before = store.tabs.len();
                         f.counts.tabs += import_apply::import_dia_profile(
                             store,
                             &target,
@@ -602,6 +609,10 @@ fn import_dia(flow: &mut ImportFlow, cx: &mut Context<ImportFlow>) {
                             kinds.contains("pinnedTabs"),
                             kinds.contains("tabs"),
                         );
+                        if f.first_tab.is_none() {
+                            f.first_tab =
+                                import_apply::first_imported_page(store, &f.target, before);
+                        }
                     })
                 });
             }

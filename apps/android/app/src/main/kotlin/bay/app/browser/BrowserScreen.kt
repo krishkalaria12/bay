@@ -129,6 +129,7 @@ fun BrowserScreen(browser: BrowserModel, strings: Strings, onSettings: () -> Uni
 @Composable
 private fun BrowserLayers(browser: BrowserModel, strings: Strings, onSettings: () -> Unit) {
     val app = browser.app
+    HandoffDialog(browser)
     val accessibility = LocalContext.current.getSystemService(AccessibilityManager::class.java)
     var keepBar by remember(accessibility) { mutableStateOf(accessibility?.isTouchExplorationEnabled == true) }
     DisposableEffect(accessibility) {

@@ -122,10 +122,13 @@ pub(super) fn key(
         (Act::BackToPin, Target::Tab(id)) => crate::prompts::pin_home(id, &w, cx),
         (Act::Menu, target) => {
             let below = OUTLINE.get().map(|outline| outline.bottom_left());
-            bay_platform::menus::open_at(below, || match target {
-                Target::Tab(id) => crate::sidebar::menus::tab_menu(&shell, &w, id, cx),
-                Target::Group(id) => crate::sidebar::menus::group_menu(&shell, &w, id, cx),
-            });
+            bay_platform::menus::open_at(
+                below.map(|point| point * window.interface_scale()),
+                || match target {
+                    Target::Tab(id) => crate::sidebar::menus::tab_menu(&shell, &w, id, cx),
+                    Target::Group(id) => crate::sidebar::menus::group_menu(&shell, &w, id, cx),
+                },
+            );
         }
         (Act::Close, target) => {
             let next = after_closing(&row.stops, target).map(|to| to.key());
@@ -133,7 +136,7 @@ pub(super) fn key(
             view.sidebar.keyboard_row = next;
             update_store(&shell, cx, |b| {
                 b.record_sidebar_edit(Some(&w), |b| match target {
-                    Target::Tab(id) => b.close_tab(id),
+                    Target::Tab(id) => bay_runtime::sidebar::close_tab_target(b, &w, id),
                     Target::Group(id) => b.close_group(id),
                 })
             });

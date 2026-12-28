@@ -261,9 +261,25 @@ impl Page {
         Look { icon, color }
     }
 
-    /// What it is under in the sidebar, as a search says it: "Privacy & Passwords", or nothing for a section.
+    pub fn display_title(self) -> &'static str {
+        crate::desktop_text::label(match self.id {
+            "general" => "settings.page.general",
+            "appearance" => "settings.appearance",
+            "tabs" => "desktop.tabs",
+            "search" => "desktop.search",
+            "spaces" => "desktop.spaces",
+            "privacy" => "desktop.privacy",
+            "apps" => "desktop.apps",
+            "advanced" => "desktop.advanced",
+            "passwords" => "settings.page.passwords",
+            "searchEngine" => "settings.searchEngine",
+            _ => return self.title,
+        })
+    }
+
+    /// The localized parent section shown in search results.
     pub fn under(self) -> Option<&'static str> {
-        self.within.map(|section| Self::of(section).title)
+        self.within.map(|section| Self::of(section).display_title())
     }
 }
 

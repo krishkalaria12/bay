@@ -7,8 +7,9 @@ use bay_widgets::ui::{MenuRow, panel_heading, separator};
 use gpui::{AnyElement, App, Entity, div, prelude::*};
 use serde_json::json;
 
-use super::{ask, close, site_of, state};
+use super::{ask, close, site_of, state, when_answered};
 use crate::app::Shell;
+use crate::toast::{Toast, show};
 
 #[derive(Clone, PartialEq)]
 pub(super) struct Target {
@@ -44,6 +45,62 @@ impl Target {
         if !self.private {
             crate::telemetry::record("browser_action", json!({"action": action}));
         }
+    }
+
+    pub(super) fn blocking(&self, shell: &Entity<Shell>, pause: Option<bool>, cx: &mut App) {
+        let Some(live) = shell.read(cx).live(&self.id) else {
+            return;
+        };
+        if self.webkit {
+            return;
+        }
+        let (tx, rx) = futures::channel::oneshot::channel();
+        bay_platform::site::blocking_repair(live.page(), &self.origin, pause, move |answer| {
+            let _ = tx.send(answer);
+        });
+        let (target, shell) = (self.clone(), shell.clone());
+        when_answered(rx, cx, move |answer, cx| {
+            if !target.current(shell.read(cx)) {
+                return;
+            }
+            let paused = answer.flatten();
+            state(cx).tabs.tab(&target.id).blocking_repair = paused;
+            cx.refresh_windows();
+            let Some(requested) = pause else { return };
+            let window = shell.read(cx).store.tabs[&target.id].window_id.clone();
+            if paused != Some(requested) {
+                show(
+                    cx,
+                    &window,
+                    Toast::new(
+                        "exclamationmark.triangle",
+                        "Couldn’t change blocking in this tab",
+                    ),
+                );
+                return;
+            }
+            target.record("repair_blocker");
+            shell
+                .read(cx)
+                .tab_command(&target.id, "reloadIgnoringCache");
+            if requested {
+                let toast = Toast::new("shield.lefthalf.filled", "Blocking paused in this tab")
+                    .message("Until you leave this site")
+                    .action("Resume", move |cx| {
+                        // A reload changes the document stamp, but the engine
+                        // tab and its committed origin must still be the same.
+                        if let Some(now) = Target::capture(shell.read(cx), &target.id)
+                            && now.document.0 == target.document.0
+                            && now.origin == target.origin
+                            && now.profile == target.profile
+                            && now.private == target.private
+                        {
+                            now.blocking(&shell, Some(false), cx);
+                        }
+                    });
+                show(cx, &window, toast);
+            }
+        });
     }
 
     fn permissions(&self, shell: &Entity<Shell>, cx: &mut App) {
@@ -89,11 +146,29 @@ impl Target {
     }
 }
 
+pub(super) fn resume_row(shell: &Entity<Shell>, id: &str, r: &Roles, cx: &App) -> Option<MenuRow> {
+    let target = Target::capture(shell.read(cx), id)?;
+    if target.webkit {
+        return None;
+    }
+    let shell = shell.clone();
+    Some(
+        MenuRow::new("repair-resume", "Resume Blocking", r)
+            .icon("shield.lefthalf.filled")
+            .under("Paused in this tab until you leave this site")
+            .on_click(move |_, _, cx| {
+                cx.stop_propagation();
+                Action::Temporary(false).run(&target, &shell, cx);
+            }),
+    )
+}
+
 #[derive(Clone, Copy)]
 enum Action {
     Back,
     Reload,
     Blocking(bool),
+    Temporary(bool),
     Boosts(bool),
     Display,
     Permissions,
@@ -117,6 +192,7 @@ impl Action {
                 target.record("repair_reload");
                 shell.read(cx).tab_command(id, "reloadIgnoringCache");
             }
+            Self::Temporary(pause) => target.blocking(shell, Some(pause), cx),
             Self::Blocking(on) => {
                 target.record("repair_blocker");
                 super::set_blocking(shell, id, on, cx);
@@ -187,7 +263,19 @@ pub(super) fn panel(
             None,
             Action::Reload,
         ));
-    if let Some(blocker) = site.blocker.filter(|b| b.enabled) {
+    let temporary = site.blocking_repair_action().filter(|_| !target.webkit);
+    if temporary == Some(true) {
+        panel = panel.children(resume_row(shell, tab_id, r, cx));
+    } else if let Some(blocker) = site.blocker.filter(|b| b.enabled) {
+        if temporary == Some(false) {
+            panel = panel.child(entry(
+                "repair-blocker-tab",
+                "Reload Without Blocking in This Tab",
+                "shield.lefthalf.filled",
+                Some("Until you leave this site"),
+                Action::Temporary(true),
+            ));
+        }
         panel = panel.child(entry(
             "repair-blocker",
             if blocker.allowed {

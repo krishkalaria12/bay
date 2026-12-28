@@ -337,6 +337,60 @@ fn hiding_the_only_space_header_keeps_its_folded_pins_accessible() {
 }
 
 #[test]
+fn split_keys_select_by_id_and_close_only_the_chosen_document() {
+    use bay_runtime::sidebar::{close_split_target, pane_name, split_target};
+    let (mut b, f) = fixture();
+    let tabs = [f.page.clone(), f.c.clone()];
+    for (i, id) in tabs.iter().enumerate() {
+        b.tabs[id].title = format!("{} revision {i}", "Long document title ".repeat(8));
+        b.tabs[id].url = format!("https://docs.example/{i}");
+    }
+    let split = b.create_split(&tabs, "horizontal").unwrap();
+    b.activate(&f.page, Some(&f.w));
+    assert!(pane_name(&b, &b.tabs[&f.c]).ends_with("revision 1 — docs.example"));
+    b.tabs[&f.c].title = b.tabs[&f.page].title.clone();
+    assert!(pane_name(&b, &b.tabs[&f.c]).ends_with("docs.example/1"));
+    assert!(pane_name(&b, &b.tabs[&f.page]).ends_with("docs.example/0"));
+    let target = split_target(&b, &f.w, &split, None, 1).unwrap();
+    assert_eq!(target, f.c);
+    assert_eq!(b.active_tab_id_ref(&f.w, None), Some(f.page.as_str()));
+    b.flip_split(&split);
+    assert_eq!(
+        split_target(&b, &f.w, &split, Some(&target), 0),
+        Some(f.c.clone())
+    );
+    assert_eq!(
+        close_split_target(&mut b, &f.w, &split, &target),
+        Some(f.page.clone())
+    );
+    assert!(!b.tabs.contains_key(&f.c));
+    assert!(b.tabs.contains_key(&f.page));
+    assert_eq!(b.active_tab_id_ref(&f.w, None), Some(f.page.as_str()));
+    assert!(close_split_target(&mut b, &f.w, &split, &f.page).is_none());
+}
+
+#[test]
+fn closing_a_pinned_pane_leaves_its_sibling_loaded_and_background_splits_inactive() {
+    for background in [false, true] {
+        let (mut b, f) = fixture();
+        let tabs = [f.page.clone(), f.c.clone()];
+        let split = b.create_split(&tabs, "horizontal").unwrap();
+        b.pin_rows(&tabs, true);
+        assert!(b.is_pinned_split(&b.splits[&split]));
+        b.activate(&f.page, Some(&f.w));
+        if background {
+            b.activate(&f.a, Some(&f.w));
+        }
+        bay_runtime::sidebar::close_tab_target(&mut b, &f.w, &f.page);
+        assert!(b.split_of(&f.c).is_none());
+        assert!(b.tabs[&f.c].is_loaded());
+        assert!(!b.tabs[&f.page].is_loaded());
+        let active = if background { &f.a } else { &f.c };
+        assert_eq!(b.active_tab_id_ref(&f.w, None), Some(active.as_str()));
+    }
+}
+
+#[test]
 fn a_tab_is_called_what_its_row_shows() {
     let name = || "Inbox".to_owned();
     assert_eq!(TabMarks::default().spoken(name(), None), "Inbox");

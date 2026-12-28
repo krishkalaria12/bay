@@ -4,6 +4,7 @@
 
 pub mod divider;
 pub mod downloads;
+pub mod preview;
 
 use std::cell::RefCell;
 use std::time::{Duration, Instant};
@@ -98,6 +99,9 @@ fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
             cx.background_executor().timer(left).await;
         }
         cx.update(|cx| {
+            if std::env::var("BAY_TIDY_PREVIEW").as_deref() == Ok("1") {
+                return preview::show(shell, run, answer.as_ref(), cx);
+            }
             let outcome = finish(&shell, &run, answer.as_ref(), cx);
             cx.refresh_windows();
             report(shell, &run.window_id, &run.space_id, &outcome, cx);

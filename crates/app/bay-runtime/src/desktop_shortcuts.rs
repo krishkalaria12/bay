@@ -7,6 +7,17 @@ use serde_json::Value;
 
 use crate::shortcuts::{Combo, combo_id, menu_key};
 
+/// Command on macOS, Control on other hosts. Ctrl+Alt can represent AltGr.
+pub fn primary_modifier(macos: bool, platform: bool, control: bool, alt: bool) -> bool {
+    if macos { platform } else { control && !alt }
+}
+
+/// F6 visits the visible panes in order, then the address and tab controls.
+pub fn adjacent_region(current: usize, pages: usize, reverse: bool) -> usize {
+    let regions = pages + 2;
+    (current + if reverse { regions - 1 } else { 1 }) % regions
+}
+
 const TABLE: &str = include_str!("../../../../packages/platform/src/desktop-shortcuts.json");
 
 /// Keys the table names that stay with the page (LEFT_TO_CHROME): Ctrl+Enter and F1.
@@ -192,6 +203,30 @@ pub fn effective(setting: Option<&Value>, actions: &BTreeSet<String>) -> Vec<Bin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn primary_follows_the_host_and_excludes_altgr() {
+        assert!(primary_modifier(true, true, false, false));
+        assert!(!primary_modifier(true, false, true, false));
+        assert!(!primary_modifier(false, true, false, false));
+        assert!(primary_modifier(false, false, true, false));
+        assert!(!primary_modifier(false, false, true, true));
+    }
+
+    #[test]
+    fn f6_reaches_each_pane_then_address_and_tabs_in_both_directions() {
+        for pages in 1..=4 {
+            let mut at = 0;
+            for expected in (1..pages + 2).chain([0]) {
+                at = adjacent_region(at, pages, false);
+                assert_eq!(at, expected);
+            }
+            for expected in (0..pages + 2).rev() {
+                at = adjacent_region(at, pages, true);
+                assert_eq!(at, expected);
+            }
+        }
+    }
 
     fn strings(value: &Value) -> Vec<String> {
         value

@@ -105,13 +105,25 @@ pub(super) fn choice_card(
         .into_any_element()
 }
 
-/// Choices side by side, each as wide as the others.
+/// Give each choice its own row when an enlarged interface leaves too
+/// little room for the label, tick and keyboard outline side by side.
+#[derive(gpui::IntoElement)]
+struct ChoiceCards(Vec<AnyElement>);
+
+impl gpui::RenderOnce for ChoiceCards {
+    fn render(self, window: &mut gpui::Window, _: &mut gpui::App) -> impl gpui::IntoElement {
+        let row = div().flex().gap(px(space::ROW));
+        if window.viewport_size().width < px(720.) {
+            row.flex_col()
+                .children(self.0.into_iter().map(|card| div().flex().child(card)))
+        } else {
+            row.children(self.0)
+        }
+    }
+}
+
 pub(super) fn choice_cards(cards: Vec<AnyElement>) -> AnyElement {
-    div()
-        .flex()
-        .gap(px(space::ROW))
-        .children(cards)
-        .into_any_element()
+    ChoiceCards(cards).into_any_element()
 }
 
 /// A site's favicon, from the default profile's icons; its first letter or a globe until it's known.

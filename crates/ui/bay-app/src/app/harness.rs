@@ -57,6 +57,7 @@ impl Harness {
 impl Shell {
     /// Answers a waiting request, then does what it asked; whether the store changed.
     pub(super) fn poll_harness(&mut self, cx: &mut Context<Self>) -> bool {
+        let mut benchmark_sleep = None;
         let mut changed = false;
         let mut keys: Vec<String> = Vec::new();
         let mut hover: Option<String> = None;
@@ -95,6 +96,13 @@ impl Shell {
             // its key bindings and text fields, as the keyboard does (and never into another app).
             changed = files.poll_with(&mut self.store, |command| {
                 match command.get("app").and_then(|v| v.as_str())? {
+                    "benchmarkTab" => {
+                        let tab = command["tab"].as_str()?;
+                        if command["sleep"] == true {
+                            benchmark_sleep = Some(tab.to_owned());
+                        }
+                        Some(Ok(serde_json::json!({"awake":preview_pages.contains_key(tab) && !self.lifecycle.discarded.contains(tab)})))
+                    }
                     "a11y" => Some(Ok(crate::platform::a11y::dev(command, cx))),
                     #[cfg(debug_assertions)]
                     "glass" => Some(Ok(crate::overlay_probe::glass(command, cx))),
@@ -515,6 +523,12 @@ impl Shell {
                     other => Some(Err(format!("no app command called {other}"))),
                 }
             });
+        }
+        if let Some(tab) = benchmark_sleep
+            && self.may_sleep(&tab, false)
+        {
+            self.put_to_sleep(&tab);
+            changed = true;
         }
         if let Some((x, y, steps)) = swipe
             && let Some(open) = self

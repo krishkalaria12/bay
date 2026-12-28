@@ -8,6 +8,7 @@ source_set("hooks") {
 
 source_set("filter") {
   sources = [
+    "nn_blocking_repair.h",
     "nn_cookie_filter.cc",
     "nn_cookie_filter.h",
     "nn_request_filter.cc",

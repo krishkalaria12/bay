@@ -10,6 +10,7 @@ description = "What the desktop app's store asks of the engine and the windows, 
 bay-url.workspace = true
 hex.workspace = true
 async-channel = "2"
+sys-locale = "0.3"
 same-file.workspace = true
 tempfile.workspace = true
 percent-encoding = "2"

@@ -198,6 +198,26 @@ impl TabDraft {
     }
 }
 
+/// Import may preserve local files, but the generic page shortcut must never open one.
+pub fn can_open_imported_page(b: &Browser, space: &str, id: &str) -> bool {
+    b.tabs.get(id).is_some_and(|tab| {
+        tab.space_id == space
+            && !bay_state::store::is_incognito_space(space)
+            && (tab.url.starts_with("https://") || tab.url.starts_with("http://"))
+            && url::Url::parse(&tab.url).is_ok_and(|url| {
+                url.has_host() && url.username().is_empty() && url.password().is_none()
+            })
+    })
+}
+
+pub fn first_imported_page(b: &Browser, space: &str, before: usize) -> Option<String> {
+    b.tabs
+        .keys()
+        .skip(before)
+        .find(|id| can_open_imported_page(b, space, id))
+        .cloned()
+}
+
 /// The most recently focused regular window (not private, not Little Bay), which imported tabs open in.
 pub fn regular_window_id(b: &Browser) -> Option<String> {
     let regular = |id: &String| {

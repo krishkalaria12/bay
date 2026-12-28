@@ -209,6 +209,7 @@ struct BrowserScreen: View {
       .environmentObject(strings)
       .environmentObject(app)
     }
+    .modifier(HandoffDialog(browser: browser))
     // Everything here is dark in Private, in both themes.
     .environment(\.colorScheme, app.showingPrivate ? .dark : scheme)
     .onChange(of: scheme) { _ in browser.schemeChanged() }

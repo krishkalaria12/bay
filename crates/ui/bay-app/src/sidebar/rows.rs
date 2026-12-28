@@ -61,6 +61,7 @@ pub struct RowContext {
     selection: Vec<String>,
     /// The row the keyboard is on, and whether it's on the row itself rather than on a button in it.
     keyboard_row: Option<String>,
+    keyboard_pane: Option<String>,
     keyboard_here: bool,
     /// The drop's line: before this row, or after it.
     line_before: Option<String>,
@@ -137,6 +138,7 @@ impl RowContext {
             active,
             selection: b.selection.get(&view.id).cloned().unwrap_or_default(),
             keyboard_row: view.sidebar.keyboard_row.clone(),
+            keyboard_pane: view.sidebar.keyboard_pane.clone(),
             keyboard_here: view.sidebar.keyboard_here,
             line_before,
             line_after,
@@ -963,7 +965,8 @@ impl RowContext {
             })
             .when(into, |row| row.bg(pressed))
             .when(outlined, |row| {
-                row.aria_active_descendant().child(self.outline(radius, 0.))
+                row.when(!key.starts_with("s:"), |row| row.aria_active_descendant())
+                    .child(self.outline(radius, 0.))
             })
     }
 
@@ -1127,6 +1130,18 @@ impl RowContext {
         const LINE: f32 = 16.;
         let selected = self.active.as_ref().is_some_and(|a| tabs.contains(a));
         let radius = corner::nested(self.corner(), INSET);
+        let cursor = self
+            .is_outlined(&r.key)
+            .then(|| {
+                bay_runtime::sidebar::split_target(
+                    &self.shell.read(cx).store,
+                    &self.window_id,
+                    r.key.strip_prefix("s:")?,
+                    self.keyboard_pane.as_deref(),
+                    0,
+                )
+            })
+            .flatten();
         let names: Vec<(String, String, bool, AnyElement)> = tabs
             .iter()
             .map(|t| {
@@ -1163,7 +1178,10 @@ impl RowContext {
             .px(px(INSET))
             .role(Role::Tab)
             .aria_selected(selected)
-            .aria_label(SharedString::from(format!("Split view, {title}")));
+            .aria_label(SharedString::from(format!("Split view, {title}")))
+            .aria_description(
+                "Left and right choose a pane. Enter opens it. Delete closes just that pane.",
+            );
         for (i, (tab, name, faded, icon)) in names.into_iter().enumerate() {
             let pane_active = self.active.as_deref() == Some(tab.as_str());
             let (pane_shell, pane_window, pane_tab) =
@@ -1171,8 +1189,12 @@ impl RowContext {
             let pane = div()
                 .id(SharedString::from(format!("split-pane:{tab}")))
                 .role(Role::Tab)
-                .aria_label(name.clone())
+                .aria_label(pane_label(self.shell.read(cx), &tab, i, tabs.len()))
                 .aria_selected(pane_active)
+                .when(cursor.as_ref() == Some(&tab), |d| {
+                    d.aria_active_descendant().child(self.outline(radius, 0.))
+                })
+                .when(pane_active, |d| d.child(pane_marker(self.card.text)))
                 .relative()
                 .map(|row| {
                     super::hover::watch(
@@ -1203,6 +1225,14 @@ impl RowContext {
                         .ml(px(TITLE_GAP))
                         .child(crate::site::fade_text_over(name, 24.)),
                 )
+                .on_mouse_down(MouseButton::Right, {
+                    let (shell, window, tab) =
+                        (pane_shell.clone(), pane_window.clone(), pane_tab.clone());
+                    move |_, _, cx| {
+                        cx.stop_propagation();
+                        menus::tab_menu(&shell, &window, &tab, cx);
+                    }
+                })
                 .on_click(move |event, _, cx| {
                     cx.stop_propagation();
                     click_tab(&pane_shell, &pane_window, &pane_tab, event.modifiers(), cx);
@@ -1617,16 +1647,27 @@ pub(crate) fn unread_of(b: &bay_state::Browser, tab: &Tab) -> Option<Unread> {
         .flatten()
 }
 
-/// Whether another tab of the space has the tab's name, on another page.
-pub(crate) fn has_namesake(b: &bay_state::Browser, tab: &Tab) -> bool {
-    b.tabs.values().any(|other| {
-        other.id != tab.id
-            && other.title == tab.title
-            && other.custom_title == tab.custom_title
-            && other.space_id == tab.space_id
-            && other.window_id == tab.window_id
-            && other.url != tab.url
-    })
+/// A short underline stays legible when a split only has room for icons.
+pub(crate) fn pane_marker(color: gpui::Rgba) -> Div {
+    div()
+        .absolute()
+        .left(px(4.))
+        .right(px(4.))
+        .bottom_0()
+        .h(px(2.))
+        .rounded_full()
+        .bg(color)
+        .pointer_events_none()
+}
+
+pub(crate) fn pane_label(shell: &Shell, id: &str, index: usize, count: usize) -> String {
+    let name = shell
+        .store
+        .tabs
+        .get(id)
+        .map(|tab| spoken_name(shell, tab, None))
+        .unwrap_or_default();
+    format!("Split view, pane {} of {count}, {name}", index + 1)
 }
 
 /// What a screen reader calls a tab: its name, its address where another has the same name, then what its row, tile or
@@ -1640,9 +1681,10 @@ pub(crate) fn spoken_name(shell: &Shell, tab: &Tab, unread: Option<&Unread>) -> 
         loading: live.is_some_and(|l| l.is_loading),
         asleep: shell.lifecycle.discarded.contains(&tab.id),
     };
-    let address =
-        has_namesake(&shell.store, tab).then(|| bay_core::input::suggest::display_url(&tab.url));
-    marks.spoken(tab_title(tab), address)
+    let title = tab_title(tab);
+    let site = bay_runtime::sidebar::tab_site(&shell.store, tab);
+    let address = (!site.is_empty() && site != title).then_some(site);
+    marks.spoken(title, address)
 }
 
 /// The button at a row's end.
@@ -1728,7 +1770,7 @@ pub fn click_tab(
         let b = &mut shell.store;
         let current = b.selection.get(&w).cloned().unwrap_or_default();
         let active = b.active_tab_id(&w, None);
-        if modifiers.platform {
+        if crate::toolbar_actions::primary_modifier(modifiers) {
             let mut base = if current.is_empty() {
                 active.into_iter().collect()
             } else {

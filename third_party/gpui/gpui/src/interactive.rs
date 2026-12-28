@@ -950,6 +950,52 @@ pub enum PlatformInput {
 }
 
 impl PlatformInput {
+    /// Convert platform points once at the input boundary. Synthetic events are
+    /// already in layout coordinates, and wheel notches and pinch ratios are unitless.
+    pub fn convert_to_interface_coordinates(&mut self, scale: f32) {
+        if scale == 1. {
+            return;
+        }
+        let position = match self {
+            Self::MouseDown(e) => &mut e.position,
+            Self::MouseUp(e) => &mut e.position,
+            Self::MouseMove(e) => &mut e.position,
+            Self::MousePressure(e) => &mut e.position,
+            Self::MouseExited(e) => &mut e.position,
+            Self::Pinch(e) => &mut e.position,
+            Self::Scroll(e) => {
+                if let ScrollDelta::Pixels(delta) = &mut e.delta {
+                    *delta = *delta / scale;
+                }
+                &mut e.position
+            }
+            Self::Touch(e) => {
+                e.predicted_position = e.predicted_position.map(|p| p / scale);
+                &mut e.position
+            }
+            Self::LongPress(e) => {
+                e.start_position = e.start_position / scale;
+                &mut e.position
+            }
+            Self::TouchDrag(e) => {
+                e.start_position = e.start_position / scale;
+                &mut e.position
+            }
+            Self::BackGesture(e) => &mut e.start_position,
+            Self::FileDrop(
+                FileDropEvent::Entered { position, .. }
+                | FileDropEvent::ItemsEntered { position, .. }
+                | FileDropEvent::Pending { position }
+                | FileDropEvent::Submit { position },
+            ) => position,
+            Self::FileDrop(FileDropEvent::Exited | FileDropEvent::Ended)
+            | Self::KeyDown(_)
+            | Self::KeyUp(_)
+            | Self::ModifiersChanged(_) => return,
+        };
+        *position = *position / scale;
+    }
+
     pub(crate) fn mouse_event(&self) -> Option<&dyn Any> {
         match self {
             PlatformInput::KeyDown { .. } => None,

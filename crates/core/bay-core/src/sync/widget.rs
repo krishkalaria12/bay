@@ -27,7 +27,7 @@ pub struct WidgetTarget {
 }
 
 // The installation gets a new random device id on joining. An old shortcut can't follow a new chain.
-fn key(parts: &[&str]) -> String {
+pub(super) fn key(parts: &[&str]) -> String {
     let mut digest = Sha256::new();
     for part in parts {
         digest.update((part.len() as u64).to_be_bytes());

@@ -6,11 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::handoff::{HandoffChoice, HandoffOffer};
 use super::http::{DEFAULT_RELAY, HttpClient, Relay, RelayError};
 use super::pairing::{Poll, Waiting};
 use super::phone::adapters::StoreAccess;
 use super::phone::engine::{
-    CycleDeps, RemoteTabs, SyncDoc, SyncTypes, SyncedDevice, remote_tabs, run_cycle, synced_devices,
+    CycleDeps, RemoteTabs, SyncDoc, SyncTypes, SyncedDevice, run_cycle, synced_devices,
 };
 use super::scope::ScopeError;
 use super::transport::RelayTransport;
@@ -246,19 +247,68 @@ impl PhoneSync {
         query: &str,
         now_ms: i64,
     ) -> Vec<super::tab_search::SyncedTabMatch> {
-        let Some(tabs) = lock(&self.inner)
+        let inner = lock(&self.inner);
+        let Some(tabs) = inner
             .joined
             .as_ref()
             .map(|joined| super::phone::engine::space_tabs(&joined.doc, space))
         else {
             return Vec::new();
         };
-        super::tab_search::tab_matches(
+        let offline = inner.status == SyncStatus::Offline;
+        drop(inner);
+        super::tab_search::space_matches(
             &tabs,
+            space,
             query,
             now_ms,
             self.reading.get().is_some_and(|reading| reading.enabled()),
+            offline,
         )
+    }
+
+    /// The widget's opaque key is the only way to request a destination outside the active Space.
+    pub fn handoff(
+        &self,
+        space: &str,
+        device: &str,
+        url: &str,
+        widget_key: Option<String>,
+        now_ms: i64,
+    ) -> Option<HandoffOffer> {
+        let reading = self.reading.get().is_some_and(|r| r.enabled());
+        let inner = lock(&self.inner);
+        let doc = &inner.joined.as_ref()?.doc;
+        let mut offer = self.store.read_state(|data, _| {
+            HandoffOffer::review(data, doc, space, device, url, now_ms, reading)
+        })?;
+        offer.offline = inner.status == SyncStatus::Offline;
+        if let Some(key) = widget_key {
+            if key != offer.key {
+                return None;
+            }
+            offer.widget = true;
+        } else if offer.origin_id != space {
+            return None;
+        }
+        Some(offer)
+    }
+
+    pub fn handoff_action(
+        &self,
+        offer: HandoffOffer,
+        choice: HandoffChoice,
+        new_id: &str,
+        now_ms: i64,
+    ) -> Option<Action> {
+        let current = self.handoff(
+            &offer.space_id,
+            &offer.source.device_id,
+            &offer.source.url,
+            offer.widget.then(|| offer.key.clone()),
+            now_ms,
+        )?;
+        offer.action(&current, choice, new_id, now_ms)
     }
 
     /// None means sync or tab sharing is off. An empty list means no other device is paired.
@@ -290,13 +340,17 @@ impl PhoneSync {
 
     /// What Settings › Sync shows now.
     pub fn view(&self) -> SyncView {
+        self.view_for_space(crate::store::model::PERSONAL_SPACE_ID)
+    }
+
+    pub fn view_for_space(&self, space: &str) -> SyncView {
         let inner = lock(&self.inner);
         match &inner.joined {
             Some(joined) => SyncView {
                 status: inner.status,
                 last_synced_at: joined.doc.last_synced_at,
                 devices: synced_devices(&joined.doc),
-                remote_tabs: remote_tabs(&joined.doc),
+                remote_tabs: super::phone::engine::space_tabs(&joined.doc, space),
                 types: joined.doc.types,
                 pairing: inner.pairing.clone(),
             },
@@ -576,6 +630,76 @@ mod tests {
             "Bar".into(),
             Some("https://relay.test".into()),
         )
+    }
+
+    #[test]
+    fn offline_handoff_rechecks_the_widget_key_and_removed_peer_before_dispatch() {
+        use crate::sync::{hlc::format_hlc, scope::SyncRecord};
+        use serde_json::json;
+
+        let sync = phone(
+            "handoff",
+            &Arc::new(StandInRelay::default()),
+            &Arc::new(Secrets::default()),
+        );
+        sync.join([3; 32]).unwrap();
+        let now = 1_794_830_400_000;
+        let url = "https://example.test/read?x=1#part";
+        let record = |value| SyncRecord {
+            h: format_hlc(now, 0, "mac"),
+            v: Some(value),
+            o: ("mac".into(), 1),
+        };
+        {
+            let mut inner = lock(&sync.inner);
+            inner.status = SyncStatus::Offline;
+            let doc = &mut inner.joined.as_mut().unwrap().doc;
+            doc.profile = Some("main".into());
+            doc.scopes
+                .entry("app".into())
+                .or_default()
+                .records
+                .insert("dev:mac".into(), record(json!({"n":"Laptop"})));
+            doc.scopes
+                .entry("p:main".into())
+                .or_default()
+                .records
+                .insert(
+                    "tabs:mac".into(),
+                    record(json!({"tabs":[{"u":url,"r":99}]})),
+                );
+        }
+        let rows = sync.tab_matches("personal", url, now);
+        assert!(rows[0].offline);
+        assert_eq!(rows[0].space_id, "personal");
+        assert!(sync.view_for_space("work").remote_tabs.is_empty());
+        let key = sync.widget_groups(now).unwrap()[0].rows[0].key.clone();
+        let offer = sync
+            .handoff("personal", "mac", url, Some(key.clone()), now)
+            .unwrap();
+        assert!(offer.offline && offer.widget);
+        assert_eq!(offer.source.percent, 0);
+        assert!(
+            sync.handoff("personal", "mac", url, Some("stale".into()), now)
+                .is_none()
+        );
+        assert!(
+            sync.handoff_action(offer.clone(), HandoffChoice::Resume, "new", now)
+                .is_none()
+        );
+        assert!(matches!(
+            sync.handoff_action(offer.clone(), HandoffChoice::FromStart, "new", now),
+            Some(Action::NewTab { .. })
+        ));
+        lock(&sync.inner).joined.as_mut().unwrap().doc.scopes["app"].records["dev:mac"].v = None;
+        assert!(sync.resolve_widget_tab(&key, now).is_none());
+        assert!(
+            sync.handoff_action(offer, HandoffChoice::FromStart, "new", now)
+                .is_none()
+        );
+        assert_eq!(sync.store.active_tab_id(), "tab");
+        assert_eq!(sync.store.tabs().len(), 1);
+        assert!(sync.store.tabs()[0].url.is_empty());
     }
 
     #[test]
