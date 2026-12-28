@@ -53,8 +53,6 @@ pub fn check_permissions() -> Value {
             "os": "macos",
             "route": route(),
             "accessibility": ax_ok,
-
-
             "guidance": if ax_ok {
                 "Accessibility permission is active."
             } else {

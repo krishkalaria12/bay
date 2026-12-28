@@ -174,6 +174,7 @@ fn pointer_script(tool: &str, params: &Value) -> Result<String, String> {
     let (x, y) = (coord("x")?, coord("y")?);
     let mut script = format!(
         r#"ObjC.import('CoreGraphics');
+if (!$.CGPreflightPostEventAccess) ObjC.bindFunction('CGPreflightPostEventAccess', ['bool', []]);
 if (!$.CGPreflightPostEventAccess()) throw Error('Accessibility permission required');
 const pt = {{ x: {x}, y: {y} }};
 "#

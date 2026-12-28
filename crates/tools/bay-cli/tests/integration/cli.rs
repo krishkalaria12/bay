@@ -628,6 +628,13 @@ fn cli_local_copy_uses_the_desktop_consent_and_never_arguments() {
             std::fs::read_to_string(docs.join("telemetry.json")).unwrap(),
             state
         );
+        let invalid = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .args(["computer", "call", "click", "-p", "label=private-argument"])
+            .env("BAY_DATA_DIR", root.path())
+            .env_remove("BAY_TEST_TELEMETRY_ENDPOINT")
+            .output()
+            .unwrap();
+        assert_eq!(invalid.status.code(), Some(1));
         let folder = docs.join("Telemetry/local");
         let logs = std::fs::read_dir(folder)
             .unwrap()
@@ -638,10 +645,21 @@ fn cli_local_copy_uses_the_desktop_consent_and_never_arguments() {
             })
             .collect::<String>();
         assert!(!logs.contains("private-argument"));
+        let action = logs
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["event"] == "computer_action" && event["sent"] == sharing)
+            .unwrap();
+        assert_eq!(action["properties"]["tool"], "click");
+        assert_eq!(action["properties"]["success"], false);
         let record: serde_json::Value = logs
             .lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .find(|event| event["sent"] == sharing)
+            .find(|event| {
+                event["event"] == "cli_command"
+                    && event["properties"]["command"] == "plugins"
+                    && event["sent"] == sharing
+            })
             .unwrap();
         assert_eq!(record["event"], "cli_command");
         assert_eq!(record["properties"]["command"], "plugins");
