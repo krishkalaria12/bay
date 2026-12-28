@@ -9,7 +9,7 @@ Windows has its own versions, apart from the Mac's v<version>, as Linux does.
 1. creates the release windows-v<version> if it's missing, never as "latest", which the site's /download and the Mac
    appcast follow, and uploads Bay-<version>-windows-x64-setup.exe and its .sha256 to it. A published installer is
    never replaced: winget pins its SHA-256;
-2. writes the winget manifests (scripts/windows/winget.py) into <release>/winget, pointing at that upload;
+2. writes the winget manifests (scripts/windows/winget.py) into <release>/winget/<version>, pointing at that upload;
 3. opens a pull request on microsoft/winget-pkgs with wingetcreate, unless it already has this version.
 
 GH_TOKEN is the repository's token for the upload. WINGET_CREATE_GITHUB_TOKEN is a classic personal access token with

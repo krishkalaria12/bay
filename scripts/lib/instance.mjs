@@ -1,6 +1,6 @@
 // Hidden test instances of Bay, for every script that drives the app (acceptance runs, *-test.mjs, e2e, smoke):
-// launch, find our own pid, ask the GPUI dev harness and in its pages (DevTools), quit. One copy of
-// what eleven scripts each did their own way.
+// launch, find our own pid, ask its dev harness, evaluate in its pages (DevTools), quit. One copy of what eleven
+// scripts each did their own way.
 //
 //   import { launch, attach, session, reporter } from "<repo>/scripts/lib/instance.mjs";
 //   const app = await launch("target/gpui/Bay GPUI.app", { data: "/tmp/…/data" });
@@ -15,6 +15,7 @@
 //   another run's instance of the same binary and killed it (smoke.sh, 2026-09).
 // - `<data>/instance.json` records the instance, so another script (or `scripts/agent/nn`) can attach to it.
 // - `eval` fails at once when the app dies, and runs one script at a time (the harness has one dev-eval.js).
+//
 // `node scripts/lib/instance.mjs --self-test` checks the ownership rules.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
@@ -521,6 +522,7 @@ class Instance {
 
     return run;
   }
+  /** Waits until the dev harness answers `test`, a JSON command, with something truthy. */
   async ready({ timeout = 90000, test = '{"get":"windows"}' } = {}) {
     const deadline = Date.now() + timeout;
     let last;
