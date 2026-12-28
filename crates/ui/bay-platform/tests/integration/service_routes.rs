@@ -1,12 +1,9 @@
-use crate::{capabilities, routes};
+use crate::routes;
 
 #[test]
 fn pinned_drags_preserve_relative_paths_and_unpinned_drags_have_no_grant() {
     use routes::Route;
     use serde_json::json;
-    const {
-        assert!(capabilities::Capabilities::CHROMIUM_DESKTOP.accessibility_state);
-    }
     for (pinned, relative, expected) in [
         (true, "nested/child.txt", json!("nested/child.txt")),
         (true, "", json!("")),

@@ -566,80 +566,30 @@ mod tests {
     }
 
     #[test]
-    fn windows_default_left_sidebar_places_compact_caption_bar_at_top() {
-        let m = browser_caption_metrics(
-            &windows_layout(),
-            false,
-            false,
-            false,
-            true,
-            false,
-            true,
-            false,
-            40.,
-            layout::TOOLBAR_HEIGHT,
-        );
-        assert!(m.caption_bar);
-        assert!(!m.sidebar_under_caption);
-        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
-        assert_eq!(m.glyph_center, layout::CAPTION_BAR_HEIGHT / 2.);
-    }
-
-    #[test]
-    fn windows_right_sidebar_starts_below_caption_bar_to_avoid_button_overlap() {
-        let m = browser_caption_metrics(
-            &windows_layout(),
-            false,
-            false,
-            false,
-            true,
-            true,
-            true,
-            false,
-            40.,
-            layout::TOOLBAR_HEIGHT,
-        );
-        assert!(m.caption_bar);
-        assert!(m.sidebar_under_caption);
-        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
-    }
-
-    #[test]
-    fn windows_collapsed_sidebar_keeps_caption_bar_visible() {
-        let m = browser_caption_metrics(
-            &windows_layout(),
-            false,
-            false,
-            false,
-            false,
-            false,
-            true,
-            false,
-            40.,
-            layout::TOOLBAR_HEIGHT,
-        );
-        assert!(m.caption_bar);
-        assert!(!m.sidebar_under_caption);
-        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
-    }
-
-    #[test]
-    fn linux_left_buttons_offset_left_sidebar_below_caption_bar() {
-        let m = browser_caption_metrics(
-            &linux_left_layout(),
-            false,
-            false,
-            false,
-            true,
-            false,
-            true,
-            false,
-            40.,
-            layout::TOOLBAR_HEIGHT,
-        );
-        assert!(m.caption_bar);
-        assert!(m.sidebar_under_caption);
-        assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT);
+    fn dedicated_caption_bar_offsets_only_overlapping_sidebars() {
+        for (name, layout, visible, right, overlap) in [
+            ("windows left", windows_layout(), true, false, false),
+            ("windows right", windows_layout(), true, true, true),
+            ("windows collapsed", windows_layout(), false, false, false),
+            ("linux left buttons", linux_left_layout(), true, false, true),
+        ] {
+            let m = browser_caption_metrics(
+                &layout,
+                false,
+                false,
+                false,
+                visible,
+                right,
+                true,
+                false,
+                40.,
+                layout::TOOLBAR_HEIGHT,
+            );
+            assert!(m.caption_bar, "{name}");
+            assert_eq!(m.sidebar_under_caption, overlap, "{name}");
+            assert_eq!(m.height, layout::CAPTION_BAR_HEIGHT, "{name}");
+            assert_eq!(m.glyph_center, layout::CAPTION_BAR_HEIGHT / 2., "{name}");
+        }
     }
 
     #[test]

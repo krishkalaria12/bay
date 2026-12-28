@@ -28,8 +28,6 @@ pub struct Capabilities {
     pub haptics: bool,
     /// The recovery kit as a PDF drawn by the system.
     pub recovery_kit_pdf: bool,
-    /// The system's accessibility state (VoiceOver and similar) read by the app.
-    pub accessibility_state: bool,
     /// Little Bay's global shortcut and status-area button.
     pub little_bay_global: bool,
     /// Whether closing the last window quits Bay. A Mac app stays in the Dock; Linux has nothing left to reopen it from.
@@ -53,7 +51,6 @@ impl Capabilities {
         app_icon: true,
         haptics: true,
         recovery_kit_pdf: true,
-        accessibility_state: true,
         little_bay_global: true,
         quits_with_last_window: false,
         window_controls_bar: false,
@@ -73,7 +70,6 @@ impl Capabilities {
         app_icon: false,
         haptics: false,
         recovery_kit_pdf: false,
-        accessibility_state: true,
         little_bay_global: false,
         quits_with_last_window: cfg!(target_os = "linux"),
         window_controls_bar: true,
