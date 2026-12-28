@@ -47,17 +47,6 @@ enum IconTheme {
   case blur
   case template(fill: CGColor, stroke: CGColor?)
 
-  var json: [String: Any] {
-    switch self {
-    case .blur:
-      return ["kind": "blur"]
-    case let .template(fill, stroke):
-      var out: [String: Any] = ["kind": "template", "fill": Self.hexString(fill)]
-      if let stroke { out["stroke"] = Self.hexString(stroke) }
-      return out
-    }
-  }
-
   static func generate(_ image: CGImage) -> IconTheme? {
     guard let space = image.colorSpace, space.model == .rgb else { return nil }
     let colors = opaquePixels(image, space: space)
@@ -103,13 +92,6 @@ enum IconTheme {
     guard c.count >= 3 else { return 0 }
     let linear = c.prefix(3).map { $0 <= 0.03928 ? $0 / 12.92 : pow(($0 + 0.055) / 1.055, 2.4) }
     return 0.2126 * linear[0] + 0.7152 * linear[1] + 0.0722 * linear[2]
-  }
-
-  private static func hexString(_ color: CGColor) -> String {
-    let srgb = color.converted(to: CGColorSpace(name: CGColorSpace.sRGB)!, intent: .defaultIntent, options: nil) ?? color
-    let c = (srgb.components ?? [0, 0, 0, 1]).map { Int((min(max($0, 0), 1) * 255).rounded()) }
-    let rgba = c.count >= 4 ? c : [c[0], c[0], c[0], c.count > 1 ? c[1] : 255]
-    return String(format: "#%02X%02X%02X%02X", rgba[0], rgba[1], rgba[2], rgba[3])
   }
 }
 
@@ -269,7 +251,6 @@ final class DockSelectionView: NSView {
     CATransaction.begin()
     CATransaction.setDisableActions(true)
     defer { CATransaction.commit() }
-    // RCTView resets backing-layer styles; draw in sublayers.
     if tile.superlayer !== layer {
       layer.insertSublayer(tile, at: 0)
       layer.insertSublayer(ring, above: tile)
