@@ -240,10 +240,6 @@ impl SpacePanel {
         cx.notify();
     }
 
-    fn finish_close(&mut self, cx: &mut Context<Self>) {
-        self.host.close_panel(&self.window_id, cx);
-    }
-
     fn on_close(&mut self, _: &Close, _: &mut Window, cx: &mut Context<Self>) {
         self.close(cx);
     }
@@ -1020,7 +1016,9 @@ impl Render for SpacePanel {
         let r = &look.roles;
         let open = !self.closing;
         let Some(shown) = surface_presence("space-panel-shown", look.role, open, window, cx) else {
-            cx.defer_in(window, |this, _, cx| this.finish_close(cx));
+            cx.defer_in(window, |this, _, cx| {
+                this.host.close_panel(&this.window_id, cx)
+            });
             return div().into_any_element();
         };
         motion_probe::sample("space-panel", shown);
