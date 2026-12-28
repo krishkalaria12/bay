@@ -1812,4 +1812,23 @@ mod tests {
             }
         });
     }
+
+    #[test]
+    fn an_engine_keeps_the_bytes_it_checked() {
+        /// Gives the engine once, and nothing to who asks again.
+        struct Once(Vec<u8>, std::sync::atomic::AtomicBool);
+        impl AsRef<[u8]> for Once {
+            fn as_ref(&self) -> &[u8] {
+                let asked = self.1.swap(true, std::sync::atomic::Ordering::Relaxed);
+                if asked { &[] } else { &self.0 }
+            }
+        }
+        let data = Engine::default().serialize();
+        let length = data.len();
+        let mut engine = Engine::default();
+        engine
+            .deserialize_shared(Arc::new(Once(data, Default::default())), 0..length)
+            .expect("deserializes");
+        assert_eq!(engine.serialize().len(), length);
+    }
 }

@@ -22,6 +22,7 @@ use gpui::{
     ClipboardEntry, ClipboardItem, ClipboardString, ExternalPaths, Image, ImageFormat, hash,
 };
 
+#[derive(Clone)]
 pub struct Pasteboard {
     inner: Retained<NSPasteboard>,
     text_hash_type: Retained<NSString>,
@@ -165,54 +166,23 @@ impl Pasteboard {
         Some(ClipboardEntry::String(ClipboardString { text, metadata }))
     }
 
-    /// Converts RTFD, RTF or HTML on the pasteboard to plain text, in that order of preference.
+    /// Converts RTFD, RTF or HTML on the pasteboard to plain text, in that order of preference: the first that
+    /// converts and has text, since one may hold only attachments, or data that can't be read.
     ///
     /// HTML goes through AppKit's WebKit-based importer, which must run on the main thread, can
     /// take a while and spins the run loop while it works. It is skipped off the main thread.
     fn read_plain_text_from_rich_text(&self) -> Option<ClipboardEntry> {
         let types = self.inner.types()?;
         let on_main_thread = MainThreadMarker::new().is_some();
-        let (kind, data) = [RichText::Rtfd, RichText::Rtf, RichText::Html]
+        [RichText::Rtfd, RichText::Rtf, RichText::Html]
             .into_iter()
             .filter(|kind| on_main_thread || *kind != RichText::Html)
+            .filter(|kind| types.containsObject(kind.pasteboard_type()))
             .find_map(|kind| {
-                let pasteboard_type = kind.pasteboard_type();
-                if !types.containsObject(pasteboard_type) {
-                    return None;
-                }
-                Some((kind, self.inner.dataForType(pasteboard_type)?))
-            })?;
-
-        let attributed: Option<Retained<NSAttributedString>> = unsafe {
-            let no_attributes = ptr::null_mut::<*mut AnyObject>();
-            match kind {
-                RichText::Rtfd => msg_send![
-                    NSAttributedString::alloc(),
-                    initWithRTFD: &*data,
-                    documentAttributes: no_attributes
-                ],
-                RichText::Rtf => msg_send![
-                    NSAttributedString::alloc(),
-                    initWithRTF: &*data,
-                    documentAttributes: no_attributes
-                ],
-                RichText::Html => msg_send![
-                    NSAttributedString::alloc(),
-                    initWithHTML: &*data,
-                    documentAttributes: no_attributes
-                ],
-            }
-        };
-        let text: String = attributed?
-            .string()
-            .to_string()
-            .chars()
-            .filter(|character| *character != ATTACHMENT_CHARACTER)
-            .collect();
-        if text.is_empty() {
-            return None;
-        }
-        Some(ClipboardEntry::String(ClipboardString::new(text)))
+                let data = self.inner.dataForType(kind.pasteboard_type())?;
+                kind.plain_text(&data)
+            })
+            .map(|text| ClipboardEntry::String(ClipboardString::new(text)))
     }
 
     fn data_for_type(&self, kind: &NSString) -> Option<Vec<u8>> {
@@ -312,6 +282,36 @@ impl RichText {
             }
         }
     }
+
+    fn plain_text(self, data: &NSData) -> Option<String> {
+        let attributed: Option<Retained<NSAttributedString>> = unsafe {
+            let no_attributes = ptr::null_mut::<*mut AnyObject>();
+            match self {
+                Self::Rtfd => msg_send![
+                    NSAttributedString::alloc(),
+                    initWithRTFD: data,
+                    documentAttributes: no_attributes
+                ],
+                Self::Rtf => msg_send![
+                    NSAttributedString::alloc(),
+                    initWithRTF: data,
+                    documentAttributes: no_attributes
+                ],
+                Self::Html => msg_send![
+                    NSAttributedString::alloc(),
+                    initWithHTML: data,
+                    documentAttributes: no_attributes
+                ],
+            }
+        };
+        let text: String = attributed?
+            .string()
+            .to_string()
+            .chars()
+            .filter(|character| *character != ATTACHMENT_CHARACTER)
+            .collect();
+        (!text.is_empty()).then_some(text)
+    }
 }
 
 impl From<ImageFormat> for UTType {
@@ -381,5 +381,37 @@ impl UTType {
 
     fn inner(&self) -> &NSString {
         &self.0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const RTF: &[u8] = br"{\rtf1\ansi Hello}";
+
+    fn pasteboard(types: &[(RichText, &[u8])]) -> Pasteboard {
+        let pasteboard = Pasteboard::new(NSPasteboard::pasteboardWithUniqueName());
+        pasteboard.inner.clearContents();
+        for (kind, data) in types {
+            pasteboard
+                .inner
+                .setData_forType(Some(&NSData::with_bytes(data)), kind.pasteboard_type());
+        }
+        pasteboard
+    }
+
+    #[test]
+    fn rich_text_moves_on_from_a_format_with_no_text() {
+        for unusable in [&b"not rich text"[..], br"{\rtf1\ansi }"] {
+            let pasteboard = pasteboard(&[(RichText::Rtfd, unusable), (RichText::Rtf, RTF)]);
+            // Not through `read`: the system may offer a plain string made from the RTF.
+            let entry = pasteboard.read_plain_text_from_rich_text();
+            let _: () = unsafe { msg_send![&*pasteboard.inner, releaseGlobally] };
+            let Some(ClipboardEntry::String(text)) = entry else {
+                panic!("no text");
+            };
+            assert_eq!(text.text(), "Hello");
+        }
     }
 }

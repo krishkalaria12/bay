@@ -90,9 +90,11 @@ struct Rule {
     prefilter: Prefilter,
     strict_party: Option<bool>,
     urlskip: Option<UrlSkip>,
+    /// A `$uritransform` rule; `transform` is its directive, none on an exception (which names one by `value_key`).
+    transforms: bool,
     transform: Option<Transform>,
     removeparam: Option<Prune>,
-    /// The `$removeparam` or `$replace` option's value: uBO matches exceptions to blocks by it.
+    /// The option's value on a rule that changes a request or a response: uBO matches exceptions to blocks by it.
     value_key: String,
     header: Option<HeaderCheck>,
     ip: Option<IpCheck>,
@@ -564,7 +566,7 @@ impl RuleIndex {
         let mut has_non_exception_replaces = false;
 
         for (at, rule) in rules.iter().enumerate() {
-            if rule.transform.is_some() && !rule.exception {
+            if rule.transforms {
                 transforms.push(at);
             }
             if rule.removeparam.is_some() {
@@ -1087,20 +1089,20 @@ impl IpCheck {
 
 /// uBO's `$ipaddress=lan`: the reserved addresses a local network uses.
 fn is_lan(ip: &str) -> bool {
-    if let Ok(address) = ip.parse::<std::net::IpAddr>() {
-        return match address {
-            std::net::IpAddr::V4(v4) => v4.is_private() || v4.is_loopback() || v4.is_link_local(),
-            std::net::IpAddr::V6(v6) => {
-                v6.is_loopback()
-                    || v6.is_unspecified()
-                    || (v6.segments()[0] & 0xfe00) == 0xfc00
-                    || v6
-                        .to_ipv4_mapped()
-                        .is_some_and(|v4| v4.is_private() || v4.is_loopback() || v4.is_link_local())
-            }
-        };
+    match ip.parse() {
+        Ok(std::net::IpAddr::V4(v4)) => is_lan_v4(v4),
+        Ok(std::net::IpAddr::V6(v6)) => {
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || (v6.segments()[0] & 0xfe00) == 0xfc00
+                || v6.to_ipv4_mapped().is_some_and(is_lan_v4)
+        }
+        Err(_) => false,
     }
-    ip.starts_with("0.")
+}
+
+fn is_lan_v4(ip: std::net::Ipv4Addr) -> bool {
+    ip.octets()[0] == 0 || ip.is_private() || ip.is_loopback() || ip.is_link_local()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1312,7 +1314,7 @@ impl Modifiers {
         .unwrap_or_default()
     }
 
-    fn rules_at<'a>(&'a self, index: &'a [usize]) -> impl Iterator<Item = &'a Rule> {
+    fn rules_at<'a>(&'a self, index: &[usize]) -> impl Iterator<Item = &'a Rule> {
         index.iter().map(|&at| &self.rules[at])
     }
 
@@ -1441,9 +1443,7 @@ impl Modifiers {
         changed.then(|| body::encode(&text, encoding))
     }
 
-    /// The `$replace` directives this request matches, in list order, less what exceptions cancel: one with no value
-    /// cancels them all, one with a value its own directive, and neither an `$important` rule (uBO's
-    /// `matchAndFetchModifiers`).
+    /// The `$replace` directives this request matches, in list order, less what exceptions cancel.
     fn replaces_for<'a>(&'a self, hop: &BayFilterRequest) -> Vec<&'a TextReplace> {
         if self.index.replaces.is_empty() {
             return Vec::new();
@@ -1452,25 +1452,13 @@ impl Modifiers {
             .index
             .replaces
             .candidates(&self.rules, &hop.lower, None);
-        let matched: Vec<&'a Rule> = candidates
+        let matched = candidates
             .iter()
             .map(|&at| &self.rules[at])
             .filter(|rule| hop.matches(rule))
             .collect();
-        let excepted: Vec<&str> = matched
-            .iter()
-            .filter(|rule| rule.exception)
-            .map(|rule| rule.value_key.as_str())
-            .collect();
-        matched
-            .iter()
-            .filter(|rule| {
-                !rule.exception
-                    && (rule.important
-                        || !excepted
-                            .iter()
-                            .any(|key| key.is_empty() || *key == rule.value_key))
-            })
+        drop_excepted(matched)
+            .into_iter()
             .filter_map(|rule| rule.replace.as_ref())
             .filter(|replace| replace.re.is_valid())
             .collect()
@@ -1571,17 +1559,19 @@ impl Modifiers {
 
         // uBO applies a URI transform first, then the query prune, and only skips a URL when neither changed it.
         if !blocked {
-            for rule in self.rules_at(&self.index.transforms.candidates(
-                &self.rules,
-                &hop.lower,
-                None,
-            )) {
-                let Some(transform) = &rule.transform else {
-                    continue;
-                };
-                if !hop.matches(rule) {
-                    continue;
-                }
+            let transforms = self
+                .rules_at(
+                    &self
+                        .index
+                        .transforms
+                        .candidates(&self.rules, &hop.lower, None),
+                )
+                .filter(|rule| hop.matches(rule))
+                .collect();
+            for transform in drop_excepted(transforms)
+                .into_iter()
+                .filter_map(|rule| rule.transform.as_ref())
+            {
                 if let Some(rewritten) = transform.apply(url) {
                     let any_origin = !same_origin(url, &rewritten);
                     return (false, Some(rewritten), any_origin);
@@ -1750,7 +1740,7 @@ impl Modifiers {
 
     /// Applies response rules: `$header=`, `$ipaddress=`, `$permissions=` and `##^responseheader(...)`.
     /// A plain exception matching the request cancels `$header`/`$ipaddress` blocks, as uBO's `matchHeaders` does;
-    /// a `$permissions` exception only omits its own value.
+    /// a `$permissions` exception cancels the value it names, or every one with none.
     pub fn response<'a>(
         &self,
         hop: &BayFilterRequest,
@@ -1767,7 +1757,7 @@ impl Modifiers {
         // An IP or permissions rule (including generic ones) never needs headers.
         // Materialize them once, only after a $header rule matches this request.
         let headers = std::cell::LazyCell::new(headers);
-        let mut permissions: Vec<String> = Vec::new();
+        let mut permissions: Vec<&Rule> = Vec::new();
         let mut header_blocked = false;
         let mut header_excepted = false;
         let mut ip_blocked = false;
@@ -1808,10 +1798,8 @@ impl Modifiers {
                     ip_blocked = true;
                 }
             }
-            if let Some(value) = &rule.permissions
-                && !rule.exception
-            {
-                permissions.push(value.clone());
+            if rule.permissions.is_some() {
+                permissions.push(rule);
             }
         }
         if (header_blocked && !header_excepted) || (ip_blocked && !ip_excepted) {
@@ -1828,6 +1816,10 @@ impl Modifiers {
                 matched.stand_in = stand_in;
             }
         }
+        let permissions: Vec<&str> = drop_excepted(permissions)
+            .into_iter()
+            .filter_map(|rule| rule.permissions.as_deref())
+            .collect();
         if !permissions.is_empty() {
             matched
                 .headers
@@ -1873,6 +1865,22 @@ impl Prune {
     }
 }
 
+/// The matching rules that still apply, in list order: an exception with no value cancels them all, one with a value
+/// the rules that have it, and neither an `$important` rule (uBO's `matchAndFetchModifiers`).
+fn drop_excepted(matched: Vec<&Rule>) -> Vec<&Rule> {
+    let (exceptions, mut rules): (Vec<&Rule>, Vec<&Rule>) =
+        matched.into_iter().partition(|rule| rule.exception);
+    if !exceptions.is_empty() {
+        rules.retain(|rule| {
+            rule.important
+                || !exceptions
+                    .iter()
+                    .any(|other| other.value_key.is_empty() || other.value_key == rule.value_key)
+        });
+    }
+    rules
+}
+
 fn matches_rule(
     rule: &Rule,
     request: Option<&Request>,
@@ -1902,6 +1910,7 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
     let mut saw_type = false;
     let mut strict_party = None;
     let mut urlskip = None;
+    let mut transforms = false;
     let mut transform = None;
     let mut removeparam = None;
     let mut value_key = String::new();
@@ -1952,7 +1961,11 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
                         return None;
                     }
                     modifiers += 1;
-                    transform = Transform::parse(value, pattern);
+                    transforms = true;
+                    value_key = value.trim().to_owned();
+                    if !exception {
+                        transform = Some(Transform::parse(value, pattern)?);
+                    }
                 }
                 Action::RemoveParam => {
                     modifiers += 1;
@@ -1969,6 +1982,9 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
                 }
                 Action::Permissions => {
                     modifiers += 1;
+                    value_key = value.trim().to_owned();
+                    // Only an exception may leave the value out.
+                    drop |= value_key.is_empty() && !exception;
                     permissions = Some(value.replace('|', ", "));
                 }
                 Action::Replace => {
@@ -2049,7 +2065,7 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
         types = Types(Types::DOCUMENT | Types::SUBDOCUMENT);
     }
     let has_action = urlskip.is_some()
-        || transform.is_some()
+        || transforms
         || removeparam.is_some()
         || header.is_some()
         || ip.is_some()
@@ -2078,6 +2094,7 @@ fn parse_rule(spec: &RuleSpec) -> Option<Rule> {
         prefilter: Prefilter::of(pattern),
         strict_party,
         urlskip,
+        transforms,
         transform,
         removeparam,
         value_key,
@@ -3834,6 +3851,171 @@ mod tests {
                 .as_deref(),
             Some("https://site.example/play?a=1&b=2")
         );
+    }
+
+    #[test]
+    fn uritransform_exceptions_cancel_the_rewrite() {
+        // The first two as Bay's lists have them. Those have no exceptions, but a person's own rules may.
+        let rules = modifiers(concat!(
+            "||sulasokvids.net/watch.php?$doc,uritransform=/watch\\.php/video.php/\n",
+            "||rottentomatoes.com/*/affiliates:$doc,uritransform=/\\/affiliates:[^\\/?#]+//\n",
+            "@@||sulasokvids.net/watch.php?keep$uritransform\n",
+            "@@||rottentomatoes.com/m/$uritransform=/\\/affiliates:[^\\/?#]+//\n",
+            "@@||rottentomatoes.com/tv/$uritransform=/other/value/\n",
+            "||must.example^$important,uritransform=/old/new/\n",
+            "@@||must.example^$uritransform\n",
+        ));
+        let transform = |url: &str| request(&rules, url, "document").1;
+        assert_eq!(
+            transform("https://sulasokvids.net/watch.php?v=1").as_deref(),
+            Some("https://sulasokvids.net/video.php?v=1")
+        );
+        assert_eq!(transform("https://sulasokvids.net/watch.php?keep"), None);
+        assert_eq!(
+            transform("https://www.rottentomatoes.com/m/dune/affiliates:x"),
+            None
+        );
+        assert_eq!(
+            transform("https://www.rottentomatoes.com/tv/dune/affiliates:x").as_deref(),
+            Some("https://www.rottentomatoes.com/tv/dune")
+        );
+        assert_eq!(
+            transform("https://must.example/old").as_deref(),
+            Some("https://must.example/new")
+        );
+    }
+
+    #[test]
+    fn permissions_exceptions_cancel_what_they_name() {
+        // The first three as Bay's lists have them.
+        let rules = modifiers(concat!(
+            "*$permissions=browsing-topics=(),from=~localhost|~127.0.0.1|~[::1]|~0.0.0.0|~[::]|~local\n",
+            "*$permissions=idle-detection=(),from=~localhost|~127.0.0.1|~[::1]|~0.0.0.0|~[::]|~local\n",
+            "@@||cjisonline.com^$permissions=browsing-topics=()\n",
+            "@@||all.example^$permissions\n",
+            "||empty.example^$permissions\n",
+        ));
+        let policy = |url: &str| {
+            rules
+                .test_response(
+                    &BayFilterRequest::new(url, url, "document", "GET"),
+                    None,
+                    &[],
+                )
+                .headers
+        };
+        let header = |value: &str| vec![("permissions-policy".to_owned(), value.to_owned())];
+        let both = header("browsing-topics=(), idle-detection=()");
+        assert_eq!(policy("https://other.example/"), both);
+        assert_eq!(
+            policy("https://cjisonline.com/"),
+            header("idle-detection=()")
+        );
+        assert_eq!(policy("https://all.example/"), []);
+        assert_eq!(policy("https://empty.example/"), both);
+    }
+
+    #[test]
+    fn a_replacement_the_charset_cannot_hold_is_sent_as_utf_8() {
+        let rules = modifiers(
+            "||site.example^$replace=/ad/\u{1f600}\u{e9}/\n||fits.example^$replace=/ad/\u{e9}/\n",
+        );
+        let filter = |url: &str| {
+            rules
+                .filter_body(
+                    &BayFilterRequest::new(url, url, "script", "GET"),
+                    "text/javascript; charset=windows-1252",
+                    b"x='\xe8 ad'",
+                )
+                .unwrap()
+        };
+        assert_eq!(filter("https://fits.example/a.js"), b"x='\xe8 \xe9'");
+        // The mark outranks the header's charset in every decoder.
+        assert_eq!(
+            filter("https://site.example/a.js"),
+            "\u{feff}x='\u{e8} \u{1f600}\u{e9}'".as_bytes()
+        );
+    }
+
+    #[test]
+    fn random_text_never_stops_the_rules() {
+        const PIECES: &[&str] = &[
+            "||",
+            "@@",
+            "*",
+            "^",
+            "$",
+            ",",
+            "=",
+            "/",
+            "\\",
+            "|",
+            "~",
+            "(",
+            ")",
+            "[",
+            "]",
+            ":",
+            "%",
+            "\n",
+            "##",
+            "a.example",
+            "uritransform=",
+            "permissions=",
+            "replace=",
+            "removeparam=",
+            "header=",
+            "ipaddress=",
+            "lan",
+            "0.",
+            "from=",
+            "important",
+            "é",
+            "猫",
+            "😀",
+            "\u{212a}",
+            "İ",
+            "\u{301}",
+            "\u{feff}",
+            "\u{2028}",
+            "\0",
+            "$1",
+        ];
+        let mut state = 0x5eed_2026_u64;
+        let mut text = |pieces: usize| {
+            (0..pieces)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    PIECES[(state >> 33) as usize % PIECES.len()]
+                })
+                .collect::<String>()
+        };
+        for _ in 0..4_000 {
+            let rules = modifiers(&format!("{}\n||a.example^${}", text(12), text(8)));
+            let (url, body) = (format!("https://a.example/{}", text(6)), text(12));
+            request(&rules, &url, "document");
+            let page = BayFilterRequest::new(&url, &url, "document", "GET");
+            rules.test_response(&page, None, &[]);
+            rules.filter_body(&page, "text/html; charset=windows-1252", body.as_bytes());
+            is_lan(&body);
+        }
+    }
+
+    #[test]
+    fn lan_covers_the_reserved_ranges() {
+        for ip in [
+            "0.1.2.3",
+            "10.0.0.1",
+            "169.254.1.1",
+            "::ffff:0.1.2.3",
+            "::",
+            "fd00::1",
+        ] {
+            assert!(is_lan(ip), "{ip}");
+        }
+        for ip in ["1.0.0.1", "0.example", "2606:4700::1"] {
+            assert!(!is_lan(ip), "{ip}");
+        }
     }
 
     #[test]

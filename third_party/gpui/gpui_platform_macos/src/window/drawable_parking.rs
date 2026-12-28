@@ -19,6 +19,7 @@ const PARK_DRAWABLES_ENV: &str = "ARDIA_GPUI_PARK_DRAWABLES";
 pub(super) struct DrawableParking {
     enabled: bool,
     full_size: Option<Size<DevicePixels>>,
+    link_stopped: bool,
 }
 
 impl Default for DrawableParking {
@@ -26,6 +27,7 @@ impl Default for DrawableParking {
         Self {
             enabled: true,
             full_size: None,
+            link_stopped: false,
         }
     }
 }
@@ -35,12 +37,23 @@ impl DrawableParking {
     pub(super) fn from_env() -> Self {
         Self {
             enabled: std::env::var(PARK_DRAWABLES_ENV).map_or(true, |value| value != "0"),
-            full_size: None,
+            ..Self::default()
         }
     }
 
     pub(super) fn is_parked(&self) -> bool {
         self.full_size.is_some()
+    }
+
+    /// Notes whether the display link was stopped because the window went idle.
+    pub(super) fn set_link_stopped(&mut self, stopped: bool) {
+        self.link_stopped = stopped;
+    }
+
+    /// Whether a frame request must start the display link again: it stops for an idle window even when the
+    /// drawables don't park.
+    pub(super) fn needs_wake(&self) -> bool {
+        self.link_stopped || self.is_parked()
     }
 
     /// Parks a layer whose drawables are `current`. Returns the size to give
@@ -106,4 +119,27 @@ pub(super) fn unpark_layer(parking: &mut DrawableParking, renderer: &mut Rendere
 
 fn area(size: Size<DevicePixels>) -> i64 {
     i64::from(size.width.0.max(0)) * i64::from(size.height.0.max(0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_idle_window_wakes_whether_or_not_it_parked() {
+        let full = size(DevicePixels(800), DevicePixels(600));
+        for enabled in [true, false] {
+            let mut parking = DrawableParking {
+                enabled,
+                ..Default::default()
+            };
+            assert!(!parking.needs_wake());
+            parking.set_link_stopped(true);
+            assert_eq!(parking.park(full).is_some(), enabled);
+            assert!(parking.needs_wake());
+            parking.unpark();
+            parking.set_link_stopped(false);
+            assert!(!parking.needs_wake());
+        }
+    }
 }

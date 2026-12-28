@@ -167,7 +167,8 @@ impl Browser {
                         .as_u64()
                         .map(|v| v as usize)
                 })
-                .unwrap_or_default();
+                .unwrap_or_default()
+                .min(members.len().saturating_sub(1));
             let shares = |sizes: &[JsNumber]| sizes.iter().map(|s| s.0).collect::<Vec<f64>>();
             let (stack, stacks) = match split.stacks.as_slice() {
                 [pair] if pair.sizes.len() == 2 => (

@@ -787,9 +787,11 @@ pub fn still_locked_text(locked: &[Locked], still: &[Locked]) -> Option<String> 
     })
 }
 
-/// The warnings worth showing at the end: what didn't decrypt, was skipped or stayed locked (importWarningNotes).
+/// The warnings worth showing at the end: what didn't decrypt, was skipped or stayed locked (importWarningNotes), and
+/// a full disk once, whatever kinds it stopped.
 pub fn warning_notes(result: &Value) -> Vec<String> {
     let listed = |key: &str| result[key].as_array().into_iter().flatten();
+    let full = listed("warnings").find(|w| w["code"] == "diskFull");
     listed("warnings")
         .filter(|w| {
             matches!(
@@ -801,9 +803,11 @@ pub fn warning_notes(result: &Value) -> Vec<String> {
                         | "passwordExportRequired"
                         | "appBound"
                         | "changed"
+                        | "flattened"
                 )
             ) && (w["kind"].is_null() || !listed("failed").any(|k| *k == w["kind"]))
         })
+        .chain(full)
         .filter_map(|w| w["message"].as_str().map(|m| format!("{m}.")))
         .collect()
 }
@@ -1162,6 +1166,13 @@ mod tests {
         assert_eq!(
             warning_notes(&result),
             ["2 cookies from containers weren’t imported."]
+        );
+        let full = |kind: &str| serde_json::json!({"kind": kind, "code": "diskFull", "message": "No space"});
+        assert_eq!(
+            warning_notes(&serde_json::json!({
+                "failed": ["history", "tabs"], "warnings": [full("history"), full("tabs")]
+            })),
+            ["No space."]
         );
         let both = [locked("Work"), locked("Home")];
         let failures = [

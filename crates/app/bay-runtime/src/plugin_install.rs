@@ -49,8 +49,19 @@ fn read(approvals: &Path, id: &str) -> Result<Option<Record>, Refusal> {
     Ok(Some(record))
 }
 
+/// Holds a plugin's lock. Closing the file isn't enough to let go: a program being started at that moment
+/// has a copy of it for an instant.
+#[derive(Debug)]
+struct Held(fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = self.0.unlock();
+    }
+}
+
 /// A single host writer per plugin. The OS releases the lock after interruption.
-fn lock(approvals: &Path, id: &str) -> Result<fs::File, Refusal> {
+fn lock(approvals: &Path, id: &str) -> Result<Held, Refusal> {
     location(approvals, id)?;
     fs::create_dir_all(approvals).map_err(error)?;
     if !fs::symlink_metadata(approvals).is_ok_and(|m| m.is_dir() && !m.file_type().is_symlink()) {
@@ -70,7 +81,7 @@ fn lock(approvals: &Path, id: &str) -> Result<fs::File, Refusal> {
         .open(lock_path)
         .map_err(error)?;
     lock.try_lock().map_err(error)?;
-    Ok(lock)
+    Ok(Held(lock))
 }
 
 fn write(approvals: &Path, record: &Record) -> Result<(), Refusal> {
@@ -516,6 +527,17 @@ pub fn recover_all(root: &Path, approvals: &Path) -> Vec<(String, String)> {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_program_started_meanwhile_does_not_keep_the_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let approvals = dir.path().join("Approvals");
+        let held = lock(&approvals, "sample").unwrap();
+        let _copy = held.0.try_clone().unwrap();
+        assert!(lock(&approvals, "sample").is_err());
+        drop(held);
+        lock(&approvals, "sample").unwrap();
+    }
 
     struct Fixture {
         dir: tempfile::TempDir,

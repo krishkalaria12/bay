@@ -276,16 +276,22 @@ impl LiveState {
         self.completion_epochs.remove(id);
     }
 
-    /// Moves a folder up (-1) or down (1) one place (moveFolder).
-    pub fn move_folder(&mut self, id: &str, delta: i32) {
-        let Some(i) = self.folder_order.iter().position(|f| f == id) else {
-            return;
-        };
-        let j = i as i64 + i64::from(delta);
-        if j < 0 || j >= self.folder_order.len() as i64 {
-            return;
+    /// The folder above (-1) or below (1) in the same space: what a move swaps with.
+    pub fn folder_beside(&self, id: &str, delta: isize) -> Option<&str> {
+        let folders = self.space_folders(&self.folders.get(id)?.space_id);
+        let at = folders.iter().position(|f| f.id == id)?;
+        let beside = folders.get(at.checked_add_signed(delta)?)?;
+        Some(&beside.id)
+    }
+
+    /// Moves a folder up (-1) or down (1) one place in its space (moveFolder).
+    pub fn move_folder(&mut self, id: &str, delta: isize) {
+        let place = |id: &str| self.folder_order.iter().position(|f| f == id);
+        if let Some(from) = place(id)
+            && let Some(to) = self.folder_beside(id, delta).and_then(place)
+        {
+            self.folder_order.swap(from, to);
         }
-        self.folder_order.swap(i, j as usize);
     }
 
     /// A refresh's answer lands (applyFetch): new items are unread (none on the first fetch, and none from a source
@@ -768,5 +774,21 @@ mod tests {
             !s.items.contains_key(&a),
             "a deleted folder's late answer isn't written"
         );
+    }
+
+    #[test]
+    fn a_folder_moves_among_its_own_spaces_folders() {
+        let mut s = LiveState::default();
+        for (id, space) in [("a1", "a"), ("b1", "b"), ("a2", "a")] {
+            s.create_folder(id.into(), space, FolderKind::PullRequests, None, 0);
+        }
+        assert_eq!(s.folder_beside("b1", -1), None);
+        assert_eq!(s.folder_beside("b1", 1), None);
+        assert_eq!(s.folder_beside("a2", -1), Some("a1"));
+        s.move_folder("a2", -1);
+        assert_eq!(s.folder_order, ["a2", "b1", "a1"]);
+        s.move_folder("b1", 1);
+        s.move_folder("a2", -1);
+        assert_eq!(s.folder_order, ["a2", "b1", "a1"]);
     }
 }

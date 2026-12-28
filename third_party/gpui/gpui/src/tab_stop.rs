@@ -126,6 +126,38 @@ impl TabStopMap {
         self.focus_handle_for_order(node)
     }
 
+    /// Every tab stop once, in the order that repeated calls to [`Self::next`],
+    /// or [`Self::prev`] when `backwards`, are meant to visit them. A handle
+    /// inserted more than once is there each time: looking it up by its ID
+    /// always finds its last place, so calling them in turn may never get past it.
+    pub(crate) fn round_from(
+        &mut self,
+        focused_id: Option<&FocusId>,
+        backwards: bool,
+    ) -> Vec<FocusHandle> {
+        self.ensure_sorted();
+        let position = focused_id.and_then(|id| self.by_id.get(id).copied());
+        let start = if backwards {
+            position.unwrap_or(self.nodes.len())
+        } else {
+            position.map_or(0, |position| position + 1)
+        };
+        let (before, after) = self.nodes.split_at(start);
+        let handles = |nodes: &[TabStopNode]| {
+            nodes
+                .iter()
+                .filter(|node| node.tab_stop)
+                .filter_map(|node| self.focus_handle_for_order(node))
+                .collect::<Vec<_>>()
+        };
+        let mut round = handles(after);
+        round.append(&mut handles(before));
+        if backwards {
+            round.reverse();
+        }
+        round
+    }
+
     fn ensure_sorted(&mut self) {
         if self.sorted {
             return;
@@ -184,5 +216,30 @@ impl TabStopMap {
             "The order node did not correspond to an element, this is a GPUI bug"
         );
         handle.cloned()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use parking_lot::RwLock;
+    use std::sync::Arc;
+
+    #[test]
+    fn a_round_passes_a_handle_inserted_twice() {
+        let handles = Arc::new(RwLock::new(crate::window::FocusMap::default()));
+        let [a, b, c] = [0; 3].map(|_| FocusHandle::new(&handles).tab_stop(true));
+        let mut stops = TabStopMap::default();
+        for handle in [&a, &b, &b, &c] {
+            stops.insert(handle);
+        }
+        let from_a = |stops: &mut TabStopMap, backwards| {
+            let round = stops.round_from(Some(&a.id), backwards);
+            round.iter().map(|handle| handle.id).collect::<Vec<_>>()
+        };
+        assert_eq!(from_a(&mut stops, true), [c.id, b.id, b.id, a.id]);
+        assert_eq!(from_a(&mut stops, false), [b.id, b.id, c.id, a.id]);
+        assert_eq!(stops.round_from(None, false)[0].id, a.id);
+        assert_eq!(stops.round_from(None, true)[0].id, c.id);
     }
 }

@@ -495,17 +495,16 @@ fn tab_page(tab: &Value) -> Option<(String, String)> {
     let entries = tab
         .get("entries")
         .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
+        .map_or(&[][..], Vec::as_slice);
     let entry = if entries.is_empty() {
-        Value::Null
+        &Value::Null
     } else {
         let last = entries.len() as i64 - 1;
         let index = tab
             .get("index")
             .and_then(Value::as_i64)
             .unwrap_or(entries.len() as i64);
-        entries[(index - 1).clamp(0, last) as usize].clone()
+        &entries[index.saturating_sub(1).clamp(0, last) as usize]
     };
     let initial = tab
         .get("_zenPinnedInitialState")
@@ -513,7 +512,7 @@ fn tab_page(tab: &Value) -> Option<(String, String)> {
         .map(|state| state.get("entry").cloned().unwrap_or_else(|| json!({})))
         .unwrap_or(Value::Null);
     let url = [
-        text(&entry, "url"),
+        text(entry, "url"),
         text(&initial, "url"),
         text(tab, "userTypedValue"),
     ]
@@ -523,7 +522,7 @@ fn tab_page(tab: &Value) -> Option<(String, String)> {
             && candidate != "about:blank"
             && !candidate.starts_with("about:newtab")
     })?;
-    let mut title = text(&entry, "title");
+    let mut title = text(entry, "title");
     if title.is_empty() {
         title = text(&initial, "title");
     }
@@ -581,7 +580,11 @@ fn firefox_session_tabs(data: &Value, cancel: Cancel<'_>) -> Result<Value> {
         .iter()
         .enumerate()
     {
-        let selected = window.get("selected").and_then(Value::as_i64).unwrap_or(1) - 1;
+        let selected = window
+            .get("selected")
+            .and_then(Value::as_i64)
+            .unwrap_or(1)
+            .saturating_sub(1);
         for (position, tab) in window
             .get("tabs")
             .and_then(Value::as_array)
@@ -929,5 +932,22 @@ pub fn zen_spaces(profile: &Path, profile_id: &str) -> Result<Value> {
         Ok(session) => Ok(zen_spaces_in(&session, profile_id)),
         Err(failure) if failure.code == "notFound" => Ok(json!([])),
         Err(failure) => Err(failure),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_smallest_indices_mean_the_first_entry() {
+        let session = json!({"windows": [{"selected": i64::MIN, "tabs": [{"index": i64::MIN, "entries": [
+            {"url": "https://first.test/", "title": "First"},
+            {"url": "https://last.test/", "title": "Last"},
+        ]}]}]});
+        let stop = std::sync::atomic::AtomicBool::new(false);
+        let found = firefox_session_tabs(&session, Cancel(&stop)).unwrap();
+        assert!(found.to_string().contains("https://first.test/"), "{found}");
+        assert!(!found.to_string().contains("https://last.test/"), "{found}");
     }
 }

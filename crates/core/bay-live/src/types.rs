@@ -32,6 +32,15 @@ impl Filters {
         authored: true,
         review_requests: true,
     };
+
+    /// Whether the folder lists a section's pull requests.
+    pub fn shows(self, section: Option<Section>) -> bool {
+        match section {
+            None => true,
+            Some(Section::Authored) => self.authored,
+            Some(Section::Review | Section::Team) => self.review_requests,
+        }
+    }
 }
 
 /// A live folder (LiveFolder). What the app doesn't know of it is kept as it was.

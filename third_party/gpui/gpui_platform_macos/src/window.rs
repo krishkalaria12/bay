@@ -921,6 +921,7 @@ impl MacWindowState {
         if !self.is_occlusion_visible() {
             return;
         }
+        self.drawable_parking.set_link_stopped(false);
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 let Some(layer) = self.renderer.layer() else {
@@ -3659,6 +3660,9 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
             drop(lock);
             callback(event);
             window_state.lock().event_callback = Some(callback);
+        } else {
+            // A scroll inside another event's callback: what follows takes the lock itself.
+            drop(lock);
         }
         if let Some(gesture_phase) = gesture_phase {
             gesture_present::after_dispatch(&window_state, gesture_phase);
@@ -3743,7 +3747,7 @@ fn wake_idle_parked_window(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     lock.idle_park_generation = lock.idle_park_generation.wrapping_add(1);
-    if lock.drawable_parking.is_parked() && lock.is_occlusion_visible() {
+    if lock.drawable_parking.needs_wake() && lock.is_occlusion_visible() {
         lock.unpark_drawables();
         lock.start_display_link(window_state);
     }
@@ -3782,6 +3786,7 @@ fn schedule_idle_drawable_parking(window_state: &Rc<Mutex<MacWindowState>>) {
                 return;
             }
             lock.stop_display_link();
+            lock.drawable_parking.set_link_stopped(true);
             lock.park_drawables();
         })
         .detach();

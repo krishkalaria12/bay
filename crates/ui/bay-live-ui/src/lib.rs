@@ -668,7 +668,7 @@ pub fn refresh_folder(folder_id: &str, cx: &mut App) {
                     .collect()
                     .await;
                 let fetched = refresh::collect(&before, results);
-                let missing = refresh::missing(&before, &fetched);
+                let missing = refresh::missing(&folder, &before, &fetched);
                 let mut gone = BTreeMap::new();
                 for (source, items) in missing {
                     if !read(|s| s.folders.contains_key(&id)) {

@@ -68,9 +68,14 @@ fn charset_from_markup(body: &[u8]) -> Option<String> {
     (!value.is_empty()).then(|| String::from_utf8_lossy(&value).to_ascii_lowercase())
 }
 
-/// Encodes filtered text in the charset it was read in.
+/// Encodes filtered text in the charset it was read in. Text that charset can't hold goes out as UTF-8 behind a
+/// byte-order mark, which outranks the response's `Content-Type` in the decoder.
 pub fn encode(text: &str, encoding: &'static Encoding) -> Vec<u8> {
-    encoding.encode(text).0.into_owned()
+    let (bytes, _, unmappable) = encoding.encode(text);
+    if unmappable {
+        return format!("\u{feff}{text}").into_bytes();
+    }
+    bytes.into_owned()
 }
 
 #[cfg(test)]

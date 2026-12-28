@@ -22,6 +22,9 @@ use bay_runtime::import_flow::{
 use gpui::Context;
 use serde_json::Value;
 
+/// The largest bookmarks file read, in bytes: a browser's own export is far under it.
+const MAX_HTML: u64 = 256 * 1024 * 1024;
+
 pub struct ImportFlow {
     pub host: Rc<dyn AppHost>,
     pub step: Step,
@@ -458,12 +461,20 @@ impl ImportFlow {
 
     /// A bookmarks HTML file into the target space (importHtml).
     pub fn import_html(&mut self, path: &std::path::Path, cx: &mut Context<Self>) {
-        let Ok(html) = std::fs::read_to_string(path) else {
-            self.error = Some(
+        let html = match std::fs::metadata(path) {
+            Ok(file) if file.len() > MAX_HTML => {
+                Err("That file is too large. Choose a bookmarks HTML file under 256 MB.")
+            }
+            _ => std::fs::read_to_string(path).map_err(|_| {
                 "Couldn’t read that file. Choose a bookmarks HTML file that another browser saved."
-                    .into(),
-            );
-            return cx.notify();
+            }),
+        };
+        let html = match html {
+            Ok(html) => html,
+            Err(error) => {
+                self.error = Some(error.into());
+                return cx.notify();
+            }
         };
         let root = bay_import::parse_netscape_bookmarks(&html);
         let target = self.target.clone();
@@ -476,6 +487,10 @@ impl ImportFlow {
         };
         self.failures.clear();
         self.notes.clear();
+        if root["flattened"] == true {
+            self.notes
+                .push(format!("{}.", bay_import::FOLDERS_FLATTENED));
+        }
         self.status = vec![("bookmarks".into(), Status::Done)];
         self.source = None;
         self.first_tab = None;

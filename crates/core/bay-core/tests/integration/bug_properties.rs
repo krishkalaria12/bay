@@ -5,6 +5,16 @@ use std::sync::{
     atomic::{AtomicI64, Ordering},
 };
 
+use bay_core::input::{
+    engines::built_in_engines,
+    scope_suggest::parse_scope_suggestions,
+    site_search::find_scope,
+    suggest::{SuggestEngine, SuggestHistory, SuggestOptions, SuggestionSource, build_suggestions},
+    url::{
+        classify_paste, fixup_url, parse_page_selection, parse_url, resolve_input,
+        selected_address, url_for_display,
+    },
+};
 use bay_core::shared_collection::{self, CollectionKind, SharedCollection, SharedItem};
 use bay_core::sync::{
     canon::canonical,
@@ -257,6 +267,144 @@ fn seeded_shared_collection_rejects_private_network_addresses() {
             );
         }
     }
+}
+
+/// Text from pieces the parsers look for and characters that catch byte offsets out: more than one byte, a length that
+/// changes with case, or a match for an ASCII letter without case.
+fn awkward_text(inputs: &mut Inputs) -> String {
+    const PIECES: &[&str] = &[
+        "http://",
+        "https://",
+        "HTTPS:/",
+        "https://[",
+        "[",
+        "]",
+        "[::1",
+        "::",
+        ":",
+        "/",
+        "//",
+        "?q=",
+        "#",
+        "%",
+        "%E7",
+        "%zz",
+        "@",
+        ".",
+        "..",
+        "www.",
+        "example.com",
+        "1.2.3.4",
+        "tt",
+        "nm",
+        "a",
+        "K",
+        "\u{212a}",
+        "\u{17f}",
+        "İ",
+        "ß",
+        "é",
+        "猫",
+        "😀",
+        "e\u{301}",
+        "\u{200d}",
+        "\u{feff}",
+        "\u{a0}",
+        "\u{2028}",
+        "\0",
+        "\n",
+        "\t",
+        " ",
+        "\"",
+        "\\",
+    ];
+    (0..inputs.at(9))
+        .map(|_| match inputs.at(4) {
+            0 => char::from_u32(inputs.at(0x11_0000) as u32)
+                .unwrap_or('\u{fffd}')
+                .to_string(),
+            _ => PIECES[inputs.at(PIECES.len())].to_owned(),
+        })
+        .collect()
+}
+
+#[test]
+fn seeded_unicode_never_panics_a_parser() {
+    let mut inputs = Inputs(SEED);
+    let imdb = find_scope("imdb", &built_in_engines(), Vec::new).unwrap();
+    let options = SuggestOptions {
+        limit: 8,
+        remote_limit: 4,
+        pages_ahead: 4,
+        now: 1000.,
+        engine: SuggestEngine {
+            name: "Google".into(),
+            url: "https://www.google.com/search?q=%s".into(),
+        },
+        website_first: true,
+        remote: vec![],
+        current_tab_id: None,
+        current_url: None,
+        calculator_enabled: true,
+    };
+    let fixed = [
+        "https://[",
+        "https://[é",
+        "https://]",
+        "K:abc",
+        "\u{212a}:abc",
+        "http:/é",
+        "https:/猫",
+    ];
+    for case in 0..4096 {
+        let text = match fixed.get(case) {
+            Some(text) => (*text).to_owned(),
+            None => awkward_text(&mut inputs),
+        };
+        let page = awkward_text(&mut inputs);
+        let failed = std::panic::catch_unwind(|| {
+            parse_url(&text);
+            fixup_url(&text);
+            selected_address(&text);
+            parse_page_selection(&text);
+            classify_paste(&text);
+            url_for_display(&text);
+            resolve_input(&text, &options.engine.url);
+            let body = json!({"d": [{"id": text, "l": page}]}).to_string();
+            parse_scope_suggestions(imdb.clone(), body);
+            let source = SuggestionSource {
+                history: vec![SuggestHistory {
+                    url: page.clone(),
+                    title: text.clone(),
+                    favicon: None,
+                    visits: 1.,
+                    last_visit: 1.,
+                }],
+                ..Default::default()
+            };
+            build_suggestions(&text, &source, &options);
+            shared_collection::token_of(&text);
+            let _ = shared_collection::decode(&text);
+            let _ = shared_collection::encode(&collection(text.clone(), page.clone()));
+            let _ = shared_collection::encode(&collection(format!("https://{text}"), page.clone()));
+        })
+        .is_err();
+        assert!(
+            !failed,
+            "seed={SEED:#x} case={case} text={text:?} page={page:?}"
+        );
+    }
+}
+
+#[test]
+fn a_scheme_is_ascii_letters() {
+    for text in ["\u{212a}://example.org", "\u{212a}:abc"] {
+        assert_eq!(fixup_url(text), None, "{text}");
+    }
+    assert_eq!(
+        fixup_url("HTTPS://example.org/").map(|url| url.to_ascii_lowercase()),
+        Some("https://example.org/".into())
+    );
 }
 
 #[test]

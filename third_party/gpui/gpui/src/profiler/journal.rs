@@ -763,6 +763,20 @@ pub(crate) fn install_foreground_journal() -> ForegroundJournal {
     })
 }
 
+/// Journals to `journal` again after [`uninstall_foreground_journal`]. Does
+/// nothing while the thread has a journal.
+pub(crate) fn reinstall_foreground_journal(journal: &ForegroundJournal) {
+    let foreground_runnables = foreground_runnable_counter();
+    FOREGROUND_JOURNAL.with(|installed| {
+        installed.borrow_mut().get_or_insert_with(|| {
+            ForegroundJournalWriter::new(
+                foreground_runnables,
+                JournalPublisher::new(Arc::clone(&journal.ring), MAX_PENDING_JOURNAL_ENTRIES),
+            )
+        });
+    });
+}
+
 /// Stops journaling on the calling thread when `journal` is the thread's
 /// journal, so recording calls become no-ops.
 pub(crate) fn uninstall_foreground_journal(journal: &ForegroundJournal) {
@@ -1496,5 +1510,24 @@ impl IntervalSealer {
         };
         self.interval_start = ended;
         snapshot
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_journal_enabled_again_records() {
+        let journal = install_foreground_journal();
+        journal.set_capacity(0);
+        assert!(!journal.is_enabled());
+        uninstall_foreground_journal(&journal);
+
+        journal.set_capacity(512);
+        reinstall_foreground_journal(&journal);
+        let mut collector = journal.collector();
+        record_power_transition(PowerState::Suspended);
+        assert_eq!(collector.collect_unseen().entries.len(), 1);
     }
 }

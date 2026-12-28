@@ -150,21 +150,35 @@ fn leading_integer(text: &str) -> Option<i64> {
     text[..text.len() - digits.len() + length].parse().ok()
 }
 
-/// The number at the start of `text`, as `strtod` reads it.
+/// The number at the start of `text`, as `strtod` reads it (no "inf" or "nan", which its callers here never wrote).
 fn leading_float(text: &str) -> Option<f64> {
     let text = text.trim_start();
-    (1..=text.len())
-        .rev()
-        .filter(|end| text.is_char_boundary(*end))
-        .find_map(|end| {
-            let prefix = &text[..end];
-            // Rust also reads "inf" and "nan", which strtod's callers here never wrote.
-            prefix
-                .bytes()
-                .any(|byte| byte.is_ascii_digit())
-                .then(|| prefix.parse::<f64>().ok())
-                .flatten()
-        })
+    let bytes = text.as_bytes();
+    let digits = |from: usize| {
+        let rest = bytes.get(from..).unwrap_or_default();
+        rest.iter().take_while(|byte| byte.is_ascii_digit()).count()
+    };
+    let sign = |at: usize| usize::from(matches!(bytes.get(at), Some(b'+' | b'-')));
+    let start = sign(0);
+    let whole = digits(start);
+    let mut end = start + whole;
+    if bytes.get(end) == Some(&b'.') {
+        let fraction = digits(end + 1);
+        if whole + fraction > 0 {
+            end += 1 + fraction;
+        }
+    }
+    if end == start {
+        return None;
+    }
+    if matches!(bytes.get(end), Some(b'e' | b'E')) {
+        let from = end + 1 + sign(end + 1);
+        let exponent = digits(from);
+        if exponent > 0 {
+            end = from + exponent;
+        }
+    }
+    text[..end].parse().ok()
 }
 
 fn folder(title: &str) -> Map<String, Value> {
@@ -1065,11 +1079,21 @@ fn scan_tag_with_comments(
     }
 }
 
-/// A Netscape bookmark file (every browser's HTML export) as a bookmark tree.
+/// How deep a bookmark file's folders may nest. The tree is walked recursively, by its readers and as it's dropped.
+const MAX_FOLDER_DEPTH: usize = 512;
+/// What to say of a file whose folders went deeper.
+pub const FOLDERS_FLATTENED: &str =
+    "Folders nested more than 512 deep were merged into the folder above them";
+
+/// A Netscape bookmark file (every browser's HTML export) as a bookmark tree. What's in a folder deeper than
+/// [`MAX_FOLDER_DEPTH`] goes in the last one that fits, and the tree says so (`"flattened": true`).
 pub fn parse_netscape_bookmarks(html: &str) -> Value {
     let mut stack = vec![folder("Bookmarks")];
     let mut pending: Option<Map<String, Value>> = None;
     let mut saw_root = false;
+    // The open folders past the limit, which aren't on the stack.
+    let mut too_deep = 0usize;
+    let mut flattened = false;
 
     fn flush(stack: &mut [Map<String, Value>], pending: &mut Option<Map<String, Value>>) {
         if let Some(node) = pending.take() {
@@ -1077,9 +1101,15 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         }
     }
 
-    fn close_dl(stack: &mut Vec<Map<String, Value>>, pending: &mut Option<Map<String, Value>>) {
+    fn close_dl(
+        stack: &mut Vec<Map<String, Value>>,
+        pending: &mut Option<Map<String, Value>>,
+        too_deep: &mut usize,
+    ) {
         flush(stack, pending);
-        if stack.len() > 1 {
+        if *too_deep > 0 {
+            *too_deep -= 1;
+        } else if stack.len() > 1 {
             let child = stack.pop().expect("more than one");
             children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
         }
@@ -1091,6 +1121,7 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         deferred_dl_closes: &mut usize,
         stack: &mut Vec<Map<String, Value>>,
         pending: &mut Option<Map<String, Value>>,
+        too_deep: &mut usize,
     ) {
         let Some(item) = active.take() else {
             return;
@@ -1139,7 +1170,7 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         }
         let closes = std::mem::take(deferred_dl_closes);
         for _ in 0..closes {
-            close_dl(stack, pending);
+            close_dl(stack, pending, too_deep);
         }
     }
 
@@ -1230,6 +1261,7 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
                 &mut deferred_dl_closes,
                 &mut stack,
                 &mut pending,
+                &mut too_deep,
             );
             title_buf.clear();
             if parsed.close {
@@ -1240,13 +1272,22 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
 
         if parsed.kind == TagKind::Dl {
             if parsed.close {
-                close_dl(&mut stack, &mut pending);
-            } else if let Some(node) = pending.take() {
-                stack.push(node);
-            } else if !saw_root {
-                saw_root = true;
+                close_dl(&mut stack, &mut pending, &mut too_deep);
+                continue;
+            }
+            let node = match pending.take() {
+                Some(node) => node,
+                None if !saw_root => {
+                    saw_root = true;
+                    continue;
+                }
+                None => folder(""),
+            };
+            if stack.len() > MAX_FOLDER_DEPTH {
+                too_deep += 1;
+                flattened = true;
             } else {
-                stack.push(folder(""));
+                stack.push(node);
             }
             continue;
         }
@@ -1281,6 +1322,7 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
             &mut deferred_dl_closes,
             &mut stack,
             &mut pending,
+            &mut too_deep,
         );
     }
 
@@ -1289,7 +1331,11 @@ pub fn parse_netscape_bookmarks(html: &str) -> Value {
         let child = stack.pop().expect("more than one");
         children(stack.last_mut().expect("the root stays")).push(Value::Object(child));
     }
-    Value::Object(stack.pop().expect("the root"))
+    let mut root = stack.pop().expect("the root");
+    if flattened {
+        root.insert("flattened".into(), json!(true));
+    }
+    Value::Object(root)
 }
 
 // MARK: Chromium
@@ -1945,6 +1991,111 @@ mod tests {
         unclosed_lt.push('"');
         let tree = parse_netscape_bookmarks(&unclosed_lt);
         assert_eq!(tree["children"].as_array().unwrap().len(), 0);
+    }
+
+    #[test]
+    fn a_number_is_read_from_the_start_of_the_text() {
+        for (text, number) in [
+            ("1700000001", Some(1_700_000_001.)),
+            (" 1700000001.25 and more", Some(1_700_000_001.25)),
+            ("+5.", Some(5.)),
+            ("-.5x", Some(-0.5)),
+            ("2e3", Some(2000.)),
+            ("2e+", Some(2.)),
+            ("12日", Some(12.)),
+            (".", None),
+            ("-", None),
+            ("e5", None),
+            ("inf", None),
+            ("日12", None),
+            ("", None),
+        ] {
+            assert_eq!(leading_float(text), number, "{text:?}");
+        }
+    }
+
+    #[test]
+    fn a_huge_malformed_date_is_read_in_one_pass() {
+        // Reading every prefix again took over 500 billion steps on this.
+        for date in ["a".repeat(1 << 20), format!("7{}", "a".repeat(1 << 20))] {
+            let tree = parse_netscape_bookmarks(&format!(
+                "<DL><A HREF='https://a.test/' ADD_DATE='{date}'>A</A></DL>"
+            ));
+            assert_eq!(tree["children"][0]["url"], "https://a.test/");
+        }
+    }
+
+    #[test]
+    fn folders_past_the_depth_limit_share_the_last_one_that_fits() {
+        const DEPTH: usize = 300_000;
+        let mut html = "<DL><H3>f</H3>".repeat(DEPTH);
+        html.push_str("<DL><A HREF='https://deep.test/'>Deep</A>");
+        html.push_str(&"</DL>".repeat(DEPTH - MAX_FOLDER_DEPTH + 1));
+        html.push_str("<A HREF='https://after.test/'>After</A>");
+        let tree = parse_netscape_bookmarks(&html);
+        assert_eq!(tree["flattened"], true);
+        let mut at = &tree;
+        for _ in 0..MAX_FOLDER_DEPTH - 1 {
+            at = at["children"].as_array().unwrap().last().unwrap();
+            assert_eq!(at["type"], "folder");
+        }
+        // The folder that fits last holds the deep link; its parent has what came once it closed.
+        assert_eq!(
+            at["children"][0]["children"][0]["url"],
+            "https://deep.test/"
+        );
+        assert_eq!(at["children"][1]["url"], "https://after.test/");
+
+        let fits = "<DL><H3>f</H3>".repeat(MAX_FOLDER_DEPTH);
+        assert!(parse_netscape_bookmarks(&fits).get("flattened").is_none());
+    }
+
+    #[test]
+    fn random_text_never_stops_the_readers() {
+        const PIECES: &[&str] = &[
+            "<DL>",
+            "</DL>",
+            "<H3 ",
+            "<A ",
+            "HREF=",
+            "ADD_DATE=",
+            "'",
+            "\"",
+            ">",
+            "<!--",
+            "-->",
+            "&#",
+            "&",
+            ";",
+            ",",
+            "\n",
+            "url",
+            "password",
+            "1e",
+            "-",
+            ".",
+            "9",
+            "é",
+            "日本",
+            "😀",
+            "\u{212a}",
+            "\u{0}",
+            "\u{feff}",
+            "\u{300}",
+            "\u{2028}",
+        ];
+        let mut state = 0x5eed_2026_u64;
+        for _ in 0..4_000 {
+            let mut text = String::new();
+            for _ in 0..24 {
+                state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                text.push_str(PIECES[(state >> 33) as usize % PIECES.len()]);
+            }
+            let _ = parse_netscape_bookmarks(&text);
+            let _ = parse_passwords_csv(&text);
+            let _ = leading_float(&text);
+            let _ = leading_integer(&text);
+        }
     }
 
     #[test]
