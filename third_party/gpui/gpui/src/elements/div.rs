@@ -3307,9 +3307,11 @@ impl Interactivity {
                         move |event: &KeyDownEvent, phase, window, cx| {
                             if phase.bubble() && !window.default_prevented() {
                                 let stroke = &event.keystroke;
-                                let is_activation_key = (stroke.key.eq("enter")
-                                    || stroke.key.eq("space"))
-                                    && (activate_on_down || !stroke.modifiers.modified());
+                                let Some(is_activation_key) =
+                                    starts_keyboard_click(event, activate_on_down)
+                                else {
+                                    return;
+                                };
                                 *pending_keyboard_down.borrow_mut() =
                                     is_activation_key.then_some(window.focus_generation);
                                 if activate_on_down {
@@ -4873,5 +4875,40 @@ impl ScrollHandle {
     /// Get the count of children for scrollable item.
     pub fn children_count(&self) -> usize {
         self.0.borrow().child_bounds.len()
+    }
+}
+
+/// Whether a key press starts a keyboard click on the focused element, or
+/// `None` for the repeats of a held key: they belong to its first press.
+fn starts_keyboard_click(event: &KeyDownEvent, activate_on_down: bool) -> Option<bool> {
+    let stroke = &event.keystroke;
+    let is_activation_key = matches!(stroke.key.as_str(), "enter" | "space")
+        && (activate_on_down || !stroke.modifiers.modified());
+    (!is_activation_key || !event.is_held).then_some(is_activation_key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_held_key_is_one_keyboard_click() {
+        let press = |key: &'static str, is_held| KeyDownEvent {
+            keystroke: crate::Keystroke::parse(key).unwrap(),
+            is_held,
+            prefer_character_input: false,
+        };
+        for activate_on_down in [true, false] {
+            for key in ["space", "enter"] {
+                let starts =
+                    |is_held| starts_keyboard_click(&press(key, is_held), activate_on_down);
+                assert_eq!(starts(false), Some(true));
+                assert_eq!(starts(true), None);
+            }
+            assert_eq!(
+                starts_keyboard_click(&press("a", true), activate_on_down),
+                Some(false)
+            );
+        }
     }
 }
