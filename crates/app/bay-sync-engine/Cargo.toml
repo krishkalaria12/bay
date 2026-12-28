@@ -41,5 +41,8 @@ objc2-foundation = { version = "0.3", features = [
   "NSValue",
 ] }
 
+[target.'cfg(not(target_os = "macos"))'.dependencies]
+sysinfo = { version = "0.31", default-features = false, features = ["system"] }
+
 [lints]
 workspace = true
