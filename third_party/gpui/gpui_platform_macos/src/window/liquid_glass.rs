@@ -796,15 +796,13 @@ struct GroupOps<'a> {
 impl PoolOps<Retained<NSView>, ([f64; 4], f64)> for GroupOps<'_> {
     fn create(&mut self) -> Retained<NSView> {
         let frame = NSRect::new(NSPoint::new(0., 0.), NSSize::new(0., 0.));
-        let class = group_class().unwrap_or(slot_class());
+        let class = group_class().expect("group layout requires a glass container class");
         unsafe {
             let container: Retained<NSView> =
                 msg_send![msg_send![class, alloc], initWithFrame: frame];
             let slot: Retained<NSView> =
                 msg_send![msg_send![slot_class(), alloc], initWithFrame: frame];
-            if group_class().is_some() {
-                let _: () = msg_send![&*container, setContentView: &*slot];
-            }
+            let _: () = msg_send![&*container, setContentView: &*slot];
             container.setWantsLayer(true);
             let _: () = msg_send![&*container, setClipsToBounds: true];
             container.setHidden(true);
