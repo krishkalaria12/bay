@@ -72,6 +72,7 @@ class Host final {
   Host();
   void StartLoaded(Profile* profile);
   void StartApp();
+  void FinishQuit(bool prepared);
   std::string OfferPage(base::WeakPtr<content::WebContents> contents,
                         const std::string& source_key,
                         const std::string& disposition,

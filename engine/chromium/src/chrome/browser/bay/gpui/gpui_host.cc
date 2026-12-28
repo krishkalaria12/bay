@@ -16,6 +16,7 @@
 #include "base/run_loop.h"
 #include "base/strings/string_number_conversions.h"
 #include "base/task/single_thread_task_runner.h"
+#include "build/build_config.h"
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
 #include "chrome/browser/bay/gpui/gpui_input.h"
 #include "chrome/browser/bay/gpui/gpui_window.h"
@@ -30,6 +31,7 @@
 #include "chrome/browser/bay/desktop/window_registry.h"
 #include "chrome/browser/lifetime/application_lifetime.h"
 #include "chrome/browser/lifetime/browser_close_manager.h"
+#include "chrome/browser/lifetime/browser_shutdown.h"
 #include "chrome/browser/profiles/keep_alive/profile_keep_alive_types.h"
 #include "chrome/browser/profiles/keep_alive/scoped_profile_keep_alive.h"
 #include "chrome/browser/profiles/profile.h"
@@ -43,6 +45,11 @@
 #include "content/public/browser/web_contents.h"
 #include "ui/base/base_window.h"
 #include "ui/display/screen.h"
+
+#if BUILDFLAG(IS_WIN)
+#include "chrome/browser/bay/desktop/desktop_services.h"
+#include "chrome/browser/bay/desktop/updater_service_win.h"
+#endif
 
 extern "C" int nn_engine_abi_version(void);
 
@@ -737,7 +744,25 @@ void Host::ReplyQuit(bool proceed) {
       RequestQuit();
     return;
   }
-  if (!proceed || !TabBroker::Get().PrepareForQuit()) {
+  if (!proceed) {
+    CancelQuit();
+    return;
+  }
+#if BUILDFLAG(IS_WIN)
+  // A downloaded update installs once Bay has exited. The session's end can't
+  // wait for that.
+  if (!browser_shutdown::ShouldIgnoreUnloadHandlers()) {
+    DesktopServices::AppUpdater().PrepareForQuit(
+        base::BindOnce(&Host::FinishQuit, GetWeakPtr()));
+    return;
+  }
+#endif
+  FinishQuit(true);
+}
+void Host::FinishQuit(bool prepared) {
+  if (!quit_)
+    return;
+  if (!prepared || !TabBroker::Get().PrepareForQuit()) {
     CancelQuit();
     return;
   }
@@ -745,6 +770,9 @@ void Host::ReplyQuit(bool proceed) {
   std::move(quit_).Run(true);
 }
 void Host::CancelQuit() {
+#if BUILDFLAG(IS_WIN)
+  DesktopServices::AppUpdater().CancelQuit();
+#endif
   const bool cancelled = std::exchange(preparing_quit_, false);
   if (!keep_alive_ && !stopping_)
     keep_alive_ = std::make_unique<ScopedKeepAlive>(
