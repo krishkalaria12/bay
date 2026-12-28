@@ -60,7 +60,11 @@ def build(directory, platform, version=None):
         env=env,
         check=True,
     )
-    built = workspace / "target" / target / "release" / name
+    metadata = subprocess.run(
+        [cargo, "metadata", "--locked", "--no-deps", "--format-version", "1"],
+        cwd=workspace, env=env, check=True, capture_output=True, text=True,
+    )
+    built = pathlib.Path(json.loads(metadata.stdout)["target_directory"]) / target / "release" / name
     shutil.copy2(built, directory / name)
     manifest = {"version": version, "platform": label,
                 "sha256": hashlib.sha256((directory / name).read_bytes()).hexdigest()}

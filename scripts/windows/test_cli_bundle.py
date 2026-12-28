@@ -5,6 +5,7 @@ import json
 import pathlib
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = pathlib.Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location("build_cli", ROOT / "scripts/build-cli.py")
@@ -32,6 +33,20 @@ class CliBundleTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "checksum"):
                     bundle.stage(source, root / "bad", platform)
                 self.assertFalse((root / "bad").exists())
+
+    def test_build_stages_the_cargo_output_instead_of_an_old_default(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = pathlib.Path(directory)
+            target, name, _ = bundle.TARGETS["linux"]
+            for folder in ("target", "custom"):
+                binary = root / folder / target / "release" / name
+                binary.parent.mkdir(parents=True)
+                binary.write_text(folder)
+            with mock.patch.object(bundle, "REPO", root), mock.patch.object(bundle, "_find_cargo", return_value="cargo"), \
+                 mock.patch.object(bundle.subprocess, "run") as run:
+                run.return_value.stdout = json.dumps({"target_directory": str(root / "custom")})
+                bundle.build(root / "out", "linux", "1.2.3")
+            self.assertEqual((root / "out" / name).read_text(), "custom")
 
     def test_invalid_version_is_not_used_as_a_bundled_release(self):
         with tempfile.TemporaryDirectory() as directory:
