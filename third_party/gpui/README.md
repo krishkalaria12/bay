@@ -17,6 +17,11 @@ input latency and frame timing, and Bay's image atlas and text changes.
 On macOS, upstream's switch from CAMetalDisplayLink to CADisplayLink (#67486) and the display-link rebuild on show
 (#67878) are reverted: Bay presents its frames from CAMetalDisplayLink's drawables.
 
+Fixes to upstream's own code, each its own commit with a test, that upstream could take: a foreground journal records
+again once it's enabled again, Tab reaches past a handle that is in the tab order twice, a key held down is one keyboard
+click, pasting rich text moves on from a format with no text in it, and a window that went idle without parking its
+drawables wakes at the next frame request.
+
 Each `Cargo.toml` is the published crate's normalized manifest with its examples, tests, benchmarks and
 dev-dependencies left out and `publish = false`; the `test-support` and `bench-support` features stay, empty, because
 published crates name them. Source files are the published crate's, with Bay's changes; upstream's tests, examples,
