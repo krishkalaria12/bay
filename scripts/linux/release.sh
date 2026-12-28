@@ -115,8 +115,9 @@ Architecture: amd64
 Maintainer: Krish Kalaria <https://github.com/krishkalaria12>
 Installed-Size: $(du -sk "$deb" | cut -f1)
 Depends: ca-certificates, fonts-liberation, libasound2, libatk-bridge2.0-0, libatk1.0-0, libatspi2.0-0, libc6, libcairo2, libcups2, libdbus-1-3, libdrm2, libexpat1, libgbm1, libglib2.0-0, libgtk-3-0 | libgtk-4-1, libnspr4, libnss3, libpango-1.0-0, libsecret-1-0, libudev1, libvulkan1, libx11-6, libxcb1, libxcomposite1, libxdamage1, libxext6, libxfixes3, libxkbcommon0, libxrandr2, xdg-utils$deb_gpui
-${deb_gpui:+Recommends: mesa-vulkan-drivers | vulkan-icd
-}Provides: www-browser, gnome-www-browser
+Recommends: at-spi2-core${deb_gpui:+, mesa-vulkan-drivers | vulkan-icd}
+Suggests: xvfb, openbox
+Provides: www-browser, gnome-www-browser
 Section: web
 Priority: optional
 Homepage: https://baybrowser.in

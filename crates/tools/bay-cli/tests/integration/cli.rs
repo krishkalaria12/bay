@@ -694,16 +694,21 @@ fn a_repl_error_says_what_went_wrong() {
 }
 
 #[test]
-fn bare_command_prints_help_and_computer_setup_needs_no_bundle() {
+fn bare_command_prints_help() {
     let help = bay(&[]);
     assert!(help.status.success());
     assert_eq!(help.stdout, bay(&["--help"]).stdout);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn macos_needs_no_computer_setup_and_has_no_isolated_display() {
     let setup = bay(&["computer", "setup"]);
     assert!(setup.status.success());
     assert!(String::from_utf8_lossy(&setup.stdout).contains("nothing to install"));
     let display = bay(&["computer", "display", "run", "nonexistent"]);
     assert!(!display.status.success());
-    assert!(String::from_utf8_lossy(&display.stderr).contains("unsupported"));
+    assert!(String::from_utf8_lossy(&display.stderr).contains("Linux only"));
 }
 
 #[test]
@@ -726,7 +731,7 @@ fn computer_stdin_reaches_validation_without_posting_input() {
     assert_eq!(result.status.code(), Some(1));
     let message = String::from_utf8_lossy(&result.stderr);
     assert!(
-        message.contains("numeric") || message.contains("unsupported"),
+        message.contains("numeric") || message.contains("bay computer setup"),
         "{message}"
     );
 }

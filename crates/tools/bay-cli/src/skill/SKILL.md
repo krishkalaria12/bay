@@ -74,6 +74,7 @@ Pick the fastest tool for the job:
   bay computer doctor
   bay computer list-tools
   ```
+  On Windows and Linux, `doctor` may ask for `bay computer setup` first. It downloads the desktop driver: ask the user before you run it.
 
 ## Etiquette & Safety
 

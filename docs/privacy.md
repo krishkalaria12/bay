@@ -21,6 +21,7 @@ type one) and `crates/ui/bay-widgets/assets/lucide-symbols.json` (icon name tabl
 | baybrowser.in/api/feedback | Only when you send a problem report | The report, optional contact and files you choose. If you share diagnostics, a report reference links them to this report for up to 14 days. |
 | bay.krishkalaria.in | Opening an old shared link | Bay's former website address, for links shared before the move |
 | github.com | Checking for updates | Bay's releases and its update feed (appcast) |
+| github.com | Running `bay computer setup` on Windows or Linux | The desktop driver `bay computer` uses, from trycua/cua's releases. Bay checks its size and SHA-256, and turns off the driver's own usage data |
 | bay-sync.codewithkrish12.workers.dev | Syncing with your phone or another computer through the relay | Bay's sync relay: keeps your synced files, sealed on your device so the relay can't read them |
 
 ### Diagnostics and problem reports
