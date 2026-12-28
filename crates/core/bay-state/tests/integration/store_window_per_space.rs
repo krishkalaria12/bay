@@ -358,8 +358,12 @@ fn no_run_of_edits_mixes_a_window() {
                 }
                 (6, Some(t)) => b.close_tab(&t),
                 (7, _) if windows.len() > 1 => b.close_window(&w),
-                (8, _) => b.reopen_closed(Some(&w)),
-                (9, _) => b.reopen_closed_window(),
+                (8, _) => {
+                    b.reopen_closed(Some(&w));
+                }
+                (9, _) => {
+                    b.reopen_closed_window();
+                }
                 (10, Some(t)) => b.toggle_pin(&t),
                 (11, Some(t)) => {
                     b.create_group(&[t], None, None, None);

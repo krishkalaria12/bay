@@ -98,6 +98,7 @@ pub async fn capture_pre_action(
     target_id: &str,
     data_dir: Option<&str>,
 ) -> PreActionState {
+    state.watched_target = Some(target_id.to_owned());
     let page = cdp
         .eval_in_tab(state, target_id, WATCH_PAGE, true, false, 3_000)
         .await
@@ -165,9 +166,7 @@ pub async fn build_change_report(
             tab.refs = std::mem::take(&mut tab.earlier_refs);
         }
     };
-    let _ = cdp
-        .eval_in_tab(state, target_id, STOP_WATCHING, true, false, 1_000)
-        .await;
+    stop_watching(cdp, state).await;
     let after_url = after
         .as_ref()
         .and_then(|v| v.get("url"))
@@ -205,4 +204,20 @@ pub async fn build_change_report(
         "changes": diff_lines,
         "network": network_events,
     })
+}
+
+/// Also runs after a failed action or client disconnect. Never reattach to a closed page.
+pub(super) async fn stop_watching(cdp: &mut WarmCdp, state: &mut SessionState) {
+    let Some(target) = state.watched_target.as_ref() else {
+        return;
+    };
+    if state.attached.contains_key(target) {
+        let target = target.clone();
+        let _ = tokio::time::timeout(
+            Duration::from_millis(150),
+            cdp.eval_in_tab(state, &target, STOP_WATCHING, true, false, 150),
+        )
+        .await;
+    }
+    state.watched_target = None;
 }

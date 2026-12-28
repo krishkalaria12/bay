@@ -6,9 +6,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::mcp::PROTOCOL_VERSION;
 use crate::version::VERSION;
 
-use super::{COMPUTER_TOOLS, platform};
+use super::{MeasureAction, available_tools, call_tool};
 
-pub async fn serve_computer_mcp() -> i32 {
+pub async fn serve_computer_mcp(root: Option<&str>, measure: MeasureAction) -> i32 {
     let stdin = BufReader::new(tokio::io::stdin());
     let mut lines = stdin.lines();
     let mut stdout = tokio::io::stdout();
@@ -18,7 +18,7 @@ pub async fn serve_computer_mcp() -> i32 {
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_computer_mcp_line(trimmed).await {
+        if let Some(reply) = handle_computer_mcp_line(trimmed, root, measure).await {
             let encoded = format!("{reply}\n");
             if stdout.write_all(encoded.as_bytes()).await.is_err() {
                 break;
@@ -29,7 +29,11 @@ pub async fn serve_computer_mcp() -> i32 {
     0
 }
 
-pub async fn handle_computer_mcp_line(line: &str) -> Option<Value> {
+pub async fn handle_computer_mcp_line(
+    line: &str,
+    root: Option<&str>,
+    measure: MeasureAction,
+) -> Option<Value> {
     let Ok(msg) = serde_json::from_str::<Value>(line) else {
         return Some(json!({
             "jsonrpc": "2.0",
@@ -49,7 +53,7 @@ pub async fn handle_computer_mcp_line(line: &str) -> Option<Value> {
         }),
         "ping" => json!({}),
         "tools/list" => {
-            let tools: Vec<Value> = COMPUTER_TOOLS
+            let tools: Vec<Value> = available_tools()
                 .iter()
                 .map(|t| {
                     let schema: Value =
@@ -69,7 +73,7 @@ pub async fn handle_computer_mcp_line(line: &str) -> Option<Value> {
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match platform::execute_tool(name, &args).await {
+            match call_tool(name, &args, root, measure).await {
                 Ok(val) => json!({
                     "content": [{ "type": "text", "text": serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".into()) }]
                 }),

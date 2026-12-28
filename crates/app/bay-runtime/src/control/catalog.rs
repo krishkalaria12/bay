@@ -112,7 +112,7 @@ pub const ALL_METHODS: &[MethodSpec] = &[
         area: "workspace",
         mutates: true,
         shows_pill: true,
-        description: "Atomically validate and apply up to 500 workspace operations with $0/$1 backreferences.",
+        description: "Atomically validate and apply up to 500 workspace operations with $N.field references to earlier results (e.g. $0.id). Use $$ for a literal $.",
         params_schema: r#"{"ops":[{"op":"string","...":"any"}],"dryRun":"boolean?"}"#,
         result_schema: r#"{"applied":"integer","dryRun":"boolean","results":"array"}"#,
     },

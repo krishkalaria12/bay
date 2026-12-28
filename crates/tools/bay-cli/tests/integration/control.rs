@@ -186,12 +186,12 @@ async fn phase1_end_to_end_workspace_apply_and_offline_config_theme() {
     let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(parsed["methods"].as_array().unwrap().len() >= 15);
 
-    // 2. `bay apply` with $0/$1 backrefs creates a space, 3 tabs, and a group atomically!
+    // 2. `bay apply` with $0.id/$1.id backrefs creates a space, 3 tabs, and a group atomically!
     let ops = json!([
         { "op": "spaces.create", "name": "Research", "color": "green" },
-        { "op": "tabs.open", "url": "https://one.example", "spaceId": "$0", "background": true },
-        { "op": "tabs.open", "url": "https://two.example", "spaceId": "$0", "background": true },
-        { "op": "groups.create", "name": "Papers", "tabIds": ["$1", "$2"] }
+        { "op": "tabs.open", "url": "https://one.example", "spaceId": "$0.id", "background": true },
+        { "op": "tabs.open", "url": "https://two.example", "spaceId": "$0.id", "background": true },
+        { "op": "groups.create", "name": "Papers", "tabIds": ["$1.id", "$2.id"] }
     ]);
     let out = Command::new(bay_bin)
         .args(["apply", &ops.to_string(), "--json", "--data-dir", &data_arg])
@@ -287,4 +287,34 @@ async fn phase1_end_to_end_workspace_apply_and_offline_config_theme() {
     assert!(out.status.success());
     let val: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(val["value"], json!("compact"));
+}
+
+#[test]
+fn fresh_offline_edits_write_a_session_the_desktop_can_read() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env("BAY_DATA_DIR", root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let dir = bay_state::DataDir::new(bay_cli::browsing::documents_root(root.path()));
+    assert!(
+        !run(&["theme", "--offline", "space", "missing", "--color", "blue"])
+            .status
+            .success()
+    );
+    assert!(!dir.root().join("session.json").exists());
+    let set = run(&["config", "--offline", "set", "adaptiveDarkMode", "true"]);
+    assert!(set.status.success(), "{:?}", set.stderr);
+    let saved = bay_state::Session::load(&dir, 1.).unwrap().unwrap();
+    assert!(!saved.spaces.is_empty());
+    assert_eq!(saved.settings["adaptiveDarkMode"], true);
+    let dark = run(&["theme", "--offline", "--json", "adaptive-dark"]);
+    assert!(dark.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&dark.stdout).unwrap()["enabled"],
+        true
+    );
 }

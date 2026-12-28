@@ -108,7 +108,7 @@ enum Command {
     Spaces(SpacesArgs),
     /// list and manage Bay windows and Little Bay
     Windows(WindowsArgs),
-    /// atomically apply up to 500 workspace operations with $0/$1 backreferences
+    /// atomically apply up to 500 workspace operations with $0.id/$1.id backreferences
     Apply(ApplyArgs),
     /// list safe Bay app commands callable via `bay run`
     Commands(CommandsArgs),
@@ -417,7 +417,13 @@ fn parallel_count(text: &str) -> Result<usize, String> {
 
 fn seconds(text: &str) -> Result<f64, String> {
     match text.parse::<f64>() {
-        Ok(seconds) if seconds.is_finite() && seconds >= 0.0 => Ok(seconds),
+        Ok(seconds)
+            if std::time::Duration::try_from_secs_f64(seconds).is_ok_and(|duration| {
+                std::time::Instant::now().checked_add(duration).is_some()
+            }) =>
+        {
+            Ok(seconds)
+        }
         _ => Err("must be a finite, nonnegative number".to_owned()),
     }
 }
@@ -454,7 +460,9 @@ fn run(args: &[String]) -> i32 {
     }
 
     let Some(command) = cli.command else {
-        let _ = Cli::try_parse_from(["bay", "--help"]);
+        if let Err(help) = Cli::try_parse_from(["bay", "--help"]) {
+            return clap_failure(&help, args);
+        }
         return 0;
     };
 
@@ -580,7 +588,9 @@ fn run(args: &[String]) -> i32 {
         Command::Notes(args) => notes_cli::run_notes(args),
         Command::Events(args) => block_on(events_cli::run_events(args)),
         Command::Hooks(args) => block_on(hooks_daemon::run_hooks_cli(args)),
-        Command::Computer(args) => block_on(computer_cli::run_computer(args)),
+        Command::Computer(args) => {
+            block_on(computer_cli::run_computer(args, telemetry::computer_action))
+        }
     };
 
     lease.release();
@@ -997,6 +1007,7 @@ mod tests {
             &["exec", "1", "2"],
             &["scripts", "new", "--match"],
             &["scripts", "test", "file.ts", "--wait", "NaN"],
+            &["scripts", "test", "file.ts", "--wait", "1e30"],
             &["scripts", "install", "file.ts", "--data-dir"],
             &["scripts", "list", "--data-dir"],
             &["skills", "install", "--target"],

@@ -129,7 +129,7 @@ impl Session {
         tabs.entry(target_id.to_owned())
             .or_insert_with(|| {
                 Arc::new(Tab {
-                    session: Arc::clone(self),
+                    session: Arc::downgrade(self),
                     target_id: target_id.to_owned(),
                     session_id: AsyncMutex::new(None),
                     input_ready: OnceCell::new(),
@@ -242,22 +242,28 @@ impl Session {
 }
 
 pub struct Tab {
-    session: Arc<Session>,
+    session: std::sync::Weak<Session>,
     pub target_id: String,
     session_id: AsyncMutex<Option<String>>,
     input_ready: OnceCell<()>,
 }
 
 impl Tab {
+    fn session(&self) -> Result<Arc<Session>, BrowserError> {
+        self.session
+            .upgrade()
+            .ok_or_else(|| CdpFailure::Lost.into())
+    }
+
     pub async fn attach(&self) -> Result<String, BrowserError> {
+        let session = self.session()?;
         let mut guard = self.session_id.lock().await;
 
         if let Some(id) = guard.as_ref() {
             return Ok(id.clone());
         }
 
-        let reply = self
-            .session
+        let reply = session
             .cdp
             .call(
                 "Target.attachToTarget",
@@ -288,7 +294,7 @@ impl Tab {
             self.prepare_input(&session).await;
         }
 
-        self.session
+        self.session()?
             .cdp
             .call(method, params, Some(&session), timeout_ms)
             .await
@@ -301,8 +307,10 @@ impl Tab {
     async fn prepare_input(&self, session: &str) {
         self.input_ready
             .get_or_init(|| async {
-                let _ = self
-                    .session
+                let Some(owner) = self.session.upgrade() else {
+                    return;
+                };
+                let _ = owner
                     .cdp
                     .call(
                         "Emulation.setFocusEmulationEnabled",
@@ -318,6 +326,7 @@ impl Tab {
     pub async fn info(&self) -> Option<TargetInfo> {
         let reply = self
             .session
+            .upgrade()?
             .cdp
             .call(
                 "Target.getTargetInfo",
@@ -424,7 +433,8 @@ impl Tab {
     }
 
     pub async fn goto(&self, url: &str) -> Result<(), BrowserError> {
-        let (_guard, mut events) = self.session.cdp.subscribe();
+        let session = self.session()?;
+        let (_guard, mut events) = session.cdp.subscribe();
         self.send("Page.enable", &json!({}), 15_000).await?;
         self.send(
             "Page.setLifecycleEventsEnabled",
@@ -478,7 +488,7 @@ impl Tab {
                         return Ok(());
                     }
                 }
-                () = self.session.cdp.closed() => return Err(CdpFailure::Lost.into()),
+                () = session.cdp.closed() => return Err(CdpFailure::Lost.into()),
                 () = &mut timeout => break,
             }
         }
@@ -638,4 +648,19 @@ fn named_key(key: &str) -> Option<(&'static str, u16, Option<&'static str>)> {
         "space" => Some(("Space", 32, Some(" "))),
         _ => None,
     }
+}
+
+#[tokio::test]
+async fn a_cached_tab_cannot_keep_its_session_alive() {
+    let session = Session::new(Endpoint {
+        ws: String::new(),
+        source: String::new(),
+        explicit: true,
+        active: None,
+    });
+    let tab = session.tab_for("page");
+    let weak = Arc::downgrade(&session);
+    drop(session);
+    assert!(weak.upgrade().is_none());
+    assert!(tab.attach().await.is_err());
 }

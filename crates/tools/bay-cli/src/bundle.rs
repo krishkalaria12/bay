@@ -55,12 +55,14 @@ struct Bundler {
 }
 
 struct Module {
+    parameters: String,
     key: String,
     body: String,
     map: Option<SourceMap<'static>>,
 }
 
 struct TransformedModule {
+    parameters: String,
     body: String,
     map: Option<SourceMap<'static>>,
     imports: Vec<(String, PathBuf)>,
@@ -187,6 +189,7 @@ impl Bundler {
         let key = module_key(path, self.module_root.as_deref())?;
         self.modules.push(Module {
             key,
+            parameters: transformed.parameters,
             body: transformed.body,
             map: transformed.map,
         });
@@ -206,7 +209,9 @@ impl Bundler {
             }
 
             out.push_str(&module.key);
-            out.push_str(": function(module, exports, __bay_require) { \"use strict\";\n");
+            out.push_str(": function(");
+            out.push_str(&module.parameters);
+            out.push_str(") { \"use strict\";\n");
             line += 1;
             if let Some(map) = &module.map {
                 maps.add_sourcemap(map, line);
@@ -222,7 +227,7 @@ impl Bundler {
              if (cached) return cached.exports;\n\
              var module = { exports: {} };\n\
              __bay_cache[id] = module;\n\
-             __bay_modules[id](module, module.exports, __bay_require);\n\
+             __bay_modules[id](module.exports, __bay_require);\n\
              return module.exports;\n}\n",
         );
 
@@ -304,6 +309,24 @@ fn transform_module_body(
         .with_build_nodes(true)
         .build(&parsed.program)
         .semantic;
+    let unique = |base: &str| {
+        let mut name = base.to_string();
+        while semantic
+            .scoping()
+            .symbol_names()
+            .any(|symbol| symbol == name)
+            || semantic
+                .scoping()
+                .root_unresolved_references()
+                .contains_key(name.as_str())
+        {
+            name.push('_');
+        }
+        name
+    };
+    let require = unique("__bay_require");
+    let output = unique("__bay_exports");
+    let default_export = unique("__bay_default");
     let mut imported_bindings = HashMap::new();
     let mut references = Vec::new();
     let dir = path.parent().unwrap_or(Path::new("."));
@@ -352,23 +375,20 @@ fn transform_module_body(
                     let (local, expression) = match specifier {
                         oxc_ast::ast::ImportDeclarationSpecifier::ImportSpecifier(specifier) => (
                             &specifier.local,
-                            format!("__bay_require({key})[{}]", json_name(&specifier.imported)),
+                            format!("{require}({key})[{}]", json_name(&specifier.imported)),
                         ),
                         oxc_ast::ast::ImportDeclarationSpecifier::ImportDefaultSpecifier(
                             specifier,
-                        ) => (
-                            &specifier.local,
-                            format!("__bay_require({key})[\"default\"]"),
-                        ),
+                        ) => (&specifier.local, format!("{require}({key})[\"default\"]")),
                         oxc_ast::ast::ImportDeclarationSpecifier::ImportNamespaceSpecifier(
                             specifier,
-                        ) => (&specifier.local, format!("__bay_require({key})")),
+                        ) => (&specifier.local, format!("{require}({key})")),
                     };
                     references.extend(import_reference_edits(local, &expression, &semantic)?);
                     imported_bindings.insert(local.name.to_string(), expression);
                 }
 
-                edits.push((start, end, format!("__bay_require({key});")));
+                edits.push((start, end, format!("{require}({key});")));
             }
             ModuleDeclaration::ExportDeclaration(declaration) => {
                 let Some(names) = exported_names(&declaration.declaration) else {
@@ -418,13 +438,13 @@ fn transform_module_body(
                     exports.push((
                         name_text(&specifier.exported),
                         format!(
-                            "__bay_require({key})[{}]",
+                            "{require}({key})[{}]",
                             json_text(&name_text(&specifier.local))
                         ),
                     ));
                 }
 
-                edits.push((start, end, format!("__bay_require({key});")));
+                edits.push((start, end, format!("{require}({key});")));
             }
             ModuleDeclaration::ExportAllDeclaration(all) => {
                 if all.export_kind.is_type() {
@@ -438,11 +458,11 @@ fn transform_module_body(
 
                 let code = match &all.exported {
                     Some(exported) => {
-                        exports.push((name_text(exported), format!("__bay_require({key})")));
-                        format!("__bay_require({key});")
+                        exports.push((name_text(exported), format!("{require}({key})")));
+                        format!("{require}({key});")
                     }
                     None => format!(
-                        "for (const __bay_key of Object.keys(__bay_require({key}))) if (__bay_key !== \"default\" && !Object.prototype.hasOwnProperty.call(__bay_exports, __bay_key)) Object.defineProperty(__bay_exports, __bay_key, {{ enumerable: true, get: () => __bay_require({key})[__bay_key] }});"
+                        "for (const __bay_key of Object.keys({require}({key}))) if (__bay_key !== \"default\" && !Object.prototype.hasOwnProperty.call({output}, __bay_key)) Object.defineProperty({output}, __bay_key, {{ enumerable: true, get: () => {require}({key})[__bay_key] }});"
                     ),
                 };
 
@@ -473,20 +493,17 @@ fn transform_module_body(
                         exports.push(("default".to_owned(), name));
                     }
                     _ => {
-                        edits.push((start, prefix.min(end), "const __bay_default = ".to_owned()));
-                        exports.push(("default".to_owned(), "__bay_default".to_owned()));
+                        edits.push((start, prefix.min(end), format!("const {default_export} = ")));
+                        exports.push(("default".to_owned(), default_export.clone()));
                     }
                 }
             }
             ModuleDeclaration::TSExportAssignment(assignment) => {
+                // Keep the expression in place so reference edits inside it still apply.
                 edits.push((
                     start,
-                    end,
-                    format!(
-                        "__bay_exports[\"default\"] = {};",
-                        &source[assignment.expression.span().start as usize
-                            ..assignment.expression.span().end as usize]
-                    ),
+                    assignment.expression.span().start as usize,
+                    format!("{output}[\"default\"] = "),
                 ));
             }
             _ => {}
@@ -503,7 +520,7 @@ fn transform_module_body(
     let (edited, spans) = apply_edits(source, &edits);
     let (code, generated_map) = strip_types(&edited, path, sourcemap)?;
     let map = generated_map.map(|map| original_map(&map, &edited, &spans, source, path));
-    let mut body = String::from("var __bay_exports = module.exports;");
+    let mut body = String::new();
 
     for (exported, local) in exports {
         let expression = imported_bindings
@@ -511,20 +528,25 @@ fn transform_module_body(
             .map(String::as_str)
             .unwrap_or(&local);
         body.push_str(&format!(
-            "Object.defineProperty(__bay_exports, {}, {{ enumerable: true, get: () => {expression} }});",
+            "Object.defineProperty({output}, {}, {{ enumerable: true, get: () => {expression} }});",
             json_text(&exported)
         ));
     }
     for (_, dependency) in &imports {
         body.push_str(&format!(
-            "__bay_require({});",
+            "{require}({});",
             module_key(dependency, module_root)?
         ));
     }
     body.push('\n');
     body.push_str(&code);
 
-    Ok(TransformedModule { body, map, imports })
+    Ok(TransformedModule {
+        parameters: format!("{output}, {require}"),
+        body,
+        map,
+        imports,
+    })
 }
 
 fn import_reference_edits(
@@ -999,6 +1021,33 @@ mod tests {
             ctx.eval::<(), _>(script).unwrap();
             ctx.globals().get("result").unwrap()
         })
+    }
+
+    #[test]
+    fn module_bindings_and_types_survive_wrapping_and_export_assignment() {
+        for ext in ["mts", "cts", "ts"] {
+            let root = tempfile::tempdir().unwrap();
+            let entry = root.path().join("entry.ts");
+            std::fs::write(
+                root.path().join(format!("dep.{ext}")),
+                "export const exports: number=1, module=2, __bay_exports=3, __bay_require=4;",
+            )
+            .unwrap();
+            let middle = format!(
+                "import {{exports as x, module, __bay_exports, __bay_require}} from './dep.{ext}'; \
+                 export = x+module+__bay_exports+__bay_require;"
+            );
+            std::fs::write(root.path().join("middle.ts"), middle).unwrap();
+            std::fs::write(
+                &entry,
+                "import result from './middle'; globalThis.result=String(result);",
+            )
+            .unwrap();
+            assert_eq!(
+                execute(&bundle(&entry, &BundleOptions::default()).unwrap()),
+                "10"
+            );
+        }
     }
 
     #[test]

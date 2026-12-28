@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::Command;
 
 fn bay(args: &[&str]) -> std::process::Output {
@@ -628,6 +629,13 @@ fn cli_local_copy_uses_the_desktop_consent_and_never_arguments() {
             std::fs::read_to_string(docs.join("telemetry.json")).unwrap(),
             state
         );
+        let invalid = Command::new(env!("CARGO_BIN_EXE_bay"))
+            .args(["computer", "call", "click", "-p", "label=private-argument"])
+            .env("BAY_DATA_DIR", root.path())
+            .env_remove("BAY_TEST_TELEMETRY_ENDPOINT")
+            .output()
+            .unwrap();
+        assert_eq!(invalid.status.code(), Some(1));
         let folder = docs.join("Telemetry/local");
         let logs = std::fs::read_dir(folder)
             .unwrap()
@@ -638,10 +646,21 @@ fn cli_local_copy_uses_the_desktop_consent_and_never_arguments() {
             })
             .collect::<String>();
         assert!(!logs.contains("private-argument"));
+        let action = logs
+            .lines()
+            .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
+            .find(|event| event["event"] == "computer_action" && event["sent"] == sharing)
+            .unwrap();
+        assert_eq!(action["properties"]["tool"], "click");
+        assert_eq!(action["properties"]["success"], false);
         let record: serde_json::Value = logs
             .lines()
             .map(|line| serde_json::from_str::<serde_json::Value>(line).unwrap())
-            .find(|event| event["sent"] == sharing)
+            .find(|event| {
+                event["event"] == "cli_command"
+                    && event["properties"]["command"] == "plugins"
+                    && event["sent"] == sharing
+            })
             .unwrap();
         assert_eq!(record["event"], "cli_command");
         assert_eq!(record["properties"]["command"], "plugins");
@@ -672,4 +691,64 @@ fn a_repl_error_says_what_went_wrong() {
 
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("RangeError: too far"), "{stderr}");
+}
+
+#[test]
+fn bare_command_prints_help_and_computer_setup_needs_no_bundle() {
+    let help = bay(&[]);
+    assert!(help.status.success());
+    assert_eq!(help.stdout, bay(&["--help"]).stdout);
+    let setup = bay(&["computer", "setup"]);
+    assert!(setup.status.success());
+    assert!(String::from_utf8_lossy(&setup.stdout).contains("nothing to install"));
+    let display = bay(&["computer", "display", "run", "nonexistent"]);
+    assert!(!display.status.success());
+    assert!(String::from_utf8_lossy(&display.stderr).contains("unsupported"));
+}
+
+#[test]
+fn computer_stdin_reaches_validation_without_posting_input() {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env("BAY_DATA_DIR", "/nonexistent")
+        .args(["computer", "call", "click", "--params", "-"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"x":1}"#)
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        message.contains("numeric") || message.contains("unsupported"),
+        "{message}"
+    );
+}
+
+#[test]
+fn hooks_reject_zero_and_keep_the_installing_shells_data_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_bay"))
+            .current_dir(dir.path())
+            .env("BAY_DATA_DIR", "profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let bad = run(&["hooks", "add", "timer", "--every", "0", "--call", "ping"]);
+    assert_eq!(bad.status.code(), Some(2));
+    let service = run(&["hooks", "--json", "install", "--dry-run"]);
+    let result: serde_json::Value = serde_json::from_slice(&service.stdout).unwrap();
+    let content = result["content"].as_str().unwrap();
+    assert!(content.contains("--data-dir"));
+    // The folder's own name, since systems spell the way to it differently.
+    let profile = Path::new(dir.path().file_name().unwrap()).join("profile");
+    assert!(content.contains(profile.to_str().unwrap()), "{content}");
 }

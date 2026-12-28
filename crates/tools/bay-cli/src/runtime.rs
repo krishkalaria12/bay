@@ -213,7 +213,9 @@ async fn asynchronous(op: &str, raw: &str) -> Result<Value, String> {
                 request = request.body(bytes(&arg["body"])?);
             }
             let response = request.send().await.map_err(|e| e.to_string())?;
-            if redirect == "error" && response.status().is_redirection() {
+            if redirect == "error"
+                && matches!(response.status().as_u16(), 301 | 302 | 303 | 307 | 308)
+            {
                 return Err("fetch encountered a redirect".to_owned());
             }
             let status = response.status();

@@ -624,15 +624,15 @@ pub async fn cmd_form(
     const name = el.getAttribute('name') || '';
     const id = el.id || '';
     let label = el.getAttribute('aria-label') || '';
-    if (!label && id) {
-      const l = document.querySelector(`label[for="${CSS.escape(id)}"]`);
-      if (l) label = (l.textContent || '').trim();
+    const wrapper = el.labels?.[0]?.cloneNode(true);
+    if (!label && wrapper) {
+      wrapper.querySelectorAll('select,textarea').forEach(node => node.remove());
+      label = (wrapper.textContent || '').trim();
     }
-    if (!label && el.closest('label')) label = (el.closest('label').textContent || '').trim();
     const isSecret = type === 'password' || secretRe.test(name) || secretRe.test(id) || secretRe.test(label);
     const rawVal = 'value' in el ? String(el.value ?? '') : '';
     const value = isSecret && rawVal.length > 0 ? '***' : rawVal;
-    const options = tag === 'select' ? [...el.options].map(o => ({ value: o.value, text: o.text.trim(), selected: o.selected })) : undefined;
+    const options = !isSecret && tag === 'select' ? [...el.options].map(o => ({ value: o.value, text: o.text.trim(), selected: o.selected })) : undefined;
     return {
       index,
       tag,

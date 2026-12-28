@@ -1,6 +1,6 @@
 //! Atomic multi-operation workspace layout engine (`apply` / `bay apply`).
 //!
-//! Runs up to 500 validated workspace operations in a single IPC call with `$0`, `$1`, `$0.id`,
+//! Runs up to 500 validated workspace operations in a single IPC call with `$0.id`,
 //! `$0.tabId` backreferences. Operations execute against a cloned `Browser` first so any error at
 //! operation #N rolls back cleanly with zero partial mutations.
 
@@ -203,7 +203,7 @@ pub fn execute_apply(
     })
 }
 
-/// Replaces string values of the form `"$N"` or `"$N.field"` with values from earlier results.
+/// Replaces string values of the form `"$N.field"` with values from earlier results.
 fn resolve_backrefs(
     value: &mut Value,
     results: &[Value],
@@ -211,39 +211,29 @@ fn resolve_backrefs(
 ) -> Result<(), ControlError> {
     match value {
         Value::String(text) => {
-            if let Some(rest) = text.strip_prefix('$')
-                && rest.as_bytes().first().is_some_and(u8::is_ascii_digit)
+            if text.starts_with("$$") {
+                text.remove(0);
+            } else if let Some((index, path)) =
+                text.strip_prefix('$').and_then(|s| s.split_once('.'))
+                && !index.is_empty()
+                && index.bytes().all(|b| b.is_ascii_digit())
+                && path.split('.').all(|field| {
+                    field
+                        .as_bytes()
+                        .first()
+                        .is_some_and(|b| b.is_ascii_alphabetic() || *b == b'_')
+                        && field
+                            .bytes()
+                            .all(|b| b.is_ascii_alphanumeric() || b == b'_')
+                })
             {
-                let (idx_str, field) = match rest.split_once('.') {
-                    Some((i, f)) => (i, Some(f)),
-                    None => (rest, None),
-                };
-                if idx_str.bytes().all(|b| b.is_ascii_digit()) {
-                    let ref_index: usize = idx_str.parse().map_err(|_| {
-                        ControlError::bad_request(format!(
-                            "ops[{current_index}]: invalid backreference '{text}'."
-                        ))
-                    })?;
-                    let target = results.get(ref_index).ok_or_else(|| {
-                        ControlError::bad_request(format!(
-                            "ops[{current_index}]: backreference '{text}' refers to unavailable step {ref_index}."
-                        ))
-                    })?;
-                    let resolved = if let Some(path) = field {
-                        resolve_path(target, path).ok_or_else(|| {
-                            ControlError::bad_request(format!(
-                                "ops[{current_index}]: backreference '{text}' has no field '{path}'."
-                            ))
-                        })?
-                    } else {
-                        extract_primary_id(target).ok_or_else(|| {
-                            ControlError::bad_request(format!(
-                                "ops[{current_index}]: step {ref_index} did not return an ID for '{text}'."
-                            ))
-                        })?
-                    };
-                    *value = resolved;
-                }
+                let target = index.parse::<usize>().ok().and_then(|i|results.get(i)).ok_or_else(||
+                    ControlError::bad_request(format!("ops[{current_index}]: backreference '{text}' refers to unavailable step {index}.")))?;
+                *value = resolve_path(target, path).ok_or_else(|| {
+                    ControlError::bad_request(format!(
+                        "ops[{current_index}]: backreference '{text}' has no field '{path}'."
+                    ))
+                })?;
             }
             Ok(())
         }
@@ -271,25 +261,20 @@ fn resolve_path(target: &Value, path: &str) -> Option<Value> {
     Some(cursor.clone())
 }
 
-fn extract_primary_id(result: &Value) -> Option<Value> {
-    if let Some(id) = result.get("id").filter(|v| v.is_string()) {
-        return Some(id.clone());
-    }
-    for key in [
-        "tabId", "windowId", "spaceId", "groupId", "folderId", "splitId",
-    ] {
-        if let Some(id) = result.get(key).filter(|v| v.is_string()) {
-            return Some(id.clone());
-        }
-    }
-    for nested in ["tab", "window", "space", "group", "folder", "split"] {
-        if let Some(id) = result
-            .get(nested)
-            .and_then(|o| o.get("id"))
-            .filter(|v| v.is_string())
-        {
-            return Some(id.clone());
-        }
-    }
-    None
+#[test]
+fn only_explicit_field_references_are_resolved() {
+    let mut values = json!([
+        "$5",
+        "$1.99 deals",
+        "$0",
+        "$$0.id",
+        "$0.id",
+        "$0.nested.name"
+    ]);
+    resolve_backrefs(&mut values, &[json!({"id":"a","nested":{"name":"b"}})], 1).unwrap();
+    assert_eq!(
+        values,
+        json!(["$5", "$1.99 deals", "$0", "$0.id", "a", "b"])
+    );
+    assert!(resolve_backrefs(&mut json!("$2.id"), &[], 0).is_err());
 }

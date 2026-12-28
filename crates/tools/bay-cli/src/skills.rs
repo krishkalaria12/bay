@@ -50,14 +50,12 @@ pub fn get_skill_text(full: bool) -> String {
 }
 
 pub fn is_ours(folder: &Path) -> bool {
-    std::fs::read_to_string(folder.join("SKILL.md"))
-        .map(|text| {
-            text.chars()
-                .take(200)
-                .collect::<String>()
-                .starts_with("---\nname: bay\n")
-        })
-        .unwrap_or(false)
+    std::fs::read_to_string(folder.join("SKILL.md")).is_ok_and(|text| names_the_skill(&text))
+}
+
+/// By line: a copy written by a Windows build can have Windows line ends.
+fn names_the_skill(text: &str) -> bool {
+    text.lines().take(2).eq(["---", "name: bay"])
 }
 
 pub fn destination(target: &str, project: bool) -> PathBuf {
@@ -208,6 +206,21 @@ pub fn install(targets: &[String], project: bool) -> i32 {
     status
 }
 
+fn current(folder: &Path, expected: &str) -> bool {
+    std::fs::read_to_string(folder.join(SHA256_MARKER))
+        .is_ok_and(|marker| marker.trim() == expected)
+        && [
+            ("SKILL.md", SKILL_MD),
+            ("references/api.md", API_MD),
+            ("references/browse.md", BROWSE_MD),
+            ("references/control.md", CONTROL_MD),
+        ]
+        .iter()
+        .all(|(file, contents)| {
+            std::fs::read_to_string(folder.join(file)).is_ok_and(|actual| actual == *contents)
+        })
+}
+
 /// Reports installation status and SHA-256 freshness across every supported target.
 pub fn status(project: bool, as_json: bool) -> i32 {
     let expected = skill_digest();
@@ -215,10 +228,7 @@ pub fn status(project: bool, as_json: bool) -> i32 {
     for (id, _, _) in TARGETS {
         let folder = destination(id, project);
         let installed = folder.join("SKILL.md").is_file() && is_ours(&folder);
-        let marker = std::fs::read_to_string(folder.join(SHA256_MARKER))
-            .ok()
-            .map(|s| s.trim().to_owned());
-        let up_to_date = installed && marker.as_deref() == Some(expected.as_str());
+        let up_to_date = installed && current(&folder, &expected);
         rows.push(json!({
             "target": id,
             "path": folder.to_string_lossy(),
@@ -257,13 +267,8 @@ pub fn refresh(project: bool) -> i32 {
     let mut to_update = Vec::new();
     for (id, _, _) in TARGETS {
         let folder = destination(id, project);
-        if folder.join("SKILL.md").is_file() && is_ours(&folder) {
-            let marker = std::fs::read_to_string(folder.join(SHA256_MARKER))
-                .ok()
-                .map(|s| s.trim().to_owned());
-            if marker.as_deref() != Some(expected.as_str()) {
-                to_update.push(id.to_owned());
-            }
+        if is_ours(&folder) && !current(&folder, &expected) {
+            to_update.push(id.to_owned());
         }
     }
     if to_update.is_empty() {
@@ -394,6 +399,29 @@ mod tests {
             std::fs::read_to_string(recovery.join("SKILL.md")).unwrap(),
             "---\nname: bay\nold installation"
         );
+    }
+
+    #[test]
+    fn a_skill_with_windows_line_ends_is_ours() {
+        assert!(names_the_skill("---\r\nname: bay\r\ndescription: x\r\n"));
+        assert!(names_the_skill("---\nname: bay\n"));
+        assert!(!names_the_skill("---\nname: bayou\n"));
+    }
+
+    #[test]
+    fn missing_or_changed_references_require_refresh() {
+        let tmp = tempfile::tempdir().unwrap();
+        let folder = tmp.path().join("bay");
+        install_into(&folder).unwrap();
+        let expected = skill_digest();
+        assert!(current(&folder, &expected));
+        let reference = folder.join("references/api.md");
+        std::fs::remove_file(&reference).unwrap();
+        assert!(!current(&folder, &expected));
+        install_into(&folder).unwrap();
+        assert!(current(&folder, &expected));
+        std::fs::write(&reference, "incomplete").unwrap();
+        assert!(!current(&folder, &expected));
     }
 
     #[test]

@@ -980,19 +980,19 @@ pub async fn run_app_command(args: RunArgs) -> i32 {
 #[derive(Args)]
 pub struct HistoryArgs {
     /// search text
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub query: Option<String>,
     /// look back this many days
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub days: Option<f64>,
     /// max rows to return
-    #[arg(long, default_value_t = 50)]
-    pub limit: usize,
+    #[arg(long)]
+    pub limit: Option<usize>,
     /// roll up counts per domain
     #[arg(long)]
     pub domains: bool,
     /// restrict to one space ID
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub space: Option<String>,
     #[arg(long, global = true)]
     pub json: bool,
@@ -1008,23 +1008,23 @@ pub enum HistoryCommand {
     Remove {
         #[arg(required = true)]
         urls: Vec<String>,
-        #[arg(long)]
-        space: Option<String>,
     },
     /// clear history for a space
     Clear {
-        #[arg(long)]
-        space: Option<String>,
         #[arg(long = "since-ms")]
         since_ms: Option<f64>,
     },
 }
 
-pub async fn run_history(args: HistoryArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
+fn history_request(args: HistoryArgs) -> Result<(&'static str, Value), &'static str> {
+    if args.command.is_some()
+        && (args.days.is_some() || args.query.is_some() || args.domains || args.limit.is_some())
+    {
+        return Err("bay history: search filters cannot be used with clear or remove");
+    }
     let (method, params) = match args.command {
         None => {
-            let mut p = json!({ "limit": args.limit, "domains": args.domains });
+            let mut p = json!({ "limit": args.limit.unwrap_or(50), "domains": args.domains });
             if let Some(q) = args.query {
                 p["query"] = json!(q);
             }
@@ -1036,16 +1036,16 @@ pub async fn run_history(args: HistoryArgs) -> i32 {
             }
             ("history.search", p)
         }
-        Some(HistoryCommand::Remove { urls, space }) => {
+        Some(HistoryCommand::Remove { urls }) => {
             let mut p = json!({ "urls": urls });
-            if let Some(s) = space {
+            if let Some(s) = args.space {
                 p["spaceId"] = json!(s);
             }
             ("history.remove", p)
         }
-        Some(HistoryCommand::Clear { space, since_ms }) => {
+        Some(HistoryCommand::Clear { since_ms }) => {
             let mut p = Map::new();
-            if let Some(s) = space {
+            if let Some(s) = args.space {
                 p.insert("spaceId".into(), json!(s));
             }
             if let Some(ms) = since_ms {
@@ -1054,9 +1054,19 @@ pub async fn run_history(args: HistoryArgs) -> i32 {
             ("history.clear", Value::Object(p))
         }
     };
-    match invoke("history", dd, method, params).await {
+    Ok((method, params))
+}
+
+pub async fn run_history(args: HistoryArgs) -> i32 {
+    let dd = args.data_dir.clone();
+    let json = args.json;
+    let (method, params) = match history_request(args) {
+        Ok(request) => request,
+        Err(message) => return fail(2, message).status,
+    };
+    match invoke("history", dd.as_deref(), method, params).await {
         Ok(val) => {
-            if args.json {
+            if json {
                 print_json(&val);
             } else {
                 say(&format_outline(&val, 0));
@@ -1069,9 +1079,9 @@ pub async fn run_history(args: HistoryArgs) -> i32 {
 
 #[derive(Args)]
 pub struct BookmarksArgs {
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub space: Option<String>,
-    #[arg(long)]
+    #[arg(long, global = true)]
     pub query: Option<String>,
     #[arg(long)]
     pub limit: Option<usize>,
@@ -1090,15 +1100,11 @@ pub enum BookmarksCommand {
         url: String,
         title: String,
         #[arg(long)]
-        space: Option<String>,
-        #[arg(long)]
         parent: Option<String>,
     },
     /// create a bookmark folder
     AddFolder {
         title: String,
-        #[arg(long)]
-        space: Option<String>,
         #[arg(long)]
         parent: Option<String>,
     },
@@ -1121,8 +1127,22 @@ pub enum BookmarksCommand {
     Remove { id: String },
 }
 
-pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
-    let dd = args.data_dir.as_deref();
+fn bookmarks_request(args: BookmarksArgs) -> Result<(&'static str, Value), &'static str> {
+    if args.command.is_some() && (args.query.is_some() || args.limit.is_some()) {
+        return Err("bay bookmarks: filters only apply when listing bookmarks");
+    }
+    if args.space.is_some()
+        && matches!(
+            args.command,
+            Some(
+                BookmarksCommand::Move { .. }
+                    | BookmarksCommand::Update { .. }
+                    | BookmarksCommand::Remove { .. }
+            )
+        )
+    {
+        return Err("bay bookmarks: --space only applies to listing or adding bookmarks");
+    }
     let (method, params) = match args.command {
         None => {
             let mut p = Map::new();
@@ -1137,14 +1157,9 @@ pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
             }
             ("bookmarks.list", Value::Object(p))
         }
-        Some(BookmarksCommand::Add {
-            url,
-            title,
-            space,
-            parent,
-        }) => {
+        Some(BookmarksCommand::Add { url, title, parent }) => {
             let mut p = json!({ "url": url, "title": title });
-            if let Some(s) = space {
+            if let Some(s) = args.space {
                 p["spaceId"] = json!(s);
             }
             if let Some(par) = parent {
@@ -1152,13 +1167,9 @@ pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
             }
             ("bookmarks.add", p)
         }
-        Some(BookmarksCommand::AddFolder {
-            title,
-            space,
-            parent,
-        }) => {
+        Some(BookmarksCommand::AddFolder { title, parent }) => {
             let mut p = json!({ "title": title });
-            if let Some(s) = space {
+            if let Some(s) = args.space {
                 p["spaceId"] = json!(s);
             }
             if let Some(par) = parent {
@@ -1189,9 +1200,19 @@ pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
         }
         Some(BookmarksCommand::Remove { id }) => ("bookmarks.remove", json!({ "id": id })),
     };
-    match invoke("bookmarks", dd, method, params).await {
+    Ok((method, params))
+}
+
+pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
+    let dd = args.data_dir.clone();
+    let json = args.json;
+    let (method, params) = match bookmarks_request(args) {
+        Ok(request) => request,
+        Err(message) => return fail(2, message).status,
+    };
+    match invoke("bookmarks", dd.as_deref(), method, params).await {
         Ok(val) => {
-            if args.json {
+            if json {
                 print_json(&val);
             } else {
                 say(&format_outline(&val, 0));
@@ -1312,5 +1333,92 @@ fn apply_object_matches_runtime_wire_format() {
             )
         });
         assert_eq!(apply_params(input.clone(), false).ok(), runtime, "{input}");
+    }
+}
+
+#[cfg(test)]
+mod scope_tests {
+    use super::*;
+    use bay_runtime::control::history_clear::ClearHistory;
+    use bay_state::{
+        Browser,
+        store::{HistoryRow, resolve_typed},
+    };
+    use clap::Parser;
+    #[derive(Parser)]
+    struct History {
+        #[command(flatten)]
+        args: HistoryArgs,
+    }
+    #[derive(Parser)]
+    struct Bookmarks {
+        #[command(flatten)]
+        args: BookmarksArgs,
+    }
+
+    #[test]
+    fn named_clear_only_clears_the_requested_profile() {
+        let mut browser = Browser::new(resolve_typed, || 1.0);
+        let default = browser.settings.default_space_id().to_owned();
+        let work = browser.create_space("work", None, None, None, None);
+        for space in [&default, &work] {
+            browser.import_history(
+                space,
+                &[HistoryRow {
+                    url: "https://example.org/".into(),
+                    title: String::new(),
+                    visits: 1.,
+                    last_visit: 1.,
+                }],
+            );
+        }
+        let args = History::parse_from(["history", "--space", &work, "clear"]).args;
+        let (method, params) = history_request(args).unwrap();
+        assert_eq!(method, "history.clear");
+        let request = ClearHistory::parse(&browser, &params).unwrap();
+        request.start(|profile, _, _| assert_eq!(profile, browser.engine_profile(&work)));
+        request.finish(&mut browser, Some(true)).unwrap();
+        assert!(browser.history_of(&work).is_empty());
+        assert_eq!(browser.history_of(&default).len(), 1);
+    }
+    #[test]
+    fn mutations_keep_space_and_reject_unused_filters() {
+        for args in [
+            "history --space work remove url",
+            "history clear --space work",
+        ] {
+            assert_eq!(
+                history_request(History::parse_from(args.split_whitespace()).args)
+                    .unwrap()
+                    .1["spaceId"],
+                "work"
+            );
+        }
+        for args in [
+            "history --days 1 clear",
+            "history remove url --query foo",
+            "history --limit 1 clear",
+        ] {
+            assert!(history_request(History::parse_from(args.split_whitespace()).args).is_err());
+        }
+        for args in [
+            "bookmarks --space work add url title",
+            "bookmarks add-folder title --space work",
+        ] {
+            assert_eq!(
+                bookmarks_request(Bookmarks::parse_from(args.split_whitespace()).args)
+                    .unwrap()
+                    .1["spaceId"],
+                "work"
+            );
+        }
+        for args in [
+            "bookmarks --query foo add url title",
+            "bookmarks remove id --space work",
+        ] {
+            assert!(
+                bookmarks_request(Bookmarks::parse_from(args.split_whitespace()).args).is_err()
+            );
+        }
     }
 }

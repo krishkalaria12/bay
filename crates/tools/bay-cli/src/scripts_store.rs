@@ -195,67 +195,77 @@ pub fn swap(first: &Path, second: &Path) -> Result<(), StoreError> {
     }
 
     #[cfg(not(unix))]
-    {
-        let parent = second
-            .parent()
-            .ok_or_else(|| StoreError::new("directory exchanges must stay in one folder"))?;
+    swap_with_journal(first, second, |file, data| file.write_all(data))
+}
 
-        if first.parent() != Some(parent) {
-            return Err(StoreError::new(
-                "directory exchanges must stay in one folder",
-            ));
-        }
+#[cfg(any(not(unix), test))]
+fn swap_with_journal(
+    first: &Path,
+    second: &Path,
+    write: impl FnOnce(&mut File, &[u8]) -> std::io::Result<()>,
+) -> Result<(), StoreError> {
+    let parent = second
+        .parent()
+        .ok_or_else(|| StoreError::new("directory exchanges must stay in one folder"))?;
 
-        let temporary = parent.join(format!(".swap-{}", random_hex(6)));
-        let journal = PathBuf::from(format!("{}.json", temporary.display()));
-        let record = json!({
-            "first": first.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
-            "second": second.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
-        });
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&journal)
-            .map_err(|error| StoreError::new(error.to_string()))?;
-        let _ = file.write_all(record.to_string().as_bytes());
+    if first.parent() != Some(parent) {
+        return Err(StoreError::new(
+            "directory exchanges must stay in one folder",
+        ));
+    }
 
-        std::fs::rename(second, &temporary).map_err(|error| StoreError::new(error.to_string()))?;
+    let temporary = parent.join(format!(".swap-{}", random_hex(6)));
+    let journal = PathBuf::from(format!("{}.json", temporary.display()));
+    let record = json!({
+        "first": first.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+        "second": second.file_name().map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
+    });
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&journal)
+        .map_err(|error| StoreError::new(error.to_string()))?;
+    let written = write(&mut file, record.to_string().as_bytes()).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(error) = written {
+        remove_tree(&journal);
+        return Err(StoreError::new(error.to_string()));
+    }
 
-        if let Err(error) = std::fs::rename(first, second) {
-            if std::fs::rename(&temporary, second).is_err() {
-                return Err(StoreError::new(format!(
-                    "can't restore {}; its previous contents remain in {}",
-                    second.display(),
-                    temporary.display()
-                )));
-            }
+    std::fs::rename(second, &temporary).map_err(|error| StoreError::new(error.to_string()))?;
 
-            remove_tree(&journal);
-
-            return Err(StoreError::new(error.to_string()));
-        }
-
-        if let Err(error) = std::fs::rename(&temporary, first) {
-            if std::fs::rename(second, first).is_err()
-                || std::fs::rename(&temporary, second).is_err()
-            {
-                return Err(StoreError::new(format!(
-                    "can't restore exchanged folders; preserve {}, {} and {}",
-                    first.display(),
-                    second.display(),
-                    temporary.display()
-                )));
-            }
-
-            remove_tree(&journal);
-
-            return Err(StoreError::new(error.to_string()));
+    if let Err(error) = std::fs::rename(first, second) {
+        if std::fs::rename(&temporary, second).is_err() {
+            return Err(StoreError::new(format!(
+                "can't restore {}; its previous contents remain in {}",
+                second.display(),
+                temporary.display()
+            )));
         }
 
         remove_tree(&journal);
 
-        Ok(())
+        return Err(StoreError::new(error.to_string()));
     }
+
+    if let Err(error) = std::fs::rename(&temporary, first) {
+        if std::fs::rename(second, first).is_err() || std::fs::rename(&temporary, second).is_err() {
+            return Err(StoreError::new(format!(
+                "can't restore exchanged folders; preserve {}, {} and {}",
+                first.display(),
+                second.display(),
+                temporary.display()
+            )));
+        }
+
+        remove_tree(&journal);
+
+        return Err(StoreError::new(error.to_string()));
+    }
+
+    remove_tree(&journal);
+
+    Ok(())
 }
 
 fn recover_swaps(directory: &Path) -> Result<(), StoreError> {
@@ -1580,6 +1590,29 @@ mod tests {
 
         assert_eq!(store.find("A").unwrap().unwrap().id, "a");
         assert_eq!(store.find("a").unwrap().unwrap().name, "A");
+    }
+
+    #[test]
+    fn failed_journal_write_keeps_both_directories_and_allows_recovery() {
+        let parent = tempfile::tempdir().unwrap();
+        let first = parent.path().join("first");
+        let second = parent.path().join("second");
+        for path in [&first, &second] {
+            std::fs::create_dir(path).unwrap();
+            std::fs::write(
+                path.join("name"),
+                path.file_name().unwrap().to_string_lossy().as_bytes(),
+            )
+            .unwrap();
+        }
+        let result = swap_with_journal(&first, &second, |file, _| {
+            file.write_all(b"{")?;
+            Err(std::io::Error::other("disk full"))
+        });
+        assert!(result.is_err());
+        recover_swaps(parent.path()).unwrap();
+        assert_eq!(std::fs::read(first.join("name")).unwrap(), b"first");
+        assert_eq!(std::fs::read(second.join("name")).unwrap(), b"second");
     }
 
     #[test]

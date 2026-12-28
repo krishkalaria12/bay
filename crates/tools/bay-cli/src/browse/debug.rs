@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 
 use super::cdp::{BrowseError, WarmCdp};
 use super::locators::element_expression;
-use super::render::compute_incremental_diff;
+use super::render::snapshot_diff;
 use super::snapshot::{SnapshotOptions, capture_snapshot};
 use super::state::SessionState;
 
@@ -249,11 +249,32 @@ pub async fn cmd_vitals(
     target_id: &str,
 ) -> Result<Value, BrowseError> {
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
-    let expr = r#"(() => {
+    let expr = r#"(async () => {
   const nav = performance.getEntriesByType('navigation')[0];
   const paints = Object.fromEntries(performance.getEntriesByType('paint').map(p => [p.name, Math.round(p.startTime)]));
-  const lcp = performance.getEntriesByType('largest-contentful-paint');
-  const cls = performance.getEntriesByType('layout-shift').filter(e => !e.hadRecentInput).reduce((a, b) => a + (b.value || 0), 0);
+  const entries = type => new Promise(resolve => {
+    if (!globalThis.PerformanceObserver?.supportedEntryTypes.includes(type)) return resolve([]);
+    const observer = new PerformanceObserver(list => finish(list.getEntries()));
+    const finish = records => {
+      clearTimeout(timer);
+      observer.disconnect();
+      resolve(records);
+    };
+    const timer = setTimeout(() => finish(observer.takeRecords()), 100);
+    observer.observe({ type, buffered: true });
+  });
+  const [lcp, shifts] = await Promise.all([entries('largest-contentful-paint'), entries('layout-shift')]);
+  let first = -Infinity, last = -Infinity, sum = 0, cls = 0;
+  for (const e of shifts) {
+    if (e.hadRecentInput) continue;
+    if (e.startTime - last >= 1000 || e.startTime - first >= 5000) {
+      first = e.startTime;
+      sum = 0;
+    }
+    last = e.startTime;
+    sum += e.value;
+    cls = Math.max(cls, sum);
+  }
   return {
     url: location.href,
     ttfbMs: nav ? Math.round(nav.responseStart - nav.requestStart) : null,
@@ -261,12 +282,12 @@ pub async fn cmd_vitals(
     loadMs: nav ? Math.round(nav.loadEventEnd) : null,
     fcpMs: paints['first-contentful-paint'] ?? null,
     lcpMs: lcp.length ? Math.round(lcp[lcp.length - 1].startTime) : null,
-    cls: Math.round(cls * 10000) / 10000,
+    cls: shifts.length ? Math.round(cls * 10000) / 10000 : null,
     resources: performance.getEntriesByType('resource').length,
     domNodes: document.getElementsByTagName('*').length,
   };
 })()"#;
-    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
+    let ep = json!({ "contextId": world_id, "expression": expr, "returnByValue": true, "awaitPromise":true });
     let vitals = cdp
         .cdp_call(
             state,
@@ -511,8 +532,15 @@ pub async fn cmd_diff(
         .get(target_id)
         .map(|t| t.last_snapshot_lines.clone())
         .unwrap_or_default();
-    let diff = compute_incremental_diff(&prev, &next)
-        .unwrap_or_else(|| next.iter().map(|l| format!("+ {l}")).collect());
+    let diff = if prev.is_empty() {
+        next.iter().map(|l| format!("+ {l}")).collect()
+    } else {
+        let mut changes = snapshot_diff(&prev, &next);
+        if changes.is_empty() {
+            changes.push("(no changes)".to_owned());
+        }
+        changes
+    };
     Ok(json!({
         "targetId": target_id,
         "changes": diff,

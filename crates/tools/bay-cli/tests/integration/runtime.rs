@@ -199,3 +199,54 @@ async fn an_error_says_what_went_wrong_and_where() {
     assert!(text.starts_with("RangeError: too far\n"), "{text}");
     assert!(text.contains(":1"), "{text}");
 }
+
+#[tokio::test]
+async fn conditional_fetch_allows_not_modified_with_redirect_error() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let server = tokio::spawn(async move {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut buf = [0; 2048];
+        let n = stream.read(&mut buf).await.unwrap();
+        assert!(
+            String::from_utf8_lossy(&buf[..n])
+                .to_ascii_lowercase()
+                .contains("if-none-match")
+        );
+        stream
+            .write_all(b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+    });
+    let code = format!(
+        r#"(await fetch("http://{address}/", {{redirect:"error", headers:{{"If-None-Match":"test"}}}})).status"#
+    );
+    let status = evaluate(&code).await.unwrap();
+    server.await.unwrap();
+    assert_eq!(status, 304);
+}
+
+#[tokio::test]
+async fn numeric_selectors_and_failed_focus_are_handled_before_input() {
+    let result = evaluate(
+        r##"
+        const selectors=[];
+        const t=Object.create(Tab.prototype);
+        t.query=async selector=>selectors.push(selector);
+        t.queryAll=t.query;
+        await t.find({id:"123"});
+        await t.findAll({className:"-3abc"});
+        let sent=0;
+        t.send=t.pressKey=async()=>sent++;
+        t.evaluate=async expr=>expr.includes("return !!el;");
+        delete t.query;
+        const el=await t.query("#missing",{timeout:0});
+        let failed=false;
+        try {await el.typeText("data\r")}catch{failed=true}
+        [selectors,sent,failed]
+    "##,
+    )
+    .await
+    .unwrap();
+    assert_eq!(result, json!([[r"#\31 23", r"*.-\33 abc"], 0, true]));
+}

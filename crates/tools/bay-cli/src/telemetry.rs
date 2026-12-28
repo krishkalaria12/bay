@@ -106,9 +106,22 @@ pub struct Measurement {
     sharing: bool,
 }
 
+pub fn computer_action(root: Option<&str>, tool: &'static str) -> Box<dyn FnOnce(bool) + Send> {
+    let measurement = Measurement::begin("computer", root);
+    Box::new(move |success| {
+        if let Some(m) = measurement {
+            m.record(success, Some(tool));
+        }
+    })
+}
+
 impl Measurement {
     pub fn start(command: &Command) -> Option<Self> {
         let (command, root) = category(command);
+        Self::begin(command, root)
+    }
+
+    fn begin(command: &'static str, root: Option<&str>) -> Option<Self> {
         let dir = documents_root(&data_root(root));
         let client = read(&dir)?;
         Some(Self {
@@ -123,6 +136,10 @@ impl Measurement {
     }
 
     pub fn finish(self, success: bool) {
+        self.record(success, None)
+    }
+
+    fn record(self, success: bool, tool: Option<&'static str>) {
         // A long-running command may outlive a consent period or ID reset.
         let Some(mut client) = read(&self.dir) else {
             return;
@@ -148,8 +165,19 @@ impl Measurement {
         {
             client.saved.session_id = Some(ids::uuid(ms, session));
         }
-        let fields = json!({"command":self.command,"success":success,"duration_ms":self.start.elapsed().as_millis().min(u32::MAX as u128)});
-        client.record("cli_command", fields, ids::uuid(ms, event), ms);
+        let duration = self.start.elapsed().as_millis().min(u32::MAX as u128);
+        let (name, fields) = if let Some(tool) = tool {
+            (
+                "computer_action",
+                json!({"tool":tool,"computer_route":bay_cli::computer::platform::route(),"success":success,"duration_ms":duration}),
+            )
+        } else {
+            (
+                "cli_command",
+                json!({"command":self.command,"success":success,"duration_ms":duration}),
+            )
+        };
+        client.record(name, fields, ids::uuid(ms, event), ms);
         let _ = local::append(
             &self.dir.join("Telemetry/local"),
             &ids::day(ms),

@@ -109,7 +109,7 @@ pub fn source_type_for(filename: &str) -> SourceType {
 
     if lower.ends_with(".tsx") || lower.ends_with(".jsx") {
         SourceType::tsx()
-    } else if lower.ends_with(".mjs") || lower.ends_with(".mts") {
+    } else if lower.ends_with(".mjs") {
         SourceType::mjs()
     } else {
         SourceType::ts()

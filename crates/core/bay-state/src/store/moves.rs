@@ -481,7 +481,7 @@ impl Browser {
     }
 
     /// Brings back the most recently closed tab, window or group (⇧⌘T).
-    pub fn reopen_closed(&mut self, window_id: Option<&str>) {
+    pub fn reopen_closed(&mut self, window_id: Option<&str>) -> bool {
         let target = self.resolve_window_id(window_id);
         let private = target
             .as_ref()
@@ -509,18 +509,20 @@ impl Browser {
         }
         if let Some((id, _)) = latest {
             let id = id.clone();
-            self.restore_closed(&id, target.as_deref());
+            return self.restore_closed(&id, target.as_deref());
         }
+        false
     }
 
-    pub fn reopen_closed_window(&mut self) {
+    pub fn reopen_closed_window(&mut self) -> bool {
         if let Some(id) = self.closed_windows.last().map(|c| c.id.clone()) {
-            self.restore_closed(&id, None);
+            return self.restore_closed(&id, None);
         }
+        false
     }
 
     /// Brings back a closed tab, window or group by its entry's id.
-    pub fn restore_closed(&mut self, entry_id: &str, window_id: Option<&str>) {
+    pub fn restore_closed(&mut self, entry_id: &str, window_id: Option<&str>) -> bool {
         let little = window_id
             .and_then(|w| self.windows.get(w))
             .is_some_and(BrowserWindow::is_small);
@@ -538,7 +540,8 @@ impl Browser {
             .find(|c| c.id == entry_id)
             .cloned()
         {
-            return self.restore_window(entry);
+            self.restore_window(entry);
+            return true;
         }
         let group = self
             .closed_groups
@@ -547,11 +550,12 @@ impl Browser {
             .find(|c| c.id == entry_id)
             .cloned();
         if let Some(entry) = group {
-            self.opening_together(|b| b.restoring_group(entry, window_id.as_deref()));
+            return self.opening_together(|b| b.restoring_group(entry, window_id.as_deref()));
         }
+        false
     }
 
-    fn restore_tab(&mut self, entry: ClosedTab, requested: Option<&str>) {
+    fn restore_tab(&mut self, entry: ClosedTab, requested: Option<&str>) -> bool {
         self.closed_tabs.retain(|c| c.id != entry.id);
         let adopt = entry
             .tab_id
@@ -571,17 +575,18 @@ impl Browser {
                 space_id: space_id.clone(),
                 ..entry.tab.clone()
             };
-            self.with_new_tab(
-                &id,
-                &NewTab {
-                    url: (!entry.tab.url.is_empty()).then(|| entry.tab.url.clone()),
-                    space_id: Some(space_id),
-                    snapshot: Some(snapshot),
-                    adopt_id: adopt,
-                    ..Default::default()
-                },
-            );
-            return;
+            return self
+                .with_new_tab(
+                    &id,
+                    &NewTab {
+                        url: (!entry.tab.url.is_empty()).then(|| entry.tab.url.clone()),
+                        space_id: Some(space_id),
+                        snapshot: Some(snapshot),
+                        adopt_id: adopt,
+                        ..Default::default()
+                    },
+                )
+                .is_some();
         }
         // A pinned tab closed (unloaded) comes back where it is, with its page.
         if let Some(tile_id) = entry
@@ -602,7 +607,8 @@ impl Browser {
                 tile.adopt_id = Some(restore_id(&tile_id));
             }
             let window = self.resolve_window_id(requested);
-            return self.activate_in(&tile_id, window.as_deref());
+            self.activate_in(&tile_id, window.as_deref());
+            return true;
         }
         let original = self
             .windows
@@ -615,7 +621,7 @@ impl Browser {
             .is_some_and(|w| self.can_restore_tab_into(&entry, Some(w)))
         {
             if is_incognito_space(&entry.tab.space_id) {
-                return;
+                return false;
             }
             let id = self.new_id("w");
             let space = if self.spaces.contains_key(&entry.tab.space_id) {
@@ -627,7 +633,7 @@ impl Browser {
             window_id = Some(id);
         }
         let Some(window_id) = window_id else {
-            return;
+            return false;
         };
         let w = &self.windows[&window_id];
         let space_id = if is_incognito_space(&entry.tab.space_id)
@@ -650,10 +656,10 @@ impl Browser {
                 ..Default::default()
             },
         ) else {
-            return;
+            return false;
         };
         let Some(g) = entry.group else {
-            return;
+            return true;
         };
         match self.groups.get_mut(&g.id) {
             Some(existing) if existing.space_id == space_id => {
@@ -684,6 +690,7 @@ impl Browser {
             key,
         };
         sync_group_order(&mut self.groups, &list);
+        true
     }
 
     /// A closed window comes back where it was, on its space. One a launch closed (settings.restoreSession) brings
@@ -798,9 +805,9 @@ impl Browser {
             .cloned()
     }
 
-    fn restoring_group(&mut self, entry: ClosedGroup, requested: Option<&str>) {
+    fn restoring_group(&mut self, entry: ClosedGroup, requested: Option<&str>) -> bool {
         let Some(window_id) = self.restore_target(&entry.window_id, requested) else {
-            return;
+            return false;
         };
         self.closed_groups.retain(|c| c.id != entry.id);
         self.deleted_groups.retain(|c| c.id != entry.id);
@@ -835,5 +842,6 @@ impl Browser {
         if let Some(first) = ids.first().cloned() {
             self.activate_in(&first, None);
         }
+        !ids.is_empty()
     }
 }

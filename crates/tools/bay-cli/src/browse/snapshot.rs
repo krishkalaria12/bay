@@ -14,8 +14,8 @@ use crate::control_client::sanitize_terminal_text;
 use super::cdp::{BrowseError, WarmCdp, evaluated_value};
 use super::notes::load_note_for_url;
 use super::render::{
-    DEFAULT_TOKEN_BUDGET_CHARS, LineTier, SnapshotLine, compute_incremental_diff, fit_to_budget,
-    wants_boundaries, wrap_untrusted_content,
+    DEFAULT_TOKEN_BUDGET_CHARS, LineTier, SnapshotLine, compute_incremental_diff, find_lines,
+    fit_to_budget, wants_boundaries, wrap_untrusted_content,
 };
 use super::state::{RefEntry, SessionState};
 
@@ -375,24 +375,12 @@ pub async fn capture_snapshot(
         .get(target_id)
         .map(|t| t.last_snapshot_lines.as_slice())
         .unwrap_or_default();
-    let (fitted, omitted) = fit_to_budget(&lines, opts.max_chars);
-
-    // Optional `snapshot find <query>` filtering.
-    let mut display_lines = if let Some(ref query) = opts.find_query {
-        let q = query.to_ascii_lowercase();
-        let matched: Vec<String> = fitted
-            .iter()
-            .filter(|l| l.to_ascii_lowercase().contains(&q))
-            .cloned()
-            .collect();
-        if matched.is_empty() {
-            vec![format!("(no snapshot lines matching \"{query}\")")]
-        } else {
-            matched
-        }
+    let (fitted, omitted) = if let Some(query) = &opts.find_query {
+        find_lines(&lines, query, opts.max_chars)
     } else {
-        fitted.clone()
+        fit_to_budget(&lines, opts.max_chars)
     };
+    let mut display_lines = fitted.clone();
 
     // Automatic incremental diff on repeat `snapshot -i` on same tab when <= 40% changed.
     let mut is_diff = false;
@@ -408,7 +396,9 @@ pub async fn capture_snapshot(
     let ref_count = refs.len();
     if let Some(tab) = state.attached.get_mut(target_id) {
         tab.earlier_refs = std::mem::replace(&mut tab.refs, refs);
-        tab.last_snapshot_lines = fitted;
+        if opts.find_query.is_none() {
+            tab.last_snapshot_lines = fitted;
+        }
     }
 
     // Optional atomic screenshot capture with pixel bounding boxes.
