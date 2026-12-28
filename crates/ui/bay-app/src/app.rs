@@ -595,6 +595,7 @@ pub struct Shell {
     appearance: String,
     /// Adaptive Dark Mode's plan as the engine last heard it; None before it's first used.
     pub adaptive_dark_sent: Option<crate::adaptive_dark::Plan>,
+    swipe_generation: u64,
     /// Two-finger swipes in progress across pages, by tab: their overlay.
     pub nav_swipes: HashMap<String, NavSwipe>,
     /// Windows a dragged tab opens, by id: where it was let go (screen points from the bottom-left), to grow from.
@@ -666,6 +667,7 @@ impl Shell {
             appearance: String::new(),
             adaptive_dark_sent: None,
             lights: Default::default(),
+            swipe_generation: 0,
             nav_swipes: Default::default(),
             grow_from: Default::default(),
             menu: MenuBar::new(sender),
@@ -1235,7 +1237,9 @@ impl Shell {
         let missing = items
             .iter()
             .filter(|i| i.offset != bay_runtime::history::Offset::NewTab)
-            .any(|i| self.engine.favicon(&profile, &i.url, None).is_none());
+            .filter(|i| self.engine.favicon(&profile, &i.url, None).is_none())
+            .count()
+            > 0;
         self.engine.flush();
         let tab = tab_id.to_owned();
         cx.spawn(async move |shell, cx| {
@@ -1963,7 +1967,8 @@ impl Shell {
                 let now = crate::motion::now();
                 swipe.distance = distance;
                 swipe.dy = dy;
-                swipe.generation += 1;
+                self.swipe_generation += 1;
+                swipe.generation = self.swipe_generation;
                 let progress = (distance / SWIPE_UNIT).max(0.);
                 if let Some((items, picked, from)) = swipe.list.as_mut() {
                     *picked = bay_runtime::history::list_selection(dy - *from, items.len());
@@ -2058,10 +2063,9 @@ impl Shell {
 
     /// The swipe held still: its page's history is read for the list (presentList).
     fn swipe_idle(&self, tab_id: &str, generation: u64) {
-        let waiting = self
-            .nav_swipes
-            .get(tab_id)
-            .is_some_and(|s| s.generation == generation && s.confirmed && s.list.is_none());
+        let waiting = self.nav_swipes.get(tab_id).is_some_and(|s| {
+            !s.capsule.dismissed() && s.generation == generation && s.confirmed && s.list.is_none()
+        });
         let Some(live) = self.live.get(tab_id).filter(|_| waiting) else {
             return;
         };
@@ -2087,7 +2091,7 @@ impl Shell {
         let Some(swipe) = self
             .nav_swipes
             .get_mut(tab_id)
-            .filter(|s| s.generation == generation && s.list.is_none())
+            .filter(|s| !s.capsule.dismissed() && s.generation == generation && s.list.is_none())
         else {
             return;
         };
