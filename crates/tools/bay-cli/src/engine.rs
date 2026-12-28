@@ -150,7 +150,7 @@ pub async fn run(source: &str, options: ExecOptions) -> Result<RunValue, ExecFai
         .map_err(|error| ExecFailure::Internal(error.to_string()))?;
 
     match selected {
-        Selected::Done(value) => interpret(&value, &options.endpoint),
+        Selected::Done(value) => interpret(&value),
         Selected::Closed => Err(ExecFailure::Endpoint(format!(
             "lost the connection to {}",
             options.endpoint.source
@@ -235,7 +235,7 @@ fn run_script(prepared: &str, filename: &str) -> String {
     )
 }
 
-fn interpret(envelope: &str, endpoint: &Endpoint) -> Result<RunValue, ExecFailure> {
+fn interpret(envelope: &str) -> Result<RunValue, ExecFailure> {
     let envelope: Value =
         serde_json::from_str(envelope).map_err(|error| ExecFailure::Internal(error.to_string()))?;
 
@@ -273,7 +273,6 @@ fn interpret(envelope: &str, endpoint: &Endpoint) -> Result<RunValue, ExecFailur
         return Err(ExecFailure::User(message));
     }
 
-    let _ = endpoint;
     Err(ExecFailure::User(if stack.is_empty() {
         message
     } else {

@@ -11,7 +11,6 @@ use crate::control_client::sanitize_terminal_text;
 use crate::output::{fail, say};
 
 use super::client::{BrowseClientOptions, send_command};
-use super::sandbox::DEFAULT_SCRIPT_MEMORY_CAP_BYTES;
 use super::script_runner::{load_script_source, run_script};
 
 pub const BROWSE_DESCRIPTION: &str =
@@ -819,7 +818,6 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
                 Ok(s) => s,
                 Err(err) => return (fail(2, &format!("bay browse script: {err}")).status, false),
             };
-            let _ = DEFAULT_SCRIPT_MEMORY_CAP_BYTES;
             return (run_script(&source, &opts, timeout, args.json), false);
         }
         BrowseCommand::Console { wait_ms } => {

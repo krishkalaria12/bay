@@ -949,7 +949,6 @@ pub async fn run_test(
     );
 
     report.warnings.extend(build.meta.warnings.iter().cloned());
-    report.warnings.extend(build.warnings.iter().cloned());
 
     if build.meta.world == "ISOLATED" {
         report.warnings.push(

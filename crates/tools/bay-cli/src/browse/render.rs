@@ -217,17 +217,6 @@ pub fn snapshot_diff(prev: &[String], next: &[String]) -> Vec<String> {
     out
 }
 
-/// Formats a compact JSON value on one line with terminal control characters escaped.
-pub fn format_compact_value(v: &Value) -> String {
-    match v {
-        Value::Null => "null".to_owned(),
-        Value::Bool(b) => b.to_string(),
-        Value::Number(n) => n.to_string(),
-        Value::String(s) => sanitize_terminal_text(s),
-        other => sanitize_terminal_text(&other.to_string()),
-    }
-}
-
 #[test]
 fn explicit_diffs_keep_large_removals_and_search_precedes_fitting() {
     let first = "@e1 button First".to_string();
