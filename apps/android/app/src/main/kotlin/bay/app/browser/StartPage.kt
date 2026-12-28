@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -46,7 +47,10 @@ import bay.app.Strings
 import bay.core.BrowserAction
 import bay.core.PinKind
 import bay.core.StartPageParts
+import bay.core.SyncStatus
 import bay.core.devicePages
+import bay.design.PillButton
+import bay.design.TextTone
 import bay.core.pageTitle
 import bay.design.BarSize
 import bay.design.BayText
@@ -175,17 +179,18 @@ private fun Parts(browser: BrowserModel, strings: Strings, shown: StartPageParts
     val essentials = app.pins.filter { it.kind == PinKind.ESSENTIAL }
     val recent = remember(app.revision, app.activeSpaceId, shown.essentials) { app.store.recentPages(app.activeSpaceId, RECENT, besideEssentials = shown.essentials) }
     val bookmarks = remember(app.revision, app.activeSpaceId) { app.store.bookmarkTreeRows(app.activeSpaceId, emptyList()).take(BOOKMARKS) }
-    // The other device used last: its pages are the ones left off at.
-    val device = devicePages(app.syncView, AppModel.now(), DEVICE_PAGES).firstOrNull()
-    // Kept while the list folds away.
-    var lastDevice by remember { mutableStateOf(device) }
-    if (device != null) lastDevice = device
+    val space = app.activeSpaceId
+    val showDevices = shown.devices && !app.leavingSync && app.syncView.status != SyncStatus.OFF && app.syncView.types.tabs
+    val devices = remember(space, app.syncView, showDevices) {
+        if (showDevices) devicePages(app.spaceSyncView, AppModel.now(), DEVICE_PAGES) else emptyList()
+    }
+    var allDevices by remember(space) { mutableStateOf(false) }
     val filled = { part: StartPart ->
         part.shown(shown) && when (part) {
             StartPart.ESSENTIALS -> true
             StartPart.RECENT -> recent.isNotEmpty()
             StartPart.BOOKMARKS -> bookmarks.isNotEmpty()
-            StartPart.DEVICES -> device != null
+            StartPart.DEVICES -> showDevices
         }
     }
     // Customize stands beside the first list's name, or alone when there's no list.
@@ -215,11 +220,29 @@ private fun Parts(browser: BrowserModel, strings: Strings, shown: StartPageParts
                                 }
                             }
                         }
-                        StartPart.DEVICES -> lastDevice?.let { other ->
-                            Box(Modifier.testTag("start-devices")) {
-                                StartList(strings.t("sync.tabsOn", mapOf("device" to other.name)), trailing = trailing) {
-                                    other.pages.forEachIndexed { index, page ->
-                                        StartRow(app, strings, page.url, pageTitle(page.title, page.url), index > 0, "start-device-$index") { browser.openDevicePage(page.url, other.deviceId) }
+                        StartPart.DEVICES -> if (showDevices) {
+                            Column(Modifier.testTag("start-devices"), verticalArrangement = Arrangement.spacedBy(Space.md)) {
+                                if (devices.isEmpty()) {
+                                    StartList(strings.t("search.otherDevices"), trailing = trailing) {
+                                        BayText(strings.t("handoff.empty"), Modifier.padding(Space.md), variant = TextVariant.FOOTNOTE, tone = TextTone.MUTED)
+                                    }
+                                }
+                                devices.take(if (allDevices) devices.size else 1).forEachIndexed { deviceIndex, other ->
+                                    val status = if (app.syncView.status == SyncStatus.OFFLINE) strings.t("sync.status.offline") else null
+                                    val name = strings.t("sync.tabsOn", mapOf("device" to other.name))
+                                    val title = listOfNotNull(status, name, snapshotAge(other.seenMs)).joinToString(" · ")
+                                    val prefix = if (deviceIndex == 0) "start-device" else "start-device-$deviceIndex"
+                                    StartList(title, trailing = if (deviceIndex == 0) trailing else null) {
+                                        other.pages.forEachIndexed { index, page ->
+                                            StartRow(app, strings, page.url, pageTitle(page.title, page.url), index > 0, "$prefix-$index") {
+                                                browser.reviewHandoff(space, other.deviceId, page.url)
+                                            }
+                                        }
+                                    }
+                                }
+                                if (devices.size > 1) {
+                                    PillButton(strings.t(if (allDevices) "handoff.less" else "handoff.all"), Modifier.testTag("start-all-devices"), compact = true) {
+                                        allDevices = !allDevices
                                     }
                                 }
                             }

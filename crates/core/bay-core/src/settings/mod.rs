@@ -218,6 +218,8 @@ pub enum SettingsAction {
     LeaveSync,
     /// Opens another device's tab here.
     OpenSyncedTab {
+        space_id: String,
+        device_id: String,
         url: String,
     },
 }
@@ -494,6 +496,8 @@ pub struct SettingsContext {
     /// What rows say of their own work, by row id.
     #[serde(default)]
     pub reports: Vec<RowReport>,
+    #[serde(default)]
+    pub active_space_id: String,
     pub sync: SyncView,
     /// Now, for "Synced 5 min ago".
     pub now: i64,

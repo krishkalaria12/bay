@@ -217,6 +217,8 @@ fn devices(
                         "globe",
                         label,
                         SettingsAction::OpenSyncedTab {
+                            space_id: ctx.active_space_id.clone(),
+                            device_id: device.device_id.clone(),
                             url: tab.url.clone(),
                         },
                     )

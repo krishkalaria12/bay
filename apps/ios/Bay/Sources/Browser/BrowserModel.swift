@@ -129,6 +129,7 @@ final class BrowserModel: ObservableObject {
   var requestTimer: Task<Void, Never>?
   /// A screen of its own (Settings) is over the browser: no page is active, and VoiceOver skips them.
   @Published var covered = false
+  @Published var handoff: HandoffOffer?
   @Published var toast: ToastMessage?
   @Published var topNote: TopNote?
   /// The Library is out over the page, and what it shows.
@@ -427,24 +428,6 @@ final class BrowserModel: ObservableObject {
     overlay = .none
     bar.show()
     refreshMounted()
-  }
-
-  @discardableResult
-  func openSyncedTab(_ match: SyncedTabMatch, source: SyncedTabSource, resume: Bool = false) -> SyncedTabSource? {
-    // A peer can leave while its choices are expanded. Recheck the active space before opening.
-    guard let current = app.syncedTabMatches(query: match.url).first(where: { $0.url == match.url })?
-      .sources.first(where: { $0.deviceId == source.deviceId }) else { return nil }
-    let blank = activeTab.flatMap { !$0.private && $0.url.isEmpty ? $0.id : nil }
-    let tab = Self.blankTab(spaceId: app.activeSpaceId, url: match.url)
-    leaveCurrentTab()
-    guard app.dispatch(.newTab(tab: tab, background: false)) else { return nil }
-    if resume {
-      app.reading.resumeSynced(space: tab.spaceId, tabId: tab.id, url: tab.url, privateTab: tab.private, percent: current.percent)
-    }
-    if let blank { close(blank) }
-    didSelectTab()
-    app.telemetry.browserAction(action: .remoteTabOpened, nowMs: AppModel.now())
-    return current
   }
 
   /// Only new links enter routing. Explicit tab copies, same-tab loads, restores and preview

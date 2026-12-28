@@ -270,7 +270,7 @@ fn the_search_finds_tabs_open_on_other_devices() {
     assert!(device.pages.is_empty());
     assert!(matches!(
         &device.results[0].row.kind,
-        RowKind::Action { action: SettingsAction::OpenSyncedTab { url } } if url == "https://bay.example/"
+        RowKind::Action { action: SettingsAction::OpenSyncedTab { url, .. } } if url == "https://bay.example/"
     ));
 }
 

@@ -6,11 +6,12 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 
+use super::handoff::{HandoffChoice, HandoffOffer};
 use super::http::{DEFAULT_RELAY, HttpClient, Relay, RelayError};
 use super::pairing::{Poll, Waiting};
 use super::phone::adapters::StoreAccess;
 use super::phone::engine::{
-    CycleDeps, RemoteTabs, SyncDoc, SyncTypes, SyncedDevice, remote_tabs, run_cycle, synced_devices,
+    CycleDeps, RemoteTabs, SyncDoc, SyncTypes, SyncedDevice, run_cycle, synced_devices,
 };
 use super::scope::ScopeError;
 use super::transport::RelayTransport;
@@ -246,19 +247,68 @@ impl PhoneSync {
         query: &str,
         now_ms: i64,
     ) -> Vec<super::tab_search::SyncedTabMatch> {
-        let Some(tabs) = lock(&self.inner)
+        let inner = lock(&self.inner);
+        let Some(tabs) = inner
             .joined
             .as_ref()
             .map(|joined| super::phone::engine::space_tabs(&joined.doc, space))
         else {
             return Vec::new();
         };
-        super::tab_search::tab_matches(
+        let offline = inner.status == SyncStatus::Offline;
+        drop(inner);
+        super::tab_search::space_matches(
             &tabs,
+            space,
             query,
             now_ms,
             self.reading.get().is_some_and(|reading| reading.enabled()),
+            offline,
         )
+    }
+
+    /// The widget's opaque key is the only way to request a destination outside the active Space.
+    pub fn handoff(
+        &self,
+        space: &str,
+        device: &str,
+        url: &str,
+        widget_key: Option<String>,
+        now_ms: i64,
+    ) -> Option<HandoffOffer> {
+        let reading = self.reading.get().is_some_and(|r| r.enabled());
+        let inner = lock(&self.inner);
+        let doc = &inner.joined.as_ref()?.doc;
+        let mut offer = self.store.read_state(|data, _| {
+            HandoffOffer::review(data, doc, space, device, url, now_ms, reading)
+        })?;
+        offer.offline = inner.status == SyncStatus::Offline;
+        if let Some(key) = widget_key {
+            if key != offer.key {
+                return None;
+            }
+            offer.widget = true;
+        } else if offer.origin_id != space {
+            return None;
+        }
+        Some(offer)
+    }
+
+    pub fn handoff_action(
+        &self,
+        offer: HandoffOffer,
+        choice: HandoffChoice,
+        new_id: &str,
+        now_ms: i64,
+    ) -> Option<Action> {
+        let current = self.handoff(
+            &offer.space_id,
+            &offer.source.device_id,
+            &offer.source.url,
+            offer.widget.then(|| offer.key.clone()),
+            now_ms,
+        )?;
+        offer.action(&current, choice, new_id, now_ms)
     }
 
     /// None means sync or tab sharing is off. An empty list means no other device is paired.
@@ -290,13 +340,17 @@ impl PhoneSync {
 
     /// What Settings › Sync shows now.
     pub fn view(&self) -> SyncView {
+        self.view_for_space(crate::store::model::PERSONAL_SPACE_ID)
+    }
+
+    pub fn view_for_space(&self, space: &str) -> SyncView {
         let inner = lock(&self.inner);
         match &inner.joined {
             Some(joined) => SyncView {
                 status: inner.status,
                 last_synced_at: joined.doc.last_synced_at,
                 devices: synced_devices(&joined.doc),
-                remote_tabs: remote_tabs(&joined.doc),
+                remote_tabs: super::phone::engine::space_tabs(&joined.doc, space),
                 types: joined.doc.types,
                 pairing: inner.pairing.clone(),
             },

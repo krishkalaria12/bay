@@ -282,7 +282,7 @@ struct SearchCard: View {
   private var question: SearchFound.Question {
     SearchFound.Question(
       session: session, words: words, asking: confirmSpace != nil, engine: remote.items, site: siteResults.items, page: pageUnder?.url,
-      locked: privately && browser.locked)
+      locked: privately && browser.locked, space: app.activeSpaceId, sync: privately ? nil : app.syncView)
   }
 
   private func addressSearch(_ value: String) -> AddressSearch {
@@ -401,9 +401,10 @@ struct SearchCard: View {
     let lines = matches.enumerated().flatMap { index, match -> [SearchLine] in
       guard let first = match.sources.first else { return [] }
       let id = "synced-tab-\(index)"
-      let choices = match.sources.count > 1 || first.percent > 0
-      let line = act(id, .sync, match.title, detail: match.where) {
-        if choices { expanded = expanded == match.url ? nil : match.url } else { browser.openSyncedTab(match, source: first) }
+      let choices = match.sources.count > 1
+      let detail = match.offline ? "\(strings.t("sync.status.offline")) · \(match.where)" : match.where
+      let line = act(id, .sync, match.title, detail: detail) {
+        if choices { expanded = expanded == match.url ? nil : match.url } else { browser.reviewHandoff(space: match.spaceId, device: first.deviceId, url: first.url) }
       }
       return [line] + (choices && expanded == match.url ? sourceLines(match, id: id) : [])
     }
@@ -411,14 +412,10 @@ struct SearchCard: View {
   }
 
   private func sourceLines(_ match: SyncedTabMatch, id: String) -> [SearchLine] {
-    match.sources.enumerated().flatMap { offset, source -> [SearchLine] in
-      let id = "\(id)-\(offset)"
-      let line = act(id, .link, strings.t("search.openSynced", ["device": source.name]), detail: source.age) {
-        browser.openSyncedTab(match, source: source)
+    match.sources.enumerated().map { offset, source in
+      act("\(id)-\(offset)", .link, strings.t("search.openSynced", ["device": source.name]), detail: source.age) {
+        browser.reviewHandoff(space: match.spaceId, device: source.deviceId, url: source.url)
       }
-      guard source.percent > 0 else { return [line] }
-      let resume = strings.t("search.resumeSynced", ["percent": String(source.percent)])
-      return [line, act("\(id)-resume", .reader, resume, detail: source.name) { browser.openSyncedTab(match, source: source, resume: true) }]
     }
   }
 

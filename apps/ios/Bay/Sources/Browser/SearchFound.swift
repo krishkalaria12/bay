@@ -26,6 +26,8 @@ final class SearchFound {
     let page: String?
     /// Private tabs are found once Private is unlocked.
     let locked: Bool
+    let space: String
+    let sync: SyncView?
   }
 
   private var last: (question: Question, answer: Answer)?

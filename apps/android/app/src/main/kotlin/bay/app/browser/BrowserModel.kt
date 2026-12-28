@@ -178,6 +178,7 @@ class BrowserModel(internal val context: Context, val app: AppModel, internal va
     var zoom by mutableStateOf<Zoom?>(null)
         internal set
 
+    internal var handoff by mutableStateOf<bay.core.HandoffOffer?>(null)
     var toast by mutableStateOf<ToastMessage?>(null)
         internal set
     var topNote by mutableStateOf<TopNote?>(null)

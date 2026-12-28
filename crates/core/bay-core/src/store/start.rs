@@ -18,6 +18,7 @@ const STILL_OPEN_MS: i64 = 24 * 60 * 60 * 1000;
 /// The pages open on another device.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct DevicePages {
+    pub seen_ms: i64,
     pub device_id: String,
     pub name: String,
     /// The one used last first.
@@ -49,7 +50,10 @@ pub fn device_pages(sync: SyncView, now: i64, limit: u32) -> Vec<DevicePages> {
 
 fn recent_tabs(device: RemoteTabs, since: i64, limit: usize) -> Option<(i64, DevicePages)> {
     // A tab that never said when it was used was open when the device was last seen.
-    let seen = device.last_seen_ms;
+    let seen = device.last_seen_ms.min(since + STILL_OPEN_MS);
+    if seen <= 0 || seen < since {
+        return None;
+    }
     let used = |tab: &RemoteTab| {
         if tab.active_ms > 0 {
             tab.active_ms
@@ -60,11 +64,14 @@ fn recent_tabs(device: RemoteTabs, since: i64, limit: usize) -> Option<(i64, Dev
     let mut pages = device.tabs;
     pages.retain(|tab| used(tab) >= since && is_web_url(&tab.url));
     pages.sort_by_key(|tab| std::cmp::Reverse(used(tab)));
+    let mut urls = HashSet::new();
+    pages.retain(|page| urls.insert(crate::sync::tab_search::tab_identity(&page.url)));
     pages.truncate(limit);
     let last = seen.max(used(pages.first()?));
     Some((
         last,
         DevicePages {
+            seen_ms: seen,
             device_id: device.device_id,
             name: device.name,
             pages,
@@ -324,6 +331,18 @@ mod tests {
         assert_eq!(names, ["MacBook", "Tablet"]);
         let pages: Vec<&str> = found[0].pages.iter().map(|tab| tab.url.as_str()).collect();
         assert_eq!(pages, ["https://c.example/", "https://b.example/"]);
+        assert_eq!(found[0].seen_ms, now - HOUR);
+        sync.remote_tabs
+            .push(device("Desktop", now, &[("https://d.example/", now)]));
+        assert_eq!(device_pages(sync.clone(), now, 3).len(), 3);
+        sync.remote_tabs.truncate(2);
+        let one = device_pages(sync.clone(), now, 3);
+        assert_eq!(one.len(), 1);
+        assert_eq!(one[0].name, "Tablet");
+        sync.remote_tabs.clear();
+        assert!(device_pages(sync.clone(), now, 3).is_empty());
+        sync.remote_tabs
+            .push(device("Desktop", now, &[("https://d.example/", now)]));
         sync.types.tabs = false;
         assert!(device_pages(sync.clone(), now, 2).is_empty());
         sync.types.tabs = true;

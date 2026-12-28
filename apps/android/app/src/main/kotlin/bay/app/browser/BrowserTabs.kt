@@ -129,21 +129,6 @@ internal fun BrowserModel.didSelectTab() {
     refreshMounted()
 }
 
-/** A peer can leave while its choices are expanded. Recheck the active space before opening. */
-internal fun BrowserModel.openSyncedTab(match: bay.core.SyncedTabMatch, source: bay.core.SyncedTabSource, resume: Boolean = false): bay.core.SyncedTabSource? {
-    val current = app.syncedTabMatches(match.url).firstOrNull { it.url == match.url }
-        ?.sources?.firstOrNull { it.deviceId == source.deviceId } ?: return null
-    val blank = activeTab?.takeIf { !it.private && it.url.isEmpty() }?.id
-    val tab = BrowserModel.blankTab(app.activeSpaceId, match.url)
-    leaveCurrentTab()
-    if (!app.dispatch(Action.NewTab(tab, false))) return null
-    if (resume) app.reading.resumeSynced(tab.spaceId, tab.id, tab.url, tab.private, current.percent)
-    blank?.let(::close)
-    didSelectTab()
-    app.telemetry.browserAction(bay.core.BrowserAction.REMOTE_TAB_OPENED, AppModel.now())
-    return current
-}
-
 /** New links only. Restores, duplicates, same-tab loads and live preview promotions retain their own session. */
 internal fun BrowserModel.openPageLink(
     url: String, opener: BrowserTab?, route: Boolean = true, destination: String? = null,

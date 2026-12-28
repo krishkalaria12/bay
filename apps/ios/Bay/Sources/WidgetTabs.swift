@@ -6,10 +6,11 @@ extension AppModel {
   func publishWidgetTabs(_ strings: Strings, afterUnlock: Bool = false) {
     guard UIApplication.shared.isProtectedDataAvailable, let file = TabSnapshot.file else { return }
     let current = leavingSync ? nil : sync.widgetGroups(nowMs: Self.now())
+    let prefix = syncView.status == .offline ? "\(strings.t("sync.status.offline")) · " : ""
     let groups = current?.compactMap { group -> TabSnapshot.Group? in
       guard let space = spaces.first(where: { $0.id == group.spaceId }) else { return nil }
       return .init(
-        id: group.key, label: "\(group.device) · \(spaceName(space, strings))",
+        id: group.key, label: "\(prefix)\(group.device) · \(spaceName(space, strings))",
         seen: Date(timeIntervalSince1970: Double(group.seenMs) / 1000),
         rows: group.rows.map { row in
           .init(id: row.key, title: row.title, detail: row.percent > 0
@@ -49,11 +50,11 @@ extension BrowserModel {
     guard value == "bay://downloads" || value.hasPrefix(prefix) else { return false }
     guard !protectingPrivateInput else { return true }
     guard UIApplication.shared.isProtectedDataAvailable else {
-      if value != "bay://downloads" { app.telemetry.featureOutcome("widget_open_result", "locked") }
+      if value != "bay://downloads" { handoffFailed(widget: true, locked: true) }
       return true
     }
     settings.close()
-    overlay = .none
+    if value == "bay://downloads" { overlay = .none }
     drawerOpen = false
     panel = nil
     link = nil
@@ -66,17 +67,11 @@ extension BrowserModel {
     if key == "refresh" { app.syncNow() }
     if !app.leavingSync, key.utf8.count == 64, let target = app.sync.resolveWidgetTab(key: key, nowMs: AppModel.now()),
        let source = target.tab.sources.first {
-      switchSpace(target.spaceId)
-      if app.activeSpaceId == target.spaceId,
-         let current = openSyncedTab(target.tab, source: source, resume: true) {
-        app.telemetry.featureOutcome("widget_open_result", current.percent > 0 ? "resumed" : "opened")
-        return true
-      }
+      reviewHandoff(space: target.spaceId, device: source.deviceId, url: source.url, widgetKey: key)
+      return true
     }
-    if key == "locked" {
-      app.telemetry.featureOutcome("widget_open_result", "locked")
-    } else if !["refresh", "enable", "devices"].contains(key) {
-      app.telemetry.featureOutcome("widget_open_result", "stale")
+    if !["refresh", "enable", "devices"].contains(key) {
+      handoffFailed(widget: true, locked: key == "locked")
     }
     settings.open(at: [.sync])
     return true

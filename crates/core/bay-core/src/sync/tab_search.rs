@@ -31,6 +31,8 @@ pub struct RemoteTabs {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SyncedTabSource {
+    pub url: String,
+    pub seen_ms: i64,
     pub device_id: String,
     pub name: String,
     pub active_ms: i64,
@@ -39,6 +41,8 @@ pub struct SyncedTabSource {
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct SyncedTabMatch {
+    pub space_id: String,
+    pub offline: bool,
     pub url: String,
     pub title: String,
     pub sources: Vec<SyncedTabSource>,
@@ -150,11 +154,42 @@ pub fn tab_matches(
     results
 }
 
-pub(super) fn grouped_tabs(
+/// Comparable page identity across devices and local duplicate review. Keep queries and fragments.
+pub fn tab_identity(address: &str) -> Option<String> {
+    url::Url::parse(address).ok().map(Into::into)
+}
+
+pub fn space_matches(
     devices: &[RemoteTabs],
+    space: &str,
+    query: &str,
     now_ms: i64,
     reading: bool,
+    offline: bool,
 ) -> Vec<SyncedTabMatch> {
+    let mut rows = tab_matches(devices, query, now_ms, reading);
+    for row in &mut rows {
+        row.space_id = space.into();
+        row.offline = offline;
+    }
+    rows
+}
+
+/// Keep Start compact. The full menu remains available for older snapshots and additional devices.
+pub fn start_preview(
+    devices: &[RemoteTabs],
+    now: i64,
+    reading: bool,
+) -> (Vec<SyncedTabMatch>, bool) {
+    let mut rows = grouped_tabs(devices, now, reading);
+    rows.sort_by_key(|row| Reverse(row.sources[0].active_ms));
+    let more = rows.len() > 1 || rows.first().is_some_and(|row| row.sources.len() > 1);
+    rows.truncate(1);
+    rows.retain(|row| now.saturating_sub(row.sources[0].active_ms) <= 86_400_000);
+    (rows, more)
+}
+
+pub fn grouped_tabs(devices: &[RemoteTabs], now_ms: i64, reading: bool) -> Vec<SyncedTabMatch> {
     let mut groups: IndexMap<String, SyncedTabMatch> = IndexMap::new();
     for device in devices {
         if device.last_seen_ms <= 0
@@ -164,20 +199,28 @@ pub(super) fn grouped_tabs(
             continue;
         }
         for tab in &device.tabs {
-            let Ok(url) = url::Url::parse(&tab.url) else {
+            let Some(url) = tab_identity(&tab.url) else {
                 continue;
             };
-            let group = groups.entry(url.into()).or_insert_with(|| SyncedTabMatch {
+            let group = groups.entry(url).or_insert_with(|| SyncedTabMatch {
+                space_id: String::new(),
+                offline: false,
                 url: tab.url.clone(),
                 title: tab.title.clone(),
                 sources: Vec::new(),
             });
             let active_ms = tab.active_ms.clamp(0, now_ms.max(0));
             let source = SyncedTabSource {
+                url: tab.url.clone(),
+                seen_ms: device.last_seen_ms.min(now_ms),
                 device_id: device.device_id.clone(),
                 name: device.name.clone(),
                 active_ms,
-                percent: if reading { tab.percent } else { 0 },
+                percent: if reading && (1..=98).contains(&tab.percent) {
+                    tab.percent
+                } else {
+                    0
+                },
             };
             if group.sources.iter().all(|s| active_ms > s.active_ms) {
                 group.title.clone_from(&tab.title);
@@ -240,6 +283,120 @@ mod tests {
             })));
         }
         doc
+    }
+
+    #[test]
+    fn handoff_switches_without_navigation_and_only_resumes_into_a_fresh_tab() {
+        use crate::reading::ReadingProgress;
+        use crate::store::{
+            Action,
+            model::{create_tab, initial_browser_data},
+            reduce,
+        };
+        use crate::sync::handoff::{HandoffChoice, HandoffOffer};
+        let url = "https://example.test/?account=1#chapter";
+        let mut doc = linked();
+        doc.scopes["p:main"].records["tabs:mac"].v =
+            Some(json!({"tabs":[tab_record(url,"Page", NOW, 62)]}));
+        let mut data = initial_browser_data(
+            create_tab("blank", NOW, "", false, "home"),
+            Default::default(),
+        );
+        data.active_space_id = "home".into();
+        data.spaces[0].id = "home".into();
+        data.tabs.extend([
+            create_tab(
+                "query",
+                NOW,
+                "https://example.test/?account=2#chapter",
+                false,
+                "home",
+            ),
+            create_tab(
+                "fragment",
+                NOW,
+                "https://example.test/?account=1#other",
+                false,
+                "home",
+            ),
+            create_tab("work", NOW, url, false, "work"),
+            create_tab("private", NOW, url, true, "home"),
+        ]);
+        let review =
+            |data: &_, doc: &_| HandoffOffer::review(data, doc, "home", "mac", url, NOW, true);
+        let before = review(&data, &doc).unwrap();
+        assert!(before.local_id.is_none());
+        assert!(
+            before
+                .action(&before, HandoffChoice::SwitchLocal, "new", NOW)
+                .is_none()
+        );
+        data.tabs.push(create_tab("local", NOW, url, false, "home"));
+        let offer = review(&data, &doc).unwrap();
+        assert!(
+            before
+                .action(&offer, HandoffChoice::FromStart, "new", NOW)
+                .is_none()
+        );
+        let reading = ReadingProgress::new(String::new());
+        reading.resume_synced("home", "local", url, false, 80);
+        let count = data.tabs.len();
+        for at in 1..=3 {
+            let current = review(&data, &doc).unwrap();
+            let action = offer
+                .action(&current, HandoffChoice::SwitchLocal, "new", NOW + at)
+                .unwrap();
+            assert!(matches!(action, Action::ActivateTab { .. }));
+            data = reduce(&data, &action).unwrap();
+            assert_eq!(data.active_tab_id, "local");
+            assert_eq!(data.tabs.len(), count);
+        }
+        let fresh = review(&data, &doc).unwrap();
+        let copy = fresh
+            .action(&fresh, HandoffChoice::FromStart, "copy", NOW)
+            .unwrap();
+        let copied = reduce(&data, &copy).unwrap();
+        assert_eq!(copied.tabs.len(), count + 1);
+        assert_eq!(copied.active_tab_id, "copy");
+        assert_eq!(reading.percent("copy", url, false, true), 0);
+        let resumed = fresh
+            .action(&fresh, HandoffChoice::Resume, "new", NOW)
+            .unwrap();
+        let resumed = reduce(&data, &resumed).unwrap();
+        reading.resume_synced(
+            "home",
+            &resumed.active_tab_id,
+            url,
+            false,
+            fresh.source.percent,
+        );
+        assert_eq!(reading.percent("local", url, false, true), 80);
+        assert_eq!(reading.percent("new", url, false, true), 62);
+
+        let disabled = HandoffOffer::review(&data, &doc, "home", "mac", url, NOW, false).unwrap();
+        assert_eq!(disabled.source.percent, 0);
+        assert!(
+            fresh
+                .action(&disabled, HandoffChoice::Resume, "new", NOW)
+                .is_none()
+        );
+        data.active_space_id = "elsewhere".into();
+        let moved = review(&data, &doc).unwrap();
+        assert!(
+            fresh
+                .action(&moved, HandoffChoice::FromStart, "new", NOW)
+                .is_none()
+        );
+        data.private.showing = true;
+        assert!(review(&data, &doc).is_none());
+        data.private.showing = false;
+        doc.scopes["app"].records["dev:mac"].v = None;
+        assert!(review(&data, &doc).is_none());
+        assert!(
+            data.tabs
+                .iter()
+                .any(|tab| tab.id == "blank" && tab.url.is_empty())
+        );
     }
 
     #[test]

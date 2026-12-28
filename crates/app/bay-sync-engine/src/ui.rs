@@ -1,7 +1,7 @@
-//! What Settings › Sync, its sheets and the tab menu say (Sync.tsx, SyncSheets.tsx, sync/menu.ts, RecoveryKit.swift):
+//! What Settings › Sync, its sheets and the recovery kit say (Sync.tsx, SyncSheets.tsx, RecoveryKit.swift):
 //! the words, worked out here so the app only draws them.
 
-use crate::engine::{Found, PhraseOutcome, RemoteTabs, SyncStatus};
+use crate::engine::{Found, PhraseOutcome, SyncStatus};
 
 /// The status line under Sync (statusLine); `ago` says how long ago a time was.
 pub fn status_line(
@@ -102,84 +102,4 @@ pub fn kit_text(words: &[String], date: &str, device: &str) -> String {
         String::new(),
     ]);
     lines.join("\n")
-}
-
-/// What kind of device a name says ("Ada’s MacBook Pro" → "MacBook Pro"), or the name (deviceKind).
-pub fn device_kind(name: &str) -> String {
-    let kind = ["’s ", "'s "]
-        .iter()
-        .find_map(|mark| {
-            name.split_once(mark)
-                .map(|(_, rest)| rest.trim().to_owned())
-        })
-        .filter(|kind| !kind.is_empty());
-    kind.unwrap_or_else(|| name.to_owned())
-}
-
-/// A line of the tab menu's synced devices item (syncedDevicesMenuItem).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct MenuLine {
-    pub id: String,
-    pub title: String,
-    pub symbol: Option<&'static str>,
-    pub enabled: bool,
-    pub children: Vec<MenuLine>,
-}
-
-fn line(id: String, title: String) -> MenuLine {
-    MenuLine {
-        id,
-        title,
-        symbol: None,
-        enabled: true,
-        children: Vec::new(),
-    }
-}
-
-/// The tab menu's item for the other devices' tabs in a space; None when there are none.
-pub fn synced_devices_menu(devices: &[RemoteTabs]) -> Option<MenuLine> {
-    let tabs = |d: &RemoteTabs| {
-        let mut out = vec![MenuLine {
-            enabled: false,
-            ..line("synced-header".into(), "Recent Tabs".into())
-        }];
-        out.extend(d.tabs.iter().enumerate().map(|(i, t)| {
-            let title = if t.title.is_empty() { &t.url } else { &t.title };
-            line(format!("synced:{}:{i}", d.device_id), title.clone())
-        }));
-        out
-    };
-    let item = match devices {
-        [] => return None,
-        [d] => MenuLine {
-            symbol: Some("macbook.and.iphone"),
-            children: tabs(d),
-            ..line(
-                "synced".into(),
-                format!("Your {} Tabs", device_kind(&d.name)),
-            )
-        },
-        _ => MenuLine {
-            symbol: Some("macbook.and.iphone"),
-            children: devices
-                .iter()
-                .map(|d| MenuLine {
-                    symbol: Some("laptopcomputer"),
-                    children: tabs(d),
-                    ..line(format!("device:{}", d.device_id), d.name.clone())
-                })
-                .collect(),
-            ..line("synced".into(), "Your Devices".into())
-        },
-    };
-    Some(item)
-}
-
-/// The address a synced tab menu choice opens (openSyncedTab); None for a choice that isn't one.
-pub fn synced_tab_url(choice: &str, devices: &[RemoteTabs]) -> Option<String> {
-    let rest = choice.strip_prefix("synced:")?;
-    let (device, index) = rest.rsplit_once(':')?;
-    let index: usize = index.parse().ok()?;
-    let d = devices.iter().find(|d| d.device_id == device)?;
-    Some(d.tabs.get(index)?.url.clone())
 }

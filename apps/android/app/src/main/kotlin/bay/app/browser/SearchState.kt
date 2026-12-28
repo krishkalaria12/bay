@@ -130,7 +130,7 @@ internal class SearchState(
 
     /** Finding reads the whole store, so what was found is kept until something it depends on changes. */
     private fun found(): SearchFound {
-        val question = listOf(session, text, site, suppressed, clearing != null, remote.items, siteResults.items, pageUnder?.url, app.activeSpaceId, browser.locked)
+        val question = listOf(session, text, site, suppressed, clearing != null, remote.items, siteResults.items, pageUnder?.url, app.activeSpaceId, browser.locked, if (privately) null else app.syncView)
         answer?.takeIf { asked == question }?.let { return it }
         asked = question
         return find().also { answer = it }
@@ -221,27 +221,22 @@ internal class SearchState(
         if (matches.isEmpty()) return emptyList()
         val lines = matches.flatMapIndexed { index, match ->
             val first = match.sources.first()
-            val choices = match.sources.size > 1 || first.percent > 0
+            val choices = match.sources.size > 1
             val id = "synced-tab-$index"
-            val line = SearchLine.Act(id, BayIcon.SYNC, match.title, match.where) {
-                if (choices) expanded = match.url.takeIf { it != expanded } else openSynced(match, 0)
+            val detail = if (match.offline) strings.t("sync.status.offline") + " · " + match.where else match.where
+            val line = SearchLine.Act(id, BayIcon.SYNC, match.title, detail) {
+                if (choices) expanded = match.url.takeIf { it != expanded } else browser.reviewHandoff(match.spaceId, first.deviceId, first.url)
             }
             listOf(line) + if (choices && expanded == match.url) sourceLines(match, id) else emptyList()
         }
         return lines + SearchLine.Label("synced-tabs", strings.t("search.otherDevices"))
     }
 
-    private fun sourceLines(match: SyncedTabMatch, tab: String): List<SearchLine> = match.sources.flatMapIndexed { index, source ->
-        val id = "$tab-$index"
-        listOfNotNull(
-            SearchLine.Act(id, BayIcon.LINK, strings.t("search.openSynced", mapOf("device" to source.name)), source.age) { openSynced(match, index) },
-            SearchLine.Act("$id-resume", BayIcon.READER, strings.t("search.resumeSynced", mapOf("percent" to "${source.percent}")), source.name) {
-                openSynced(match, index, resume = true)
-            }.takeIf { source.percent > 0 },
-        )
+    private fun sourceLines(match: SyncedTabMatch, tab: String): List<SearchLine> = match.sources.mapIndexed { index, source ->
+        SearchLine.Act("$tab-$index", BayIcon.LINK, strings.t("search.openSynced", mapOf("device" to source.name)), source.age) {
+            browser.reviewHandoff(match.spaceId, source.deviceId, source.url)
+        }
     }
-
-    private fun openSynced(match: SyncedTabMatch, source: Int, resume: Boolean = false) = browser.openSyncedTab(match, match.sources[source], resume)
 
     private fun clearLines(space: String) = listOf(
         SearchLine.Act("search-clear-cancel", BayIcon.BACK, strings.t("history.keep")) {
