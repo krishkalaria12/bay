@@ -125,8 +125,8 @@ void SyncHosts(NSString *userDataDir) {
     bool ours = [managed containsObject:name];
     if (!ours && [fm fileExistsAtPath:path]) continue;
     if (![[NSData dataWithContentsOfFile:path] isEqualToData:hosts[name]] &&
-        ![hosts[name] writeToFile:path options:NSDataWritingAtomic error:nil])
-      continue;
+        ![hosts[name] writeToFile:path options:NSDataWritingAtomic error:nil] && !ours)
+      continue;  // Ours keeps the manifest it has.
     [nowManaged addObject:name];
   }
   for (NSString *name in managed)
