@@ -59,7 +59,7 @@ char *bay_lists_add_custom(const BayLists *lists, const char *url, const char *t
 bool bay_lists_remove_custom(const BayLists *lists, const char *id);
 char *bay_lists_user_filters(const BayLists *lists);
 bool bay_lists_set_user_filters(const BayLists *lists, const char *text);
-// Writes settings.json. Blocks on the disk.
+// Writes settings.json. Blocks on the disk. False when it couldn't, or when the file there couldn't be read.
 bool bay_lists_save(const BayLists *lists);
 
 // `timing`: the host's request-filter timing, {"lookups", "averageLookupMicros", "maxLookupMicros"}, or null.
@@ -68,7 +68,8 @@ bool bay_lists_save(const BayLists *lists);
 // its "source" (bay_lists_built_report); null until then.
 char *bay_lists_stats(const BayLists *lists, const char *timing);
 // Settings › Privacy: {"enabled", "version", "lists": [{"id", "title", "category", "enabled", "defaultOn",
-// "filters"}], "allowedHosts", "allowedPages", "stats"}.
+// "filters"}], "allowedHosts", "allowedPages", "unreadable", "unsaved", "stats"}. unreadable: the saved settings
+// couldn't be read, so changes aren't saved. unsaved: the last save failed.
 char *bay_lists_state(const BayLists *lists, const char *timing);
 
 double bay_lists_first_update_seconds(void);

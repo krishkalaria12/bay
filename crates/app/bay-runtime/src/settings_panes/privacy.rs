@@ -74,6 +74,10 @@ pub struct Blocker {
     pub allowed_pages: Vec<String>,
     pub network_filters: u64,
     pub cosmetic_filters: u64,
+    /// What was saved couldn't be read: the blocker runs on its defaults, and changes last until Bay quits.
+    pub unreadable: bool,
+    /// The last change couldn't be saved.
+    pub unsaved: bool,
 }
 
 fn count(v: &Value, key: &str) -> u64 {
@@ -113,6 +117,8 @@ impl Blocker {
             allowed_pages: texts(v, "allowedPages"),
             network_filters: count(&stats, "networkFilters"),
             cosmetic_filters: count(&stats, "cosmeticFilters"),
+            unreadable: flag(v, "unreadable"),
+            unsaved: flag(v, "unsaved"),
         })
     }
 
@@ -574,6 +580,12 @@ mod tests {
         );
         assert!(b.footnote().contains("(1.2)"));
         assert!(Blocker::parse(&json!({"error": "x"})).is_none());
+        assert!(!b.unreadable, "an engine that doesn't say so read them");
+        assert!(
+            Blocker::parse(&json!({"unreadable": true}))
+                .unwrap()
+                .unreadable
+        );
     }
 
     #[test]

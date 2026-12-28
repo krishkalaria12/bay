@@ -129,6 +129,11 @@ fn strings(value: Option<&Value>) -> impl Iterator<Item = &str> {
 }
 
 impl Settings {
+    /// Whether `settings.json`'s text is a document `load` can read.
+    pub fn readable(text: &str) -> bool {
+        serde_json::from_str::<Value>(text).is_ok_and(|saved| saved.is_object())
+    }
+
     /// Settings from `settings.json`'s text, or the defaults when there is none (`None`) or it's unreadable: on, with
     /// the catalogue's default lists and the regional ones for `languages`. Saved lists the catalogue no longer has
     /// are dropped.

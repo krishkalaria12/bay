@@ -9,7 +9,8 @@
 //!
 //! Everything here blocks on the disk; the hosts call it off their main threads.
 
-use std::io;
+use std::fs::File;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, LazyLock};
 use std::time::UNIX_EPOCH;
@@ -83,12 +84,16 @@ pub fn list_path(directory: &Path, id: &str) -> PathBuf {
 }
 
 /// Writes through a temporary file beside `path`, so a reader (or a mapped engine) never sees a half-written file.
-fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
+pub(crate) fn write_atomically(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let mut draft = path.as_os_str().to_owned();
     draft.push(".tmp");
     let draft = PathBuf::from(draft);
-    std::fs::write(&draft, bytes)?;
-    std::fs::rename(&draft, path).inspect_err(|_| {
+    let written = File::create(&draft).and_then(|mut file| {
+        file.write_all(bytes)?;
+        file.sync_all()
+    });
+    let moved = written.and_then(|()| std::fs::rename(&draft, path));
+    moved.inspect_err(|_| {
         let _ = std::fs::remove_file(&draft);
     })
 }
