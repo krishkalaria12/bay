@@ -37,22 +37,30 @@ enum AskPage {
   }
 
   /// The page's text in parts the model can read, split between lines where it can be.
-  private static func parts(of text: String) -> [String] {
+  static func parts(of text: String) -> [String] {
     var parts: [String] = []
-    var current = ""
-    var length = 0
-    for line in text.split(separator: "\n", omittingEmptySubsequences: true) {
-      let piece = String(line.prefix(maxPageCharacters))
-      if length + piece.count + 1 > maxPageCharacters, !current.isEmpty {
-        parts.append(current)
-        if parts.count == maxPageParts { return parts }
-        current = ""
-        length = 0
+    let page = text.split(separator: "\n").joined(separator: "\n")
+    var start = page.startIndex
+    var remaining = page.count
+    while start < page.endIndex, parts.count < maxPageParts {
+      let limit = page.index(start, offsetBy: min(remaining, maxPageCharacters))
+      var end = limit
+      if limit < page.endIndex {
+        // Keep enough room for the tail when the page fits in the five-part budget.
+        let needed = max(0, remaining - (maxPageParts - parts.count - 1) * maxPageCharacters)
+        if needed < maxPageCharacters {
+          let earliest = page.index(start, offsetBy: max(1, needed) - 1)
+          let range = page[earliest..<limit]
+          if let boundary = range.lastIndex(of: "\n") ?? range.lastIndex(where: { ".!?。！？".contains($0) }) {
+            end = page.index(after: boundary)
+          }
+        }
       }
-      current += current.isEmpty ? piece : "\n" + piece
-      length += piece.count + 1
+      let part = page[start..<end]
+      parts.append(String(part))
+      remaining -= part.count
+      start = end
     }
-    if !current.isEmpty { parts.append(current) }
     return parts
   }
 
