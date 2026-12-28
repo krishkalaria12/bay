@@ -161,7 +161,7 @@ fn records(
                 base(key)
                     .as_ref()
                     .and_then(Record::of)
-                    .filter(|record| record.p == parent && valid_position(&record.pos))
+                    .filter(|record| record.p == parent)
                     .map(|record| record.pos)
             })
             .collect();
@@ -301,7 +301,7 @@ fn diff_records(
                 let parsed = Record::parse_str(raw);
                 let pos = parsed
                     .as_ref()
-                    .filter(|record| record.p == parent && valid_position(&record.pos))
+                    .filter(|record| record.p == parent)
                     .map(|record| record.pos.clone());
                 known_pos.push(pos);
                 base_entries.push(Some((idx, parsed)));
