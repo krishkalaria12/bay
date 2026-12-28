@@ -65,6 +65,7 @@ pub enum Reply {
     /// A tab's share went off SHARE_END_MS ago: it's over if it's still off.
     ShareEnded {
         tab_id: String,
+        generation: u64,
     },
     /// An open share picker's screens are due again.
     Sources {
@@ -106,8 +107,6 @@ pub struct Media {
     /// The popovers drawn now, and what the share bars and picker keep between draws.
     popovers: HashMap<popover::Kind, Entity<popover::MediaPopover>>,
     share_views: share::ShareViews,
-    /// Screen shares that ended a moment ago, waiting to see the capture stay off.
-    ending: HashSet<String>,
 }
 
 impl Media {
@@ -240,8 +239,8 @@ pub fn page_event(
         }
         "mediaAccess" => {
             let access: MediaAccess = serde_json::from_value(payload.clone()).unwrap_or_default();
-            if host.media.state.set_access(tab_id, access) {
-                share_capture_ended(host, tab_id, cx);
+            if let Some(generation) = host.media.state.set_access(tab_id, access) {
+                share_capture_ended(host, tab_id, generation, cx);
             }
         }
         _ => {}
@@ -317,11 +316,9 @@ fn resolve(host: &mut MediaContext, answer: Answer) {
 }
 
 /// The share's capture went off: it's over once it stays off (SHARE_END_MS).
-fn share_capture_ended(host: &mut MediaContext, tab_id: &str, cx: &mut App) {
-    if !host.media.ending.insert(tab_id.to_owned()) {
-        return;
-    }
+fn share_capture_ended(host: &mut MediaContext, tab_id: &str, generation: u64, cx: &mut App) {
     let reply = Reply::ShareEnded {
+        generation,
         tab_id: tab_id.to_owned(),
     };
     later(host, bay_runtime::media::SHARE_END_MS, reply, cx);
@@ -380,10 +377,8 @@ pub fn reply(host: &mut MediaContext, reply: Reply, cx: &mut App) {
                 .casts
                 .watch_answered(&profile, ok, host.store.now());
         }
-        Reply::ShareEnded { tab_id } => {
-            host.media.ending.remove(&tab_id);
-            let capturing = host.media.state.capturing_screen(&tab_id);
-            host.media.state.shares.ended(&tab_id, capturing);
+        Reply::ShareEnded { tab_id, generation } => {
+            host.media.state.finish_gap(&tab_id, generation);
         }
         Reply::Sources { tab_id, request_id } => {
             // The request was answered between two reads: there is no picker to tell.
@@ -500,6 +495,10 @@ pub fn follow(host: &mut MediaContext) {
             .is_some_and(|l| l.window_id == *window_id),
     });
     let windows = &host.store.windows;
+    frames::forget_closed(
+        |w| windows.contains_key(w),
+        |t| state.sessions.contains_key(t),
+    );
     host.media.player.retain(|w, _| windows.contains_key(w));
     let moved: Vec<(String, String)> = host
         .media
