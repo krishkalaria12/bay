@@ -659,8 +659,7 @@ fn save(pages: &dyn CapturePages, tab_id: &str, cx: &mut App) {
     saved_toast(cx, &window, saved, "Saved Capture");
 }
 
-/// Keeps a picture in the Library: a copy outside the temporary captures (saveMedia). Its media, or None in a private
-/// window or when the Library couldn't take it.
+/// Keeps a copy outside temporary captures. Returns None for private windows or if the Library can't save it.
 fn keep_in_library(
     pages: &dyn CapturePages,
     tab_id: &str,

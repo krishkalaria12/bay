@@ -325,7 +325,7 @@ impl LibraryData {
         true
     }
 
-    /// Adds an image the Library now keeps (saveMedia), newest first in its lists.
+    /// Adds an image the Library now keeps, newest first in its lists.
     pub fn add_media(&mut self, media: LibraryMedia) {
         self.media.insert(media.id.clone(), media);
     }
