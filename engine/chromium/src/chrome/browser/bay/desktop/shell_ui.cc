@@ -338,7 +338,7 @@ ShellFilePickerRequest LocalFileGrantRequest(const std::string& root,
         return pin ? base::WriteJson(base::DictValue().Set("value",
                                                            std::move(*pin)))
                          .value_or("{\"value\":null}")
-                   : Success(std::nullopt);
+                   : Failure("grant_failed", "The permission couldn’t be saved");
       },
       root);
   return request;
@@ -353,7 +353,7 @@ ShellFilePickerRequest SharedFolderRequest() {
     return folder ? base::WriteJson(base::DictValue().Set(
                                         "value", std::move(*folder)))
                         .value_or("{\"value\":null}")
-                  : Success(std::nullopt);
+                  : Failure("grant_failed", "The permission couldn’t be saved");
   });
   return request;
 }

@@ -170,6 +170,7 @@ source_set("impl") {
       "content_blocker.h",
       "content_blocker_rules.cc",
       "content_blocker_rules.h",
+      "grants_file.h",
       "local_files.cc",
       "local_files.h",
       "shell_menu_keys.cc",
@@ -627,13 +628,18 @@ if (is_linux) {
 if (is_win || is_linux) {
   test("local_files_unittests") {
     sources = [
+      "grants_file.h",
       "local_files.cc",
       "local_files.h",
       "local_files_unittest.cc",
+      "shared_folders.cc",
+      "shared_folders.h",
+      "shared_folders_unittest.cc",
     ]
     deps = [
       "//base",
       "//base/test:run_all_unittests",
+      "//base/test:test_support",
       "//chrome/common:constants",
       "//net",
       "//testing/gtest",
