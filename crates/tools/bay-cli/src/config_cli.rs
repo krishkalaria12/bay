@@ -584,9 +584,6 @@ fn update_session_doc(
 }
 
 fn ensure_object<'a>(doc: &'a mut Value, key: &str) -> &'a mut Map<String, Value> {
-    if !doc.is_object() {
-        *doc = json!({});
-    }
     let obj = doc.as_object_mut().expect("object");
     if !obj.get(key).is_some_and(Value::is_object) {
         obj.insert(key.to_owned(), Value::Object(Map::new()));
