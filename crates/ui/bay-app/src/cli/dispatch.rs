@@ -1376,6 +1376,23 @@ fn dispatch_extension_uninstall(ctx: DispatchContext, shell: Entity<Shell>, cx: 
     });
 }
 
+fn media_target<'a>(
+    store: &bay_state::Browser,
+    tab_id: &str,
+    live: Option<&'a crate::app::Live>,
+) -> Result<&'a crate::app::Live, ControlError> {
+    if !store
+        .tabs
+        .get(tab_id)
+        .is_some_and(|t| is_public_tab(store, t))
+    {
+        return Err(ControlError::bad_request(format!(
+            "No non-private tab '{tab_id}' exists."
+        )));
+    }
+    live.ok_or_else(|| ControlError::refused("The tab isn’t loaded."))
+}
+
 fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
     match ctx.method.as_str() {
         "media.list" => {
@@ -1413,20 +1430,9 @@ fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                 .and_then(Value::as_f64)
                 .unwrap_or(0.0);
             let sh = shell.read(cx);
-            if !sh
-                .store
-                .tabs
-                .get(tab_id)
-                .is_some_and(|t| is_public_tab(&sh.store, t))
-            {
-                ctx.err(ControlError::bad_request(format!(
-                    "No non-private tab '{tab_id}' exists."
-                )));
-                return;
-            }
-            let Some(live) = sh.live(tab_id) else {
-                ctx.err(ControlError::failed("Tab has no active web view."));
-                return;
+            let live = match media_target(&sh.store, tab_id, sh.live(tab_id)) {
+                Ok(live) => live,
+                Err(error) => return ctx.err(error),
             };
             bay_platform::media::command(live.page(), action, seconds);
             ctx.note_tabs([tab_id.to_owned()], cx);
@@ -1469,22 +1475,10 @@ fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                 ));
                 return;
             }
-            {
-                let sh = shell.read(cx);
-                if !sh
-                    .store
-                    .tabs
-                    .get(&tab_id)
-                    .is_some_and(|t| is_public_tab(&sh.store, t))
-                {
-                    ctx.err(ControlError::bad_request(format!(
-                        "No non-private tab '{tab_id}' exists."
-                    )));
-                    return;
-                }
-            }
-            let Some(live) = shell.read(cx).live(&tab_id) else {
-                return ctx.err(ControlError::refused("The tab isn’t loaded."));
+            let sh = shell.read(cx);
+            let live = match media_target(&sh.store, &tab_id, sh.live(&tab_id)) {
+                Ok(live) => live,
+                Err(error) => return ctx.err(error),
             };
             match mode {
                 "enter" => {
@@ -1674,10 +1668,14 @@ fn rename_needed(data: &LibraryData, id: &str, title: &str) -> Result<bool, Cont
     Ok(easel.title != title.trim())
 }
 
-fn saved_easel(cx: &App, id: &str, committed: bool) -> Result<Value, ControlError> {
-    let easel = bay_library::library::state(cx)
+fn saved_easel(
+    data: Option<&LibraryData>,
+    id: &str,
+    committed: bool,
+) -> Result<Value, ControlError> {
+    let easel = data
         .filter(|_| committed)
-        .and_then(|st| st.data.easels.get(id))
+        .and_then(|data| data.easels.get(id))
         .ok_or_else(|| ControlError::failed("Couldn’t save the Easel."))?;
     Ok(json!({"id":id,"title":easel.title,"spaceId":easel.space_id,"url":easel_url(id)}))
 }
@@ -1731,7 +1729,11 @@ fn dispatch_easels(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                 data.create_easel(id.clone(), &space_id, &title, now);
                 true
             });
-            let created = match saved_easel(cx, &id, committed) {
+            let created = match saved_easel(
+                bay_library::library::state(cx).map(|st| &*st.data),
+                &id,
+                committed,
+            ) {
                 Ok(easel) => easel,
                 Err(error) => return ctx.err(error),
             };
@@ -1799,7 +1801,14 @@ fn dispatch_easels(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
                 )
                 .is_some()
             });
-            ctx.complete(saved_easel(cx, &new_id, committed).map(|easel| json!({"easel":easel})));
+            ctx.complete(
+                saved_easel(
+                    bay_library::library::state(cx).map(|st| &*st.data),
+                    &new_id,
+                    committed,
+                )
+                .map(|easel| json!({"easel":easel})),
+            );
         }
         "easels.delete" => {
             let Some(id) = str_opt(&ctx.params, "id").map(str::to_owned) else {
@@ -1827,6 +1836,15 @@ fn dispatch_easels(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
         }
         _ => ctx.err(ControlError::unknown_method(&ctx.method)),
     }
+}
+
+fn live_folder(params: &Value) -> Result<&str, ControlError> {
+    let id = str_opt(params, "folderId")
+        .ok_or_else(|| ControlError::bad_request("Parameter 'folderId' is required."))?;
+    if bay_live_ui::folder_name(id).is_none() {
+        return Err(ControlError::bad_request("No such folder."));
+    }
+    Ok(id)
 }
 
 fn dispatch_live(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
@@ -1908,38 +1926,25 @@ fn dispatch_live(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
             }
         }
         "live.rename" => {
-            let (Some(fid), Some(name)) = (
-                str_opt(&ctx.params, "folderId"),
-                str_opt(&ctx.params, "name"),
-            ) else {
-                ctx.err(ControlError::bad_request(
-                    "live.rename requires folderId and name.",
-                ));
-                return;
+            let fid = match live_folder(&ctx.params) {
+                Ok(id) => id,
+                Err(error) => return ctx.err(error),
             };
-            if name.trim().is_empty() {
+            let Some(name) = str_opt(&ctx.params, "name").filter(|s| !s.trim().is_empty()) else {
                 return ctx.err(ControlError::bad_request("Enter a folder name."));
-            }
+            };
             let wid =
                 resolve_public_window(&shell.read(cx).store, str_opt(&ctx.params, "windowId"))
                     .unwrap_or_default();
-            if bay_live_ui::folder_name(fid).is_none() {
-                return ctx.err(ControlError::bad_request("No such folder."));
-            }
             let host = bay_live_ui::host(cx);
             bay_live_ui::rename_folder(&host, &wid, fid, name, cx);
             ctx.ok(json!({ "ok": true, "folderId": fid }));
         }
         "live.delete" => {
-            let Some(fid) = str_opt(&ctx.params, "folderId") else {
-                ctx.err(ControlError::bad_request(
-                    "Parameter 'folderId' is required.",
-                ));
-                return;
+            let fid = match live_folder(&ctx.params) {
+                Ok(id) => id,
+                Err(error) => return ctx.err(error),
             };
-            if bay_live_ui::folder_name(fid).is_none() {
-                return ctx.err(ControlError::bad_request("No such folder."));
-            }
             let host = bay_live_ui::host(cx);
             bay_live_ui::delete_folder(&host, fid, cx);
             ctx.ok(json!({ "deleted": true, "folderId": fid }));
@@ -2109,6 +2114,17 @@ mod tests {
     }
 
     #[test]
+    fn unloaded_public_tabs_and_stale_folders_refuse_commands() {
+        let mut b = bay_state::Browser::new(bay_state::store::resolve_typed, || 1.);
+        let window = b.create_window(Default::default());
+        let tab = b.new_tab(&window, Default::default()).unwrap();
+        assert!(is_public_tab(&b, &b.tabs[&tab]));
+        assert!(media_target(&b, &tab, None).is_err());
+        assert!(live_folder(&json!({"folderId":"gone","name":"New"})).is_err());
+        assert!(live_folder(&json!({"folderId":"gone"})).is_err());
+    }
+
+    #[test]
     fn summaries_omit_unavailable_counts() {
         let list = json!({"passwords":[{},{}]});
         assert_eq!(password_summary(&list, None).unwrap(), json!({"count":2}));
@@ -2138,6 +2154,11 @@ mod tests {
             .unwrap();
         assert_ne!(a, copy);
         assert_eq!(data.easels.len(), 2);
+        for id in [&a, &copy] {
+            assert!(saved_easel(Some(&data), id, false).is_err());
+            assert!(saved_easel(None, id, true).is_err());
+            assert_eq!(saved_easel(Some(&data), id, true).unwrap()["id"], *id);
+        }
         assert!(!rename_needed(&data, &a, " A ").unwrap());
         assert!(rename_needed(&data, &a, " ").is_err());
         assert!(rename_needed(&data, "gone", "A").is_err());
