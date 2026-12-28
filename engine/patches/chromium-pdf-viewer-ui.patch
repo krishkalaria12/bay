@@ -772,7 +772,7 @@ index ad7fdd571..2c7c7c67b 100644
 +<div id="grip" @pointerdown="${this.onGripPointerdown_}"
 +    @pointermove="${this.onGripPointermove_}"
 +    @pointerup="${this.onGripPointerup_}"
-+    @pointercancel="${this.onGripPointerup_}">
++    @pointercancel="${this.onGripPointercancel_}">
 +  ${BAY_ICONS.grip}
 +</div>
  <ink-brush-selector .currentType="${this.currentType}"
@@ -782,7 +782,7 @@ diff --git a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts b/chrome
 index 333e50f84..8a0498eb6 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
-@@ -32,8 +32,78 @@ export class ViewerSidePanelElement extends ViewerSidePanelElementBase {
+@@ -32,8 +32,82 @@ export class ViewerSidePanelElement extends ViewerSidePanelElementBase {
    protected shouldShowBrushOptions_(): boolean {
      return this.currentType !== AnnotationBrushType.ERASER;
    }
@@ -828,6 +828,10 @@ index 333e50f84..8a0498eb6 100644
 +    panelOffset.x = e.clientX - this.drag_.x;
 +    panelOffset.y = e.clientY - this.drag_.y;
 +    this.applyOffset_();
++  }
++
++  protected onGripPointercancel_(e: PointerEvent) {
++    this.onGripPointerup_(e);
 +  }
 +
 +  protected onGripPointerup_(e: PointerEvent) {
