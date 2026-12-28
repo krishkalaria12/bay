@@ -1099,7 +1099,7 @@ pub fn select_item(plugin: &str, view: &str, item: &str, cx: &mut App) {
     };
     let args = json!({ "item": item });
     cx.spawn(async move |cx| {
-        if with_live(&plugin, generation, |_| ()).is_none() {
+        if !current(&plugin, generation) {
             return;
         }
         if let Err(error) = run_in_plugin(&plugin, "item", &view, args, RUN_MS, true, cx).await {
