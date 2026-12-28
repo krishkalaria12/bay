@@ -258,7 +258,7 @@ pub fn valid_item_id(id: &str) -> bool {
 }
 
 /// A symbol's name, as the app's icons take them ("hand.wave", "tray.full").
-fn valid_icon(icon: &str) -> bool {
+pub(crate) fn valid_icon(icon: &str) -> bool {
     (1..=60).contains(&icon.len())
         && icon
             .bytes()
