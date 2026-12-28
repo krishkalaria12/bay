@@ -77,7 +77,6 @@ jobs:
               - "packages/mobile-pagescripts/**"
               - "packages/chromium/scripts/**"
               - "apps/**"
-              - "tools/**"
               - ".githooks/**"
               - "scripts/**"
               - ".github/ci-base.sh"
