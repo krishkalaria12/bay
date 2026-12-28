@@ -288,7 +288,7 @@ impl Cdp {
 
         let text = message.to_string();
 
-        crate::guard::check_message(&text).map_err(|error| CdpFailure::Cdp(error.to_string()))?;
+        crate::guard::check_method(method).map_err(CdpFailure::Cdp)?;
 
         let (reply, answer) = oneshot::channel();
 
