@@ -330,7 +330,7 @@ class ImportState : public ProfileState {
                 static_cast<int>(extensions::disable_reason::DISABLE_IMPORTING));
     pending.Set("enabled", job.enabled);
     pending.Set("store", job.store);
-    pending.Set("grants", job.snapshot.grants.Clone());
+    pending.Set("grants", std::move(job.snapshot.grants));
     prefs->UpdateExtensionPref(id, kPending, base::Value(std::move(pending)));
     job.owns_pending = true;
     prefs->UpdateExtensionPref(
@@ -452,7 +452,7 @@ class ImportState : public ProfileState {
                   base::DictValue missing;
                   for (auto [name, value] : source) {
                     if (!existing.settings().contains(name))
-                      missing.Set(name, value.Clone());
+                      missing.Set(name, std::move(value));
                   }
                   if (!missing.empty()) {
                     auto written = destination->Set(
@@ -471,7 +471,7 @@ class ImportState : public ProfileState {
                   base::BindOnce(std::move(finished), count, std::move(error),
                                  std::move(changes)));
             },
-            source.Clone(), runner, std::move(finished)));
+            std::move(source), runner, std::move(finished)));
   }
   void Merged(int key,
               StorageAreaNamespace area,
