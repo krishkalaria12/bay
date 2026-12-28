@@ -145,11 +145,6 @@ impl LiveState {
         state
     }
 
-    /// The document with this state's keys in it and every other key as `doc` has it.
-    pub fn save_into(&self, doc: Option<&str>) -> String {
-        self.merge_into(parse(doc))
-    }
-
     fn merge_into(&self, mut map: Map<String, Value>) -> String {
         if let Ok(Value::Object(mine)) = serde_json::to_value(self) {
             for key in OWNED_KEYS {
@@ -541,7 +536,7 @@ mod tests {
         assert_eq!(s.config.github_client_id, "saved");
         assert_eq!(s.config.google_client_id, "");
         assert!(s.status.is_empty());
-        let saved: Value = serde_json::from_str(&s.save_into(Some(doc))).unwrap();
+        let saved: Value = serde_json::from_str(&s.save_into_checked(Some(doc)).unwrap()).unwrap();
         assert_eq!(saved["calendar"]["alertLead"], "5");
         assert_eq!(saved["dismissedAlerts"][0], "meeting");
         assert_eq!(

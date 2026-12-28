@@ -421,9 +421,6 @@ pub enum Tone {
 pub struct CheckSummary {
     pub text: String,
     pub tone: Tone,
-    pub success: usize,
-    pub failure: usize,
-    pub pending: usize,
 }
 
 /// What the checks say together (summarizeChecks).
@@ -436,14 +433,7 @@ pub fn summarize_checks(checks: &[PullRequestCheck]) -> Option<CheckSummary> {
     let pending = count(&|s| matches!(s, CheckState::Pending | CheckState::Queued));
     let queued = count(&|s| s == CheckState::Queued);
     let any_success = count(&|s| s == CheckState::Success) > 0;
-    let success = checks.len() - failure - pending;
-    let summary = |text: String, tone| CheckSummary {
-        text,
-        tone,
-        success,
-        failure,
-        pending,
-    };
+    let summary = |text: String, tone| CheckSummary { text, tone };
     Some(if failure > 0 {
         summary(
             if failure == 1 {

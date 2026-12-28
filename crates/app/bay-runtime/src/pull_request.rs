@@ -208,7 +208,7 @@ mod tests {
         let mut live = folder();
         assert_eq!(status(&live, "other", URL, 6), None);
         assert_eq!(status(&live, "work", URL, 300_000), None);
-        let restored = LiveState::load(Some(&live.save_into(None)));
+        let restored = LiveState::load(Some(&live.save_into_checked(None).unwrap()));
         assert_eq!(status(&restored, "work", URL, 6), None);
         live.set_error(
             "pr",

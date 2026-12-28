@@ -405,7 +405,9 @@ mod tests {
         let item = s.items_of(&id)[0].id.clone();
         assert!(s.is_unread(&id, &item));
         s.mark_read(&id, None);
-        let saved = s.save_into(Some(r#"{"calendar":{"keep":true}}"#));
+        let saved = s
+            .save_into_checked(Some(r#"{"calendar":{"keep":true}}"#))
+            .unwrap();
         assert!(saved.contains("calendar"));
         let mut restored = LiveState::load(Some(&saved));
         assert!(
@@ -415,7 +417,7 @@ mod tests {
         );
         assert!(restored.begin_feed(&id, 3 * INTERVAL_MS, false).is_some());
         restored.finish_feed(&id, 3 * INTERVAL_MS, None, 3 * INTERVAL_MS + 1);
-        let mut restored = LiveState::load(Some(&restored.save_into(None)));
+        let mut restored = LiveState::load(Some(&restored.save_into_checked(None).unwrap()));
         assert_eq!(restored.status[&id].state, FolderState::Error);
         assert_eq!(restored.items_of(&id), s.items_of(&id));
         assert!(!restored.is_unread(&id, &item));
@@ -477,6 +479,10 @@ mod tests {
         ] {
             assert!(parse(URL, xml).is_none());
         }
-        assert!(parse(URL, &" ".repeat(MAX_BYTES + 1)).is_none());
+        let mut xml = RSS.to_owned();
+        xml.extend(std::iter::repeat_n(' ', MAX_BYTES - xml.len()));
+        assert!(parse(URL, &xml).is_some());
+        xml.push(' ');
+        assert!(parse(URL, &xml).is_none());
     }
 }

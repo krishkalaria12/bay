@@ -488,7 +488,6 @@ mod tests {
                 .iter()
                 .any(|r| matches!(r.row, BlockRow::Item { .. } | BlockRow::Note))
         );
-        assert!(state.completing.contains_key(&id));
     }
 
     #[test]

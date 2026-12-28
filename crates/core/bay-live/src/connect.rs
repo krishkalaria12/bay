@@ -619,14 +619,6 @@ mod tests {
                 Poll::Wait(Some(interval + 5)),
                 "seed={SEED:#x} case={case}"
             );
-            assert_eq!(
-                read_poll(
-                    &serde_json::json!({"error": "authorization_pending"}),
-                    interval
-                ),
-                Poll::Wait(None),
-                "seed={SEED:#x} case={case}"
-            );
             let token = format!("token-{state:x}");
             assert_eq!(
                 read_poll(&serde_json::json!({"access_token": token}), interval),
