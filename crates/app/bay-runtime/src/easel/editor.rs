@@ -189,6 +189,11 @@ fn moved(item: &EaselItem, dx: f64, dy: f64) -> EaselItem {
     item
 }
 
+enum Edit {
+    Items(Vec<EaselItem>),
+    Background(String),
+}
+
 pub struct EaselEditor {
     pub ink: String,
     pub stroke_width: f64,
@@ -212,8 +217,8 @@ pub struct EaselEditor {
     pub emits: u64,
     ids: Box<dyn FnMut() -> String>,
     clock: Box<dyn FnMut() -> f64>,
-    history: Vec<Easel>,
-    future: Vec<Easel>,
+    history: Vec<Edit>,
+    future: Vec<Edit>,
     emitted_edit_ids: VecDeque<String>,
     editing: Option<(String, EditKey)>,
     mode: Mode,
@@ -314,6 +319,9 @@ impl EaselEditor {
         let same = next.id == self.document.id;
         if same {
             if next.items == self.document.items {
+                if next.background != self.document.background {
+                    self.remember(Edit::Background(self.document.background.clone()));
+                }
                 // Persistence may replace updatedAt or rename the document when echoing an edit.
                 self.emitted = next.clone();
                 self.document = next;
@@ -406,14 +414,18 @@ impl EaselEditor {
         if previous == self.document {
             return self.emit();
         }
+        self.remember(Edit::Items(previous.items));
+        self.document.updated_at = (self.clock)().into();
+        self.mark_edit();
+        self.emit();
+    }
+
+    fn remember(&mut self, previous: Edit) {
         self.history.push(previous);
         if self.history.len() > HISTORY_LIMIT {
             self.history.remove(0);
         }
         self.future.clear();
-        self.document.updated_at = (self.clock)().into();
-        self.mark_edit();
-        self.emit();
     }
 
     pub fn undo(&mut self) {
@@ -424,7 +436,7 @@ impl EaselEditor {
         self.step(false);
     }
 
-    /// Undo (`back`) or Redo: the document from one history into its place, the one it replaces onto the other.
+    /// Swap only the part this edit changed.
     fn step(&mut self, back: bool) {
         self.commit_text();
         let (from, to) = if back {
@@ -432,10 +444,16 @@ impl EaselEditor {
         } else {
             (&mut self.future, &mut self.history)
         };
-        let Some(document) = from.pop() else {
+        let Some(edit) = from.pop() else {
             return;
         };
-        to.push(std::mem::replace(&mut self.document, document));
+        to.push(match edit {
+            Edit::Items(items) => Edit::Items(std::mem::replace(&mut self.document.items, items)),
+            Edit::Background(color) => {
+                Edit::Background(std::mem::replace(&mut self.document.background, color))
+            }
+        });
+        self.document.updated_at = (self.clock)().into();
         self.mark_edit();
         self.selection.clear();
         self.emit();
