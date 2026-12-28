@@ -194,11 +194,7 @@ impl Detached {
         }
     }
 
-    pub(super) fn finish(
-        self,
-        views: impl IntoIterator<Item = Retained<NSView>>,
-        _host_closed: bool,
-    ) {
+    pub(super) fn finish(self, views: impl IntoIterator<Item = Retained<NSView>>) {
         let gpui_view = self.view.clone();
         let views = self.view.into_iter().chain(views).collect::<Vec<_>>();
         unsafe {

@@ -691,7 +691,6 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
             None => is_below(self.host, view, self.gpui_view),
         };
         if !placed {
-            note("add");
             match slot {
                 Some((_, slot)) => slot.addSubview(view),
                 None => self.host.addSubview_positioned_relativeTo(
@@ -702,21 +701,17 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
             }
         }
         if previous.is_none_or(|previous| previous.frame != placement.frame) {
-            note("frame");
             view.setFrame(rect(placement.frame));
         }
         if previous.is_none_or(|previous| previous.appearance != placement.appearance) {
-            note("appearance");
             view.setAppearance(appearance(placement.appearance).as_deref());
         }
         if previous.is_none_or(|previous| {
             previous.clip != placement.clip || previous.frame != placement.frame
         }) {
-            note("clip");
             set_clip(view, placement.clip);
         }
         if previous.is_none_or(|previous| previous.alpha != placement.alpha) {
-            note("alpha");
             view.setAlphaValue(placement.alpha);
         }
         if previous.is_none_or(|previous| {
@@ -725,18 +720,15 @@ impl PoolOps<Retained<NSView>, GlassPlacement> for GlassOps<'_> {
                 || previous.style != placement.style
                 || previous.frame != placement.frame
         }) {
-            note("style");
             style_glass(view, placement);
         }
     }
 
     fn show(&mut self, view: &Retained<NSView>) {
-        note("show");
         view.setHidden(false);
     }
 
     fn hide(&mut self, view: &Retained<NSView>) {
-        note("hide");
         view.setHidden(true);
     }
 
@@ -827,7 +819,6 @@ impl PoolOps<Retained<NSView>, ([f64; 4], f64)> for GroupOps<'_> {
         previous: Option<&([f64; 4], f64)>,
     ) {
         if !is_below(self.host, container, self.gpui_view) {
-            note("group add");
             self.host.addSubview_positioned_relativeTo(
                 container,
                 NSWindowOrderingMode::Below,
@@ -835,7 +826,6 @@ impl PoolOps<Retained<NSView>, ([f64; 4], f64)> for GroupOps<'_> {
             );
         }
         if previous.is_none_or(|(previous, _)| previous != frame) {
-            note("group frame");
             container.setFrame(rect(*frame));
             let slot: Option<Retained<NSView>> = unsafe { msg_send![&**container, contentView] };
             if let Some(slot) = slot {
@@ -843,18 +833,15 @@ impl PoolOps<Retained<NSView>, ([f64; 4], f64)> for GroupOps<'_> {
             }
         }
         if previous.is_none_or(|(_, previous)| previous != alpha) {
-            note("group alpha");
             container.setAlphaValue(*alpha);
         }
     }
 
     fn show(&mut self, container: &Retained<NSView>) {
-        note("group show");
         container.setHidden(false);
     }
 
     fn hide(&mut self, container: &Retained<NSView>) {
-        note("group hide");
         container.setHidden(true);
     }
 
@@ -862,8 +849,6 @@ impl PoolOps<Retained<NSView>, ([f64; 4], f64)> for GroupOps<'_> {
         container.removeFromSuperview();
     }
 }
-
-fn note(_: &'static str) {}
 
 fn rect([x, y, width, height]: [f64; 4]) -> NSRect {
     NSRect::new(NSPoint::new(x, y), NSSize::new(width, height))

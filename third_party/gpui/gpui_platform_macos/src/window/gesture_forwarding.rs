@@ -68,23 +68,6 @@ fn handle_gesture(event: NonNull<NSEvent>) -> *mut NSEvent {
     }
 }
 
-/// Runs a pinch or swipe through the gesture monitor as AppKit would, returning
-/// the event AppKit goes on to send to the view under the pointer, or null when
-/// GPUI kept it. With no native view attached there's no monitor, so the event
-/// is returned untouched.
-///
-/// # Safety
-///
-/// `event` must be a valid `NSEvent`, and this must be called on the main thread.
-#[doc(hidden)]
-pub unsafe fn monitor_gesture(event: NonNull<AnyObject>) -> *mut AnyObject {
-    let event = event.cast::<NSEvent>();
-    if MONITOR.with_borrow(Weak::strong_count) == 0 {
-        return event.as_ptr().cast();
-    }
-    handle_gesture(event).cast()
-}
-
 /// Where AppKit sends a gesture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum GestureTarget {

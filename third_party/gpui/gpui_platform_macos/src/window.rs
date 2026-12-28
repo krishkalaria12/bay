@@ -1638,7 +1638,7 @@ impl Drop for MacWindow {
             }
             foreground_executor
                 .spawn(async move {
-                    detached.finish(native_views.into_iter().chain(blurred_view), host_closed);
+                    detached.finish(native_views.into_iter().chain(blurred_view));
                     if let Some(glass) = glass {
                         glass.remove();
                     }
