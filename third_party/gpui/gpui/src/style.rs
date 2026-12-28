@@ -310,20 +310,20 @@ pub struct Style {
     /// The transform pivot as fractions of this element's width and height; defaults to its center.
     pub transform_origin: Option<Point<f32>>,
 
-    /// How much this element and its children are scaled about the
-    /// element's center when drawn and hit-tested, leaving layout as is.
+    /// Scale for drawing and hit-testing this element and its children about
+    /// the transform origin (center by default), leaving layout as is.
     pub scale: Option<f32>,
 
-    /// How much this element and its children are scaled horizontally and
-    /// vertically about the element's center when drawn and hit-tested,
-    /// composed with [`Self::scale`] and leaving layout as is. See
+    /// Horizontal and vertical scales for drawing and hit-testing about the
+    /// transform origin (center by default). These compose with [`Self::scale`]
+    /// and leave layout as is. See
     /// [`crate::Window::with_transform_xy`] for how each kind of primitive
     /// stretches.
     pub scale_xy: Option<(f32, f32)>,
 
-    /// How far this element and its children are turned clockwise about the
-    /// element's center when drawn, composed after [`Self::scale`] and
-    /// leaving layout as is. See [`crate::Window::with_transform`] for what
+    /// Clockwise rotation of this element and its children about the transform
+    /// origin (center by default), applied after [`Self::scale`] without
+    /// changing layout. See [`crate::Window::with_transform`] for what
     /// can turn and how a turned element is hit-tested.
     pub rotation: Option<crate::Radians>,
 
