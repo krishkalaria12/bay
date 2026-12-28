@@ -669,3 +669,36 @@ fn paired_tab_search_only_finds_public_pages_and_drops_a_departing_peer() {
     a.cycle();
     assert!(matches(&a).is_empty());
 }
+
+#[test]
+fn phone_admission_retries_after_losing_connectivity() {
+    use bay_core::sync::pairing::Waiting;
+    use futures::executor::block_on;
+    let root = tempfile::tempdir().unwrap();
+    let data = root.path().join("device");
+    std::fs::create_dir_all(&data).unwrap();
+    let relay = Arc::new(StandInRelay::default());
+    let handle = crate::start(
+        TestHost::new("A"),
+        setup(
+            root.path(),
+            &data,
+            Arc::new(MemoryKeys::default()),
+            Some(relay.clone()),
+        ),
+    );
+    block_on(handle.turn_on(&root.path().join("Bay Sync").to_string_lossy()))
+        .unwrap()
+        .unwrap();
+    let phone = block_on(Waiting::start(relay.relay())).unwrap();
+    assert_eq!(
+        block_on(handle.find_phone(&phone.code)).unwrap().unwrap(),
+        phone.digits
+    );
+    *relay.offline.lock().unwrap() = true;
+    assert!(!block_on(handle.let_phone_in()).unwrap());
+    *relay.offline.lock().unwrap() = false;
+    assert!(block_on(handle.let_phone_in()).unwrap());
+    assert!(!block_on(handle.let_phone_in()).unwrap());
+    handle.close();
+}
