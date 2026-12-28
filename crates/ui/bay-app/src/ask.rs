@@ -35,15 +35,50 @@ const READ_FOR: Duration = Duration::from_secs(5);
 struct State {
     /// Each tab's card.
     asks: HashMap<String, AskState>,
-    /// Each window's question field.
+    /// Each tab's question field.
     fields: HashMap<String, Entity<TextInput>>,
     /// Cards just opened, whose field takes the keyboard on the window's next look: (window, tab).
     focus: Vec<(String, String)>,
+    next: u64,
+    pending: HashMap<String, u64>,
     status: Option<(Instant, String)>,
 }
 
 thread_local! {
     static STATE: RefCell<State> = RefCell::default();
+}
+
+impl State {
+    fn close(&mut self, tab: &str) {
+        self.asks.remove(tab);
+        self.fields.remove(tab);
+        self.pending.remove(tab);
+        self.focus.retain(|(_, id)| id != tab);
+    }
+}
+
+pub fn forget_closed(shell: &Shell) {
+    STATE.with_borrow_mut(|s| {
+        let stale: Vec<_> = s
+            .asks
+            .iter()
+            .filter(|(tab, ask)| {
+                shell
+                    .store
+                    .tabs
+                    .get(*tab)
+                    .is_none_or(|t| !shell.store.windows.contains_key(&t.window_id))
+                    || ask
+                        .document
+                        .is_some_and(|doc| shell.live(tab).map(|l| l.document_stamp()) != Some(doc))
+            })
+            .map(|(tab, _)| tab.clone())
+            .collect();
+        for tab in stale {
+            s.close(&tab);
+        }
+        s.focus.retain(|(w, _)| shell.store.windows.contains_key(w));
+    });
 }
 
 pub fn bind_keys(cx: &mut App) {
@@ -109,27 +144,33 @@ pub fn follow(view: &BrowserWindow, window: &mut Window, cx: &mut Context<Browse
     let Some(tab) = opened else {
         return;
     };
-    let field = field(&window_id, cx);
-    let question = STATE.with_borrow(|s| s.asks.get(&tab).map(|a| a.question.clone()));
-    field.update(cx, |f, cx| {
-        f.set_text(question.unwrap_or_default(), cx);
-        f.move_to_end(cx);
-    });
+    let field = field(&tab, cx);
     window.focus(&field.focus_handle(cx), cx);
 }
 
-fn field(window_id: &str, cx: &mut Context<BrowserWindow>) -> Entity<TextInput> {
-    if let Some(field) = STATE.with_borrow(|s| s.fields.get(window_id).cloned()) {
+fn field(tab_id: &str, cx: &mut Context<BrowserWindow>) -> Entity<TextInput> {
+    if let Some(field) = STATE.with_borrow(|s| s.fields.get(tab_id).cloned()) {
         return field;
     }
-    let field = cx.new(|cx| TextInput::new(PLACEHOLDER, cx));
-    STATE.with_borrow_mut(|s| s.fields.insert(window_id.to_owned(), field.clone()));
+    let question = STATE.with_borrow(|s| {
+        s.asks
+            .get(tab_id)
+            .map(|a| a.question.clone())
+            .unwrap_or_default()
+    });
+    let field = cx.new(|cx| {
+        let mut field = TextInput::new(PLACEHOLDER, cx);
+        field.set_text(question, cx);
+        field.move_to_end(cx);
+        field
+    });
+    STATE.with_borrow_mut(|s| s.fields.insert(tab_id.to_owned(), field.clone()));
     field
 }
 
 /// Closes the tab's card, and the page takes the keyboard back.
 fn close(shell: &Entity<Shell>, tab_id: &str, window: &mut Window, cx: &mut App) {
-    STATE.with_borrow_mut(|s| s.asks.remove(tab_id));
+    STATE.with_borrow_mut(|s| s.close(tab_id));
     if let Some(live) = shell.read(cx).live(tab_id) {
         let native = live.native.clone();
         window.focus(&native.focus_handle(cx), cx);
@@ -139,9 +180,15 @@ fn close(shell: &Entity<Shell>, tab_id: &str, window: &mut Window, cx: &mut App)
 
 /// Asks the model about the tab's page; the answer lands in the tab's card unless the question changed meanwhile.
 fn ask(shell: Entity<Shell>, tab_id: &str, question: &str, cx: &mut App) {
-    let Some(asked) =
-        STATE.with_borrow_mut(|s| s.asks.entry(tab_id.to_owned()).or_default().ask(question))
-    else {
+    let Some(document) = shell.read(cx).live(tab_id).map(|l| l.document_stamp()) else {
+        return;
+    };
+    let Some((asked, request)) = STATE.with_borrow_mut(|s| {
+        let asked = s.asks.get_mut(tab_id)?.ask(question, document)?;
+        s.next += 1;
+        s.pending.insert(tab_id.to_owned(), s.next);
+        Some((asked, s.next))
+    }) else {
         return;
     };
     let (title, url) = match shell.read(cx).store.tabs.get(tab_id) {
@@ -169,14 +216,28 @@ fn ask(shell: Entity<Shell>, tab_id: &str, question: &str, cx: &mut App) {
             futures::future::Either::Left((answer, _)) => answer.ok().flatten(),
             futures::future::Either::Right(_) => None,
         };
+        let current = |cx: &App| {
+            shell
+                .read(cx)
+                .live(&tab)
+                .is_some_and(|l| l.document_stamp() == document)
+                && STATE.with_borrow(|s| s.pending.get(&tab) == Some(&request))
+        };
+        if !cx.update(|cx| current(cx)) {
+            return;
+        }
         let text = ask_page::page_text(read.as_deref());
         let args = json!({ "title": title, "url": url, "text": text, "question": asked });
         let answer = crate::tidy::ask("askPage.ask", args).await;
         let answer = answer.as_str().map(str::to_owned);
         cx.update(|cx| {
+            if !current(cx) {
+                return;
+            }
             STATE.with_borrow_mut(|s| {
+                s.pending.remove(&tab);
                 if let Some(a) = s.asks.get_mut(&tab) {
-                    a.answered(&asked, answer);
+                    a.answered(&asked, document, answer);
                 }
             });
             cx.refresh_windows();
@@ -200,7 +261,7 @@ pub fn card(
         .unwrap_or_default();
     let look = solid_look(SurfaceRole::Popover, theme);
     let r = &look.roles;
-    let field = field(&view.id, cx);
+    let field = field(tab_id, cx);
     style_field(&field, r, cx);
     let shell = view.shell.clone();
     let (submit_shell, submit_tab, submit_field) =
@@ -284,10 +345,12 @@ pub fn dev(command: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         "fixture" if std::env::var_os("BAY_BACKGROUND").is_some() => {
             let data = &command["state"];
             STATE.with_borrow_mut(|s| {
+                s.close(&tab);
                 s.asks.insert(
                     tab.clone(),
                     AskState {
                         open: true,
+                        document: None,
                         question: data["question"].as_str().unwrap_or_default().to_owned(),
                         answer: data["answer"].as_str().map(str::to_owned),
                         asking: data["asking"] == true,
@@ -304,7 +367,7 @@ pub fn dev(command: &serde_json::Value, shell: &Entity<Shell>, cx: &mut App) {
         }
         "ask" => ask(shell.clone(), &tab, &text("question"), cx),
         "close" => {
-            STATE.with_borrow_mut(|s| s.asks.remove(&tab));
+            STATE.with_borrow_mut(|s| s.close(&tab));
             cx.refresh_windows();
         }
         _ => {}

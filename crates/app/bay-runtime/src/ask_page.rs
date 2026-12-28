@@ -15,6 +15,7 @@ pub const FOOTER: &str = "Apple Intelligence answers here. The page stays on thi
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct AskState {
     pub open: bool,
+    pub document: Option<(u64, u64)>,
     pub question: String,
     pub answer: Option<String>,
     pub asking: bool,
@@ -23,11 +24,12 @@ pub struct AskState {
 
 impl AskState {
     /// Starts asking `question`: the trimmed question to send, or None when there's nothing to ask.
-    pub fn ask(&mut self, question: &str) -> Option<String> {
+    pub fn ask(&mut self, question: &str, document: (u64, u64)) -> Option<String> {
         let asked = question.trim();
         if asked.is_empty() {
             return None;
         }
+        self.document = Some(document);
         self.question = asked.to_owned();
         self.asking = true;
         self.answer = None;
@@ -36,8 +38,8 @@ impl AskState {
     }
 
     /// The model's answer to `asked`, unless the question changed meanwhile; none (or an empty one) is a failure.
-    pub fn answered(&mut self, asked: &str, answer: Option<String>) {
-        if self.question != asked {
+    pub fn answered(&mut self, asked: &str, document: (u64, u64), answer: Option<String>) {
+        if self.document != Some(document) || self.question != asked {
             return;
         }
         let answer = answer.filter(|a| !a.trim().is_empty());
@@ -81,22 +83,35 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(s.body(), None);
-        assert_eq!(s.ask("   "), None);
-        assert_eq!(s.ask("  What is it?  ").as_deref(), Some("What is it?"));
+        assert_eq!(s.ask("   ", (1, 1)), None);
+        assert_eq!(
+            s.ask("  What is it?  ", (1, 1)).as_deref(),
+            Some("What is it?")
+        );
         assert_eq!(s.body(), Some((READING, false)));
-        s.answered("What is it?", Some("A report.".into()));
+        s.answered("What is it?", (1, 1), Some("A report.".into()));
         assert_eq!(s.body(), Some(("A report.", true)));
-        s.ask("And then?");
-        s.answered("And then?", None);
+        s.ask("And then?", (1, 1));
+        s.answered("And then?", (1, 1), None);
         assert_eq!(s.body(), Some((FAILED, false)));
     }
 
     #[test]
     fn an_answer_to_an_old_question_is_dropped() {
         let mut s = AskState::default();
-        s.ask("first");
-        s.ask("second");
-        s.answered("first", Some("old".into()));
+        s.ask("first", (1, 1));
+        s.ask("second", (1, 1));
+        s.answered("first", (1, 1), Some("old".into()));
+        assert!(s.asking);
+        assert_eq!(s.answer, None);
+    }
+
+    #[test]
+    fn navigation_cancels_an_answer_even_for_the_same_question() {
+        let mut s = AskState::default();
+        s.ask("what?", (1, 1));
+        s.ask("what?", (1, 2));
+        s.answered("what?", (1, 1), Some("old".into()));
         assert!(s.asking);
         assert_eq!(s.answer, None);
     }
