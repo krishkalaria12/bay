@@ -97,7 +97,7 @@ class TabBroker::Entry final : public content::WebContentsObserver {
   void ReplacementAttached() {
     if (!contents || !profile)
       return;
-    ObserveFacts(native_profile);
+    ObserveFacts();
   }
   void DidOpenRequestedURL(content::WebContents* opened,
                            content::RenderFrameHost*,
@@ -151,12 +151,11 @@ class TabBroker::Entry final : public content::WebContentsObserver {
     if (const auto& other = TabBroker::Get().page_runtime_.page_event)
       other.Run(key, event, std::move(payload));
   }
-  void ObserveFacts(const std::string& profile_id) {
+  void ObserveFacts() {
     if (key.empty()) {
       facts.reset();
       return;
     }
-    native_profile = profile_id;
     if (!facts)
       facts = std::make_unique<TabObserver>(
           contents,
@@ -167,7 +166,6 @@ class TabBroker::Entry final : public content::WebContentsObserver {
   raw_ptr<content::WebContents> contents;
   base::WeakPtr<Profile> profile;
   std::string key;
-  std::string native_profile;
   std::unique_ptr<TabObserver> facts;
   std::string offer;
   std::string adopted_from;
@@ -457,7 +455,7 @@ TabBroker::Result TabBroker::Mount(BrowserWindowInterface* window,
   entry->session = std::move(session);
   entry->lease = ++next_lease_;
   CHECK_NE(entry->lease, 0u);
-  entry->ObserveFacts(native_profile);
+  entry->ObserveFacts();
   TabStripMirror::Get().Refresh();
   return {entry->contents.get(), entry->lease, reused, {}};
 }

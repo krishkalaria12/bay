@@ -572,8 +572,6 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
     }
     return true;
   }
-  if (module != "BayCEF")
-    return false;
   if (method == "setBoosts") {
     const auto* value = At(args, 0);
     if (!value || !value->is_list()) {
