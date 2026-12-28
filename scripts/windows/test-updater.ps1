@@ -87,6 +87,18 @@ try {
     $feed | ConvertTo-Json | Set-Content -LiteralPath $pending
     Assert-Throws { Get-StagedUpdate $config }
 
+    $bytes = [byte[]]::new(24576)
+    [Random]::new(42).NextBytes($bytes)
+    $notes = [Convert]::ToBase64String($bytes)
+    $feed.version = '1.2.4'
+    $feed | Add-Member -NotePropertyName releaseNotes -NotePropertyValue $notes
+    $applyFeed = Get-ApplyFeed $feed $temporary
+    Assert-Feed $applyFeed $config
+    if ([IO.File]::ReadAllText($applyFeed.releaseNotesPath) -cne $notes) { throw 'Release notes were lost' }
+    $source = [IO.File]::ReadAllText((Join-Path $repo 'packaging/windows/update.ps1'))
+    $state = @{ feed = $applyFeed; policy = $config; appPath = $path; installer = $staged.installer } | ConvertTo-Json -Depth 12
+    $null = New-ApplyCommand $source $path 123 $false $state
+
     $statePath = Join-Path $temporary 'state.json'
     $fixture = 'param($Mode, $StateFile, $ParentProcessId, [switch]$Deferred, $TrustedStateJson) $TrustedStateJson'
     $trusted = @{ appPath = $path; feed = @{ version = '1.2.4' }; policy = @{ appVersion = '1.2.3'; channel = 'beta' } } | ConvertTo-Json -Compress
