@@ -36,6 +36,7 @@ extension BrowserModel {
   }
 
   func startFind() {
+    endFind()
     find = FindState()
   }
 

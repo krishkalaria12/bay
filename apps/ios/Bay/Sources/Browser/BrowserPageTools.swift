@@ -335,10 +335,10 @@ extension BrowserModel {
 
   /// A site that keeps Reader on: as each page there finishes loading, Reader opens by itself, once per address.
   func openReaderBySite(_ tabId: String, url: String) {
-    guard readerTab != tabId, autoReaderUrl != url, !url.isEmpty, app.store.siteSetting(url: url).reader,
+    guard readerTab != tabId, autoReaderUrl[tabId] != url, !url.isEmpty, app.store.siteSetting(url: url).reader,
       !(locked && activeTab?.private == true), let view = views[tabId]
     else { return }
-    autoReaderUrl = url
+    autoReaderUrl[tabId] = url
     Task { [weak self] in
       if await self?.startReader(view) == true, self?.app.activeTabId == tabId { self?.readerTab = tabId }
     }

@@ -82,6 +82,7 @@ extension BrowserModel {
     let forceDark = setting.forceDark
     Task { [weak self] in
       let result = try? await view.runScript(.pageTweaks, args: ["textSize": zoom, "skipAmp": skipAmp])
+      guard self?.views[tabId] === view else { return }
       if result == "\"amp\"" { self?.ampLeft[tabId, default: []].insert(url) }
       let font = try? await view.runScript(.pageFont, args: ["family": face.family, "faces": SiteFonts.faces(face)])
       if font == "\"blocked\"" {

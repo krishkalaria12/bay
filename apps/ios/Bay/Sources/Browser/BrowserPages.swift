@@ -14,6 +14,12 @@ extension BrowserModel {
         view.restorePrivateHistory(history.state)
       }
     } else { view.stateKey = tab.id }
+    attach(view, to: tab)
+    view.loadInitial(tab.url.isEmpty ? nil : tab.url)
+    return view
+  }
+
+  func attach(_ view: EngineView, to tab: BrowserTab) {
     let id = tab.id
     view.onEvent = { [weak self] event in
       // EngineView reports on the main thread.
@@ -24,8 +30,6 @@ extension BrowserModel {
     }
     views[tab.id] = view
     configure(view, url: tab.url)
-    view.loadInitial(tab.url.isEmpty ? nil : tab.url)
-    return view
   }
 
   /// The scheduler only admits new work. A resident page stays in the host until its
@@ -152,6 +156,7 @@ extension BrowserModel {
     failures[id] = nil
     failed.remove(id)
     timing[id] = nil
+    autoReaderUrl[id] = nil
     colorReads.removeValue(forKey: id)?.cancel()
     if recovering.contains(id) { recovering.remove(id) }
     if rendererStopped.contains(id) { rendererStopped.remove(id) }

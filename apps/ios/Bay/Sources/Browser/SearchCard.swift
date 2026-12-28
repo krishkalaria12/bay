@@ -120,14 +120,17 @@ struct SearchCard: View {
     .accessibilityElement(children: .contain)
     .accessibilityIdentifier("search-card")
     .accessibilityAction(.escape, dismiss)
-    .onAppear(perform: begin)
+    .onAppear { begin(session) }
     .onChange(of: showing) { $0 ? rise() : fall() }
-    .onChange(of: session.id) { _ in begin() }
-    .onChange(of: words) { [words] next in changed(from: words, to: next, search) }
-    .onChange(of: privately) { _ in
-      confirmSpace = nil
-      fetch()
+    .onChange(of: session) { next in
+      if next.id != session.id {
+        begin(next)
+      } else {
+        confirmSpace = nil
+        fetch(next)
+      }
     }
+    .onChange(of: words) { [words] next in changed(from: words, to: next, search) }
     .onReceive(NotificationCenter.default.publisher(for: UIResponder.keyboardWillChangeFrameNotification)) { note in
       guard let rise = KeyboardRise(note) else { return }
       stand(on: rise)
@@ -141,13 +144,13 @@ struct SearchCard: View {
 
   // MARK: Coming and going
 
-  private func begin() {
+  private func begin(_ session: SearchSession) {
     words = SearchWords(session)
     (confirmSpace, expanded, picked) = (nil, nil, nil)
-    pins = privately ? [] : app.store.searchPins(spaceId: app.activeSpaceId)
+    pins = session.privately ? [] : app.store.searchPins(spaceId: app.activeSpaceId)
     canPaste = false
     lookAtClipboard()
-    fetch()
+    fetch(session)
     rise()
     if session.listening { listen() }
     findPinSites()
@@ -315,13 +318,13 @@ struct SearchCard: View {
     }
   }
 
-  private func fetch() {
-    guard !session.fromShortcut else {
+  private func fetch(_ session: SearchSession) {
+    guard !session.fromShortcut, !session.privately else {
       remote.request(nil) { _ in [] }
       siteResults.request(nil) { _ in [] }
       return
     }
-    let enabled = app.preferences.searchSuggestions && !privately && !words.untouched && !addressSearch(words.text).localOnly
+    let enabled = app.preferences.searchSuggestions && !words.untouched && !addressSearch(words.text).localOnly
     let typed = words.text
     if let scope = words.scope {
       siteResults.request(enabled ? scopeSuggestRequest(scope: scope, query: typed) : nil) { parseScopeSuggestions(scope: scope, body: $0) }
@@ -462,7 +465,7 @@ struct SearchCard: View {
       enter(found)
       return
     }
-    fetch()
+    if let current = browser.searching { fetch(current) }
   }
 
   private func fill(_ text: String) {

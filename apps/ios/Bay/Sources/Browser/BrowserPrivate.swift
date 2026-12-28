@@ -39,7 +39,11 @@ extension BrowserModel {
   @discardableResult
   func closePrivate(_ ids: [String]) -> Int {
     let count = app.closePrivateTabs(ids)
-    for id in ids { visited[id] = nil }
+    for id in ids {
+      visited[id] = nil
+      privateRules[id] = nil
+      ampLeft[id] = nil
+    }
     refreshMounted()
     if !inPrivate { coverPage() }
     return count

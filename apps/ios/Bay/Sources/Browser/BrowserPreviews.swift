@@ -70,11 +70,7 @@ extension BrowserModel {
     view.removeFromSuperview()
     view.isLinkPreview = false
     view.stateKey = tab.private ? nil : tab.id
-    view.onEvent = { [weak self] event in
-      MainActor.assumeIsolated { self?.receive(tab.id, event) }
-    }
-    configure(view, url: tab.url)
-    views[tab.id] = view
+    attach(view, to: tab)
     panel = nil
     if !background { leaveCurrentTab() }
     guard app.dispatch(.newTab(tab: tab, background: background)) else {
