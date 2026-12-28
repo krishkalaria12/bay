@@ -145,7 +145,7 @@ jobs:
         run: node scripts/telemetry/selftest.mjs
       - name: Tests
         run: |
-          for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh; do
+          for script in scripts/gpui/build-app.sh scripts/release/gpui-archive.sh scripts/release.sh scripts/release/sign-developer-id.sh; do
             bash -n "$script"
           done
           pnpm turbo run test --filter=@bay/mobile-pagescripts
