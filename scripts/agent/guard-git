@@ -25,7 +25,7 @@ for (const match of command.matchAll(new RegExp(G + "restore\\b([^;&|\\n]*)", "g
   const options = match[1].trim().split(/\s+/);
   const end = options.indexOf("--");
   if (end >= 0) options.length = end;
-  if (!options.includes("--staged") || options.some((arg) => arg === "--worktree" || arg === "--no-staged" || /^-[^-]*W/.test(arg))) {
+  if (!options.includes("--staged") || options.some((arg) => arg.startsWith("--w") || arg === "--no-staged" || /^-[^-]*W/.test(arg))) {
     rules.push([G + "restore\\b", "git restore (worktree)"]);
   }
 }
