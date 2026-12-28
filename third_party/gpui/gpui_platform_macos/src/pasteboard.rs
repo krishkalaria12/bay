@@ -405,9 +405,13 @@ mod tests {
     fn rich_text_moves_on_from_a_format_with_no_text() {
         for unusable in [&b"not rich text"[..], br"{\rtf1\ansi }"] {
             let pasteboard = pasteboard(&[(RichText::Rtfd, unusable), (RichText::Rtf, RTF)]);
-            let item = pasteboard.read();
+            // Not through `read`: the system may offer a plain string made from the RTF.
+            let entry = pasteboard.read_plain_text_from_rich_text();
             let _: () = unsafe { msg_send![&*pasteboard.inner, releaseGlobally] };
-            assert_eq!(item.and_then(|item| item.text()).as_deref(), Some("Hello"));
+            let Some(ClipboardEntry::String(text)) = entry else {
+                panic!("no text");
+            };
+            assert_eq!(text.text(), "Hello");
         }
     }
 }
