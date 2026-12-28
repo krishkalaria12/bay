@@ -128,15 +128,13 @@ fun PanelSheet(
     onBack: (() -> Unit)? = null,
     level: Int = if (onBack == null) 0 else 1,
     key: String = "$testID/$level",
-    tall: Boolean = false,
     scrollModifier: Modifier? = null,
     header: (@Composable RowScope.() -> Unit)? = null,
     accessory: (@Composable RowScope.() -> Unit)? = null,
-    onLift: (() -> Unit)? = null,
     rest: Float = REST_FRACTION,
     content: @Composable ColumnScope.() -> Unit,
 ) = BaySheet(
-    visible, SheetPage(title, testID, words, onBack, level, key, scrollModifier, header, accessory, content = content), onClose, tall, onLift, rest,
+    visible, SheetPage(title, testID, words, onBack, level, key, scrollModifier, header, accessory, content = content), onClose, rest = rest,
 )
 
 /**

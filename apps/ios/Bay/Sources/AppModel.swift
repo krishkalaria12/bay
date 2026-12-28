@@ -61,6 +61,7 @@ final class AppModel: ObservableObject {
   private var blocker: ContentBlocker?
   /// Sign-ins saved from the HTTP sign-in sheet, in the keychain.
   let logins: SavedLogins
+  let loginSecrets = KeychainSecrets()
   /// Whether the engine keeps the private session for tabs whose views are unloaded.
   private var privateSession = false
   /// The store's revision: sheets that read the store directly (history, the archive, bookmarks) redraw when it moves.
@@ -89,7 +90,7 @@ final class AppModel: ObservableObject {
       osVersion: UIDevice.current.systemVersion,
       production: Bundle.main.bundleIdentifier == "in.krishkalaria.bay.mobile", nowMs: Self.now())
     crashWatch = isolatedDocuments == nil ? CrashWatch(log: crashLog, telemetry: telemetry) : nil
-    logins = SavedLogins(secrets: KeychainSecrets())
+    logins = SavedLogins(secrets: loginSecrets)
     store = BrowserStore.open(documentsDir: documents, newTabId: UUID().uuidString, now: Self.now())
     sync = PhoneSync(
       store: store, http: http, secrets: KeychainSecrets(), documentsDir: documents,
@@ -112,9 +113,9 @@ final class AppModel: ObservableObject {
       },
       media: { [weak self] control in self?.mediaControl?(control) }
     )
-    sync.attachReading(reading: reading)
+    sync.attachReading(reading: reading, telemetry: telemetry)
     sync.observe(observer: SyncChanges(model: self))
-    blocker = ContentBlocker(documentsDir: documents, http: http) { [weak self] status in self?.blockerStatus = status }
+    blocker = ContentBlocker(lists: FilterListStore(documentsDir: documents), http: http) { [weak self] status in self?.blockerStatus = status }
     refresh()
     if preferences.wallpaperPhoto != nil {
       Task { [weak self] in

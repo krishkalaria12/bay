@@ -1,8 +1,6 @@
 package bay.app.browser
 
 import android.content.Intent
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.geometry.Offset
 import bay.app.AppModel
 import bay.app.publishWidgetTabs
@@ -22,7 +20,6 @@ import bay.core.cleanUrl
 import bay.core.incomingLink
 import bay.engine.PageScript
 import bay.engine.runScript
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 
 /** Counts what's done with the bar, never from a private tab. */

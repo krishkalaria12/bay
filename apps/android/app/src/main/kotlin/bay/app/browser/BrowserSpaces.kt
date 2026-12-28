@@ -8,7 +8,6 @@ import bay.core.BrowserTab
 import bay.core.SpaceColor
 import bay.engine.Engine
 import java.util.UUID
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 

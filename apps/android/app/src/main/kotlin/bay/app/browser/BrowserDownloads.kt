@@ -10,10 +10,8 @@ import bay.core.DownloadItem
 import bay.core.DownloadState
 import bay.core.TabUpdate
 import bay.core.opensWhenFinished
-import bay.design.style
 import bay.engine.Engine
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext

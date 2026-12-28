@@ -44,7 +44,6 @@ import bay.design.BayText
 import bay.design.IconSize
 import bay.design.PillButton
 import bay.design.Radius
-import bay.design.RowDivider
 import bay.design.Space
 import bay.design.TextTone
 import bay.design.TextVariant
@@ -155,7 +154,6 @@ private fun RowScope.PrivateTitle(browser: BrowserModel, strings: Strings, onSet
             ActionRow(strings.t("private.closeAll"), "private-close-all", icon = BayIcon.CLOSE, destructive = true, enabled = count > 0) {
                 choose { browser.closePrivateCards(browser.app.tabs.map { it.id }) }
             }
-            RowDivider()
             ActionRow(strings.t("bar.settings"), "tab-switcher-settings", icon = BayIcon.SETTINGS) { choose(onSettings) }
         }
     }
@@ -192,7 +190,6 @@ private fun SpaceMenu(browser: BrowserModel, strings: Strings, name: String, fee
             when (page) {
                 SpaceMenuPage.READING -> {
                     ActionRow(strings.t("reading.options"), "reading-options-back", icon = BayIcon.BACK) { page = SpaceMenuPage.SPACE }
-                    RowDivider()
                     ReadingChoices(browser, strings, done)
                 }
                 else -> SpaceChoices(browser, strings, feeds, onReading = { page = SpaceMenuPage.READING }, onSettings) { choice ->
@@ -212,12 +209,10 @@ private fun SpaceChoices(
     ActionRow(strings.t("spaces.overview"), "space-overview-open", icon = BayIcon.UNFOLD) { choose(browser::showSpaceOverview) }
     ActionRow(strings.t("tabsMenu.newSpace"), "bar-new-space", icon = BayIcon.ADD) { choose(browser::newSpace) }
     ActionRow(strings.t("tabs.editSpace"), "space-edit-open", icon = BayIcon.EDIT) { choose { browser.panel = Panel.SPACE_EDIT } }
-    RowDivider()
     val organizer = browser.organizer
     ActionRow(strings.t("tabs.select"), "tab-select", icon = BayIcon.CHECK, enabled = organizer.eligible.isNotEmpty()) { choose { organizer.begin() } }
     ActionRow(strings.t("tabs.archiveAllTabs"), "tab-switcher-archive-all", icon = BayIcon.ARCHIVE, enabled = browser.canArchiveAll) { choose(browser::archiveAll) }
     ActionRow(strings.t("tabs.archiveAndClosed"), "bar-archive", icon = BayIcon.HISTORY) { choose { browser.openLibrary(LibraryPart.ARCHIVE) } }
-    RowDivider()
     ActionRow(strings.t("reading.options"), "reading-options", icon = BayIcon.READER, chevron = true, onClick = onReading)
     ActionRow(strings.t("feeds.title"), "feeds-add", icon = BayIcon.FOLDER) { choose { feeds.adding = true } }
     ActionRow(strings.t("bar.settings"), "tab-switcher-settings", icon = BayIcon.SETTINGS) { choose(onSettings) }

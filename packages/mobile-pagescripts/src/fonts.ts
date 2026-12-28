@@ -1,5 +1,3 @@
-import { withArgs } from "./args.ts";
-
 /**
  * Shows the page in one of Bay's fonts (`args.family`, a CSS font-family; empty puts the site's own back). The font's
  * files come in `args.faces` as base64 woff2 with their style and weight, and go in through the FontFace API, which
@@ -9,7 +7,7 @@ import { withArgs } from "./args.ts";
  */
 export const PAGE_FONT_SCRIPT = `
 const state = (window[Symbol.for("bay.font")] ??= { added: new Map() });
-let style = document.getElementById("bay-site-font");
+let style = state.style;
 if (!args.family) {
   style?.remove();
   return "ok";
@@ -28,9 +26,9 @@ for (const face of args.faces || []) {
   }
   faces.push(font);
 }
-if (!style) {
+if (!style?.isConnected) {
   style = document.createElement("style");
-  style.id = "bay-site-font";
+  state.style = style;
   (document.head || document.documentElement).append(style);
 }
 // :where keeps the rule's weight at nothing, so only !important lifts it over the page's own.
@@ -40,17 +38,14 @@ const loaded = await Promise.all(faces.map((font) => font.load().then(() => true
 return loaded.every(Boolean) ? "ok" : "blocked";
 `;
 
-export function pageFontScript({ family, faces }: { family: string; faces: readonly { data: string; italic: boolean; weight: string }[] }): string {
-  return withArgs(PAGE_FONT_SCRIPT, { family, faces });
-}
-
 /**
  * Forced dark for an engine without its own (WebKit): with `args.on`, a page that isn't dark already (the app asks it
  * for its dark look first) has its colours inverted, and images, video and canvas turned back. `args.on` false puts the
  * page back. Safe to run more than once per page.
  */
 export const FORCE_DARK_SCRIPT = `
-let style = document.getElementById("bay-force-dark");
+const state = (window[Symbol.for("bay.dark")] ??= {});
+let style = state.style;
 if (!args.on) {
   style?.remove();
   return "off";
@@ -71,9 +66,9 @@ if (light < 0.4) {
   style?.remove();
   return "dark";
 }
-if (!style) {
+if (!style?.isConnected) {
   style = document.createElement("style");
-  style.id = "bay-force-dark";
+  state.style = style;
   (document.head || document.documentElement).append(style);
 }
 const back = "img, video, canvas, picture, iframe, embed, object, svg image, [style*='background-image']";
@@ -83,7 +78,3 @@ style.textContent =
   ":is(" + back + ") :is(" + back + ") { filter: none !important; }";
 return "inverted";
 `;
-
-export function forceDarkScript({ on }: { on: boolean }): string {
-  return withArgs(FORCE_DARK_SCRIPT, { on });
-}

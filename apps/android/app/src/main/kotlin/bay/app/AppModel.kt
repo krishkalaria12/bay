@@ -58,7 +58,8 @@ class AppModel(context: Context, barTitle: String) {
     val http = UrlConnectionHttp()
     // A destination check only needs the headers, even when a site refuses HEAD and the core retries with GET.
     internal val linkProbe = UrlConnectionHttp(readBody = false)
-    val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null).also { it.attachReading(reading) }
+    val telemetry = (context.applicationContext as BayApplication).telemetry
+    val sync = PhoneSync(store, http, KeystoreSecrets(context), documents, deviceName(context), barTitle, null).also { it.attachReading(reading, telemetry) }
 
     /** Fetches sites' icons from the sites themselves into the app's files; [favicons] lists what it has kept. */
     val iconFetcher = bay.core.Favicons(store, http, documents)
@@ -68,7 +69,6 @@ class AppModel(context: Context, barTitle: String) {
 
     /** The crashes kept for Settings › Report a problem: the one the application records into. */
     val crashLog: CrashLog = (context.applicationContext as BayApplication).crashLog
-    val telemetry = (context.applicationContext as BayApplication).telemetry
 
     var spaces by mutableStateOf(emptyList<BrowserSpace>())
         private set

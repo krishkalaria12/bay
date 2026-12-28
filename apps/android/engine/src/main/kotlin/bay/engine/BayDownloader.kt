@@ -71,20 +71,16 @@ object BayDownloader {
   fun start(
     context: Context,
     url: String,
-    userAgent: String?,
-    contentDisposition: String?,
     mimeType: String?,
-    cookiesFor: (String) -> String?,
-    referer: String?,
     isPrivate: Boolean,
     profile: String?,
   ) {
     val appContext = context.applicationContext
-    val job = Job("b-${UUID.randomUUID()}", url, BayDownloads.filenameFor(url, contentDisposition, mimeType), mimeType, isPrivate, profile)
+    val job = Job("b-${UUID.randomUUID()}", url, BayDownloads.filenameFor(url, null, mimeType), mimeType, isPrivate, profile)
     val answer: (Boolean) -> Unit = { proceed ->
       if (proceed) {
         begin(appContext, job)
-        executor.execute { run(appContext, job, userAgent, cookiesFor, referer) }
+        executor.execute { run(appContext, job) }
       }
     }
     val check = Engine.checkDownload
@@ -110,7 +106,7 @@ object BayDownloader {
     val now = SystemClock.elapsedRealtime()
     if (now - job.lastSent < PROGRESS_MS) return
     job.lastSent = now
-    send(job, "progress")
+    send(job, DownloadEventState.PROGRESS)
     notifyProgress(context)
   }
 
@@ -146,40 +142,37 @@ object BayDownloader {
 
   fun engineCancelled(id: String) {
     val job = jobs[id] ?: return
-    send(job, "cancelled")
+    send(job, DownloadEventState.CANCELLED)
     end(job)
   }
 
   private fun begin(context: Context, job: Job) {
     jobs[job.id] = job
-    send(job, "started", waiting = "Starting…")
+    send(job, DownloadEventState.STARTED, waiting = "Starting…")
     // Android 12+ refuses to start a foreground service while Bay is in the background (a page that starts a download
     // late); the download still runs, just without the notification keeping Bay alive.
     runCatching { context.startForegroundService(Intent(context, BayDownloadService::class.java)) }
   }
 
-  /** True when `id` was one of Bay's own downloads (finished ones are already gone and need nothing). */
-  fun cancel(id: String): Boolean {
-    if (!id.startsWith("b-")) return false
+  fun cancel(id: String) {
     jobs[id]?.let { job ->
       job.cancelled = true
       job.cancelEngine?.let { main.post(it) }
       // Unblocks a read that's waiting on the network.
       Thread { runCatching { job.connection?.disconnect() } }.start()
     }
-    return true
   }
 
-  private fun run(context: Context, job: Job, userAgent: String?, cookiesFor: (String) -> String?, referer: String?) {
+  private fun run(context: Context, job: Job) {
     try {
-      val connection = connect(job, userAgent, cookiesFor, referer)
+      val connection = connect(job)
       job.total = connection.contentLengthLong.coerceAtLeast(0)
       val type = connection.contentType?.substringBefore(';')?.trim()?.takeIf { it.isNotEmpty() && it != "application/octet-stream" }
         ?: job.mimeType
       // The response can name the file better than the link did (a redirect to the real file, a late Content-Disposition).
       connection.getHeaderField("Content-Disposition")?.let { job.filename = BayDownloads.filenameFor(connection.url.toString(), it, type) }
       val item = writeToDownloads(context, job, type) { output ->
-        send(job, "progress")
+        send(job, DownloadEventState.PROGRESS)
         connection.inputStream.use { input ->
           val buffer = ByteArray(64 * 1024)
           var lastSent = SystemClock.elapsedRealtime()
@@ -192,7 +185,7 @@ object BayDownloader {
             val now = SystemClock.elapsedRealtime()
             if (now - lastSent >= PROGRESS_MS) {
               lastSent = now
-              send(job, "progress")
+              send(job, DownloadEventState.PROGRESS)
               notifyProgress(context)
             }
           }
@@ -232,13 +225,13 @@ object BayDownloader {
 
   private fun finish(context: Context, job: Job, item: Uri) {
     if (job.total == 0L) job.total = job.received
-    send(job, "finished", path = item.toString())
+    send(job, DownloadEventState.FINISHED, path = item.toString())
     notifyDone(context, job, item, null)
   }
 
   private fun fail(context: Context, job: Job, error: Exception) {
     if (job.cancelled || error is Cancelled) {
-      send(job, "cancelled")
+      send(job, DownloadEventState.CANCELLED)
       return
     }
     val message = when (error) {
@@ -248,7 +241,7 @@ object BayDownloader {
       is java.io.IOException -> "The connection dropped before the download finished."
       else -> "The download failed."
     }
-    send(job, "failed", error = message)
+    send(job, DownloadEventState.FAILED, error = message)
     notifyDone(context, job, null, message)
   }
 
@@ -257,8 +250,8 @@ object BayDownloader {
     service?.let { running -> if (jobs.isEmpty()) running.finish() else running.refresh() }
   }
 
-  /** Follows redirects itself, so an http → https hop works and each host only gets its own cookies. */
-  private fun connect(job: Job, userAgent: String?, cookiesFor: (String) -> String?, referer: String?): HttpURLConnection {
+  /** Follows redirects itself, so an http → https hop works. */
+  private fun connect(job: Job): HttpURLConnection {
     var current = URL(job.url)
     repeat(10) {
       if (job.cancelled) throw Cancelled()
@@ -268,9 +261,6 @@ object BayDownloader {
       connection.connectTimeout = 20_000
       connection.readTimeout = 30_000
       connection.setRequestProperty("Accept-Encoding", "identity")
-      userAgent?.takeIf { it.isNotEmpty() }?.let { connection.setRequestProperty("User-Agent", it) }
-      referer?.takeIf { it.startsWith("http") }?.let { connection.setRequestProperty("Referer", it) }
-      cookiesFor(current.toString())?.takeIf { it.isNotEmpty() }?.let { connection.setRequestProperty("Cookie", it) }
       val code = connection.responseCode
       if (code in 300..399) {
         val location = connection.getHeaderField("Location") ?: throw Failure("The site redirected nowhere.")
@@ -299,13 +289,9 @@ object BayDownloader {
     return item ?: throw Failure("Bay couldn't save to Downloads.")
   }
 
-  private fun send(job: Job, state: String, waiting: String? = null, path: String? = null, error: String? = null) {
-    val states = mapOf(
-      "started" to DownloadEventState.STARTED, "progress" to DownloadEventState.PROGRESS, "finished" to DownloadEventState.FINISHED,
-      "failed" to DownloadEventState.FAILED, "cancelled" to DownloadEventState.CANCELLED,
-    )
+  private fun send(job: Job, state: DownloadEventState, waiting: String? = null, path: String? = null, error: String? = null) {
     BayDownloads.emit?.invoke(
-      DownloadEvent(job.id, job.url, job.filename, states[state] ?: DownloadEventState.PROGRESS, job.received, job.total, path, error, waiting, job.isPrivate, job.profile),
+      DownloadEvent(job.id, job.url, job.filename, state, job.received, job.total, path, error, waiting, job.isPrivate, job.profile),
     )
   }
 

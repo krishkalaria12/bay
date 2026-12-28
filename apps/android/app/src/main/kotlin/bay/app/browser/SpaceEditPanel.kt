@@ -54,7 +54,6 @@ import bay.design.BayIcon
 import bay.design.BayText
 import bay.design.PanelSheet
 import bay.design.Radius
-import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.SectionLabel
 import bay.design.SheetWords
@@ -86,9 +85,10 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
     PanelSheet(visible && space != null, title, "space-edit", strings.sheetWords(title), onClose = { browser.panel = null }) {
         if (space == null) return@PanelSheet
         var name by remember(space.id) { mutableStateOf(space.name) }
+        val current by androidx.compose.runtime.rememberUpdatedState(space)
         fun saveName() {
             val trimmed = name.trim()
-            if (trimmed.isNotEmpty() && trimmed != space.name) browser.renameSpace(space.id, trimmed) else name = space.name
+            if (trimmed.isNotEmpty() && trimmed != current.name) browser.renameSpace(current.id, trimmed) else name = current.name
         }
         SpaceName(strings, name, onChange = { name = it }, onDone = ::saveName)
         SpaceColors(strings, space.color) { browser.setSpaceColor(space.id, it) }
@@ -99,7 +99,6 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
         Column(Modifier.padding(top = Space.sm), verticalArrangement = Arrangement.spacedBy(Space.lg)) {
             RowGroup(strings.t("space.edit.order")) {
                 ActionRow(strings.t("space.edit.moveLeft"), "space-edit-move-left", icon = BayIcon.BACK, enabled = index > 0) { browser.moveSpace(space.id, -1) }
-                RowDivider()
                 ActionRow(strings.t("space.edit.moveRight"), "space-edit-move-right", icon = BayIcon.FORWARD, enabled = index < app.spaces.size - 1) {
                     browser.moveSpace(space.id, 1)
                 }

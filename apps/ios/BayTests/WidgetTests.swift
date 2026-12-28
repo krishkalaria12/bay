@@ -5,16 +5,26 @@ import XCTest
 
 @MainActor
 final class WidgetTests: XCTestCase {
+  func testEveryWidgetLanguageHasAllLabels() throws {
+    let bundle = Bundle(for: WidgetTests.self)
+    let keys = ["Device and Space", "Synced tabs", "Continue reading from another device.", "Search",
+      "Search or enter address", "Voice", "Private", "Search Bay", "Search, speak or go private in Bay."]
+    for language in ["en", "de", "es", "fr", "hi", "ja", "pt-BR"] {
+      let url = try XCTUnwrap(bundle.resourceURL?.appendingPathComponent("\(language).lproj/Localizable.strings"))
+      let labels = try XCTUnwrap(try PropertyListSerialization.propertyList(from: Data(contentsOf: url), format: nil) as? [String: String])
+      for key in keys {
+        XCTAssertFalse(labels[key, default: ""].isEmpty, "\(language): \(key)")
+      }
+    }
+  }
+
   func testWidgetEntitlementMatchesOnlyItsOwnBuild() {
     let ids = ["", ".native", ".native.lab"].map { "in.krishkalaria.bay.mobile" + $0 }
-    var groups = Set<String>()
     for id in ids {
       let expected = "group.\(id).widgets"
       XCTAssertEqual(TabSnapshot.groupIdentifier(for: id), expected)
       XCTAssertEqual(TabSnapshot.groupIdentifier(for: id + ".widgets"), expected)
-      groups.insert(expected)
     }
-    XCTAssertEqual(groups.count, ids.count)
   }
 
   func testConfiguredSourceDoesNotFollowAnotherDevice() throws {

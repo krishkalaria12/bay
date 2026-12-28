@@ -7,6 +7,17 @@ import XCTest
 @testable import BayEngine
 
 final class SettingsTests: XCTestCase {
+  @MainActor
+  func testExplicitNavigationDoesNotInheritAnUpgrade() throws {
+    let view = EngineView(isPrivate: true)
+    let url = try XCTUnwrap(URL(string: "http://example.invalid/first"))
+    XCTAssertNotNil(view.httpsUpgrade(url))
+    let error = NSError(domain: NSURLErrorDomain, code: NSURLErrorTimedOut,
+      userInfo: [NSURLErrorFailingURLErrorKey: URL(string: "https://example.invalid/second")!])
+    view.webView(view.webView, didFailProvisionalNavigation: nil, withError: error)
+    XCTAssertNotNil(EngineView(isPrivate: true).httpsUpgrade(url))
+  }
+
   func testConfirmIgnoresTheSecondTapOfADoubleTap() {
     let start = Date()
     var guarding = ConfirmGuard()

@@ -112,6 +112,7 @@ fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val app = browser.app
     var title by remember { mutableStateOf("") }
     var url by remember { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
     var space by remember { mutableStateOf("") }
     var folder by remember { mutableStateOf(BOOKMARKS_TOP) }
     var naming by remember { mutableStateOf(false) }
@@ -120,6 +121,7 @@ fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     // Each time it opens: the page's title and address, and where it's saved now, or the space showing and its last folder.
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
+        error = null
         url = browser.activeUrl
         saved = app.store.bookmarkLocation(url)
         title = saved?.title ?: browser.activeTab?.title?.ifEmpty { null } ?: siteName(url)
@@ -131,15 +133,26 @@ fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
 
     fun save() {
         val address = url.trim()
-        if (address.isEmpty()) return
+        if (!bay.core.isWebUrl(address)) {
+            error = strings.t("save.invalid")
+            return
+        }
         val current = saved
-        if (current != null && current.spaceId != space) app.dispatch(Action.RemoveBookmark(current.spaceId, current.id))
-        if (current != null && current.spaceId == space) {
-            app.dispatch(Action.MoveBookmark(space, current.id, folder, null))
-            app.dispatch(Action.RenameBookmark(space, current.id, title, address))
+        val name = title.ifBlank { address }
+        val unchanged = current != null && current.spaceId == space && current.parentId == folder &&
+            current.title == name && app.store.bookmarkLocation(address)?.id == current.id
+        if (unchanged) {
+            close()
+            return
+        }
+        val action = if (current != null) {
+            Action.EditBookmark(current.spaceId, space, current.id, folder, name, address)
         } else {
-            val node = BookmarkNode.Url(UUID.randomUUID().toString(), folder, title.ifBlank { address }, address, AppModel.now())
-            app.dispatch(Action.SaveBookmark(space, node))
+            Action.SaveBookmark(space, BookmarkNode.Url(UUID.randomUUID().toString(), folder, name, address, AppModel.now()))
+        }
+        if (!app.dispatch(action)) {
+            error = strings.t("save.failed")
+            return
         }
         close()
         val chosen = app.spaces.firstOrNull { it.id == space }
@@ -182,7 +195,8 @@ fun SavePanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(Space.md)) {
             Field(title, { title = it }, strings.t("save.titleField"), "save-title", leading = { SiteIcon(app, url, 28.dp) })
-            Field(url, { url = it }, strings.t("save.addressField"), "save-url", leading = { BayIconView(BayIcon.LINK, size = IconSize.row, color = Theme.colors.muted) }, address = true)
+            Field(url, { url = it; error = null }, strings.t("save.addressField"), "save-url", leading = { BayIconView(BayIcon.LINK, size = IconSize.row, color = Theme.colors.muted) }, address = true)
+            error?.let { BayText(it, Modifier.testTag("save-error"), variant = TextVariant.SUBHEAD, tone = bay.design.TextTone.DANGER) }
             SpaceChips(app.spaces, space, strings, onChoose = { id ->
                 space = id
                 folder = saved?.takeIf { it.spaceId == id }?.parentId ?: app.store.lastBookmarkFolder(id)

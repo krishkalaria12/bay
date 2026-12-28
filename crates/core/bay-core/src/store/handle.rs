@@ -79,6 +79,8 @@ struct State {
     latest_edit: std::sync::Weak<TabEdit>,
     /// Moves on when something is cleared for good: what was taken off a list before can't come back.
     era: u64,
+    // Only while there is an undo handle: totals restored by a peer already include older visits.
+    pending_history: Vec<std::sync::Weak<super::removal::ListedRemoval>>,
     data: BrowserData,
     trails: HashMap<(String, bool), TabTrail>,
     private_translation: HashMap<String, TranslationRules>,
@@ -437,15 +439,27 @@ impl BrowserStore {
 
     /// Changes the state in place and tells the observers. `change` says whether it did.
     pub(super) fn edit(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
-        self.edit_in_era(|data, _| change(data))
+        self.edit_in_era(|data, _, _| change(data))
     }
 
     /// `edit` that also hears the era.
-    pub(super) fn edit_in_era(&self, change: impl FnOnce(&mut BrowserData, u64) -> bool) -> bool {
+    pub(super) fn edit_in_era(
+        &self,
+        change: impl FnOnce(
+            &mut BrowserData,
+            u64,
+            &mut Vec<std::sync::Weak<super::removal::ListedRemoval>>,
+        ) -> bool,
+    ) -> bool {
         let revision = {
             let mut state = lock(&self.state);
-            let era = state.era;
-            if !change(&mut state.data, era) {
+            let State {
+                data,
+                era,
+                pending_history,
+                ..
+            } = &mut *state;
+            if !change(data, *era, pending_history) {
                 return false;
             }
             state.did_change();
@@ -457,13 +471,20 @@ impl BrowserStore {
 
     /// `edit` for a change that can't be taken back: an Undo already on screen no longer works.
     pub(super) fn edit_for_good(&self, change: impl FnOnce(&mut BrowserData) -> bool) -> bool {
-        {
+        let revision = {
             let mut state = lock(&self.state);
             state.latest_close = Default::default();
             state.latest_edit = Default::default();
             state.era += 1;
-        }
-        self.edit(change)
+            state.pending_history.clear();
+            if !change(&mut state.data) {
+                return false;
+            }
+            state.did_change();
+            state.revision
+        };
+        self.changed(revision);
+        true
     }
 
     pub(crate) fn discovery_tab(&self, id: &str) -> Option<BrowserTab> {
@@ -503,6 +524,7 @@ impl BrowserStore {
             latest_close: Default::default(),
             latest_edit: Default::default(),
             era: 0,
+            pending_history: Vec::new(),
             data,
             revision: 0,
             saved_revision: 0,
@@ -560,6 +582,16 @@ impl BrowserStore {
             }
             if matches!(action, Action::ClearHistory { .. }) {
                 state.era += 1;
+                state.pending_history.clear();
+            }
+            if let Action::SyncHistory { entries, removed } = &action {
+                state.pending_history.retain(|pending| {
+                    let Some(removal) = pending.upgrade() else {
+                        return false;
+                    };
+                    removal.include_synced(entries, removed);
+                    true
+                });
             }
             if let Action::DeleteSpace { id, .. } = &action {
                 self.sites.clear(Some(id));

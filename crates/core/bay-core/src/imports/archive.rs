@@ -6,7 +6,7 @@ use std::fs::File;
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-use super::{ExportContents, ExportFile, ExportNotes, export_notes, read_export};
+use super::{ExportContents, ExportNotes, export_notes, exports::Export};
 
 /// The largest file Bay reads: a year of Takeout history is a few tens of megabytes.
 pub const MAX_FILE_SIZE: u64 = 64 * 1024 * 1024;
@@ -56,12 +56,12 @@ fn text(bytes: Vec<u8>) -> String {
 
 /// The files to read out of the chosen file, with the names of those left out and those too large.
 struct Unpacked {
-    files: Vec<ExportFile>,
+    export: Export,
     skipped: Vec<String>,
     too_large: Vec<String>,
 }
 
-fn unpack(file: &mut File, name: &str) -> Result<Unpacked, ExportReadError> {
+fn unpack(file: &mut File, name: &str, mut remaining: u64) -> Result<Unpacked, ExportReadError> {
     let mut magic = [0u8; 4];
     let is_zip = file.read_exact(&mut magic).is_ok() && magic == *b"PK\x03\x04";
     file.seek(SeekFrom::Start(0))
@@ -74,7 +74,7 @@ fn unpack(file: &mut File, name: &str) -> Result<Unpacked, ExportReadError> {
             .len();
         if size > MAX_FILE_SIZE {
             return Ok(Unpacked {
-                files: Vec::new(),
+                export: Export::default(),
                 skipped: Vec::new(),
                 too_large: vec![name.to_owned()],
             });
@@ -82,19 +82,18 @@ fn unpack(file: &mut File, name: &str) -> Result<Unpacked, ExportReadError> {
         let mut bytes = Vec::new();
         file.read_to_end(&mut bytes)
             .map_err(|_| ExportReadError::Unreadable)?;
-        let files = vec![ExportFile {
-            name: name.to_owned(),
-            text: text(bytes),
-        }];
+        let mut export = Export::default();
+        export.add(&text(bytes));
         return Ok(Unpacked {
-            files,
+            export,
             skipped: Vec::new(),
             too_large: Vec::new(),
         });
     }
 
     let mut archive = zip::ZipArchive::new(file).map_err(|_| ExportReadError::Unreadable)?;
-    let (mut files, mut skipped, mut too_large) = (Vec::new(), Vec::new(), Vec::new());
+    let mut export = Export::default();
+    let (mut files, mut skipped, mut too_large) = (0, Vec::new(), Vec::new());
     for index in 0..archive.len() {
         let mut entry = archive
             .by_index(index)
@@ -113,23 +112,26 @@ fn unpack(file: &mut File, name: &str) -> Result<Unpacked, ExportReadError> {
             }
             continue;
         }
-        if entry.size() > MAX_FILE_SIZE || files.len() >= MAX_FILES {
-            too_large.push(entry_name);
+        if entry.size() > remaining || files >= MAX_FILES {
+            if too_large.len() < MAX_SKIPPED {
+                too_large.push(entry_name);
+            }
             continue;
         }
         let mut bytes = Vec::with_capacity(entry.size() as usize);
         // The size an entry claims is checked above; a lying one still stops at the limit.
         (&mut entry)
-            .take(MAX_FILE_SIZE)
+            .take(remaining + 1)
             .read_to_end(&mut bytes)
             .map_err(|_| ExportReadError::Unreadable)?;
-        files.push(ExportFile {
-            name: entry_name,
-            text: text(bytes),
-        });
+        remaining = remaining
+            .checked_sub(bytes.len() as u64)
+            .ok_or(ExportReadError::Unreadable)?;
+        files += 1;
+        export.add(&text(bytes));
     }
     Ok(Unpacked {
-        files,
+        export,
         skipped,
         too_large,
     })
@@ -139,13 +141,15 @@ fn unpack(file: &mut File, name: &str) -> Result<Unpacked, ExportReadError> {
 #[uniffi::export]
 pub fn read_export_file(path: String, name: String) -> Result<ChosenExport, ExportReadError> {
     let mut file = File::open(Path::new(&path)).map_err(|_| ExportReadError::Unreadable)?;
-    let unpacked = unpack(&mut file, &name)?;
-    let files = unpacked.files;
+    let unpacked = unpack(&mut file, &name, MAX_FILE_SIZE)?;
     let notes = export_notes(&unpacked.skipped, &unpacked.too_large);
-    let contents = read_export(&files).map_err(|_| ExportReadError::NothingToImport {
-        name: name.clone(),
-        too_large: !notes.too_large.is_empty(),
-    })?;
+    let contents = unpacked
+        .export
+        .finish()
+        .map_err(|_| ExportReadError::NothingToImport {
+            name: name.clone(),
+            too_large: !notes.too_large.is_empty(),
+        })?;
     Ok(ChosenExport {
         name,
         contents,
@@ -192,6 +196,25 @@ mod tests {
             read_export_file(path.to_string_lossy().into(), "Safari Export.zip".into()).unwrap();
         assert_eq!(super::super::link_count(&chosen.contents.bookmarks), 1);
         assert!(chosen.notes.passwords);
+    }
+
+    #[test]
+    fn archive_budget_is_shared_by_all_entries() {
+        let path = temp("budget.zip");
+        let mut zip = zip::ZipWriter::new(File::create(&path).unwrap());
+        for name in ["one.html", "two.html"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default())
+                .unwrap();
+            zip.write_all(BOOKMARKS.as_bytes()).unwrap();
+        }
+        zip.finish().unwrap();
+        let mut file = File::open(&path).unwrap();
+        let read = unpack(&mut file, "budget.zip", BOOKMARKS.len() as u64).unwrap();
+        assert_eq!(read.too_large, ["two.html"]);
+        assert_eq!(
+            super::super::link_count(&read.export.finish().unwrap().bookmarks),
+            1
+        );
     }
 
     #[test]

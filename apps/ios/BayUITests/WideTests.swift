@@ -68,11 +68,7 @@ final class WideTests: XCTestCase {
   func testKeys() throws {
     let fixture = try PreviewFixture()
     defer { fixture.listener.cancel() }
-    let ready = expectation(description: "loopback fixture")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
 
     // A new search reuses an empty tab. Give the previous tab a distinct page even on a fresh install.
     func openTab(_ path: String, showing element: XCUIElement) {

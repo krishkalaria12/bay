@@ -15,7 +15,6 @@ import bay.app.Strings
 import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayText
-import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.SheetPage
 import bay.design.Space
@@ -51,8 +50,7 @@ internal fun spaceRoutesPage(app: AppModel, strings: Strings, domain: String, ba
                         back()
                     }
                 }
-                app.spaces.forEachIndexed { index, space ->
-                    if (open == null || index != 0) RowDivider(afterIcon = false)
+                app.spaces.forEach { space ->
                     val name = spaceName(space, strings)
                     ActionRow(name, "route-space-${space.id}", selected = exact?.spaceId == space.id,
                         leading = { SpaceGlyph(space, name, 24.dp) }) {
@@ -63,8 +61,7 @@ internal fun spaceRoutesPage(app: AppModel, strings: Strings, domain: String, ba
             }
             if (open == null && saved.isNotEmpty()) {
                 RowGroup(strings.t("routes.saved")) {
-                    saved.forEachIndexed { index, rule ->
-                        if (index > 0) RowDivider(afterIcon = false)
+                    saved.forEach { rule ->
                         ActionRow(
                             strings.t("routes.remove", mapOf("domain" to rule.domain)), "route-remove-${rule.domain}",
                             icon = BayIcon.DELETE, detail = app.spaces.firstOrNull { it.id == rule.spaceId }?.let { spaceName(it, strings) },

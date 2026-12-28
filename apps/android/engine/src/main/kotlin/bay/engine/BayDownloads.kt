@@ -49,15 +49,11 @@ object BayDownloads {
     return null
   }
 
-  fun cancel(id: String) {
-    BayDownloader.cancel(id)
-  }
-
   /**
    * Saves a web image (B13) through Bay's downloader, so its toast, the panel and the notification follow it. The
    * image's own HTTP address is required: page-local `blob:` and `data:` images have nothing to save from here.
    */
-  fun saveImage(context: Context, url: String, profile: String, isPrivate: Boolean, cookiesFor: (String) -> String?, promise: Promise) {
+  fun saveImage(context: Context, url: String, profile: String, isPrivate: Boolean, promise: Promise) {
     val uri = Uri.parse(url)
     if (uri.scheme?.lowercase() !in listOf("http", "https")) {
       promise.reject("E_IMAGE_URL", "Bay can only save web images.", null)
@@ -65,10 +61,9 @@ object BayDownloads {
     }
     val extension = MimeTypeMap.getFileExtensionFromUrl(url)?.lowercase()
     val type = extension?.let { MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
-    // The image may load only with its site's cookies (a signed-in gallery), so the page's cookies go along.
     // Without the tab's cookie store this is a distinct request. No private session ID is known.
     val owner = if (isPrivate) null else "$profile/anonymous"
-    BayDownloader.start(context, url, null, null, type, cookiesFor, null, isPrivate, owner)
+    BayDownloader.start(context, url, type, isPrivate, owner)
     promise.resolve(null)
   }
 

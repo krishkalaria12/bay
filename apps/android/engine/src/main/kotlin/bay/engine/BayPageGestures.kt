@@ -15,8 +15,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Pull to refresh, and edge swipe back/forward (A4), over a page view: the gestures iOS's WebKit view has, for both
- * Android engines. The host view forwards its touch interception, touch events and drawing here.
+ * Pull to refresh, and edge swipe back/forward (A4), over a page view.
+ * The host view forwards its touch interception, touch events and drawing here.
  */
 internal class BayPageGestures(private val host: ViewGroup, private val page: Page) {
   /** The page the gestures act on. */
@@ -85,11 +85,7 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
     if (!page.hasPage) return null
     // A second finger is a pinch, never a pull or an edge swipe.
     if (event.pointerCount > 1) {
-      if (edgeSwiping) {
-        edgeSwiping = false
-        edgeArmed = false
-        settleEdge()
-      }
+      cancelEdge()
       return null
     }
     when (event.actionMasked) {
@@ -156,9 +152,23 @@ internal class BayPageGestures(private val host: ViewGroup, private val page: Pa
     return null
   }
 
+  private fun cancelEdge() {
+    edgeDirection = 0
+    if (!edgeSwiping) return
+    edgeSwiping = false
+    edgeArmed = false
+    host.parent?.requestDisallowInterceptTouchEvent(false)
+    settleEdge()
+  }
+
   /** True when the event was a gesture's; null to let the host's default handle it. */
   fun onTouchEvent(event: MotionEvent): Boolean? {
     if (edgeSwiping) {
+      // Once intercepted, subsequent pointer changes come straight here.
+      if (event.pointerCount > 1) {
+        cancelEdge()
+        return true
+      }
       when (event.actionMasked) {
         MotionEvent.ACTION_MOVE -> {
           val dx = event.x - edgeStartX

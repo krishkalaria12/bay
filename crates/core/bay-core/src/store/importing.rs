@@ -57,15 +57,14 @@ impl BrowserStore {
     /// were added: a link already open (or archived) isn't added again.
     pub fn import_tabs(&self, tabs: Vec<ImportedTab>, archive: bool, now: i64) -> u32 {
         let before = self.snapshot();
-        let count = |data: &BrowserData| {
-            if archive {
-                data.archive.len()
-            } else {
-                data.tabs.len()
-            }
-        };
-        let created = tabs
+        let archived: HashSet<_> = before
+            .archive
             .iter()
+            .map(|row| row.tab.url.as_str())
+            .collect();
+        let created: Vec<_> = tabs
+            .iter()
+            .filter(|entry| !archive || !archived.contains(entry.url.as_str()))
             .map(|entry| {
                 let mut tab =
                     create_tab(&new_id(), now, &entry.url, false, &before.active_space_id);
@@ -73,12 +72,22 @@ impl BrowserStore {
                 tab
             })
             .collect();
+        let ids: HashSet<_> = created.iter().map(|tab| tab.id.clone()).collect();
         self.dispatch(if archive {
             Action::ImportArchive { tabs: created, now }
         } else {
             Action::ImportTabs { tabs: created }
         });
-        count(&self.snapshot()).saturating_sub(count(&before)) as u32
+        self.read(|data| {
+            if archive {
+                data.archive
+                    .iter()
+                    .filter(|entry| ids.contains(&entry.tab.id))
+                    .count() as u32
+            } else {
+                data.tabs.iter().filter(|tab| ids.contains(&tab.id)).count() as u32
+            }
+        })
     }
 
     /// Adds what an export held to the space showing: its bookmarks in a folder named for the browser (a second import
@@ -173,7 +182,12 @@ impl BrowserStore {
                     last_visit: visit.last_visit,
                 })
                 .collect();
-            let urls: HashSet<&str> = entries.iter().map(|entry| entry.url.as_str()).collect();
+            let mut urls: HashSet<&str> = entries.iter().map(|entry| entry.url.as_str()).collect();
+            for entry in &before.history {
+                if entry.space_id == space_id {
+                    urls.remove(entry.url.as_str());
+                }
+            }
             self.dispatch(Action::ImportHistory {
                 entries: entries.clone(),
             });
@@ -206,6 +220,19 @@ mod tests {
             url: url.into(),
             title: String::new(),
         }
+    }
+
+    #[test]
+    fn full_archive_counts_insertions() {
+        let store = store("full");
+        let links = (0..1000)
+            .map(|i| tab(&format!("https://example.com/{i}")))
+            .collect();
+        assert_eq!(store.import_tabs(links, true, 1), 1000);
+        assert_eq!(
+            store.import_tabs(vec![tab("https://new.example/")], true, 2),
+            1
+        );
     }
 
     #[test]
@@ -274,6 +301,7 @@ mod tests {
         assert_eq!(listing.rows.len(), 1);
         // The same export again adds nothing new, into the same folder.
         let again = store.import_export(contents, all, "Chrome".into(), 21);
+        assert_eq!(again.history, 0);
         assert_eq!((again.bookmarks, again.favorites), (0, 0));
         let listing = store.bookmark_listing(
             PERSONAL_SPACE_ID.into(),
@@ -302,10 +330,12 @@ mod tests {
         assert!(save("bare", "en.wikipedia.org/wiki/Bay", url));
         assert!(save("named", "My bay", "https://bay.example/"));
         store.dispatch(Action::PageTitle {
+            space_id: PERSONAL_SPACE_ID.into(),
             url: url.into(),
             title: "Bay - Wikipedia".into(),
         });
         store.dispatch(Action::PageTitle {
+            space_id: PERSONAL_SPACE_ID.into(),
             url: "https://bay.example/".into(),
             title: "Bay Example".into(),
         });

@@ -222,7 +222,7 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                                 Haptics.hold(view)
                                 val start = (drag.frames[key]?.topLeft ?: Offset.Zero) + down.position
                                 var moved = 0f
-                                drag(down.id) { change ->
+                                val ended = drag(down.id) { change ->
                                     val dy = change.positionChange().y
                                     change.consume()
                                     moved += kotlin.math.abs(dy)
@@ -246,9 +246,13 @@ private fun FolderRow(browser: BrowserModel, strings: Strings, folder: BrowserFo
                                 drag.folder = null
                                 drag.offset = 0f
                                 drag.target = null
-                                when {
-                                    !carried -> onPreview()
-                                    target != null -> browser.moveFolder(folder.id, target, index < app.folders.indexOfFirst { it.id == target })
+                                if (!ended) return@awaitEachGesture
+                                if (!carried) onPreview()
+                                else if (target != null) {
+                                    val folders = app.folders
+                                    val from = folders.indexOfFirst { it.id == folder.id }
+                                    val to = folders.indexOfFirst { it.id == target }
+                                    if (from >= 0 && to >= 0) browser.moveFolder(folder.id, target, from < to)
                                 }
                             }
                         }

@@ -23,7 +23,7 @@ public enum Engine {
   /// contents: WebKit's rules are compiled once per version and reused on later launches. Each list's group (`ads`,
   /// `trackers`, `cookies`, or `shared` for lists every group needs) lets a site turn a group off. Answers with how
   /// many rules WebKit compiled.
-  @discardableResult
+  @MainActor @discardableResult
   public static func setContentBlocking(lists files: [String]?, version: String, groups: [String]? = nil) async throws -> Int {
     // Each group's lists, read only when that group's version still has to be compiled. "shared" lists (the unbreak
     // fixes) go with every group; lists without groups are one group, "all".
@@ -39,11 +39,10 @@ public enum Engine {
       return Dictionary(uniqueKeysWithValues: names.map { name in (name, read(pairs.filter { $0.1 == name }.map(\.0) + shared)) })
     }
     let paths = files?.compactMap { URL(string: $0)?.path }
+    try Task.checkCancellation()
     return try await withCheckedThrowingContinuation { continuation in
-      DispatchQueue.main.async {
-        BayContentBlocker.shared.apply(groups: byGroup, version: version) { continuation.resume(with: $0) }
-        BayContentBlocker.shared.loadScriptletEngine(paths: paths, groups: files == nil ? nil : groups, version: version)
-      }
+      BayContentBlocker.shared.apply(groups: byGroup, version: version) { continuation.resume(with: $0) }
+      BayContentBlocker.shared.loadScriptletEngine(paths: paths, groups: files == nil ? nil : groups, version: version)
     }
   }
 

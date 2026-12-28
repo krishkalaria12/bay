@@ -928,6 +928,14 @@
         "source": ["command", "swipe", "sidebar", "menu", "strip", "little_bay"]
       }
     },
+    "sync_records_skipped": {
+      "group": "Usage",
+      "line": "How many bookmarks, history entries or pins your phone skipped during sync.",
+      "fields": {
+        "kind": ["bookmarks", "history", "pins"],
+        "count": "number"
+      }
+    },
     "sync_toggled": {
       "group": "Usage",
       "line": "Whether you enabled or disabled sync.",

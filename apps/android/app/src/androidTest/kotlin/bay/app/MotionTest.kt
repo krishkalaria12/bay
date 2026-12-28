@@ -74,11 +74,6 @@ private class Capture(private val activity: MainActivity) {
     private val dp = window.resources.displayMetrics.density
     private val target = "tab-card-14"
 
-    private fun View.rootForTest(): ViewRootForTest? = when (this) {
-        is ViewRootForTest -> this
-        is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).rootForTest() }
-        else -> null
-    }
 
     private fun nodes(): Map<String, SemanticsNode> {
         val tags = mutableMapOf<String, SemanticsNode>()
@@ -99,9 +94,6 @@ private class Capture(private val activity: MainActivity) {
         node
     }
 
-    private suspend fun frame() = suspendCancellableCoroutine<Long> { continuation ->
-        Choreographer.getInstance().postFrameCallback { if (continuation.isActive) continuation.resume(it) }
-    }
 
     private fun touch(start: Long, action: Int, point: Offset) {
         val event = MotionEvent.obtain(start, SystemClock.uptimeMillis(), action, point.x, point.y, 0)
@@ -263,4 +255,14 @@ private class Capture(private val activity: MainActivity) {
         withTimeout(3_000) { while (browser.app.tabs.any { it.id == "bay-15" }) frame() }
         return listOf(close, undo, interrupt, sheet())
     }
+}
+
+internal fun View.rootForTest(): ViewRootForTest? = when (this) {
+    is ViewRootForTest -> this
+    is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).rootForTest() }
+    else -> null
+}
+
+internal suspend fun frame() = suspendCancellableCoroutine<Long> { continuation ->
+    Choreographer.getInstance().postFrameCallback { if (continuation.isActive) continuation.resume(it) }
 }

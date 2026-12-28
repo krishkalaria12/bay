@@ -181,8 +181,8 @@ internal fun BookmarkList(browser: BrowserModel, strings: Strings, list: Library
                         holds = !library.selecting, carries = !searching, onTap = open,
                         onHold = { Haptics.tick(view) }, onPick = { library.toggle(row.id) }, onLift = { carried.lift(row.id) },
                         onMove = { if (carried.move(it, current)) Haptics.tick(view) },
-                    ) {
-                        if (carried.over?.let { (target, landing) -> browser.place(row.id, target, landing) } == true) Haptics.commit(view)
+                    ) { ended ->
+                        if (ended && carried.over?.let { (target, landing) -> browser.place(row.id, target, landing) } == true) Haptics.commit(view)
                         scope.launch { carried.settle(reduced) }
                     }
                 },
@@ -193,7 +193,7 @@ internal fun BookmarkList(browser: BrowserModel, strings: Strings, list: Library
 
 /** One finger on a bookmark's row: a tap; held and let go where it was, which picks it; held and moved, which carries it. */
 private suspend fun PointerInputScope.bookmarkTouch(
-    holds: Boolean, carries: Boolean, onTap: () -> Unit, onHold: () -> Unit, onPick: () -> Unit, onLift: () -> Unit, onMove: (Float) -> Unit, onDrop: () -> Unit,
+    holds: Boolean, carries: Boolean, onTap: () -> Unit, onHold: () -> Unit, onPick: () -> Unit, onLift: () -> Unit, onMove: (Float) -> Unit, onDrop: (Boolean) -> Unit,
 ) = awaitEachGesture {
     val down = awaitFirstDown()
     var left = false
@@ -218,7 +218,7 @@ private suspend fun PointerInputScope.bookmarkTouch(
                 }
                 if (lifted) onMove(by)
             }
-            if (lifted) onDrop() else if (ended) onPick()
+            if (lifted) onDrop(ended) else if (ended) onPick()
         }
     }
 }

@@ -20,7 +20,6 @@ static LINK: LazyLock<Regex> = LazyLock::new(|| pattern(r#"(?i-u:https?://)[^<>"
 static LINE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\r?\n").unwrap());
 static TRAILING_PUNCTUATION: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r#"[.,;:!?'"`]+$"#).unwrap());
-static TRAILING_BRACKETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[)\]}]+$").unwrap());
 static BULLET: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[{S}]*(?:[-*•]|[0-9]+[.)])[{S}]+"));
 static OPENING: LazyLock<Regex> = LazyLock::new(|| pattern(r"[\[(][{S}]*$"));
 static CLOSING: LazyLock<Regex> = LazyLock::new(|| pattern(r"\][{S}]*$"));
@@ -54,8 +53,28 @@ pub fn imported_tabs(text: &str) -> Vec<ImportedTab> {
 /// The canonical address, or none when it isn't an HTTP(S) URL with a host and no credentials.
 fn web_address(value: &str) -> Option<String> {
     let trimmed = TRAILING_PUNCTUATION.replace(value, "");
-    let trimmed = TRAILING_BRACKETS.replace(&trimmed, "");
-    let url = Url::parse(&trimmed).ok()?;
+    // Strip surrounding prose or Markdown, preserving delimiters paired inside the link.
+    let mut excess = [('(', ')'), ('[', ']'), ('{', '}')].map(|(open, close)| {
+        (
+            close,
+            trimmed
+                .matches(close)
+                .count()
+                .saturating_sub(trimmed.matches(open).count()),
+        )
+    });
+    let trimmed = trimmed.trim_end_matches(|c| {
+        if let Some((_, left)) = excess
+            .iter_mut()
+            .find(|(close, left)| *close == c && *left > 0)
+        {
+            *left -= 1;
+            true
+        } else {
+            false
+        }
+    });
+    let url = Url::parse(trimmed).ok()?;
     let web = matches!(url.scheme(), "http" | "https")
         && url.host_str().is_some_and(|host| !host.is_empty())
         && url.username().is_empty()
@@ -73,4 +92,14 @@ fn title_before(line: &str, index: usize) -> String {
     let title = LEADING_MARKS.replace(&title, "");
     let title = TRAILING_MARKS.replace(&title, "");
     slice(trim(&title), TITLE_LIMIT)
+}
+
+#[test]
+fn links_keep_paired_delimiters() {
+    let tabs = imported_tabs("[see](https://en.wikipedia.org/wiki/Mercury_(planet)). http://[::1]");
+    assert_eq!(
+        tabs[0].url,
+        "https://en.wikipedia.org/wiki/Mercury_(planet)"
+    );
+    assert_eq!(tabs[1].url, "http://[::1]/");
 }

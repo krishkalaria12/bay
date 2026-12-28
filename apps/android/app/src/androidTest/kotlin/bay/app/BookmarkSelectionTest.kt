@@ -1,10 +1,6 @@
 package bay.app
 
 import android.util.Log
-import android.view.Choreographer
-import android.view.View
-import android.view.ViewGroup
-import androidx.compose.ui.platform.ViewRootForTest
 import androidx.compose.ui.semantics.SemanticsActions
 import androidx.compose.ui.semantics.SemanticsNode
 import androidx.compose.ui.semantics.SemanticsProperties
@@ -20,11 +16,9 @@ import bay.app.browser.libraryActions
 import bay.app.browser.switchSpace
 import bay.core.Action
 import bay.core.BookmarkNode
-import kotlin.coroutines.resume
 import kotlin.system.measureNanoTime
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.junit.Assert.assertEquals
@@ -66,11 +60,6 @@ class BookmarkSelectionTest {
         }
     }
 
-    private fun View.rootForTest(): ViewRootForTest? = when (this) {
-        is ViewRootForTest -> this
-        is ViewGroup -> (0 until childCount).firstNotNullOfOrNull { getChildAt(it).rootForTest() }
-        else -> null
-    }
 
     private fun MainActivity.findVisible(tag: String): SemanticsNode? {
         fun find(node: SemanticsNode): SemanticsNode? {
@@ -82,9 +71,6 @@ class BookmarkSelectionTest {
 
     private fun MainActivity.visible(tag: String) = findVisible(tag) != null
 
-    private suspend fun frame() = suspendCancellableCoroutine<Long> { continuation ->
-        Choreographer.getInstance().postFrameCallback { if (continuation.isActive) continuation.resume(it) }
-    }
 
     private fun withLibrary(tabCount: Int = 15, test: suspend MainActivity.(String) -> Unit) {
         assumeTrue(BuildConfig.BAY_LAB)

@@ -18,7 +18,6 @@ import bay.engine.EngineEvent
 import bay.engine.NavigationState
 import bay.engine.PageScript
 import bay.engine.runScript
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -142,7 +141,6 @@ internal fun BrowserModel.receive(tabId: String, event: EngineEvent) {
         }
         EngineEvent.RequestsCancelled -> dropRequests(tabId)
         is EngineEvent.SwipedPast -> if (tabId == app.activeTabId) swipedPast(event.back)
-        else -> {}
     }
 }
 
@@ -249,7 +247,7 @@ internal fun BrowserModel.navigated(tabId: String, state: NavigationState) {
     if (finished && view != null && app.store.canDiscoverSite(tabId)) {
         scope.launch { runCatching { view.runScript(PageScript.DISCOVER_SITE) } }
     }
-    if (state.title.isNotEmpty() && visited[tabId] == state.url) app.dispatch(Action.PageTitle(state.url, state.title))
+    if (state.title.isNotEmpty() && visited[tabId] == state.url) app.dispatch(Action.PageTitle(tab.spaceId, state.url, state.title))
     if (!state.isLoading && visited[tabId] != state.url) {
         visited[tabId] = state.url
         app.dispatch(Action.Visit(tab.spaceId, state.url, state.title, null, AppModel.now()))

@@ -212,7 +212,7 @@ extension BrowserModel {
       Task { _ = try? await view.runScript(.discoverSite) }
     }
     if !state.title.isEmpty, visited[tabId] == state.url {
-      app.dispatch(.pageTitle(url: state.url, title: state.title))
+      app.dispatch(.pageTitle(spaceId: tab.spaceId, url: state.url, title: state.title))
     }
     if !state.isLoading, visited[tabId] != state.url {
       visited[tabId] = state.url

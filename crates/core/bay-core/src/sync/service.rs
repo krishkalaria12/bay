@@ -2,6 +2,7 @@
 //! (`sync/state.json`), joining by a code or the recovery phrase, and leaving. The apps call `sync_now` on their own
 //! schedule (every half minute while Bay is in front, a few seconds after a change) and show `view`.
 
+use futures::future::{AbortHandle, Abortable};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -30,18 +31,38 @@ pub enum PhraseProblem {
     Checksum,
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum JoinError {
+    #[error(transparent)]
+    Phrase(#[from] PhraseProblem),
+    #[error("Couldn’t save sync settings")]
+    Storage,
+}
+
 /// The chain's key, base64, in the secure store.
 pub const KEY: &str = "bay.sync.key";
 
 /// The cycle's doc, in the app's documents.
 const DOC: &str = "sync/state.json";
 
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum SecretError {
+    #[error("The secure store is unavailable")]
+    Unavailable,
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SecretError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Unavailable
+    }
+}
+
 /// The device's keychain or keystore, where the chain's key lives.
 #[uniffi::export(with_foreign)]
 pub trait SecretStore: Send + Sync {
-    fn read(&self, key: String) -> Option<String>;
-    fn write(&self, key: String, value: String);
-    fn delete(&self, key: String);
+    fn read(&self, key: String) -> Result<Option<String>, SecretError>;
+    fn write(&self, key: String, value: String) -> Result<(), SecretError>;
+    fn delete(&self, key: String) -> Result<(), SecretError>;
 }
 
 /// Hears that what Settings › Sync shows changed.
@@ -101,7 +122,7 @@ struct Joined {
 
 struct Inner {
     joined: Option<Joined>,
-    running: bool,
+    running: Option<AbortHandle>,
     status: SyncStatus,
     pairing: Option<Pairing>,
 }
@@ -109,6 +130,7 @@ struct Inner {
 #[derive(uniffi::Object)]
 pub struct PhoneSync {
     store: Arc<BrowserStore>,
+    telemetry: std::sync::OnceLock<Arc<crate::telemetry::PhoneTelemetry>>,
     reading: std::sync::OnceLock<Arc<crate::reading::ReadingProgress>>,
     http: Arc<dyn HttpClient>,
     secrets: Arc<dyn SecretStore>,
@@ -116,7 +138,8 @@ pub struct PhoneSync {
     relay_url: String,
     device_name: String,
     bar_title: String,
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
+    cycle_lock: futures::lock::Mutex<()>,
     waiting: Mutex<Option<Arc<Waiting>>>,
     observers: Mutex<Vec<Arc<dyn SyncObserver>>>,
 }
@@ -147,9 +170,16 @@ fn save_doc(file: &Path, doc: &SyncDoc) -> Result<(), String> {
 struct StoreForSync(
     Arc<BrowserStore>,
     Option<Arc<crate::reading::ReadingProgress>>,
+    Option<Arc<crate::telemetry::PhoneTelemetry>>,
 );
 
 impl StoreAccess for StoreForSync {
+    fn skipped(&self, kind: &'static str, count: usize) {
+        if let Some(telemetry) = &self.2 {
+            telemetry.sync_records_skipped(kind, count, now());
+        }
+    }
+
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.1
             .as_ref()
@@ -161,7 +191,10 @@ impl StoreAccess for StoreForSync {
     }
 
     fn ready(&self) -> bool {
-        true
+        !matches!(
+            self.0.load_outcome(),
+            crate::store::handle::LoadOutcome::Unreadable { .. }
+        )
     }
 
     fn dispatch(&self, action: Action) {
@@ -200,6 +233,8 @@ impl PhoneSync {
         let doc_file = Path::new(&documents_dir).join(DOC);
         let joined = secrets
             .read(KEY.into())
+            .ok()
+            .flatten()
             .and_then(|stored| from_base64(&stored))
             .and_then(|entropy| <[u8; 32]>::try_from(entropy).ok())
             .map(|entropy| {
@@ -219,6 +254,7 @@ impl PhoneSync {
         };
         Arc::new(Self {
             store,
+            telemetry: Default::default(),
             reading: Default::default(),
             http,
             secrets,
@@ -226,18 +262,24 @@ impl PhoneSync {
             relay_url: relay_url.unwrap_or_else(|| DEFAULT_RELAY.into()),
             device_name,
             bar_title,
-            inner: Mutex::new(Inner {
+            cycle_lock: Default::default(),
+            inner: Arc::new(Mutex::new(Inner {
                 joined,
-                running: false,
+                running: None,
                 status,
                 pairing: None,
-            }),
+            })),
             waiting: Mutex::new(None),
             observers: Mutex::new(Vec::new()),
         })
     }
 
-    pub fn attach_reading(&self, reading: Arc<crate::reading::ReadingProgress>) {
+    pub fn attach_reading(
+        &self,
+        reading: Arc<crate::reading::ReadingProgress>,
+        telemetry: Arc<crate::telemetry::PhoneTelemetry>,
+    ) {
+        let _ = self.telemetry.set(telemetry);
         let _ = self.reading.set(reading);
     }
 
@@ -432,11 +474,10 @@ impl PhoneSync {
     }
 
     /// Joins with the recovery phrase, or says why the phrase doesn't read.
-    pub async fn join_with_phrase(&self, text: String) -> Result<(), PhraseProblem> {
+    pub async fn join_with_phrase(&self, text: String) -> Result<(), JoinError> {
         let entropy = phrase_entropy(&text)?;
-        if self.join(entropy).is_ok() {
-            self.cycle().await;
-        }
+        self.join(entropy).map_err(|_| JoinError::Storage)?;
+        self.cycle().await;
         Ok(())
     }
 
@@ -458,15 +499,30 @@ impl PhoneSync {
 
     /// Takes this phone out of the chain and forgets the key; what it synced stays.
     pub async fn leave(&self) {
-        let joined = lock(&self.inner).joined.take();
-        // The phone's name and tabs leave the chain first, if the relay answers; the key goes either way.
-        if let Some(mut joined) = joined {
-            let deps = self.deps(&joined.keys, Arc::new(ReadOnly(self.store.clone())), false);
-            let _ = run_cycle(&mut joined.doc, &deps, true).await;
+        // Stop any suspended relay call and wait for its store and journal writes to finish.
+        if let Some(running) = &lock(&self.inner).running {
+            running.abort();
         }
-        self.secrets.delete(KEY.into());
+        let _turn = self.cycle_lock.lock().await;
+        let Some((keys, mut doc)) = lock(&self.inner)
+            .joined
+            .as_ref()
+            .map(|j| (j.keys.clone(), j.doc.clone()))
+        else {
+            return;
+        };
+        let deps = self.deps(&keys, Arc::new(ReadOnly(self.store.clone())), false);
+        let _ = run_cycle(&mut doc, &deps, true).await;
+        if self.secrets.delete(KEY.into()).is_err() {
+            lock(&self.inner).status = SyncStatus::Failed;
+            self.notify();
+            return;
+        }
         let _ = fs::remove_file(&self.doc_file);
-        lock(&self.inner).status = SyncStatus::Off;
+        let mut inner = lock(&self.inner);
+        inner.joined = None;
+        inner.status = SyncStatus::Off;
+        drop(inner);
         self.notify();
     }
 }
@@ -491,10 +547,22 @@ impl PhoneSync {
 
     /// Starts syncing with a chain's key.
     fn join(&self, entropy: [u8; 32]) -> Result<(), String> {
-        self.secrets.write(KEY.into(), base64(&entropy));
         let doc = SyncDoc::new(&new_device_id());
-        save_doc(&self.doc_file, &doc)?;
         let mut inner = lock(&self.inner);
+        if inner.joined.is_some()
+            || self
+                .secrets
+                .read(KEY.into())
+                .map_err(|error| error.to_string())?
+                .is_some()
+        {
+            return Err("Already joined".into());
+        }
+        save_doc(&self.doc_file, &doc)?;
+        if let Err(error) = self.secrets.write(KEY.into(), base64(&entropy)) {
+            let _ = fs::remove_file(&self.doc_file);
+            return Err(error.to_string());
+        }
         inner.joined = Some(Joined {
             keys: Arc::new(SyncKeys::new(entropy)),
             doc,
@@ -507,26 +575,48 @@ impl PhoneSync {
 
     fn deps(&self, keys: &Arc<SyncKeys>, store: Arc<dyn StoreAccess>, save: bool) -> CycleDeps {
         let file = self.doc_file.clone();
+        let inner = self.inner.clone();
+        let generation = keys.clone();
         CycleDeps {
             transport: Arc::new(RelayTransport::new(keys.clone(), self.relay())),
             device_name: self.device_name.clone(),
             store,
             bar_title: self.bar_title.clone(),
             history_limit: HISTORY_LIMIT,
-            save: Arc::new(move |doc: &SyncDoc| if save { save_doc(&file, doc) } else { Ok(()) }),
+            save: Arc::new(move |doc: &SyncDoc| {
+                if !save {
+                    return Ok(());
+                }
+                let mut inner = lock(&inner);
+                let joined = inner
+                    .joined
+                    .as_mut()
+                    .filter(|j| Arc::ptr_eq(&j.keys, &generation))
+                    .ok_or("Sync has ended")?;
+                // Keep preference edits and the durable sequence journal on the same document,
+                // even if the host drops the future before the relay returns.
+                let types = joined.doc.types;
+                joined.doc.clone_from(doc);
+                joined.doc.types = types;
+                save_doc(&file, &joined.doc)
+            }),
             new_sync_id: Arc::new(new_device_id),
             now: Arc::new(now),
         }
     }
 
     async fn cycle(&self) {
+        let Some(_turn) = self.cycle_lock.try_lock() else {
+            return;
+        };
+        let (abort, registration) = AbortHandle::new_pair();
         let (keys, mut doc) = {
             let mut inner = lock(&self.inner);
-            let Some(joined) = inner.joined.as_ref().filter(|_| !inner.running) else {
+            let Some(joined) = inner.joined.as_ref() else {
                 return;
             };
             let taken = (joined.keys.clone(), joined.doc.clone());
-            inner.running = true;
+            inner.running = Some(abort);
             inner.status = SyncStatus::Syncing;
             taken
         };
@@ -539,14 +629,18 @@ impl PhoneSync {
             Arc::new(StoreForSync(
                 self.store.clone(),
                 self.reading.get().cloned(),
+                self.telemetry.get().cloned(),
             )),
             true,
         );
-        let result = run_cycle(&mut doc, &deps, false).await;
+        let Ok(result) = Abortable::new(run_cycle(&mut doc, &deps, false), registration).await
+        else {
+            return;
+        };
         std::mem::forget(guard);
         {
             let mut inner = lock(&self.inner);
-            inner.running = false;
+            inner.running = None;
             // Left while the cycle ran: what it learned goes with the key.
             if let Some(joined) = inner
                 .joined
@@ -572,14 +666,14 @@ impl PhoneSync {
     }
 }
 
-/// Releases a cycle that was dropped before it finished: what it learned is lost, and the next cycle starts over.
+/// Releases a cancelled cycle. Its journal is already part of the joined document.
 struct CycleGuard<'a>(&'a PhoneSync);
 
 impl Drop for CycleGuard<'_> {
     fn drop(&mut self) {
         {
             let mut inner = lock(&self.0.inner);
-            inner.running = false;
+            inner.running = None;
             if inner.status == SyncStatus::Syncing {
                 inner.status = SyncStatus::Waiting;
             }
@@ -595,19 +689,24 @@ mod tests {
     use std::collections::HashMap;
 
     #[derive(Default)]
-    struct Secrets(Mutex<HashMap<String, String>>);
+    struct Secrets(Mutex<HashMap<String, String>>, bool);
 
     impl SecretStore for Secrets {
-        fn read(&self, key: String) -> Option<String> {
-            lock(&self.0).get(&key).cloned()
+        fn read(&self, key: String) -> Result<Option<String>, SecretError> {
+            Ok(lock(&self.0).get(&key).cloned())
         }
 
-        fn write(&self, key: String, value: String) {
+        fn write(&self, key: String, value: String) -> Result<(), SecretError> {
+            if self.1 {
+                return Err(SecretError::Unavailable);
+            }
             lock(&self.0).insert(key, value);
+            Ok(())
         }
 
-        fn delete(&self, key: String) {
+        fn delete(&self, key: String) -> Result<(), SecretError> {
             lock(&self.0).remove(&key);
+            Ok(())
         }
     }
 
@@ -630,6 +729,94 @@ mod tests {
             "Bar".into(),
             Some("https://relay.test".into()),
         )
+    }
+
+    struct Pause {
+        relay: Arc<StandInRelay>,
+        method: &'static str,
+        paused: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpClient for Pause {
+        async fn send(
+            &self,
+            request: crate::sync::http::HttpRequest,
+        ) -> Result<crate::sync::http::HttpResponse, crate::sync::http::HttpError> {
+            let pause = request.method == self.method
+                && !self.paused.swap(true, std::sync::atomic::Ordering::SeqCst);
+            let response = self.relay.send(request).await;
+            if pause {
+                let mut first = true;
+                std::future::poll_fn(|_| {
+                    if std::mem::take(&mut first) {
+                        std::task::Poll::Pending
+                    } else {
+                        std::task::Poll::Ready(())
+                    }
+                })
+                .await;
+            }
+            response
+        }
+    }
+
+    fn paused(method: &'static str) -> Arc<PhoneSync> {
+        let relay = Arc::new(StandInRelay::default());
+        let mut sync = phone(method, &relay, &Arc::new(Secrets::default()));
+        Arc::get_mut(&mut sync).unwrap().http = Arc::new(Pause {
+            relay,
+            method,
+            paused: Default::default(),
+        });
+        sync.join([7; 32]).unwrap();
+        sync
+    }
+
+    #[test]
+    fn changing_preferences_preserves_an_accepted_batch() {
+        let sync = paused("PUT");
+        let mut cycle = Box::pin(sync.sync_now());
+        assert!(
+            cycle
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        let disk =
+            || serde_json::from_slice::<SyncDoc>(&fs::read(&sync.doc_file).unwrap()).unwrap();
+        let pending = disk();
+        assert!(pending.scopes["app"].journal.is_some());
+        sync.set_type(SyncType::History, false);
+        drop(cycle);
+        let saved = disk();
+        assert!(!saved.types.history);
+        assert_eq!(saved.scopes, pending.scopes);
+    }
+
+    #[test]
+    fn leaving_during_a_read_retires_the_cycle() {
+        let sync = paused("GET");
+        let mut cycle = Box::pin(sync.sync_now());
+        assert!(
+            cycle
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        let mut leave = Box::pin(sync.leave());
+        if leave
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+        {
+            pollster::block_on(cycle);
+            pollster::block_on(leave);
+        } else {
+            pollster::block_on(cycle);
+        }
+        assert!(!sync.doc_file.exists());
+        assert!(!sync.is_joined());
     }
 
     #[test]
@@ -703,6 +890,27 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_document_write_does_not_join() {
+        let secrets = Arc::new(Secrets::default());
+        let sync = phone("no-write", &Arc::new(StandInRelay::default()), &secrets);
+        fs::create_dir_all(&sync.doc_file).unwrap();
+        let result = pollster::block_on(sync.join_with_phrase(phrase_words(&[6; 32]).join(" ")));
+        assert!(result.is_err());
+        assert!(!sync.is_joined());
+        assert!(lock(&secrets.0).is_empty());
+    }
+
+    #[test]
+    fn a_failed_key_write_does_not_join() {
+        let secrets = Arc::new(Secrets(Default::default(), true));
+        let sync = phone("no-key", &Arc::new(StandInRelay::default()), &secrets);
+        let result = pollster::block_on(sync.join_with_phrase(phrase_words(&[6; 32]).join(" ")));
+        assert_eq!(result, Err(JoinError::Storage));
+        assert!(!sync.is_joined());
+        assert!(!sync.doc_file.exists());
+    }
+
+    #[test]
     fn a_phone_joins_by_phrase_syncs_and_leaves() {
         pollster::block_on(async {
             let relay = Arc::new(StandInRelay::default());
@@ -711,7 +919,7 @@ mod tests {
             assert_eq!(sync.view().status, SyncStatus::Off);
             assert_eq!(
                 sync.join_with_phrase("too short".into()).await,
-                Err(PhraseProblem::WordCount { count: 2 })
+                Err(JoinError::Phrase(PhraseProblem::WordCount { count: 2 }))
             );
 
             let words = phrase_words(&[5; 32]).join(" ");
@@ -728,7 +936,7 @@ mod tests {
                     .collect::<Vec<_>>(),
                 ["Test phone"]
             );
-            assert!(secrets.read(KEY.into()).is_some());
+            assert!(secrets.read(KEY.into()).unwrap().is_some());
 
             // A relaunch reads the key and the doc back.
             let again = phone("phrase-again", &relay, &secrets);
@@ -736,7 +944,7 @@ mod tests {
 
             sync.leave().await;
             assert!(!sync.is_joined());
-            assert_eq!(secrets.read(KEY.into()), None);
+            assert_eq!(secrets.read(KEY.into()).unwrap(), None);
         });
     }
 
@@ -747,11 +955,11 @@ mod tests {
         pollster::block_on(sync.join_with_phrase(phrase_words(&[6; 32]).join(" "))).unwrap();
         {
             let mut inner = lock(&sync.inner);
-            inner.running = true;
+            inner.running = Some(AbortHandle::new_pair().0);
             inner.status = SyncStatus::Syncing;
         }
         drop(CycleGuard(&sync));
-        assert!(!lock(&sync.inner).running);
+        assert!(lock(&sync.inner).running.is_none());
         assert_eq!(sync.view().status, SyncStatus::Waiting);
         pollster::block_on(sync.sync_now());
         assert_ne!(sync.view().status, SyncStatus::Syncing);

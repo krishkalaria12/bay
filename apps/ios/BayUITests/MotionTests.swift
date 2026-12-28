@@ -17,11 +17,7 @@ final class MotionTests: XCTestCase {
   private func launchFixture() throws -> PreviewFixture {
     let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "fixture", withExtension: "html"))
     let fixture = try PreviewFixture(customPage: String(contentsOf: file, encoding: .utf8))
-    let ready = expectation(description: "local fixture")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
     app.launchArguments = ["-bayMotion", "yes", "-bayOrigin", "http://127.0.0.1:\(port.rawValue)", "-AppleLanguages", "(en)"]
     app.launch()
     return fixture

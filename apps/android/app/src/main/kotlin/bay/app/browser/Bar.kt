@@ -87,7 +87,6 @@ import bay.design.Theme
 import bay.design.elevated
 import bay.design.pressFeedback
 import bay.design.reducedMotion
-import bay.design.style
 import bay.engine.NavigationState
 
 /** Letters in the bar grow with the phone's, up to where the site's name would no longer fit beside its buttons. */

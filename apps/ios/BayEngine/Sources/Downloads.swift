@@ -43,9 +43,9 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
   /// Whether Bay has asked for notification permission (once per launch, on the first download).
   private var askedToNotify = false
 
-  /// Continued-processing task identifiers: Info.plist allows `<bundle id>.download.*` (app.plugin.js).
+  /// Continued-processing task identifiers: Info.plist allows `<bundle id>.download.*` (Project.swift).
   private static let taskPrefix = "\(Bundle.main.bundleIdentifier ?? "bay").download."
-  /// Registering an identifier Info.plist doesn't allow crashes, so a build without the plugin's entry skips the task.
+  /// Registering an identifier Info.plist doesn't allow crashes, so a build without the entry skips the task.
   private static let continuedProcessingAllowed: Bool = {
     let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
     return permitted.contains(BayDownloads.taskPrefix + "*")
@@ -97,10 +97,15 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
 
   /// The download failed but left resume data: WebKit carries on through the web view it came from, and the download
   /// it hands back continues into the file the old one had.
-  private func resume(_ download: WKDownload, resumeData: Data, entry: Entry) {
-    guard let webView = entry.webView else { return }
+  private func resume(_ download: WKDownload, resumeData: Data, in webView: WKWebView) {
+    let key = ObjectIdentifier(download)
+    entries[key]?.resumed = true
+    entries[key]?.observation?.invalidate()
     webView.resumeDownload(fromResumeData: resumeData) { [weak self] resumed in
-      guard let self else { return }
+      guard let self, let entry = self.entries.removeValue(forKey: key) else {
+        resumed.cancel { _ in }
+        return
+      }
       resumed.delegate = self
       self.entries[ObjectIdentifier(resumed)] = entry
       self.downloads[entry.id] = resumed
@@ -171,10 +176,8 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
     let cancelled = nsError.domain == NSURLErrorDomain && nsError.code == NSURLErrorCancelled
     // A dropped connection leaves resume data: continue the same file once, in place, instead of starting over.
     // The partial file stays (deleting it would lose what resume continues from).
-    if !cancelled, let resumeData, var entry = entries[ObjectIdentifier(download)], !entry.resumed {
-      entry.resumed = true
-      entries[ObjectIdentifier(download)] = entry
-      resume(download, resumeData: resumeData, entry: entry)
+    if !cancelled, let resumeData, let entry = entries[ObjectIdentifier(download)], !entry.resumed, let webView = entry.webView {
+      resume(download, resumeData: resumeData, in: webView)
       return
     }
     let entry = entries[ObjectIdentifier(download)]

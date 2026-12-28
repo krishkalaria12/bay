@@ -3,7 +3,7 @@
     <!--
         App icon quick actions (B15): each opens Bay with a `bay://` command MainActivity answers (B9). The intents name
         Bay's activity, or Android would ask which app opens a `bay://` link wherever another one handles them too.
-        This copy is for debug builds, with their `.native` application ID (src/main has release's).
+        Debug, lab and profile builds supply their own application ID.
     -->
     <shortcut
         android:shortcutId="new_tab"
@@ -15,7 +15,7 @@
             android:action="android.intent.action.VIEW"
             android:data="bay://new-tab"
             android:targetClass="bay.app.MainActivity"
-            android:targetPackage="in.krishkalaria.bay.mobile.native" />
+            android:targetPackage="@string/shortcut_package" />
     </shortcut>
     <shortcut
         android:shortcutId="private_tab"
@@ -27,6 +27,6 @@
             android:action="android.intent.action.VIEW"
             android:data="bay://private-tab"
             android:targetClass="bay.app.MainActivity"
-            android:targetPackage="in.krishkalaria.bay.mobile.native" />
+            android:targetPackage="@string/shortcut_package" />
     </shortcut>
 </shortcuts>

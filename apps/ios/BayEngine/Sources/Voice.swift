@@ -1,15 +1,31 @@
 // Voice search (B16): listens once through the on-device recogniser and resolves with the transcript, or null
 // when there is nothing to type (speech or microphone denied, recogniser unavailable). Recognition is on-device
 // wherever iOS does it (iOS 17+); Safari's dictation asks the same two permissions from the moment it's needed.
+import Accelerate
 import AVFAudio
 import Speech
+
+/// Allow time to start speaking, then finish after a pause in the microphone input.
+struct VoiceSilence {
+  private var quiet: Double = 0
+  private var heardSound = false
+
+  mutating func ended(level: Float, seconds: Double) -> Bool {
+    if level > 0.01 {
+      heardSound = true
+      quiet = 0
+    } else {
+      quiet += seconds
+    }
+    return quiet >= (heardSound ? 1.5 : 8)
+  }
+}
 
 final class BayVoice: NSObject {
   private static var busy = false
   private static var recognitionTask: SFSpeechRecognitionTask?
   private static var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
   private static var audioEngine: AVAudioEngine?
-  private static var didFinish = false
 
   /// Speech permission first, then the microphone — a refusal of either leaves the search card as it was.
   static func listen(completion: @escaping (String?) -> Void) {
@@ -23,7 +39,7 @@ final class BayVoice: NSObject {
           completion(nil)
           return
         }
-        start(completion: completion)
+        DispatchQueue.main.async { start(completion: completion) }
       }
     }
   }
@@ -44,7 +60,6 @@ final class BayVoice: NSObject {
     }
 
     busy = true
-    didFinish = false
 
     guard
       let recognizer = SFSpeechRecognizer(locale: .current),
@@ -59,10 +74,16 @@ final class BayVoice: NSObject {
     let engine = AVAudioEngine()
     let session = AVAudioSession.sharedInstance()
 
+    func restorePlayback() {
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+      try? session.setCategory(.playback, mode: .default)
+    }
+
     do {
       try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
-      try session.setActive(true, options: .notifyOthersOnDeactivation)
+      try session.setActive(true)
     } catch {
+      restorePlayback()
       busy = false
       completion(nil)
       return
@@ -79,20 +100,41 @@ final class BayVoice: NSObject {
     let inputNode = engine.inputNode
     let format = inputNode.outputFormat(forBus: 0)
 
-    inputNode.removeTap(onBus: 0)
+    var recording = true
+    func stopRecording() {
+      guard recording else { return }
+      recording = false
+      engine.stop()
+      inputNode.removeTap(onBus: 0)
+      currentRequest.endAudio()
+      restorePlayback()
+    }
+
+    var silence = VoiceSilence()
+    var ended = false
     inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
+      guard !ended else { return }
       currentRequest.append(buffer)
+      guard let samples = buffer.floatChannelData?[0], buffer.frameLength > 0 else { return }
+      var level: Float = 0
+      vDSP_rmsqv(samples, vDSP_Stride(buffer.stride), &level, vDSP_Length(buffer.frameLength))
+      ended = silence.ended(level: level, seconds: Double(buffer.frameLength) / format.sampleRate)
+      if ended {
+        DispatchQueue.main.async {
+          guard recognitionRequest === currentRequest else { return }
+          stopRecording()
+          recognitionTask?.finish()
+        }
+      }
     }
 
     let finish: (String?) -> Void = { text in
-      guard !didFinish else { return }
-      didFinish = true
+      guard recognitionRequest === currentRequest else { return }
+      recognitionRequest = nil
       busy = false
-      engine.stop()
-      inputNode.removeTap(onBus: 0)
+      stopRecording()
       recognitionTask?.cancel()
       recognitionTask = nil
-      recognitionRequest = nil
       audioEngine = nil
 
       DispatchQueue.main.async { completion(text) }
@@ -101,8 +143,7 @@ final class BayVoice: NSObject {
     do {
       try engine.start()
     } catch {
-      busy = false
-      completion(nil)
+      finish(nil)
       return
     }
 

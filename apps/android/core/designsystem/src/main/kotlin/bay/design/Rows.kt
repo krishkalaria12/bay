@@ -79,12 +79,6 @@ fun RowGroup(label: String? = null, modifier: Modifier = Modifier, content: @Com
     }
 }
 
-/** Between rows in a section: Android lists them without lines, so it only keeps the call sites the same as iPhone's. */
-@Suppress("UNUSED_PARAMETER")
-@Composable
-fun RowDivider(afterIcon: Boolean = true) {
-}
-
 /**
  * One tappable row: an icon (or a tinted square), a label with a detail line, its value, and at its end what a tap does.
  * A chevron goes to a page, two small arrows bring a list of choices, a switch turns, a tick is the choice made; a row
@@ -108,9 +102,8 @@ fun ActionRow(
     detailLines: Int = 2,
     /** Takes the icon's place: another app's own icon, say. */
     leading: (@Composable () -> Unit)? = null,
-    /** Its sides and the space after the icon: a card's by default, a list's own where it sits under list rows. */
+    /** Its sides: a card's by default, a list's own where it sits under list rows. */
     inset: Dp = ROW_INSET,
-    gap: Dp = ROW_GAP,
     onClick: () -> Unit,
 ) {
     val colors = Theme.colors
@@ -126,7 +119,7 @@ fun ActionRow(
             .pressFeedback(enabled = enabled, onClick = onClick)
             .heightIn(min = BayRow.height)
             .padding(horizontal = inset, vertical = Space.md),
-        horizontalArrangement = Arrangement.spacedBy(gap),
+        horizontalArrangement = Arrangement.spacedBy(ROW_GAP),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (leading != null) {

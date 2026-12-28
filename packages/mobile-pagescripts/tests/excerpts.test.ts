@@ -1,26 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import vm from "node:vm";
-import { JSDOM } from "jsdom";
 import { withArgs } from "../src/args.ts";
 import { COMPARISON_LINKS_SCRIPT, READER_HIGHLIGHTS_SCRIPT } from "../src/excerpts.ts";
-import { CLOSE_READER_SCRIPT, DEFAULT_READER, openReaderScript, updateReaderScript } from "../src/reader.ts";
+import { CLOSE_READER_SCRIPT } from "../src/reader.ts";
+import { openReaderScript, updateReaderScript, page } from "./readerFixture.ts";
 
-function fixture(html: string) {
-  const dom = new JSDOM(html, { url: "https://news.example.com/story", runScripts: "outside-only" });
-  const { window } = dom;
-  const jumps: Element[] = [];
-  Object.defineProperties(window.Element.prototype, {
-    getClientRects: { value: () => [{}] },
-    scrollIntoView: {
-      value() {
-        jumps.push(this);
-      },
-    },
-  });
-  const run = (script: string) => JSON.parse(vm.runInContext(`JSON.stringify((() => { ${script} })())`, dom.getInternalVMContext()));
-  return { window, jumps, run };
-}
+const fixture = (html: string) => page(html, "https://news.example.com/story");
 
 function reader() {
   const f = fixture("<p>Outside Reader</p>");
@@ -36,7 +21,7 @@ function reader() {
   const collect = () => f.run(READER_HIGHLIGHTS_SCRIPT);
   const jump = (token: string, index: number) => f.run(withArgs(READER_HIGHLIGHTS_SCRIPT, { token, index }));
   assert.equal(collect(), null);
-  f.run(openReaderScript(DEFAULT_READER));
+  f.run(openReaderScript());
   return { ...f, state, collect, jump };
 }
 
@@ -45,7 +30,7 @@ test("Reader keeps exact paragraph identity and focus across a font change", () 
   const { title, paragraphs, token } = f.collect();
   assert.equal(title, "Article");
   assert.deepEqual(paragraphs, ["Same sentence.", "Middle.", "Same sentence."]);
-  f.run(updateReaderScript({ ...DEFAULT_READER, size: 28 }));
+  f.run(updateReaderScript(28));
   assert.equal(f.jump(token, 2), true);
   const last = f.state.main!.querySelector("div p:last-child");
   assert.equal(f.jumps[0], last);
@@ -65,11 +50,11 @@ test("replaced or edited paragraphs, refreshed references, navigation and closed
   f.window.history.pushState({}, "", "/new");
   assert.equal(f.jump(next.token, 1), false);
   assert.equal(f.collect(), null, "a different URL cannot reuse the old Reader article");
-  f.run(openReaderScript(DEFAULT_READER));
+  f.run(openReaderScript());
   const final = f.collect();
   f.run(CLOSE_READER_SCRIPT);
   assert.equal(f.jump(final.token, 1), false);
-  f.run(openReaderScript(DEFAULT_READER));
+  f.run(openReaderScript());
   assert.equal(f.jump(final.token, 1), false);
   assert.equal(f.jumps.length, 0);
 });

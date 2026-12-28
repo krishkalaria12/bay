@@ -249,6 +249,7 @@ let project = Project(
       deploymentTargets: deploymentTargets,
       infoPlist: .default,
       sources: ["BayTests/**"],
+      resources: ["WidgetResources/**"],
       dependencies: [.target(name: "Bay")]
     ),
     // Accessibility audits of the main screens (XCUIApplication.performAccessibilityAudit, iOS 17+), run with the Bay

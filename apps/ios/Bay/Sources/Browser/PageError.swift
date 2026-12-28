@@ -11,7 +11,7 @@ struct PageErrorView: View {
   let retry: () -> Void
   /// The Wi-Fi's own sign-in page was opened.
   let signInOpened: () -> Void
-  @StateObject private var connection = Connection()
+  @StateObject private var connection = NetworkConnection()
   @State private var retries = ConnectionRetry()
 
   /// Clear of the bar, which stands over the page's foot.
@@ -77,9 +77,9 @@ struct ConnectionRetry {
   }
 }
 
-/// Whether the phone has a connection, watched only while the failed page is on screen.
+/// Whether the phone has a connection.
 @MainActor
-private final class Connection: ObservableObject {
+final class NetworkConnection: ObservableObject {
   /// Nothing until the phone has said, a moment after the watch starts: it calls every path down before that.
   @Published private(set) var up: Bool?
   private let monitor = NWPathMonitor()

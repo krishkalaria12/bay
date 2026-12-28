@@ -249,12 +249,15 @@ final class SettingsModel: ObservableObject {
       review(app.store.preferenceExport(), importing: false)
     case .exportTabs: exportTabs()
     case .forgetLogin(let login):
-      app.logins.forget(origin: login.origin, username: login.username)
-      logins = app.logins.summaries()
+      if app.logins.forget(origin: login.origin, username: login.username) {
+        logins = app.logins.summaries()
+      }
     case .copyUsername(let login): copy(login.username, secret: false)
     case .copyPassword(let login):
-      let saved = app.logins.list().first { $0.origin == login.origin && $0.username == login.username }
-      if let saved { copy(saved.password, secret: true) }
+      vault.unlock { [weak self] in
+        guard let self, let saved = app.logins.list().first(where: { $0.origin == login.origin && $0.username == login.username }) else { return }
+        copy(saved.password, secret: true)
+      }
     case .setClearRange(let range): clearing = clearChoice(choice: clearing, range: range, kind: nil, on: false)
     case .setClearKind(let kind, let on): clearing = clearChoice(choice: clearing, range: nil, kind: kind, on: on)
     case .clear(let choice): clear(choice)

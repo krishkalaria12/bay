@@ -3,7 +3,7 @@ package bay.engine
 import android.content.Context
 import java.io.File
 
-/** The content blocker's scriptlet and redirect resources, for either engine's blocker. */
+/** The content blocker's scriptlet and redirect resources. */
 internal object BayBlockerResources {
   /**
    * The scriptlet and redirect resources ship in the app's assets; the engine reads them from a file, copied (1 MB)

@@ -49,11 +49,13 @@ pub fn is_file_uri(value: &str) -> bool {
 /// The key icons and site settings are kept under: a URL's host, lowercased, without a "www", "m" or "mobile" label in
 /// front of the site's own name, so a site's mobile pages share its settings. Desktop site moves YouTube between
 /// m.youtube.com and youtube.com (and Wikipedia between en.m.wikipedia.org and en.wikipedia.org), and two keys there
-/// flipped the setting back on every redirect. Mirrors the store's pattern
-/// `^[a-z][a-z0-9+.-]*:\/\/(?:[^@/?#]*@)?([^/?#:]+)` (case-insensitive), so odd addresses key the same way.
+/// flipped the setting back on every redirect.
 #[uniffi::export]
 pub fn site_host(url: &str) -> String {
-    let host = match_host(url).unwrap_or_default().to_lowercase();
+    let Ok(parsed) = Url::parse(url) else {
+        return String::new();
+    };
+    let host = parsed.host_str().unwrap_or_default().to_lowercase();
     let labels: Vec<&str> = host.split('.').collect();
     // The site's own name and its suffix are the last two labels; only what comes before them can be dropped.
     let named = labels.len().saturating_sub(2);
@@ -64,36 +66,6 @@ pub fn site_host(url: &str) -> String {
         .map(|(_, label)| *label)
         .collect::<Vec<_>>()
         .join(".")
-}
-
-fn match_host(url: &str) -> Option<&str> {
-    let mut chars = url.char_indices();
-    let (_, first) = chars.next()?;
-    if !first.is_ascii_alphabetic() {
-        return None;
-    }
-    let scheme_end = url.find("://")?;
-    if !url[..scheme_end]
-        .chars()
-        .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'))
-    {
-        return None;
-    }
-    let rest = &url[scheme_end + 3..];
-    let host_at = |from: &str| -> Option<usize> {
-        let end = from.find(['/', '?', '#', ':']).unwrap_or(from.len());
-        (end > 0).then_some(end)
-    };
-    // With the user part first, as the pattern tries; without it when that leaves no host.
-    if let Some(at) = rest.find('@')
-        && !rest[..at].contains(['/', '?', '#'])
-    {
-        let after = &rest[at + 1..];
-        if let Some(end) = host_at(after) {
-            return Some(&after[..end]);
-        }
-    }
-    host_at(rest).map(|end| &rest[..end])
 }
 
 /// A host as typed or saved, lowercased and without "www.", when it is one a URL would keep exactly.
@@ -293,6 +265,8 @@ mod tests {
             "en.wikipedia.org"
         );
         assert_eq!(site_host("https://www.m.example.co"), "example.co");
+        assert_eq!(site_host("https://[2001:db8::1]:8080/"), "[2001:db8::1]");
+        assert_ne!(site_host("http://[::1]/"), site_host("http://[::2]/"));
         assert_eq!(site_host("about:blank"), "");
         assert_eq!(site_host("1http://x"), "");
     }

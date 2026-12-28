@@ -19,7 +19,7 @@ private interface ScopedDownloadListener {
                   isPrivate: Boolean, profile: String, decide: Consumer<Boolean>)
 }
 
-/** The engine's side of BayEngineModule: Bay's own Chromium (bay-engine.aar). Main thread, like the engine itself. */
+/** Bay's Chromium (bay-engine.aar). Main thread, like the engine itself. */
 internal object BayEngineBackend {
   private val main = Handler(Looper.getMainLooper())
 
@@ -85,9 +85,6 @@ internal object BayEngineBackend {
     retiredProfiles.clear()
   }
 
-  // Website data -----------------------------------------------------------------------------------------------
-
-  /** Clears cookies, site storage and the network cache; `done` gets null on success or the error to reject with. */
   // Spaces' profiles --------------------------------------------------------------------------------------------
 
   /** The space whose data is the engine's normal profile. */
@@ -156,10 +153,7 @@ internal object BayEngineBackend {
   /** The groups each site turns off (C18), as `{ host: [group] }` JSON. */
   fun setSiteBlocking(json: String) = runWhenStarted { BayEngine.setSiteBlocking(json) }
 
-  fun setTrackingParameters(json: String): Boolean {
-    runWhenStarted { BayEngine.setTrackingParameters(json) }
-    return true
-  }
+  fun setTrackingParameters(json: String) = runWhenStarted { BayEngine.setTrackingParameters(json) }
 
   /** Settings that arrive before the engine starts (the app sets them at launch) apply once it has. */
   private fun runWhenStarted(apply: () -> Unit) {
@@ -184,7 +178,7 @@ internal object BayEngineBackend {
   fun saveImage(context: Context, url: String, profile: String, isPrivate: Boolean, promise: Promise) {
     val view = BayEngineView.lastActive?.takeIf { it.profile == profile && it.isPrivate == isPrivate }
     if (view == null || !view.download(url)) {
-      BayDownloads.saveImage(context, url, profile, isPrivate, { null }, promise)
+      BayDownloads.saveImage(context, url, profile, isPrivate, promise)
       return
     }
     promise.resolve(null)
@@ -254,7 +248,4 @@ internal object BayEngineBackend {
       }
     })
   }
-
-  /** An activity result for a file picker this engine opened; false if it wasn't one. */
-  fun deliverActivityResult(payload: OnActivityResultPayload): Boolean = BayFileChooser.deliver(payload)
 }

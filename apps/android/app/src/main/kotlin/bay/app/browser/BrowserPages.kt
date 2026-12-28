@@ -4,8 +4,6 @@ import android.content.ClipData
 import android.content.Intent
 import android.os.Build
 import android.util.Base64
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import bay.app.AppModel
 import bay.core.Action
 import bay.core.BookmarkNode
@@ -16,7 +14,6 @@ import bay.core.TabUpdate
 import bay.core.cleanUrl
 import bay.core.isWebUrl
 import bay.core.siteFontFace
-import bay.design.Space
 import bay.engine.BayEngineView
 import bay.engine.Engine
 import bay.engine.PageScript

@@ -7,8 +7,8 @@ import java.util.Locale
 
 /**
  * Voice search (B16): one system recognition, resolved with the transcript or null (cancelled, denied, or no
- * recognition service on the device). The intent travels through the module's `OnActivityResult`, like the file
- * chooser (BayFileChooser); only one recognition is pending at a time.
+ * recognition service on the device). Results come through `Engine.deliverActivityResult`. Only one
+ * recognition is pending at a time.
  */
 object BayVoice {
   const val REQUEST_CODE = 7920

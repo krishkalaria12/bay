@@ -1,42 +1,18 @@
 import SwiftUI
 import UIKit
 
-/// Keep only the session's row fingerprints and offsets, never query text or history URLs.
-private struct PanelKey: Hashable {
-  let panel: String
-  let filter: Int
-}
-
-@MainActor
-private final class PanelPositions {
-  static let sessions = NSMapTable<BrowserModel, PanelPositions>(keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
-
-  static func session(_ browser: BrowserModel) -> PanelPositions {
-    if let positions = sessions.object(forKey: browser) { return positions }
-    let positions = PanelPositions()
-    sessions.setObject(positions, forKey: browser)
-    return positions
-  }
-
-  private var recent: [PanelKey] = []
-  private var positions: [PanelKey: PanelPosition] = [:]
-
-  func position(_ key: PanelKey, cleared: Bool) -> PanelPosition {
-    if cleared {
-      recent.removeAll { $0.panel == key.panel }
-      positions = positions.filter { $0.key.panel != key.panel }
-    }
-    recent.removeAll { $0 == key }
-    recent.append(key)
-    if recent.count > 32 { positions.removeValue(forKey: recent.removeFirst()) }
-    let position = positions[key] ?? PanelPosition()
-    positions[key] = position
-    return position
-  }
-}
-
 @MainActor
 private final class PanelPosition {
+  private static let sessions = NSMapTable<BrowserModel, PanelPosition>(
+    keyOptions: [.weakMemory, .objectPointerPersonality], valueOptions: .strongMemory)
+
+  static func session(_ browser: BrowserModel) -> PanelPosition {
+    if let position = sessions.object(forKey: browser) { return position }
+    let position = PanelPosition()
+    sessions.setObject(position, forKey: browser)
+    return position
+  }
+
   var top: CGFloat = 0
   var rows: [Int: CGFloat] = [:]
 
@@ -70,11 +46,10 @@ extension View {
   }
 
   /// Attach to the scrollable content so row positions don't change during a drag.
-  @MainActor func panelPosition(_ browser: BrowserModel, panel: String, query: String = "", cleared: Bool = false, focus: String? = nil) -> some View {
-    let key = PanelKey(panel: panel, filter: query.trimmingCharacters(in: .whitespaces).lowercased().hashValue)
-    let positions = PanelPositions.session(browser)
+  @MainActor func panelPosition(_ browser: BrowserModel) -> some View {
+    let position = PanelPosition.session(browser)
     return coordinateSpace(name: "panel-content").backgroundPreferenceValue(PanelRows.self) { rows in
-      PanelScrollProbe(positions: positions, key: key, rows: rows, cleared: cleared, focus: focus?.hashValue).allowsHitTesting(false)
+      PanelScrollProbe(position: position, rows: rows).allowsHitTesting(false)
     }
   }
 }
@@ -82,11 +57,8 @@ extension View {
 /// ScrollViewReader cannot restore a partial row on iOS 15. Observe the existing scroll view without replacing
 /// its delegate, so SwiftUI keeps ownership of keyboard adjustments, accessibility and gestures.
 private struct PanelScrollProbe: UIViewRepresentable {
-  let positions: PanelPositions
-  let key: PanelKey
+  let position: PanelPosition
   let rows: [Int: CGFloat]
-  let cleared: Bool
-  let focus: Int?
 
   func makeUIView(context: Context) -> Probe { Probe() }
 
@@ -96,8 +68,7 @@ private struct PanelScrollProbe: UIViewRepresentable {
 
   final class Probe: UIView {
     private var pending: PanelScrollProbe?
-    private var focusedRow: Int?
-    private var key: PanelKey?
+    private var position: PanelPosition?
     private var observation: NSKeyValueObservation?
     private var scheduled = false
 
@@ -107,8 +78,7 @@ private struct PanelScrollProbe: UIViewRepresentable {
     }
 
     func prepare(_ update: PanelScrollProbe) {
-      // A new filter can shrink the scroll view before the next layout. Its clamp belongs to the new list.
-      if key != update.key { observation = nil }
+      if position !== update.position { observation = nil }
       pending = update
       schedule()
     }
@@ -124,17 +94,15 @@ private struct PanelScrollProbe: UIViewRepresentable {
     }
 
     private func apply() {
-      guard window != nil, let pending, pending.cleared || !pending.rows.isEmpty else { return }
+      guard window != nil, let pending, !pending.rows.isEmpty else { return }
       var parent = superview
       while let view = parent, !(view is UIScrollView) { parent = view.superview }
       guard let scroll = parent as? UIScrollView else { return }
-      let position = pending.positions.position(pending.key, cleared: pending.cleared)
-      let destination = pending.focus != focusedRow ? pending.focus.flatMap { pending.rows[$0] } : nil
-      guard destination != nil || key != pending.key || position.rows != pending.rows || observation == nil else { return }
+      let position = pending.position
+      guard self.position !== position || position.rows != pending.rows || observation == nil else { return }
       observation = nil
-      key = pending.key
-      let top = destination.map { max(0, $0 - scroll.bounds.height / 3) } ?? position.restoredTop(pending.rows)
-      if destination != nil || pending.focus == nil { focusedRow = pending.focus }
+      self.position = position
+      let top = position.restoredTop(pending.rows)
       position.rows = pending.rows
       scroll.layoutIfNeeded()
       let inset = scroll.adjustedContentInset

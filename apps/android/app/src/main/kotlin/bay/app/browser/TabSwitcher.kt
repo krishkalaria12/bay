@@ -190,10 +190,13 @@ private fun SpaceTabs(browser: BrowserModel, strings: Strings, onSettings: () ->
                             held = runCatching { outgoing.toImageBitmap() }.getOrNull()
                             leaving = step
                             browser.selectSpace(next.id)
-                            shift.animateTo(-step * width, tween(220))
-                            leaving = null
-                            held = null
-                            shift.snapTo(0f)
+                            try {
+                                shift.animateTo(-step * width, tween(220))
+                                shift.snapTo(0f)
+                            } finally {
+                                leaving = null
+                                held = null
+                            }
                         } else {
                             shift.animateTo(0f, Motion.settle.spec())
                         }

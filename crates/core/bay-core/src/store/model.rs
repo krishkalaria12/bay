@@ -455,6 +455,10 @@ pub struct DownloadEvent {
     pub profile: Option<String>,
 }
 
+fn personal_id() -> String {
+    PERSONAL_SPACE_ID.into()
+}
+
 /// Every change to the browsing state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(
@@ -506,6 +510,15 @@ pub enum Action {
         space_id: String,
         bookmark: BookmarkNode,
     },
+    /// Edit a saved page in place, or transfer it to another space after accepting the destination.
+    EditBookmark {
+        source: String,
+        space_id: String,
+        id: String,
+        parent_id: String,
+        title: String,
+        url: String,
+    },
     /// A bookmark or folder moved into `parent_id`, at `index` among its children (at the end without one).
     MoveBookmark {
         space_id: String,
@@ -547,6 +560,8 @@ pub enum Action {
         now: i64,
     },
     PageTitle {
+        #[serde(default = "personal_id")]
+        space_id: String,
         url: String,
         title: String,
     },
@@ -866,6 +881,52 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
                 save_bookmark_in_place(tree, bookmark)
             });
         }
+        Action::EditBookmark {
+            source,
+            space_id,
+            id,
+            parent_id,
+            title,
+            url,
+        } => {
+            if !crate::input::address::is_web_url(url) || !has_space(data, space_id) {
+                return false;
+            }
+            let Some(tree) = data.bookmarks.get_mut(source) else {
+                return false;
+            };
+            let Some(BookmarkNode::Url {
+                added_at,
+                parent_id: old_parent,
+                ..
+            }) = tree.get(id)
+            else {
+                return false;
+            };
+            if source == space_id {
+                let moved = old_parent != parent_id;
+                if moved && !move_bookmark_in_place(tree, id, parent_id, None) {
+                    return false;
+                }
+                return rename_bookmark_in_place(tree, id, title, Some(url)) || moved;
+            }
+            let node = BookmarkNode::Url {
+                id: id.clone(),
+                parent_id: parent_id.clone(),
+                url: url.clone(),
+                title: title.clone(),
+                added_at: *added_at,
+            };
+            let accepted = update_space_bookmarks(data, space_id, |dest| {
+                folder_children(dest, parent_id).is_some()
+                    && !dest.contains_key(id)
+                    && save_bookmark_in_place(dest, &node)
+            });
+            if !accepted {
+                return false;
+            }
+            return remove_bookmark_in_place(data.bookmarks.get_mut(source).unwrap(), id);
+        }
         Action::MoveBookmark {
             space_id,
             id,
@@ -1077,6 +1138,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
         Action::AddBookmarks { .. }
         | Action::RemoveBookmark { .. }
         | Action::SaveBookmark { .. }
+        | Action::EditBookmark { .. }
         | Action::MoveBookmark { .. }
         | Action::RenameBookmark { .. }
         | Action::ToggleBookmark { .. }
@@ -1167,7 +1229,11 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             }
         }
 
-        Action::PageTitle { url, title } => {
+        Action::PageTitle {
+            space_id,
+            url,
+            title,
+        } => {
             // Titles often arrive after the load finishes and the visit is saved, or after the page is bookmarked; a
             // bookmark saved before then holds the address in place of a title, and takes the page's. A title someone
             // gave it stays.
@@ -1176,12 +1242,12 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             }
             let mut changed = false;
             for entry in &mut data.history {
-                if &entry.url == url && &entry.title != title {
+                if &entry.space_id == space_id && &entry.url == url && &entry.title != title {
                     entry.title.clone_from(title);
                     changed = true;
                 }
             }
-            for tree in data.bookmarks.values_mut() {
+            if let Some(tree) = data.bookmarks.get_mut(space_id) {
                 for node in tree.values_mut() {
                     if let BookmarkNode::Url {
                         url: saved,
@@ -2372,6 +2438,89 @@ mod parity_tests {
     }
 
     #[test]
+    fn a_page_title_stays_in_the_reporting_space() {
+        let mut data = rich_state();
+        let url = "https://one.example/";
+        apply_in_place(
+            &mut data,
+            &Action::Visit {
+                space_id: "work".into(),
+                url: url.into(),
+                title: "Old".into(),
+                favicon: None,
+                now: 600,
+            },
+        );
+        let personal = data.bookmarks["personal"].clone();
+        apply_in_place(
+            &mut data,
+            &Action::PageTitle {
+                space_id: "work".into(),
+                url: url.into(),
+                title: "Work".into(),
+            },
+        );
+        assert_eq!(data.bookmarks["personal"], personal);
+        assert_eq!(
+            data.history
+                .iter()
+                .find(|e| e.space_id == "personal")
+                .unwrap()
+                .title,
+            "One"
+        );
+        assert_eq!(
+            data.history
+                .iter()
+                .find(|e| e.space_id == "work")
+                .unwrap()
+                .title,
+            "Work"
+        );
+    }
+
+    #[test]
+    fn editing_a_saved_page_preserves_order_and_requires_a_valid_destination() {
+        let mut data = rich_state();
+        let edit = |space: &str, folder: &str, url: &str| Action::EditBookmark {
+            source: "personal".into(),
+            space_id: space.into(),
+            id: "bm1".into(),
+            parent_id: folder.into(),
+            title: "Updated".into(),
+            url: url.into(),
+        };
+        let url = "https://example.org/";
+        assert_action_parity(&data, &edit("work", BOOKMARKS_ROOT, "example.org/"), false);
+        assert_action_parity(&data, &edit("work", "missing", url), false);
+        let next = BookmarkNode::Url {
+            id: "next".into(),
+            parent_id: "bf1".into(),
+            title: "Next".into(),
+            url: "https://next.org/".into(),
+            added_at: 3,
+        };
+        apply_in_place(
+            &mut data,
+            &Action::SaveBookmark {
+                space_id: "personal".into(),
+                bookmark: next,
+            },
+        );
+        assert!(apply_in_place(&mut data, &edit("personal", "bf1", url)));
+        assert_eq!(
+            folder_children(&data.bookmarks["personal"], "bf1").unwrap(),
+            &["bm1", "next"]
+        );
+        assert!(apply_in_place(
+            &mut data,
+            &edit("work", BOOKMARKS_ROOT, url)
+        ));
+        assert!(!data.bookmarks["personal"].contains_key("bm1"));
+        assert!(data.bookmarks["work"].contains_key("bm1"));
+    }
+
+    #[test]
     fn folders_are_owned_by_the_destination_space() {
         let mut data = rich_state();
         data.folders.push(BrowserFolder {
@@ -2644,6 +2793,7 @@ mod parity_tests {
                 now: 300,
             },
             Action::PageTitle {
+                space_id: PERSONAL_SPACE_ID.into(),
                 url: "https://missing.example/".into(),
                 title: "Nope".into(),
             },
@@ -2976,6 +3126,7 @@ mod parity_tests {
                 now: 600,
             },
             Action::PageTitle {
+                space_id: PERSONAL_SPACE_ID.into(),
                 url: "https://one.example/".into(),
                 title: "Real Page Title".into(),
             },

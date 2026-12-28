@@ -45,6 +45,7 @@ pub trait StoreAccess: Send + Sync {
     /// Whether the browsing state has been read: before, it's empty, which would read as everything deleted.
     fn ready(&self) -> bool;
     fn dispatch(&self, action: Action);
+    fn skipped(&self, _kind: &'static str, _count: usize) {}
     fn reading_percent(&self, _tab: &str, _url: &str) -> i32 {
         0
     }
@@ -100,12 +101,9 @@ fn is_web(url: &str) -> bool {
     lower.starts_with("http:") || lower.starts_with("https:")
 }
 
-/// What syncs to the computer's history: its own rule, web and file pages.
+/// Only pages that survive a phone history save can be removed here.
 fn kept_in_history(url: &str) -> bool {
-    is_web(url)
-        || url
-            .get(..5)
-            .is_some_and(|scheme| scheme.eq_ignore_ascii_case("file:"))
+    crate::js::is_web_address(url)
 }
 
 // MARK: Devices and tabs
@@ -350,7 +348,43 @@ impl<'a> RawBookmarkRef<'a> {
     }
 }
 
+fn skipped(
+    store: &dyn StoreAccess,
+    kind: &'static str,
+    view: &IndexMap<String, Value>,
+    changed: &IndexSet<String>,
+    kept: HashSet<String>,
+) -> HashSet<String> {
+    let missing: HashSet<_> = view
+        .keys()
+        .filter(|key| !kept.contains(*key))
+        .cloned()
+        .collect();
+    let count = missing.iter().filter(|key| changed.contains(*key)).count();
+    if count > 0 {
+        store.skipped(kind, count);
+    }
+    missing
+}
+
 impl Adapter for BookmarksAdapter {
+    fn not_stored(
+        &self,
+        view: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+    ) -> HashSet<String> {
+        let data = self.store.shared_data();
+        let kept = data
+            .bookmarks
+            .get(&self.space_id)
+            .into_iter()
+            .flat_map(|tree| tree.keys())
+            .filter(|id| *id != BOOKMARKS_ROOT && *id != SYNC_BAR)
+            .map(|id| format!("bm:{id}"))
+            .collect();
+        skipped(self.store.as_ref(), "bookmarks", view, changed, kept)
+    }
+
     fn prefix(&self) -> &str {
         "bm:"
     }
@@ -571,7 +605,12 @@ impl Adapter for BookmarksAdapter {
         let records: IndexMap<String, BookmarkValue> = visible
             .iter()
             .filter_map(|(key, value)| {
-                read_bookmark(Some(value)).map(|record| (key[3..].to_owned(), record))
+                let id = &key[3..];
+                let record = read_bookmark(Some(value))?;
+                (!matches!(id, "" | BOOKMARKS_ROOT | SYNC_BAR)
+                    && (record.folder
+                        || record.u.as_deref().is_some_and(crate::js::is_web_address)))
+                .then(|| (id.to_owned(), record))
             })
             .collect();
         self.store.dispatch(Action::ReplaceBookmarks {
@@ -636,10 +675,23 @@ pub fn bookmark_tree(records: &IndexMap<String, BookmarkValue>, bar_title: &str)
             .cmp(pb.encode_utf16())
             .then_with(|| a.encode_utf16().cmp(b.encode_utf16()))
     };
+    // Match the saved tree's breadth-first limit, including the root and optional bar.
+    // A child must never be admitted without its parent.
+    for ids in children.values_mut() {
+        ids.sort_by(order);
+    }
+    let has_bar = !children[SYNC_BAR].is_empty();
+    let mut queue = std::collections::VecDeque::from(children[BOOKMARKS_ROOT].clone());
+    queue.extend(children[SYNC_BAR].iter().cloned());
     let mut tree = Bookmarks::new();
-    for (count, (id, record)) in records.iter().enumerate() {
-        if count + 1 > BOOKMARK_LIMIT {
+    while let Some(id) = queue.pop_front() {
+        if tree.len() + 1 + usize::from(has_bar) >= BOOKMARK_LIMIT {
             break;
+        }
+        let id = &id;
+        let record = &records[id];
+        if let Some(ids) = children.get(id) {
+            queue.extend(ids.iter().cloned());
         }
         let parent_id = parent_of[id].clone();
         let added_at = as_f64(&record.a) as i64;
@@ -668,10 +720,8 @@ pub fn bookmark_tree(records: &IndexMap<String, BookmarkValue>, bar_title: &str)
             .cloned()
             .collect::<Vec<_>>()
     };
-    let mut bar = in_tree(&children[SYNC_BAR]);
-    let mut top = in_tree(&children[BOOKMARKS_ROOT]);
-    top.sort_by(order);
-    bar.sort_by(order);
+    let bar = in_tree(&children[SYNC_BAR]);
+    let top = in_tree(&children[BOOKMARKS_ROOT]);
     let root_children = if bar.is_empty() {
         top
     } else {
@@ -683,9 +733,7 @@ pub fn bookmark_tree(records: &IndexMap<String, BookmarkValue>, bar_title: &str)
             && parent != SYNC_BAR
             && matches!(tree.get(parent), Some(BookmarkNode::Folder { .. }))
         {
-            let mut ids = in_tree(ids);
-            ids.sort_by(order);
-            folders.push((parent.clone(), ids));
+            folders.push((parent.clone(), in_tree(ids)));
         }
     }
     tree.insert(
@@ -793,6 +841,21 @@ fn canonical_vt_has(raw: &str, target: f64) -> Option<bool> {
 }
 
 impl Adapter for HistoryAdapter {
+    fn not_stored(
+        &self,
+        view: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+    ) -> HashSet<String> {
+        let data = self.store.shared_data();
+        let kept = data
+            .history
+            .iter()
+            .filter(|entry| entry.space_id == self.space_id)
+            .map(|entry| format!("h:{}", entry.url))
+            .collect();
+        skipped(self.store.as_ref(), "history", view, changed, kept)
+    }
+
     fn prefix(&self) -> &str {
         "h:"
     }
@@ -1255,6 +1318,27 @@ impl PinsAdapter {
 }
 
 impl Adapter for PinsAdapter {
+    fn not_stored(
+        &self,
+        view: &IndexMap<String, Value>,
+        changed: &IndexSet<String>,
+    ) -> HashSet<String> {
+        let data = self.store.shared_data();
+        let kept = data
+            .pinned_sites
+            .iter()
+            .filter(|pin| pin.space_id == self.space_id)
+            .map(|pin| format!("pin:t:{}", pin.id))
+            .chain(
+                data.folders
+                    .iter()
+                    .filter(|folder| folder.space_id == self.space_id)
+                    .map(|folder| format!("pin:g:{}", folder.id)),
+            )
+            .collect();
+        skipped(self.store.as_ref(), "pins", view, changed, kept)
+    }
+
     fn prefix(&self) -> &str {
         "pin:"
     }

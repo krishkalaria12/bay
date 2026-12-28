@@ -27,7 +27,7 @@ data class OnActivityResultPayload(val requestCode: Int, val resultCode: Int, va
 /**
  * What the engine needs from the app's activity: the activity itself, to start pickers and intents from, and runtime
  * permissions for a page that asks for the camera, the microphone or the location. The activity sets `Engine.host`
- * and hands back what it gets with `Engine.deliverActivityResult` and `Engine.deliverPermissionsResult`.
+ * and forwards picker and voice results through `Engine.deliverActivityResult`.
  */
 interface EngineHost {
   val currentActivity: Activity?
@@ -71,9 +71,6 @@ sealed interface EngineEvent {
 
   /** A new window (`target=_blank`, `window.open`) that becomes a real tab, in the opener's own session. */
   data class NewWindow(val url: String, val isPrivate: Boolean, val userGesture: Boolean) : EngineEvent
-
-  /** A page's video went fullscreen, or came back out of it. */
-  data class Fullscreen(val fullscreen: Boolean) : EngineEvent
 
   /** A swipe back past the tab's first page (`back`), or forward past its last. */
   data class SwipedPast(val back: Boolean) : EngineEvent

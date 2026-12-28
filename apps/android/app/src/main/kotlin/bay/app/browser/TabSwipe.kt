@@ -27,7 +27,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.PointerEventPass
-import androidx.compose.ui.input.pointer.changedToUpIgnoreConsumed
+import androidx.compose.ui.input.pointer.changedToUp
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.input.pointer.util.VelocityTracker
@@ -87,7 +87,8 @@ internal const val SWIPE_COMMIT = 1f / 3
  * Whether a swipe let go `travel` pixels along carries on, at `velocity` pixels a second: it's heading past a third of
  * the width, and the finger isn't on its way back.
  */
-internal fun swipeCommits(travel: Float, velocity: Float, width: Float, density: Float): Boolean {
+internal fun swipeCommits(travel: Float, velocity: Float, width: Float, density: Float, lifted: Boolean = true): Boolean {
+    if (!lifted) return false
     val side = sign(travel)
     return side != 0f && (travel + velocity * FORESIGHT_S) * side >= width * SWIPE_COMMIT && velocity * side > -SWIPE_BACK_DP * density
 }
@@ -197,12 +198,12 @@ class TabSwipe(private val browser: BrowserModel) {
     }
 
     /** The finger left at `velocity` pixels a second: on to the tab coming in, or back. */
-    fun release(velocity: Float, view: View) {
+    fun release(velocity: Float, view: View, lifted: Boolean) {
         if (!held) return
         held = false
         val target = incoming
         val side = sign(travel)
-        val go = open && arriving && swipeCommits(travel, velocity, width, view.resources.displayMetrics.density)
+        val go = open && arriving && swipeCommits(travel, velocity, width, view.resources.displayMetrics.density, lifted)
         val passed = point.passed
         point.reset()
         settling?.cancel()
@@ -363,7 +364,7 @@ internal fun Modifier.tabDrag(browser: BrowserModel, lifts: Boolean, blocked: ()
                 while (true) {
                     val change = awaitPointerEvent().changes.firstOrNull { it.id == down.id } ?: break
                     if (blocked()) break
-                    if (change.changedToUpIgnoreConsumed()) {
+                    if (change.changedToUp()) {
                         lifted = true
                         if (axis != null) change.consume()
                         break
@@ -384,7 +385,7 @@ internal fun Modifier.tabDrag(browser: BrowserModel, lifts: Boolean, blocked: ()
             } finally {
                 // Cut short (the bar went from under the finger, or the system took it), the page goes back.
                 val velocity = if (lifted) tracker.calculateVelocity() else Velocity.Zero
-                if (axis == Axis.SIDE) swipe.release(velocity.x, view)
+                if (axis == Axis.SIDE) swipe.release(velocity.x, view, lifted)
                 if (axis == Axis.UP) browser.lift.release(if (lifted) -moved.y else 0f, velocity.y, view)
             }
         }

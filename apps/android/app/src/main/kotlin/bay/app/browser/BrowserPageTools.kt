@@ -1,7 +1,5 @@
 package bay.app.browser
 
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.setValue
 import bay.app.AppModel
 import bay.core.Action
 import bay.core.BrowserAction

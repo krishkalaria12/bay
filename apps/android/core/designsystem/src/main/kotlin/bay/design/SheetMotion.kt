@@ -219,9 +219,6 @@ internal class SheetFinger(
     }
 }
 
-/** Moves the sheet with a finger on its top, from where the sheet is, even on its way in. */
-suspend fun PointerInputScope.sheetDrag(sheet: SheetMotion, onClose: () -> Unit) = sheetDrag(SheetFinger(sheet, this, onClose))
-
 internal suspend fun PointerInputScope.sheetDrag(finger: SheetFinger) {
     var travelled = 0f
     val tracker = VelocityTracker()

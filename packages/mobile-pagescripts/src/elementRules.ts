@@ -50,8 +50,6 @@ const elements = (window[Symbol.for("bay.elements")] ??= (() => {
   };
   const parse = raw => {
     if (typeof raw !== "string" || raw.length > 8192) return null;
-    // An old rule has no fingerprint. Only an explicit, unique ID is usable.
-    if (/^#[a-zA-Z_][\w-]*$/.test(raw)) return { selector: raw, legacy: true };
     try {
       const r = JSON.parse(raw);
       if (r.version !== 1 || r.host !== site() || !site() || typeof r.selector !== "string" ||
@@ -67,7 +65,7 @@ const elements = (window[Symbol.for("bay.elements")] ??= (() => {
   const resolve = r => {
     if (!r || (r.layout && r.layout.viewport !== viewport())) return null;
     const el = unique(r.selector);
-    return el && (r.legacy || identity(el)?.fingerprint === r.fingerprint) ? el : null;
+    return el && identity(el)?.fingerprint === r.fingerprint ? el : null;
   };
   // Only restore properties we still own. Preserve site changes made during editing.
   const paint = (el, styles) => {

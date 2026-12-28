@@ -4,11 +4,14 @@ import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import * as v from "valibot";
 
+import { withArgs } from "../src/args.ts";
+import { FORCE_DARK_SCRIPT, PAGE_FONT_SCRIPT } from "../src/fonts.ts";
 import { ARTICLE_HELPERS } from "../src/article.ts";
 import { MARKDOWN_SCRIPT } from "../src/markdown.ts";
 import { hideElementsScript, PICK_PARENT_SCRIPT, START_PICKER_SCRIPT, STOP_PICKER_SCRIPT } from "../src/picker.ts";
-import { parseImagePress, WATCH_IMAGES_SCRIPT } from "../src/images.ts";
-import { CLOSE_READER_SCRIPT, DEFAULT_READER, openReaderScript, updateReaderScript } from "../src/reader.ts";
+import { WATCH_IMAGES_SCRIPT } from "../src/images.ts";
+import { CLOSE_READER_SCRIPT } from "../src/reader.ts";
+import { openReaderScript, updateReaderScript } from "./readerFixture.ts";
 import { PAGE_COLOR_SCRIPT, pageTweaksScript } from "../src/tweaks.ts";
 import { READABILITY, TURNDOWN } from "../src/vendor.generated.ts";
 
@@ -92,21 +95,21 @@ test("Reader opens once, updates in place and restores the page overflow declara
     },
   };
   f.document.documentElement.style.setProperty("overflow", "scroll", "important");
-  assert.equal(f.run(openReaderScript(DEFAULT_READER)).ok, true);
+  assert.equal(f.run(openReaderScript()).ok, true);
   const state = f.window[Symbol.for("bay.reader")];
   const host = state.host;
   assert.equal(host.shadowRoot, null);
   assert.equal(f.document.getElementsByTagName("bay-reader").length, 1);
-  assert.equal(f.run(openReaderScript({ ...DEFAULT_READER, theme: "black", size: 100 })).ok, true);
+  assert.equal(f.run(openReaderScript(28)).ok, true);
   assert.equal(state.host, host);
   assert.equal(host.style.getPropertyValue("--bay-size"), "28px");
-  assert.equal(f.run(updateReaderScript({ ...DEFAULT_READER, size: NaN })), true);
+  assert.equal(f.run(updateReaderScript(19)), true);
   assert.equal(host.style.getPropertyValue("--bay-size"), "19px");
   assert.equal(f.run(CLOSE_READER_SCRIPT), true);
   assert.equal(f.document.getElementsByTagName("bay-reader").length, 0);
   assert.equal(f.document.documentElement.style.getPropertyValue("overflow"), "scroll");
   assert.equal(f.document.documentElement.style.getPropertyPriority("overflow"), "important");
-  assert.equal(f.run(updateReaderScript(DEFAULT_READER)), false);
+  assert.equal(f.run(updateReaderScript()), false);
   assert.equal(f.run(CLOSE_READER_SCRIPT), true);
 });
 
@@ -119,7 +122,7 @@ test("Reader declines pages without an article without changing the page", () =>
       }
     },
   };
-  assert.equal(f.run(openReaderScript(DEFAULT_READER)).ok, false);
+  assert.equal(f.run(openReaderScript()).ok, false);
   assert.equal(f.document.getElementsByTagName("bay-reader").length, 0);
   assert.equal(f.document.documentElement.style.getPropertyValue("overflow"), "");
 });
@@ -191,8 +194,8 @@ test("embedded vendor constructors and every generated script parse as standalon
 
   for (const script of [
     MARKDOWN_SCRIPT,
-    openReaderScript(DEFAULT_READER),
-    updateReaderScript(DEFAULT_READER),
+    openReaderScript(),
+    updateReaderScript(),
     CLOSE_READER_SCRIPT,
     START_PICKER_SCRIPT,
     PICK_PARENT_SCRIPT,
@@ -210,7 +213,7 @@ const paragraphs = Array.from(
 
 test("real Readability and Turndown extract an article and produce Markdown with its address", () => {
   const f = fixture(`<title>Harbour story</title><article><h1>Harbour story</h1>${paragraphs}</article>`);
-  const article = f.run(openReaderScript(DEFAULT_READER));
+  const article = f.run(openReaderScript());
   assert.equal(article.ok, true);
   assert.equal(article.title, "Harbour story");
   const { markdown } = f.run(MARKDOWN_SCRIPT);
@@ -317,23 +320,64 @@ test("the image watcher arms once and reports long presses on bare images only",
   f.messages.length = 0;
   timers[0]!.fn();
   assert.deepEqual(JSON.parse(JSON.stringify(f.messages)), [{ type: "image", src: "https://example.com/photo.jpg", title: "A quiet bay" }]);
-  // The report marks nothing: parseImagePress vouches for it separately.
-  assert.ok(parseImagePress(JSON.stringify(f.messages[0])));
 });
 
-test("an image press parses only a real web address into a link press", () => {
-  assert.deepEqual(parseImagePress(JSON.stringify({ type: "image", src: "https://a.com/p.jpeg?a=1", title: " The page " })), {
-    url: "https://a.com/p.jpeg?a=1",
-    title: "The page",
-    x: null,
-    y: null,
-    image: true,
-  });
-  // A bare title falls back to the address, as links do.
-  assert.equal(parseImagePress(JSON.stringify({ type: "image", src: "http://A.com/p.png", title: "" }))?.title, "http://a.com/p.png");
-  // The arming ping, other types and junk are not presses.
-  assert.equal(parseImagePress(JSON.stringify({ type: "image", ready: true })), null);
-  assert.equal(parseImagePress(JSON.stringify({ type: "image", src: "javascript:evil()", title: "" })), null);
-  assert.equal(parseImagePress(JSON.stringify({ type: "image", src: "data:image/png;base64,x", title: "" })), null);
-  assert.equal(parseImagePress("not json"), null);
+test("Reader restores each overflow axis and priority independently", () => {
+  const f = fixture(`<article>${paragraphs}</article>`);
+  const style = f.document.documentElement.style;
+  style.setProperty("overflow-x", "hidden", "important");
+  for (const y of ["", "auto"]) {
+    style.setProperty("overflow-y", y);
+    assert.equal(f.run(openReaderScript()).ok, true);
+    assert.equal(style.getPropertyValue("overflow-y"), "hidden");
+    f.run(CLOSE_READER_SCRIPT);
+    assert.equal(style.getPropertyValue("overflow-x"), "hidden");
+    assert.equal(style.getPropertyPriority("overflow-x"), "important");
+    assert.equal(style.getPropertyValue("overflow-y"), y);
+    assert.equal(style.getPropertyPriority("overflow-y"), "");
+  }
 });
+
+test("resetting zoom restores the original inline declaration", () => {
+  const f = fixture();
+  const style = f.document.body.style;
+  style.setProperty("zoom", "0.8", "important");
+  for (const textSize of [130, 150, 100]) f.run(pageTweaksScript({ textSize, skipAmp: false }));
+  assert.equal(style.getPropertyValue("zoom"), "0.8");
+  assert.equal(style.getPropertyPriority("zoom"), "important");
+});
+
+test("font and dark rules leave page elements with matching IDs alone", async () => {
+  const f = fixture('<div id="bay-site-font">Font</div><div id="bay-force-dark">Dark</div>');
+  for (const on of [false, true, true, false]) {
+    const font = withArgs(PAGE_FONT_SCRIPT, { family: on ? "serif" : "" });
+    await vm.runInContext(`(async () => { ${font} })()`, f.context);
+    f.run(withArgs(FORCE_DARK_SCRIPT, { on }));
+    assert.equal(f.document.body.textContent, "FontDark");
+    assert.equal(f.document.head.querySelectorAll("style").length, on ? 2 : 0);
+  }
+});
+
+for (const press of ["shadow", "cancelled", "missing", "empty"]) {
+  test(`image watcher handles a ${press} image press`, () => {
+    const f = fixture();
+    const image = f.document.createElement("img");
+    if (press !== "missing") image.setAttribute("src", press === "empty" ? "" : "/photo.jpg");
+    const host = f.document.createElement("div");
+    f.document.body.append(host);
+    (press === "shadow" ? host.attachShadow({ mode: "open" }) : host).append(image);
+    const timers = new Set<() => void>();
+    f.window.setTimeout = (fn: () => void) => timers.add(fn) && fn;
+    f.window.clearTimeout = (fn: () => void) => timers.delete(fn);
+    f.run(WATCH_IMAGES_SCRIPT);
+    f.messages.length = 0;
+    const start = new f.window.Event("touchstart", { bubbles: true, composed: true });
+    image.dispatchEvent(Object.assign(start, { touches: [{}] }));
+    if (press === "cancelled") image.dispatchEvent(new f.window.Event("touchcancel", { bubbles: true }));
+    for (const fire of timers) fire();
+    assert.deepEqual(
+      f.messages.map((m) => m.src),
+      press === "shadow" ? ["https://example.com/photo.jpg"] : [],
+    );
+  });
+}

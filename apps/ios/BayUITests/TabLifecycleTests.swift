@@ -13,11 +13,7 @@ final class TabLifecycleTests: XCTestCase {
       <meta name="viewport" content="width=device-width"><body style="font-size:24px">
       <h1>Local fixture</h1>\(body)
       """)
-    let ready = expectation(description: "loopback fixture")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
     app.launchArguments = [
       "-AppleLanguages", "(en)", "-bayMotion", "yes", "-bayOrigin", "http://127.0.0.1:\(port.rawValue)",
     ] + arguments

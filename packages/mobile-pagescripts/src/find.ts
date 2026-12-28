@@ -1,15 +1,7 @@
 // Find on page keeps the matching DOM ranges in the isolated script world. Counting, painting and
 // stepping all use this one list. CSS custom highlights leave the page and its selection intact.
-import { withArgs } from "./args.ts";
-
 /** At most this many matches are marked, so a huge page stays responsive. */
 export const MAX_MATCHES = 1000;
-
-export interface FindResult {
-  count: number;
-  /** The current match, from 0; -1 when there are none. */
-  index: number;
-}
 
 const STATE = `
 const state = (window[Symbol.for("bay.find")] ??= {});
@@ -166,10 +158,6 @@ if (state.ranges.length) {
 ${SHOW}
 `;
 
-export function findScript(query: string, options: { matchCase?: boolean; wholeWords?: boolean } = {}): string {
-  return withArgs(FIND_SCRIPT, { query, ...options });
-}
-
 /** Moves to the next (1) or previous (-1) match, wrapping around. */
 export const FIND_STEP_SCRIPT = `
 if (typeof args === "undefined" || (args?.step !== 1 && args?.step !== -1)) return null;
@@ -178,10 +166,6 @@ if (!state.ranges?.length) return { count: 0, index: -1 };
 state.index = (state.index + args.step + state.ranges.length) % state.ranges.length;
 ${SHOW}
 `;
-
-export function findStepScript(step: 1 | -1): string {
-  return withArgs(FIND_STEP_SCRIPT, { step });
-}
 
 /** Removes Find's highlights and releases the ranges, including those in shadow roots. */
 export const FIND_CLEAR_SCRIPT = `

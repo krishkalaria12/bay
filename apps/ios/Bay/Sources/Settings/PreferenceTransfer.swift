@@ -10,7 +10,7 @@ struct PreferenceReview {
   let rows: [PreferenceRow]
 }
 
-/// A file of preferences, as the files app saves it.
+/// A JSON file for a space or a selection of preferences.
 struct PreferencesFile: FileDocument {
   static var readableContentTypes: [UTType] { [.json] }
   let bytes: Data

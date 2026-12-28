@@ -223,7 +223,7 @@ final class BrowserModel: ObservableObject {
   /// The tab whose page Reader is showing; a new page in it, or another tab, ends Reader.
   @Published var readerTab: String?
   /// The address Reader last opened by itself on (a site that keeps Reader on), so coming back stays quiet.
-  var autoReaderUrl: String?
+  var autoReaderUrl: [String: String] = [:]
   /// The tab whose card was held, for the pin sheet.
   @Published var pinTab: BrowserTab?
   /// The link (or bare image) a long press on the page showing opened the link menu for.
@@ -264,6 +264,9 @@ final class BrowserModel: ObservableObject {
     bar.cameBack = { [weak self] in
       guard let self, let view = self.views[self.app.activeTabId] else { return }
       self.refreshPageColors(self.app.activeTabId, view)
+    }
+    app.loginSecrets.onFailure = { [weak self] status in
+      self?.showNotice(NSError(domain: NSOSStatusErrorDomain, code: Int(status)).localizedDescription)
     }
     app.mediaControl = { [weak self] control in self?.mediaControl(control) }
     app.downloadUpdated = { [weak self] update in self?.downloadUpdated(update) }
@@ -725,7 +728,24 @@ final class BrowserModel: ObservableObject {
   func appLeft() {
     previewForeground = false
     if panel == .link { parkPreview() }
-    if app.preferences.lockPrivateTabs, app.privateTabCount > 0 { locked = true }
+    guard app.preferences.lockPrivateTabs, app.privateTabCount > 0 else { return }
+    locked = true
+    guard inPrivate || searching?.privately == true else { return }
+    panel = nil
+    drawerOpen = false
+    overlay = .none
+    // Search normally keeps its field through the dismissal animation.
+    searchEnd?.cancel()
+    searching = nil
+    swipedFrom = nil
+    holdMenu.close()
+    endFind()
+    if picking != nil { endPicking() }
+    selection = nil
+    pinTab = nil
+    tabSelection = nil
+    groupDraft = nil
+    tabMove = nil
   }
 
   /// Something private is on screen: Private itself, or a private search over a space. Bay is

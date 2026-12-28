@@ -92,11 +92,9 @@ internal fun SpaceTransfer(app: AppModel, spaceId: String, strings: Strings) {
     if (copying) SpaceCopyDialog(app, strings, spaceId, null) { copying = false }
     RowGroup {
         ActionRow(strings.t("spaceCopy.save"), "space-copy-save", enabled = !busy) { copying = true }
-        RowDivider()
         ActionRow(strings.t("spaceTransfer.export"), "space-export", enabled = !busy) {
             show(app.store.previewSpaceExport(spaceId), true)
         }
-        RowDivider()
         ActionRow(strings.t("spaceTransfer.import"), "space-import", enabled = !busy) {
             status = null
             runCatching { choose.launch(arrayOf("application/json", "text/plain", "application/octet-stream")) }
@@ -144,7 +142,6 @@ internal fun SpaceTransfer(app: AppModel, spaceId: String, strings: Strings) {
                             app.telemetry.browserAction(BrowserAction.SPACE_IMPORT, AppModel.now())
                         } else status = "spaceTransfer.error"
                     }
-                    RowDivider()
                     ActionRow(strings.t("tabs.cancel"), "space-transfer-cancel") { review = null }
                 }
             }
@@ -255,7 +252,6 @@ internal fun SpaceCopyDialog(app: AppModel, strings: Strings, spaceId: String, f
                         if (reviewing) strings.t("spaceCopy.remove") else title, "space-copy-confirm",
                         destructive = reviewing, enabled = !busy, onClick = ::applyCopy,
                     )
-                    RowDivider()
                 }
                 if (done || failed) ActionRow(strings.t("find.done"), "space-copy-done", enabled = !busy, onClick = close)
                 else ActionRow(strings.t("tabs.cancel"), "space-copy-cancel", enabled = !busy, onClick = ::cancel)

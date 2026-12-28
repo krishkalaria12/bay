@@ -46,7 +46,6 @@ import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.setProgress
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.unit.dp
-import bay.app.AppModel
 import bay.app.browser.Wallpaper
 import bay.core.Action
 import bay.core.BrowserAction
@@ -102,7 +101,7 @@ internal fun WallpaperTuning(settings: SettingsModel) {
                     picking = null
                     if (picked != null) {
                         app.dispatch(Action.WallpaperColor(picked.hue, picked.saturation))
-                        app.telemetry.browserAction(BrowserAction.WALLPAPER_COLOR, AppModel.now())
+                        settings.count(BrowserAction.WALLPAPER_COLOR)
                     }
                 },
             )
@@ -125,7 +124,7 @@ internal fun WallpaperTuning(settings: SettingsModel) {
                     graining = null
                     if (level != null && level.toLong() != preferences.wallpaperGrain) {
                         app.dispatch(Action.WallpaperGrain(level.toLong()))
-                        app.telemetry.browserAction(BrowserAction.WALLPAPER_GRAIN, AppModel.now())
+                        settings.count(BrowserAction.WALLPAPER_GRAIN)
                     }
                 },
             )

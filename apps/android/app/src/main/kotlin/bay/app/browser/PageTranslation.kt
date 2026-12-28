@@ -38,7 +38,6 @@ import bay.design.ActionRow
 import bay.design.BayIcon
 import bay.design.BayText
 import bay.design.PanelSheet
-import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.Space
 import bay.design.TextVariant
@@ -327,7 +326,6 @@ private fun TranslationContent(browser: BrowserModel, strings: Strings, page: Pa
             RowGroup {
                 if (Build.VERSION.SDK_INT >= 31) {
                     ActionRow(strings.t("translation.source"), "translation-source", value = name(page.source), choice = true) { choosing = "source" }
-                    RowDivider()
                 }
                 ActionRow(strings.t("translation.target"), "translation-target", value = name(page.target), choice = true) { choosing = "target" }
             }
