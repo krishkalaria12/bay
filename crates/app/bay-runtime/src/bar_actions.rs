@@ -789,18 +789,9 @@ pub fn shown_actions(query: &str, actions: &[BarAction]) -> (Option<BarAction>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bay_state::store::{CreateWindow, NewTab, resolve_typed};
 
     fn browser(url: &str) -> (Browser, String) {
-        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
-        let w = b.create_window(CreateWindow::default());
-        b.new_tab(
-            &w,
-            NewTab {
-                url: Some(url.into()),
-                ..Default::default()
-            },
-        );
+        let (b, w, _) = crate::bookmarks_bar::tests::browser(url);
         (b, w)
     }
 

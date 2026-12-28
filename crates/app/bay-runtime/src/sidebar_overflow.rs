@@ -90,14 +90,14 @@ pub fn deleted_groups(b: &Browser) -> Vec<Entry> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
 
     use bay_state::store::{Clock, CreateWindow, NewTab};
 
     use super::*;
 
-    fn browser() -> (Browser, String) {
+    pub(crate) fn browser() -> (Browser, String) {
         let mut b = Browser::with_clock(
             bay_state::store::resolve_typed,
             Clock::Manual(Cell::new(1_764_000_000_000.0)),

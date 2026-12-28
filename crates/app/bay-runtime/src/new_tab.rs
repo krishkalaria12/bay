@@ -103,20 +103,10 @@ pub fn pick_tab_layout(b: &mut Browser, window_id: &str, layout: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
-    use bay_state::store::{Clock, CreateWindow};
+    use bay_state::store::CreateWindow;
 
     use super::*;
-
-    fn browser() -> (Browser, String) {
-        let mut b = Browser::with_clock(
-            bay_state::store::resolve_typed,
-            Clock::Manual(Cell::new(1_764_000_000_000.0)),
-        );
-        let w = b.create_window(CreateWindow::default());
-        (b, w)
-    }
+    use crate::sidebar_overflow::tests::browser;
 
     #[test]
     fn previous_work_excludes_new_pinned_and_other_space_tabs() {
