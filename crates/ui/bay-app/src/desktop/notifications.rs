@@ -23,7 +23,7 @@ thread_local! {
     static SHOWN: RefCell<Shown> = RefCell::default();
     static MEETINGS: RefCell<MeetingNotes> = RefCell::default();
     /// The meetings posted, so a dismissed alert takes its notification down.
-    static POSTED_MEETINGS: RefCell<Vec<String>> = RefCell::default();
+    static POSTED_MEETINGS: RefCell<Vec<(String,f64)>> = RefCell::default();
     /// Whether the app is active (meetingAlerts.ts appActive).
     static ACTIVE: Cell<bool> = const { Cell::new(true) };
     /// When the tick last read live.json for the meeting alert.
@@ -186,19 +186,17 @@ pub fn tick() {
         .map_or(0., |d| d.as_millis() as f64);
     let due = MEETINGS
         .with_borrow_mut(|m| m.due(alert.as_ref(), ACTIVE.get(), &settings.alert_condition, now));
-    if let Some(options) = due {
-        let occurrence = options["data"]["meeting"]
-            .as_str()
-            .unwrap_or_default()
-            .to_owned();
-        POSTED_MEETINGS.with_borrow_mut(|p| p.push(occurrence));
+    if let (Some(options), Some(event)) = (due, alert) {
+        POSTED_MEETINGS.with_borrow_mut(|p| p.push((event.occurrence, event.end)));
         services::call("notifications.post", &options, |_| {});
     }
     let dismissed = bay_runtime::live_doc::dismissed_alerts(doc.as_deref());
     let gone: Vec<String> = POSTED_MEETINGS.with_borrow_mut(|p| {
-        let (gone, kept) = p.drain(..).partition(|o| dismissed.contains(o));
+        let (gone, kept) = p
+            .drain(..)
+            .partition(|(o, end)| now >= *end || dismissed.contains(o));
         *p = kept;
-        gone
+        gone.into_iter().map(|(id, _)| id).collect()
     });
     if !gone.is_empty() {
         let ids: Vec<String> = gone
