@@ -1347,8 +1347,9 @@ impl Platform for MacPlatform {
     }
 
     fn read_from_clipboard(&self) -> Option<ClipboardItem> {
-        let state = self.0.lock();
-        state.general_pasteboard.as_ref()?.read()
+        // Read without the lock: converting HTML runs the run loop, and what it calls may need the platform.
+        let pasteboard = self.0.lock().general_pasteboard.clone();
+        pasteboard?.read()
     }
 
     fn write_to_clipboard(&self, item: ClipboardItem) {
@@ -1359,8 +1360,8 @@ impl Platform for MacPlatform {
     }
 
     fn read_from_find_pasteboard(&self) -> Option<ClipboardItem> {
-        let state = self.0.lock();
-        state.find_pasteboard.as_ref()?.read()
+        let pasteboard = self.0.lock().find_pasteboard.clone();
+        pasteboard?.read()
     }
 
     fn write_to_find_pasteboard(&self, item: ClipboardItem) {
