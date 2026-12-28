@@ -2646,9 +2646,19 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
 }
 
 - (void)closeNow {
+  [self closeForced:YES];
+}
+
+- (void)close {
+  [self closeForced:NO];
+}
+
+// Forced: no beforeunload, gone now (didRemoveTab:, no tabWillClose:), as CEF's
+// CloseBrowser(true).
+- (void)closeForced:(BOOL)forced {
   if (nncore::IsNotifyingTabStrip()) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      [self closeNow];
+      [self closeForced:forced];
     });
     return;
   }
@@ -2660,11 +2670,15 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   if (!browser) {
     return;
   }
-  // As CEF's CloseBrowser(true): no beforeunload, gone now (didRemoveTab:, no tabWillClose:).
   nncore::TabBridge::GetOrCreate(_contents)->set_closed_by_host();
   TabStripModel* model = browser->GetTabStripModel();
   const int index = model->GetIndexOfWebContents(_contents);
   if (index == TabStripModel::kNoTab) {
+    return;
+  }
+  if (!forced) {
+    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
+                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     return;
   }
   // Chrome's closed-tab entry (⇧⌘T, chrome.sessions), as a user's close records it, now: a
@@ -2675,30 +2689,6 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
     model->delegate()->CreateHistoricalTab(_contents);
   }
   model->DetachAndDeleteWebContentsAt(index);
-}
-
-- (void)close {
-  if (nncore::IsNotifyingTabStrip()) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self close];
-    });
-    return;
-  }
-  if (!_contents || nncore::CloseExtensionView(_contents)) {
-    return;
-  }
-  BrowserWindowInterface* browser =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(_contents);
-  if (!browser) {
-    return;
-  }
-  nncore::TabBridge::GetOrCreate(_contents)->set_closed_by_host();
-  TabStripModel* model = browser->GetTabStripModel();
-  int index = model->GetIndexOfWebContents(_contents);
-  if (index != TabStripModel::kNoTab) {
-    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
-                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
-  }
 }
 
 - (void)showDevTools {
