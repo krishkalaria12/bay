@@ -34,6 +34,7 @@ pub struct PluginsPane {
 pub struct PluginSheet {
     id: String,
     fields: BTreeMap<String, Entity<TextInput>>,
+    secret_status: BTreeMap<String, &'static str>,
     _blurs: Vec<Subscription>,
     // Dropping the sheet cancels the diagnostics refresh task.
     _refresh: gpui::Task<()>,
@@ -68,6 +69,7 @@ pub(super) fn open_sheet(
     view.slot::<PluginsPane>().sheet = Some(PluginSheet {
         id,
         fields,
+        secret_status: Default::default(),
         _blurs: blurs,
         _refresh: cx.spawn(async move |this, cx| {
             loop {
@@ -136,10 +138,42 @@ fn save_secret(view: &mut SettingsWindow, key: &str, cx: &mut Context<SettingsWi
     if secret.is_empty() {
         return;
     }
-    match plugins::set_secret(&id, key, Some(&secret), cx) {
-        Ok(()) => field.update(cx, |f, cx| f.set_text("", cx)),
-        Err(error) => eprintln!("bay: plugin {id}'s {key} wasn't kept: {error}"),
+    let Some(sheet) = view.slot::<PluginsPane>().sheet.as_mut() else {
+        return;
+    };
+    if sheet.secret_status.get(key) == Some(&"Saving…") {
+        return;
     }
+    sheet.secret_status.insert(key.to_owned(), "Saving…");
+    let answer = plugins::set_secret(&id, key, Some(&secret), cx);
+    let key = key.to_owned();
+    let secret = zeroize::Zeroizing::new(secret);
+    cx.spawn(async move |this, cx| {
+        let saved = match answer {
+            Ok(reply) => reply.await == Ok(true),
+            Err(_) => false,
+        };
+        let _ = this.update(cx, |view, cx| {
+            let Some(sheet) = view.slot::<PluginsPane>().sheet.as_mut() else {
+                return;
+            };
+            if sheet.fields.get(&key) != Some(&field) {
+                return;
+            }
+            if saved {
+                sheet.secret_status.remove(&key);
+                if field.read(cx).text() == secret.as_str() {
+                    field.update(cx, |f, cx| f.set_text("", cx));
+                }
+            } else {
+                sheet
+                    .secret_status
+                    .insert(key, "Couldn’t save this secret.");
+            }
+            cx.notify();
+        });
+    })
+    .detach();
     cx.notify();
 }
 
@@ -226,6 +260,7 @@ fn setting_row(
     id: &str,
     setting: &Setting,
     field: Option<&Entity<TextInput>>,
+    status: Option<&str>,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
@@ -297,7 +332,7 @@ fn setting_row(
                 move |view, cx| save_secret(view, &k1, cx),
                 cx,
             );
-            let about = about.unwrap_or(if kept {
+            let about = status.or(about).unwrap_or(if kept {
                 if cfg!(target_os = "macos") {
                     "Kept in the Keychain"
                 } else if cfg!(target_os = "windows") {
@@ -342,6 +377,7 @@ pub fn plugin_sheet(
         return Some(mods::details(view, &entry, roles, cx));
     }
     let fields = sheet.fields.clone();
+    let status = sheet.secret_status.clone();
     let manifest = entry.manifest;
     let byline = [
         manifest.description.clone(),
@@ -407,7 +443,16 @@ pub fn plugin_sheet(
     let settings: Vec<AnyElement> = manifest
         .settings
         .iter()
-        .map(|s| setting_row(&manifest.id, s, fields.get(&s.key), roles, cx))
+        .map(|s| {
+            setting_row(
+                &manifest.id,
+                s,
+                fields.get(&s.key),
+                status.get(&s.key).copied(),
+                roles,
+                cx,
+            )
+        })
         .collect();
     if !settings.is_empty() {
         details.push(

@@ -350,8 +350,8 @@ fn outcome(entry: &Entry, property: StyleProperty) -> String {
     }
     match mods::effective(property) {
         None => "Not in effect".into(),
-        Some((_, source)) if source == entry.manifest.name => "This".into(),
-        Some((value, source)) => format!("{} from {source}", value_name(property, &value)),
+        Some((_, source, _)) if source == entry.manifest.id => "This".into(),
+        Some((value, _, source)) => format!("{} from {source}", value_name(property, &value)),
     }
 }
 
