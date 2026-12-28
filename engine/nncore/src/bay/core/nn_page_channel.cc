@@ -287,10 +287,15 @@ void PageChannel::ReadyToCommitNavigation(
       (!navigation->IsInPrimaryMainFrame() && !used_blocking_repair_)) {
     return;
   }
-  auto page = PageOf(navigation->GetRenderFrameHost());
+  auto* frame = navigation->GetRenderFrameHost();
+  auto page = PageOf(frame);
   if (page && used_blocking_repair_) {
+    // A prerender shares this WebContents. Only send the repair origin to
+    // the primary page and its descendants, even on a same-origin prerender.
+    const bool primary = navigation->IsInPrimaryMainFrame() ||
+                         frame->GetOutermostMainFrame()->IsInPrimaryMainFrame();
     auto* top = web_contents()->GetPrimaryMainFrame();
-    page->SetBlockingRepairOrigin(BlockingPaused(web_contents())
+    page->SetBlockingRepairOrigin(primary && BlockingPaused(web_contents())
                                       ? top->GetLastCommittedOrigin().Serialize()
                                       : std::string());
   }

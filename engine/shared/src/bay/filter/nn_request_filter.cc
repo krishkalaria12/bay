@@ -160,9 +160,16 @@ class TabRepair : public content::WebContentsObserver,
 WEB_CONTENTS_USER_DATA_KEY_IMPL(TabRepair);
 
 BlockingRepair::Lease RepairFor(content::RenderFrameHost* frame) {
-  auto* contents = frame ? content::WebContents::FromRenderFrameHost(frame) : nullptr;
+  if (!frame) {
+    return {};
+  }
+  auto* contents = content::WebContents::FromRenderFrameHost(frame);
   auto* tab = contents ? TabRepair::FromWebContents(contents) : nullptr;
-  return tab ? tab->repair.lease() : BlockingRepair::Lease();
+  // Prerendered and cached pages can share the same WebContents and origin.
+  if (!tab || !frame->GetOutermostMainFrame()->IsInPrimaryMainFrame()) {
+    return {};
+  }
+  return tab->repair.lease();
 }
 
 // Match the destination on every hop of a top-level navigation. For a
