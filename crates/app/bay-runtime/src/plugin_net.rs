@@ -339,7 +339,14 @@ impl Network {
                 .active
                 .insert(handle, Stream::new(&broker, readonly, transport));
 
-            match broker.writes.try_send(frame.clone()) {
+            // A helper that ended before it was published has already told every stream it was going to. This one it can't
+            // miss: the reader marks the streams under the lock held here.
+            let sent = if broker.is_alive() {
+                broker.writes.try_send(frame.clone())
+            } else {
+                Err(TrySendError::Disconnected(Vec::new()))
+            };
+            match sent {
                 Ok(()) => {
                     release_opening(&mut state);
                     return Ok(json!({"handle": handle}));
@@ -458,31 +465,27 @@ impl Network {
                         .active
                         .get_mut(&handle)
                         .ok_or("Unknown network handle")?;
-                    if let Some(event) = stream.events.pop_front() {
+                    let popped = stream.events.pop_front().map(|event| {
                         let terminal = event["done"] == true || event.get("error").is_some();
-                        let credit = if !terminal && !stream.finished && !stream.disconnected {
-                            stream.consumed_since_credit += 1;
-                            if stream.consumed_since_credit >= CREDIT_REPLENISH {
-                                let n = stream.consumed_since_credit;
-                                stream.consumed_since_credit = 0;
-                                Some((stream.broker_id, n))
-                            } else {
-                                None
-                            }
-                        } else {
-                            None
-                        };
-                        (Some((event, terminal)), false, credit)
-                    } else {
-                        (None, stream.disconnected, None)
+                        (event, terminal)
+                    });
+                    let open = !stream.finished && !stream.disconnected;
+                    if open && popped.is_some() {
+                        stream.consumed_since_credit += 1;
                     }
+                    let n = stream.consumed_since_credit;
+                    let credit = (open && n >= CREDIT_REPLENISH).then_some((stream.broker_id, n));
+                    (popped, stream.disconnected, credit)
                 };
 
+                // A full queue leaves the count as it is, for the next read to send.
                 if let Some((broker_id, n)) = credit_to_send
                     && let Some(broker) = state.broker.as_ref().filter(|b| b.id == broker_id)
                     && let Ok(frame) = encode_command(&BrokerCommand::Credit { id: handle, n })
+                    && broker.writes.try_send(frame).is_ok()
+                    && let Some(stream) = state.active.get_mut(&handle)
                 {
-                    let _ = broker.writes.try_send(frame);
+                    stream.consumed_since_credit = 0;
                 }
 
                 match popped {
@@ -768,5 +771,63 @@ mod tests {
         assert!(!rows.contains("private"));
         network.stop();
         assert!(network.diagnostics().is_empty());
+    }
+
+    /// A broker over a helper that runs until it is killed, whose frames the test reads.
+    fn stub(id: u64, queue: usize) -> (Arc<Broker>, mpsc::Receiver<Vec<u8>>) {
+        let child = Command::new("/bin/sleep").arg("30").spawn().unwrap();
+        let (writes, frames) = mpsc::sync_channel(queue);
+        let broker = Broker {
+            id,
+            pid: child.id(),
+            child: Arc::new(Mutex::new(child)),
+            writes,
+            alive: Arc::new(AtomicBool::new(true)),
+        };
+        (Arc::new(broker), frames)
+    }
+
+    #[test]
+    fn a_helper_that_ends_before_it_is_published_is_started_again() {
+        let network = Network::default();
+        let frames = Mutex::new(Vec::new());
+        let open = Open::WebSocket("private".into());
+        let opened = network.open_with(open, |id, _, _| {
+            let (broker, written) = stub(id, 4);
+            broker.alive.store(id > 1, Ordering::Release);
+            lock(&frames).push(written);
+            Ok(broker)
+        });
+        assert!(opened.is_ok());
+        let sent = |at: usize| lock(&frames)[at].try_recv().is_ok();
+        assert!(!sent(0) && sent(1));
+        assert_eq!(lock(&network.state).broker.as_ref().unwrap().id, 2);
+    }
+
+    #[test]
+    fn credit_a_full_queue_refused_is_sent_by_a_later_read() {
+        let (_dir, network, manifest) = network();
+        let (broker, frames) = stub(1, 1);
+        broker.writes.try_send(Vec::new()).unwrap();
+        let mut stream = Stream::new(&broker, true, "HTTP stream");
+        stream.events = vec![json!({"data": ""}); CREDIT_REPLENISH].into();
+        let mut state = lock(&network.state);
+        state.active.insert(1, stream);
+        state.broker = Some(broker);
+        drop(state);
+        let read = || {
+            network
+                .call(&manifest, "network.read", json!({"handle": 1}))
+                .unwrap()
+        };
+        for _ in 0..CREDIT_REPLENISH {
+            read();
+        }
+        assert!(frames.try_recv().unwrap().is_empty());
+        assert_eq!(read()["pending"], true);
+        let credit: Value = serde_json::from_slice(&frames.try_recv().unwrap()).unwrap();
+        assert_eq!(credit["n"], CREDIT_REPLENISH);
+        read();
+        assert!(frames.try_recv().is_err());
     }
 }
