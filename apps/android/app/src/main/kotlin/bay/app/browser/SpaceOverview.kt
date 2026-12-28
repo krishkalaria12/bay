@@ -116,7 +116,7 @@ private fun SpaceList(
                     browser, strings, summary, open = dragged == null && id in open, onOpen = { open = if (id in open) open - id else open + id }, move,
                     row(id).zIndex(if (carried) 1f else 0f).graphicsLayer { translationY = if (carried) offset else 0f }
                         .then(if (carried) Modifier.shadow(8.dp, RoundedCornerShape(Radius.card)) else Modifier),
-                    Modifier.pointerInput(id, step) {
+                    Modifier.pointerInput(id, step, app.spaces) {
                         detectDragGesturesAfterLongPress(
                             onDragStart = {
                                 dragged = id
@@ -133,7 +133,12 @@ private fun SpaceList(
                                 offset -= by * step
                                 Haptics.select(view)
                             },
-                            onDragEnd = ::drop, onDragCancel = ::drop,
+                            onDragEnd = ::drop,
+                            onDragCancel = {
+                                dragged = null
+                                offset = 0f
+                                order = app.spaces.map { it.id }
+                            },
                         )
                     },
                 )

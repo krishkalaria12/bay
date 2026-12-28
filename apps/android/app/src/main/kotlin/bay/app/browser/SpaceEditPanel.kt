@@ -86,9 +86,10 @@ fun SpaceEditPanel(browser: BrowserModel, strings: Strings, space: BrowserSpace?
     PanelSheet(visible && space != null, title, "space-edit", strings.sheetWords(title), onClose = { browser.panel = null }) {
         if (space == null) return@PanelSheet
         var name by remember(space.id) { mutableStateOf(space.name) }
+        val current by androidx.compose.runtime.rememberUpdatedState(space)
         fun saveName() {
             val trimmed = name.trim()
-            if (trimmed.isNotEmpty() && trimmed != space.name) browser.renameSpace(space.id, trimmed) else name = space.name
+            if (trimmed.isNotEmpty() && trimmed != current.name) browser.renameSpace(current.id, trimmed) else name = current.name
         }
         SpaceName(strings, name, onChange = { name = it }, onDone = ::saveName)
         SpaceColors(strings, space.color) { browser.setSpaceColor(space.id, it) }

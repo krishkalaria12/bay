@@ -103,6 +103,12 @@ private val ANOTHER = PhoneBrowser("other", "", ImportMethod.BOOKMARKS_FILE, nul
 fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val session = remember(visible) { Any() }
+    val currentSession by androidx.compose.runtime.rememberUpdatedState(session)
+    var readJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    androidx.compose.runtime.DisposableEffect(session) {
+        onDispose { readJob?.cancel() }
+    }
     var step by remember { mutableStateOf<ImportStep>(ImportStep.Sources) }
     var browsers by remember { mutableStateOf(emptyList<PhoneBrowser>()) }
     var reading by remember { mutableStateOf(false) }
@@ -113,16 +119,18 @@ fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
     LaunchedEffect(visible) {
         if (!visible) return@LaunchedEffect
         step = ImportStep.Sources
+        reading = false
         readError = null
         browsers = withContext(Dispatchers.IO) { runCatching { androidBrowsers(installedBrowsers(context)) }.getOrDefault(emptyList()) }
     }
 
     val choose = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         val guide = step as? ImportStep.Guide
-        if (uri == null || guide == null) return@rememberLauncherForActivityResult
+        if (!visible || uri == null || guide == null) return@rememberLauncherForActivityResult
         reading = true
-        scope.launch {
+        readJob = scope.launch {
             val result = withContext(Dispatchers.IO) { runCatching { readChosen(context, uri) } }
+            if (session !== currentSession || step !== guide) return@launch
             reading = false
             result.fold(
                 onSuccess = { chosen ->
