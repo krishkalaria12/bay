@@ -111,11 +111,11 @@ use loader::{dlclose, dlerror, dlopen, dlsym};
 
 /// Where `cargo rustc --lib --crate-type cdylib` puts the library on this system.
 const LIBRARY: &str = if cfg!(windows) {
-    "target/release/bay_adblock.dll"
+    "release/bay_adblock.dll"
 } else if cfg!(target_os = "macos") {
-    "target/release/libbay_adblock.dylib"
+    "release/libbay_adblock.dylib"
 } else {
-    "target/release/libbay_adblock.so"
+    "release/libbay_adblock.so"
 };
 
 struct Library(*mut c_void);
@@ -225,21 +225,9 @@ impl Drop for OwnedBlocker<'_> {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn sha256(bytes: &[u8]) -> Result<String> {
-    #[link(name = "System")]
-    unsafe extern "C" {
-        fn CC_SHA256(data: *const c_void, length: u32, digest: *mut u8) -> *mut u8;
-    }
-    let length = u32::try_from(bytes.len())?;
-    let mut digest = [0; 32];
-    unsafe { CC_SHA256(bytes.as_ptr().cast(), length, digest.as_mut_ptr()) };
-    Ok(digest.iter().map(|byte| format!("{byte:02x}")).collect())
-}
-
-#[cfg(not(target_os = "macos"))]
-fn sha256(_: &[u8]) -> Result<String> {
-    Err("this benchmark uses macOS CommonCrypto for SHA-256".into())
+fn sha256(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    hex::encode(Sha256::digest(bytes))
 }
 
 struct Options {
@@ -249,9 +237,12 @@ struct Options {
     documents: bool,
 }
 
-fn options(crate_root: &Path) -> Result<Option<Options>> {
+fn options(root: &Path) -> Result<Option<Options>> {
     let mut options = Options {
-        library: crate_root.join(LIBRARY),
+        library: std::env::var_os("CARGO_TARGET_DIR")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| root.join("target"))
+            .join(LIBRARY),
         rounds: 7,
         iterations: 1000,
         documents: false,
@@ -291,7 +282,7 @@ fn options(crate_root: &Path) -> Result<Option<Options>> {
             Some("--documents") if inline.is_none() => options.documents = true,
             Some("-h" | "--help") if inline.is_none() => {
                 println!(
-                    "Offline macOS C ABI benchmark. Build the release library first.\n\
+                    "Offline C ABI benchmark. Build the release library first.\n\
                      Options: --library PATH --rounds N --iterations N --documents"
                 );
                 return Ok(None);
@@ -416,10 +407,10 @@ fn measure(
 
 fn run() -> Result<()> {
     let crate_root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    let Some(options) = options(crate_root)? else {
+    let root = crate_root.ancestors().nth(3).unwrap();
+    let Some(options) = options(root)? else {
         return Ok(());
     };
-    let root = crate_root.parent().unwrap().parent().unwrap();
     let api = Api::load(&fs::canonicalize(&options.library)?)?;
     let catalogue: Catalogue = serde_json::from_slice(&fs::read(
         root.join("packages/chromium/macos/filter_lists.json"),
@@ -475,7 +466,7 @@ fn run() -> Result<()> {
         }
         hash_input.extend_from_slice(text);
     }
-    let list_sha256 = sha256(&hash_input)?;
+    let list_sha256 = sha256(&hash_input);
     drop(hash_input);
     let c_texts = texts
         .iter()
@@ -600,7 +591,7 @@ fn run() -> Result<()> {
             }
             let digest = sha256(unsafe { std::slice::from_raw_parts(pointer, length) });
             unsafe { (api.bytes_free)(pointer, length) };
-            Ok(json!({"length": length, "sha256": digest?}))
+            Ok(json!({"length": length, "sha256": digest}))
         })?;
         timings.insert("html_body".to_owned(), timing);
         answers.insert("html_body".to_owned(), answer);

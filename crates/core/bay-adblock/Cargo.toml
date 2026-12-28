@@ -34,5 +34,9 @@ scraper = { version = "0.29", default-features = false, features = ["errors"] }
 serde.workspace = true
 serde_json.workspace = true
 
+[dev-dependencies]
+hex.workspace = true
+sha2.workspace = true
+
 [lints]
 workspace = true
