@@ -18,8 +18,9 @@ final class WebKitContentRules {
   private var enabled = true
   private var paused: [String] = []
   private var key: String?
+  /// The newest lists asked for: `key`, or what replaces it once compiled.
+  private var wanted: String?
   private var compiling = false
-  private var again = false
   private var started = false
 
   /// Start with the first WebKit tab. Navigations use the available lists
@@ -53,7 +54,7 @@ final class WebKitContentRules {
     reapply()
     guard enabled else { return }
     NNCoreContentBlocker.webKitRulesKey { [weak self] key in
-      guard let self, self.enabled, key != self.key else { return }
+      guard let self, self.enabled, key != self.wanted else { return }
       self.load(key)
     }
   }
@@ -67,10 +68,9 @@ final class WebKitContentRules {
 
   /// The compiled lists for `key`: from WebKit's store when they're there, else compiled now.
   private func load(_ key: String) {
-    if compiling {
-      again = true
-      return
-    }
+    wanted = key
+    // Loaded once the ones compiling now are done.
+    if compiling { return }
     compiling = true
     let store = WKContentRuleListStore.default()!
     let prefix = Self.identifierPrefix + Self.stableHash(key) + "-"
@@ -82,11 +82,11 @@ final class WebKitContentRules {
         self.key = key
         self.reapply()
         Self.removeStale(except: prefix, store: store)
+      } else if self.wanted == key {
+        // Asked for again at the next change.
+        self.wanted = self.key
       }
-      if self.again {
-        self.again = false
-        self.refresh()
-      }
+      if let wanted = self.wanted, wanted != self.key { self.load(wanted) }
     }
     let defaults = UserDefaults.standard
     if defaults.string(forKey: Self.keyDefault) == key, defaults.object(forKey: Self.countDefault) != nil {

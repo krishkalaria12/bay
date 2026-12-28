@@ -8,6 +8,7 @@ on:
     paths:
       - "packages/import/fixtures/dia/**"
       - "packages/chromium/macos/**"
+      - "packages/chromium/tests/webkit_content_rules.swift"
       - "crates/platform/bay-engine/swift/**"
       - "crates/platform/bay-engine/include/**"
       - "crates/platform/bay-engine/src/macos/capture.mm"
@@ -17,6 +18,7 @@ on:
     paths:
       - "packages/import/fixtures/dia/**"
       - "packages/chromium/macos/**"
+      - "packages/chromium/tests/webkit_content_rules.swift"
       - "crates/platform/bay-engine/swift/**"
       - "crates/platform/bay-engine/include/**"
       - "crates/platform/bay-engine/src/macos/capture.mm"
@@ -42,6 +44,7 @@ jobs:
           sparse-checkout: |
             crates/platform/bay-engine
             packages/chromium/macos
+            packages/chromium/tests
             packages/import/fixtures/dia
       - name: Build and run standalone tests in parallel
         run: |
@@ -68,9 +71,14 @@ jobs:
             "$RUNNER_TEMP/bay-markup-preview"
           ) &
           markup=$!
+          (
+            swiftc -parse-as-library packages/chromium/macos/WebKitContentRules.swift packages/chromium/tests/webkit_content_rules.swift -o "$RUNNER_TEMP/bay-webkit-content-rules"
+            "$RUNNER_TEMP/bay-webkit-content-rules"
+          ) &
+          rules=$!
           # A bare wait loses failed compiler or test exit codes.
           status=0
-          for pid in "$watcher" "$dia" "$webkit" "$markup"; do
+          for pid in "$watcher" "$dia" "$webkit" "$markup" "$rules"; do
             wait "$pid" || status=$?
           done
           exit "$status"
