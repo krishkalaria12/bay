@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::process::Command;
 
 fn bay(args: &[&str]) -> std::process::Output {
@@ -747,14 +748,7 @@ fn hooks_reject_zero_and_keep_the_installing_shells_data_root() {
     let result: serde_json::Value = serde_json::from_slice(&service.stdout).unwrap();
     let content = result["content"].as_str().unwrap();
     assert!(content.contains("--data-dir"));
-    assert!(
-        content.contains(
-            &dir.path()
-                .canonicalize()
-                .unwrap()
-                .join("profile")
-                .to_string_lossy()
-                .to_string()
-        )
-    );
+    // The folder's own name, since systems spell the way to it differently.
+    let profile = Path::new(dir.path().file_name().unwrap()).join("profile");
+    assert!(content.contains(profile.to_str().unwrap()), "{content}");
 }

@@ -50,14 +50,12 @@ pub fn get_skill_text(full: bool) -> String {
 }
 
 pub fn is_ours(folder: &Path) -> bool {
-    std::fs::read_to_string(folder.join("SKILL.md"))
-        .map(|text| {
-            text.chars()
-                .take(200)
-                .collect::<String>()
-                .starts_with("---\nname: bay\n")
-        })
-        .unwrap_or(false)
+    std::fs::read_to_string(folder.join("SKILL.md")).is_ok_and(|text| names_the_skill(&text))
+}
+
+/// By line: a copy written by a Windows build can have Windows line ends.
+fn names_the_skill(text: &str) -> bool {
+    text.lines().take(2).eq(["---", "name: bay"])
 }
 
 pub fn destination(target: &str, project: bool) -> PathBuf {
@@ -401,6 +399,13 @@ mod tests {
             std::fs::read_to_string(recovery.join("SKILL.md")).unwrap(),
             "---\nname: bay\nold installation"
         );
+    }
+
+    #[test]
+    fn a_skill_with_windows_line_ends_is_ours() {
+        assert!(names_the_skill("---\r\nname: bay\r\ndescription: x\r\n"));
+        assert!(names_the_skill("---\nname: bay\n"));
+        assert!(!names_the_skill("---\nname: bayou\n"));
     }
 
     #[test]
