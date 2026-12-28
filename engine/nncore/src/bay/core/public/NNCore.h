@@ -22,7 +22,7 @@ struct NNFilterHooks;
 
 // The host's content blocker, asked about every web request a page makes before it starts:
 // its documents' and workers' subresources (on a background sequence) and its subframe
-// navigations (on the main thread), never a main-frame navigation. It must be thread-safe and
+// navigations (on the main thread), and a main frame's navigation as "document". It must be thread-safe and
 // quick. url: the request; source: the URL or origin of the document or worker asking; top:
 // the tab's page (URL or origin); type: an adblock resource type ("script", "image",
 // "stylesheet", "font", "media", "subdocument", "xmlhttprequest", "ping", "object", "other");
@@ -475,7 +475,6 @@ NNCORE_EXPORT
 // Closes every Browser (beforeunload first). Cancellable: see windowDidCancelClose:.
 - (void)close;
 
-// Stage 1 additions.
 // The NNCoreWindow whose NSWindow this is (nil for other windows).
 + (nullable NNCoreWindow*)windowForNSWindow:(NSWindow*)window;
 // Creates the profile's Browser in this window now (paging between profiles stays a view swap).
@@ -515,7 +514,6 @@ NNCORE_EXPORT
 - (void)tabDidChangeFavicon:(NNCoreTab*)tab;
 - (void)tabDidChangeNavigationState:(NNCoreTab*)tab;  // canGoBack / canGoForward
 - (void)tab:(NNCoreTab*)tab didFindMatches:(int)count active:(int)active final:(BOOL)final;
-// Stage 1 additions.
 // The main frame's post(kind, json).
 - (void)tab:(NNCoreTab*)tab didReceivePageMessage:(NSString*)kind json:(NSString*)json;
 // Every frame's post(kind, json) (implement this one instead of the above to hear subframes:
@@ -548,7 +546,6 @@ NNCORE_EXPORT
 - (void)tabDidCommitDocument:(NNCoreTab*)tab;
 - (void)tabDidGainFocus:(NNCoreTab*)tab;
 - (void)tabDidChangeAudio:(NNCoreTab*)tab;
-// Stage 2.
 - (void)tabDidChangeSecurity:(NNCoreTab*)tab;  // securityInfo changed
 - (void)tabDidChangeZoom:(NNCoreTab*)tab;      // zoomFactor or pinchScale changed
 // Chrome's popup blocker kept a popup this page asked for: JS BlockedPopup {id, url, origin}.
@@ -622,7 +619,8 @@ NNCORE_EXPORT
 - (void)loadURL:(NSString*)url;
 // Keyboard focus to the page (its view becomes the window's first responder).
 - (void)focus;
-// Chrome's find in page (FindTabHelper); results come back as tabDidFind….
+// Chrome's find in page (FindTabHelper); results come back as
+// tab:didFindMatches:active:final:.
 - (void)find:(NSString*)text forward:(BOOL)forward;
 - (void)stopFinding;
 - (void)goBack;
@@ -657,7 +655,6 @@ NNCORE_EXPORT
 // the tab's window, under `anchor` (window coordinates). Returns NO if it has no popup.
 - (BOOL)openActionPopupForExtension:(NSString*)extensionId anchor:(NSRect)anchor;
 
-// Stage 1 additions.
 @property(readonly, nullable) NSString* faviconURL;  // the favicon's own URL
 @property(readonly, nullable) NSString* themeColor;  // #rrggbb from <meta name=theme-color>
 @property(readonly) BOOL audible;
@@ -699,7 +696,6 @@ NNCORE_EXPORT
 - (nullable NSNumber*)blockingRepairForOrigin:(NSString*)origin pause:(nullable NSNumber*)pause;
 @property(readonly) BOOL blockingPaused;
 
-// Stage 2.
 // JS SecurityInfo (packages/cef/src/WebView.tsx): {level, url, origin, protocol?, certificate?,
 // certificateErrors?, mixedContent?, isEV?}.
 @property(readonly) NSDictionary<NSString*, id>* securityInfo;
@@ -710,7 +706,8 @@ NNCORE_EXPORT
 @property(readonly) double pinchScale;  // the page's pinch-zoom scale (1 = none)
 // One of Chrome's commands (chrome/app/chrome_command_ids.h) on this tab, as its menu item
 // would run it: IDC_PRINT, IDC_BASIC_PRINT, IDC_SAVE_PAGE, IDC_CARET_BROWSING_TOGGLE… A
-// background tab is made active for the moment, unreported. NO if it is disabled.
+// background tab runs the page's own commands without being made active. NO if it can't run
+// this one, or it is disabled.
 - (BOOL)executeChromeCommand:(int)command;
 // Opens a popup tab:didBlockPopup: reported, as Chrome kept it (POST body, opener): it
 // arrives through window:didInsertTab:… with this tab as its opener. always: allow popups for
