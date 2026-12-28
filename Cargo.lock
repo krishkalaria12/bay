@@ -1411,7 +1411,6 @@ dependencies = [
  "bay-widgets",
  "futures",
  "gpui",
- "image",
  "serde_json",
  "zeroize",
 ]
