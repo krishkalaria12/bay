@@ -70,9 +70,6 @@ def sync(source: Path, destination: Path) -> None:
 def layer_source(here: Path, owned: str):
     """Materialize canonical package code inside the GN-owned Chromium layer."""
     source = here / "src" / owned
-    if owned != "chrome/browser/bay":
-        yield source
-        return
     repository = here.parents[1]
     with tempfile.TemporaryDirectory(prefix="bay-chromium-layer-") as temporary:
         staged = Path(temporary) / "bay"
