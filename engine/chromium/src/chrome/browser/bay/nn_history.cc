@@ -331,20 +331,14 @@ class MissingVisitsTask : public history::HistoryDBTask {
       std::sort(page.visits.begin(), page.visits.end());
       // One to one: each visit Chrome has accounts for at most one asked for,
       // the nearest in time order, so two visits close together both count.
-      std::vector<bool> used(times.size(), false);
       std::vector<base::Time> missing;
       size_t from = 0;
       for (base::Time t : page.visits) {
         while (from < times.size() && times[from] < t - tolerance_) {
           from++;
         }
-        size_t match = from;
-        while (match < times.size() && times[match] <= t + tolerance_ &&
-               used[match]) {
-          match++;
-        }
-        if (match < times.size() && times[match] <= t + tolerance_) {
-          used[match] = true;
+        if (from < times.size() && times[from] <= t + tolerance_) {
+          from++;
         } else {
           missing.push_back(t);
         }
