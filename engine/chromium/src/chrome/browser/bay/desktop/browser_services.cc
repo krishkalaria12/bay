@@ -1,6 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/browser_services.h"
 
+#include <algorithm>
 #include <optional>
 #include <utility>
 #include <vector>
@@ -82,13 +83,6 @@ constexpr const char* kChromeMethods[] = {
     "startCasting",        "stopCasting",
     "closeCastDialog"};
 
-template <size_t N>
-bool Contains(const char* const (&methods)[N], const std::string& method) {
-  for (const char* candidate : methods)
-    if (candidate == method)
-      return true;
-  return false;
-}
 using wire::At;
 using wire::Failure;
 using wire::Success;
@@ -389,17 +383,18 @@ bool BrowserServices::DispatchBrowserModule(const std::string& module,
                                             const std::string& method,
                                             const base::ListValue& args,
                                             Response& response) {
-  const bool supported =
-      (module == "BayExtensions" && Contains(kExtensionMethods, method)) ||
-      (module == "BayChromeUI" && Contains(kChromeMethods, method));
-  if (supported && !context_.profile()) {
+  const bool extensions = module == "BayExtensions" &&
+                          std::ranges::contains(kExtensionMethods, method);
+  const bool chrome_ui =
+      module == "BayChromeUI" && std::ranges::contains(kChromeMethods, method);
+  if ((extensions || chrome_ui) && !context_.profile()) {
     std::move(response).Run(Failure("profile_unavailable",
                                     "The host profile is no longer available"));
     return true;
   }
-  if (module == "BayExtensions" && Contains(kExtensionMethods, method))
+  if (extensions)
     return DispatchExtensions(method, args, response);
-  if (module == "BayChromeUI" && Contains(kChromeMethods, method))
+  if (chrome_ui)
     return DispatchChromeUI(method, args, response);
   return false;
 }
