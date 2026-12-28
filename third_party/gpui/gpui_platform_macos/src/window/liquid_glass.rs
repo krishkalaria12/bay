@@ -208,6 +208,13 @@ impl<V: Clone, K: Copy + PartialEq, P: Clone + PartialEq> Pool<V, K, P> {
         views
     }
 
+    /// Forgets how the hidden views `stale` picks were placed, so that they are placed again when they return.
+    pub(super) fn forget_hidden(&mut self, stale: impl Fn(&V, &P) -> bool) {
+        for entry in self.entries.iter_mut().filter(|entry| !entry.shown) {
+            entry.applied.take_if(|applied| stale(&entry.view, applied));
+        }
+    }
+
     pub(super) fn views(&self) -> impl Iterator<Item = &V> {
         self.entries.iter().map(|entry| &entry.view)
     }
@@ -519,6 +526,12 @@ impl GlassHost {
                 Some((*group, slot?))
             })
             .collect::<Vec<_>>();
+        // A group's container serves another once the group goes. What was hidden in it is there still.
+        self.views.forget_hidden(|view, placement| {
+            slots
+                .iter()
+                .any(|(group, slot)| placement.group == Some(*group) && !is_subview(slot, view))
+        });
         let wanted = layout
             .regions
             .iter()
@@ -983,4 +996,43 @@ pub(super) fn with_disabled_actions<R>(f: impl FnOnce() -> R) -> R {
         let _: () = msg_send![class!(CATransaction), commit];
     }
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[derive(Default)]
+    struct Ops {
+        made: u32,
+        applied: Vec<(u32, u32)>,
+    }
+
+    impl PoolOps<u32, u32> for Ops {
+        fn create(&mut self) -> u32 {
+            self.made += 1;
+            self.made
+        }
+        fn apply(&mut self, view: &u32, placement: &u32, _: Option<&u32>) {
+            self.applied.push((*view, *placement));
+        }
+        fn show(&mut self, _: &u32) {}
+        fn hide(&mut self, _: &u32) {}
+        fn discard(&mut self, _: u32) {}
+    }
+
+    #[test]
+    fn a_hidden_view_whose_place_went_is_placed_again() {
+        let mut pool = Pool::<u32, u32, u32>::default();
+        let mut ops = Ops::default();
+        pool.sync(&[(1, 7), (2, 8)], &mut ops);
+        pool.sync(&[(2, 8)], &mut ops);
+        pool.sync(&[(1, 7), (2, 8)], &mut ops);
+        assert_eq!(ops.applied, [(1, 7), (2, 8)], "its place is still there");
+
+        pool.sync(&[(2, 8)], &mut ops);
+        pool.forget_hidden(|_, _| true);
+        pool.sync(&[(1, 7), (2, 8)], &mut ops);
+        assert_eq!(ops.applied, [(1, 7), (2, 8), (1, 7)]);
+    }
 }
