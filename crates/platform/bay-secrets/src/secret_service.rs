@@ -406,9 +406,6 @@ pub fn browser_safe_storage(
             std::ptr::null::<c_char>(),
         )
     };
-    if table.is_null() {
-        return Err(SecretError::Invalid);
-    }
     search(api, &schema, table, |items| {
         let &first = items.first().ok_or(SecretError::Unavailable)?;
         text_of(api, first, |text| Ok(text.as_bytes().to_vec()))
