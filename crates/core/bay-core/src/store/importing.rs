@@ -330,10 +330,12 @@ mod tests {
         assert!(save("bare", "en.wikipedia.org/wiki/Bay", url));
         assert!(save("named", "My bay", "https://bay.example/"));
         store.dispatch(Action::PageTitle {
+            space_id: PERSONAL_SPACE_ID.into(),
             url: url.into(),
             title: "Bay - Wikipedia".into(),
         });
         store.dispatch(Action::PageTitle {
+            space_id: PERSONAL_SPACE_ID.into(),
             url: "https://bay.example/".into(),
             title: "Bay Example".into(),
         });

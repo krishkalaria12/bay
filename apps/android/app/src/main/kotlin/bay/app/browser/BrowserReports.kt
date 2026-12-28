@@ -249,7 +249,7 @@ internal fun BrowserModel.navigated(tabId: String, state: NavigationState) {
     if (finished && view != null && app.store.canDiscoverSite(tabId)) {
         scope.launch { runCatching { view.runScript(PageScript.DISCOVER_SITE) } }
     }
-    if (state.title.isNotEmpty() && visited[tabId] == state.url) app.dispatch(Action.PageTitle(state.url, state.title))
+    if (state.title.isNotEmpty() && visited[tabId] == state.url) app.dispatch(Action.PageTitle(tab.spaceId, state.url, state.title))
     if (!state.isLoading && visited[tabId] != state.url) {
         visited[tabId] = state.url
         app.dispatch(Action.Visit(tab.spaceId, state.url, state.title, null, AppModel.now()))

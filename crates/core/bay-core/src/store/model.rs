@@ -455,6 +455,10 @@ pub struct DownloadEvent {
     pub profile: Option<String>,
 }
 
+fn personal_id() -> String {
+    PERSONAL_SPACE_ID.into()
+}
+
 /// Every change to the browsing state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(
@@ -547,6 +551,8 @@ pub enum Action {
         now: i64,
     },
     PageTitle {
+        #[serde(default = "personal_id")]
+        space_id: String,
         url: String,
         title: String,
     },
@@ -1167,7 +1173,11 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             }
         }
 
-        Action::PageTitle { url, title } => {
+        Action::PageTitle {
+            space_id,
+            url,
+            title,
+        } => {
             // Titles often arrive after the load finishes and the visit is saved, or after the page is bookmarked; a
             // bookmark saved before then holds the address in place of a title, and takes the page's. A title someone
             // gave it stays.
@@ -1176,12 +1186,12 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             }
             let mut changed = false;
             for entry in &mut data.history {
-                if &entry.url == url && &entry.title != title {
+                if &entry.space_id == space_id && &entry.url == url && &entry.title != title {
                     entry.title.clone_from(title);
                     changed = true;
                 }
             }
-            for tree in data.bookmarks.values_mut() {
+            if let Some(tree) = data.bookmarks.get_mut(space_id) {
                 for node in tree.values_mut() {
                     if let BookmarkNode::Url {
                         url: saved,
@@ -2372,6 +2382,48 @@ mod parity_tests {
     }
 
     #[test]
+    fn a_page_title_stays_in_the_reporting_space() {
+        let mut data = rich_state();
+        let url = "https://one.example/";
+        apply_in_place(
+            &mut data,
+            &Action::Visit {
+                space_id: "work".into(),
+                url: url.into(),
+                title: "Old".into(),
+                favicon: None,
+                now: 600,
+            },
+        );
+        let personal = data.bookmarks["personal"].clone();
+        apply_in_place(
+            &mut data,
+            &Action::PageTitle {
+                space_id: "work".into(),
+                url: url.into(),
+                title: "Work".into(),
+            },
+        );
+        assert_eq!(data.bookmarks["personal"], personal);
+        assert_eq!(
+            data.history
+                .iter()
+                .find(|e| e.space_id == "personal")
+                .unwrap()
+                .title,
+            "One"
+        );
+        assert_eq!(
+            data.history
+                .iter()
+                .find(|e| e.space_id == "work")
+                .unwrap()
+                .title,
+            "Work"
+        );
+    }
+
+    #[test]
     fn folders_are_owned_by_the_destination_space() {
         let mut data = rich_state();
         data.folders.push(BrowserFolder {
@@ -2644,6 +2696,7 @@ mod parity_tests {
                 now: 300,
             },
             Action::PageTitle {
+                space_id: PERSONAL_SPACE_ID.into(),
                 url: "https://missing.example/".into(),
                 title: "Nope".into(),
             },
@@ -2976,6 +3029,7 @@ mod parity_tests {
                 now: 600,
             },
             Action::PageTitle {
+                space_id: PERSONAL_SPACE_ID.into(),
                 url: "https://one.example/".into(),
                 title: "Real Page Title".into(),
             },
