@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1 टैब संग्रहित हुआ",
   "toast.openedTab": "{count} टैब खोला गया",
   "toast.openedTabs": "{count} टैब खोले गए",
+  "toast.pinFolderMissing": "फ़ोल्डर नहीं मिला। सबसे ऊपर के स्तर पर पिन किया।",
   "toast.pinMoved": "पिन किए गए आइटम को ले जाया गया",
   "toast.pinned": "पिन किया गया",
   "toast.restoredBlocking": "पेज वैसा दिखाया जा रहा है जैसा साइट ने बनाया। क्या ठीक हुआ?",

@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1個のタブをアーカイブしました",
   "toast.openedTab": "{count}個のタブを開きました",
   "toast.openedTabs": "{count}個のタブを開きました",
+  "toast.pinFolderMissing": "フォルダがないため最上位に固定しました。",
   "toast.pinMoved": "ピン留めした項目を移動しました",
   "toast.pinned": "ピン留めしました",
   "toast.restoredBlocking": "サイト本来のページを表示しています。直りましたか？",

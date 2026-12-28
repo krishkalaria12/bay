@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1 aba arquivada",
   "toast.openedTab": "{count} aba aberta",
   "toast.openedTabs": "{count} abas abertas",
+  "toast.pinFolderMissing": "Pasta removida. Fixado no nível superior.",
   "toast.pinMoved": "Item fixado movido",
   "toast.pinned": "Fixada",
   "toast.restoredBlocking": "Mostrando a página como o site a fez. Resolveu?",

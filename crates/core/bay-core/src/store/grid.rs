@@ -276,9 +276,10 @@ pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<()> {
         } => {
             let tabs = selected(data, ids)?;
             let space = &tabs[0].space_id;
+            let target = super::model::FolderLocation::drop_target(data, folder_id.as_deref());
             if pin_ids.len() != ids.len()
                 || (*kind != PinKind::Row && folder_id.is_some())
-                || super::model::FolderLocation::new(data, space, folder_id.as_deref()).is_none()
+                || super::model::FolderLocation::new(data, space, target).is_none()
             {
                 return None;
             }
@@ -315,7 +316,7 @@ pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<()> {
                     }
                 };
                 pin.kind = *kind;
-                pin.folder_id = folder_id.clone();
+                pin.folder_id = target.map(str::to_owned);
                 if bindings.insert(pin.id.clone(), tab.id.clone()).is_some() {
                     return None;
                 }
@@ -326,7 +327,7 @@ pub(super) fn apply(data: &mut BrowserData, action: &Action) -> Option<()> {
                     p.id == *beside
                         && &p.space_id == space
                         && p.kind == *kind
-                        && p.folder_id == *folder_id
+                        && p.folder_id.as_deref() == target
                         && !bindings.contains_key(&p.id)
                 })?;
                 data.pinned_sites[..index]
@@ -606,6 +607,57 @@ mod tests {
         assert!(store.undo_tab_edit(edit));
         assert_eq!(store.active_tab_id(), "w");
         assert_eq!(store.snapshot().active_tab_ids[HOME], "d");
+    }
+
+    #[test]
+    fn a_vanished_folder_falls_back_with_undo_but_a_foreign_folder_rejects_the_drop() {
+        let (_dir, store) = setup();
+        work(&store);
+        for (id, space) in [("source", HOME), ("target", HOME), ("foreign", "work")] {
+            store.dispatch(Action::NewFolder {
+                folder: BrowserFolder {
+                    id: id.into(),
+                    space_id: space.into(),
+                    name: id.into(),
+                },
+            });
+        }
+        let original = store
+            .edit_tabs(pins(&["a"], Some("source"), None, false))
+            .unwrap();
+        assert!(!original.pin_folder_missing());
+        let movement = |id: &str| Action::MovePin {
+            id: "pin-a".into(),
+            kind: PinKind::Row,
+            folder_id: Some(id.into()),
+            beside: None,
+            after: false,
+        };
+        let pending = movement("target");
+        store.dispatch(Action::DeleteFolder {
+            id: "target".into(),
+        });
+        let before = store.pinned_sites(HOME.into());
+        for action in [
+            movement("foreign"),
+            pins(&["b"], Some("foreign"), None, false),
+        ] {
+            assert!(store.edit_tabs(action).is_none());
+            assert_eq!(store.pinned_sites(HOME.into()), before);
+        }
+        for action in [pending, pins(&["b", "c"], Some("target"), None, false)] {
+            let edit = store.edit_tabs(action).unwrap();
+            assert!(edit.pin_folder_missing());
+            let rows = store.pinned_sites(HOME.into());
+            assert!(rows.last().unwrap().folder_id.is_none());
+            assert!(
+                rows.iter()
+                    .all(|p| p.space_id == HOME && p.kind == PinKind::Row)
+            );
+            assert!(store.pinned_sites("work".into()).is_empty());
+            assert!(store.undo_tab_edit(edit));
+            assert_eq!(store.pinned_sites(HOME.into()), before);
+        }
     }
 
     #[test]

@@ -536,7 +536,10 @@ final class BrowserModel: ObservableObject {
   @discardableResult
   func editTabs(_ action: Action, _ message: String) -> Bool {
     guard let edit = app.editTabs(action) else { return false }
-    show(ToastMessage(text: message, actionLabel: strings.t("toast.undo"), action: { [weak self] in
+    let missing = edit.pinFolderMissing()
+    if missing && !app.showingPrivate { app.telemetry.browserAction(action: .pinFolderMissing, nowMs: AppModel.now()) }
+    let notice = missing ? strings.t("toast.pinFolderMissing") : message
+    show(ToastMessage(text: notice, actionLabel: strings.t("toast.undo"), action: { [weak self] in
       self?.app.undoTabEdit(edit)
       self?.refreshMounted()
     }, editor: panel))

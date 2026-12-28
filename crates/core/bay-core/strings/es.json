@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1 pestaña archivada",
   "toast.openedTab": "{count} pestaña abierta",
   "toast.openedTabs": "{count} pestañas abiertas",
+  "toast.pinFolderMissing": "Carpeta eliminada. Fijado en el nivel superior.",
   "toast.pinMoved": "Elemento fijado movido",
   "toast.pinned": "Fijada",
   "toast.restoredBlocking": "Mostrando la página tal como la hizo el sitio. ¿Se arregló?",

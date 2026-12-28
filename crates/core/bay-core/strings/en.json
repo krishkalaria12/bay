@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1 tab archived",
   "toast.openedTab": "Opened {count} tab",
   "toast.openedTabs": "Opened {count} tabs",
+  "toast.pinFolderMissing": "Folder no longer exists. Pinned at the top level.",
   "toast.pinMoved": "Pin moved",
   "toast.pinned": "Pinned",
   "toast.restoredBlocking": "Showing the page as the site made it. Did that fix it?",

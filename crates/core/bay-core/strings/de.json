@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1 Tab archiviert",
   "toast.openedTab": "{count} Tab geöffnet",
   "toast.openedTabs": "{count} Tabs geöffnet",
+  "toast.pinFolderMissing": "Ordner entfernt. Auf oberster Ebene angeheftet.",
   "toast.pinMoved": "Angeheftete Seite verschoben",
   "toast.pinned": "Angeheftet",
   "toast.restoredBlocking": "Die Seite wird gezeigt, wie die Website sie gemacht hat. Hat das geholfen?",

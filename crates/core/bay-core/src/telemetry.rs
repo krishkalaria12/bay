@@ -53,6 +53,7 @@ pub enum BrowserAction {
     TabPaired,
     TabBatchEdit,
     PinDrop,
+    PinFolderMissing,
     PinHome,
     SpaceOverview,
     SpaceMove,

@@ -889,6 +889,7 @@
   "toast.oneTabArchived": "1 onglet archivé",
   "toast.openedTab": "{count} onglet ouvert",
   "toast.openedTabs": "{count} onglets ouverts",
+  "toast.pinFolderMissing": "Dossier supprimé. Épinglé à la racine.",
   "toast.pinMoved": "Élément épinglé déplacé",
   "toast.pinned": "Attaché",
   "toast.restoredBlocking": "La page s’affiche telle que le site l’a faite. Est-ce réglé ?",

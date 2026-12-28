@@ -231,7 +231,11 @@ internal fun BrowserModel.closePrivate(ids: List<String>): Int {
 
 internal fun BrowserModel.editTabs(action: Action, message: String): Boolean {
     val edit = app.editTabs(action) ?: return false
-    show(ToastMessage(System.nanoTime(), message, strings.t("toast.undo"), action = {
+    val notice = if (edit.pinFolderMissing()) {
+        if (!app.showingPrivate) app.telemetry.browserAction(BrowserAction.PIN_FOLDER_MISSING, AppModel.now())
+        strings.t("toast.pinFolderMissing")
+    } else message
+    show(ToastMessage(System.nanoTime(), notice, strings.t("toast.undo"), action = {
         app.undoTabEdit(edit)
         refreshMounted()
     }, editor = panel))

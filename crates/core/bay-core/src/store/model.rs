@@ -1757,9 +1757,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             };
             // A deleted drop target leaves the row loose. An existing target
             // in another space must still fail the ownership check.
-            let target = folder_id
-                .as_deref()
-                .filter(|id| data.folders.iter().any(|folder| folder.id == *id));
+            let target = FolderLocation::drop_target(data, folder_id.as_deref());
             let Some(location) =
                 FolderLocation::pin(data, &data.pinned_sites[at].space_id, *kind, target)
             else {
@@ -2199,6 +2197,11 @@ impl FolderLocation {
             space: space.to_owned(),
             folder: folder.map(str::to_owned),
         })
+    }
+
+    // Keep foreign IDs for ownership validation. Only vanished folders become loose rows.
+    pub(super) fn drop_target<'a>(data: &BrowserData, folder: Option<&'a str>) -> Option<&'a str> {
+        folder.filter(|id| data.folders.iter().any(|folder| folder.id == *id))
     }
 
     pub(super) fn pin(
