@@ -15,8 +15,8 @@ import kotlin.math.abs
 import kotlin.math.hypot
 
 /**
- * Pull to refresh, and edge swipe back/forward (A4), over a page view: the gestures iOS's WebKit view has, for both
- * Android engines. The host view forwards its touch interception, touch events and drawing here.
+ * Pull to refresh, and edge swipe back/forward (A4), over a page view.
+ * The host view forwards its touch interception, touch events and drawing here.
  */
 internal class BayPageGestures(private val host: ViewGroup, private val page: Page) {
   /** The page the gestures act on. */

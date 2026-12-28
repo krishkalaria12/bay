@@ -51,7 +51,7 @@ object Engine {
   /** Hands an activity result to the file chooser or voice search, whichever asked. */
   fun deliverActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
     val payload = OnActivityResultPayload(requestCode, resultCode, data)
-    if (!BayEngineBackend.deliverActivityResult(payload)) BayVoice.deliver(payload)
+    if (!BayFileChooser.deliver(payload)) BayVoice.deliver(payload)
   }
 
   // Content blocking
@@ -75,7 +75,7 @@ object Engine {
   fun setSiteBlocking(json: String) = BayEngineBackend.setSiteBlocking(json)
 
   /** The tracking-parameter table (`@bay/core`'s `TRACKING_PARAMS` as JSON) stripped from main-frame navigations. */
-  fun setTrackingParameters(json: String): Boolean = BayEngineBackend.setTrackingParameters(json)
+  fun setTrackingParameters(json: String) = BayEngineBackend.setTrackingParameters(json)
 
   // Sessions and data
 
@@ -131,7 +131,7 @@ object Engine {
     answer<Any?> { BayDownloads.open(context, reference, it) }
   }
 
-  fun cancelDownload(id: String) = BayDownloads.cancel(id)
+  fun cancelDownload(id: String) = BayDownloader.cancel(id)
 
   /** Saves a web image through the page on screen (with its cookies), shown by Bay's downloader. */
   suspend fun saveImage(context: Context, url: String, profile: String, isPrivate: Boolean) {

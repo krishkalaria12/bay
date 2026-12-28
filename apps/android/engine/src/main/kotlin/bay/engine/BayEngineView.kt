@@ -683,9 +683,7 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     val current = tab ?: return
     val page = current.view
     removeView(page)
-    if (fullscreen.enter(page) { current.exitFullscreen() }) {
-      emit(EngineEvent.Fullscreen(true))
-    } else {
+    if (!fullscreen.enter(page) { current.exitFullscreen() }) {
       addView(page, 0)
       current.exitFullscreen()
     }
@@ -696,7 +694,6 @@ class BayEngineView(context: Context) : FrameLayout(context) {
     page.translationX = 0f
     page.translationY = 0f
     if (!disposed && tab?.view === page) addView(page, 0)
-    if (!disposed) emit(EngineEvent.Fullscreen(false))
   }
 
   // MARK: Events

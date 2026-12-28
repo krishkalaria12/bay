@@ -8,7 +8,7 @@ import android.net.Uri
  * File upload (A1): the system's file picker for `<input type="file">`. WebKit opens it natively on iOS; on Android
  * the engine asks the page view (BayTabClient.onFileChooser), which launches the picker and hands the chosen files
  * back to the page. Only one chooser can be pending at a time (a second request cancels the first, as Chrome does).
- * Results travel back through the module's `OnActivityResult` (the view has no activity-result handler of its own).
+ * Results travel back through `Engine.deliverActivityResult` (the view has no activity-result handler of its own).
  */
 object BayFileChooser {
   const val REQUEST_CODE = 7919

@@ -20,8 +20,6 @@ import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.Executors
 
-// What both engines' page views share: none of it depends on how the page is rendered.
-
 /** The activity behind a view's context, or null outside one. */
 internal fun activityFor(context: Context): Activity? {
   var current: Context? = context

@@ -18,7 +18,6 @@ import bay.engine.EngineEvent
 import bay.engine.NavigationState
 import bay.engine.PageScript
 import bay.engine.runScript
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONArray
@@ -142,7 +141,6 @@ internal fun BrowserModel.receive(tabId: String, event: EngineEvent) {
         }
         EngineEvent.RequestsCancelled -> dropRequests(tabId)
         is EngineEvent.SwipedPast -> if (tabId == app.activeTabId) swipedPast(event.back)
-        else -> {}
     }
 }
 
