@@ -86,6 +86,8 @@ fn loaded_values_are_checked_link_rules_density_awake_sites() {
             { "id": "a", "pattern": " github.com ", "destination": { "kind": "newWindow" } },
             { "id": "a", "pattern": "dup.com", "destination": { "kind": "newWindow" } },
             { "id": "b", "pattern": "bad pattern?", "destination": { "kind": "newWindow" } },
+            { "id": "c", "pattern": "bad pattern?", "destination": { "kind": "newWindow" } },
+            { "id": "c", "pattern": "fine.com", "destination": { "kind": "newWindow" } },
         ],
         "externalLinkDefault": { "kind": "nowhere" },
     }));
@@ -93,7 +95,10 @@ fn loaded_values_are_checked_link_rules_density_awake_sites() {
     assert_eq!(s.0["awakeSites"], json!(["slack.com", "mail.google.com"]));
     assert_eq!(
         s.0["externalLinkRules"],
-        json!([{ "id": "a", "pattern": "github.com", "destination": { "kind": "newWindow" } }])
+        json!([
+            { "id": "a", "pattern": "github.com", "destination": { "kind": "newWindow" } },
+            { "id": "c", "pattern": "fine.com", "destination": { "kind": "newWindow" } },
+        ])
     );
     assert_eq!(s.0["externalLinkDefault"], Value::Null);
 }

@@ -275,7 +275,6 @@ impl Settings {
     /// Normalize lists and link destinations after applying the managed defaults.
     fn check_loaded(&mut self) {
         // The rules that are fine to use, each id once, as saved but with their pattern trimmed.
-        let usable = normalize_external_link_rules(self.value("externalLinkRules"));
         let mut kept: Vec<Value> = Vec::new();
         for rule in self
             .value("externalLinkRules")
@@ -284,8 +283,7 @@ impl Settings {
             .flatten()
         {
             let id = rule.get("id").and_then(Value::as_str);
-            let fine = id.is_some_and(|id| usable.iter().any(|x| x.id == id));
-            if !fine
+            if normalize_external_link_rules(Some(&json!([rule]))).is_empty()
                 || kept
                     .iter()
                     .any(|k| k.get("id").and_then(Value::as_str) == id)

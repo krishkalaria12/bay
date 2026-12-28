@@ -226,6 +226,29 @@ fn a_split_of_four_travels_whole() {
 }
 
 #[test]
+fn a_split_whose_focused_pane_closed_still_travels() {
+    let mut doc = nested();
+    doc["pages"] = (0..3)
+        .map(|i| json!({"url": format!("https://{i}.example.org/"), "title": "Page"}))
+        .collect();
+    doc["groups"] = json!([]);
+    doc["layouts"] = json!([{"kind":"split","orientation":"horizontal","sizes":[0.3,0.3,0.4],"pages":[0,1,2],"focus":2}]);
+    let mut desktop = Browser::new(resolve_typed, now);
+    let p = desktop.import_space_preview(&doc.to_string()).unwrap();
+    let id = desktop.import_space(&p.document, &p.name).unwrap();
+    let last = desktop.splits.values().next().unwrap().tab_ids[2].clone();
+    desktop.close_tab(&last);
+    assert_eq!(desktop.splits.values().next().unwrap().tab_ids.len(), 2);
+    for window in desktop.windows.values_mut() {
+        window.active_tab_ids.shift_remove(&id);
+    }
+    let sent = desktop.export_space_preview(&id).unwrap();
+    assert_eq!((sent.layouts, sent.flattened), (1, 0));
+    let sent: Value = serde_json::from_str(&sent.document).unwrap();
+    assert_eq!(sent["layouts"][0]["focus"], 1);
+}
+
+#[test]
 fn invalid_input_cannot_partially_apply() {
     let mut desktop = Browser::new(resolve_typed, now);
     let before = desktop.to_session();
