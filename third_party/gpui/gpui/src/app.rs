@@ -302,7 +302,9 @@ impl Application {
         {
             let journal = self.0.borrow().foreground_journal.clone();
             journal.set_capacity(entries);
-            if !journal.is_enabled() {
+            if journal.is_enabled() {
+                crate::profiler::journal::reinstall_foreground_journal(&journal);
+            } else {
                 crate::profiler::journal::uninstall_foreground_journal(&journal);
             }
         }
