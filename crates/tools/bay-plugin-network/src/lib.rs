@@ -62,14 +62,11 @@ impl Emitter {
             .await
             .map_err(|_| "Network output closed")?;
         permit.forget();
-        self.send_frame(&BrokerEvent::Event {
-            id: self.id,
-            payload,
-        })
-        .await
+        self.send_event(payload).await
     }
 
-    async fn emit_terminal(&self, payload: Value) -> Result<()> {
+    /// Sends an event without waiting for a credit: a stream's last one always gets through.
+    async fn send_event(&self, payload: Value) -> Result<()> {
         self.send_frame(&BrokerEvent::Event {
             id: self.id,
             payload,
@@ -240,7 +237,7 @@ async fn handle_command(
                     out: out_tx.clone(),
                 };
                 let _ = emitter
-                    .emit_terminal(json!({"error": "Too many network streams"}))
+                    .send_event(json!({"error": "Too many network streams"}))
                     .await;
                 return Ok(());
             }
@@ -272,7 +269,7 @@ async fn handle_command(
                     Ok(()) => json!({"done": true}),
                     Err(error) => json!({"error": error}),
                 };
-                let _ = task_emitter.emit_terminal(terminal).await;
+                let _ = task_emitter.send_event(terminal).await;
                 let _ = task_done.send(id);
             });
 
@@ -305,7 +302,7 @@ async fn handle_command(
                             stream.task.abort();
                         }
                         let _ = emitter
-                            .emit_terminal(json!({"error": "Network write queue full or closed"}))
+                            .send_event(json!({"error": "Network write queue full or closed"}))
                             .await;
                     }
                     Err(mpsc::error::TrySendError::Closed(_)) => {}
