@@ -3,13 +3,11 @@ import importlib.util
 import json
 import os
 import shutil
-import struct
 from pathlib import Path
 import subprocess
 import sys
 import tempfile
 import unittest
-import zlib
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parents[1]
@@ -22,35 +20,39 @@ def load_module(name, path):
     return module
 
 
-icons = load_module("bay_windows_icons_test", HERE / "windows_icons.py")
 apply = load_module("bay_chromium_apply_test", HERE / "apply.py")
+
+
+def frozen_checkout(directory):
+    """A copy of the overlay's inputs, so concurrent edits in a development checkout cannot look like an overlay
+    regression: the copied engine/chromium, its page script and import headers, and where Chromium's tree goes."""
+    checkout = directory / "checkout"
+    here = checkout / "engine/chromium"
+    shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
+    page_script = checkout / "packages/chromium/macos/page_script.js"
+    page_script.parent.mkdir(parents=True, exist_ok=True)
+    page_script.write_bytes((REPO / "packages/chromium/macos/page_script.js").read_bytes())
+    adblock = checkout / "crates/core/bay-adblock/include"
+    adblock.mkdir(parents=True)
+    shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
+    shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_blocker_hooks.h", adblock)
+    lists = checkout / "crates/core/bay-lists/include"
+    lists.mkdir(parents=True)
+    shutil.copy2(REPO / "crates/core/bay-lists/include/bay_lists.h", lists)
+    plugins = checkout / "crates/core/bay-plugins/include"
+    plugins.mkdir(parents=True)
+    shutil.copy2(REPO / "crates/core/bay-plugins/include/bay_plugins.h", plugins)
+    imports = checkout / "crates/core/bay-import/include"
+    imports.mkdir(parents=True)
+    shutil.copy2(REPO / "crates/core/bay-import/include/bay_import.h", imports)
+    root = directory / "chromium"
+    return here, page_script, imports, root
 
 
 class ChromiumLayerTests(unittest.TestCase):
     def test_package_overlay_is_idempotent_and_detects_drift(self):
         with tempfile.TemporaryDirectory(prefix="bay-apply-test-") as directory:
-            # Freeze the inputs before applying/checking, so concurrent edits in
-            # a development checkout cannot look like an overlay regression.
-            checkout = Path(directory) / "checkout"
-            here = checkout / "engine/chromium"
-            shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            page_script = checkout / "packages/chromium/macos/page_script.js"
-            page_script.parent.mkdir(parents=True, exist_ok=True)
-            page_script.write_bytes((REPO / "packages/chromium/macos/page_script.js").read_bytes())
-            adblock = checkout / "crates/core/bay-adblock/include"
-            adblock.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
-            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_blocker_hooks.h", adblock)
-            lists = checkout / "crates/core/bay-lists/include"
-            lists.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-lists/include/bay_lists.h", lists)
-            plugins = checkout / "crates/core/bay-plugins/include"
-            plugins.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-plugins/include/bay_plugins.h", plugins)
-            imports = checkout / "crates/core/bay-import/include"
-            imports.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-import/include/bay_import.h", imports)
-            root = Path(directory) / "chromium"
+            here, page_script, imports, root = frozen_checkout(Path(directory))
             environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="mac")
             command = [sys.executable, str(here / "apply.py")]
             subprocess.run(command, env=environment, check=True, capture_output=True)
@@ -85,26 +87,7 @@ class ChromiumLayerTests(unittest.TestCase):
 
     def test_windows_icons_are_owned_as_files_and_other_platforms_leave_them_alone(self):
         with tempfile.TemporaryDirectory(prefix="bay-icon-overlay-test-") as directory:
-            checkout = Path(directory) / "checkout"
-            here = checkout / "engine/chromium"
-            shutil.copytree(HERE, here, ignore=shutil.ignore_patterns("__pycache__", "*.pyc"))
-            page_script = checkout / "packages/chromium/macos/page_script.js"
-            page_script.parent.mkdir(parents=True, exist_ok=True)
-            page_script.write_bytes((REPO / "packages/chromium/macos/page_script.js").read_bytes())
-            adblock = checkout / "crates/core/bay-adblock/include"
-            adblock.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_adblock.h", adblock)
-            shutil.copy2(REPO / "crates/core/bay-adblock/include/bay_blocker_hooks.h", adblock)
-            lists = checkout / "crates/core/bay-lists/include"
-            lists.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-lists/include/bay_lists.h", lists)
-            plugins = checkout / "crates/core/bay-plugins/include"
-            plugins.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-plugins/include/bay_plugins.h", plugins)
-            imports = checkout / "crates/core/bay-import/include"
-            imports.mkdir(parents=True)
-            shutil.copy2(REPO / "crates/core/bay-import/include/bay_import.h", imports)
-            root = Path(directory) / "chromium"
+            here, _, _, root = frozen_checkout(Path(directory))
             environment = dict(os.environ, CHROMIUM_SRC=str(root), BAY_ENGINE_PLATFORM="win")
             command = [sys.executable, str(here / "apply.py")]
             untouched = root / "chrome/app/theme/chromium/win/incognito.ico"
@@ -140,9 +123,7 @@ class ChromiumLayerTests(unittest.TestCase):
             self.assertEqual(untouched.read_bytes(), b"upstream privacy icon")
 
     def test_engine_digest_tracks_production_code(self):
-        spec = importlib.util.spec_from_file_location("bay_engine_digest_test", REPO / "scripts/windows/engine.py")
-        engine = importlib.util.module_from_spec(spec)
-        spec.loader.exec_module(engine)
+        engine = load_module("bay_engine_digest_test", REPO / "scripts/windows/engine.py")
         with tempfile.TemporaryDirectory(prefix="bay-digest-test-") as directory:
             original = engine.REPO
             engine.REPO = Path(directory)
