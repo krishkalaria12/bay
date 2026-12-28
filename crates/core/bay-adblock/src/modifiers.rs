@@ -382,57 +382,76 @@ fn host_labels(host: &str) -> impl Iterator<Item = &str> {
 const PRUNE_ENABLED_BIT: u64 = 1 << 63;
 const PRUNE_EPOCH_SHIFT: u32 = 32;
 const PRUNE_PEAK_MASK: u64 = u32::MAX as u64;
-static PRUNE_STATE: AtomicU64 = AtomicU64::new(0);
+
+struct PrunePeak(AtomicU64);
+
+static PRUNE_STATE: PrunePeak = PrunePeak(AtomicU64::new(0));
 
 /// Start a fresh diagnostics period, or discard the counter when sharing is off.
 pub fn set_prune_diagnostics(enabled: bool) {
-    let mut current = PRUNE_STATE.load(Ordering::Relaxed);
-    loop {
-        let next_epoch =
-            ((current & !PRUNE_ENABLED_BIT) >> PRUNE_EPOCH_SHIFT).wrapping_add(1) & 0x7fff_ffff;
-        let next =
-            (if enabled { PRUNE_ENABLED_BIT } else { 0 }) | (next_epoch << PRUNE_EPOCH_SHIFT);
-        match PRUNE_STATE.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Relaxed)
-        {
-            Ok(_) => break,
-            Err(observed) => current = observed,
-        }
-    }
-}
-
-#[inline]
-fn prune_ticket() -> Option<u64> {
-    let state = PRUNE_STATE.load(Ordering::Relaxed);
-    (state & PRUNE_ENABLED_BIT != 0).then_some(state & !PRUNE_PEAK_MASK)
-}
-
-#[inline]
-fn record_prune_peak(ticket: u64, count: usize) {
-    let count = (count as u64).min(PRUNE_PEAK_MASK);
-    let mut current = PRUNE_STATE.load(Ordering::Relaxed);
-    while (current & !PRUNE_PEAK_MASK) == ticket && (current & PRUNE_PEAK_MASK) < count {
-        let next = ticket | count;
-        match PRUNE_STATE.compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
-        {
-            Ok(_) => break,
-            Err(observed) => current = observed,
-        }
-    }
+    PRUNE_STATE.set_enabled(enabled);
 }
 
 /// Largest number of candidate removeparam rules since the previous summary.
 pub fn take_max_prune_candidates() -> Option<usize> {
-    let mut current = PRUNE_STATE.load(Ordering::Relaxed);
-    loop {
-        if current & PRUNE_ENABLED_BIT == 0 {
-            return None;
+    PRUNE_STATE.take()
+}
+
+impl PrunePeak {
+    fn set_enabled(&self, enabled: bool) {
+        let mut current = self.0.load(Ordering::Relaxed);
+        loop {
+            let next_epoch =
+                ((current & !PRUNE_ENABLED_BIT) >> PRUNE_EPOCH_SHIFT).wrapping_add(1) & 0x7fff_ffff;
+            let next =
+                (if enabled { PRUNE_ENABLED_BIT } else { 0 }) | (next_epoch << PRUNE_EPOCH_SHIFT);
+            match self
+                .0
+                .compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Relaxed)
+            {
+                Ok(_) => break,
+                Err(observed) => current = observed,
+            }
         }
-        let peak = (current & PRUNE_PEAK_MASK) as usize;
-        let next = current & !PRUNE_PEAK_MASK;
-        match PRUNE_STATE.compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Relaxed)
-        {
-            Ok(_) => return Some(peak),
-            Err(observed) => current = observed,
+    }
+
+    #[inline]
+    fn ticket(&self) -> Option<u64> {
+        let state = self.0.load(Ordering::Relaxed);
+        (state & PRUNE_ENABLED_BIT != 0).then_some(state & !PRUNE_PEAK_MASK)
+    }
+
+    #[inline]
+    fn record(&self, ticket: u64, count: usize) {
+        let count = (count as u64).min(PRUNE_PEAK_MASK);
+        let mut current = self.0.load(Ordering::Relaxed);
+        while (current & !PRUNE_PEAK_MASK) == ticket && (current & PRUNE_PEAK_MASK) < count {
+            let next = ticket | count;
+            match self
+                .0
+                .compare_exchange_weak(current, next, Ordering::Relaxed, Ordering::Relaxed)
+            {
+                Ok(_) => break,
+                Err(observed) => current = observed,
+            }
+        }
+    }
+
+    fn take(&self) -> Option<usize> {
+        let mut current = self.0.load(Ordering::Relaxed);
+        loop {
+            if current & PRUNE_ENABLED_BIT == 0 {
+                return None;
+            }
+            let peak = (current & PRUNE_PEAK_MASK) as usize;
+            let next = current & !PRUNE_PEAK_MASK;
+            match self
+                .0
+                .compare_exchange_weak(current, next, Ordering::AcqRel, Ordering::Relaxed)
+            {
+                Ok(_) => return Some(peak),
+                Err(observed) => current = observed,
+            }
         }
     }
 }
@@ -1580,14 +1599,14 @@ impl Modifiers {
             // A URL with no query has nothing to prune. Avoid hundreds of global
             // $removeparam lookups for ordinary scripts, stylesheets and images.
             if url.contains('?') || rewrite.is_some() {
-                let ticket = prune_ticket();
+                let ticket = PRUNE_STATE.ticket();
                 let candidates = self.index.removeparams.candidates(
                     &self.rules,
                     &hop.lower,
                     Some(rewrite.as_deref().unwrap_or(url)),
                 );
                 if let Some(ticket) = ticket {
-                    record_prune_peak(ticket, candidates.len());
+                    PRUNE_STATE.record(ticket, candidates.len());
                 }
                 let mut excepted: Vec<&str> = Vec::new();
                 for rule in self.rules_at(&candidates) {
@@ -3108,17 +3127,18 @@ mod tests {
 
     #[test]
     fn prune_diagnostics_discard_late_updates_from_a_previous_period() {
-        set_prune_diagnostics(true);
-        let old = prune_ticket().unwrap();
-        set_prune_diagnostics(true);
-        let current = prune_ticket().unwrap();
-        record_prune_peak(old, usize::MAX);
+        let peak = PrunePeak(AtomicU64::new(0));
+        peak.set_enabled(true);
+        let old = peak.ticket().unwrap();
+        peak.set_enabled(true);
+        let current = peak.ticket().unwrap();
+        peak.record(old, usize::MAX);
         assert_ne!(old, current);
-        assert_eq!(take_max_prune_candidates(), Some(0));
-        record_prune_peak(current, 42);
-        assert_eq!(take_max_prune_candidates(), Some(42));
-        set_prune_diagnostics(false);
-        assert!(take_max_prune_candidates().is_none());
+        assert_eq!(peak.take(), Some(0));
+        peak.record(current, 42);
+        assert_eq!(peak.take(), Some(42));
+        peak.set_enabled(false);
+        assert!(peak.take().is_none());
     }
 
     #[test]

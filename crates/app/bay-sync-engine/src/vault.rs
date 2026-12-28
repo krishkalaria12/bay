@@ -446,10 +446,13 @@ mod tests {
         assert!(!vault.chain_exists().unwrap());
         vault.create_chain().unwrap();
         assert!(vault.chain_exists().unwrap());
-        let first = vault.write("app", "one").unwrap();
+        // Long enough that a random nonce never holds it by chance.
+        let text = "the first file's own words";
+        let first = vault.write("app", text).unwrap();
         let second = vault.write("app", "two").unwrap();
         let file = vault.scope("app").join(format!("{first}.nns"));
-        assert!(!fs::read(&file).unwrap().windows(3).any(|w| w == b"one"));
+        let sealed = fs::read(&file).unwrap();
+        assert!(!sealed.windows(text.len()).any(|w| w == text.as_bytes()));
         assert_eq!(
             fs::read_dir(vault.scope("app")).unwrap().count(),
             2,

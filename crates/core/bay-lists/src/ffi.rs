@@ -1243,10 +1243,11 @@ mod tests {
                 take(bay_lists_selected_ids(lists)),
                 json!(["a", id, "my-filters"])
             );
-            assert_eq!(
-                CStr::from_ptr(bay_lists_user_filters(lists)).to_string_lossy(),
-                "||own.test^\n"
-            );
+            let filters = bay_lists_user_filters(lists);
+            assert!(!filters.is_null());
+            let contents = CStr::from_ptr(filters).to_owned();
+            bay_string_free(filters);
+            assert_eq!(contents.to_bytes(), b"||own.test^\n");
             let state = take(bay_lists_state(lists, std::ptr::null()));
             assert_eq!(
                 state["lists"][1]["url"],
