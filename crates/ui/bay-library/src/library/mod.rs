@@ -901,7 +901,7 @@ pub fn export_pinned(host: &Host, window: &str, space: &str, choice: &str, cx: &
             if json { "json" } else { "html" },
         )
     };
-    let answer = bay_platform::services::answer(
+    let answer = bay_platform::services::ServiceParent::capture(cx, Some(window)).answer(
         "sharing.saveText",
         serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
     );

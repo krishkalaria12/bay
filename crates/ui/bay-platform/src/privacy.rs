@@ -1,14 +1,29 @@
 //! Privacy and browsing data: the content blocker, clearing data, exporting passwords and blocked-page overrides.
 
 #[cfg(target_os = "macos")]
-pub use bay_engine::macos::shell::{
-    allow_blocked_page, clear_browsing_data, content_blocker, export_passwords,
-};
+pub use bay_engine::macos::shell::{allow_blocked_page, clear_browsing_data, content_blocker};
 
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub use chromium::*;
 
-#[cfg(any(target_os = "windows", target_os = "linux"))]
+#[cfg(target_os = "macos")]
+pub fn export_passwords(
+    _parent: crate::services::ServiceParent,
+    profile: &str,
+    done: impl FnOnce(serde_json::Value) + 'static,
+) {
+    bay_engine::macos::shell::export_passwords(profile, done);
+}
+
+#[cfg(any(
+    target_os = "windows",
+    target_os = "linux",
+    feature = "chromium-host-tests"
+))]
+#[cfg_attr(
+    all(target_os = "macos", feature = "chromium-host-tests"),
+    allow(dead_code)
+)]
 mod chromium {
     use bay_engine::chromium::services as host;
     use serde_json::{Value, json};
@@ -45,8 +60,12 @@ mod chromium {
     }
 
     /// Chrome's password CSV for a profile; `done` gets `{status, path?}`.
-    pub fn export_passwords(profile: &str, done: impl FnOnce(Value) + 'static) {
-        host::call(
+    pub fn export_passwords(
+        parent: crate::services::ServiceParent,
+        profile: &str,
+        done: impl FnOnce(Value) + 'static,
+    ) {
+        parent.call(
             "BayCEF",
             "exportPasswords",
             &json!([profile]),

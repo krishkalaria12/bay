@@ -102,6 +102,21 @@ pub fn emit(module: String, event: String, payload: Value) {
         }
     });
 }
+/// UI services that cannot run on the windowless coordinator.
+pub fn requires_window(module: &str, method: &str) -> bool {
+    matches!(
+        (module, method),
+        (
+            "BayShell",
+            "confirm" | "prompt" | "showMenu" | "pickFiles" | "openTextFile" | "saveTextFile"
+        ) | ("BaySharedFolders", "pick")
+            | ("BayExtensions", "chooseFolder")
+            | ("BayLocalFiles", "reconnect")
+            | ("BayCEF", "exportPasswords")
+            | ("BayApp", "checkForUpdates" | "installPendingUpdate")
+    )
+}
+
 pub(crate) fn invoke(
     window: *mut ffi::Window,
     module: &str,
@@ -109,6 +124,11 @@ pub(crate) fn invoke(
     args: &Value,
     done: Reply,
 ) {
+    if window.is_null() && requires_window(module, method) {
+        debug_assert!(false, "{module}.{method} requires a window");
+        done(Err("parent window required".into()));
+        return;
+    }
     let Some(host) = host() else {
         done(Err("host stopped".into()));
         return;

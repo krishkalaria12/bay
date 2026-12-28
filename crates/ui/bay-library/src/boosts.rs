@@ -366,8 +366,8 @@ fn save_export(boost: Boost, script: Option<model::Script>, window: &str, cx: &m
     let name = name.trim();
     let name = format!("{}.json", if name.is_empty() { "Boost" } else { name });
     let text = model::export_boost(&boost, script.as_ref());
-    let saved =
-        bay_platform::services::answer("sharing.saveText", json!({"name":name,"text":text}));
+    let saved = bay_platform::services::ServiceParent::capture(cx, Some(window))
+        .answer("sharing.saveText", json!({"name":name,"text":text}));
     let window = window.to_owned();
     cx.spawn(async move |cx| {
         if saved.await == Value::Bool(false) {
@@ -390,7 +390,8 @@ fn import_file(host: &Host, window: &str, tab: &str, cx: &mut App) {
         return;
     };
     let (host, window, tab) = (host.clone(), window.to_owned(), tab.to_owned());
-    let picked = bay_platform::services::answer("sharing.openText", json!({"extensions":["json"]}));
+    let picked = bay_platform::services::ServiceParent::capture(cx, Some(&window))
+        .answer("sharing.openText", json!({"extensions":["json"]}));
     cx.spawn(async move |cx| {
         if let Value::String(contents) = picked.await {
             cx.update(|cx| finish_import(&host, &window, &tab, &site, &contents, cx));

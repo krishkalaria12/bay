@@ -167,7 +167,8 @@ impl Panel {
             cx.default_global::<State>().menus.remove(&id);
             match choice {
                 Some("update") => {
-                    crate::updates::action(crate::updates::Action::InstallPending, cx)
+                    let parent = bay_platform::services::ServiceParent::capture(cx, Some(&id));
+                    crate::updates::action(crate::updates::Action::InstallPending, parent, cx)
                 }
                 Some("space") => shell.update(cx, |shell, cx| {
                     shell.edit_space = Some((id, String::new(), false));

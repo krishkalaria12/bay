@@ -27,8 +27,7 @@ fn publish(value: Value, cx: &mut App) {
     }
 }
 
-fn request(name: &str, args: Value, cx: &mut App) {
-    let answer = services::answer(name, args);
+fn request(answer: impl Future<Output = Value> + 'static, cx: &mut App) {
     cx.spawn(async move |cx| {
         let value = answer.await;
         if !value.is_null() {
@@ -40,10 +39,11 @@ fn request(name: &str, args: Value, cx: &mut App) {
 
 #[cfg(feature = "harness")]
 pub fn refresh(cx: &mut App) {
-    request("updater.state", json!({}), cx);
+    request(services::answer("updater.state", json!({})), cx);
 }
 
-pub fn action(action: Action, cx: &mut App) {
+pub fn action(action: Action, parent: services::ServiceParent, cx: &mut App) {
+    let manual = matches!(action, Action::Check | Action::InstallPending);
     let args = match action {
         Action::Check => {
             crate::diagnostics::hit("updates_checked");
@@ -54,7 +54,11 @@ pub fn action(action: Action, cx: &mut App) {
         Action::AutomaticDownloads(on) => json!({"action": "automaticDownloads", "on": on}),
         Action::Channel(channel) => json!({"action": "channel", "channel": channel}),
     };
-    request("updater.action", args, cx);
+    if manual {
+        request(parent.answer("updater.action", args), cx);
+    } else {
+        request(services::answer("updater.action", args), cx);
+    }
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
@@ -76,7 +80,7 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
             let _ = to.unbounded_send(payload);
         }
     });
-    request("updater.start", json!({}), cx);
+    request(services::answer("updater.start", json!({})), cx);
     cx.spawn(async move |cx| {
         while let Some(value) = changes.next().await {
             cx.update(|cx| publish(value, cx));
@@ -109,7 +113,8 @@ pub fn dev(command: &Value, cx: &mut App) -> Value {
             );
         }
         Some("action") => {
-            request("updater.action", command.clone(), cx);
+            let parent = services::ServiceParent::capture(cx, None);
+            request(parent.answer("updater.action", command.clone()), cx);
         }
         _ => refresh(cx),
     }

@@ -147,7 +147,8 @@ impl SettingsHost for ShellHost {
     }
 
     fn update_action(&self, action: Action, cx: &mut App) {
-        crate::updates::action(action, cx);
+        let parent = bay_platform::services::ServiceParent::capture(cx, Some(SETTINGS));
+        crate::updates::action(action, parent, cx);
     }
 
     fn last_update_check(&self, at: Option<f64>) -> String {

@@ -1160,11 +1160,6 @@ pub fn content_blocker(command: &str, args: Value, done: impl FnOnce(Value) + 's
         move |v| done(v.unwrap_or_else(|e| json!({"error":e}))),
     );
 }
-pub fn export_passwords(profile: &str, done: impl FnOnce(Value) + 'static) {
-    services::call("BayCEF", "exportPasswords", &json!([profile]), move |v| {
-        done(v.unwrap_or_else(|e| json!({"status":"writeFailed","error":e})))
-    });
-}
 pub fn is_default_browser() -> bool {
     ask("BaySystem", "isDefaultBrowser", json!([]))
         .and_then(|v| v.as_bool())
