@@ -464,12 +464,8 @@ async fn read_secret(source: &str, generation: u64, cx: &AsyncApp) -> Option<Str
         .flatten()
 }
 
-/// Queues a secret-store write or delete off the UI thread in strict FIFO order.
-fn queue_secret_write(
-    source: &str,
-    secret: Option<String>,
-    cx: &mut App,
-) -> Option<oneshot::Receiver<bool>> {
+/// Queues deletion behind earlier secret-store jobs, off the UI thread.
+fn queue_secret_delete(source: &str, cx: &mut App) -> Option<oneshot::Receiver<bool>> {
     let (secrets, account, queue) = with(|m| {
         (
             m.secrets.clone(),
@@ -478,7 +474,7 @@ fn queue_secret_write(
         )
     })?;
     Some(queue.run(cx.background_executor(), move || {
-        secrets.set_account(&account, secret.as_deref())
+        secrets.set_account(&account, None)
     }))
 }
 
