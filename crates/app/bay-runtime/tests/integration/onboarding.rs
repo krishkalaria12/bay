@@ -1,16 +1,11 @@
 //! What Set up Bay's steps set in the store (bay_runtime::onboarding): the look, the search engine, pinned sites.
 
-use std::cell::Cell;
-
 use bay_runtime::onboarding::*;
 use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow};
+use bay_state::store::CreateWindow;
 
 fn browser() -> (Browser, String) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+    let mut b = super::browser();
     let w = b.create_window(CreateWindow::default());
     (b, w)
 }

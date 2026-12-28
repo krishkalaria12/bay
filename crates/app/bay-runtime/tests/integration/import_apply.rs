@@ -1,18 +1,13 @@
 //! An import's data into the store (bay_runtime::import_apply): bookmarks, history, tabs, Arc's spaces and the spaces
 //! later profiles get.
 
-use std::cell::Cell;
-
 use bay_runtime::import_apply::*;
 use bay_state::Browser;
-use bay_state::store::{BookmarkNode, Clock, CreateWindow};
+use bay_state::store::{BookmarkNode, CreateWindow};
 use serde_json::{Value, json};
 
 fn store() -> Browser {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+    let mut b = super::browser();
     b.create_window(CreateWindow::default());
     b
 }
@@ -353,13 +348,14 @@ fn safari_brings_its_first_profiles_history() {
 
 #[test]
 fn passwords_go_by_the_site_they_sign_in_to() {
-    let rows = password_rows(&json!([
+    let rows = password_import(&json!([
         {"url": "https://a.example/login?x", "username": "me", "password": "one"},
         {"url": "https://b.example/", "realm": "https://sso.b.example/app", "username": "", "password": "two"},
         {"url": "android://hash@app/", "realm": "android://hash@app/", "username": "me", "password": "three"},
         {"url": "https://c.example/", "username": "me", "password": ""},
         {"url": "nowhere", "username": "me", "password": "four"},
-    ]));
+    ]))
+    .rows;
     let sites: Vec<&str> = rows.iter().map(|(site, ..)| site.as_str()).collect();
     assert_eq!(
         sites,

@@ -26,4 +26,14 @@ mod integration {
     mod translate;
     mod window_per_space;
     mod windows;
+
+    use std::cell::Cell;
+
+    use bay_state::Browser;
+    use bay_state::store::{Clock, resolve_typed};
+
+    /// A browser whose clock stands still.
+    fn browser() -> Browser {
+        Browser::with_clock(resolve_typed, Clock::Manual(Cell::new(1_764_000_000_000.0)))
+    }
 }

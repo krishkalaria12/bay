@@ -1,20 +1,13 @@
 //! The page plan and page events against the store: components/window/TabPageCard.tsx's mounting and handlers, and
 //! lib/tabNavigation.ts's hand-offs.
 
-use std::cell::Cell;
-
 use bay_runtime::open::{FolderMode, open_folder};
 use bay_runtime::{Change, PageEvent, PageOp, Pages};
 use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow, NewTab};
+use bay_state::store::{CreateWindow, NewTab};
 use serde_json::json;
 
-fn browser() -> Browser {
-    Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    )
-}
+use super::browser;
 
 fn window(b: &mut Browser, url: &str) -> (String, String) {
     let w = b.create_window(CreateWindow {

@@ -1,20 +1,15 @@
 //! Chrome's bookmarks and the store's tree kept alike (lib/bookmarkService.test.mjs, store/bookmarks.test.mjs), against
 //! a stand-in Chrome that applies ops as nn_bookmarks_apply does.
 
-use std::cell::Cell;
-
 use bay_runtime::bookmark_sync::{
     BookmarkSync, CACHE_FILE, Flat, Job, apply_ops, apply_ops_counted, flat_from_store, read_cache,
 };
 use bay_state::Browser;
-use bay_state::store::{BookmarkNode, Clock, CreateWindow, root_ids_for};
+use bay_state::store::{BookmarkNode, CreateWindow, root_ids_for};
 use serde_json::{Value, json};
 
 fn browser() -> (Browser, String) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+    let mut b = super::browser();
     let w = b.create_window(CreateWindow::default());
     let space = b.windows[&w].space_id.clone();
     (b, space)
@@ -91,6 +86,17 @@ impl Chrome {
     }
 }
 
+/// A browser and Chrome after their first sync.
+fn synced() -> (Browser, String, String, Chrome, BookmarkSync) {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+    (b, space, profile, chrome, sync)
+}
+
 /// A tree as "title=url" for a link and {title: [...]} for a folder.
 fn shape(tree: &Flat, id: &str) -> Value {
     let n = &tree.nodes[id];
@@ -158,12 +164,7 @@ fn invalid_move_destinations_leave_bookmarks_in_their_original_folder() {
 
 #[test]
 fn the_stores_edits_go_to_chrome_and_an_extensions_come_back() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
 
     let a = b.add_bookmark(&space, "https://a.example/", "A", None, None, None);
     let f = b.add_bookmark_folder(&space, "F", None, None);
@@ -284,12 +285,7 @@ fn the_cache_shows_until_chromes_tree_loads_and_isnt_written_back() {
 fn quitting_drains_queued_cache_writes_and_keeps_the_latest_tree() {
     let folder = tempfile::tempdir().unwrap();
     let dir = bay_state::DataDir::new(folder.path());
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
     for i in 0..8 {
         b.add_bookmark(
             &space,
@@ -340,12 +336,7 @@ fn a_failed_background_cache_write_is_retried_even_without_another_edit() {
 
 #[test]
 fn a_conflicting_update_does_not_discard_later_local_additions() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
     let a = b.add_bookmark(&space, "https://a.example/", "A", None, None, None);
     chrome.run(&mut sync, &mut b, &profile);
 
@@ -375,12 +366,7 @@ fn a_conflicting_update_does_not_discard_later_local_additions() {
 
 #[test]
 fn a_local_addition_restores_only_its_missing_parent_folders() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
     let folder = b.add_bookmark_folder(&space, "Folder", None, None);
     let old = b.add_bookmark(
         &space,
@@ -417,12 +403,7 @@ fn a_local_addition_restores_only_its_missing_parent_folders() {
 
 #[test]
 fn external_moves_cannot_make_a_local_folder_removal_delete_retained_bookmarks() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
     let kept = b.add_bookmark(&space, "https://kept.example/", "Kept", None, None, None);
     let folder = b.add_bookmark_folder(&space, "Empty locally", None, None);
     chrome.run(&mut sync, &mut b, &profile);
@@ -444,12 +425,7 @@ fn external_moves_cannot_make_a_local_folder_removal_delete_retained_bookmarks()
 
 #[test]
 fn ops_chrome_cant_apply_stop_there_and_nothing_kept_is_removed() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
     let bf = b.add_bookmark_folder(&space, "B", None, None);
     let f = b.add_bookmark_folder(&space, "F", None, None);
     let a = b.add_bookmark_folder(&space, "A", Some(&f), None);
@@ -807,12 +783,7 @@ fn dropped_read_preserves_cached_base_for_retry_with_local_edits() {
 
 #[test]
 fn an_edit_waiting_on_a_failed_read_still_reaches_chrome() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
 
     let added = b.add_bookmark(&space, "https://a.example/", "A", None, None, None);
     sync.changed(&profile);
@@ -826,12 +797,7 @@ fn an_edit_waiting_on_a_failed_read_still_reaches_chrome() {
 
 #[test]
 fn conflicting_rebase_with_many_local_additions_preserves_all_survivors() {
-    let (mut b, space) = browser();
-    let profile = b.engine_profile(&space);
-    let mut chrome = Chrome::new(&profile);
-    let mut sync = BookmarkSync::default();
-    sync.start(&mut b, None);
-    chrome.run(&mut sync, &mut b, &profile);
+    let (mut b, space, profile, mut chrome, mut sync) = synced();
 
     let victim = b.add_bookmark(
         &space,
@@ -880,12 +846,7 @@ fn conflicting_rebase_with_many_local_additions_preserves_all_survivors() {
 #[test]
 fn remote_subtree_deletion_restores_exactly_the_branches_with_pending_additions() {
     for mask in 1..16 {
-        let (mut b, space) = browser();
-        let profile = b.engine_profile(&space);
-        let mut chrome = Chrome::new(&profile);
-        let mut sync = BookmarkSync::default();
-        sync.start(&mut b, None);
-        chrome.run(&mut sync, &mut b, &profile);
+        let (mut b, space, profile, mut chrome, mut sync) = synced();
         let root = b.add_bookmark_folder(&space, "Root", None, None);
         let mut branches = Vec::new();
         for i in 0..4 {

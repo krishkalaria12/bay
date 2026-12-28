@@ -1,13 +1,8 @@
 use bay_runtime::mac_integration::{self as mac, Action, Command};
-use bay_state::{
-    Browser,
-    store::{CreateWindow, NewTab},
-};
+use bay_state::store::{CreateWindow, NewTab};
 use serde_json::json;
 
-fn browser() -> Browser {
-    Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms)
-}
+use super::chromium_adoption::browser;
 
 #[test]
 fn private_and_internal_pages_never_offer_handoff() {
