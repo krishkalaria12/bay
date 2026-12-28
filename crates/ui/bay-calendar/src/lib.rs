@@ -62,7 +62,6 @@ pub struct Calendar {
     pub access: Access,
     pub calendars: Vec<SystemCalendar>,
     pub events: Vec<CalendarEvent>,
-    pub last_fetch: Option<f64>,
     pub loading: bool,
     /// The meeting whose alert shows (useMeetingAlert).
     pub alert: Option<CalendarEvent>,
@@ -196,7 +195,6 @@ fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
             .collect();
         cal.calendars = calendars;
         cal.access = Access::Fixture;
-        cal.last_fetch = Some(now);
         return;
     }
     cal.access = access_now();
@@ -223,7 +221,6 @@ fn read(cal: &mut Calendar, hidden: &[String], now: f64) {
     };
     events.sort_by(|a, b| a.start.total_cmp(&b.start));
     cal.events = events;
-    cal.last_fetch = Some(now);
 }
 
 /// Reads the calendar now (refreshCalendar): the preview's Refresh.
