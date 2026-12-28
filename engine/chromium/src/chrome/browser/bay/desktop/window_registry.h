@@ -97,10 +97,9 @@ class WindowRegistry final : public BrowserCollectionObserver {
   Result SetCaption(const std::string& id, const base::Value* caption);
 
   // A normal window Chrome opens on its own (a relaunch, the taskbar, an
-  // extension) has no Bay window id and is absorbed: it closes unshown.
+  // extension) has no Bay window id and is absorbed: it's never
+  // shown, and GPUI takes its pages.
   bool IsAbsorbed(BrowserWindowInterface* browser) const;
-  // Returns true when `browser` is absorbed and must not be shown.
-  bool AbsorbOnShow(BrowserWindowInterface* browser);
 
  private:
   friend class base::NoDestructor<WindowRegistry>;
@@ -122,11 +121,6 @@ class WindowRegistry final : public BrowserCollectionObserver {
   void EmitToWindow(const std::string& id, base::DictValue event);
   void BoundsChanged(BrowserWindowInterface* browser, const gfx::Rect& bounds);
   void ShowStateChanged(BrowserWindowInterface* browser);
-  void MoveIntoBayWindow(base::WeakPtr<BrowserWindowInterface> source);
-  // The most recently active regular Bay window with an id, other than
-  // `except`.
-  BrowserWindowInterface* MostRecentBayWindow(
-      BrowserWindowInterface* except) const;
   void PageInserted(BrowserWindowInterface* browser,
                     content::WebContents* contents,
                     bool foreground);
