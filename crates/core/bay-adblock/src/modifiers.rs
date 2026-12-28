@@ -3938,6 +3938,70 @@ mod tests {
     }
 
     #[test]
+    fn random_text_never_stops_the_rules() {
+        const PIECES: &[&str] = &[
+            "||",
+            "@@",
+            "*",
+            "^",
+            "$",
+            ",",
+            "=",
+            "/",
+            "\\",
+            "|",
+            "~",
+            "(",
+            ")",
+            "[",
+            "]",
+            ":",
+            "%",
+            "\n",
+            "##",
+            "a.example",
+            "uritransform=",
+            "permissions=",
+            "replace=",
+            "removeparam=",
+            "header=",
+            "ipaddress=",
+            "lan",
+            "0.",
+            "from=",
+            "important",
+            "é",
+            "猫",
+            "😀",
+            "\u{212a}",
+            "İ",
+            "\u{301}",
+            "\u{feff}",
+            "\u{2028}",
+            "\0",
+            "$1",
+        ];
+        let mut state = 0x5eed_2026_u64;
+        let mut text = |pieces: usize| {
+            (0..pieces)
+                .map(|_| {
+                    state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+                    PIECES[(state >> 33) as usize % PIECES.len()]
+                })
+                .collect::<String>()
+        };
+        for _ in 0..4_000 {
+            let rules = modifiers(&format!("{}\n||a.example^${}", text(12), text(8)));
+            let (url, body) = (format!("https://a.example/{}", text(6)), text(12));
+            request(&rules, &url, "document");
+            let page = BayFilterRequest::new(&url, &url, "document", "GET");
+            rules.test_response(&page, None, &[]);
+            rules.filter_body(&page, "text/html; charset=windows-1252", body.as_bytes());
+            is_lan(&body);
+        }
+    }
+
+    #[test]
     fn lan_covers_the_reserved_ranges() {
         for ip in [
             "0.1.2.3",
