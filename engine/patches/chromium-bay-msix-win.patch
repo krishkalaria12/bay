@@ -123,17 +123,23 @@ diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_u
  // Probes default handler registration (in a manner appropriate for the current
  // version of Windows) to determine if Chrome is the default handler for
  // `identifiers`. `identifiers` can be either protocols or file extensions, and
-@@ -982,7 +998,8 @@
+@@ -982,7 +998,13 @@
        return ShellUtil::NOT_DEFAULT;
      const bool is_pdf = type == AT_FILEEXTENSION && identifier == L".pdf";
-     if (browser_prog_id.compare(current_app) == 0 ||
+-    if (browser_prog_id.compare(current_app) == 0 ||
 -        (is_pdf && pdf_prog_id.compare(current_app) == 0)) {
-+        (is_pdf && pdf_prog_id.compare(current_app) == 0) ||
-+        IsPackageProgId(current_app.get())) {
++    // The Store package and the installed app can both be here, each with its
++    // own handlers.
++    const bool is_this_app =
++        InstallUtil::GetPackageAppUserModelId().empty()
++            ? browser_prog_id.compare(current_app) == 0 ||
++                  (is_pdf && pdf_prog_id.compare(current_app) == 0)
++            : IsPackageProgId(current_app.get());
++    if (is_this_app) {
        continue;
      }
  
-@@ -1796,8 +1813,12 @@
+@@ -1796,8 +1818,12 @@
  
  std::wstring ShellUtil::GetBrowserModelId(bool is_per_user_install) {
    std::wstring app_id(install_static::GetBaseAppId());
@@ -148,7 +154,7 @@ diff --git a/chrome/installer/util/shell_util.cc b/chrome/installer/util/shell_u
    std::wstring suffix;
  
    // TODO(robertshield): Temporary hack to make the kRegisterChromeBrowserSuffix
-@@ -1899,6 +1920,20 @@
+@@ -1899,6 +1925,20 @@
      const base::FilePath& chrome_exe) {
    if (!install_static::SupportsSetAsDefaultBrowser())
      return false;
