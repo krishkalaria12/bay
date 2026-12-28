@@ -597,6 +597,11 @@ pub fn bar(
         .into_any_element()
 }
 
+pub fn forget_closed(b: &bay_state::Browser) {
+    COPIED.with_borrow_mut(|m| m.retain(|w, _| b.windows.contains_key(w)));
+    PROGRESS.with_borrow_mut(|m| m.retain(|w, _| b.windows.contains_key(w)));
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -845,3 +845,7 @@ pub fn pane(
         )
         .into_any_element()
 }
+
+pub fn forget_closed(b: &bay_state::Browser) {
+    WINDOWS.with_borrow_mut(|m| m.retain(|w, _| b.windows.contains_key(w)));
+}

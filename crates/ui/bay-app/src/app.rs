@@ -325,7 +325,10 @@ pub(crate) fn launch() {
             move |cx, _| {
                 // The store may still be mid-change: look once this update has ended.
                 let shell = shell.clone();
-                cx.defer(move |cx| quit_without_windows(&shell, cx));
+                cx.defer(move |cx| {
+                    shell.update(cx, |shell, cx| shell.forget_closed(cx));
+                    quit_without_windows(&shell, cx);
+                });
             }
         })
         .detach();
@@ -1356,6 +1359,21 @@ impl Shell {
             .and_then(|id| self.live.get(id))
     }
 
+    fn forget_closed(&self, cx: &mut App) {
+        let b = &self.store;
+        crate::ask::forget_closed(self);
+        crate::toast::follow(b, cx);
+        crate::onboarding::tour::forget_closed(b, cx);
+        crate::little_bay::forget_closed(b);
+        crate::tab_strip::forget_closed(b);
+        crate::sidebar::hover::forget_closed(b, cx);
+        crate::sidebar::drag_motion::forget_closed(b, cx);
+        crate::library::forget_closed(b, cx);
+        crate::boosts::forget_closed(b, cx);
+        crate::plugins::mods::forget_closed(b);
+        crate::plugins::panel::forget_closed(b);
+    }
+
     /// Makes the windows and pages the store's, now.
     fn sync(&mut self, cx: &mut Context<Self>) {
         let _sync = crate::diagnostics::span("sync");
@@ -1517,6 +1535,7 @@ impl Shell {
         }
         self.sync_visibility(cx);
         self.engine.follow_battery_saver(&self.store);
+        self.forget_closed(cx);
         crate::peek::follow(&self.store, cx);
         if self.deferred_started {
             // The call groups follow the tabs, and the tabs shown are photographed for their hover cards.

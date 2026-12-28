@@ -1681,3 +1681,19 @@ fn group_mark(hue: gpui::Rgba) -> Div {
                 .bg(hue),
         )
 }
+
+pub fn forget_closed(b: &bay_state::Browser) {
+    drag::forget_closed(b);
+    GROUPS.with_borrow_mut(|runs| {
+        runs.retain(|(w, id), run| {
+            let Some(group) = b.groups.get(id) else {
+                return false;
+            };
+            run.shown.retain(|tab, _| group.tab_ids.contains(tab));
+            b.windows.contains_key(w)
+        })
+    });
+    HOVERED_CHIP.with_borrow_mut(|chip| {
+        chip.take_if(|(w, g)| !b.windows.contains_key(w) || !b.groups.contains_key(g));
+    });
+}
