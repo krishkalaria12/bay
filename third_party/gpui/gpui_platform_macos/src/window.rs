@@ -3660,6 +3660,9 @@ extern "C" fn handle_view_event(this: &AnyObject, _: Sel, native_event: *mut Any
             drop(lock);
             callback(event);
             window_state.lock().event_callback = Some(callback);
+        } else {
+            // A scroll inside another event's callback: what follows takes the lock itself.
+            drop(lock);
         }
         if let Some(gesture_phase) = gesture_phase {
             gesture_present::after_dispatch(&window_state, gesture_phase);
