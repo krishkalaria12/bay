@@ -40,9 +40,9 @@ recordings in `public/clips` (one drawn scene: the update channel, since a dev b
 
 - **Score:** `scripts/music/bay-1.5.4.py` synthesizes it (numpy, scipy, ffmpeg) into `public/music/bay-1.5.4.wav`: a lo-fi
   groove at 85.7 BPM, so a bar is the intro's 2.8 s and the film is 16 bars, with a swell into every scene change.
-- **Recordings:** made in Bay Dev (`scripts/run-app`) with a staged profile, driven by `scripts/capture`: `ev` runs
-  JavaScript in the app through the dev harness (local builds only, `scripts/gpui/build-app.sh --release`; put a `perf-probe` file in Bay Dev's data folder first), `rec` pins the
-  window and records it, `drag` makes a real drag with `cliclick`. Return, Escape and arrows only arrive through
+- **Recordings:** made in a development build (`scripts/gpui/build-app.sh --release`) with a staged profile, driven by
+  `scripts/capture`: `ev` sends the app a JSON command through its dev harness (`ev '{"get": "windows"}'`), `drag` makes a
+  real drag with `cliclick`. Return, Escape and arrows only arrive through
   `osascript -e 'tell application "System Events" to key code …'`.
 
 ## Bay 1.6
@@ -56,9 +56,9 @@ npx remotion render src/index.ts bay-1-6 out/bay-1-6-1440p60.mp4 \
   --codec=h264 --crf=12 --x264-preset=slow --image-format=png --audio-codec=aac --audio-bitrate=320k
 ```
 
-- **Recordings:** `scripts/capture/winrec.swift` (`swiftc -O` it once) records the screen under Bay Dev's window by its
+- **Recordings:** `scripts/capture/winrec.swift` (`swiftc -O` it once) records the screen under the app's window by its
   id with ScreenCaptureKit, at 2x and 60 fps, without the pointer, while the dev harness (`ev`) drives the app: no
-  clicks or typing, so nothing lands in another window. Bay Dev still has to be in front: a covered Chromium window
+  clicks or typing, so nothing lands in another window. The app still has to be in front: a covered Chromium window
   stops painting. A filter that names the window makes macOS draw a "being shared" badge over its traffic lights, so
   it captures the display cropped to the window instead. The takes only hold frames that changed: convert each to
   constant 60 fps with its last frame held (`ffmpeg -vf "fps=60,tpad=stop_mode=clone:stop_duration=8"`) before the

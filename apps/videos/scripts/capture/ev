@@ -1,9 +1,9 @@
 #!/bin/bash
-# Runs JavaScript in Bay Dev's app runtime through the dev harness (lib/devHarness.ts) and prints its JSON answer.
-# A Release build answers only with a `perf-probe` file in its data folder (lib/perfProbe.ts).
+# Sends the development app a JSON command through its dev harness (crates/app/bay-dev lists them) and prints the answer.
+# Builds from scripts/gpui/build-app.sh have the harness, except --distribution ones.
 #
-#   scripts/capture/ev 'return nn.store.getState().spaceOrder'   (or the script on stdin)
-D="${BAY_DATA_DIR:-$HOME/Library/Application Support/Bay Dev}"
+#   scripts/capture/ev '{"get": "windows"}'   (or the command on stdin)
+D="${BAY_DATA_DIR:-$HOME/Library/Application Support/in.krishkalaria.bay.gpui/Spike}"
 id="e$(date +%s)$RANDOM"
 src="${1:-$(cat)}"
 printf '// %s\n%s' "$id" "$src" > "$D/dev-eval.js"
