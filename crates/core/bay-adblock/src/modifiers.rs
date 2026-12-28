@@ -255,8 +255,6 @@ pub struct Modifiers {
     rule_specs: Vec<RuleSpec>,
     response_header_specs: Vec<ResponseHeaderSpec>,
     cosmetic_exceptions: Vec<String>,
-    #[cfg(test)]
-    has_exceptions: bool,
     rules: Vec<Rule>,
     /// Plain exceptions, as block rules: one matching means uBO's `matchHeaders` allows.
     exceptions: Engine,
@@ -1295,12 +1293,8 @@ impl Modifiers {
             response_headers: response_header_specs,
             cosmetic_exceptions,
             html_rules,
-            exceptions: raw_exceptions,
+            exceptions: _,
         } = spec;
-        #[cfg(test)]
-        let has_exceptions = !raw_exceptions.is_empty();
-        #[cfg(not(test))]
-        let _ = raw_exceptions;
         let rules: Vec<Rule> = rule_specs.iter().filter_map(parse_rule).collect();
         let index = RuleIndex::new(&rules);
         let html = HtmlRules::new(html_rules);
@@ -1309,8 +1303,6 @@ impl Modifiers {
             rule_specs,
             response_header_specs,
             cosmetic_exceptions,
-            #[cfg(test)]
-            has_exceptions,
             rules,
             exceptions,
             html,
@@ -1335,14 +1327,6 @@ impl Modifiers {
 
     fn rules_at<'a>(&'a self, index: &[usize]) -> impl Iterator<Item = &'a Rule> {
         index.iter().map(|&at| &self.rules[at])
-    }
-
-    #[cfg(test)]
-    pub fn is_empty(&self) -> bool {
-        self.rules.is_empty()
-            && self.response_header_specs.is_empty()
-            && self.cosmetic_exceptions.is_empty()
-            && !self.has_exceptions
     }
 
     /// Whether [`Modifiers::response`] can change a response at all.
@@ -3445,100 +3429,38 @@ mod tests {
              ||both.example/a.js$script,header=server:nginx,ipaddress=1.2.3.4\n\
              ||prefix.example/a.js$script,ipaddress=10.0.0.*\n",
         );
-        let headers = vec![
+        let via: &[_] = &[
             ("Via".to_owned(), "cache, Google".to_owned()),
             ("Via".to_owned(), "nginx".to_owned()),
         ];
-        assert!(
-            rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://cdn.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    None,
-                    &headers,
-                )
-                .blocked
-        );
-        // uBO only reads the first header of that name, even when a later one would match.
-        assert!(
-            !rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://later.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    None,
-                    &headers,
-                )
-                .blocked
-        );
-        let headers = vec![("Server".to_owned(), "nginx".to_owned())];
-        assert!(
-            !rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://both.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    Some("5.6.7.8"),
-                    &headers,
-                )
-                .blocked
-        );
-        assert!(
-            rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://both.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    Some("1.2.3.4"),
-                    &headers,
-                )
-                .blocked
-        );
-        assert!(
-            rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://prefix.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    Some("10.0.0.7"),
-                    &[],
-                )
-                .blocked
-        );
-        assert!(
-            !rules
-                .test_response(
-                    &BayFilterRequest::new(
-                        "https://prefix.example/a.js",
-                        "https://site.example/",
-                        "script",
-                        "GET"
-                    ),
-                    Some("110.0.0.7"),
-                    &[],
-                )
-                .blocked
-        );
+        let server: &[_] = &[("Server".to_owned(), "nginx".to_owned())];
+        for (target, ip, headers, blocked) in [
+            ("https://cdn.example/a.js", None, via, true),
+            // uBO only reads the first header of that name, even when a later one would match.
+            ("https://later.example/a.js", None, via, false),
+            ("https://both.example/a.js", Some("5.6.7.8"), server, false),
+            ("https://both.example/a.js", Some("1.2.3.4"), server, true),
+            ("https://prefix.example/a.js", Some("10.0.0.7"), &[], true),
+            ("https://prefix.example/a.js", Some("110.0.0.7"), &[], false),
+        ] {
+            let request = BayFilterRequest::new(target, "https://site.example/", "script", "GET");
+            assert_eq!(
+                rules.test_response(&request, ip, headers).blocked,
+                blocked,
+                "{target} {ip:?}"
+            );
+        }
     }
 
     #[test]
     fn drops_rules_whose_conditions_u_bo_cannot_evaluate() {
+        fn assert_empty(spec: Spec) {
+            assert!(spec.exceptions.is_empty());
+            let modifiers = Modifiers::new(spec);
+            assert!(modifiers.rules.is_empty());
+            assert!(modifiers.response_header_specs.is_empty());
+            assert!(modifiers.cosmetic_exceptions.is_empty());
+        }
         // A response condition and a request-time modifier never meet in uBO, so it keeps neither.
         let spec = extract(
             "||mix.example^$doc,removeparam=x,header=server:nginx\n\
@@ -3546,10 +3468,10 @@ mod tests {
             true,
         )
         .spec;
-        assert!(Modifiers::new(spec).is_empty());
+        assert_empty(spec);
         // An untrusted uritransform is rejected as a whole, not applied.
         let spec = extract("||shop.example/ref$doc,uritransform=/ref/x/\n", false).spec;
-        assert!(Modifiers::new(spec).is_empty());
+        assert_empty(spec);
     }
 
     #[test]

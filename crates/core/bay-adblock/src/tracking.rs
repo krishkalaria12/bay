@@ -2,8 +2,7 @@ use std::collections::HashSet;
 
 use serde::Deserialize;
 
-/// Tracking parameters to strip from navigations. The table comes from `@bay/core` (`TRACKING_PARAMS`), so desktop
-/// and both mobile engines strip the same parameters; [`TrackingParams::clean`] mirrors its `cleanUrl`.
+/// Mirrors bay-core's clean_url with the table from tracking_parameters_json.
 #[derive(Debug, Default, Deserialize)]
 pub struct TrackingParams {
     global: HashSet<String>,
