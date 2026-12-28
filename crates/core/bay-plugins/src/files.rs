@@ -141,8 +141,12 @@ pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
                         m.id
                     ));
                 }
-                if Reader::new(&dir).open(&m.main).is_none() {
-                    return refuse(format!("The plugin’s script {} is missing", m.main));
+                match &m.main {
+                    Some(main) if Reader::new(&dir).open(main).is_none() => {
+                        return Err(missing_script(main));
+                    }
+                    Some(_) => {}
+                    None => only_manifest(&files_in(&dir)?)?,
                 }
                 Ok(m)
             });
@@ -153,6 +157,20 @@ pub fn manifests(root: &Path) -> (Vec<Manifest>, Vec<(String, String)>) {
     }
 
     (plugins, problems)
+}
+
+fn missing_script(main: &str) -> Refusal {
+    Refusal(format!("The plugin’s script {main} is missing"))
+}
+
+/// A mod is its manifest and nothing else, so there is no script or picture for anything to load later.
+fn only_manifest(files: &BTreeMap<String, Metadata>) -> Result<(), Refusal> {
+    match files.keys().find(|path| *path != "manifest.json") {
+        Some(extra) => refuse(format!(
+            "A mod’s folder only holds manifest.json; take out {extra}"
+        )),
+        None => Ok(()),
+    }
 }
 
 /// Sorted relative names determine the digest order. Only development polling
@@ -264,9 +282,12 @@ pub fn check_package(source: &Path) -> Result<Package, Refusal> {
 /// Capture the exact entry bytes included in the digest, without reopening a mutable path.
 pub fn checked_entry(source: &Path, limit: usize) -> Result<(Package, Vec<u8>), Refusal> {
     let source = Source::open(source)?;
+    let Some(main) = &source.manifest.main else {
+        return refuse("A mod has no script to run");
+    };
     let mut entry = None;
     let package = source.inspect(|path, bytes| {
-        if path == source.manifest.main && bytes.len() <= limit {
+        if path == main && bytes.len() <= limit {
             entry = Some(bytes.to_vec());
         }
     })?;
@@ -321,8 +342,10 @@ impl Source {
         if !files.contains_key("manifest.json") {
             return refuse("manifest.json changed during validation; check the package again");
         }
-        if !files.contains_key(&manifest.main) {
-            return refuse(format!("The plugin’s script {} is missing", manifest.main));
+        match &manifest.main {
+            Some(main) if !files.contains_key(main) => return Err(missing_script(main)),
+            Some(_) => {}
+            None => only_manifest(&files)?,
         }
         Ok(Self {
             dir,
@@ -626,13 +649,13 @@ pub fn mime_type(path: &str) -> &'static str {
 
 /// The page a sandbox opens: the runtime, then the plugin's script.
 pub fn host_page(manifest: &Manifest) -> String {
-    if manifest.legacy_runtime().is_err() {
+    let (Ok(()), Some(main)) = (manifest.legacy_runtime(), &manifest.main) else {
         return "<!doctype html><title>Unsupported plugin API</title>".into();
-    }
+    };
     format!(
         "<!doctype html>\n<html><head><meta charset=\"utf-8\"><title>{}</title>\n<script src=\"runtime.js\"></script>\n<script src=\"../{}\"></script>\n</head><body></body></html>\n",
         manifest.id,
-        bay_url::encode_path(&manifest.main)
+        bay_url::encode_path(main)
     )
 }
 

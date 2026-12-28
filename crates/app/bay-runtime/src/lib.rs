@@ -50,6 +50,7 @@ pub mod media;
 pub mod meeting_groups;
 pub mod meetings;
 pub mod menu_lists;
+pub mod mods;
 pub mod motion;
 pub mod new_tab;
 pub mod new_tab_cards;

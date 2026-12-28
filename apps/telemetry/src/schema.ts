@@ -1,7 +1,7 @@
 import schema from "../../../crates/core/bay-telemetry/events.json";
 
 export type Scalar = string | number | boolean;
-export type Attributes = Record<string, Scalar>;
+export type Attributes = Record<string, Scalar | undefined>;
 export const uuid = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const events: Record<string, { fields: Record<string, string | string[]> }> = schema.events;
 export const version = /^\d{1,10}(?:\.\d{1,10}){0,4}(?:[-+][a-z0-9.-]{1,24})?$/i;
@@ -54,9 +54,10 @@ function cleanString(key: string, value: string) {
 }
 
 export function properties(event: string, attrs: Attributes): Attributes {
-  if (!Object.hasOwn(events, event)) throw new Error("unknown event");
+  const definition = Object.hasOwn(events, event) ? events[event] : undefined;
+  if (!definition) throw new Error("unknown event");
   const props: Attributes = Object.create(null);
-  for (const [key, rule] of Object.entries(events[event].fields)) {
+  for (const [key, rule] of Object.entries(definition.fields)) {
     const value = attrs[key];
     if (Array.isArray(rule)) {
       if (typeof value === "string" && rule.includes(value)) props[key] = value;

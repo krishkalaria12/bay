@@ -20,6 +20,7 @@ fn compile(folder: &Path, entry: Option<&Path>) -> io::Result<PathBuf> {
     if manifest.manifest_version != 2 {
         return Err(io::Error::other("build requires a v2 manifest"));
     }
+    let main = manifest.script().map_err(|e| io::Error::other(e.0))?;
     let root = folder.canonicalize()?;
     let source = match entry {
         Some(path) if path.is_relative() => root.join(path),
@@ -66,7 +67,7 @@ fn compile(folder: &Path, entry: Option<&Path>) -> io::Result<PathBuf> {
                 .replace(std::path::MAIN_SEPARATOR, "/"),
         );
     }
-    let filename = manifest.main.rsplit('/').next().unwrap_or("main.js");
+    let filename = main.rsplit('/').next().unwrap_or("main.js");
     map["file"] = Value::String(filename.into());
     const ENCODE: &percent_encoding::AsciiSet = &percent_encoding::NON_ALPHANUMERIC
         .remove(b'.')
@@ -87,14 +88,11 @@ fn compile(folder: &Path, entry: Option<&Path>) -> io::Result<PathBuf> {
 
     let work = tempfile::tempdir_in(&root)?;
     let stage = work.path().join("package");
-    let js = stage.join(&manifest.main);
+    let js = stage.join(main);
     fs::create_dir_all(js.parent().unwrap_or(&stage))?;
     fs::copy(root.join("manifest.json"), stage.join("manifest.json"))?;
     fs::write(js, script)?;
-    fs::write(
-        stage.join(format!("{}.map", manifest.main)),
-        serde_json::to_vec(&map)?,
-    )?;
+    fs::write(stage.join(format!("{main}.map")), serde_json::to_vec(&map)?)?;
     copy_page_assets(&root, &stage, &manifest)?;
     let package = files::check_package(&stage).map_err(|e| io::Error::other(e.0))?;
     if package.manifest != manifest {
@@ -194,8 +192,9 @@ fn verify_previous(folder: &Path) -> io::Result<()> {
         .into_iter()
         .map(|name| folder.join(name))
         .collect::<Vec<_>>();
-    outputs.push(folder.join(&package.manifest.main));
-    outputs.push(folder.join(format!("{}.map", package.manifest.main)));
+    let main = package.manifest.script().map_err(|_| refuse())?;
+    outputs.push(folder.join(main));
+    outputs.push(folder.join(format!("{main}.map")));
     let mut dirs = vec![folder.to_owned()];
     while let Some(dir) = dirs.pop() {
         for item in fs::read_dir(&dir)? {

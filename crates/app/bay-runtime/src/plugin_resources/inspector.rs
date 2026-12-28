@@ -1,6 +1,9 @@
 //! Generation-local diagnostics. Never keep host arguments, results, request
 //! bodies, endpoint URLs, worker sources or arbitrary method names.
-use bay_plugins::{capabilities::CapabilityKind, manifest::Manifest};
+use bay_plugins::{
+    capabilities::CapabilityKind,
+    manifest::{Manifest, Setting},
+};
 use regex::Regex;
 use serde::Deserialize;
 use std::{
@@ -14,7 +17,7 @@ const LINE_BYTES: usize = 512;
 const HIDDEN: &str = "[private diagnostic]";
 
 pub fn private(manifest: &Manifest) -> bool {
-    manifest.settings.iter().any(|s| s.kind == "secret")
+    manifest.settings.iter().any(Setting::is_secret)
         || manifest
             .capabilities
             .iter()

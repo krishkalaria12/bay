@@ -13,6 +13,8 @@ const { values: opt } = parseArgs({
     app: { type: "string", default: defaultBuild },
     out: { type: "string", default: resolve(import.meta.dirname, "../../target/layout") },
     only: { type: "string", default: "" },
+    font: { type: "string", default: "" },
+    mod: { type: "string", default: "" },
     help: { type: "boolean", short: "h" },
   },
 });
@@ -126,7 +128,14 @@ function settingsScreens({ ask, menu }) {
     }
   };
 
-  return PANES.map((pane) => [`settings-${pane}`, () => open(pane), "Search Settings"]);
+  const mod = (step) => ask({ app: "plugins", do: "mod", step, id: "ghost-tabs" });
+
+  return [
+    ...PANES.map((pane) => [`settings-${pane}`, () => open(pane), "Search Settings"]),
+    // Previewing a mod shows the plugins page's Mods, which stay up once it's added.
+    ["settings-mod-preview", () => open("plugins").then(() => mod("choose")), "What it changes", () => mod("apply")],
+    ["settings-mods", () => open("plugins"), "Mods you added"],
+  ];
 }
 
 /** Waits until the screen stops changing, and says how often it still draws. */
@@ -189,11 +198,32 @@ const describe = {
 };
 
 if (opt.help) {
-  console.log("node scripts/gpui/layout-check.mjs [--app <build folder>] [--only window,history] [--out <folder>]");
+  console.log("node scripts/gpui/layout-check.mjs [--app <build folder>] [--only window,history] [--font serif] [--mod paper] [--out <folder>]");
   process.exit(0);
 }
 
-const walks = [windowScreens, settingsScreens].map((screens) => withScratchApp({ build: opt.app, tabs: TITLES }, (app) => walk(app, screens(app))));
+/** Walks the screens in another font, or in one of the looks Bay comes with. */
+async function dress({ ask, run }) {
+  if (opt.font) await run("updateSettings", { interfaceFont: opt.font });
+  if (!opt.mod) return;
+
+  const mod = (step) => ask({ app: "plugins", do: "mod", step, id: opt.mod });
+  await mod("choose");
+
+  for (const end = Date.now() + 10000; !(await ask({ app: "plugins" })).mods.preview; await sleep(50)) {
+    if (Date.now() > end) throw new Error(`No mod ${opt.mod}`);
+  }
+
+  await mod("apply");
+}
+
+const walks = [windowScreens, settingsScreens].map((screens) =>
+  withScratchApp({ build: opt.app, tabs: TITLES }, async (app) => {
+    await dress(app);
+
+    return walk(app, screens(app));
+  }),
+);
 // Both close their app before a failure in either ends the check.
 await Promise.allSettled(walks);
 const report = Object.assign({}, ...(await Promise.all(walks)));

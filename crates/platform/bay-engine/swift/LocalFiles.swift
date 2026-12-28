@@ -34,9 +34,19 @@ func registerLocalFileServices() {
     localFileQueue.async {
       let folder = URL(fileURLWithPath: root, isDirectory: true)
       let keys: Set<URLResourceKey> = [.creationDateKey, .isRegularFileKey, .isSymbolicLinkKey, .contentTypeKey]
-      guard (try? folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == false,
-            let files = try? FileManager.default.contentsOfDirectory(at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
-      else { return reply(nil) }
+      let files: [URL]
+      do {
+        guard try folder.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false else {
+          return reply(["error": "access"])
+        }
+        files = try FileManager.default.contentsOfDirectory(
+          at: folder, includingPropertiesForKeys: Array(keys), options: [.skipsHiddenFiles])
+      } catch {
+        let failure = error as NSError
+        let denied = (failure.domain == NSCocoaErrorDomain && failure.code == NSFileReadNoPermissionError)
+          || (failure.domain == NSPOSIXErrorDomain && [EACCES, EPERM].contains(Int32(failure.code)))
+        return reply(["error": denied ? "access" : "temporary"])
+      }
       let rows: [[String: Any]] = files.compactMap { url in
         guard let info = try? url.resourceValues(forKeys: keys),
               info.isRegularFile == true, info.isSymbolicLink == false,

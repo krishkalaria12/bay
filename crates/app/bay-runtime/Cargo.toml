@@ -17,6 +17,7 @@ bay-core.workspace = true
 bay-engine-api.workspace = true
 bay-live.workspace = true
 bay-state.workspace = true
+bay-theme.workspace = true
 bay-telemetry.workspace = true
 base64 = "0.22"
 base64-simd = "0.8"

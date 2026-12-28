@@ -1,0 +1,30 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "terminal",
+  "name": "Terminal",
+  "version": "1.0.0",
+  "description": "Monospaced text, square rows and a green accent.",
+  "author": "Bay",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "window": {
+        "font": "mono",
+        "accent": "#3FB950",
+        "colors": ["#1F6F3A", "#30363D"],
+        "intensity": 35
+      },
+      "sidebar.text": {
+        "size": "small"
+      },
+      "sidebar.tab": {
+        "radius": 0
+      },
+      "sidebar.tab.active": {
+        "indicator": "stripe"
+      }
+    }
+  }
+}

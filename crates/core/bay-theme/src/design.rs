@@ -353,23 +353,40 @@ impl Roles {
 
     /// `hue` as text on `ground`: itself where it reads, else as little of the text's own color over it as makes it.
     pub fn readable(&self, hue: Rgba, ground: &[Rgba]) -> Rgba {
-        const STEPS: u8 = 10;
         let least = if self.contrast {
             TEXT_CONTRAST_INCREASED
         } else {
             TEXT_CONTRAST
         };
-        (0..STEPS)
-            .map(|step| {
-                let a = f32::from(step) / f32::from(STEPS);
-                over(Rgba { a, ..self.text }, hue)
-            })
-            .find(|&ink| contrast_on(ink, ground) >= least)
-            .unwrap_or(self.text)
+        mixed(hue, self.text, least, ground)
+    }
+
+    /// The accent as a mark on a card of `fill` over this ground, where the text is `text`: the accent itself where it
+    /// shows.
+    pub fn accent_on(&self, fill: Rgba, text: Rgba) -> Rgba {
+        let card = self.ground.map(|under| over(fill, under));
+        mixed(self.accent, text, MARK_CONTRAST, &card)
     }
 }
 
+/// `hue` with as little of `text` over it as gives it `least` contrast on `ground`.
+fn mixed(hue: Rgba, text: Rgba, least: f64, ground: &[Rgba]) -> Rgba {
+    const STEPS: u8 = 10;
+    (0..STEPS)
+        .map(|step| {
+            let a = f32::from(step) / f32::from(STEPS);
+            over(Rgba { a, ..text }, hue)
+        })
+        .find(|&ink| contrast_on(ink, ground) >= least)
+        .unwrap_or(text)
+}
+
 impl Theme {
+    /// The accent a mod asked for, as it asked.
+    pub const fn own_accent(&self) -> Option<Rgba> {
+        self.own_accent
+    }
+
     /// An app page's own background: always opaque, whatever the window is made of.
     pub const fn page_color(&self) -> &'static str {
         if self.dark { "#1E1E1F" } else { "#FFFFFF" }
@@ -441,6 +458,14 @@ impl Theme {
         let wash = |a: f32| Rgba { a, ..text };
         let edge = |a: f32| wash(if more { 0.5 } else { a });
         let pick = |d: Rgba, l: Rgba| if dark { d } else { l };
+        let (accent, on_accent) = match self.own_accent {
+            None => (accent(dark), rgb(WHITE)),
+            Some(hue) => {
+                let accent = mixed(hue, text, MARK_CONTRAST, ground);
+                let white_shows = contrast(rgb(WHITE), accent) >= MARK_CONTRAST;
+                (accent, rgb(if white_shows { WHITE } else { BLACK }))
+            }
+        };
         Roles {
             dark,
             contrast: more,
@@ -453,8 +478,8 @@ impl Theme {
             action_hover: pick(rgb(0xe2e2e6), rgb(0x2f2f32)),
             action_pressed: pick(rgb(0xcfcfd5), rgb(0x3f3f43)),
             on_action: pick(rgb(0x1c1c1e), rgb(WHITE)),
-            accent: accent(dark),
-            on_accent: rgb(WHITE),
+            accent,
+            on_accent,
             link: match (dark, more) {
                 (true, false) => rgb(0x3d9bff),
                 (true, true) => rgb(0x8ac4ff),

@@ -10,54 +10,8 @@ use crate::host::{Host, on_store};
 
 const PREFIX: &str = "set:";
 
-pub const SYNCED_SETTINGS: [&str; 45] = [
-    "warnBeforeQuitting",
-    "warnBeforeClosingWindow",
-    "searchEngine",
-    "searchShortcutMode",
-    "customSearchUrl",
-    "customSearchEngines",
-    "searchSuggestions",
-    "calculatorEnabled",
-    "commandBarPreference",
-    "tabLayout",
-    "hideToolbarWhileScrolling",
-    "newTabPosition",
-    "warnBeforeClosingLastTab",
-    "warnBeforeMovingTabsToSpace",
-    "tabReorderHaptics",
-    "extendWebsiteColor",
-    "cmdClickCreatesTabGroup",
-    "optShiftClickOpensInGroup",
-    "autoGroupMeetingTabs",
-    "tidyTabTitles",
-    "tidyTabs",
-    "cleanUpInactiveTabsAfterHours",
-    "awakeSites",
-    "tidyDownloads",
-    "mutedSites",
-    "autoPictureInPicture",
-    "noAutoPictureInPictureSites",
-    "previewFolders",
-    "previewGmail",
-    "previewGithub",
-    "showFullUrl",
-    "bookmarksBar",
-    "appearance",
-    "density",
-    "addressBar",
-    "sidebarPosition",
-    "shortcuts",
-    // Engine choice: only a Mac reads these; Windows and Linux keep every page in Chromium.
-    "engineMode",
-    "defaultEngine",
-    "siteEngines",
-    "streamingInWebKit",
-    "protectedVideoFallback",
-    "engineSwitchKeepsPage",
-    "engineSwitchCarriesSignIns",
-    "webKitFraudWarnings",
-];
+pub use bay_state::store::SYNCED_SETTINGS;
+use bay_state::store::Settings;
 
 pub struct SettingsAdapter {
     host: Arc<dyn Host>,
@@ -71,15 +25,10 @@ impl SettingsAdapter {
     }
 }
 
-/// Whether a record's value is one the setting can hold: a list read as a switch would stick.
-fn accepts(name: &str, value: &Value) -> bool {
-    match name {
-        "awakeSites" => value.is_array(),
-        "density" => matches!(value.as_str(), Some("comfortable" | "compact")),
-        "searchShortcutMode" => matches!(value.as_str(), Some("arc" | "duckduckgo")),
-        "calculatorEnabled" | "tidyDownloads" | "tidyTabs" => value.is_boolean(),
-        _ => true,
-    }
+fn decode_synced(name: &str, value: &Value) -> Option<Value> {
+    let setting = Settings::descriptor(name)?;
+    setting.synced.then_some(())?;
+    setting.decode(value)
 }
 
 impl Adapter for SettingsAdapter {
@@ -123,8 +72,7 @@ impl Adapter for SettingsAdapter {
             .filter_map(|key| {
                 let name = key.strip_prefix(PREFIX)?;
                 let value = visible.get(key)?.get("v")?;
-                (SYNCED_SETTINGS.contains(&name) && accepts(name, value))
-                    .then(|| (name.to_owned(), value.clone()))
+                Some((name.to_owned(), decode_synced(name, value)?))
             })
             .collect();
         if patch.is_empty() {
@@ -143,5 +91,36 @@ impl Adapter for SettingsAdapter {
             !edited
         })
         .unwrap_or(false)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_valid_managed_sync_records_are_applied() {
+        assert_eq!(
+            decode_synced("warnBeforeQuitting", &json!(false)),
+            Some(json!(false))
+        );
+        assert_eq!(
+            decode_synced("cleanUpInactiveTabsAfterHours", &Value::Null),
+            Some(Value::Null)
+        );
+        assert_eq!(
+            decode_synced("siteEngines", &json!({"www.example.com":"webkit"})),
+            Some(json!({"example.com":"webkit"}))
+        );
+        for (key, value) in [
+            ("warnBeforeQuitting", json!("true")),
+            ("siteEngines", json!({"example.com":42})),
+            ("cleanUpInactiveTabsAfterHours", json!(-2)),
+            ("scrollPictureInPicture", json!(true)),
+            ("rightDragNavigation", json!(true)),
+            ("unknown", json!(true)),
+        ] {
+            assert_eq!(decode_synced(key, &value), None, "{key}");
+        }
     }
 }

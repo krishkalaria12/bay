@@ -32,13 +32,33 @@ pub struct KeyEvent {
 /// A native IME edit copied out of the ABI's borrowed strings.
 #[derive(Clone)]
 pub struct ImeEdit {
-    pub kind: u32,
     pub focus_token: u64,
     pub serial: u64,
-    pub range: Option<std::ops::Range<usize>>,
-    pub selection: Option<std::ops::Range<usize>>,
-    pub text: String,
+    pub action: ImeAction,
 }
+
+#[derive(Clone)]
+pub enum ImeAction {
+    Select(std::ops::Range<usize>),
+    Replace {
+        range: Option<std::ops::Range<usize>>,
+        text: String,
+    },
+    Mark {
+        range: Option<std::ops::Range<usize>>,
+        text: String,
+        selection: Option<std::ops::Range<usize>>,
+    },
+    Unmark,
+    Command(String),
+}
+
+impl ImeEdit {
+    pub fn targets(&self, token: u64) -> bool {
+        token != 0 && self.focus_token == token
+    }
+}
+
 /// A native OS file drag/drop event copied out of the ABI's borrowed strings.
 #[derive(Clone, Debug)]
 pub struct FileDrop {
@@ -379,11 +399,10 @@ fn listener(window: &WindowInner) -> Option<Rc<dyn WindowListener>> {
     window.listener.borrow().as_ref().and_then(Weak::upgrade)
 }
 unsafe extern "C" fn state(context: *mut c_void, events: u32, value: *const ffi::WindowState) {
-    if value.is_null() || unsafe { *value.cast::<u32>() } < size_of::<ffi::WindowState>() as u32 {
+    let Some(value) = (unsafe { event_prefix(value) }) else {
         return;
-    }
+    };
     let window = unsafe { window(context) };
-    let value = unsafe { *value };
     window.state.set(value);
     if let Some(l) = listener(&window) {
         l.state(value);
@@ -460,17 +479,50 @@ unsafe extern "C" fn focused(c: *mut c_void, id: u64) {
         l.focused(id);
     }
 }
+// The host guarantees a readable size word and the advertised number of bytes
+// for the callback. T must be a repr(C) event beginning with struct_size.
+unsafe fn event_prefix<T: Copy>(event: *const T) -> Option<T> {
+    if event.is_null()
+        || (unsafe { event.cast::<u32>().read_unaligned() } as usize) < size_of::<T>()
+    {
+        return None;
+    }
+    Some(unsafe { event.read_unaligned() })
+}
+
+unsafe fn pointer_value(event: *const ffi::PointerEvent) -> Option<ffi::PointerEvent> {
+    let event = unsafe { event_prefix(event) }?;
+    matches!(
+        event.kind,
+        ffi::POINTER_DOWN | ffi::POINTER_UP | ffi::POINTER_MOVE | ffi::POINTER_EXIT
+    )
+    .then_some(event)
+}
+
 unsafe extern "C" fn page_pointer(c: *mut c_void, e: *const ffi::PointerEvent, generation: u64) {
+    let Some(e) = (unsafe { pointer_value(e) }) else {
+        return;
+    };
     if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.page_pointer(unsafe { *e }, generation);
+        l.page_pointer(e, generation);
     }
 }
 unsafe extern "C" fn file_drop(c: *mut c_void, e: *const ffi::FileDropEvent) {
-    if e.is_null() || unsafe { *e.cast::<u32>() } < size_of::<ffi::FileDropEvent>() as u32 {
+    let Some(e) = (unsafe { event_prefix(e) }) else {
+        return;
+    };
+    if !matches!(
+        e.kind,
+        ffi::FILE_DROP_ENTERED
+            | ffi::FILE_DROP_PENDING
+            | ffi::FILE_DROP_SUBMIT
+            | ffi::FILE_DROP_EXITED
+    ) || (e.path_count != 0 && e.paths.is_null())
+        || e.path_count > isize::MAX as usize / size_of::<ffi::Str>()
+    {
         return;
     }
-    let e = unsafe { *e };
-    let paths = if e.paths.is_null() || e.path_count == 0 {
+    let paths = if e.path_count == 0 {
         Vec::new()
     } else {
         unsafe { std::slice::from_raw_parts(e.paths, e.path_count) }
@@ -493,52 +545,75 @@ unsafe extern "C" fn a11y_action(c: *mut c_void, node_id: u64, action_json: ffi:
     }
 }
 unsafe extern "C" fn pointer(c: *mut c_void, e: *const ffi::PointerEvent) {
+    let Some(e) = (unsafe { pointer_value(e) }) else {
+        return;
+    };
     if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.pointer(unsafe { *e });
+        l.pointer(e);
     }
 }
 unsafe extern "C" fn wheel(c: *mut c_void, e: *const ffi::WheelEvent) {
+    let Some(e) = (unsafe { event_prefix(e) }) else {
+        return;
+    };
+    if !matches!(e.unit, ffi::WHEEL_LINES | ffi::WHEEL_PIXELS)
+        || !matches!(
+            e.phase,
+            ffi::PHASE_NONE | ffi::PHASE_STARTED | ffi::PHASE_MOVED | ffi::PHASE_ENDED
+        )
+    {
+        return;
+    }
     if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.wheel(unsafe { *e });
+        l.wheel(e);
     }
 }
-unsafe fn key_value(e: *const ffi::KeyEvent) -> KeyEvent {
-    let e = unsafe { *e };
-    KeyEvent {
+unsafe fn key_value(e: *const ffi::KeyEvent) -> Option<KeyEvent> {
+    let e = unsafe { event_prefix(e) }?;
+    if !matches!(e.kind, ffi::KEY_DOWN | ffi::KEY_UP | ffi::KEY_MODIFIERS) {
+        return None;
+    }
+    Some(KeyEvent {
         kind: e.kind,
         modifiers: e.modifiers,
         is_repeat: e.is_repeat != 0,
         key: unsafe { e.key.to_string() },
         key_char: unsafe { e.key_char.to_string() },
-    }
+    })
 }
 unsafe extern "C" fn key(c: *mut c_void, e: *const ffi::KeyEvent) {
-    if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.key(unsafe { key_value(e) }, None);
+    if let Some(l) = listener(unsafe { window(c) }.as_ref())
+        && let Some(event) = unsafe { key_value(e) }
+    {
+        l.key(event, None);
     }
 }
 unsafe extern "C" fn key_dispatch(c: *mut c_void, e: *const ffi::KeyEvent, token: u64) {
     let window = unsafe { window(c) };
-    if let Some(listener) = listener(&window) {
-        listener.dispatch_key(unsafe { key_value(e) }, token);
+    if let Some(listener) = listener(&window)
+        && let Some(event) = unsafe { key_value(e) }
+    {
+        listener.dispatch_key(event, token);
     } else {
         ChromeWindow(window).reply_key(token, false);
     }
 }
 unsafe extern "C" fn pre_key(c: *mut c_void, e: *const ffi::KeyEvent, token: u64) {
     let w = unsafe { window(c) };
-    if let Some(l) = listener(&w) {
-        l.key(unsafe { key_value(e) }, Some(token));
+    if let Some(l) = listener(&w)
+        && let Some(event) = unsafe { key_value(e) }
+    {
+        l.key(event, Some(token));
     } else {
         ChromeWindow(w).reply_key(token, false);
     }
 }
 unsafe extern "C" fn composition(c: *mut c_void, text: ffi::Str, start: i32, end: i32) {
+    let Some(selection) = ime_range(start, end) else {
+        return;
+    };
     if let Some(l) = listener(unsafe { window(c) }.as_ref()) {
-        l.composition(
-            unsafe { text.to_string() },
-            (start >= 0 && end >= start).then_some(start as usize..end as usize),
-        );
+        l.composition(unsafe { text.to_string() }, selection);
     }
 }
 unsafe extern "C" fn commit(c: *mut c_void, text: ffi::Str) {
@@ -546,19 +621,55 @@ unsafe extern "C" fn commit(c: *mut c_void, text: ffi::Str) {
         l.commit(unsafe { text.to_string() });
     }
 }
-unsafe extern "C" fn ime_edit(c: *mut c_void, edit: *const ffi::ImeEdit) {
-    let edit = unsafe { *edit };
-    let range =
-        |start: i32, end: i32| (start >= 0 && end >= start).then_some(start as usize..end as usize);
-    if let Some(listener) = listener(unsafe { window(c) }.as_ref()) {
-        listener.ime_edit(ImeEdit {
-            kind: edit.kind,
-            focus_token: edit.focus_token,
-            serial: edit.serial,
-            range: range(edit.range_start, edit.range_end),
-            selection: range(edit.selection_start, edit.selection_end),
+// Outer None rejects malformed input. Only the exact sentinel means absent.
+fn ime_range(start: i32, end: i32) -> Option<Option<std::ops::Range<usize>>> {
+    match (start, end) {
+        (-1, -1) => Some(None),
+        _ if start >= 0 && end >= start => Some(Some(start as usize..end as usize)),
+        _ => None,
+    }
+}
+
+unsafe fn ime_value(edit: *const ffi::ImeEdit) -> Option<ImeEdit> {
+    let edit = unsafe { event_prefix(edit) }?;
+    let range = ime_range(edit.range_start, edit.range_end)?;
+    let selection = ime_range(edit.selection_start, edit.selection_end)?;
+    let action = match edit.kind {
+        ffi::IME_SELECT => ImeAction::Select(range?),
+        ffi::IME_REPLACE => ImeAction::Replace {
+            range,
             text: unsafe { edit.text.to_string() },
-        });
+        },
+        ffi::IME_MARK => {
+            let text = unsafe { edit.text.to_string() };
+            if selection
+                .as_ref()
+                .is_some_and(|r| r.end > text.encode_utf16().count())
+            {
+                return None;
+            }
+            ImeAction::Mark {
+                range,
+                text,
+                selection,
+            }
+        }
+        ffi::IME_UNMARK => ImeAction::Unmark,
+        ffi::IME_COMMAND => ImeAction::Command(unsafe { edit.text.to_string() }),
+        _ => return None,
+    };
+    Some(ImeEdit {
+        focus_token: edit.focus_token,
+        serial: edit.serial,
+        action,
+    })
+}
+
+unsafe extern "C" fn ime_edit(c: *mut c_void, edit: *const ffi::ImeEdit) {
+    if let Some(edit) = unsafe { ime_value(edit) }
+        && let Some(listener) = listener(unsafe { window(c) }.as_ref())
+    {
+        listener.ime_edit(edit);
     }
 }
 unsafe extern "C" fn detached(c: *mut c_void) {
@@ -596,7 +707,16 @@ pub fn emit_page(key: String, event: String, json: String) {
         if let Some(page) = page.and_then(|page| page.upgrade()) {
             match event.as_str() {
                 "discarded" => page.discarded.set(true),
-                "ready" => page.discarded.set(false),
+                "ready" => {
+                    // This host cannot produce WebKit's zero tab sentinel.
+                    let Ok(payload) = serde_json::from_str(&json) else {
+                        return;
+                    };
+                    let Some((_, Some(_))) = bay_engine_api::ready_ids(&payload) else {
+                        return;
+                    };
+                    page.discarded.set(false);
+                }
                 _ => {}
             }
             if let Some(sink) = PAGE_SINK.with_borrow(Clone::clone) {
@@ -1151,4 +1271,72 @@ pub fn allow_blocked_page(host: &str, remember: bool, done: impl FnOnce(Option<S
         &json!(["setPageAllowed",{"host":host,"allowed":true,"remember":remember}]),
         move |v| done(v.err()),
     );
+}
+
+#[cfg(test)]
+mod input_tests {
+    use super::*;
+
+    #[test]
+    fn checks_prefix_before_reading_payload() {
+        let short = 4u32;
+        assert!(unsafe { event_prefix::<ffi::KeyEvent>(ptr::null()) }.is_none());
+        assert!(unsafe { key_value((&raw const short).cast()) }.is_none());
+        let event = ffi::KeyEvent {
+            struct_size: size_of::<ffi::KeyEvent>() as u32 + 8,
+            kind: ffi::KEY_DOWN,
+            modifiers: 0,
+            is_repeat: 0,
+            key: ffi::Str::new("a"),
+            key_char: ffi::Str::new("a"),
+        };
+        assert_eq!(unsafe { key_value(&event) }.unwrap().key, "a");
+        assert!(unsafe { key_value(&ffi::KeyEvent { kind: 99, ..event }) }.is_none());
+    }
+
+    #[test]
+    fn ime_ranges_and_focus_are_checked() {
+        let mut event = ffi::ImeEdit {
+            struct_size: size_of::<ffi::ImeEdit>() as u32,
+            kind: ffi::IME_MARK,
+            focus_token: 7,
+            serial: 3,
+            range_start: -1,
+            range_end: -1,
+            selection_start: 0,
+            selection_end: 2,
+            text: ffi::Str::new("🚀"),
+        };
+        let decode = |event: &ffi::ImeEdit| unsafe { ime_value(event) };
+        let edit = decode(&event).unwrap();
+        assert!(edit.targets(7));
+        assert!(!edit.targets(8));
+        assert!(!edit.targets(0));
+        assert!(matches!(
+            edit.action,
+            ImeAction::Mark {
+                range: None,
+                selection: Some(_),
+                ..
+            }
+        ));
+        event.selection_end = 3;
+        assert!(decode(&event).is_none());
+        event.selection_start = -1;
+        assert!(decode(&event).is_none());
+        event.selection_end = -1;
+        event.kind = ffi::IME_SELECT;
+        assert!(decode(&event).is_none());
+        event.kind = ffi::IME_REPLACE;
+        assert!(decode(&event).is_some());
+        for (start, end) in [(3, 2), (-1, 2), (-2, -2)] {
+            event.range_start = start;
+            event.range_end = end;
+            assert!(decode(&event).is_none());
+        }
+        event.range_start = 0;
+        event.range_end = 1;
+        event.kind = 99;
+        assert!(decode(&event).is_none());
+    }
 }

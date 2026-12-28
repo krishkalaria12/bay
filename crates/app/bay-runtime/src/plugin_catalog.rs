@@ -425,6 +425,53 @@ mod tests {
         expanded.activate(&root, &approvals, Approved).unwrap();
     }
 
+    // 133e25134, dd64d0b47: identical bytes can return under a different
+    // owner while a review for the previous installation is still open.
+    #[test]
+    fn staged_updates_cannot_follow_an_identical_reinstall_across_sources() {
+        let (base, bytes) = fixture("1.0.0", &["left", "top"]);
+        for slots in [&["left"][..], &["left", "top"][..]] {
+            let (next, update) = fixture("2.0.0", slots);
+            for catalog_first in [false, true] {
+                let tmp = tempfile::tempdir().unwrap();
+                let root = tmp.path().join("Plugins");
+                let approvals = tmp.path().join("PluginApprovals");
+                let local = base.0.extract(&bytes, tmp.path()).unwrap();
+                let stage_base = |catalog: bool| {
+                    if catalog {
+                        prepare(&root, &approvals, &base, &bytes, false).unwrap()
+                    } else {
+                        plugin_install::prepare(&root, &approvals, local.path()).unwrap()
+                    }
+                };
+                let original = stage_base(catalog_first)
+                    .activate(&root, &approvals, Approved)
+                    .unwrap();
+                let package = executable(&root, &approvals, &original).unwrap();
+                let stale = if catalog_first {
+                    prepare(&root, &approvals, &next, &update, true).unwrap()
+                } else {
+                    let updated = next.0.extract(&update, tmp.path()).unwrap();
+                    for file in ["manifest.json", "main.js"] {
+                        fs::copy(updated.path().join(file), local.path().join(file)).unwrap();
+                    }
+                    plugin_install::prepare(&root, &approvals, local.path()).unwrap()
+                };
+                assert!(!stale.diff().requires_review());
+                plugin_install::uninstall(&root, &approvals, "dashboard").unwrap();
+                plugin_install::recover(&root, &approvals, "dashboard").unwrap();
+                assert!(!plugin_install::still_approved(&approvals, &package));
+                assert!(!installed(&approvals, "dashboard"));
+                let replacement = stage_base(!catalog_first);
+                assert!(replacement.diff().requires_review());
+                replacement.activate(&root, &approvals, Approved).unwrap();
+                assert!(stale.activate(&root, &approvals, RetainExisting).is_err());
+                assert_eq!(installed(&approvals, "dashboard"), !catalog_first);
+                assert_eq!(executable(&root, &approvals, &original).unwrap(), package);
+            }
+        }
+    }
+
     #[test]
     fn offline_catalog_is_pinned_and_cannot_replace_local_installs() {
         let tmp = tempfile::tempdir().unwrap();

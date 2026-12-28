@@ -24,4 +24,5 @@ mod integration {
     mod store_tabs;
     mod store_window_per_space;
     mod store_windows;
+    mod tab_lifecycle_properties;
 }

@@ -58,19 +58,45 @@ pub fn normalize_awake_site(input: &str) -> Option<String> {
         .then_some(host)
 }
 
-fn engine_setting_ok(name: &str, value: &Value) -> bool {
-    match name {
-        "engineMode" => matches!(value.as_str(), Some("automatic" | "chromium" | "webkit")),
-        "defaultEngine" => matches!(value.as_str(), Some("chromium" | "webkit")),
-        "siteEngines" => value
-            .as_object()
-            .is_some_and(|m| m.values().all(Value::is_string)),
-        "protectedVideoFallback" => matches!(value.as_str(), Some("ask" | "move" | "stay")),
-        _ => value.is_boolean(),
-    }
-}
-
-const ENGINE_SETTINGS: [&str; 8] = [
+pub const SYNCED_SETTINGS: [&str; 45] = [
+    "warnBeforeQuitting",
+    "warnBeforeClosingWindow",
+    "searchEngine",
+    "searchShortcutMode",
+    "customSearchUrl",
+    "customSearchEngines",
+    "searchSuggestions",
+    "calculatorEnabled",
+    "commandBarPreference",
+    "tabLayout",
+    "hideToolbarWhileScrolling",
+    "newTabPosition",
+    "warnBeforeClosingLastTab",
+    "warnBeforeMovingTabsToSpace",
+    "tabReorderHaptics",
+    "extendWebsiteColor",
+    "cmdClickCreatesTabGroup",
+    "optShiftClickOpensInGroup",
+    "autoGroupMeetingTabs",
+    "tidyTabTitles",
+    "tidyTabs",
+    "cleanUpInactiveTabsAfterHours",
+    "awakeSites",
+    "tidyDownloads",
+    "mutedSites",
+    "autoPictureInPicture",
+    "noAutoPictureInPictureSites",
+    "previewFolders",
+    "previewGmail",
+    "previewGithub",
+    "showFullUrl",
+    "bookmarksBar",
+    "appearance",
+    "density",
+    "addressBar",
+    "sidebarPosition",
+    "shortcuts",
+    // Engine choice: only a Mac reads these; Windows and Linux keep every page in Chromium.
     "engineMode",
     "defaultEngine",
     "siteEngines",
@@ -80,6 +106,78 @@ const ENGINE_SETTINGS: [&str; 8] = [
     "engineSwitchCarriesSignIns",
     "webKitFraudWarnings",
 ];
+
+/// Every managed key resets to its platform default. Unlisted keys survive restore,
+/// but are neither remotely writable nor eligible for sync.
+pub struct SettingDescriptor {
+    name: &'static str,
+    pub default: &'static Value,
+    pub synced: bool,
+}
+
+impl Settings {
+    pub fn descriptor(name: &str) -> Option<SettingDescriptor> {
+        let (name, default) = Self::defaults().get_key_value(name)?;
+        Some(SettingDescriptor {
+            name,
+            default,
+            synced: SYNCED_SETTINGS.contains(&name.as_str()),
+        })
+    }
+}
+
+/// Iterate in document order. The last valid spelling of a domain wins.
+fn engine_rules(value: &Value, restoring: bool) -> Option<Value> {
+    let mut rules = Map::new();
+    for (site, choice) in value.as_object()? {
+        let domain = site_from_input(site)
+            .filter(|_| matches!(choice.as_str(), Some("chromium" | "webkit")));
+        if let Some(domain) = domain {
+            rules.insert(domain, choice.clone());
+        } else if !restoring {
+            return None;
+        }
+    }
+    Some(Value::Object(rules))
+}
+
+impl SettingDescriptor {
+    pub fn decode(&self, value: &Value) -> Option<Value> {
+        let valid = match self.name {
+            "siteEngines" => return engine_rules(value, false),
+            "engineMode" => matches!(value.as_str(), Some("automatic" | "chromium" | "webkit")),
+            "defaultEngine" => matches!(value.as_str(), Some("chromium" | "webkit")),
+            "protectedVideoFallback" => matches!(value.as_str(), Some("ask" | "move" | "stay")),
+            "cleanUpInactiveTabsAfterHours" | "littleBayPutAwayAfterHours" => {
+                value.is_null()
+                    || value
+                        .as_f64()
+                        .is_some_and(|h| super::PositiveHours::try_from(h).is_ok())
+            }
+            "density" => matches!(value.as_str(), Some("comfortable" | "compact")),
+            "searchShortcutMode" => matches!(value.as_str(), Some("arc" | "duckduckgo")),
+            "appearance" => matches!(value.as_str(), Some("auto" | "light" | "dark")),
+            "tabLayout" => matches!(value.as_str(), Some("sidebar" | "top")),
+            "addressBar" => matches!(value.as_str(), Some("sidebar" | "toolbar")),
+            "sidebarPosition" => matches!(value.as_str(), Some("left" | "right")),
+            "newTabPosition" => matches!(value.as_str(), Some("top" | "bottom")),
+            "bookmarksBar" => matches!(value.as_str(), Some("always" | "newTab" | "never")),
+            "commandBarPreference" => matches!(value.as_str(), Some("website" | "search")),
+            "littleBayShortcut" => {
+                value.is_null() || value.get("key").is_some_and(Value::is_string)
+            }
+            "externalLinkDefault" => value.is_null() || normalize_link_destination(value).is_some(),
+            "littleBaySize" => value.as_array().is_some_and(|a| {
+                a.len() == 2 && a.iter().all(|n| n.as_f64().is_some_and(|x| x > 0.0))
+            }),
+            "awakeSites" | "mutedSites" | "noAutoPictureInPictureSites" => value
+                .as_array()
+                .is_some_and(|a| a.iter().all(Value::is_string)),
+            _ => std::mem::discriminant(value) == std::mem::discriminant(self.default),
+        };
+        valid.then(|| value.clone())
+    }
+}
 
 const LEGACY_SHORTCUTS: [(&str, &str); 9] = [
     ("newSmallYahu", "newLittleBay"),
@@ -106,29 +204,16 @@ impl Settings {
         let small_yahu_size = take(&mut current, "smallYahuSize");
         take(&mut current, "pageEngine");
         take(&mut current, "websiteEngines");
-        let defaults = Self::defaults();
-        let mut settings = defaults.clone();
+        let mut settings = Self::defaults().clone();
         for (k, v) in &current {
-            settings.insert(k.clone(), v.clone());
-        }
-        for name in ENGINE_SETTINGS {
-            let Some(value) = current.get(name) else {
-                continue;
+            let decoded = match (k.as_str(), Self::descriptor(k)) {
+                ("siteEngines", _) => engine_rules(v, true),
+                // check_loaded salvages usable entries in mixed lists.
+                ("awakeSites", _) | (_, None) => Some(v.clone()),
+                (_, Some(setting)) => setting.decode(v),
             };
-            if !engine_setting_ok(name, value) {
-                settings.insert(
-                    name.to_owned(),
-                    defaults.get(name).cloned().unwrap_or(Value::Null),
-                );
-            } else if name == "siteEngines" {
-                let rules: Map<String, Value> = value
-                    .as_object()
-                    .into_iter()
-                    .flatten()
-                    .filter(|(_, e)| matches!(e.as_str(), Some("chromium" | "webkit")))
-                    .filter_map(|(site, e)| site_from_input(site).map(|s| (s, e.clone())))
-                    .collect();
-                settings.insert(name.to_owned(), Value::Object(rules));
+            if let Some(value) = decoded {
+                settings.insert(k.clone(), value);
             }
         }
         if !current.contains_key("defaultSpaceId")
@@ -177,8 +262,7 @@ impl Settings {
         restored
     }
 
-    /// What hydrate checks of the loaded settings: link rules and destinations, density, the search shortcut mode,
-    /// awake sites and the tidy switches.
+    /// Normalize lists and link destinations after applying the managed defaults.
     fn check_loaded(&mut self) {
         // The rules that are fine to use, each id once, as saved but with their pattern trimmed.
         let usable = normalize_external_link_rules(self.value("externalLinkRules"));
@@ -209,18 +293,6 @@ impl Settings {
             kept.push(rule);
         }
         self.set("externalLinkRules", kept);
-        let density = if self.str("density") == Some("compact") {
-            "compact"
-        } else {
-            "comfortable"
-        };
-        self.set("density", density);
-        let mode = if self.str("searchShortcutMode") == Some("duckduckgo") {
-            "duckduckgo"
-        } else {
-            "arc"
-        };
-        self.set("searchShortcutMode", mode);
         let saved = self.0.get("awakeSites").filter(|v| v.is_array());
         let source = saved.or_else(|| Self::defaults().get("awakeSites"));
         let mut unique: Vec<String> = Vec::new();
@@ -236,12 +308,6 @@ impl Settings {
             }
         }
         self.set("awakeSites", unique);
-        for flag in ["tidyDownloads", "tidyTabs"] {
-            if !self.0.get(flag).is_some_and(Value::is_boolean) {
-                let default = Self::defaults().get(flag).cloned().unwrap_or(json!(false));
-                self.0.insert(flag.to_owned(), default);
-            }
-        }
         let destination = self
             .0
             .get("externalLinkDefault")

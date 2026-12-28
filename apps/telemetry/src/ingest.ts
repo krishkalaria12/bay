@@ -36,7 +36,7 @@ function attributes(value: unknown): Attributes {
   }
   return out;
 }
-function match(value: Scalar, pattern: RegExp) {
+function match(value: Scalar | undefined, pattern: RegExp) {
   return typeof value === "string" && pattern.test(value) ? value : "";
 }
 function statement(db: D1Database, source: string, resource: Attributes, record: Record<string, unknown>, country: string | null, now: number) {
@@ -153,7 +153,7 @@ export async function ingest(request: Request, db: D1Database, source: string) {
   try {
     if (probe && batch.length === 1) {
       const [, readback] = await db.batch([...batch, probe]);
-      if (!readback.results.length) throw new Error("Missing release probe");
+      if (!readback?.results.length) throw new Error("Missing release probe");
       return Response.json(readback.results[0]);
     }
     await db.batch(batch);

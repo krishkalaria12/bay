@@ -1,5 +1,6 @@
 // Compile with the repository's TypeScript version, using --strict --noEmit.
-import type { Capability, HostMethod, Manifest } from "./index";
+import "./manifest-fixtures.test";
+import type { Capability, HostMethod, Manifest, ModManifest } from "./index";
 
 const manifest = {
   manifestVersion: 2,
@@ -127,3 +128,45 @@ void cli;
 // @ts-expect-error the CLI invokes a plugin command, plugins cannot invoke the CLI
 const outbound: HostMethod = "cli.command";
 void outbound;
+
+const mod: ModManifest = {
+  manifestVersion: 2,
+  apiVersion: 1,
+  kind: "mod",
+  id: "focus-stripe",
+  name: "Focus Stripe",
+  version: "1.0.0",
+  capabilities: [],
+  contributes: { styles: { "sidebar.tab.active": { indicator: "stripe" }, "sidebar.tab": { radius: 4 } } },
+};
+void mod;
+const either: Manifest = mod;
+void either;
+// @ts-expect-error a mod has no script
+const scripted: ModManifest = { ...mod, main: "main.js" };
+void scripted;
+const look: ModManifest = {
+  ...mod,
+  contributes: {
+    styles: { window: { font: "JetBrains Mono", accent: "#88C0D0", colors: ["#5E81AC", "#4C566A"], intensity: "default" } },
+  },
+};
+void look;
+const muddle: ModManifest = {
+  ...mod,
+  // @ts-expect-error three colors at most
+  contributes: { styles: { window: { colors: ["#111111", "#222222", "#333333", "#444444"] } } },
+};
+void muddle;
+const glow: ModManifest = {
+  manifestVersion: 2,
+  apiVersion: 1,
+  kind: "mod",
+  id: "glow",
+  name: "Glow",
+  version: "1.0.0",
+  capabilities: [],
+  // @ts-expect-error only the looks Bay draws
+  contributes: { styles: { "sidebar.tab.active": { indicator: "glow" } } },
+};
+void glow;

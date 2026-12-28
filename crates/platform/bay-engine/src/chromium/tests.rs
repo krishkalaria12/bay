@@ -202,7 +202,11 @@ fn queued_page_events_never_retarget_a_replacement_view_with_the_same_key() {
     drain(true);
     assert!(events.borrow().is_empty());
     assert!(!replacement.is_discarded());
-    shell::emit_page("tab".into(), "onReady".into(), "{}".into());
+    shell::emit_page(
+        "tab".into(),
+        "onReady".into(),
+        r#"{"browserId":7,"tabId":7}"#.into(),
+    );
     drain(true);
     assert_eq!(*events.borrow(), [(8, "ready".into())]);
     drop(replacement);
@@ -225,10 +229,32 @@ fn page_facts_use_shared_event_names_and_ignore_a_released_page() {
         *events.borrow(),
         vec![(7, "navigation".into()), (7, "discarded".into())]
     );
-    drop(page);
-    shell::emit_page("tab-7".into(), "onReady".into(), "{}".into());
+    for bad in [
+        "{}",
+        r#"{"browserId":-1001,"tabId":0}"#,
+        r#"{"browserId":7,"tabId":7.5}"#,
+    ] {
+        shell::emit_page("tab-7".into(), "onReady".into(), bad.into());
+        drain(true);
+        assert!(page.is_discarded());
+        assert_eq!(events.borrow().len(), 2);
+    }
+    shell::emit_page(
+        "tab-7".into(),
+        "onReady".into(),
+        r#"{"browserId":7,"tabId":7}"#.into(),
+    );
     drain(true);
-    assert_eq!(events.borrow().len(), 2);
+    assert!(!page.is_discarded());
+    assert_eq!(events.borrow().len(), 3);
+    drop(page);
+    shell::emit_page(
+        "tab-7".into(),
+        "onReady".into(),
+        r#"{"browserId":7,"tabId":7}"#.into(),
+    );
+    drain(true);
+    assert_eq!(events.borrow().len(), 3);
     uninstall();
 }
 

@@ -98,6 +98,8 @@ test("mobile handles, precise adjustments, cancel, save, rotation, reload and re
   const edit = (op: string, delta = 0) => f.run(withArgs(EDIT_ELEMENTS_SCRIPT, { op, delta, selector: picker.selector, labels: ["Move", "Resize"] }));
   picker.pick(f.node);
   assert.equal(edit("begin"), true);
+  assert.equal(edit("preview"), false);
+  assert.equal(edit("width", 2), false);
   assert.equal(edit("width", 1), true);
   assert.equal(f.node.style.width, "121px");
   assert.equal(edit("clear"), true);

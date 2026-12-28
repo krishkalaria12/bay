@@ -4,6 +4,8 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::styles::{self, Styles};
+
 /// The manifest format this Bay reads.
 pub const MANIFEST_VERSION: u64 = 1;
 /// Opt-in declarations for the portable runtime. These packages cannot execute in v1.
@@ -19,9 +21,24 @@ const MAX_HOSTS: usize = 20;
 const MAX_KEYWORDS: usize = 10;
 const MAX_THEME_COLORS: usize = 3;
 
+/// What a folder is. A plugin has a script; a mod is only its manifest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    #[default]
+    Plugin,
+    Mod,
+}
+
+fn plugin_kind(kind: &Kind) -> bool {
+    *kind == Kind::Plugin
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
+    #[serde(skip_serializing_if = "plugin_kind")]
+    pub kind: Kind,
     // Preserve the exact v1 JSON shape consumed by native hosts.
     #[serde(skip_serializing_if = "legacy_version")]
     pub manifest_version: u64,
@@ -35,8 +52,9 @@ pub struct Manifest {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
-    /// The script the sandbox runs, relative to the plugin's folder.
-    pub main: String,
+    /// The script the sandbox runs, relative to the plugin's folder. A mod has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main: Option<String>,
     pub permissions: Permissions,
     pub settings: Vec<Setting>,
     pub contributes: Contributes,
@@ -60,13 +78,43 @@ pub struct Setting {
     pub title: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub description: Option<String>,
-    /// "text", "secret" (kept in the system's keychain), "toggle" or "choice".
-    #[serde(rename = "type")]
-    pub kind: String,
-    /// The value before the person sets one; null for a secret.
-    pub default: Value,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub options: Vec<SettingOption>,
+    #[serde(flatten)]
+    pub kind: SettingKind,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "type", rename_all = "lowercase")]
+pub enum SettingKind {
+    Text {
+        default: String,
+    },
+    // Unit preserves the explicit null default on the native bridge.
+    Secret {
+        default: (),
+    },
+    Toggle {
+        default: bool,
+    },
+    Choice {
+        default: String,
+        options: Vec<SettingOption>,
+    },
+}
+
+impl Setting {
+    pub fn is_secret(&self) -> bool {
+        matches!(self.kind, SettingKind::Secret { .. })
+    }
+
+    pub fn default_value(&self) -> Value {
+        match &self.kind {
+            SettingKind::Text { default } | SettingKind::Choice { default, .. } => {
+                Value::String(default.clone())
+            }
+            SettingKind::Secret { .. } => Value::Null,
+            SettingKind::Toggle { default } => Value::Bool(*default),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -84,6 +132,9 @@ pub struct Contributes {
     pub sidebar_views: Vec<SidebarView>,
     pub live_sources: Vec<LiveSource>,
     pub themes: Vec<Theme>,
+    /// A mod's, and only a mod's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub styles: Option<Styles>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -103,11 +154,15 @@ pub struct ToolbarButton {
     pub id: String,
     pub title: String,
     pub icon: String,
-    /// What a click does: run a command, or open a sidebar view. Exactly one is set.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub command: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub view: Option<String>,
+    #[serde(flatten)]
+    pub target: ToolbarTarget,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ToolbarTarget {
+    Command(String),
+    View(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -144,6 +199,17 @@ pub struct Theme {
 }
 
 impl Manifest {
+    pub fn is_mod(&self) -> bool {
+        self.kind == Kind::Mod
+    }
+
+    /// A plugin's script; a tool that builds or runs one refuses a mod with this.
+    pub fn script(&self) -> Result<&str, Refusal> {
+        self.main
+            .as_deref()
+            .ok_or_else(|| Refusal("A mod has no script; `bay plugins check` checks it".into()))
+    }
+
     /// Never send a v2 plugin through the legacy bridge.
     pub fn legacy_runtime(&self) -> Result<(), String> {
         if self.manifest_version == MANIFEST_VERSION && self.api_version.is_none() {
@@ -374,6 +440,12 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
     let value: Value = serde_json::from_str(text)
         .map_err(|error| Refusal(format!("manifest.json isn’t JSON: {error}")))?;
     let root = Fields::new(&value, "The manifest")?;
+    if let Some(kind) = value.get("kind") {
+        if kind.as_str() != Some("mod") {
+            return refuse("The manifest’s kind should be “mod”; leave it out for a plugin");
+        }
+        return check_mod(text, &root);
+    }
     root.only(&[
         "manifestVersion",
         "apiVersion",
@@ -399,11 +471,7 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         None => return refuse("The manifest has no manifestVersion"),
     };
     let (api_version, capabilities) = if manifest_version == NEXT_MANIFEST_VERSION {
-        if value.get("apiVersion").and_then(Value::as_u64) != Some(API_VERSION) {
-            return refuse(
-                "Unsupported or missing apiVersion; manifestVersion 2 requires apiVersion 1. Update Bay for newer APIs",
-            );
-        }
+        check_api(&root)?;
         if value.get("permissions").is_some() {
             return refuse("manifestVersion 2 uses capabilities instead of permissions");
         }
@@ -420,12 +488,7 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         (None, None)
     };
 
-    let id = root.required("id", 40)?;
-    if !valid_id(&id) {
-        return refuse(format!(
-            "The id “{id}” should be 2–40 lowercase letters, digits and dashes, starting with a letter"
-        ));
-    }
+    let id = check_id(&root)?;
 
     let main = root
         .text("main", 512)?
@@ -478,11 +541,95 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         version: root.required("version", 20)?,
         description: root.text("description", 300)?.unwrap_or_default(),
         author: root.text("author", 100)?,
+        kind: Kind::Plugin,
         id,
-        main,
+        main: Some(main),
         permissions,
         settings,
         contributes,
+    })
+}
+
+fn check_api(root: &Fields) -> Result<(), Refusal> {
+    if root.map.get("apiVersion").and_then(Value::as_u64) != Some(API_VERSION) {
+        return refuse(
+            "Unsupported or missing apiVersion; manifestVersion 2 requires apiVersion 1. Update Bay for newer APIs",
+        );
+    }
+    Ok(())
+}
+
+fn check_id(root: &Fields) -> Result<String, Refusal> {
+    let id = root.required("id", 40)?;
+    if !valid_id(&id) {
+        return refuse(format!(
+            "The id “{id}” should be 2–40 lowercase letters, digits and dashes, starting with a letter"
+        ));
+    }
+    Ok(id)
+}
+
+/// A mod's manifest: who made it and its styles. Anything a script or a grant would need is refused, so a mod that
+/// doesn't check out never becomes a plugin that runs.
+fn check_mod(text: &str, root: &Fields) -> Result<Manifest, Refusal> {
+    styles::no_duplicate_names(text)?;
+    root.only(&[
+        "manifestVersion",
+        "apiVersion",
+        "kind",
+        "id",
+        "name",
+        "version",
+        "description",
+        "author",
+        "capabilities",
+        "contributes",
+    ])?;
+    match root.map.get("manifestVersion").and_then(Value::as_u64) {
+        Some(NEXT_MANIFEST_VERSION) => {}
+        Some(other) if other > NEXT_MANIFEST_VERSION => {
+            return refuse(format!(
+                "Unsupported manifestVersion {other}; a mod uses 2, or update Bay"
+            ));
+        }
+        _ => return refuse("A mod requires manifestVersion 2"),
+    }
+    check_api(root)?;
+    if root
+        .map
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_none_or(|list| !list.is_empty())
+    {
+        return refuse("A mod’s capabilities must be an empty list");
+    }
+    let contributes = match root.map.get("contributes") {
+        Some(contributes) => Fields::new(contributes, "contributes")?,
+        None => return refuse("The mod has no contributes"),
+    };
+    if let Some(other) = contributes.map.keys().find(|key| *key != "styles") {
+        return refuse(format!(
+            "A mod only contributes styles; “{other}” needs a plugin"
+        ));
+    }
+
+    Ok(Manifest {
+        kind: Kind::Mod,
+        manifest_version: NEXT_MANIFEST_VERSION,
+        api_version: Some(API_VERSION),
+        capabilities: Some(std::collections::BTreeSet::new()),
+        id: check_id(root)?,
+        name: root.required("name", 60)?,
+        version: root.required("version", 20)?,
+        description: root.text("description", 300)?.unwrap_or_default(),
+        author: root.text("author", 100)?,
+        main: None,
+        permissions: Permissions::default(),
+        settings: Vec::new(),
+        contributes: Contributes {
+            styles: Some(styles::parse(contributes.map.get("styles"))?),
+            ..Contributes::default()
+        },
     })
 }
 
@@ -501,13 +648,13 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
     };
     let kind = s.required("type", 10)?;
     let default = value.get("default").cloned().unwrap_or(Value::Null);
-    let mut options = Vec::new();
-
-    let default = match kind.as_str() {
-        "text" => match default {
-            Value::Null => Value::String(String::new()),
-            Value::String(text) if text.chars().count() <= 4096 => Value::String(text),
-            _ => return refuse(format!("{}’s default isn’t text", s.what)),
+    let kind = match kind.as_str() {
+        "text" => SettingKind::Text {
+            default: match default {
+                Value::Null => String::new(),
+                Value::String(text) if text.chars().count() <= 4096 => text,
+                _ => return refuse(format!("{}’s default isn’t text", s.what)),
+            },
         },
         "secret" => {
             if !default.is_null() {
@@ -516,14 +663,17 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
                     s.what
                 ));
             }
-            Value::Null
+            SettingKind::Secret { default: () }
         }
-        "toggle" => match default {
-            Value::Null => Value::Bool(false),
-            Value::Bool(on) => Value::Bool(on),
-            _ => return refuse(format!("{}’s default isn’t true or false", s.what)),
+        "toggle" => SettingKind::Toggle {
+            default: match default {
+                Value::Null => false,
+                Value::Bool(on) => on,
+                _ => return refuse(format!("{}’s default isn’t true or false", s.what)),
+            },
         },
         "choice" => {
+            let mut options = Vec::new();
             for (i, option) in s.list("options", MAX_ITEMS)?.iter().enumerate() {
                 let o = Fields::new(option, format!("{}’s option {}", s.what, i + 1))?;
                 o.only(&["value", "title"])?;
@@ -536,13 +686,12 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
                 return refuse(format!("{} is a choice with no options", s.what));
             }
             unique(options.iter().map(|o| &o.value), "options")?;
-            match default {
-                Value::Null => Value::String(options[0].value.clone()),
-                Value::String(choice) if options.iter().any(|o| o.value == choice) => {
-                    Value::String(choice)
-                }
+            let default = match default {
+                Value::Null => options[0].value.clone(),
+                Value::String(choice) if options.iter().any(|o| o.value == choice) => choice,
                 _ => return refuse(format!("{}’s default isn’t one of its options", s.what)),
-            }
+            };
+            SettingKind::Choice { default, options }
         }
         other => {
             return refuse(format!(
@@ -557,8 +706,6 @@ fn check_setting(value: &Value, index: usize) -> Result<Setting, Refusal> {
         description: s.text("description", 300)?,
         key,
         kind,
-        default,
-        options,
     })
 }
 
@@ -600,13 +747,13 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         });
     }
     unique(out.commands.iter().map(|c| &c.id), "commands")?;
-    let command = |id: &Option<String>, what: &str| -> Result<(), Refusal> {
-        match id {
-            Some(id) if !out.commands.iter().any(|c| &c.id == id) => refuse(format!(
+    let command = |id: &str, what: &str| -> Result<(), Refusal> {
+        if !out.commands.iter().any(|c| c.id == id) {
+            return refuse(format!(
                 "{what} runs the command “{id}”, which the plugin doesn’t add"
-            )),
-            _ => Ok(()),
+            ));
         }
+        Ok(())
     };
 
     for (i, view) in c.list("sidebarViews", MAX_ITEMS)?.iter().enumerate() {
@@ -625,24 +772,27 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         let f = Fields::new(button, format!("Toolbar button {}", i + 1))?;
         f.only(&["id", "title", "icon", "command", "view"])?;
         let (cmd, view) = (f.text("command", 40)?, f.text("view", 40)?);
-        if cmd.is_some() == view.is_some() {
-            return refuse(format!("{} needs a command or a view, not both", f.what));
-        }
-        command(&cmd, &f.what)?;
-        if let Some(view) = &view
-            && !out.sidebar_views.iter().any(|v| &v.id == view)
-        {
-            return refuse(format!(
-                "{} opens the view “{view}”, which the plugin doesn’t add",
-                f.what
-            ));
-        }
+        let target = match (cmd, view) {
+            (Some(id), None) => {
+                command(&id, &f.what)?;
+                ToolbarTarget::Command(id)
+            }
+            (None, Some(view)) => {
+                if !out.sidebar_views.iter().any(|v| v.id == view) {
+                    return refuse(format!(
+                        "{} opens the view “{view}”, which the plugin doesn’t add",
+                        f.what
+                    ));
+                }
+                ToolbarTarget::View(view)
+            }
+            _ => return refuse(format!("{} needs a command or a view, not both", f.what)),
+        };
         toolbar.push(ToolbarButton {
             id: f.id()?,
             title: f.required("title", 60)?,
             icon: f.icon("puzzlepiece.extension")?,
-            command: cmd,
-            view,
+            target,
         });
     }
     unique(toolbar.iter().map(|b| &b.id), "toolbar buttons")?;
@@ -652,7 +802,7 @@ fn check_contributes(value: &Value) -> Result<Contributes, Refusal> {
         let f = Fields::new(item, format!("Tab menu item {}", i + 1))?;
         f.only(&["id", "title", "command"])?;
         let cmd = f.required("command", 40)?;
-        command(&Some(cmd.clone()), &f.what)?;
+        command(&cmd, &f.what)?;
         tab_menu.push(MenuItem {
             id: f.id()?,
             title: f.required("title", 60)?,
@@ -775,6 +925,40 @@ mod tests {
     }
 
     #[test]
+    fn sdk_manifest_examples_match_validation_and_native_wire_shape() {
+        let cases: Vec<Value> = serde_json::from_str(include_str!(
+            "../../../../packages/plugin-sdk/manifest-fixtures.json"
+        ))
+        .unwrap();
+        for case in cases {
+            let result = check(&manifest(case["fields"].clone()));
+            if let Some(expected) = case["error"].as_str() {
+                let message = result.unwrap_err().0;
+                assert!(message.contains(expected), "{message}");
+                continue;
+            }
+            let checked = serde_json::to_value(result.unwrap()).unwrap();
+            let mut fields = case["fields"].clone();
+            for (setting, default) in fields["settings"].as_array_mut().unwrap().iter_mut().zip([
+                Value::Null,
+                json!(false),
+                json!(""),
+                json!("a"),
+            ]) {
+                setting["default"] = default;
+            }
+            assert_eq!(checked["settings"], fields["settings"]);
+            for button in fields["contributes"]["toolbar"].as_array_mut().unwrap() {
+                button["icon"] = json!("puzzlepiece.extension");
+            }
+            assert_eq!(
+                checked["contributes"]["toolbar"],
+                fields["contributes"]["toolbar"]
+            );
+        }
+    }
+
+    #[test]
     fn settings_have_defaults_and_secrets_have_none() {
         let m = check(&manifest(json!({ "settings": [
             { "key": "token", "title": "Token", "type": "secret" },
@@ -784,7 +968,7 @@ mod tests {
         ] })))
         .unwrap();
 
-        let defaults: Vec<_> = m.settings.iter().map(|s| s.default.clone()).collect();
+        let defaults: Vec<_> = m.settings.iter().map(Setting::default_value).collect();
         assert_eq!(
             defaults,
             vec![Value::Null, json!(""), json!(false), json!("b")]

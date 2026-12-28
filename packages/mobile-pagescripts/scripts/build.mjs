@@ -27,6 +27,24 @@ for (const file of readdirSync(sources)
   }
 }
 
+// Check both native registries even in --check mode, before touching the bundle.
+const native = (path) => readFileSync(join(here, "../../../apps", path), "utf8");
+const swift = native("ios/BayEngine/Sources/PageScripts.swift");
+const kotlin = native("android/engine/src/main/kotlin/bay/engine/PageScripts.kt");
+function checkKeys(platform, keys) {
+  const missing = Object.keys(scripts).filter((key) => !keys.includes(key));
+  const extra = keys.filter((key, i) => !Object.hasOwn(scripts, key) || keys.indexOf(key) !== i);
+  if (missing.length || extra.length) throw new Error(platform + " missing: " + missing + ", extra or duplicate: " + extra);
+}
+checkKeys(
+  "iOS",
+  Array.from(swift.matchAll(/^  case (\w+)(?: = "([^"]+)")?$/gm), (m) => m[2] ?? m[1]),
+);
+checkKeys(
+  "Android",
+  Array.from(kotlin.matchAll(/^  [A-Z_]+\("([^"]+)"\)[,;]/gm), (m) => m[1]),
+);
+
 const sorted = Object.fromEntries(Object.entries(scripts).sort(([a], [b]) => (a < b ? -1 : 1)));
 const text = JSON.stringify(sorted, null, 1) + "\n";
 

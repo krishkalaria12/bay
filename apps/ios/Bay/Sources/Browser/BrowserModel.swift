@@ -69,7 +69,7 @@ final class BrowserModel: ObservableObject {
     /// Nil while the search is pending. Stepping never uses a previous query's result.
     var count: Int?
     /// The current match, from 0.
-    var index = -1
+    var index: Int?
     var reportedMatch = false
   }
 

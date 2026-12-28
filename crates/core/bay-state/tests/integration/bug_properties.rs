@@ -1276,7 +1276,7 @@ fn prop_1_9_tab_cleanup_protection_invariant() {
             b.update_space(
                 DEFAULT_SPACE_ID,
                 SpacePatch {
-                    clean_up_after_hours: Some(None),
+                    clean_up_after_hours: Some(bay_state::store::CleanupPolicy::Never),
                     ..Default::default()
                 },
             );
@@ -1287,5 +1287,50 @@ fn prop_1_9_tab_cleanup_protection_invariant() {
             0,
             "seed={seed:#x} case={case} cleaned tabs when clean_up_hours() is None"
         );
+    }
+}
+
+// 6ff04839f: rejecting a stale drop must not detach even a deeply nested subtree.
+#[test]
+fn invalid_bookmark_drops_preserve_every_sibling_and_the_revision() {
+    let mut b = browser();
+    b.create_window(CreateWindow::default());
+    let mut folders = Vec::new();
+    let mut links = Vec::new();
+    for depth in 0..6 {
+        let parent = folders.last().map(String::as_str);
+        links.push(b.add_bookmark(
+            DEFAULT_SPACE_ID,
+            "https://example.org/",
+            "Link",
+            None,
+            parent,
+            None,
+        ));
+        let folder = b.add_bookmark_folder(
+            DEFAULT_SPACE_ID,
+            &format!("Level {depth}"),
+            parent,
+            Some(depth % 2),
+        );
+        folders.push(folder);
+    }
+    let stale = b.add_bookmark_folder(DEFAULT_SPACE_ID, "Deleted", None, None);
+    b.remove_bookmark(&stale);
+    let before = b.bookmarks.clone();
+    for (depth, folder) in folders.iter().enumerate() {
+        for source in [folder, &links[depth]] {
+            for target in links
+                .iter()
+                .chain([&stale])
+                .chain(folders[depth..].iter().filter(|_| source == folder))
+            {
+                for index in [None, Some(0), Some(1), Some(usize::MAX)] {
+                    b.move_bookmark(source, target, index);
+                    assert_eq!(b.bookmarks, before, "{source} -> {target} at {index:?}");
+                    assert_eq!(b.bookmarks.rev(), before.rev());
+                }
+            }
+        }
     }
 }

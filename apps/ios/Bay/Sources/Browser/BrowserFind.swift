@@ -1,4 +1,5 @@
 import BayCore
+import BayEngine
 import Foundation
 
 /// Find in page and the page's outline.
@@ -53,16 +54,11 @@ extension BrowserModel {
     search(request)
   }
 
-  struct Found: Decodable {
-    let count: Int
-    let index: Int
-  }
-
   func search(_ request: FindState, debounce: Bool = false) {
     findTimer?.cancel()
     var pending = request
     pending.count = nil
-    pending.index = -1
+    pending.index = nil
     find = pending
     guard let view = activeView else { return }
     findTimer = Task { [weak self] in
@@ -72,15 +68,13 @@ extension BrowserModel {
         _ = try? await view.runScript(.findClear)
         return
       }
-      let text = try? await view.runScript(.find, args: [
-        "query": request.query, "matchCase": request.matchCase, "wholeWords": request.wholeWords,
-      ])
+      let text = try? await view.findMatches(query: request.query, matchCase: request.matchCase, wholeWords: request.wholeWords)
       guard !Task.isCancelled, activeView === view else { return }
-      let result = text.flatMap { try? JSONDecoder().decode(Found.self, from: Data($0.utf8)) }
+      let result = text.flatMap { parseFindResult(json: $0) }
       var next = request
-      next.count = result?.count ?? 0
-      next.index = result?.index ?? -1
-      if next.index >= 0, !next.reportedMatch, activeTab?.private == false {
+      next.count = Int(result?.count ?? 0)
+      next.index = result?.index.map(Int.init)
+      if next.index != nil, !next.reportedMatch, activeTab?.private == false {
         let action: BrowserAction
         switch (next.matchCase, next.wholeWords) {
         case (true, true): action = .findBoth
@@ -95,7 +89,7 @@ extension BrowserModel {
     }
   }
 
-  func findStep(_ step: Int) {
+  func findStep(_ direction: FindDirection) {
     guard let request = find, !request.query.isEmpty, let view = activeView else { return }
     guard let count = request.count else {
       search(request)
@@ -104,12 +98,12 @@ extension BrowserModel {
     guard count > 0 else { return }
     findTimer?.cancel()
     findTimer = Task { [weak self] in
-      guard let text = try? await view.runScript(.findStep, args: ["step": step]),
-        let found = try? JSONDecoder().decode(Found.self, from: Data(text.utf8)),
+      guard let text = try? await view.stepMatch(direction),
+        let found = parseFindResult(json: text),
         !Task.isCancelled, let self, activeView === view
       else { return }
-      find?.count = found.count
-      find?.index = found.index
+      find?.count = Int(found.count)
+      find?.index = found.index.map(Int.init)
     }
   }
 

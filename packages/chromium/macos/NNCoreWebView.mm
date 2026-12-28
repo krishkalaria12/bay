@@ -489,7 +489,8 @@ const char kPageReportsKey = 0;
   // A single retained frame can span more than one swipe. Only the latest departure can release it.
   __weak NNCoreWindowController *_returnWindow;
   NSUInteger _pipDeparture;
-  BOOL _openingVideoPip;
+  BOOL _changingVideoPip; // An open or close is pending. Its completion checks the latest visibility.
+  BOOL _pipClosedBeforeFocus;
   // The page shows the playing video over itself for the return (kCoverPlayer).
   BOOL _liveCover;
   // The page reported a Picture in Picture window open (a video's or its document's), however it opened.
@@ -2225,7 +2226,8 @@ static NSString *const kCoverPlayer = @R"JS(
   if (!controller) return;
   _returnWindow = nil;
   ++_pipDeparture;
-  _openingVideoPip = NO;
+  _changingVideoPip = NO;
+  _pipClosedBeforeFocus = NO;
   [self stopAwaitingKey];
   [self executeJavaScript:@"delete document[Symbol.for('bay.pipFullscreen')]; document[Symbol.for('bay.pipCover')]?.remove();"];
   [controller endFullScreenReturn:_tab];
@@ -2265,13 +2267,21 @@ static NSString *const kCoverPlayer = @R"JS(
 // sees again only takes back a window this departure opened. A manual or scroll window has its own lifetime.
 - (void)updateAutoPictureInPicture {
   if (!_tab) return;
+  if (_changingVideoPip && _returnWindow) return;
   if (_seenByUser) {
     if (_autoPictureInPictureActive) [self exitAutoPictureInPicture];
     else [self cancelFullScreenReturn]; // Back before the capture finished.
     return;
   }
   const NSUInteger departure = ++_pipDeparture;
-  _openingVideoPip = NO;
+  _changingVideoPip = NO;
+  [self stopAwaitingKey];
+  if (_returnWindow && _pipClosedBeforeFocus) {
+    // The user reversed the swipe. Keep the same full-screen element and live cover for the next return.
+    _pipClosedBeforeFocus = NO;
+    if (!_inPictureInPicture && [self wantsAutoPictureInPicture:nullptr]) [self openAutoPictureInPicture:NO];
+    return;
+  }
   if (_inPictureInPicture) return;
   BOOL wantsDocument;
   if (![self wantsAutoPictureInPicture:&wantsDocument]) return;
@@ -2321,11 +2331,11 @@ static NSString *const kCoverPlayer = @R"JS(
   } else {
     [self traceAutoPictureInPicture:@"app: auto PiP by the app (the video)"];
     // The user may be back before the window opens: it closes again then.
-    _openingVideoPip = YES;
+    _changingVideoPip = YES;
     [self requestPictureInPicture:^(BOOL ok) {
       NNCoreWebView *view = weakSelf;
       if (!view || view->_pipDeparture != departure) return;
-      view->_openingVideoPip = NO;
+      view->_changingVideoPip = NO;
       if (!ok) {
         view->_autoPictureInPictureActive = NO;
         return [view cancelFullScreenReturn];
@@ -2335,19 +2345,47 @@ static NSString *const kCoverPlayer = @R"JS(
   }
 }
 
-// A swipe exposes the Space before it can take focus. Keep PiP playing until then, with the live video over the page
-// (kCoverPlayer; else the last full-screen frame) until Chrome has had a paint in the restored layout.
+// A swipe exposes the Space before it can take focus. The live cover can already show the video, so close its
+// floating window now. Restoring the full-screen element and closing a site's document PiP still wait for focus.
+- (void)closeVideoPipBeforeFocus {
+  const NSUInteger departure = _pipDeparture;
+  _changingVideoPip = YES;
+  __weak NNCoreWebView *weakSelf = self;
+  [self evaluate:@"(async () => {"
+                  "  if (!document.pictureInPictureElement) return post('result', 'false');"
+                  "  try { await document.exitPictureInPicture(); post('result', 'true'); }"
+                  "  catch { post('result', 'false'); }"
+                  "})()"
+      completion:^(NSString *json) {
+        NNCoreWebView *view = weakSelf;
+        if (!view || view->_pipDeparture != departure || !view->_returnWindow) return;
+        view->_changingVideoPip = NO;
+        view->_pipClosedBeforeFocus = [json isEqualToString:@"true"];
+        if (!view->_seenByUser) {
+          if (view->_pipClosedBeforeFocus) [view updateAutoPictureInPicture];
+        } else if (view.window.isKeyWindow) {
+          [view exitAutoPictureInPicture];
+        } else {
+          [view awaitKey];
+        }
+      }];
+}
+
 - (void)exitAutoPictureInPicture {
   const NSUInteger departure = _pipDeparture;
-  if (_returnWindow && _openingVideoPip) return; // The request completion calls us back.
-  if (_returnWindow && !self.window.isKeyWindow) return [self awaitKey];
+  if (_returnWindow && !self.window.isKeyWindow) return [self closeVideoPipBeforeFocus];
   const BOOL interrupted = [_returnWindow needsFullScreenRestore:_tab];
+  const BOOL closedBeforeFocus = _pipClosedBeforeFocus;
+  _pipClosedBeforeFocus = NO;
   _autoPictureInPictureActive = NO;
   [self stopAwaitingKey];
   __weak NNCoreWebView *weakSelf = self;
   [self evaluateWithGesture:[NSString stringWithFormat:@"(async () => {"
-                  "  if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});"
-                  "  window.documentPictureInPicture && documentPictureInPicture.window && documentPictureInPicture.window.close();"
+                  // A new PiP opened after the early close belongs to the user or page.
+                  "  if (!%@) {"
+                  "    if (document.pictureInPictureElement) await document.exitPictureInPicture().catch(() => {});"
+                  "    window.documentPictureInPicture && documentPictureInPicture.window && documentPictureInPicture.window.close();"
+                  "  }"
                   "  const key = Symbol.for('bay.pipFullscreen'), element = document[key];"
                   "  const cover = document[Symbol.for('bay.pipCover')], closed = performance.now();"
                   "  if (!%@ || !element) return post('result', 'null');"
@@ -2364,13 +2402,14 @@ static NSString *const kCoverPlayer = @R"JS(
                   "  } catch { delete document[key]; cover?.remove(); return post('result', 'false'); }"
                   "  cover?.finish(closed);"
                   "  requestAnimationFrame(() => requestAnimationFrame(() => post('result', String(document.fullscreenElement === element))));"
-                  "})()", _returnWindow ? @"true" : @"false", interrupted ? @"true" : @"false"]
+                  "})()", closedBeforeFocus ? @"true" : @"false", _returnWindow ? @"true" : @"false", interrupted ? @"true" : @"false"]
       completion:^(NSString *json) {
         NNCoreWebView *view = weakSelf;
         if (!view || !view->_returnWindow || view->_pipDeparture != departure) return;
         if ([json isEqualToString:@"unchanged"]) return [view cancelFullScreenReturn];
         if ([json isEqualToString:@"true"] || [json isEqualToString:@"false"]) {
-          [view emit:@"fullscreenReturn" payload:@{@"restored" : @([json isEqualToString:@"true"]), @"live" : @(view->_liveCover)}];
+          [view emit:@"fullscreenReturn" payload:@{@"restored" : @([json isEqualToString:@"true"]), @"live" : @(view->_liveCover),
+                                                   @"pipClosedBeforeFocus" : @(closedBeforeFocus)}];
           [view->_returnWindow endFullScreenReturn:view->_tab];
           view->_returnWindow = nil;
         }
@@ -2379,13 +2418,15 @@ static NSString *const kCoverPlayer = @R"JS(
 
 - (void)awaitKey {
   if (_keyObserver || !self.window) return;
+  const NSUInteger departure = _pipDeparture;
   __weak NNCoreWebView *weakSelf = self;
   _keyObserver = [NSNotificationCenter.defaultCenter addObserverForName:NSWindowDidBecomeKeyNotification object:self.window queue:nil
                                                              usingBlock:^(NSNotification *) {
     // After Chrome has heard of it and given the page the focus.
     dispatch_async(dispatch_get_main_queue(), ^{
       NNCoreWebView *view = weakSelf;
-      if (view && view->_seenByUser && view->_returnWindow) [view exitAutoPictureInPicture];
+      if (view && view->_pipDeparture == departure && view->_seenByUser && view->_returnWindow && view.window.isKeyWindow)
+        [view exitAutoPictureInPicture];
     });
   }];
 }

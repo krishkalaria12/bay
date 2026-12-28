@@ -191,6 +191,41 @@ pub fn run_for_window(shell: &mut Shell, window: &str, id: &str, cx: &mut gpui::
     }
 }
 
+pub fn run_control(
+    shell: &mut Shell,
+    window: &str,
+    command: bay_runtime::control::commands_policy::Command,
+    cx: &mut gpui::App,
+) -> Result<(), bay_runtime::control::ControlError> {
+    use bay_runtime::control::commands_policy::Command;
+    match command {
+        Command::OpenSplitPane(side) => {
+            open_split(&mut shell.store, window, side)?;
+            crate::diagnostics::command("openSplitPane");
+        }
+        Command::Named(id) => run_for_window(shell, window, &id, cx),
+    }
+    Ok(())
+}
+
+fn open_split(
+    b: &mut Browser,
+    window: &str,
+    side: bay_state::store::SplitSide,
+) -> Result<(), bay_runtime::control::ControlError> {
+    crate::feature_metrics::split(
+        b,
+        "command",
+        window,
+        bay_state::store::OpenPane {
+            side,
+            ..Default::default()
+        },
+    )
+    .map(|_| ())
+    .map_err(bay_runtime::control::commands_policy::pane_error)
+}
+
 /// `owner` None is the focused-window path the Mac bar and keys use, unchanged.
 fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) {
     let target = owner.map(str::to_owned).or_else(|| window_of(&shell.store));
@@ -698,12 +733,11 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "openSplitPane" => {
-            let _ = crate::feature_metrics::split(
-                b,
-                "command",
-                &window_id,
-                bay_state::store::OpenPane::default(),
-            );
+            if let Ok(side) =
+                bay_runtime::control::commands_policy::split_side(arg.map(|s| json!(s)).as_ref())
+            {
+                let _ = open_split(b, &window_id, side);
+            }
         }
         "focusNextPane" => b.focus_pane(&window_id, 1),
         "focusPreviousPane" => b.focus_pane(&window_id, -1),

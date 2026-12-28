@@ -11,7 +11,7 @@ use bay_state::model::SpaceTheme;
 use bay_state::number::JsNumber;
 use bay_state::store::{
     CreateWindow, EngineInput, FileDescriptor, GroupPatch, GroupPlacement, MAX_SPLIT_PANES, NewTab,
-    OpenPane, PaneRefused, Settings, SpacePatch, SplitSide, TabPatch, TabPlacement,
+    OpenPane, Settings, SpacePatch, TabPatch, TabPlacement,
 };
 use serde_json::{Value, json};
 
@@ -55,12 +55,43 @@ impl OpOutcome {
         }
     }
 
+    fn with_tabs(mut self, ids: impl IntoIterator<Item = String>) -> Self {
+        self.controlled_tabs.extend(ids);
+        self
+    }
+
+    fn with_group(self, b: &Browser, id: &str) -> Self {
+        self.with_tabs(
+            b.groups
+                .get(id)
+                .into_iter()
+                .flat_map(|g| g.tab_ids.iter().cloned()),
+        )
+    }
+
+    fn with_split(self, b: &Browser, id: &str) -> Self {
+        self.with_tabs(
+            b.splits
+                .get(id)
+                .into_iter()
+                .flat_map(|s| s.tab_ids.iter().cloned()),
+        )
+    }
+
     pub fn with_effect(value: Value, effect: ControlPostEffect) -> Self {
-        Self {
-            value,
-            effects: vec![effect],
-            controlled_tabs: Vec::new(),
+        let mut out = Self::ok(value);
+        match &effect {
+            ControlPostEffect::TabCommand { tab_id, .. }
+            | ControlPostEffect::GoHistory { tab_id, .. }
+            | ControlPostEffect::SleepTab { tab_id }
+            | ControlPostEffect::WakeTab { tab_id }
+            | ControlPostEffect::SetTabZoom { tab_id, .. } => {
+                out.controlled_tabs.push(tab_id.clone())
+            }
+            ControlPostEffect::FocusWindow { .. } | ControlPostEffect::SetWindowFrame { .. } => {}
         }
+        out.effects.push(effect);
+        out
     }
 }
 
@@ -213,7 +244,7 @@ pub fn dispatch_store_method(
                 .get(&new_id)
                 .map(|t| serialize_tab(b, t, facts.get(&new_id)))
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })))
+            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id, new_id]))
         }
         "tabs.move" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
@@ -224,7 +255,7 @@ pub fn dispatch_store_method(
                 .get(&tab_id)
                 .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })))
+            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
         }
         "tabs.moveToSpace" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
@@ -239,7 +270,7 @@ pub fn dispatch_store_method(
                 .get(&tab_id)
                 .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })))
+            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
         }
         "tabs.moveToWindow" => {
             let ids = req_public_tab_ids(b, params, "tabIds")?;
@@ -250,13 +281,13 @@ pub fn dispatch_store_method(
             let dest = b
                 .move_tabs_to_window(&ids, target.as_deref())
                 .ok_or_else(|| ControlError::failed("Couldn't move tabs to window."))?;
-            Some(OpOutcome::ok(json!({ "windowId": dest, "tabIds": ids })))
+            Some(OpOutcome::ok(json!({ "windowId": dest, "tabIds": ids })).with_tabs(ids))
         }
         "tabs.pin" => {
             let ids = req_public_tab_or_list(b, params)?;
             let pinned = req_bool(params, "pinned")?;
             b.pin_tabs(&ids, pinned);
-            Some(OpOutcome::ok(json!({ "tabIds": ids, "pinned": pinned })))
+            Some(OpOutcome::ok(json!({ "tabIds": ids, "pinned": pinned })).with_tabs(ids))
         }
         "tabs.pinRow" => {
             let ids = req_public_tab_or_list(b, params)?;
@@ -281,11 +312,14 @@ pub fn dispatch_store_method(
             } else {
                 b.pin_rows(&ids, pinned);
             }
-            Some(OpOutcome::ok(json!({
-                "tabIds": ids,
-                "pinned": pinned,
-                "folderId": folder_id,
-            })))
+            Some(
+                OpOutcome::ok(json!({
+                    "tabIds": ids,
+                    "pinned": pinned,
+                    "folderId": folder_id,
+                }))
+                .with_tabs(ids),
+            )
         }
         "tabs.returnToPinnedUrl" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
@@ -295,7 +329,7 @@ pub fn dispatch_store_method(
                 .get(&tab_id)
                 .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })))
+            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
         }
         "tabs.mute" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
@@ -306,7 +340,7 @@ pub fn dispatch_store_method(
                 .get(&tab_id)
                 .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "tab": tab })))
+            Some(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
         }
         "tabs.sleep" => {
             let tab_id = req_public_tab(b, params, "tabId")?;
@@ -342,17 +376,19 @@ pub fn dispatch_store_method(
                 .get(&gid)
                 .map(serialize_group)
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "group": group })))
+            Some(OpOutcome::ok(json!({ "group": group })).with_group(b, &gid))
         }
         "groups.removeTabs" => {
             let ids = req_public_tab_ids(b, params, "tabIds")?;
             b.remove_tabs_from_group(&ids);
-            Some(OpOutcome::ok(json!({ "removed": ids })))
+            Some(OpOutcome::ok(json!({ "removed": ids })).with_tabs(ids))
         }
         "groups.ungroup" => {
             let gid = req_public_group(b, params, "groupId")?;
+            let out =
+                OpOutcome::ok(json!({ "ungrouped": true, "groupId": gid })).with_group(b, &gid);
             b.ungroup(&gid);
-            Some(OpOutcome::ok(json!({ "ungrouped": true, "groupId": gid })))
+            Some(out)
         }
         "groups.close" => {
             let gid = req_public_group(b, params, "groupId")?;
@@ -380,7 +416,7 @@ pub fn dispatch_store_method(
                 .get(&gid)
                 .map(serialize_group)
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "group": group })))
+            Some(OpOutcome::ok(json!({ "group": group })).with_group(b, &gid))
         }
         "folders.list" => Some(OpOutcome::ok(folders_list(b, str_opt(params, "spaceId"))?)),
         "folders.create" => Some(op_folders_create(b, params)?),
@@ -438,21 +474,23 @@ pub fn dispatch_store_method(
                 .get(&sid)
                 .map(serialize_split)
                 .unwrap_or(Value::Null);
-            Some(OpOutcome::ok(json!({ "split": split })))
+            Some(OpOutcome::ok(json!({ "split": split })).with_split(b, &sid))
         }
         "splits.separate" => {
-            if let Some(sid) = str_opt(params, "splitId") {
-                let sid = req_public_split_id(b, sid)?;
-                b.separate_split(&sid);
-            } else if let Some(tid) = str_opt(params, "tabId") {
-                let tid = req_public_tab_id(b, tid)?;
-                b.remove_tab_from_split(&tid);
-            } else {
-                return Err(ControlError::bad_request(
-                    "splits.separate requires splitId or tabId.",
-                ));
+            let mut out = OpOutcome::ok(json!({ "separated": true }));
+            match SplitTarget::resolve(b, params)? {
+                SplitTarget::Split(id) => {
+                    out = out.with_split(b, &id);
+                    b.separate_split(&id);
+                }
+                SplitTarget::Tab(id) => {
+                    if let Some(split) = b.split_of(&id) {
+                        out = out.with_tabs(split.tab_ids.clone());
+                        b.remove_tab_from_split(&id);
+                    }
+                }
             }
-            Some(OpOutcome::ok(json!({ "separated": true })))
+            Some(out)
         }
         "peeks.list" => Some(OpOutcome::ok(peeks_list(b))),
         "peeks.open" => {
@@ -461,10 +499,13 @@ pub fn dispatch_store_method(
             let tab_id = b
                 .open_peek(&from_id, url, None, None)
                 .ok_or_else(|| ControlError::failed("Couldn't open Peek overlay."))?;
-            Some(OpOutcome::ok(json!({
-                "tabId": tab_id,
-                "fromTabId": from_id,
-            })))
+            Some(
+                OpOutcome::ok(json!({
+                    "tabId": tab_id,
+                    "fromTabId": from_id,
+                }))
+                .with_tabs([from_id, tab_id]),
+            )
         }
         "peeks.close" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
@@ -474,7 +515,7 @@ pub fn dispatch_store_method(
         "peeks.keep" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
             let tab_id = b.keep_peek(&wid);
-            Some(OpOutcome::ok(json!({ "tabId": tab_id, "windowId": wid })))
+            Some(OpOutcome::ok(json!({ "tabId": tab_id, "windowId": wid })).with_tabs(tab_id))
         }
         "peeks.split" => {
             let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
@@ -564,12 +605,8 @@ pub fn dispatch_store_method(
             b.remove_history(&sid, &urls);
             Some(OpOutcome::ok(json!({ "removed": count, "spaceId": sid })))
         }
-        "history.clear" => {
-            let sid = resolve_public_space(b, str_opt(params, "spaceId"))?;
-            let since = params.get("sinceMs").and_then(Value::as_f64);
-            b.clear_history(&sid, since);
-            Some(OpOutcome::ok(json!({ "cleared": true, "spaceId": sid })))
-        }
+        // Only the desktop engine callback can confirm a history clear.
+        "history.clear" => None,
         // Downloads (read & clear are store-based; pause/resume/cancel/reveal handled in bay-app)
         "downloads.list" => {
             let state = str_opt(params, "state");
@@ -648,44 +685,10 @@ pub fn dispatch_store_method(
         }
         _ => None,
     };
-    if let Some(outcome) = &mut out
-        && super::method_mutates(method)
-    {
-        let result = &outcome.value;
-        let singles = [
-            match method {
-                "tabs.duplicate" | "splits.separate" => params.get("tabId"),
-                _ => None,
-            },
-            result.get("fromTabId"),
-            result.get("tabId"),
-            result.pointer("/tab/id"),
-            result.get("activeTabId"),
-        ];
-        let lists = [
-            match method {
-                "windows.create" | "folders.create" | "groups.removeTabs" => params.get("tabIds"),
-                _ => None,
-            },
-            result.get("tabIds"),
-            result.pointer("/split/tabIds"),
-            result.pointer("/group/tabIds"),
-        ];
-        outcome.controlled_tabs.extend(
-            singles
-                .into_iter()
-                .flatten()
-                .chain(
-                    lists
-                        .into_iter()
-                        .flatten()
-                        .filter_map(Value::as_array)
-                        .flatten(),
-                )
-                .filter_map(Value::as_str)
-                .filter(|id| b.tabs.get(*id).is_some_and(|tab| is_public_tab(b, tab)))
-                .map(str::to_owned),
-        );
+    if let Some(outcome) = &mut out {
+        outcome
+            .controlled_tabs
+            .retain(|id| b.tabs.get(id).is_some_and(|tab| is_public_tab(b, tab)));
     }
     Ok(out)
 }
@@ -726,7 +729,7 @@ fn op_windows_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
         maximized: None,
         small,
         background,
-        tab_ids,
+        tab_ids: tab_ids.clone(),
     });
     let active_tab = b.active_tab_id(&id, None);
     let window = b
@@ -738,7 +741,8 @@ fn op_windows_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
         "id": id,
         "window": window,
         "activeTabId": active_tab,
-    })))
+    }))
+    .with_tabs(active_tab.into_iter().chain(tab_ids)))
 }
 
 fn op_windows_close(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -845,12 +849,27 @@ fn op_spaces_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
         icon: str_opt(params, "icon").map(str::to_owned),
         theme: parse_space_theme_param(params.get("theme"))?,
         follow_site: params.get("followSite").and_then(Value::as_bool),
-        clean_up_after_hours: match params.get("cleanUpAfterHours") {
-            None => None,
-            Some(Value::Null) => Some(None),
-            Some(v) => Some(Some(v.as_f64().ok_or_else(|| {
-                ControlError::bad_request("cleanUpAfterHours must be a number or null.")
-            })?)),
+        clean_up_after_hours: match (params.get("cleanUpPolicy"), params.get("cleanUpAfterHours")) {
+            (None, None) => None,
+            (Some(_), Some(_)) => {
+                return Err(ControlError::bad_request(
+                    "Specify only one cleanup policy.",
+                ));
+            }
+            (Some(policy), None) => Some(
+                serde_json::from_value(policy.clone())
+                    .map_err(|_| ControlError::bad_request("Invalid cleanUpPolicy."))?,
+            ),
+            (None, Some(Value::Null)) => Some(bay_state::store::CleanupPolicy::Never),
+            (None, Some(v)) => Some(
+                v.as_f64()
+                    .and_then(|h| bay_state::store::CleanupPolicy::after_hours(h).ok())
+                    .ok_or_else(|| {
+                        ControlError::bad_request(
+                            "cleanUpAfterHours must be a positive number or null.",
+                        )
+                    })?,
+            ),
         },
         folded: params.get("folded").and_then(Value::as_bool),
     };
@@ -937,7 +956,7 @@ fn op_tabs_open(
         .get(&id)
         .map(|t| serialize_tab(b, t, facts.get(&id)))
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "tab": tab })))
+    Ok(OpOutcome::ok(json!({ "id": id, "tab": tab })).with_tabs([id]))
 }
 
 fn op_tabs_close(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -966,7 +985,7 @@ fn op_tabs_activate(
         .get(&tab_id)
         .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "tab": tab })))
+    Ok(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
 }
 
 fn op_tabs_navigate(
@@ -982,7 +1001,7 @@ fn op_tabs_navigate(
         .get(&tab_id)
         .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "tab": tab })))
+    Ok(OpOutcome::ok(json!({ "tab": tab })).with_tabs([tab_id]))
 }
 
 fn op_tabs_update(
@@ -1016,13 +1035,11 @@ fn op_tabs_update(
         .get(&tab_id)
         .map(|t| serialize_tab(b, t, facts.get(&tab_id)))
         .unwrap_or(Value::Null);
-    let mut outcome = OpOutcome::ok(json!({ "tab": tab }));
-    if let Some(zoom) = zoom {
-        outcome
-            .effects
-            .push(ControlPostEffect::SetTabZoom { tab_id, zoom });
-    }
-    Ok(outcome)
+    let value = json!({ "tab": tab });
+    Ok(match zoom {
+        Some(zoom) => OpOutcome::with_effect(value, ControlPostEffect::SetTabZoom { tab_id, zoom }),
+        None => OpOutcome::ok(value).with_tabs([tab_id]),
+    })
 }
 
 fn op_groups_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -1048,7 +1065,7 @@ fn op_groups_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
         .get(&id)
         .map(serialize_group)
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "group": group })))
+    Ok(OpOutcome::ok(json!({ "id": id, "group": group })).with_group(b, &id))
 }
 
 fn op_groups_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -1066,7 +1083,7 @@ fn op_groups_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
         .get(&gid)
         .map(serialize_group)
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "group": group })))
+    Ok(OpOutcome::ok(json!({ "group": group })).with_group(b, &gid))
 }
 
 fn op_folders_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -1100,7 +1117,7 @@ fn op_folders_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
         .get(&id)
         .map(|f| serialize_folder(b, f))
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "folder": folder })))
+    Ok(OpOutcome::ok(json!({ "id": id, "folder": folder })).with_tabs(tab_ids))
 }
 
 fn op_folders_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -1185,7 +1202,7 @@ fn op_splits_create(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
         .get(&id)
         .map(serialize_split)
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "id": id, "split": split })))
+    Ok(OpOutcome::ok(json!({ "id": id, "split": split })).with_split(b, &id))
 }
 
 fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -1198,17 +1215,7 @@ fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, Con
         Some(id) => Some(req_public_tab_id(b, id)?),
         None => None,
     };
-    let side = match str_opt(params, "side").unwrap_or("right") {
-        "left" => SplitSide::Left,
-        "right" => SplitSide::Right,
-        "top" => SplitSide::Top,
-        "bottom" => SplitSide::Bottom,
-        _ => {
-            return Err(ControlError::bad_request(
-                "side must be 'left', 'right', 'top', or 'bottom'.",
-            ));
-        }
-    };
+    let side = super::commands_policy::split_side(params.get("side"))?;
     let (new_tab_id, split_id) = b
         .open_split_pane(
             &wid,
@@ -1224,14 +1231,7 @@ fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, Con
                 adopt_id: None,
             },
         )
-        .map_err(|err| match err {
-            PaneRefused::Max => ControlError::refused(format!(
-                "Split view already has the maximum {MAX_SPLIT_PANES} panes."
-            )),
-            PaneRefused::Invalid => {
-                ControlError::bad_request("Couldn't open split pane for that anchor/tab.")
-            }
-        })?;
+        .map_err(super::commands_policy::pane_error)?;
     let split = b
         .splits
         .get(&split_id)
@@ -1241,7 +1241,8 @@ fn op_splits_open_pane(b: &mut Browser, params: &Value) -> Result<OpOutcome, Con
         "id": split_id,
         "tabId": new_tab_id,
         "split": split,
-    })))
+    }))
+    .with_split(b, &split_id))
 }
 
 /// A parameter that is a list of shares.
@@ -1282,7 +1283,7 @@ fn op_splits_resize(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
         .get(&sid)
         .map(serialize_split)
         .unwrap_or(Value::Null);
-    Ok(OpOutcome::ok(json!({ "split": split })))
+    Ok(OpOutcome::ok(json!({ "split": split })).with_split(b, &sid))
 }
 
 fn op_closed_restore(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
@@ -1294,9 +1295,10 @@ fn op_closed_restore(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
     if let Some(id) = str_opt(params, "id") {
         if kind == "cleaned" {
             let tab_id = b.restore_cleaned(Some(id), wid.as_deref());
-            return Ok(OpOutcome::ok(
-                json!({ "restored": tab_id.is_some(), "tabId": tab_id }),
-            ));
+            return Ok(
+                OpOutcome::ok(json!({ "restored": tab_id.is_some(), "tabId": tab_id }))
+                    .with_tabs(tab_id),
+            );
         }
         b.restore_closed(id, wid.as_deref());
         return Ok(OpOutcome::ok(json!({ "restored": true, "id": id })));
@@ -1308,9 +1310,10 @@ fn op_closed_restore(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
         }
         "cleaned" => {
             let tab_id = b.restore_cleaned(None, wid.as_deref());
-            Ok(OpOutcome::ok(
-                json!({ "restored": tab_id.is_some(), "tabId": tab_id }),
-            ))
+            Ok(
+                OpOutcome::ok(json!({ "restored": tab_id.is_some(), "tabId": tab_id }))
+                    .with_tabs(tab_id),
+            )
         }
         _ => {
             b.reopen_closed(wid.as_deref());
@@ -1321,7 +1324,10 @@ fn op_closed_restore(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
 
 fn op_settings_set(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let mut patch: Vec<(String, Value)> = Vec::new();
-    if let Some(key) = str_opt(params, "key") {
+    if let Some(raw) = params.get("key") {
+        let key = raw
+            .as_str()
+            .ok_or_else(|| ControlError::bad_request("key must be a string."))?;
         let value = params
             .get("value")
             .cloned()
@@ -1341,21 +1347,43 @@ fn op_settings_set(b: &mut Browser, params: &Value) -> Result<OpOutcome, Control
             "settings.set requires key+value or values.",
         ));
     }
-    for (k, _) in &patch {
+    for (k, value) in &mut patch {
         if PROTECTED_SETTINGS.contains(&k.as_str()) {
             return Err(ControlError::refused(format!(
                 "Setting '{k}' cannot be changed over the control socket."
             )));
         }
+        *value = Settings::descriptor(k)
+            .and_then(|setting| setting.decode(value))
+            .ok_or_else(|| {
+                ControlError::bad_request(format!("Unknown setting or invalid value for '{k}'."))
+            })?;
     }
     let updated: Vec<String> = patch.iter().map(|(k, _)| k.clone()).collect();
     b.update_settings(patch);
     Ok(OpOutcome::ok(json!({ "updated": updated })))
 }
 
+enum ResetScope<'a> {
+    All,
+    One(&'a str),
+}
+
+impl<'a> ResetScope<'a> {
+    fn decode(params: &'a Value) -> Result<Self, ControlError> {
+        match params.as_object() {
+            Some(fields) if fields.is_empty() => Ok(Self::All),
+            Some(fields) if fields.len() == 1 => Ok(Self::One(req_str(params, "key")?)),
+            _ => Err(ControlError::bad_request(
+                "settings.reset accepts only an optional key.",
+            )),
+        }
+    }
+}
+
 fn op_settings_reset(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let defaults = Settings::defaults();
-    if let Some(key) = str_opt(params, "key") {
+    if let ResetScope::One(key) = ResetScope::decode(params)? {
         if PROTECTED_SETTINGS.contains(&key) {
             return Err(ControlError::refused(format!(
                 "Setting '{key}' cannot be reset over the control socket."
@@ -1501,6 +1529,22 @@ fn req_public_folder_id(b: &Browser, id: &str) -> Result<String, ControlError> {
 fn req_public_folder(b: &Browser, v: &Value, key: &str) -> Result<String, ControlError> {
     let id = req_str(v, key)?;
     req_public_folder_id(b, id)
+}
+
+enum SplitTarget {
+    Split(String),
+    Tab(String),
+}
+
+impl SplitTarget {
+    fn resolve(b: &Browser, params: &Value) -> Result<Self, ControlError> {
+        // Preserve splitId precedence when both selectors are supplied.
+        if params.get("splitId").is_some() {
+            req_public_split(b, params, "splitId").map(Self::Split)
+        } else {
+            req_public_tab(b, params, "tabId").map(Self::Tab)
+        }
+    }
 }
 
 fn req_public_split_id(b: &Browser, id: &str) -> Result<String, ControlError> {

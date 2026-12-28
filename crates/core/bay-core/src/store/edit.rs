@@ -164,12 +164,7 @@ fn pin(data: &BrowserData, id: &str) -> Option<Box<(usize, PinnedSite)>> {
 }
 
 fn valid_location(data: &BrowserData, space: &str, folder: Option<&str>) -> bool {
-    data.spaces.iter().any(|s| s.id == space)
-        && folder.is_none_or(|id| {
-            data.folders
-                .iter()
-                .any(|f| f.space_id == space && f.id == id)
-        })
+    super::model::FolderLocation::new(data, space, folder).is_some()
 }
 
 /// A reversible move temporarily selects the moved card in the destination. Plain moves

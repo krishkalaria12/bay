@@ -13,6 +13,38 @@ use std::rc::Rc;
 
 use serde_json::{Value, json};
 
+/// Native hosts allocate signed 32-bit identifiers. WebKit counts down from a negative base.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BrowserId(i32);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChromeTabId(i32);
+
+impl From<BrowserId> for i64 {
+    fn from(id: BrowserId) -> Self {
+        i64::from(id.0)
+    }
+}
+
+impl From<ChromeTabId> for i64 {
+    fn from(id: ChromeTabId) -> Self {
+        i64::from(id.0)
+    }
+}
+
+/// WebKit alone pairs a negative browser ID with the no-Chromium-tab sentinel.
+/// Chromium and NNCore supply two positive IDs, which may coincide.
+pub fn ready_ids(payload: &Value) -> Option<(BrowserId, Option<ChromeTabId>)> {
+    let browser = i32::try_from(payload.get("browserId")?.as_i64()?).ok()?;
+    let tab = i32::try_from(payload.get("tabId")?.as_i64()?).ok()?;
+    let chrome_tab = match (browser, tab) {
+        (..=-1, 0) => None,
+        (1.., 1..) => Some(ChromeTabId(tab)),
+        _ => return None,
+    };
+    Some((BrowserId(browser), chrome_tab))
+}
+
 /// The engine services the app calls (Windows and Linux allow only these: scripts/windows/generate-engine-calls.py): history, icons, closed tabs,
 /// bookmarks, the preferences the engine allows, suggestions, spelling, the command-line agent, and the settings' saved
 /// passwords, autofill, extensions, site settings, zoom levels and external apps, Adaptive Dark Mode, and what an import

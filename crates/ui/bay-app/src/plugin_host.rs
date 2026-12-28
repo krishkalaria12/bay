@@ -14,6 +14,7 @@ pub fn start(shell: &Entity<Shell>, refresh: fn(&str, &mut App), cx: &mut App) {
     bay_plugins_ui::start(
         std::rc::Rc::new(ShellHost(shell.clone())),
         crate::kill_switches::off("plugins"),
+        crate::kill_switches::off(bay_runtime::mods::SWITCH),
         refresh,
         cx,
     );
@@ -72,6 +73,9 @@ impl PluginHost for ShellHost {
             shell.changed(cx);
             Ok(json!({"id":id}))
         })
+    }
+    fn count(&self, event: &'static str) {
+        crate::diagnostics::hit(event);
     }
 }
 // Return control to the standard page card whenever it has host-owned UI to

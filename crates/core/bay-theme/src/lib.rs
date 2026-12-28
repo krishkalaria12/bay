@@ -2,7 +2,7 @@
 //! (a preset colour's, or its own gradient), the window's tint, a page's colour, and high
 //! contrast. Colours stay as the documents hold them ("#RRGGBBAA", "rgba(…)"); `color` reads them for GPUI.
 //! A theme is computed from its key, so a window's look is one string: "plum:dark", "custom|…:light:glass",
-//! "plum:dark@#202124", "plum:dark:glass@#1D9BF0", "…!contrast".
+//! "plum:dark@#202124", "plum:dark:glass@#1D9BF0", "…!contrast", "…~#88C0D0" with a mod's accent.
 
 mod color;
 pub mod design;
@@ -11,6 +11,7 @@ pub mod frame;
 pub mod look;
 pub mod surface;
 mod tint;
+mod window_style;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -24,6 +25,7 @@ pub use tint::{BackdropTint, from_hsl, hsl, is_light_color, smooth_stops};
 use tint::{
     PRESET_ALPHA, backdrop_tint, between, glass_page_tint, opaque_tint, page_tint, tint_for_hue,
 };
+pub use window_style::{WindowStyle, set_window_styles, window_fonts, window_style};
 
 /// A custom theme's own colours.
 #[derive(Clone, Debug, PartialEq)]
@@ -59,6 +61,8 @@ pub struct Theme {
     pub glass: bool,
     /// Increase Contrast is on.
     pub contrast: bool,
+    /// The accent a mod asks for instead of the system's blue.
+    own_accent: Option<Rgba>,
 }
 
 impl Theme {
@@ -166,6 +170,7 @@ fn base(dark: bool) -> Theme {
             frame_layer,
             glass: false,
             contrast: false,
+            own_accent: None,
         }
     } else {
         Theme {
@@ -189,6 +194,7 @@ fn base(dark: bool) -> Theme {
             frame_layer,
             glass: false,
             contrast: false,
+            own_accent: None,
         }
     }
 }
@@ -253,6 +259,7 @@ pub fn profile_name_color(color: &str, dark: bool) -> String {
 const CUSTOM: &str = "custom|";
 const SITE: char = '@';
 const CONTRAST: &str = "!contrast";
+const ACCENT: char = '~';
 const CONTRAST_INTENSITY: f64 = 0.5;
 
 /// JavaScript's toFixed(2).
@@ -399,7 +406,12 @@ pub fn theme_for_rc(key: &str) -> std::rc::Rc<Theme> {
     if let Some(t) = CACHE.with(|c| c.borrow().get(key).cloned()) {
         return t;
     }
-    let mut theme = if let Some(own) = key.strip_suffix(CONTRAST) {
+    let mut theme = if let Some((own, accent)) = key.split_once(ACCENT) {
+        Theme {
+            own_accent: parse_color(accent),
+            ..theme_for(own)
+        }
+    } else if let Some(own) = key.strip_suffix(CONTRAST) {
         contrasted(theme_for(own))
     } else if let Some(at) = key.find(SITE) {
         theme_for(&key[..at]).with_page(&key[at + 1..])
@@ -458,18 +470,24 @@ fn site_color(b: &Browser, window_id: &str, space_id: &str) -> Option<String> {
     ok.then(|| color[..7].to_ascii_uppercase())
 }
 
+/// The window an unnamed one takes its look from: the one in front.
+fn shown_window<'a>(b: &'a Browser, window_id: Option<&'a str>) -> &'a str {
+    window_id
+        .or(b.ui.focused_window_id.as_deref())
+        .unwrap_or("")
+}
+
 /// A window's theme key for a space (its own by default), with its page's colour where the space takes it: a preset
 /// colour does unless it's told not to, a space's own theme only when it's told to. A solid window takes any page's; on
-/// glass a black, white or grey page leaves the space's own.
+/// glass a black, white or grey page leaves the space's own. A mod's colors stand in for the space's.
 pub fn theme_key(
     b: &Browser,
     window_id: Option<&str>,
     page: Option<&str>,
     look: &LookInputs,
 ) -> String {
-    let id = window_id
-        .or(b.ui.focused_window_id.as_deref())
-        .unwrap_or("");
+    let id = shown_window(b, window_id);
+    let style = window_style(b, window_id);
     let w = b.windows.get(id);
     let space_id = page
         .or_else(|| w.map(|w| w.space_id.as_str()))
@@ -504,6 +522,8 @@ pub fn theme_key(
                 fallback.follow_site,
             )
         };
+        let styled = style.theme();
+        let theme = styled.as_ref().or(theme);
         let has_theme = theme.is_some_and(|t| !t.colors.is_empty());
         let follow = follow_site.unwrap_or(!has_theme);
         let page_color = (w.is_some() && !look.contrast && follow)
@@ -523,9 +543,9 @@ pub fn theme_key(
             None => key,
         }
     };
-    if look.contrast {
-        format!("{own}{CONTRAST}")
-    } else {
-        own
+    let contrast = if look.contrast { CONTRAST } else { "" };
+    match &style.accent {
+        Some(accent) => format!("{own}{contrast}{ACCENT}{accent}"),
+        None => format!("{own}{contrast}"),
     }
 }

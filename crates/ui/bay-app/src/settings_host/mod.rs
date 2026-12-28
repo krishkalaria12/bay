@@ -22,6 +22,7 @@ use serde_json::{Map, Value};
 mod apps;
 mod coding_agents;
 mod live_folders;
+mod mods;
 mod plugins;
 pub mod sync;
 
@@ -305,6 +306,7 @@ impl SettingsHost for ShellHost {
     ) -> Option<AnyElement> {
         crate::feedback::sheet(view, roles, cx)
             .or_else(|| sync::sync_sheet(view, roles, cx))
+            .or_else(|| mods::preview_sheet(view, roles, cx))
             .or_else(|| plugins::plugin_sheet(view, roles, cx))
             .or_else(|| live_folders::connect_sheet(view, roles, cx))
             .or_else(|| coding_agents::spaces_sheet(view, roles, cx))
@@ -325,6 +327,7 @@ impl SettingsHost for ShellHost {
     fn closing(&self, view: &mut SettingsWindow, cx: &mut App) {
         // Closing the window ends a sign-in just as dismissing its sheet does.
         live_folders::end_sheet(view, cx);
+        crate::plugins::mods::cancel(cx);
     }
 
     fn describe(&self, view: &SettingsWindow, out: &mut Map<String, Value>) {
@@ -334,6 +337,8 @@ impl SettingsHost for ShellHost {
         let plugin = view
             .slot_ref::<PluginsPane>()
             .is_some_and(|p| p.sheet.is_some());
+        let filter = view.slot_ref::<PluginsPane>().map(|p| p.filter);
+        out.insert("mods".into(), (filter == Some(mods::Filter::Mods)).into());
         out.insert("feedback".into(), crate::feedback::describe(view));
         out.insert("liveSheet".into(), live.into());
         out.insert("pluginSheet".into(), plugin.into());
@@ -344,6 +349,8 @@ impl SettingsHost for ShellHost {
 fn dismiss(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) -> bool {
     if view.slot::<LivePane>().sheet.is_some() {
         live_folders::end_sheet(view, cx);
+    } else if crate::plugins::mods::previewing() {
+        crate::plugins::mods::cancel(cx);
     } else if view.slot::<PluginsPane>().sheet.is_some() {
         plugins::close_sheet(view, cx);
     } else if crate::cli::sheet(cx).is_some() {

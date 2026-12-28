@@ -5,6 +5,8 @@
 //! the host's plugins folder, the files a sandbox may read ([`files::read`]), the runtime it loads first
 //! ([`files::RUNTIME`]) and its content security policy ([`files::CSP`]). What a plugin may do once it runs is the
 //! app's to check (bay-app plugins).
+//!
+//! A mod is a plugin folder without a script: only a manifest, whose [`styles`] pick how Bay draws its own controls.
 
 pub mod capabilities;
 mod capabilities_generated;
@@ -16,6 +18,8 @@ pub mod manifest;
 pub mod network;
 pub mod protocol;
 pub mod release;
+pub mod styles;
+mod styles_generated;
 pub mod view;
 
 /// Takes a lock, also after a thread panicked while holding it. Only for state that is whole after every statement.

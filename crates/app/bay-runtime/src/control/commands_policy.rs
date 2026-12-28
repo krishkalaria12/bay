@@ -4,6 +4,12 @@
 //! control socket. Commands that quit Bay, open incognito windows, swap engines, alter control
 //! privileges, or require native OS modal pickers are refused with a clear reason.
 
+use super::{is_public_tab, resolve_public_window};
+use bay_state::{
+    Browser,
+    store::{MAX_SPLIT_PANES, PaneRefused, SplitSide},
+};
+
 use serde_json::{Value, json};
 
 use super::protocol::ControlError;
@@ -633,3 +639,138 @@ pub fn list_commands_json(is_supported: impl Fn(&str) -> bool) -> Value {
         .collect();
     json!({ "commands": items })
 }
+
+pub fn split_side(value: Option<&Value>) -> Result<SplitSide, ControlError> {
+    match value {
+        None => Ok(SplitSide::Right),
+        Some(v) => match v.as_str() {
+            Some("left") => Ok(SplitSide::Left),
+            Some("right") => Ok(SplitSide::Right),
+            Some("top") => Ok(SplitSide::Top),
+            Some("bottom") => Ok(SplitSide::Bottom),
+            _ => Err(ControlError::bad_request(
+                "side must be 'left', 'right', 'top', or 'bottom'.",
+            )),
+        },
+    }
+}
+
+pub fn pane_error(err: PaneRefused) -> ControlError {
+    match err {
+        PaneRefused::Max => ControlError::refused(format!(
+            "Split view already has the maximum {MAX_SPLIT_PANES} panes."
+        )),
+        PaneRefused::Invalid => {
+            ControlError::bad_request("Couldn't open split pane for that anchor/tab.")
+        }
+    }
+}
+
+pub enum Command {
+    OpenSplitPane(SplitSide),
+    Named(String),
+}
+
+impl CommandSpec {
+    pub fn decode(&self, params: &Value) -> Result<Command, ControlError> {
+        if self.name == "openSplitPane" {
+            return split_side(params.get("arg")).map(Command::OpenSplitPane);
+        }
+        match params.get("arg") {
+            None => Ok(Command::Named(self.name.to_owned())),
+            Some(Value::String(arg)) if self.accepts_arg && !arg.is_empty() => {
+                Ok(Command::Named(format!("{}|{arg}", self.name)))
+            }
+            _ => Err(ControlError::bad_request(format!(
+                "Invalid argument for '{}'.",
+                self.name
+            ))),
+        }
+    }
+}
+
+struct WindowId(String);
+struct TabId(String);
+
+pub struct CommandTarget {
+    window: WindowId,
+    tab: Option<TabId>,
+}
+
+impl CommandTarget {
+    pub fn resolve(b: &Browser, params: &Value) -> Result<Self, ControlError> {
+        let id = |key: &str| {
+            params
+                .get(key)
+                .map(|v| {
+                    v.as_str()
+                        .filter(|s| !s.is_empty())
+                        .ok_or_else(|| ControlError::bad_request(format!("Invalid {key}.")))
+                })
+                .transpose()
+        };
+        let requested = id("windowId")?;
+        let tab = id("tabId")?
+            .map(|id| {
+                b.tabs
+                    .get(id)
+                    .filter(|t| is_public_tab(b, t) && t.peek_of.is_none())
+                    .ok_or_else(|| {
+                        ControlError::bad_request("Expected a non-private tab outside a peek.")
+                    })
+            })
+            .transpose()?;
+        let owner = tab.and_then(|t| b.window_for(t, Some(&t.window_id)));
+        let window = resolve_public_window(b, requested.or(owner.as_deref()))?;
+        let w = &b.windows[&window];
+        // Little Bay can reroute a command to an unrelated main window.
+        if w.is_small() {
+            return Err(ControlError::refused("Commands require a main window."));
+        }
+        if let Some(t) = tab {
+            let favorite = t.pinned && b.favorite_tab_ids(&window, None).contains(&t.id);
+            let conflicting_owner =
+                requested.is_some() && owner.as_deref().is_some_and(|id| id != window);
+            if !favorite
+                && (conflicting_owner
+                    || b.window_for(t, Some(&window)).as_deref() != Some(window.as_str()))
+            {
+                return Err(ControlError::bad_request(
+                    "The window cannot show that tab.",
+                ));
+            }
+        }
+        Ok(Self {
+            window: WindowId(window),
+            tab: tab.map(|t| TabId(t.id.clone())),
+        })
+    }
+
+    pub fn window(&self) -> &str {
+        &self.window.0
+    }
+    pub fn tab(&self) -> Option<&str> {
+        self.tab.as_ref().map(|t| t.0.as_str())
+    }
+
+    pub fn activate(&self, b: &mut Browser) -> Result<(), ControlError> {
+        if !b.windows.contains_key(self.window()) {
+            return Err(ControlError::refused("Command window closed."));
+        }
+        if let Some(id) = self.tab() {
+            if !b.tabs.contains_key(id) {
+                return Err(ControlError::refused("Command target closed."));
+            }
+            b.activate(id, Some(self.window()));
+            if b.active_tab_id(self.window(), None).as_deref() != Some(id) {
+                return Err(ControlError::refused(
+                    "Could not activate the requested tab.",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod target_tests;

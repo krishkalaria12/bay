@@ -818,6 +818,29 @@ pub struct ApplyArgs {
     pub data_dir: Option<String>,
 }
 
+fn apply_params(parsed: Value, flag: bool) -> Result<(Value, bool), String> {
+    #[derive(serde::Deserialize)]
+    #[serde(rename_all = "camelCase", deny_unknown_fields)]
+    struct ApplyRequest {
+        ops: Vec<Value>,
+        #[serde(default)]
+        dry_run: bool,
+    }
+
+    let request = match parsed {
+        Value::Array(ops) => ApplyRequest {
+            ops,
+            dry_run: false,
+        },
+        object @ Value::Object(_) => {
+            serde_json::from_value(object).map_err(|err| err.to_string())?
+        }
+        _ => return Err("expected an array of operations or an object containing ops".to_owned()),
+    };
+    let dry_run = flag || request.dry_run;
+    Ok((json!({"ops": request.ops, "dryRun": dry_run}), dry_run))
+}
+
 pub async fn run_apply(args: ApplyArgs) -> i32 {
     let raw = if let Some(path) = args.file.as_deref() {
         match std::fs::read_to_string(path) {
@@ -838,31 +861,17 @@ pub async fn run_apply(args: ApplyArgs) -> i32 {
         Ok(v) => v,
         Err(err) => return fail(2, &format!("bay apply: invalid JSON: {err}")).status,
     };
-    let ops = match parsed {
-        Value::Array(arr) => Value::Array(arr),
-        Value::Object(mut obj) => match obj.remove("ops") {
-            Some(Value::Array(arr)) => Value::Array(arr),
-            _ => {
-                return fail(2, "bay apply: JSON object must contain an 'ops' array.").status;
-            }
-        },
-        _ => {
-            return fail(
-                2,
-                "bay apply: pass a JSON array of operations or {\"ops\": [...]}",
-            )
-            .status;
-        }
+    let (params, dry_run) = match apply_params(parsed, args.dry_run) {
+        Ok(request) => request,
+        Err(message) => return fail(2, &format!("bay apply: {message}")).status,
     };
-
-    let params = json!({ "ops": ops, "dryRun": args.dry_run });
     match invoke("apply", args.data_dir.as_deref(), "apply", params).await {
         Ok(val) => {
             if args.json {
                 print_json(&val);
             } else {
                 let count = val.get("applied").and_then(Value::as_u64).unwrap_or(0);
-                if args.dry_run {
+                if dry_run {
                     say(&format!("✓ validated {count} operation(s) (dry-run)"));
                 } else {
                     say(&format!("✓ applied {count} operation(s)"));
@@ -1259,5 +1268,49 @@ pub async fn run_downloads(args: DownloadsArgs) -> i32 {
             0
         }
         Err(code) => code,
+    }
+}
+
+#[test]
+fn apply_preview_wins_from_either_source_and_rejects_malformed_flags() {
+    for flag in [true, false] {
+        for (input, expected) in [
+            (json!([]), flag),
+            (json!({"ops":[]}), flag),
+            (json!({"ops":[],"dryRun":false}), flag),
+            (json!({"ops":[],"dryRun":true}), true),
+        ] {
+            let (params, preview) = apply_params(input, flag).unwrap();
+            assert_eq!(preview, expected);
+            assert_eq!(params, json!({"ops":[],"dryRun":expected}));
+        }
+        for invalid in [json!("true"), Value::Null, json!(1)] {
+            assert!(apply_params(json!({"ops":[],"dryRun":invalid}), flag).is_err());
+        }
+    }
+}
+
+#[test]
+fn apply_object_matches_runtime_wire_format() {
+    use bay_runtime::control::apply::ApplyRequest;
+
+    for input in [
+        json!({"ops":[{"op":"tabs.open","url":"https://example.org"}]}),
+        json!({"ops":[],"dryRun":true}),
+        json!({"ops":[],"dryRun":false}),
+        json!({"ops":[],"dryRun":null}),
+        json!({"ops":[],"dryRun":"true"}),
+        json!({"ops":[],"dryRun":1}),
+        json!({"ops":[],"dry_run":true}),
+        json!({"ops":null}),
+        json!({}),
+    ] {
+        let runtime = ApplyRequest::decode(&input).ok().map(|request| {
+            (
+                json!({"ops":request.ops,"dryRun":request.dry_run}),
+                request.dry_run,
+            )
+        });
+        assert_eq!(apply_params(input.clone(), false).ok(), runtime, "{input}");
     }
 }

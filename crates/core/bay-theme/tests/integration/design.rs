@@ -8,7 +8,7 @@ use bay_theme::design::{
 };
 use bay_theme::{Rgba, theme_for};
 
-const COLORS: [&str; 10] = [
+const COLORS: [&str; 16] = [
     "plum",
     "blue",
     "purple",
@@ -19,6 +19,13 @@ const COLORS: [&str; 10] = [
     "green",
     "neutral",
     "custom|#3A6073,#733A43,#736A3A|0.50|0.30",
+    // The looks Bay comes with, and the furthest a mod can go.
+    "custom|#5E81AC,#4C566A|0.60|0.30",
+    "custom|#CBA6F7,#89B4FA|0.45|0.30",
+    "custom|#E8D5B0,#C9A66B|0.40|0.30",
+    "custom|#1F6F3A,#30363D|0.35|0.30",
+    "custom|#FFFFFF,#000000|1.00|0.30",
+    "custom|#808080|1.00|0.30",
 ];
 
 static ALL_ROLES: LazyLock<Vec<(String, &'static str, Roles, f64)>> = LazyLock::new(|| {
@@ -128,6 +135,25 @@ fn filled_buttons_and_links_read() {
             let accent = contrast_on(r.accent, &r.ground);
             assert!(accent >= MARK_CONTRAST, "{key} {name} accent: {accent:.2}");
         }
+    });
+}
+
+#[test]
+fn a_mark_in_the_accent_shows_on_the_selected_row() {
+    each(|key, name, r, _| {
+        if name != "window" {
+            return;
+        }
+        // Dark rows wash the frame with its own text; light ones are a card with a text color of its own.
+        let (fill, text) = if r.dark {
+            (r.selected, r.text)
+        } else {
+            let card = theme_for(key).roles(Ground::Panel);
+            (card.field, card.text)
+        };
+        let mark = r.accent_on(fill, text);
+        let got = contrast_on(mark, &r.ground.map(|under| over(fill, under)));
+        assert!(got >= MARK_CONTRAST, "{key} mark: {got:.2}");
     });
 }
 

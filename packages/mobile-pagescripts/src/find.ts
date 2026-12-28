@@ -79,6 +79,9 @@ return { count: state.ranges.length, index: state.index };
 
 /** Index visible runs of inline text, with the original UTF-16 offsets needed by Range. */
 export const FIND_SCRIPT = String.raw`
+if (typeof args === "undefined" || typeof args?.query !== "string" ||
+    (args.matchCase !== undefined && typeof args.matchCase !== "boolean") ||
+    (args.wholeWords !== undefined && typeof args.wholeWords !== "boolean")) return null;
 ${STATE}
 ${CLEAR}
 if (!args.query.trim()) return { count: 0, index: -1 };
@@ -169,6 +172,7 @@ export function findScript(query: string, options: { matchCase?: boolean; wholeW
 
 /** Moves to the next (1) or previous (-1) match, wrapping around. */
 export const FIND_STEP_SCRIPT = `
+if (typeof args === "undefined" || (args?.step !== 1 && args?.step !== -1)) return null;
 ${STATE}
 if (!state.ranges?.length) return { count: 0, index: -1 };
 state.index = (state.index + args.step + state.ranges.length) % state.ranges.length;

@@ -13,10 +13,13 @@ use serde_json::{Value, json};
 
 use crate::window::BrowserWindow;
 
-type Key = (String, u64, bool, u32, u32);
+/// The emoji, the image, dark, then the width, height and icon size in half points.
+type Key = (String, u64, bool, u32, u32, u32);
 type Tile = (Arc<Image>, bool);
 /// How many sizes of one tile are kept: a resized sidebar doesn't keep a tile for every width it went through.
 const SIZES_KEPT: usize = 4;
+/// The icon in a shown tile's picture, unless a mod asks for a larger one.
+pub(super) const ICON: f32 = 16.;
 thread_local! {
     /// The tiles rendered, and when each was last asked for.
     static IMAGES: RefCell<HashMap<Key, (Option<Tile>, u64)>> = RefCell::default();
@@ -28,7 +31,7 @@ thread_local! {
 }
 
 fn same_icon(a: &Key, b: &Key) -> bool {
-    a.0 == b.0 && a.1 == b.1 && a.2 == b.2
+    a.0 == b.0 && a.1 == b.1 && a.2 == b.2 && a.5 == b.5
 }
 
 /// Keeps the most recent sizes of the tile `key` names, letting the older ones go.
@@ -87,6 +90,7 @@ pub fn selected(
     image: Option<Arc<Image>>,
     width: f32,
     height: f32,
+    icon: f32,
     theme: &Theme,
 ) -> Option<Tile> {
     if emoji.is_none() && image.is_none() {
@@ -98,6 +102,7 @@ pub fn selected(
         theme.dark,
         (width * 2.).round() as u32,
         (height * 2.).round() as u32,
+        (icon * 2.).round() as u32,
     );
     let asked = ASKED.get() + 1;
     ASKED.set(asked);
@@ -124,6 +129,7 @@ pub fn selected(
             "image": uri,
             "width": width,
             "height": height,
+            "iconSize": icon,
             "dark": theme.dark,
         });
         let pending_key = key.clone();
@@ -174,10 +180,13 @@ mod tests {
             false,
         );
         let newer = (Arc::new(Image::from_bytes(ImageFormat::Png, vec![2])), true);
-        images.insert(("🚀".into(), 0, true, 100, 82), (Some(older), 1));
-        images.insert(("🚀".into(), 0, true, 110, 82), (Some(newer.clone()), 5));
+        images.insert(("🚀".into(), 0, true, 100, 82, 32), (Some(older), 1));
         images.insert(
-            ("🚀".into(), 0, false, 120, 82),
+            ("🚀".into(), 0, true, 110, 82, 32),
+            (Some(newer.clone()), 5),
+        );
+        images.insert(
+            ("🚀".into(), 0, false, 120, 82, 32),
             (
                 Some((
                     Arc::new(Image::from_bytes(ImageFormat::Png, vec![3])),
@@ -187,7 +196,10 @@ mod tests {
             ),
         );
 
-        let missing = ("🚀".into(), 0, true, 120, 82);
+        let missing = ("🚀".into(), 0, true, 120, 82, 32);
+        // A mod's larger icon never borrows a picture with the usual one in it.
+        let larger = ("🚀".into(), 0, true, 120, 82, 44);
+        assert!(fallback_size(&images, &larger).is_none());
         let found = fallback_size(&images, &missing).expect("reuses prior size");
         assert_eq!(found.0.id, newer.0.id);
         assert!(found.1);
@@ -195,7 +207,7 @@ mod tests {
 
     #[test]
     fn finish_render_stores_decoded_tile_and_clears_pending() {
-        let key: Key = ("⭐".into(), 42, true, 100, 82);
+        let key: Key = ("⭐".into(), 42, true, 100, 82, 32);
         PENDING.with_borrow_mut(|p| p.insert(key.clone()));
         let ready = finish_render(
             key.clone(),

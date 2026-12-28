@@ -44,7 +44,7 @@ final class PageTranslation: ObservableObject {
   }
 
   func restore() {
-    Task { _ = try? await view.runScript(.translatePage, args: ["op": "restore", "id": id]) }
+    Task { _ = try? await view.translate(.restore(id: id)) }
   }
 
   @available(iOS 18, *)
@@ -57,7 +57,7 @@ final class PageTranslation: ObservableObject {
     status = .checking
     guard #available(iOS 18, *) else { status = .unavailable; return }
     guard current(browser), !Task.isCancelled else { return }
-    guard let json = try? await view.runScript(.translatePage, args: ["op": "probe", "id": id, "url": url]),
+    guard let json = try? await view.translate(.probe(id: id, url: url, hintOnly: false)),
           let probe = try? JSONDecoder().decode(Probe.self, from: Data(json.utf8))
     else {
       if !Task.isCancelled { status = .failed }
@@ -135,11 +135,14 @@ final class PageTranslation: ObservableObject {
         throw CancellationError()
       }
     }
-    let args: [String: Any] = ["op": "batch", "id": id, "sequence": sequence, "values": values]
-    let json = try await view.runScript(.translatePage, args: args)
+    let json = try await view.translate(.batch(id: id, sequence: sequence, values: values))
     try Task.checkCancellation()
     guard current(browser) else { throw CancellationError() }
-    return try JSONDecoder().decode(Batch.self, from: Data(json.utf8))
+    let batch = try JSONDecoder().decode(Batch.self, from: Data(json.utf8))
+    guard batch.sequence > 0, batch.applied >= 0, batch.texts.count <= 12 else {
+      throw CocoaError(.coderReadCorrupt)
+    }
+    return batch
   }
 
   func applied(_ browser: BrowserModel) {

@@ -1,0 +1,27 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "paper",
+  "name": "Paper",
+  "version": "1.0.0",
+  "description": "Warm paper colors and serif text, a little larger in the sidebar.",
+  "author": "Bay",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "window": {
+        "font": "serif",
+        "accent": "#B5651D",
+        "colors": ["#E8D5B0", "#C9A66B"],
+        "intensity": 40
+      },
+      "sidebar.text": {
+        "size": "large"
+      },
+      "sidebar.tab": {
+        "radius": 4
+      }
+    }
+  }
+}

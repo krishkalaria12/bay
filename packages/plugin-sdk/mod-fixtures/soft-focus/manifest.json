@@ -1,0 +1,21 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "soft-focus",
+  "name": "Soft Focus",
+  "version": "1.0.0",
+  "description": "Softer corners and a stripe on the selected tab; it overlaps Square Tabs and Active Stripe.",
+  "author": "Bay tests",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "sidebar.tab": {
+        "radius": 8
+      },
+      "sidebar.tab.active": {
+        "indicator": "stripe"
+      }
+    }
+  }
+}

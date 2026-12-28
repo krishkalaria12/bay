@@ -62,6 +62,27 @@ fn plugin_check_is_offline_reports_versions_and_never_executes_scripts() {
     assert!(result["error"].as_str().unwrap().contains("directory"));
 }
 
+#[test]
+fn a_mod_checks_but_has_nothing_to_build_or_test() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    let folder = root.join("docs/plugins/mods/active-stripe");
+    let folder = folder.to_str().unwrap();
+    let output = bay(&["plugins", "check", folder, "--json"]);
+    assert_eq!(output.status.code(), Some(0));
+    let result: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(result["kind"], "mod");
+    assert_eq!(result["legacyRuntime"], false);
+    for command in ["build", "test"] {
+        let output = bay(&["plugins", command, folder]);
+        assert_eq!(output.status.code(), Some(1));
+        assert!(String::from_utf8_lossy(&output.stderr).contains("no script"));
+    }
+    let invalid = root.join("packages/plugin-sdk/mod-fixtures/invalid-mod");
+    let output = bay(&["plugins", "check", invalid.to_str().unwrap()]);
+    assert_eq!(output.status.code(), Some(1));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("sidebar.tab.radius"));
+}
+
 fn scratch(source: &str) -> std::process::Output {
     scratch_with(source, serde_json::json!([]))
 }

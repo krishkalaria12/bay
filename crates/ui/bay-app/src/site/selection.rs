@@ -11,7 +11,7 @@ use bay_runtime::site::selection::{
 use bay_theme::Theme;
 use bay_theme::design::{Roles, space};
 use bay_widgets::ui::{Button, ButtonKind, ButtonSize, Popover, Side};
-use gpui::{AnyElement, App, Context, Entity, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, App, Context, Entity, SharedString, Window, div, prelude::*, px};
 
 use super::{copy_text, state};
 use crate::app::{Shell, update_store};
@@ -24,9 +24,9 @@ const NARROW_BUTTONS: f64 = 182.;
 const PADDING: f32 = space::TIGHT;
 
 /// How wide the bar is with these buttons on it, in points of the page's pane.
-fn bar_width(buttons: &[Button], cx: &App) -> f64 {
+fn bar_width(buttons: &[Button], window: &Window) -> f64 {
     let gaps = buttons.len().saturating_sub(1) as f32 * space::HAIR;
-    let buttons: f32 = buttons.iter().map(|button| button.width(cx)).sum();
+    let buttons: f32 = buttons.iter().map(|button| button.width(window)).sum();
     f64::from(buttons + gaps + 2. * PADDING)
 }
 
@@ -139,8 +139,8 @@ pub fn bar(
     theme: &Theme,
     tab_id: &str,
     site: &TabSite,
-    zoom: f64,
     area: (f64, f64),
+    window: &Window,
     cx: &mut Context<BrowserWindow>,
 ) -> Option<AnyElement> {
     let look = view.tools_look(theme);
@@ -148,6 +148,7 @@ pub fn bar(
     let selection = site.shown_selection()?.clone();
     let b = &view.shell.read(cx).store;
     let tab = b.tabs.get(tab_id)?;
+    let zoom = super::zoom_of(b, tab_id);
     let address = bay_core::input::url::selected_address(&selection.text);
     let quote = address.is_none()
         && crate::platform::capabilities::CURRENT.capture_rendering
@@ -219,7 +220,7 @@ pub fn bar(
         }
         buttons
     };
-    let fits = |buttons: &[Button]| bar_width(buttons, cx) + 2. * EDGE <= area.0;
+    let fits = |buttons: &[Button]| bar_width(buttons, window) + 2. * EDGE <= area.0;
     let open = address
         .as_ref()
         .map(|a| format!("Open {}", a.host))
@@ -240,7 +241,7 @@ pub fn bar(
         };
         buttons = row(&host, true);
     }
-    let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(&buttons, cx), area)?;
+    let (x, y, above) = bar_origin(selection.rect, zoom, bar_width(&buttons, window), area)?;
     // Each selection's bar is its own, so it opens in its place.
     let id = format!("selection-bar-{}-{}", selection.rect.x, selection.rect.y);
     Some(

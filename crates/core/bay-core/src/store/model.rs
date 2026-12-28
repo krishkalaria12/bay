@@ -991,6 +991,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
                 tab.space_id.clone_from(&data.active_space_id);
                 tab.folder_id = None;
             }
+            FolderLocation::repair(&data.folders, &mut tab);
             if !background {
                 data.active_space_id.clone_from(&tab.space_id);
                 data.active_tab_id.clone_from(&tab.id);
@@ -1013,7 +1014,10 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             if fresh.is_empty() {
                 return false;
             }
-            data.tabs.extend(fresh);
+            data.tabs.extend(fresh.into_iter().map(|mut tab| {
+                FolderLocation::repair(&data.folders, &mut tab);
+                tab
+            }));
         }
 
         Action::ImportArchive { tabs, now } => {
@@ -1233,6 +1237,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
                 None if space == &data.active_space_id => {
                     let blank = BrowserTab {
                         space_id: space.clone(),
+                        folder_id: None,
                         ..fallback.clone()
                     };
                     data.active_tab_id.clone_from(&blank.id);
@@ -1262,6 +1267,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             if !has_space(data, &restored.space_id) {
                 restored.space_id = PERSONAL_SPACE_ID.into();
             }
+            FolderLocation::repair(&data.folders, &mut restored);
             restored.last_visit = *now;
             data.active_space_id.clone_from(&restored.space_id);
             data.active_tab_id.clone_from(&restored.id);
@@ -1287,6 +1293,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             data.spaces = with_space_emoji(std::mem::take(&mut data.spaces));
             data.tabs.push(BrowserTab {
                 space_id: space.id.clone(),
+                folder_id: None,
                 ..blank_tab.clone()
             });
             data.active_space_id.clone_from(&space.id);
@@ -1391,6 +1398,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             if active_tab_id.is_empty() {
                 let mut blank = blank_tab.clone();
                 blank.space_id.clone_from(&active_space_id);
+                blank.folder_id = None;
                 active_tab_id.clone_from(&blank.id);
                 data.tabs.push(blank);
             }
@@ -1424,9 +1432,11 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             let active_tab_id = match found {
                 Some(tab_id) => tab_id,
                 None => {
-                    let Some(blank) = blank_tab.clone() else {
+                    let Some(mut blank) = blank_tab.clone() else {
                         return false;
                     };
+                    blank.space_id.clone_from(id);
+                    blank.folder_id = None;
                     let tab_id = blank.id.clone();
                     data.tabs.push(blank);
                     tab_id
@@ -1439,7 +1449,10 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
         }
 
         Action::NewFolder { folder } => {
-            if !has_space(data, &folder.space_id) {
+            if folder.id.is_empty()
+                || !has_space(data, &folder.space_id)
+                || data.folders.iter().any(|f| f.id == folder.id)
+            {
                 return false;
             }
             data.folders.push(folder.clone());
@@ -1463,14 +1476,14 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             let Some(at) = data.folders.iter().position(|folder| &folder.id == id) else {
                 return false;
             };
-            if !data.folders.iter().any(|folder| &folder.id == beside) {
+            if !FolderLocation::owned(&data.folders, &data.folders[at].space_id, beside) {
                 return false;
             }
             let folder = data.folders.remove(at);
             let place = data
                 .folders
                 .iter()
-                .position(|folder| &folder.id == beside)
+                .position(|other| &other.id == beside && other.space_id == folder.space_id)
                 .expect("checked above");
             data.folders.insert(place + usize::from(*after), folder);
         }
@@ -1561,9 +1574,10 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             let Some(tab) = data.tabs.iter().find(|entry| &entry.id == id) else {
                 return false;
             };
-            if !has_space(data, space_id)
-                || (&tab.space_id == space_id && &tab.folder_id == folder_id)
-            {
+            let Some(location) = FolderLocation::new(data, space_id, folder_id.as_deref()) else {
+                return false;
+            };
+            if tab.space_id == location.space && tab.folder_id == location.folder {
                 return false;
             }
             let old_space_id = tab.space_id.clone();
@@ -1583,8 +1597,8 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
                 if entry.space_id != *space_id {
                     entry.snapshot = None;
                 }
-                entry.space_id.clone_from(space_id);
-                entry.folder_id.clone_from(folder_id);
+                entry.space_id.clone_from(&location.space);
+                entry.folder_id.clone_from(&location.folder);
             }
             // If the tab on screen moves, its space follows it.
             if &data.active_tab_id == id && space_id != &data.active_space_id {
@@ -1612,7 +1626,12 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             let tab_url = tab.url.clone();
             let tab_title = tab.title.clone();
             let tab_favicon = tab.favicon.clone();
-            let folder_id = valid_pin_folder(data, *kind, folder_id.as_deref());
+            let Some(location) =
+                FolderLocation::pin(data, &tab_space_id, *kind, folder_id.as_deref())
+            else {
+                return false;
+            };
+            let folder_id = location.folder;
             let existing = data
                 .pinned_sites
                 .iter()
@@ -1681,6 +1700,9 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             data.pinned_sites.extend(pins);
             data.folders.retain(|folder| &folder.space_id != space_id);
             data.folders.extend(folders);
+            for tab in data.tabs.iter_mut().filter(|tab| &tab.space_id == space_id) {
+                FolderLocation::repair(&data.folders, tab);
+            }
         }
 
         Action::SyncSpaces { added, changed } => {
@@ -1730,13 +1752,22 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
             beside,
             after,
         } => {
-            let folder_id = valid_pin_folder(data, *kind, folder_id.as_deref());
             let Some(at) = data.pinned_sites.iter().position(|site| &site.id == id) else {
+                return false;
+            };
+            // A deleted drop target leaves the row loose. An existing target
+            // in another space must still fail the ownership check.
+            let target = folder_id
+                .as_deref()
+                .filter(|id| data.folders.iter().any(|folder| folder.id == *id));
+            let Some(location) =
+                FolderLocation::pin(data, &data.pinned_sites[at].space_id, *kind, target)
+            else {
                 return false;
             };
             let mut site = data.pinned_sites.remove(at);
             site.kind = *kind;
-            site.folder_id = folder_id;
+            site.folder_id = location.folder;
             let place = beside
                 .as_ref()
                 .filter(|beside| *beside != id)
@@ -1748,10 +1779,12 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
         Action::RemovePin { id } => data.pinned_sites.retain(|site| &site.id != id),
 
         Action::AddPin { site, index } => {
-            if data
-                .pinned_sites
-                .iter()
-                .any(|entry| entry.space_id == site.space_id && entry.url == site.url)
+            if (site.kind != PinKind::Row && site.folder_id.is_some())
+                || FolderLocation::new(data, &site.space_id, site.folder_id.as_deref()).is_none()
+                || data
+                    .pinned_sites
+                    .iter()
+                    .any(|entry| entry.space_id == site.space_id && entry.url == site.url)
             {
                 return false;
             }
@@ -2151,15 +2184,51 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
     true
 }
 
-/// A pinned row's folder, when it names one the state has; Essentials have none.
-fn valid_pin_folder(data: &BrowserData, kind: PinKind, folder_id: Option<&str>) -> Option<String> {
-    folder_id
-        .filter(|folder| {
-            kind == PinKind::Row
-                && !folder.is_empty()
-                && data.folders.iter().any(|entry| &entry.id == folder)
+pub(super) struct FolderLocation {
+    space: String,
+    folder: Option<String>,
+}
+
+impl FolderLocation {
+    pub(super) fn new(data: &BrowserData, space: &str, folder: Option<&str>) -> Option<Self> {
+        has_space(data, space).then_some(())?;
+        if folder.is_some_and(|id| !Self::owned(&data.folders, space, id)) {
+            return None;
+        }
+        Some(Self {
+            space: space.to_owned(),
+            folder: folder.map(str::to_owned),
         })
-        .map(str::to_owned)
+    }
+
+    pub(super) fn pin(
+        data: &BrowserData,
+        space: &str,
+        kind: PinKind,
+        folder: Option<&str>,
+    ) -> Option<Self> {
+        let mut location = Self::new(data, space, folder)?;
+        // A single pin can carry its previous row folder when promoted to Essential.
+        if kind != PinKind::Row {
+            location.folder = None;
+        }
+        Some(location)
+    }
+
+    // Parsing has resolved the space before the complete store is available.
+    pub(super) fn owned(folders: &[BrowserFolder], space: &str, id: &str) -> bool {
+        !id.is_empty() && folders.iter().any(|f| f.space_id == space && f.id == id)
+    }
+
+    pub(super) fn repair(folders: &[BrowserFolder], tab: &mut BrowserTab) {
+        if tab
+            .folder_id
+            .as_deref()
+            .is_some_and(|id| !Self::owned(folders, &tab.space_id, id))
+        {
+            tab.folder_id = None;
+        }
+    }
 }
 
 /// Where `Array.prototype.splice(index, 0, item)` puts an item: negative indexes count from the end.
@@ -2297,6 +2366,141 @@ mod parity_tests {
             );
         }
         data
+    }
+
+    #[test]
+    fn folders_are_owned_by_the_destination_space() {
+        let mut data = rich_state();
+        data.folders.push(BrowserFolder {
+            id: "work-folder".into(),
+            space_id: "work".into(),
+            name: "Projects".into(),
+        });
+        let move_tab = |space: &str| Action::MoveTab {
+            id: "w1".into(),
+            space_id: space.into(),
+            folder_id: Some("f1".into()),
+        };
+        for action in [
+            move_tab("work"),
+            Action::MovePin {
+                id: "p1".into(),
+                kind: PinKind::Row,
+                folder_id: Some("work-folder".into()),
+                beside: None,
+                after: false,
+            },
+            Action::PinSite {
+                tab_id: "w1".into(),
+                pin_id: "p2".into(),
+                kind: PinKind::Row,
+                folder_id: Some("f1".into()),
+            },
+        ] {
+            assert_action_parity(&data, &action, false);
+        }
+        let loose = reduce(
+            &data,
+            &Action::MovePin {
+                id: "p1".into(),
+                kind: PinKind::Row,
+                folder_id: Some("missing".into()),
+                beside: None,
+                after: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(loose.pinned_sites[0].folder_id, None);
+        assert!(apply_in_place(&mut data, &move_tab(PERSONAL_SPACE_ID)));
+        let moved = data.tabs.iter().find(|t| t.id == "w1").unwrap().clone();
+        assert_eq!(moved.folder_id.as_deref(), Some("f1"));
+        assert_eq!(moved.space_id, PERSONAL_SPACE_ID);
+        assert!(apply_in_place(
+            &mut data,
+            &Action::ImportArchive {
+                tabs: vec![moved],
+                now: 300
+            }
+        ));
+        assert!(apply_in_place(
+            &mut data,
+            &Action::SyncSpacePins {
+                space_id: PERSONAL_SPACE_ID.into(),
+                pins: vec![],
+                folders: vec![]
+            }
+        ));
+        assert!(data.tabs.iter().all(|t| t.folder_id.is_none()));
+        assert!(apply_in_place(
+            &mut data,
+            &Action::RestoreTab {
+                id: "w1".into(),
+                restored_id: "restored".into(),
+                now: 400
+            }
+        ));
+        assert!(
+            data.tabs
+                .iter()
+                .find(|t| t.id == "restored")
+                .unwrap()
+                .folder_id
+                .is_none()
+        );
+        assert!(reduce(&data, &move_tab(PERSONAL_SPACE_ID)).is_none());
+    }
+
+    #[test]
+    fn add_pin_requires_a_valid_owner_and_row_folder() {
+        let data = rich_state();
+        let add = |space: &str, kind: PinKind, folder: Option<&str>| Action::AddPin {
+            site: PinnedSite {
+                id: "new".into(),
+                url: "https://new.example/".into(),
+                space_id: space.into(),
+                kind,
+                folder_id: folder.map(str::to_owned),
+                ..data.pinned_sites[0].clone()
+            },
+            index: 0,
+        };
+        for action in [
+            add("work", PinKind::Row, Some("f1")),
+            add("missing", PinKind::Row, None),
+            add(PERSONAL_SPACE_ID, PinKind::Row, Some("deleted")),
+            add(PERSONAL_SPACE_ID, PinKind::Essential, Some("f1")),
+        ] {
+            assert_action_parity(&data, &action, false);
+        }
+        assert_action_parity(
+            &data,
+            &add(PERSONAL_SPACE_ID, PinKind::Row, Some("f1")),
+            true,
+        );
+    }
+
+    #[test]
+    fn reload_recovers_foreign_tab_and_pin_folders_at_root() {
+        let mut data = rich_state();
+        data.tabs
+            .iter_mut()
+            .find(|t| t.id == "w1")
+            .unwrap()
+            .folder_id = Some("f1".into());
+        data.pinned_sites[0].space_id = "work".into();
+        let mut saved = serde_json::to_value(&data).unwrap();
+        saved["version"] = serde_json::json!(2);
+        let loaded = crate::store::parse::parse_browser_data(&saved, &data).unwrap();
+        assert!(
+            loaded
+                .tabs
+                .iter()
+                .find(|t| t.id == "w1")
+                .unwrap()
+                .folder_id
+                .is_none()
+        );
+        assert!(loaded.pinned_sites[0].folder_id.is_none());
     }
 
     fn assert_action_parity(base: &BrowserData, action: &Action, expect_changed: bool) {

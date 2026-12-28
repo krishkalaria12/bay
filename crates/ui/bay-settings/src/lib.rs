@@ -1021,6 +1021,8 @@ impl Render for SettingsWindow {
         controls::forget_geometry();
         let theme = self.theme(window, cx);
         bay_widgets::theme_tooltips(&theme, window, cx);
+        let fonts = bay_theme::window_fonts(self.host.store(cx), None);
+        bay_widgets::fonts::follow(&fonts, window, cx);
         let roles = theme.roles(Ground::Page);
         ui::style_field(self.search.field(), &roles, cx);
         let query = self

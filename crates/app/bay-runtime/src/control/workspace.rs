@@ -162,6 +162,7 @@ pub fn serialize_space(b: &Browser, s: &Space) -> Value {
         "sharesSignIns": s.shares_sign_ins.unwrap_or(false),
         "theme": theme,
         "followSite": s.follow_site,
+        "cleanUpPolicy": s.cleanup_policy(),
         "cleanUpAfterHours": s.clean_up_after_hours.as_ref().and_then(|o| o.as_ref().map(|n| n.0)),
         "folded": s.folded.unwrap_or(false),
         "tabCount": b.space_tab_ids(&s.id).len(),
@@ -906,4 +907,83 @@ pub fn bookmarks_list(
         "roots": { "bar": roots.bar, "other": roots.other },
         "bookmarks": items,
     }))
+}
+
+#[cfg(test)]
+mod setting_policy_tests {
+    use super::*;
+    use crate::control::ops::dispatch_store_method;
+
+    #[test]
+    fn reset_restores_local_defaults_and_preserves_unknown_saved_fields() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        let facts = Default::default();
+        b.settings.set("futureField", json!({"keep":true}));
+        let patch = json!({"values":{
+            "scrollPictureInPicture":true, "rightDragNavigation":true,
+            "pinShortcuts":{"focusPin|tab":["k","command"]},
+            "translationPairs":{"work":[]}, "cleanUpInactiveTabsAfterHours":null
+        }});
+        dispatch_store_method(&mut b, "settings.set", &patch, &facts).unwrap();
+        assert_eq!(
+            b.settings.value("cleanUpInactiveTabsAfterHours"),
+            Some(&Value::Null)
+        );
+        dispatch_store_method(
+            &mut b,
+            "settings.reset",
+            &json!({"key":"scrollPictureInPicture"}),
+            &facts,
+        )
+        .unwrap();
+        assert_eq!(b.settings.flag("scrollPictureInPicture"), Some(false));
+        assert_eq!(b.settings.flag("rightDragNavigation"), Some(true));
+        dispatch_store_method(&mut b, "settings.reset", &json!({}), &facts).unwrap();
+        for key in patch["values"].as_object().unwrap().keys() {
+            assert_eq!(b.settings.value(key), Settings::defaults().get(key));
+        }
+        assert_eq!(b.settings.0["futureField"], json!({"keep":true}));
+    }
+
+    #[test]
+    fn control_validates_before_writing_and_exposes_inheritance() {
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        b.create_window(Default::default());
+        let facts = Default::default();
+        let before = b.settings.clone();
+        for bad in [
+            json!({"warnBeforeQuitting": "true"}),
+            json!({"siteEngines":{"example.com":null}}),
+            json!({"unknownField":true}),
+        ] {
+            let params = json!({"key":"appearance","value":"dark","values":bad});
+            assert!(dispatch_store_method(&mut b, "settings.set", &params, &facts).is_err());
+            assert_eq!(b.settings, before);
+        }
+        let id = b.settings.default_space_id().to_owned();
+        for mut params in [
+            json!({"cleanUpAfterHours":0}),
+            json!({"cleanUpPolicy":{"kind":"afterHours","hours":-1}}),
+            json!({"cleanUpPolicy":{"kind":"inherit"},"cleanUpAfterHours":null}),
+        ] {
+            params["spaceId"] = json!(id);
+            assert!(dispatch_store_method(&mut b, "spaces.update", &params, &facts).is_err());
+        }
+        for (mut params, kind) in [
+            (
+                json!({"cleanUpPolicy":{"kind":"afterHours","hours":1.5}}),
+                "afterHours",
+            ),
+            (json!({"cleanUpPolicy":{"kind":"never"}}), "never"),
+            (json!({"cleanUpAfterHours": 6}), "afterHours"),
+            (json!({"cleanUpAfterHours": null}), "never"),
+            (json!({"cleanUpPolicy":{"kind":"inherit"}}), "inherit"),
+        ] {
+            params["spaceId"] = json!(id);
+            let result = dispatch_store_method(&mut b, "spaces.update", &params, &facts)
+                .unwrap()
+                .unwrap();
+            assert_eq!(result.value["space"]["cleanUpPolicy"]["kind"], kind);
+        }
+    }
 }

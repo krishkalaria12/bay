@@ -825,6 +825,38 @@ mod tests {
     }
 
     #[test]
+    fn bare_hosts_block_visits_and_subresources_only_on_label_boundaries() {
+        // f73182070: Peter Lowe's bare t.co matched inside avatar and account hosts.
+        for entry in ["t.co", "*.t.co"] {
+            let blocker = Blocker::from_lists(&[FilterList {
+                text: &format!("[Adblock]\n{entry}\n"),
+                hosts: false,
+                permissions: 0,
+            }]);
+            for (host, blocked) in [
+                ("t.co", true),
+                ("sub.t.co", true),
+                ("yt3.ggpht.com", false),
+                ("lh3.googleusercontent.com", false),
+                ("microsoft.com", false),
+                ("not.co", false),
+                ("t.co.example", false),
+            ] {
+                for path in ["/avatar", "/t.co/avatar", "/avatar?ref=https://t.co/"] {
+                    let url = format!("https://{host}{path}");
+                    for kind in ["image", "document"] {
+                        assert_eq!(
+                            blocker.should_block(&url, "https://www.youtube.com/", kind, "GET"),
+                            blocked,
+                            "{entry} {kind} {url}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn returns_site_and_generic_cosmetic_rules() {
         let blocker = Blocker::new(LIST);
         assert_eq!(
@@ -1193,6 +1225,91 @@ mod tests {
                 expected,
                 "{host}"
             );
+        }
+    }
+
+    #[test]
+    fn negated_request_header_types_never_block_a_top_level_navigation() {
+        // ffc2aabf3: the fast matcher used to include documents in every negated
+        // network type and miss matching hosts spelled with a final DNS dot.
+        let kinds = ["image", "script", "stylesheet", "subdocument"];
+        let cookie = [("Cookie".to_owned(), "id=tracker".to_owned())];
+        let source = "https://news.example/";
+        for excluded in kinds {
+            let blocker = Blocker::new(&format!(
+                "||cdn.example^$~{excluded},requestheader=Cookie:*tracker*"
+            ));
+            for host in [
+                "cdn.example",
+                "a.cdn.example",
+                "a.cdn.example.",
+                "notcdn.example",
+            ] {
+                let url = format!("https://{host}/resource");
+                for kind in kinds.into_iter().chain(["document"]) {
+                    let applies =
+                        host != "notcdn.example" && kind != excluded && kind != "document";
+                    let names = blocker.request_header_names(&url, source, kind, "GET");
+                    assert_eq!(
+                        names.iter().any(|name| name == "cookie"),
+                        applies,
+                        "~{excluded} {kind} {url}"
+                    );
+                    assert_eq!(
+                        blocker.request_headers_blocked(&url, source, kind, "GET", &cookie),
+                        applies,
+                        "~{excluded} {kind} {url}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn a_shared_script_is_rewritten_only_for_the_listed_pages_and_type() {
+        // 8c04ba95b: flags swallowed the following options. f35606f4e: a wildcard
+        // host must still reach the matcher for pages that need the replacement.
+        let scope = "domain=news.example|~pay.news.example";
+        let replace = r"replace=/init\(a,b\)/safe(a,b)/g";
+        for options in [
+            format!("script,{replace},{scope}"),
+            format!("{scope},{replace},script"),
+            format!("{replace},script,{scope}"),
+        ] {
+            let blocker = Blocker::new(&format!("||cdn.*.example^${options}"));
+            for (page, listed) in [
+                ("news.example", true),
+                ("www.news.example", true),
+                ("pay.news.example", false),
+                ("checkout.pay.news.example", false),
+                ("othernews.example", false),
+                ("mail.google.com", false),
+            ] {
+                let source = format!("https://{page}/");
+                let url = "https://cdn.shop.example/app.js";
+                let mime = "application/javascript";
+                for kind in ["script", "xmlhttprequest"] {
+                    let applies = listed && kind == "script";
+                    assert_eq!(
+                        blocker.body_filter_applies(url, &source, kind, "GET", 200, mime, ""),
+                        applies,
+                        "{options} {page} {kind}"
+                    );
+                    let body = blocker.filter_body(
+                        url,
+                        &source,
+                        kind,
+                        "GET",
+                        mime,
+                        b"init(a,b);init(a,b)",
+                    );
+                    assert_eq!(
+                        body.as_deref(),
+                        applies.then_some(b"safe(a,b);safe(a,b)".as_slice()),
+                        "{options} {page} {kind}"
+                    );
+                }
+            }
         }
     }
 

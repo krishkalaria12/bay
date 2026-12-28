@@ -186,7 +186,7 @@ export async function feedback(request: Request, env: Env): Promise<Response> {
   try {
     if (path === "/api/feedback" && request.method === "POST") return await create(request, env);
     const route = /^\/api\/feedback\/(FB-[0-9A-F]{16})\/(?:complete|files\/([^/]+))$/.exec(path);
-    if (!route) return fail(404, "not_found", "Unknown feedback route.");
+    if (!route?.[1]) return fail(404, "not_found", "Unknown feedback route.");
     const [, id, file] = route;
     if (request.method !== (file ? "PUT" : "POST")) return fail(405, "method", "Incorrect method.");
     const token = /^Bearer ([0-9a-f-]{72})$/.exec(request.headers.get("authorization") ?? "")?.[1];
@@ -194,7 +194,8 @@ export async function feedback(request: Request, env: Env): Promise<Response> {
     const row = await env.DB.prepare("SELECT * FROM feedback WHERE id=?").bind(id).first<Report>();
     if (!row || !timingSafeEqual(digest(token), Buffer.from(row.token_hash, "hex"))) return fail(403, "forbidden", "Invalid upload token.");
     if (Date.now() >= row.created_at + day) return fail(410, "expired", "The upload token expired.");
-    const files: Attachment[] = JSON.parse(row.attachments);
+    const files = attachments(JSON.parse(row.attachments));
+    if (!files) return unavailable();
     if (!file) return await complete(env, row, files, (request.headers.get("X-Bay-Key") ?? "").replace(/-v1$/, ""));
     if (row.completed_at !== null) return fail(409, "completed", "This report is complete.");
     const declared = files.find((f) => f.name === file);

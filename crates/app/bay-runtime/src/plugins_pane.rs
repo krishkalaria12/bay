@@ -1,6 +1,7 @@
 //! What a plugin may do and adds, as sentences for the person (lib/plugins/pluginActions.ts pluginSummary): Settings ›
 //! Plugins' details and Add Plugin…'s question.
 
+use bay_plugins::styles::StyleProperty;
 use serde_json::Value;
 
 fn count(n: usize, one: &str) -> String {
@@ -11,12 +12,30 @@ fn count(n: usize, one: &str) -> String {
     }
 }
 
+fn style_access(property: StyleProperty) -> String {
+    format!(
+        "Change how Bay draws: {}",
+        crate::mods::property_name(property)
+    )
+}
+
 /// What a plugin may do and adds, as sentences for the person (pluginSummary).
 pub fn summary(manifest: &Value) -> Vec<String> {
     let list = |v: Option<&Value>| v.and_then(Value::as_array).map_or(0, Vec::len);
     let permissions = manifest.get("permissions");
     let contributes = manifest.get("contributes");
     let mut lines = Vec::new();
+    if let Some(styles) = contributes.and_then(|c| c.get("styles")) {
+        return StyleProperty::ALL
+            .iter()
+            .filter(|p| {
+                styles
+                    .get(p.target())
+                    .is_some_and(|t| t.get(p.name()).is_some())
+            })
+            .map(|p| style_access(*p))
+            .collect();
+    }
     if manifest.get("manifestVersion").and_then(Value::as_u64) == Some(2) {
         lines.push("Run JavaScript in a separate plugin process".into());
         if let Some(capabilities) = manifest.get("capabilities").and_then(Value::as_array) {
@@ -119,6 +138,10 @@ pub fn access_line(claim: &str) -> String {
             _=>{}
         }
         return format!("{}: {scope}", capability.kind.description());
+    }
+    if let Some(path) = claim.strip_prefix(bay_plugins::grants::STYLE_CLAIM) {
+        let known = StyleProperty::ALL.iter().find(|p| p.path() == path);
+        return known.map_or_else(|| format!("Change {path}"), |p| style_access(*p));
     }
     if claim == "v1.tabs" {
         return "See the command page’s address and title".into();
@@ -404,6 +427,21 @@ mod tests {
         ] {
             assert!(lines.contains(effect), "{lines}");
         }
+    }
+
+    #[test]
+    fn a_mod_says_what_it_draws_and_never_that_it_runs() {
+        let lines = summary(
+            &serde_json::json!({"manifestVersion":2,"kind":"mod","capabilities":[],
+            "contributes":{"styles":{"sidebar.tab":{"radius":4},"sidebar.essential":{"iconSize":"large"}}}}),
+        );
+        assert_eq!(
+            lines,
+            [
+                "Change how Bay draws: Sidebar row corners",
+                "Change how Bay draws: Pinned tile icons",
+            ]
+        );
     }
 
     #[test]

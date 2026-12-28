@@ -259,6 +259,9 @@ pub fn page_event(
             if *live {
                 hit("fullscreen_returned_live");
             }
+            if payload["pipClosedBeforeFocus"] == true {
+                hit("fullscreen_pip_closed_before_focus");
+            }
         }
         PageEvent::PeekLink { .. } => hit("peeks_opened"),
         PageEvent::SplitLink(_) => hit("split_links_opened"),

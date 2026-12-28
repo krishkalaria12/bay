@@ -113,7 +113,7 @@ function Note({
 
   return (
     <div style={{ position: "absolute", left, top, transform: `scale(${pop})`, transformOrigin: "left bottom" }}>
-      <Sticky tilt={tilt} color={color} style={{ width, fontSize: 40 }}>
+      <Sticky tilt={tilt} {...(color === undefined ? {} : { color })} style={{ width, fontSize: 40 }}>
         {children}
       </Sticky>
     </div>

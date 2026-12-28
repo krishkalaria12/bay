@@ -623,6 +623,47 @@ mod tests {
     }
 
     #[test]
+    fn a_batched_completion_timer_only_removes_items_still_on_the_original_departure() {
+        // 40ff794ee. A single timer can cover items that stayed gone, came back,
+        // or came back and left again, even within the same clock tick.
+        let ids = ["a", "b", "c", "d"].map(String::from);
+        let gone = ids
+            .iter()
+            .map(|id| (id.clone(), CompletionState::Merged))
+            .collect();
+        let rows = |mask: usize| {
+            ids.iter()
+                .enumerate()
+                .filter(|(i, _)| mask & (1 << i) != 0)
+                .map(|(_, name)| item(name))
+                .collect::<Vec<_>>()
+        };
+        for returned in 0..16 {
+            for staying in 0..16 {
+                if staying & returned != staying {
+                    continue;
+                }
+                let (mut s, folder) = state();
+                let fetch = |s: &mut LiveState, mask| {
+                    s.apply_fetch(&folder, rows(mask), &gone, 10, &HashSet::new());
+                };
+                fetch(&mut s, 15);
+                fetch(&mut s, 0);
+                let first = s.completion_tickets(&folder, &ids);
+                assert_eq!(first.len(), ids.len());
+                fetch(&mut s, returned);
+                fetch(&mut s, staying);
+                s.finish_completing_tickets(&folder, &first);
+                let case = format!("returned={returned:04b} staying={staying:04b}");
+                assert_eq!(s.items_of(&folder), rows(returned), "{case}");
+                let next = s.completion_tickets(&folder, &ids);
+                s.finish_completing_tickets(&folder, &next);
+                assert_eq!(s.items_of(&folder), rows(staying), "{case}");
+            }
+        }
+    }
+
+    #[test]
     fn the_first_fetch_is_read_and_later_ones_are_new() {
         let (mut s, id) = state();
         s.apply_fetch(&id, vec![item("a")], &BTreeMap::new(), 10, &HashSet::new());

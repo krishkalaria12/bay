@@ -77,6 +77,9 @@ fn activate(prepared: Prepared, decision: ReviewDecision, cx: &mut App) {
 }
 
 pub(super) fn review(prepared: Prepared, cx: &mut App) {
+    if prepared.manifest().is_mod() {
+        return super::mods::begin(prepared, cx);
+    }
     let update = prepared.baseline().is_some();
     let signed = prepared.source().starts_with("release:");
     if signed && update && !prepared.diff().requires_review() {

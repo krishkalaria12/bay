@@ -11,7 +11,7 @@ const binary = binaryOf(bundle);
 if (!binary.startsWith(resolve("target") + "/") || !existsSync(binary) || !existsSync(cli))
   throw Error("Build Bay GPUI and bay-cli under target before running the plugin suite.");
 
-for (const name of ["distribution", "views", "browser", "capabilities", "legacy", "showcase"]) {
+for (const name of ["distribution", "views", "browser", "capabilities", "legacy", "mods", "showcase"]) {
   const script = name === "showcase" ? "showcase-plugins.mjs" : "test-plugin-" + name + ".mjs";
   console.log("\nRunning", name);
   execFileSync(process.execPath, [join("scripts/gpui", script), name === "distribution" ? binary : bundle, cli], { stdio: "inherit" });

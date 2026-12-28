@@ -164,6 +164,11 @@ bay-app, bay-library and bay-platform also exercise engine-free modules directly
 - **bay-plugins-ui** owns the desktop plugin service, installation prompts, Settings pane, recovery,
   toolbar, sidebar and native layouts. It coordinates plugin events and requests using the process
   and resource services in bay-runtime. The runtime's `plugin_page` validates page targets and sessions.
+- Mods are plugin packages without a script. **bay-plugins** checks their styles, `bay_runtime::mods` works out which mod
+  decides each one, and the plugin service holds the finished `SidebarLook` per window. Sidebar rows read that value and
+  never a package or a file. A mod's font and colors go to `bay_theme::set_window_styles`, where every theme key is made,
+  and each window gives its text its font with `bay_widgets::fonts::follow` as it draws. The order is in
+  `plugin-mods.json`, apart from `plugins.json`.
 - **bay-app** implements `PluginHost` on `ShellHost` in `src/plugin_host.rs`. It supplies window handles,
   live pages and native surfaces, applies browser mutations and routes external links. The command bar
   requests plugin suggestions through `CommandBarHost` and checks the provider generation before showing results.

@@ -347,10 +347,11 @@ pub(super) fn space_details(
                 })
                 .child(div().size_full().rounded_full().bg(color(swatch)))
         });
-    let clean_up = match profile.clean_up_after_hours {
-        None => "app".to_owned(),
-        Some(None) => "never".to_owned(),
-        Some(Some(h)) => format!("{}", h.0),
+    use bay_state::store::CleanupPolicy;
+    let clean_up = match profile.cleanup_policy() {
+        CleanupPolicy::Inherit => "app".to_owned(),
+        CleanupPolicy::Never => "never".to_owned(),
+        CleanupPolicy::AfterHours(h) => h.get().to_string(),
     };
     let name_field = view
         .space_name
@@ -528,9 +529,12 @@ pub(super) fn space_details(
                     &clean_up,
                     move |v, cx| {
                         let hours = match v {
-                            "app" => None,
-                            "never" => Some(None),
-                            n => n.parse::<f64>().ok().map(Some),
+                            "app" => Some(CleanupPolicy::Inherit),
+                            "never" => Some(CleanupPolicy::Never),
+                            n => n
+                                .parse()
+                                .ok()
+                                .and_then(|h| CleanupPolicy::after_hours(h).ok()),
                         };
                         let space = space.clone();
                         host.edit(cx, |b| {

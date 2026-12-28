@@ -55,10 +55,7 @@ fn chromium_private_downloads_keep_their_owner_and_cancel_through_the_original_m
     pages.apply(
         &mut b,
         &tab,
-        PageEvent::Ready {
-            browser_id: 1,
-            chrome_tab: 47,
-        },
+        PageEvent::parse("ready", &json!({"browserId":1,"tabId":47})).unwrap(),
         false,
     );
     let mut report = json!({"id":"private-file", "sourceTabId":47, "offTheRecord":true, "url":"https://private.example/file.zip", "state":"downloading"});
@@ -280,6 +277,58 @@ fn clearing_takes_only_what_the_search_found_and_undo_puts_it_back() {
     assert_eq!(clear_label(" ", 4), "Clear Downloads");
     assert_eq!(clear_label("report", 1), "Clear 1 Result");
     assert_eq!(clear_label("report", 2), "Clear 2 Results");
+}
+
+#[test]
+fn filtered_clear_and_undo_are_scoped_to_the_requesting_window() {
+    // 32aa7a7d4. Vary the matching subset independently of ownership and download state.
+    use bay_runtime::downloads::matches;
+    use bay_state::{
+        Browser,
+        store::{CreateWindow, resolve_typed},
+    };
+
+    for mask in 0..64 {
+        for clearing_private in [false, true] {
+            let mut b = Browser::new(resolve_typed, || 100.);
+            let normal = b.create_window(CreateWindow::default());
+            let private = b.create_window(CreateWindow {
+                incognito: true,
+                ..Default::default()
+            });
+            let owner = b.engine_profile(&b.windows[&private].space_id);
+            let window = if clearing_private { &private } else { &normal };
+            let mut kept = Vec::new();
+            for i in 0..6 {
+                let is_private = i % 2 == 1;
+                let hit = mask & (1 << i) != 0;
+                let state = ["complete", "failed", "downloading"][i / 2];
+                let report = json!({
+                    "id": i.to_string(), "startTime": i, "state": state,
+                    "filename": if hit && i < 2 { "Report.pdf" } else { "file.pdf" },
+                    "url": if hit && i >= 2 { "https://example.test/report" } else { "https://example.test/" },
+                });
+                let profile = if is_private { &owner } else { "work" };
+                b.upsert_download(parse_download(&report, profile).unwrap());
+                if !hit || is_private != clearing_private || state == "downloading" {
+                    kept.insert(0, i.to_string());
+                }
+            }
+            let case = format!("matches={mask:06b} private={clearing_private}");
+            let original = b.downloads.clone();
+            assert_eq!(original.len(), 6, "{case}");
+            let cleared = b.clear_downloads(window, |d| matches(d, "report"));
+            assert_eq!(cleared.count(), 6 - kept.len(), "{case}");
+            let remaining: Vec<_> = b.downloads.iter().map(|d| d.id.as_str()).collect();
+            assert_eq!(remaining, kept, "{case}");
+
+            let new = parse_download(&json!({"id": "later", "startTime": 10}), "work").unwrap();
+            b.upsert_download(new);
+            b.restore_downloads(window, cleared);
+            assert_eq!(b.downloads[0].id, "later", "{case}");
+            assert_eq!(b.downloads[1..], original, "{case}");
+        }
+    }
 }
 
 #[test]

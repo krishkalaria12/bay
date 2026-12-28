@@ -231,7 +231,7 @@
     },
     "usage_counts": {
       "group": "Usage",
-      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Open Search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library (including how many took less than half the sidebar width), interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture and whether a frame or the live video was available during the switch. How often you press the skip buttons in Picture in Picture. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out.",
+      "line": "How often you accept or dismiss command bar completions, open past searches, switch to existing tabs from the New Tab panel, search the web from Search Tabs and choose each result type and position range (0, 1–2, 3–5 or 6+), and how often suggestions from a site or plugin don’t load. Counts of Open Search activations on Linux’s New Tab page, Chromium sibling tabs grouped into existing windows or opening new windows, outdated favicon replies ignored, bookmark cache saves queued behind an earlier save, repaired Dock pins, Dock window selections and requests to show all windows, top-edge window move requests, window caption button clicks, times the hidden window buttons were shown, retries and engine switches requested after HTTP 403 responses, Open Tabs menu entries, favicons shown and tab selections, tabs left to load later when one action opens many, tabs (including how many you reopen with Undo), spaces, shared Favorites, windows, sidebar toggles, swipes into and out of the Library (including how many took less than half the sidebar width), interrupted space swipes, background pages warmed for space swipes, download animations, actions on a download from its quick panel, the Library or the sidebar, tabs put away with Clear, Clear animations, commands, media, tools, settings, extensions and other browser features, including how many feeds you subscribe to. Counts of session saves that failed and that later succeeded. How many downloads you had removed from the list the browser engine still reported. Counts of Library and Boosts saves that failed and that later succeeded, of passwords in an imported file that couldn't be saved, and of password edits and deletions that failed, never which sites or names. Counts of fullscreen returns after Picture in Picture, whether the video window closed before the player regained focus, and whether a frame or the live video was available during the switch. How often you press the skip buttons in Picture in Picture. No images are sent. How many tours of the window were finished or skipped. How often you reach the sidebar or top tabs with the keyboard and open, fold, mute or close tabs there, and resize split panes with the keyboard or even them out. How many mod previews you open, apply and cancel, how often two mods set the same style, how often you turn all mods off, and how often Bay went back to its own styling because the saved list of mods couldn’t be read or a mod’s files had changed. Never which mods.",
       "fields": {
         "period_minutes": "number",
         "session_saves_failed": "number",
@@ -319,6 +319,12 @@
         "peeks_opened": "number",
         "split_links_opened": "number",
         "plugins_opened": "number",
+        "mods_previewed": "number",
+        "mods_applied": "number",
+        "mods_cancelled": "number",
+        "mods_conflicts_shown": "number",
+        "mods_reset": "number",
+        "mods_recovered": "number",
         "translate_opened": "number",
         "sync_opened": "number",
         "updates_checked": "number",
@@ -347,6 +353,7 @@
         "fullscreen_pip_with_frame": "number",
         "fullscreen_pip_without_frame": "number",
         "fullscreen_returned_live": "number",
+        "fullscreen_pip_closed_before_focus": "number",
         "command_bar_new_tab_switches": "number",
         "command_bar_suggestions_failed": "number",
         "command_bar_tabs_searched_web": "number",
@@ -369,12 +376,13 @@
     },
     "settings_snapshot": {
       "group": "Usage",
-      "line": "Daily counts of spaces, windows and tabs, excluding private windows and Peek. Bay reports whether you use one window per space, hide the window controls bar or show reading progress in the sidebar. It also reports your choice of Solid or Glass and whether platform support or an accessibility setting prevents Glass from showing.",
+      "line": "Daily counts of spaces, windows and tabs, excluding private windows and Peek. Bay reports whether you use one window per space, hide the window controls bar or show reading progress in the sidebar. It also reports your choice of Solid or Glass and whether platform support or an accessibility setting prevents Glass from showing. For the interface font it reports only whether you kept the system’s, chose one of its other styles or chose another font, never which.",
       "fields": {
         "setting_spaces": "number",
         "setting_windows": "number",
         "setting_tabs": "number",
         "setting_glass": ["solid", "glass", "unsupported", "accessibility"],
+        "setting_font": ["system", "rounded", "serif", "mono", "other"],
         "setting_one_window_per_space": "boolean",
         "setting_window_controls_hidden": "boolean",
         "setting_sidebar_reading_progress": "boolean"

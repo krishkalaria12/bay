@@ -35,7 +35,20 @@ fn created(ops: &[PageOp]) -> Vec<(String, Option<String>)> {
 }
 
 fn event(name: &str, payload: serde_json::Value) -> PageEvent {
-    PageEvent::parse(name, &payload)
+    if name == "navigation" {
+        let mut report = navigation_report();
+        report
+            .as_object_mut()
+            .unwrap()
+            .extend(payload.as_object().unwrap().clone());
+        return PageEvent::parse(name, &report).unwrap();
+    }
+    PageEvent::parse(name, &payload).unwrap()
+}
+
+fn navigation_report() -> serde_json::Value {
+    json!({"url":"","title":"","canGoBack":false,"canGoForward":false,
+        "isLoading":false,"networkAuthentication":false,"themeColor":null})
 }
 
 #[test]
@@ -164,7 +177,7 @@ fn a_discarded_tab_keeps_its_icon_through_restore_without_loading() {
     assert_eq!(restored.tabs[&tab].favicon.as_deref(), Some(icon));
     assert!(!restored.tabs[&tab].wants_page());
 
-    assert!(life.accept_page_event(&tab, &event("ready", json!({}))));
+    assert!(life.accept_page_event(&tab, &event("ready", json!({"browserId":1,"tabId":1}))));
     assert!(life.accept_page_event(&tab, &PageEvent::Favicon(String::new())));
 }
 
@@ -1185,4 +1198,81 @@ fn a_tab_out_of_the_page_says_which_way() {
         let event = event("tabOut", json!({ "backwards": backwards }));
         assert!(matches!(event, PageEvent::TabOut { backwards: to } if to == backwards));
     }
+}
+
+#[test]
+fn navigation_requires_host_fields_but_accepts_crash_recovery_and_host_extensions() {
+    let mut report = navigation_report();
+    for key in report.as_object().unwrap().keys() {
+        let mut incomplete = report.clone();
+        incomplete.as_object_mut().unwrap().remove(key);
+        assert!(
+            PageEvent::parse("navigation", &incomplete).is_none(),
+            "{key}"
+        );
+    }
+    report["isLoading"] = json!(true);
+    assert!(
+        matches!(PageEvent::parse("navigation", &report), Some(PageEvent::Navigation(n)) if n.url.is_empty() && n.is_loading && n.theme_color.is_none())
+    );
+    report["committedUrl"] = json!("https://webkit.example/");
+    report["themeColor"] = json!("#112233");
+    assert!(
+        matches!(PageEvent::parse("navigation", &report), Some(PageEvent::Navigation(n)) if n.committed_url == "https://webkit.example/" && n.theme_color.as_deref() == Some("#112233"))
+    );
+}
+
+#[test]
+fn invalid_reports_leave_navigation_and_native_ids_intact() {
+    let mut b = browser();
+    let (_, tab) = window(&mut b, "https://a.example/");
+    let mut pages = Pages::default();
+    pages.plan(&b, false, &|_| true);
+    let mut report = navigation_report();
+    report["url"] = json!("https://a.example/next");
+    report["isLoading"] = json!(true);
+    report["documentEpoch"] = json!(2);
+    report["audible"] = json!(false);
+    pages.apply(
+        &mut b,
+        &tab,
+        PageEvent::parse("navigation", &report).unwrap(),
+        false,
+    );
+    for (browser, chrome) in [(-1001, 0), (7, 7), (4, 47)] {
+        pages.apply(
+            &mut b,
+            &tab,
+            event("ready", json!({"browserId":browser,"tabId":chrome})),
+            false,
+        );
+        assert_eq!(pages.facts(&tab).browser_id, browser);
+        assert_eq!(pages.facts(&tab).chrome_tab, chrome);
+    }
+    report["documentEpoch"] = json!("2");
+    let mut reject = |name, data: serde_json::Value| {
+        if let Some(event) = PageEvent::parse(name, &data) {
+            pages.apply(&mut b, &tab, event, false);
+            panic!("accepted {data}");
+        }
+    };
+    reject("navigation", report);
+    for data in [
+        json!({"browserId":4}),
+        json!({"tabId":47}),
+        json!({"browserId":4.5,"tabId":47}),
+        json!({"browserId":4,"tabId":47.5}),
+        json!({"browserId":2147483648_i64,"tabId":47}),
+        json!({"browserId":4,"tabId":u64::MAX}),
+        json!({"browserId":0,"tabId":47}),
+        json!({"browserId":4,"tabId":0}),
+        json!({"browserId":-1001,"tabId":47}),
+        json!({"browserId":4,"tabId":-1}),
+    ] {
+        reject("ready", data);
+    }
+    assert_eq!(b.tabs[&tab].url, "https://a.example/next");
+    assert!(b.live[&tab].is_loading);
+    assert_eq!(pages.facts(&tab).browser_id, 4);
+    assert_eq!(pages.facts(&tab).chrome_tab, 47);
 }

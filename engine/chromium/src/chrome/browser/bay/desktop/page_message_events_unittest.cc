@@ -115,13 +115,20 @@ TEST_F(PageMessageEventsTest, SubframesCannotSetTopPageSelectionOrCaptureState) 
 }
 
 TEST_F(PageMessageEventsTest, PageInteractionsOnlyComeFromTheMainFrame) {
-  constexpr char stroke[] = R"({"epoch":8,"phase":"end","dx":-92})";
+  constexpr char stroke[] = R"({"epoch":7,"phase":"end","dx":-95,"left":95,"right":0,"vertical":0})";
   Post("pageInteractions", stroke, Child());
   EXPECT_TRUE(events_.empty());
   Post("pageInteractions", stroke);
   ASSERT_EQ(events_.size(), 1u);
   EXPECT_EQ(*events_[0].second.FindString("kind"), "pageInteractions");
-  EXPECT_EQ(events_[0].second.FindDict("data")->FindInt("dx"), -92);
+  const auto* data = events_[0].second.FindDict("data");
+  ASSERT_TRUE(data);
+  EXPECT_EQ(data->FindInt("epoch"), 7);
+  EXPECT_EQ(*data->FindString("phase"), "end");
+  EXPECT_EQ(data->FindInt("dx"), -95);
+  EXPECT_EQ(data->FindInt("left"), 95);
+  EXPECT_EQ(data->FindInt("right"), 0);
+  EXPECT_EQ(data->FindInt("vertical"), 0);
 }
 
 TEST_F(PageMessageEventsTest, ReadingProgressOnlyComesFromTheMainFrame) {
