@@ -31,6 +31,31 @@ pub struct ListedRemoval {
     taken: Mutex<Option<Taken>>,
 }
 
+impl ListedRemoval {
+    pub(super) fn include_synced(&self, entries: &[super::model::SyncedVisit], removed: &[String]) {
+        let mut taken = self
+            .taken
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some(Taken::History(_, gone, _, overlap)) = taken.as_mut() {
+            for url in removed {
+                overlap.remove(url);
+            }
+            for entry in gone {
+                if let Some(remote) = entries
+                    .iter()
+                    .find(|remote| remote.url == entry.url && remote.last_visit >= entry.last_visit)
+                {
+                    overlap.insert(
+                        entry.url.clone(),
+                        remote.visits.clamp(0, entry.visits.max(0)),
+                    );
+                }
+            }
+        }
+    }
+}
+
 #[uniffi::export]
 impl ListedRemoval {
     /// How many rows it took. A folder counts once.
@@ -48,33 +73,38 @@ impl BrowserStore {
         space_id: String,
         ids: Vec<String>,
     ) -> Option<Arc<ListedRemoval>> {
-        let mut taken = None;
-        let mut era = 0;
-        self.edit_in_era(|data, now| {
-            era = now;
-            taken = Taken::take(data, kind, &space_id, &ids);
-            taken.is_some()
+        let mut removal = None;
+        self.edit_in_era(|data, era, pending| {
+            let Some(taken) = Taken::take(data, kind, &space_id, &ids) else {
+                return false;
+            };
+            let handle = Arc::new(ListedRemoval {
+                count: taken.count() as u32,
+                era,
+                taken: Mutex::new(Some(taken)),
+            });
+            if kind == ListedKind::History && space_id == super::model::PERSONAL_SPACE_ID {
+                pending.retain(|entry| entry.strong_count() > 0);
+                pending.push(Arc::downgrade(&handle));
+            }
+            removal = Some(handle);
+            true
         });
-        let taken = taken?;
-        Some(Arc::new(ListedRemoval {
-            count: taken.count() as u32,
-            era,
-            taken: Mutex::new(Some(taken)),
-        }))
+        removal
     }
 
     /// Puts the rows back in one change, each in its old place. False when nothing came back: it was undone before, its
     /// space is gone, or the list was cleared since.
     pub fn undo_removal(&self, removal: Arc<ListedRemoval>) -> bool {
-        let taken = removal
-            .taken
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .take();
-        let Some(taken) = taken else {
-            return false;
-        };
-        self.edit_in_era(|data, era| era == removal.era && taken.put_back(data))
+        self.edit_in_era(|data, era, _| {
+            era == removal.era
+                && removal
+                    .taken
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .take()
+                    .is_some_and(|taken| taken.put_back(data))
+        })
     }
 }
 
@@ -128,7 +158,12 @@ fn split<T>(
 }
 
 pub(crate) enum Taken {
-    History(String, Vec<HistoryEntry>, HashMap<String, usize>),
+    History(
+        String,
+        Vec<HistoryEntry>,
+        HashMap<String, usize>,
+        HashMap<String, i64>,
+    ),
     Downloads(Vec<DownloadItem>, HashMap<String, usize>),
     Archive(String, Vec<ArchivedTab>, HashMap<String, usize>),
     Bookmarks(String, Branches),
@@ -157,7 +192,7 @@ impl Taken {
                     |entry| &entry.url,
                     |entry| entry.space_id == space_id && ids.contains(entry.url.as_str()),
                 );
-                Self::History(space, gone, order)
+                Self::History(space, gone, order, HashMap::new())
             }
             ListedKind::Downloads => {
                 let (gone, order) = split(
@@ -185,7 +220,7 @@ impl Taken {
 
     fn count(&self) -> usize {
         match self {
-            Self::History(_, gone, _) => gone.len(),
+            Self::History(_, gone, _, _) => gone.len(),
             Self::Downloads(gone, _) => gone.len(),
             Self::Archive(_, gone, _) => gone.len(),
             Self::Bookmarks(_, branches) => branches.cuts.iter().map(|cut| cut.ids.len()).sum(),
@@ -196,8 +231,8 @@ impl Taken {
     pub(crate) fn put_back(self, data: &mut BrowserData) -> bool {
         let has_space = |data: &BrowserData, id: &str| data.spaces.iter().any(|s| s.id == id);
         match self {
-            Self::History(space, gone, order) => {
-                has_space(data, &space) && put_back_history(data, &space, gone, &order)
+            Self::History(space, gone, order, overlap) => {
+                has_space(data, &space) && put_back_history(data, &space, gone, &order, &overlap)
             }
             Self::Downloads(gone, order) => put_back_downloads(data, gone, &order),
             Self::Archive(space, gone, order) => {
@@ -219,6 +254,7 @@ fn put_back_history(
     space: &str,
     gone: Vec<HistoryEntry>,
     order: &HashMap<String, usize>,
+    overlap: &HashMap<String, i64>,
 ) -> bool {
     let before = data.history.clone();
     let (mut own, others): (Vec<_>, Vec<_>) = std::mem::take(&mut data.history)
@@ -226,15 +262,14 @@ fn put_back_history(
         .partition(|entry| entry.space_id == space);
     let mut back = Vec::new();
     for mut entry in gone {
-        // Visited again since: that visit joins the ones before it. A count above the old one came from another
-        // device, which counted them all.
+        // Add all local visits since removal. Peer totals were accounted for when applied.
         if let Some(at) = own.iter().position(|again| again.url == entry.url) {
             let again = own.remove(at);
-            entry.visits = if again.visits > entry.visits {
-                again.visits
-            } else {
-                entry.visits + again.visits
-            };
+            let counted = overlap.get(&entry.url).copied().unwrap_or_default();
+            entry.visits = entry
+                .visits
+                .saturating_sub(counted)
+                .saturating_add(again.visits);
             entry.last_visit = entry.last_visit.max(again.last_visit);
             entry.favicon = again.favicon.or(entry.favicon);
             if !again.title.is_empty() {
@@ -531,6 +566,43 @@ mod tests {
         assert_eq!(history(&store), before);
         assert_eq!(store.spaces()[0].color, SpaceColor::Red);
         assert!(!store.undo_removal(removal));
+    }
+
+    #[test]
+    fn undo_does_not_count_synced_visits_twice() {
+        let (_dir, store) = open();
+        let url = "https://a.example/";
+        visit(&store, url, 1);
+        let gone = store
+            .remove_listed(ListedKind::History, SPACE.into(), names(&[url]))
+            .unwrap();
+        store.dispatch(Action::SyncHistory {
+            entries: vec![crate::store::model::SyncedVisit {
+                url: url.into(),
+                title: "Peer".into(),
+                favicon: None,
+                visits: 3,
+                last_visit: 3,
+            }],
+            removed: vec![],
+        });
+        visit(&store, url, 4);
+        store.undo_removal(gone);
+        assert_eq!(history(&store)[0].visits, 4);
+    }
+
+    #[test]
+    fn undo_includes_all_later_local_visits() {
+        let (_dir, store) = open();
+        let url = "https://a.example/";
+        visit(&store, url, 1);
+        let gone = store
+            .remove_listed(ListedKind::History, SPACE.into(), names(&[url]))
+            .unwrap();
+        visit(&store, url, 2);
+        visit(&store, url, 3);
+        assert!(store.undo_removal(gone));
+        assert_eq!(history(&store)[0].visits, 3);
     }
 
     #[test]
@@ -841,4 +913,48 @@ mod tests {
         assert!(!store.undo_removal(removal));
         assert!(history(&store).is_empty());
     }
+}
+
+#[cfg(test)]
+#[test]
+fn cleared_history_cannot_be_undone_by_a_concurrent_removal() {
+    use super::Action;
+    use std::sync::Barrier;
+    let dir = tempfile::tempdir().unwrap();
+    let store = BrowserStore::open(dir.path().to_string_lossy().into(), "tab".into(), 1);
+    let start = Barrier::new(2);
+    let end = Barrier::new(2);
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            for _ in 0..10000 {
+                start.wait();
+                store.edit_for_good(|data| {
+                    data.history.clear();
+                    true
+                });
+                end.wait();
+            }
+        });
+        let mut restored = false;
+        for now in 1..=10000 {
+            store.dispatch(Action::Visit {
+                space_id: "personal".into(),
+                url: "https://a.example/".into(),
+                title: "A".into(),
+                favicon: None,
+                now,
+            });
+            start.wait();
+            let gone = store.remove_listed(
+                ListedKind::History,
+                "personal".into(),
+                vec!["https://a.example/".into()],
+            );
+            end.wait();
+            if let Some(gone) = gone {
+                restored |= store.undo_removal(gone);
+            }
+        }
+        assert!(!restored);
+    });
 }
