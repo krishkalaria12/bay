@@ -474,10 +474,24 @@ impl Client {
 
     pub fn documents(&self) -> (String, String) {
         let state = if let Some(future) = &self.future {
-            // Preserve unknown fields and future format. Only an explicit opt-out may override newer consent.
+            // Preserve unknown fields and future format. Only an explicit opt-out may override newer consent, and only
+            // a reset ID replaces the saved one.
             let mut original: Value = serde_json::from_str(future).unwrap_or_default();
-            if !self.saved.sharing && original["sharing"] == true {
+            let opted_out = !self.saved.sharing && original["sharing"] == true;
+            let reset = original["installId"].is_string()
+                && self.saved.install_id.is_some()
+                && original["installId"] != json!(self.saved.install_id);
+            if opted_out {
                 original["sharing"] = json!(false);
+            }
+            if reset {
+                original["installId"] = json!(self.saved.install_id);
+                // A report reference would join the old identity to the new one.
+                if original["watchReport"].is_string() {
+                    original["watchReport"] = Value::Null;
+                }
+            }
+            if opted_out || reset {
                 original.to_string()
             } else {
                 future.clone()
@@ -634,6 +648,25 @@ mod tests {
         let future =
             json!({"version":99,"installId":id(3),"sharing":true,"other":"value"}).to_string();
         assert_eq!(Client::read(Some(&future), None).documents().0, future);
+    }
+
+    #[test]
+    fn a_reset_id_survives_a_newer_versions_document() {
+        let future = json!({"version": 3, "sharing": true, "installId": id(2), "epoch": 7, "newer": {"kept": 1},
+            "watchReport": "FB-0123456789ABCDEF"});
+        let mut c = Client::read(Some(&future.to_string()), None);
+        assert_eq!(c.saved.install_id, Some(id(2)));
+        assert_eq!(c.documents().0, future.to_string());
+        c.reset_id(id(5), id(6), NOW);
+        let (state, queue) = c.documents();
+        let reopened = Client::read(Some(&state), Some(&queue));
+        assert_eq!(reopened.saved.install_id, Some(id(5)));
+        assert!(reopened.saved.sharing && reopened.saved.watch_report.is_none());
+        let state: Value = serde_json::from_str(&state).unwrap();
+        assert_eq!(
+            (&state["version"], &state["newer"]),
+            (&json!(3), &json!({"kept": 1}))
+        );
     }
 
     #[test]
