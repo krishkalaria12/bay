@@ -747,13 +747,12 @@ fn saving_controls(
     let id = view.id.clone();
     let action_shell = shell.clone();
     let action_window = id.clone();
-    div()
+    typed(div(), TextRole::Support)
         .h(px(WARNING_HEIGHT))
         .flex()
         .flex_col()
         .justify_center()
         .px(px(8.))
-        .text_size(px(12.))
         .text_color(ink(roles.text))
         .child(
             div()
