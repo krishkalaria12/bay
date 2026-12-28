@@ -75,6 +75,22 @@ pub fn button(host: impl FnOnce() -> Host, theme: &Theme, tab: &str) -> Option<A
     )
 }
 
+fn menu_is_current(
+    host: &Host,
+    tab: &str,
+    generation: Option<u64>,
+    window: &str,
+    url: &str,
+    cx: &App,
+) -> bool {
+    super::generation(tab) == generation
+        && host
+            .store(cx)
+            .tabs
+            .get(tab)
+            .is_some_and(|t| t.window_id == window && t.url == url)
+}
+
 fn menu(host: &Host, tab: &str, window: &gpui::Window, cx: &mut App) {
     let translated = super::state(tab).status != Status::Idle;
     let Some(t) = host.store(cx).tabs.get(tab) else {
@@ -118,17 +134,9 @@ fn menu(host: &Host, tab: &str, window: &gpui::Window, cx: &mut App) {
     origin.show(items, cx, move |answer, cx| {
         let Ok(choice) = answer else { return };
         let Some(host) = weak() else { return };
-        if super::generation(&tab) != generation {
+        if !menu_is_current(&host, &tab, generation, &window_id, &original_url, cx) {
             return;
         }
-        if !host
-            .store(cx)
-            .tabs
-            .get(&tab)
-            .is_some_and(|t| t.window_id == window_id && t.url == original_url)
-        {
-            return;
-        };
         let (host, tab) = (&host, tab.as_str());
         match choice.as_deref() {
             Some("toggle") => super::toggle(host, tab, cx),
@@ -154,17 +162,9 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
         let languages = bay_runtime::translate::language_options(&ids, super::language_name);
         cx.update(|cx| {
             let Some(host) = weak() else { return };
-            if super::generation(&tab) != generation {
+            if !menu_is_current(&host, &tab, generation, &window_id, &original_url, cx) {
                 return;
             }
-            if !host
-                .store(cx)
-                .tabs
-                .get(&tab)
-                .is_some_and(|t| t.window_id == window_id && t.url == original_url)
-            {
-                return;
-            };
             let target = super::state(&tab).target;
             let items: Vec<_> = languages
                 .into_iter()
@@ -176,15 +176,7 @@ fn choose(host: &Host, tab: &str, origin: bay_platform::menus::MenuParent, cx: &
             origin.show(items, cx, move |answer, cx| {
                 let Ok(Some(choice)) = answer else { return };
                 let Some(host) = weak() else { return };
-                if super::generation(&tab) != generation {
-                    return;
-                }
-                if host
-                    .store(cx)
-                    .tabs
-                    .get(&tab)
-                    .is_some_and(|t| t.window_id == window_id && t.url == original_url)
-                {
+                if menu_is_current(&host, &tab, generation, &window_id, &original_url, cx) {
                     super::translate(&host, &tab, &choice, cx);
                 }
             });
