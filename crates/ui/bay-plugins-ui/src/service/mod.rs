@@ -1301,7 +1301,7 @@ pub fn dev(request: &Value, cx: &mut App) {
         "safeMode" => recovery::set_safe_mode(request["on"].as_bool().unwrap_or(true), cx),
         "catalogInstall" => distribution::select(&id, false, cx),
         "dev" => told(distribution::request("dev", &json!({"path":text("path")}), cx).map(|_| ())),
-        "add" => add::add(std::path::Path::new(&text("path")), cx),
+        "add" => distribution::folder(std::path::Path::new(&text("path")), cx),
         "enable" => set_enabled(&id, request.get("on") != Some(&Value::Bool(false)), cx),
         "remove" => delete(&id, cx),
         "setting" => told(set_setting(

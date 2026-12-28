@@ -4,6 +4,8 @@ mod markdown;
 mod media;
 
 use crate::artwork;
+use bay_plugins::view::valid_input;
+use bay_runtime::plugin_viewport::contains as has_page;
 use bay_runtime::plugin_views::{Mount, RenderTimes};
 use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, motion, space};
@@ -97,10 +99,6 @@ fn children(node: &Value) -> &[Value] {
         .unwrap_or_default()
 }
 
-fn has_page(node: &Value) -> bool {
-    matches!(text(node, "type"), "web" | "viewport") || children(node).iter().any(has_page)
-}
-
 // SDK action IDs rotate on every mount. Using them as GPUI state keys would
 // discard drafts and keyboard focus when an unrelated control changes.
 fn identity(node: &Value, path: &str) -> String {
@@ -108,10 +106,6 @@ fn identity(node: &Value, path: &str) -> String {
         .as_str()
         .map(|k| format!("key/{k}"))
         .unwrap_or_else(|| path.to_owned())
-}
-
-fn valid_input(value: &str) -> bool {
-    value.len() <= bay_plugins::view::MAX_INPUT && !value.chars().any(char::is_control)
 }
 
 fn number(style: &Value, key: &str) -> Option<f32> {
@@ -637,22 +631,6 @@ mod tests {
         assert_eq!(key, identity(&input, "0/2"));
         input["key"] = json!("other-task");
         assert_ne!(key, identity(&input, "0/1"));
-    }
-
-    #[test]
-    fn submissions_match_protocol_for_multibyte_text_and_control_characters() {
-        let input = json!({"type":"input","label":"Draft","action":"submit"});
-        for s in [
-            "🦀".repeat(1024),
-            "🦀".repeat(1025),
-            "a\nb".to_owned(),
-            String::new(),
-        ] {
-            assert_eq!(
-                valid_input(&s),
-                bay_plugins::view::validate_event(&input, "submit", &json!(s))
-            );
-        }
     }
 
     #[test]
