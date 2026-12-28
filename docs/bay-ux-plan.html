@@ -747,8 +747,8 @@
           <path fill="url(#mist)" d="M0 0h520v260H0z" />
         </svg>
         <figcaption>
-          <h2>25 tabs out of reach</h2>
-          <p>In a 125-tab test, Restore All recovered 100 after automatic cleanup. Undo brought back all 125 after a manual Clear.</p>
+          <h2>Audit · 25 tabs out of reach</h2>
+          <p>Before the fix, Restore All recovered 100 of 125 tabs after automatic cleanup. Undo brought back all 125 after a manual Clear.</p>
           <div class="graph">
             <div class="result">
               Restore All<span class="track" aria-hidden="true"
@@ -767,7 +767,8 @@
         </figcaption>
       </figure>
       <p class="notes">
-        <strong>First release goal</strong> &nbsp;Restore the last cleanup in full, in the right Space, even after restart.
+        <strong>On this branch</strong> &nbsp;Bay keeps the latest cleanup batch for each Space intact across restarts. The regression tests cover 99, 100, 101,
+        125 and 500 tabs.
         <a href="#evidence">See the test cases</a>
       </p>
       <div id="tools" hidden>
@@ -1787,7 +1788,36 @@
           These are proposed releases. Small means a localized edit and focused tests. Medium spans a workflow or multiple clients. Large changes storage, the
           engine or shared interface behavior. The estimates describe scope, with no dates or staffing commitments.
         </p>
-        <h3 id="evidence">What the cleanup test established</h3>
+        <h3>What changed on this branch</h3>
+        <ul>
+          <li>
+            <strong>01–19 · Recovery.</strong> Automatic cleanup checks the full address, age, selection and live activity. A failed save leaves tabs in place.
+            Try restoring one item, restarting and restoring the remaining batch. The CLI runs <code>workspace.cleanUp</code> separately from an atomic
+            <code>apply</code> so live checks can finish.
+          </li>
+          <li>
+            <strong>20–23 · Measurement.</strong> Selection feedback and page readiness have separate timers. Page readiness uses renderer frames as an
+            estimate. Run the <a href="../scripts/benchmarks/foreground/README.md">desktop benchmark</a> on the same hardware and power setting before comparing
+            builds.
+          </li>
+          <li>
+            <strong>24–36 · Navigation.</strong> Try Search Tabs across Spaces, F6 in a split window and a synced page that is already open locally. Relink the
+            Space while the handoff menu is open to check that the previous choice expires.
+          </li>
+          <li>
+            <strong>37–42 · First use.</strong> Test one change per launch with <code>BAY_QUICK_START=1</code>, <code>BAY_TIDY_PREVIEW=1</code> or
+            <code>BAY_RETURN_ROW=1</code>. These experiments start disabled.
+          </li>
+          <li>
+            <strong>43–47 · Desktop controls.</strong> Check Peek, split panes, translated controls and independent interface scaling. The temporary site repair
+            requires an updated Chromium build. Older engines hide the action.
+          </li>
+          <li>
+            <strong>48–49 · Study pending.</strong> The <a href="../scripts/benchmarks/foreground/ux-study.mjs">study tool</a> supplies prompts and analyzes
+            anonymous responses. Task success and first-week return require consenting participants. No participant results are included.
+          </li>
+        </ul>
+        <h3 id="evidence">What the original cleanup test established</h3>
         <p>
           Use a fixed clock, a new in-memory desktop store and the default 12-hour setting. Keep one foreground tab and call
           <code>clean_up_inactive_tabs()</code> directly. Repeat each case in a clean session.
