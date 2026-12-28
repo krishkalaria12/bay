@@ -1053,11 +1053,8 @@ impl HeaderCheck {
             }
             return self.not;
         };
-        if matches!(self.value, ValueCheck::Empty) {
-            return true;
-        }
         let matched = match &self.value {
-            ValueCheck::Empty => true,
+            ValueCheck::Empty => return true,
             ValueCheck::Literal(literal) => value.to_ascii_lowercase().contains(literal),
             ValueCheck::Regex(re) => match re.try_is_match(value) {
                 Some(matched) => matched,
