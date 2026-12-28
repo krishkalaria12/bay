@@ -225,7 +225,6 @@ extern "C" void bay_shell_set_window_handler(BayWindowEvent handler) {
   };
 }
 
-// Open File… (⌘O): the files chosen, as a JSON array of file:// addresses ("[]" when cancelled). Modal; main thread.
 // The app's standard About panel.
 extern "C" void bay_shell_about_panel(void) {
   [NSApp orderFrontStandardAboutPanel:nil];
@@ -500,7 +499,6 @@ extern "C" void bay_shell_window_place(void *pointer, bool has_frame, double x, 
   gLastPlaced = window;
 }
 
-// Held clear until its content has drawn (Windows.swift holdUntilContent), then shown.
 // The window's frame in screen points from the bottom-left: x, y, width, height.
 extern "C" void bay_shell_window_frame(void *pointer, double *out) {
   NSRect frame = Object<NSWindow>(pointer).frame;
@@ -1435,8 +1433,6 @@ extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(v
   }];
 }
 
-// A GET with no cookies or cache kept (an engine's suggestions): the body as text to `done` on the main thread, or NULL
-// when the request failed or didn't answer 2xx.
 // Clears the profile's data of `types` ("history", "siteData", "cache"; a JSON array) since `since_ms` (0: all time).
 // `done` runs on the main thread once the engine says it's done, with the types it couldn't clear (a JSON array), or
 // NULL when it has no such profile to clear.

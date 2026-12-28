@@ -570,7 +570,6 @@ pub fn confirm(
     (ok, suppressed)
 }
 
-/// Open File…: the files the person chose, as file:// addresses (none when cancelled).
 /// The app's About panel.
 pub fn about_panel() {
     // SAFETY: main thread.
@@ -874,7 +873,6 @@ impl ChromeWindow {
         unsafe { bay_shell_window_simulate_keys(self.0.as_ptr(), steps.as_ptr()) }
     }
 
-    /// The window's opacity: a new one is held clear until its content has drawn.
     /// The window's frame on screen (points from the bottom-left): x, y, width, height.
     pub fn frame(&self) -> WindowFrame {
         let mut out = [0.; 4];
@@ -1314,7 +1312,6 @@ pub unsafe fn simulate_mouse_in_view(view: *mut c_void, steps: &str) {
     unsafe { bay_shell_window_simulate_mouse(view, steps.as_ptr()) }
 }
 
-/// The app's appearance: "light", "dark", or "auto" (the Mac's).
 /// A trackpad tap (NNSwipe performHaptic): "alignment", "levelChange", else generic.
 pub fn haptic(pattern: &str) {
     let pattern = c(pattern);

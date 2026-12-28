@@ -178,11 +178,6 @@ class DiaAppleEvents: DiaScriptingSource {
     self.timeout = timeout
   }
 
-  init(processIdentifier: pid_t, timeout: TimeInterval = 10) {
-    target = NSAppleEventDescriptor(processIdentifier: processIdentifier)
-    self.timeout = timeout
-  }
-
   func windows() throws -> [DiaScript.Window] {
     var attempt = 0
     while true {
