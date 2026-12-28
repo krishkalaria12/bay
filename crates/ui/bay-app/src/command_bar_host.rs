@@ -1,6 +1,6 @@
 //! Browser commands, plugins and engine state used by the palette.
 use crate::host::ShellHost;
-use bay_command_bar::{CommandBarHost, RowKind};
+use bay_command_bar::{CommandBarHost, LinkedTab, RowKind};
 use bay_runtime::bar_actions::{BarAction, addons};
 use bay_runtime::command_bar::handoff::Outcome;
 use gpui::App;
@@ -48,23 +48,19 @@ impl CommandBarHost for ShellHost {
         crate::sync::revision()
     }
 
-    fn synced_start(
-        &self,
-        window: &str,
-        cx: &App,
-    ) -> Option<(Vec<bay_core::sync::tab_search::SyncedTabMatch>, bool)> {
+    fn synced_start(&self, window: &str, cx: &App) -> Option<(Vec<LinkedTab>, bool)> {
         let shell = self.0.read(cx);
         let w = shell.store.windows.get(window).filter(|w| !w.incognito)?;
         let now = shell.store.now() as i64;
         crate::sync::with_ui(|sync| {
-            let devices = crate::sync::menu::available(sync, &w.space_id)?;
+            let (devices, sync_id) = crate::sync::menu::available(sync, &w.space_id)?;
             let (mut tabs, more) =
                 bay_core::sync::tab_search::start_preview(devices, now, shell.reading.enabled());
             for tab in &mut tabs {
                 tab.space_id.clone_from(&w.space_id);
                 tab.offline = sync.status == bay_sync_engine::SyncStatus::Offline;
             }
-            Some((tabs, more))
+            Some((LinkedTab::bind(tabs, sync_id), more))
         })?
     }
 
@@ -101,12 +97,7 @@ impl CommandBarHost for ShellHost {
         });
     }
 
-    fn synced_tabs(
-        &self,
-        window: &str,
-        query: &str,
-        cx: &App,
-    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch> {
+    fn synced_tabs(&self, window: &str, query: &str, cx: &App) -> Vec<LinkedTab> {
         let shell = self.0.read(cx);
         let Some(window) = shell
             .store
@@ -120,17 +111,18 @@ impl CommandBarHost for ShellHost {
         let reading_enabled = shell.reading.enabled();
         let space_id = window.space_id.as_str();
         crate::sync::with_ui(|sync| {
-            let Some(tabs) = crate::sync::menu::available(sync, space_id) else {
+            let Some((tabs, sync_id)) = crate::sync::menu::available(sync, space_id) else {
                 return Vec::new();
             };
-            bay_core::sync::tab_search::space_matches(
+            let pages = bay_core::sync::tab_search::space_matches(
                 tabs,
                 space_id,
                 query,
                 now,
                 reading_enabled,
                 sync.status == bay_sync_engine::SyncStatus::Offline,
-            )
+            );
+            LinkedTab::bind(pages, sync_id)
         })
         .unwrap_or_default()
     }

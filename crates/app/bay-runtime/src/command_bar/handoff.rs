@@ -1,5 +1,5 @@
 //! Desktop handoff choices are bound to a page and Space, never a position in a menu.
-use super::{Disposition, switch_to_tab};
+use super::{Disposition, searchable_tab, switch_to_tab};
 use bay_core::sync::tab_search::SyncedTabSource;
 use bay_state::Browser;
 use bay_state::store::{CreateWindow, NewTab, is_incognito_space};
@@ -35,25 +35,18 @@ impl<'a> Handoff<'a> {
         b: &Browser,
         window: &str,
         space: &str,
+        sync_id: &str,
         source: &'a SyncedTabSource,
     ) -> Option<Self> {
         let w = b.windows.get(window)?;
-        if w.incognito || w.space_id != space || is_incognito_space(space) {
+        if sync_id.is_empty() || w.incognito || w.space_id != space || is_incognito_space(space) {
             return None;
         }
         let active = b.active_tab_id_ref(window, None);
         let local_id = b
             .tabs
             .values()
-            .filter(|t| {
-                t.space_id == space
-                    && t.url == source.url
-                    && t.peek_of.is_none()
-                    && !b
-                        .windows
-                        .get(&t.window_id)
-                        .is_some_and(|owner| owner.incognito)
-            })
+            .filter(|t| t.space_id == space && t.url == source.url && searchable_tab(b, window, t))
             .max_by(|a, b| {
                 (active == Some(a.id.as_str()))
                     .cmp(&(active == Some(b.id.as_str())))
@@ -63,6 +56,7 @@ impl<'a> Handoff<'a> {
         let mut hash = Sha256::new();
         for part in [
             space,
+            sync_id,
             &source.device_id,
             &source.url,
             local_id.as_deref().unwrap_or_default(),
@@ -177,12 +171,20 @@ mod tests {
         add(&mut b, &private, &source.url);
         add(&mut b, &window, "https://example.test/?a=2#intro");
         add(&mut b, &window, "https://example.test/?a=1#next");
-        assert!(Handoff::new(&b, &private, &space, &source).is_none());
-        let initial = Handoff::new(&b, &window, &space, &source).unwrap();
+        assert!(Handoff::new(&b, &private, &space, "profile", &source).is_none());
+        let little = b.create_window(CreateWindow {
+            small: true,
+            space_id: Some(space.clone()),
+            ..Default::default()
+        });
+        add(&mut b, &little, &source.url);
+        let initial = Handoff::new(&b, &window, &space, "profile", &source).unwrap();
         assert!(initial.local_id.is_none());
         let initial_start = initial.id("start");
+        let relinked = Handoff::new(&b, &window, &space, "other-profile", &source).unwrap();
+        assert!(relinked.resolve(&initial_start).is_none());
         let local = add(&mut b, &window, &source.url);
-        let handoff = Handoff::new(&b, &window, &space, &source).unwrap();
+        let handoff = Handoff::new(&b, &window, &space, "profile", &source).unwrap();
         assert!(handoff.resolve(&initial_start).is_none());
         let n = b.tabs.len();
         for _ in 0..3 {
@@ -211,18 +213,18 @@ mod tests {
         assert_eq!(b.tabs.len(), n + 1);
         source.percent = 0;
         assert!(
-            Handoff::new(&b, &window, &space, &source)
+            Handoff::new(&b, &window, &space, "profile", &source)
                 .unwrap()
                 .resolve(&resume)
                 .is_none()
         );
         source.url.push('2');
         assert!(
-            Handoff::new(&b, &window, &space, &source)
+            Handoff::new(&b, &window, &space, "profile", &source)
                 .unwrap()
                 .resolve(&initial_start)
                 .is_none()
         );
-        assert!(Handoff::new(&b, &window, "elsewhere", &source).is_none());
+        assert!(Handoff::new(&b, &window, "elsewhere", "profile", &source).is_none());
     }
 }

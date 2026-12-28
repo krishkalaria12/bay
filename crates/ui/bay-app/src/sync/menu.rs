@@ -12,7 +12,8 @@ use gpui::{App, Entity};
 use crate::app::Shell;
 use crate::host::ShellHost;
 
-pub(crate) fn available<'a>(sync: &'a SyncUi, space: &str) -> Option<&'a [RemoteTabs]> {
+pub(crate) fn available<'a>(sync: &'a SyncUi, space: &str) -> Option<(&'a [RemoteTabs], &'a str)> {
+    let link = sync.profiles.get(space)?;
     if !sync.enabled
         || !sync.types.tabs
         || is_incognito_space(space)
@@ -20,14 +21,16 @@ pub(crate) fn available<'a>(sync: &'a SyncUi, space: &str) -> Option<&'a [Remote
             sync.status,
             SyncStatus::Off | SyncStatus::Locked | SyncStatus::Reset | SyncStatus::Unavailable
         )
-        || !sync
-            .profiles
-            .get(space)
-            .is_some_and(|link| link.enabled && link.retire != Some(true))
+        || !link.enabled
+        || link.retire == Some(true)
+        || link.sync_id.is_empty()
     {
         return None;
     }
-    Some(sync.remote_tabs.get(space).map_or(&[], Vec::as_slice))
+    Some((
+        sync.remote_tabs.get(space).map_or(&[], Vec::as_slice),
+        &link.sync_id,
+    ))
 }
 
 pub fn for_window(shell: &Entity<Shell>, window_id: &str, cx: &App) -> Option<MenuItem> {
@@ -43,7 +46,7 @@ pub fn for_window(shell: &Entity<Shell>, window_id: &str, cx: &App) -> Option<Me
             MenuItem::action("synced-locked", "Unlock Sync to see other devices").enabled(false),
         );
     }
-    let devices = available(&sync, &w.space_id)?;
+    let (devices, sync_id) = available(&sync, &w.space_id)?;
     let now = b.now();
     let mut groups = Vec::new();
     let offline = sync.status == SyncStatus::Offline;
@@ -57,7 +60,7 @@ pub fn for_window(shell: &Entity<Shell>, window_id: &str, cx: &App) -> Option<Me
         let children: Vec<_> = pages
             .iter()
             .filter_map(|page| {
-                let handoff = Handoff::new(b, window_id, &w.space_id, &page.sources[0])?;
+                let handoff = Handoff::new(b, window_id, &w.space_id, sync_id, &page.sources[0])?;
                 Some(MenuItem::submenu(&page.title, handoff_actions(&handoff)))
             })
             .collect();
@@ -99,12 +102,13 @@ pub fn open(shell: &Entity<Shell>, window_id: &str, choice: &str, cx: &mut App) 
             .get(window_id)
             .map(|w| w.space_id.clone());
         space.and_then(|space| {
-            let devices = available(&sync, &space)?;
+            let (devices, sync_id) = available(&sync, &space)?;
             grouped_tabs(devices, now, reading)
                 .iter()
                 .flat_map(|tab| &tab.sources)
                 .find_map(|source| {
-                    let handoff = Handoff::new(&shell.read(cx).store, window_id, &space, source)?;
+                    let handoff =
+                        Handoff::new(&shell.read(cx).store, window_id, &space, sync_id, source)?;
                     handoff.resolve(choice)?;
                     host.edit(cx, |b| {
                         handoff.open(b, window_id, choice, Disposition::NewTab, false)

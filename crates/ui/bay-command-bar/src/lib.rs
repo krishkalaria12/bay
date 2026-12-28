@@ -59,18 +59,9 @@ pub enum RowKind {
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
     fn sync_revision(&self) -> u64;
-    fn synced_start(
-        &self,
-        window: &str,
-        cx: &App,
-    ) -> Option<(Vec<bay_core::sync::tab_search::SyncedTabMatch>, bool)>;
+    fn synced_start(&self, window: &str, cx: &App) -> Option<(Vec<LinkedTab>, bool)>;
     fn show_devices(&self, window_id: &str, window: &Window, cx: &mut App);
-    fn synced_tabs(
-        &self,
-        window: &str,
-        query: &str,
-        cx: &App,
-    ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch>;
+    fn synced_tabs(&self, window: &str, query: &str, cx: &App) -> Vec<LinkedTab>;
     fn synced_tab_opened(
         &self,
         tab: &str,
@@ -111,7 +102,7 @@ pub trait CommandBarHost: AppHost {
 mod draw;
 mod network;
 mod synced;
-pub use synced::handoff_actions;
+pub use synced::{LinkedTab, handoff_actions};
 mod view;
 
 use bay_core::input::url::host_of;
@@ -213,7 +204,7 @@ pub struct CommandBar {
     suppress_completion: bool,
     items: Vec<Suggestion>,
     sync_revision: u64,
-    synced_tabs: Vec<bay_core::sync::tab_search::SyncedTabMatch>,
+    synced_tabs: Vec<LinkedTab>,
     /// The commands among the rows (`action_row`), by what `action_of` finds them.
     actions: Vec<BarAction>,
     /// Reuse the page's contributions while typing.
@@ -1464,8 +1455,9 @@ impl CommandBar {
             let current = bay_runtime::command_bar::handoff::Handoff::new(
                 self.host.store(cx),
                 &self.window_id,
-                &tab.space_id,
-                &tab.sources[0],
+                &tab.page.space_id,
+                &tab.sync_id,
+                &tab.page.sources[0],
             );
             let action = current.map(|h| h.id(if background { "behind" } else { "start" }));
             if !action.is_some_and(|id| self.open_synced(&row, &id, disposition, cx)) {

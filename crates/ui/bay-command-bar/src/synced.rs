@@ -10,6 +10,24 @@ use gpui::{App, Context, Window};
 
 use super::{CommandBar, Disposition};
 
+/// Capture the profile alongside the result so relinking invalidates visible rows.
+pub struct LinkedTab {
+    pub sync_id: String,
+    pub page: SyncedTabMatch,
+}
+
+impl LinkedTab {
+    pub fn bind(pages: Vec<SyncedTabMatch>, sync_id: &str) -> Vec<Self> {
+        pages
+            .into_iter()
+            .map(|page| Self {
+                sync_id: sync_id.to_owned(),
+                page,
+            })
+            .collect()
+    }
+}
+
 /// Both the sidebar and the command bar present the same local and remote choices.
 pub fn handoff_actions(handoff: &Handoff<'_>) -> Vec<MenuItem> {
     let mut actions = Vec::new();
@@ -74,7 +92,8 @@ impl CommandBar {
         let now = self.host.store(cx).now();
         self.sections
             .push((Some("On other devices"), self.synced_tabs.len()));
-        for tab in &self.synced_tabs {
+        for linked in &self.synced_tabs {
+            let tab = &linked.page;
             let names = tab
                 .sources
                 .iter()
@@ -93,20 +112,23 @@ impl CommandBar {
         }
     }
 
-    pub(super) fn synced_row(&self, row: &Suggestion) -> Option<&SyncedTabMatch> {
+    pub(super) fn synced_row(&self, row: &Suggestion) -> Option<&LinkedTab> {
         let Suggestion::Result { url, .. } = row else {
             return None;
         };
-        self.synced_tabs.iter().find(|t| t.url == *url)
+        self.synced_tabs.iter().find(|t| t.page.url == *url)
     }
 
-    pub(super) fn current_synced_tab(&self, row: &Suggestion, cx: &App) -> Option<SyncedTabMatch> {
-        let tab = self.synced_row(row)?;
+    pub(super) fn current_synced_tab(&self, row: &Suggestion, cx: &App) -> Option<LinkedTab> {
+        let linked = self.synced_row(row)?;
+        let tab = &linked.page;
         self.host
             .synced_tabs(&self.window_id, &tab.url, cx)
             .into_iter()
-            .find(|candidate| {
-                candidate.url == tab.url
+            .find(|result| {
+                let candidate = &result.page;
+                linked.sync_id == result.sync_id
+                    && candidate.url == tab.url
                     && candidate.space_id == tab.space_id
                     && candidate.sources.iter().any(|source| {
                         tab.sources
@@ -127,19 +149,21 @@ impl CommandBar {
         };
         let b = self.host.store(cx);
         let mut actions = Vec::new();
-        for source in &tab.sources {
-            let Some(handoff) = Handoff::new(b, &self.window_id, &tab.space_id, source) else {
+        for source in &tab.page.sources {
+            let Some(handoff) =
+                Handoff::new(b, &self.window_id, &tab.page.space_id, &tab.sync_id, source)
+            else {
                 return self.stale_handoff(cx);
             };
             let age = ago(source.seen_ms as f64, b.now());
-            let status = if tab.offline { "Offline · " } else { "" };
+            let status = if tab.page.offline { "Offline · " } else { "" };
             let title = format!("{status}{} · {age}", source.name);
             let mut choices = handoff_actions(&handoff);
             choices.push(MenuItem::separator());
             choices
                 .push(MenuItem::action(handoff.id("behind"), "Open in Background").symbol("plus"));
             choices.push(MenuItem::action(handoff.id("copy"), "Copy Link").symbol("link"));
-            if tab.sources.len() == 1 {
+            if tab.page.sources.len() == 1 {
                 actions.push(MenuItem::action("synced-header", title).enabled(false));
                 actions.extend(choices);
             } else {
@@ -182,9 +206,14 @@ impl CommandBar {
             return false;
         };
         let w = &self.window_id;
-        for source in &current.sources {
-            let Some(handoff) = Handoff::new(self.host.store(cx), w, &current.space_id, source)
-            else {
+        for source in &current.page.sources {
+            let Some(handoff) = Handoff::new(
+                self.host.store(cx),
+                w,
+                &current.page.space_id,
+                &current.sync_id,
+                source,
+            ) else {
                 return false;
             };
             if action == handoff.id("copy") {
