@@ -327,12 +327,7 @@ bool IsHostPreference(const std::string& name) {
   static const char* const kAllowed[] = {
       "credentials_enable_service", "autofill.profile_enabled",
       "autofill.credit_card_enabled", "download_bubble.partial_view_enabled"};
-  for (const char* allowed : kAllowed) {
-    if (name == allowed) {
-      return true;
-    }
-  }
-  return false;
+  return std::ranges::contains(kAllowed, name);
 }
 
 // The categories of Chrome's "Delete browsing data" dialog (as CEF's ClearBrowsingData).
