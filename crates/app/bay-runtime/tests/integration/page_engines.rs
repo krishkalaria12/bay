@@ -4,8 +4,8 @@
 use std::collections::{BTreeSet, HashSet};
 
 use bay_runtime::page_engines::sign_ins::{
-    Ledger, MAX_CARRIED, PageStorage, SiteCookie, applied, cookies_from, cookies_may_carry,
-    plan_carry, storage_from, write_storage_script,
+    Ledger, MAX_CARRIED, PageStorage, SiteCookie, applied, carried, cookies_from,
+    cookies_may_carry, plan_carry, storage_from, write_storage_script,
 };
 use bay_runtime::page_engines::visits::{Visit, Visits, WebKitPage};
 use bay_runtime::page_engines::{
@@ -134,7 +134,6 @@ fn a_first_carry_copies_the_leaving_engines_cookies_and_removes_nothing() {
     let plan = plan_carry(&source, &[cookie("theme", "dark")], &BTreeSet::new());
     assert_eq!(names(&plan.set), ["sid=a", "pref=1"]);
     assert!(plan.remove.is_empty());
-    assert_eq!(plan.known, keys(&source));
 }
 
 #[test]
@@ -492,17 +491,42 @@ fn blocked_cookies_prevent_sign_in_carry() {
 }
 
 #[test]
-fn a_carry_limits_source_cookies_and_keeps_removals_within_the_same_budget() {
+fn a_carry_writes_and_removes_only_so_many_cookies_at_once() {
     let source: Vec<_> = (0..MAX_CARRIED + 1)
         .map(|n| cookie(&format!("source-{n}"), "value"))
         .collect();
-    let target = [cookie("signed-out", "old")];
+    let mut target = vec![cookie("signed-out", "old")];
     let plan = plan_carry(&source, &target, &keys(&target));
     assert_eq!(plan.set.len(), MAX_CARRIED);
-    assert_eq!(plan.known.len(), MAX_CARRIED);
-    assert!(plan.remove.is_empty());
-    let source = &source[..MAX_CARRIED - 1];
-    let plan = plan_carry(source, &target, &keys(&target));
-    assert_eq!(plan.set.len() + plan.remove.len(), MAX_CARRIED);
-    assert_eq!(plan.remove[0].name, "signed-out");
+    assert_eq!(plan.remove[0].name, "signed-out", "a sign-out still goes");
+    // The cookie past the limit is still the source's, so its older copy isn't removed as a sign-out.
+    let last = &source[MAX_CARRIED];
+    target.push(cookie(&last.name, "old"));
+    let plan = plan_carry(&source, &target, &keys(&target));
+    assert_eq!(plan.remove.len(), 1);
+    // Cookies both already have don't use the limit up.
+    let target: Vec<_> = source[..MAX_CARRIED].to_vec();
+    let plan = plan_carry(&source, &target, &keys(&target));
+    assert_eq!(names(&plan.set), [format!("{}=value", last.name)]);
+}
+
+#[test]
+fn a_cookie_the_other_engine_refused_is_not_taken_for_a_sign_out_on_the_way_back() {
+    let source = [cookie("sid", "a"), cookie("refused", "b")];
+    let after = [cookie("sid", "a"), cookie("theme", "dark")];
+    let known = carried(&source, &after, &BTreeSet::new());
+    assert_eq!(known, keys(&[cookie("sid", "")]));
+    let back = plan_carry(&after, &source, &known);
+    assert!(back.remove.is_empty());
+}
+
+#[test]
+fn a_sign_out_that_didnt_go_through_is_tried_again() {
+    let both = keys(&[cookie("sid", "")]);
+    let known = carried(&[], &[cookie("sid", "a")], &both);
+    assert_eq!(
+        plan_carry(&[], &[cookie("sid", "a")], &known).remove.len(),
+        1
+    );
+    assert!(carried(&[], &[], &both).is_empty());
 }

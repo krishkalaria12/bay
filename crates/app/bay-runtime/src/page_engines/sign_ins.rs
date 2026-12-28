@@ -12,7 +12,7 @@ use serde_json::{Map, Value, json};
 /// The ledger's document, beside the session.
 pub const LEDGER_DOC: &str = "engine-sign-ins.json";
 const MAX_LEDGER_SITES: usize = 500;
-/// The most cookies one carry writes.
+/// The most cookies one carry writes, and the most it removes.
 pub const MAX_CARRIED: usize = 1000;
 const MAX_STORAGE_CHARS: usize = 2 * 1024 * 1024;
 
@@ -64,7 +64,6 @@ impl SiteCookie {
 pub struct CarryPlan {
     pub set: Vec<SiteCookie>,
     pub remove: Vec<CookieName>,
-    pub known: BTreeSet<String>,
 }
 
 /// What a carry from `source` (the engine the page leaves) writes to `target`. The leaving engine's cookies win, since
@@ -77,32 +76,39 @@ pub fn plan_carry(
     known: &BTreeSet<String>,
 ) -> CarryPlan {
     let there: HashMap<String, &SiteCookie> = target.iter().map(|c| (c.key(), c)).collect();
-    let source_keys: BTreeSet<String> = source
+    let source_keys: BTreeSet<String> = source.iter().map(SiteCookie::key).collect();
+    let set = source
         .iter()
-        .take(MAX_CARRIED)
-        .map(SiteCookie::key)
-        .collect();
-    let set: Vec<SiteCookie> = source
-        .iter()
-        .take(MAX_CARRIED)
         .filter(|c| there.get(&c.key()).is_none_or(|t| !t.same(c)))
+        .take(MAX_CARRIED)
         .cloned()
         .collect();
     let remove = target
         .iter()
         .filter(|c| known.contains(&c.key()) && !source_keys.contains(&c.key()))
-        .take(MAX_CARRIED - set.len())
+        .take(MAX_CARRIED)
         .map(|c| CookieName {
             name: c.name.clone(),
             domain: c.domain.clone(),
             path: c.path.clone(),
         })
         .collect();
-    CarryPlan {
-        set,
-        remove,
-        known: source_keys,
-    }
+    CarryPlan { set, remove }
+}
+
+/// The ledger after a carry, from what `target` holds now: a cookie it refused, or one past the limit, was never in
+/// both engines. One still waiting to be removed stays known, for the next carry to remove.
+pub fn carried(
+    source: &[SiteCookie],
+    target: &[SiteCookie],
+    known: &BTreeSet<String>,
+) -> BTreeSet<String> {
+    let source: BTreeSet<String> = source.iter().map(SiteCookie::key).collect();
+    target
+        .iter()
+        .map(SiteCookie::key)
+        .filter(|key| source.contains(key) || known.contains(key))
+        .collect()
 }
 
 /// A site's blocked-cookie setting prevents copying its sign-ins to the other engine.
