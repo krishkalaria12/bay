@@ -265,6 +265,9 @@ final class BrowserModel: ObservableObject {
       guard let self, let view = self.views[self.app.activeTabId] else { return }
       self.refreshPageColors(self.app.activeTabId, view)
     }
+    app.loginSecrets.onFailure = { [weak self] status in
+      self?.showNotice(NSError(domain: NSOSStatusErrorDomain, code: Int(status)).localizedDescription)
+    }
     app.mediaControl = { [weak self] control in self?.mediaControl(control) }
     app.downloadUpdated = { [weak self] update in self?.downloadUpdated(update) }
     Engine.checkDownload = { [weak self] address, profile, isPrivate, decide in
