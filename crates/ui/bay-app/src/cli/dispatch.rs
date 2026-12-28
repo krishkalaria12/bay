@@ -105,6 +105,46 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
         return;
     }
 
+    if ctx.method == "workspace.cleanUp" {
+        let b = &shell.read(cx).store;
+        let window = match resolve_public_window(b, str_opt(&ctx.params, "windowId")) {
+            Ok(w) => w,
+            Err(error) => return ctx.err(error),
+        };
+        let space = match resolve_public_space(
+            b,
+            Some(str_opt(&ctx.params, "spaceId").unwrap_or(&b.windows[&window].space_id)),
+        ) {
+            Ok(s) => s,
+            Err(error) => return ctx.err(error),
+        };
+        let after = ctx.params.get("inactiveForMs").and_then(Value::as_f64);
+        if after.is_some_and(|ms| ms < 0.) {
+            return ctx.err(ControlError::bad_request(
+                "inactiveForMs must be nonnegative.",
+            ));
+        }
+        let source = if after == Some(0.) {
+            bay_state::model::CleanupSource::Clear
+        } else {
+            bay_state::model::CleanupSource::Inactive
+        };
+        shell.update(cx, |shell, _| {
+            let wid = window.clone();
+            shell.queue_archive(
+                &window,
+                &space,
+                source,
+                None,
+                after,
+                Some(Box::new(move |count| {
+                    ctx.ok(json!({"cleaned":count,"windowId":wid}));
+                })),
+            );
+        });
+        return;
+    }
+
     // 2. Destructive confirmation-gated actions.
     if ctx.method == "spaces.delete" {
         dispatch_space_delete(ctx, shell, cx);
