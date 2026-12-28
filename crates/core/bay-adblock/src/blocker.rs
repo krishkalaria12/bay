@@ -476,17 +476,6 @@ impl Blocker {
     /// default settings: the replay is `scheme://alias/` (`cnameReplayFullURL` off), and a main frame
     /// (`cnameIgnoreRootDocument`), an alias of the same site (`cnameIgnore1stParty`) and a request an exception let
     /// through (`cnameIgnoreExceptions`) aren't uncloaked. A `$cname` exception lifts all but `$important` blocks.
-    pub fn cname_blocked(
-        &self,
-        url: &str,
-        alias: &str,
-        source_url: &str,
-        kind: &str,
-        method: &str,
-    ) -> bool {
-        self.cname_prepared(&BayFilterRequest::new(url, source_url, kind, method), alias)
-    }
-
     pub(crate) fn cname_prepared(&self, hop: &BayFilterRequest, alias: &str) -> bool {
         let (url, source_url, kind, method) = (
             hop.url.as_str(),
@@ -1727,20 +1716,19 @@ mod tests {
                 &[("Cookie".to_owned(), "id=track123".to_owned())]
             ));
             // $cname
-            assert!(!blocker.cname_blocked(
-                "https://sub.cname-ok.example/a.js",
-                "ads.example",
-                "https://cname-ok.example/",
-                "script",
-                "GET"
-            ));
-            assert!(blocker.cname_blocked(
-                "https://sub.other.example/a.js",
-                "ads.example",
-                "https://other.example/",
-                "script",
-                "GET"
-            ));
+            for (site, blocked) in [("cname-ok.example", false), ("other.example", true)] {
+                let request = BayFilterRequest::new(
+                    &format!("https://sub.{site}/a.js"),
+                    &format!("https://{site}/"),
+                    "script",
+                    "GET",
+                );
+                assert_eq!(
+                    blocker.cname_prepared(&request, "ads.example"),
+                    blocked,
+                    "{site}"
+                );
+            }
             // HTML ##^ (plain host + regex host)
             let html_out = blocker
                 .filter_body(
