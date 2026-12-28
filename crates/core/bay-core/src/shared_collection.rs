@@ -447,7 +447,10 @@ fn ipv6(host: &str, path: &str) -> Result<[u32; 8]> {
     static DOTTED: LazyLock<Regex> =
         LazyLock::new(|| Regex::new(r"^(?:0|[1-9][0-9]{0,2})$").unwrap());
     let bad = || invalid(format!("{path} has an invalid HTTP(S) IPv6 address"));
-    let mut address = host[1..host.len() - 1].to_owned();
+    let Some(address) = host.strip_prefix('[').and_then(|h| h.strip_suffix(']')) else {
+        return bad();
+    };
+    let mut address = address.to_owned();
     if address.contains('.') {
         let colon = address.rfind(':').map_or(0, |c| c + 1);
         let parts: Vec<&str> = address[colon..].split('.').collect();
