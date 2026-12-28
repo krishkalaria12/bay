@@ -169,7 +169,7 @@ enum DiaTabsImport {
   }
 }
 
-final class DiaAppleEvents: DiaScriptingSource {
+class DiaAppleEvents: DiaScriptingSource {
   let target: NSAppleEventDescriptor
   let timeout: TimeInterval
 
@@ -197,20 +197,24 @@ final class DiaAppleEvents: DiaScriptingSource {
   // Call off-main after UI disclosure; Automation consent blocks until the user responds.
   func readOnce() throws -> [DiaScript.Window]? {
     let windows = Spec.every(Code.window, of: .null())
+    let profiles = Spec.every(Code.profile, of: windows)
+    let tabs = Spec.every(Code.tab, of: profiles)
+    let tabIds = try tabIds(of: tabs)
+
     let ids = try get(Code.id, of: windows).map(Value.string)
     let names = try get(Code.name, of: windows).map(Value.string)
     let indexes = try get(Code.index, of: windows).map(Value.int)
 
-    let profiles = Spec.every(Code.profile, of: windows)
     let profileNames = try get(Code.name, of: profiles).map(Value.list)
     let profileIndexes = try get(Code.index, of: profiles).map(Value.list)
 
-    let tabs = Spec.every(Code.tab, of: profiles)
-    let tabIds = try get(Code.id, of: tabs).map { Value.list($0).map(Value.list) }
     let titles = try get(Code.name, of: tabs).map { Value.list($0).map(Value.list) }
     let urls = try get(Code.url, of: tabs).map { Value.list($0).map(Value.list) }
     let pinned = try get(Code.isPinned, of: tabs).map { Value.list($0).map(Value.list) }
     let focused = try get(Code.isFocused, of: tabs).map { Value.list($0).map(Value.list) }
+
+    // Each answer lists its values by place, so they only belong together while no tab has moved.
+    guard try self.tabIds(of: tabs) == tabIds else { return nil }
 
     let count = ids.count
     guard [names.count, indexes.count, profileNames.count, profileIndexes.count, tabIds.count, titles.count,
@@ -227,7 +231,7 @@ final class DiaAppleEvents: DiaScriptingSource {
         guard [titles[w][p].count, urls[w][p].count, pinned[w][p].count, focused[w][p].count]
           .allSatisfy({ $0 == tabCount }) else { return nil }
         let windowTabs = (0..<tabCount).map { t in
-          DiaScript.Tab(id: Value.string(tabIds[w][p][t]) ?? "", title: Value.string(titles[w][p][t]) ?? "",
+          DiaScript.Tab(id: tabIds[w][p][t] ?? "", title: Value.string(titles[w][p][t]) ?? "",
                         url: Value.string(urls[w][p][t]), isPinned: Value.bool(pinned[w][p][t]),
                         isFocused: Value.bool(focused[w][p][t]))
         }
@@ -237,6 +241,10 @@ final class DiaAppleEvents: DiaScriptingSource {
       out.append(DiaScript.Window(id: ids[w] ?? "", name: names[w] ?? "", index: indexes[w] ?? w + 1, profiles: windowProfiles))
     }
     return out
+  }
+
+  private func tabIds(of tabs: NSAppleEventDescriptor) throws -> [[[String?]]] {
+    try get(Code.id, of: tabs).map { Value.list($0).map { Value.list($0).map(Value.string) } }
   }
 
   func get(_ property: FourCharCode, of container: NSAppleEventDescriptor) throws -> [NSAppleEventDescriptor] {
