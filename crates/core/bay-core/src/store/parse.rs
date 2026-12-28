@@ -291,7 +291,7 @@ fn parse_tab(value: &Value) -> Option<BrowserTab> {
             .map(str::to_owned),
         private: false,
         space_id: PERSONAL_SPACE_ID.into(),
-        folder_id: None,
+        folder_id: string(entry.get("folderId")).map(str::to_owned),
     })
 }
 
@@ -392,7 +392,6 @@ pub fn parse_browser_data(
                 let mut tab = parse_tab(entry)?;
                 let entry = entry.as_object()?;
                 tab.space_id = space_of(entry, PERSONAL_SPACE_ID);
-                tab.folder_id = string(entry.get("folderId")).map(str::to_owned);
                 super::model::FolderLocation::repair(&folders, &mut tab);
                 Some(tab)
             })
@@ -467,6 +466,7 @@ pub fn parse_browser_data(
             let entry = entry.as_object()?;
             let closed_at = timestamp(entry.get("closedAt"))?;
             tab.space_id = space_of(entry, PERSONAL_SPACE_ID);
+            super::model::FolderLocation::repair(&folders, &mut tab);
             Some(ArchivedTab { tab, closed_at })
         })
         .collect();
@@ -518,6 +518,11 @@ pub fn parse_browser_data(
     downloads.sort_by_key(|item| std::cmp::Reverse(item.started_at));
     downloads.truncate(DOWNLOAD_LIMIT);
 
+    let tabs = if tabs.is_empty() {
+        fallback.tabs.clone()
+    } else {
+        tabs
+    };
     let active_tab = string(get("activeTabId")).and_then(|id| tabs.iter().find(|tab| tab.id == id));
     let saved_space = string(get("activeSpaceId"))
         .filter(|id| space_ids.contains(*id))
@@ -528,14 +533,20 @@ pub fn parse_browser_data(
         .iter()
         .filter_map(|(space_id, tab_id)| {
             let tab_id = tab_id.as_str()?;
-            (space_ids.contains(space_id) && tabs.iter().any(|tab| tab.id == tab_id))
+            tabs.iter()
+                .any(|tab| tab.id == tab_id && tab.space_id == *space_id)
                 .then(|| (space_id.clone(), tab_id.to_owned()))
         })
         .collect();
     let resolved = active_tab
-        .or_else(|| tabs.iter().find(|tab| tab.space_id == active_space_id))
-        .or_else(|| tabs.first())
-        .map_or_else(|| fallback.active_tab_id.clone(), |tab| tab.id.clone());
+        .map(|tab| tab.id.clone())
+        .or_else(|| active_tab_ids.get(&active_space_id).cloned())
+        .or_else(|| {
+            tabs.iter()
+                .find(|tab| tab.space_id == active_space_id)
+                .map(|tab| tab.id.clone())
+        })
+        .unwrap_or_default();
     if !resolved.is_empty() && !active_tab_ids.contains_key(&active_space_id) {
         active_tab_ids.insert(active_space_id.clone(), resolved.clone());
     }
@@ -575,11 +586,7 @@ pub fn parse_browser_data(
         active_space_id,
         active_tab_ids,
         folders,
-        tabs: if tabs.is_empty() {
-            fallback.tabs.clone()
-        } else {
-            tabs
-        },
+        tabs,
         active_tab_id: resolved,
         history: cap_history(history),
         pinned_sites,
@@ -600,4 +607,23 @@ pub fn parse_browser_data(
     super::grid::normalize(&mut data);
     super::pairs::focus(&mut data);
     Ok(data)
+}
+
+#[test]
+fn restored_tabs_belong_to_their_own_spaces_and_folders() {
+    use super::model::{create_tab, initial_browser_data};
+    let tab = create_tab("p", 1, "https://a.example/", false, "personal");
+    let fallback = initial_browser_data(tab.clone(), BrowserPreferences::default());
+    let mut closed = serde_json::to_value(&tab).unwrap();
+    closed["id"] = "closed".into();
+    closed["folderId"] = "f".into();
+    closed["closedAt"] = 2.into();
+    let value = serde_json::json!({"version":2,"tabs":[tab],"spaces":[{"id":"work","name":"Work"}],
+        "folders":[{"id":"f","name":"Pages","spaceId":"personal"}],"archive":[closed],
+        "activeTabId":"missing","activeSpaceId":"work","activeTabIds":{"work":"p"}});
+    let data = parse_browser_data(&value, &fallback).unwrap();
+    assert_eq!(data.archive[0].tab.folder_id.as_deref(), Some("f"));
+    assert_eq!(data.active_space_id, "work");
+    assert!(data.active_tab_id.is_empty());
+    assert!(!data.active_tab_ids.contains_key("work"));
 }
