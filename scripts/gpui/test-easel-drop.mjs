@@ -4,8 +4,8 @@ import { spawn } from "node:child_process";
 import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { gpuiRequest } from "./desktop-platform.mjs";
-import { session, sleep } from "../lib/instance.mjs";
+import { enableAccessibility, gpuiRequest, screen } from "./desktop-platform.mjs";
+import { session } from "../lib/instance.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
 const binary = join(root, "target", process.argv[2] ?? "gpui", "Bay GPUI.app/Contents/MacOS/bay");
@@ -46,20 +46,7 @@ const alive = () => child.exitCode === null && child.signalCode === null;
 const ask = (command, timeout) => gpuiRequest(data, command, { timeout, alive });
 const current = async () => (await ask({ get: "windows" }))[0];
 const mouse = (...steps) => ask({ app: "mouse", steps });
-async function until(label, check) {
-  for (const end = Date.now() + 10000; Date.now() < end; await sleep(40)) {
-    const found = await check();
-    if (found) return found;
-  }
-  throw new Error("Timed out waiting for " + label);
-}
-async function point(id) {
-  const tree = (await ask({ app: "a11y" })).windows[0]?.tree;
-  const node = Object.values(tree?.nodes ?? {}).find((n) => n.element_id === `Name("${id}")` && n.bounds?.width > 0);
-  if (!node) return;
-  const { x, y, width, height } = node.bounds;
-  return { x: (x + width / 2) / tree.frame.scale_factor, y: (y + height / 2) / tree.frame.scale_factor };
-}
+const { until, point } = screen(ask);
 
 async function drag(id, outcome = "save") {
   const before = await current();
@@ -104,14 +91,7 @@ async function drag(id, outcome = "save") {
 }
 
 try {
-  for (const end = Date.now() + 30000; ;) {
-    try {
-      await ask({ app: "a11y", enabled: true }, 1500);
-      break;
-    } catch (error) {
-      if (error.message !== "GPUI harness timed out" || Date.now() >= end) throw error;
-    }
-  }
+  await enableAccessibility(ask);
   await until("scrolled page", async () => (await current()).tabs.find((t) => t.id === "page").title === "Reading at 500");
   const tab = await until("source tab", () => point("t:source"));
   const pane = await until("page pane", () => point("pane:page"));

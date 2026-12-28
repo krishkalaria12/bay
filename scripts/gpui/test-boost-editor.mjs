@@ -6,7 +6,7 @@ import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
-import { gpuiRequest } from "./desktop-platform.mjs";
+import { enableAccessibility, gpuiRequest } from "./desktop-platform.mjs";
 import { session, sleep } from "../lib/instance.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -56,14 +56,7 @@ async function withEditor(name, close) {
   }
 
   try {
-    for (const end = Date.now() + 30000; ;) {
-      try {
-        await ask({ app: "a11y", enabled: true }, 1500);
-        break;
-      } catch (error) {
-        if (error.message !== "GPUI harness timed out" || Date.now() >= end) throw error;
-      }
-    }
+    await enableAccessibility(ask);
     await until("the Boost editor", async () => {
       await ask({ app: "boosts", do: "open" });
       return editors();

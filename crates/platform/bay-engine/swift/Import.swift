@@ -30,7 +30,7 @@ func registerImportServices() {
         return try JSONSerialization.jsonObject(with: Data(contentsOf: URL(fileURLWithPath: fixture)))
       }
       guard !ImportServices.testing else { throw DiaError.notRunning("No Dia fixture") }
-      let result = try DiaTabsImport.read(from: DiaAppleEvents())
+      let result = DiaTabsImport.build(try DiaAppleEvents().windows())
       return try JSONSerialization.jsonObject(with: JSONEncoder().encode(result))
     }
   }

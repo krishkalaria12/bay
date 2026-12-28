@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import { cpSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
-import { launch, sleep } from "../lib/instance.mjs";
+import { launch, session, sleep } from "../lib/instance.mjs";
 
 const bundle = process.argv[2] ?? "target/gpui/Bay GPUI.app";
 const cli = process.argv[3] ?? "target/debug/bay";
@@ -47,49 +47,7 @@ const canonical = (value) => {
 };
 
 function prepare() {
-  const ids = ["one", "two"];
-  save("session.json", {
-    version: 2,
-    spaces: { default: { id: "default", name: "Personal", color: "plum", icon: null, createdAt: 0 } },
-    spaceOrder: ["default"],
-    windowOrder: ["w1"],
-    focusedWindowId: "w1",
-    windows: [
-      {
-        id: "w1",
-        incognito: false,
-        sidebarOpen: true,
-        frame: [80, 80, 1280, 800],
-        createdAt: 1,
-        spaceId: "default",
-        tabIds: ids,
-        activeTabIds: { default: "one" },
-      },
-    ],
-    tabs: ids.map((id) => ({
-      id,
-      windowId: "w1",
-      spaceId: "default",
-      url: origin,
-      title: id,
-      favicon: null,
-      pinned: false,
-      muted: false,
-      zoom: 1,
-      customTitle: null,
-      customIcon: null,
-      pinnedUrl: null,
-      openerId: null,
-      createdAt: 1,
-      lastActiveAt: 1,
-    })),
-    groups: [],
-    splits: [],
-    closedTabs: [],
-    closedWindows: [],
-    closedGroups: [],
-    cleanedTabs: [],
-  });
+  save("session.json", session({ tabs: ["one", "two"].map((id) => ({ id, url: origin, title: id })) }));
   mkdirSync(join(data, "PluginApprovals"));
   for (const id of examples) cpSync(join("docs/plugins", id), join(data, "Plugins", id), { recursive: true });
   for (const file of ["main.js", "manifest.json", "extension/manifest.json"]) {
@@ -147,7 +105,7 @@ function prepare() {
 }
 
 let app;
-const start = () => launch(bundle, { data, js: "none", ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" }, startTimeout: 65000 });
+const start = () => launch(bundle, { data, ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" }, startTimeout: 65000 });
 const ask = (body) => app.eval(JSON.stringify(body), { timeout: 7000 });
 const plugins = (step = {}) => ask({ app: "plugins", ...step });
 const command = (id, command) => plugins({ do: "command", id, command });

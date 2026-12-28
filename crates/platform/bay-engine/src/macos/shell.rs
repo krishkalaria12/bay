@@ -3,10 +3,11 @@
 //! window or page that reported (an engine call can report synchronously), so the app queues what it hears.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{self, NonNull};
 
+use super::{c, text};
 use crate::host::decode_window_event;
 pub use crate::host::{
     FileAction, LoginItem, PageEvent, WindowEvent, WindowEventKind, WindowFrame, WindowSize,
@@ -491,20 +492,6 @@ mod stub {
     pub(super) unsafe fn bay_shell_page_prepare_transfer(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_page_release_transfer(_: *const c_char) {}
     pub(super) unsafe fn bay_shell_release(_: *mut c_void) {}
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
-
-fn text(ptr: *const c_char) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    // SAFETY: the bridge passes NUL-terminated UTF-8 valid for the call.
-    unsafe { CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned()
 }
 
 // MARK: Windows

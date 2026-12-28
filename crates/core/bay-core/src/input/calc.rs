@@ -319,8 +319,6 @@ struct UnitDef {
     alias: String,
     factor: f64,
     name: String,
-    #[serde(default)]
-    offset: Option<f64>,
 }
 
 #[derive(Deserialize)]
@@ -466,7 +464,6 @@ fn convert(input: &str) -> Option<(f64, String)> {
             }
         }
     } else {
-        let _ = from.offset;
         (amount * from.factor) / to.factor
     };
     value

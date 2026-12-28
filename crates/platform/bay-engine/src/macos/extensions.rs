@@ -3,10 +3,11 @@
 //! side panel, an action run on a page, and a page view made as an extension's popup or side panel. Main thread only.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::shell::PageView;
+use super::{c, text};
 
 type Handler = unsafe extern "C" fn(*const c_char, *const c_char);
 type Done = unsafe extern "C" fn(*mut c_void, *const c_char);
@@ -81,20 +82,6 @@ type Sink = Box<dyn Fn(&str, &str)>;
 
 thread_local! {
     static SINK: RefCell<Option<Sink>> = const { RefCell::new(None) };
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
-
-fn text(ptr: *const c_char) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    // SAFETY: the bridge passes NUL-terminated UTF-8 valid for the call.
-    unsafe { CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned()
 }
 
 /// A string the bridge malloc'd, taken and freed.

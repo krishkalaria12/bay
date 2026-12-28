@@ -482,7 +482,7 @@ impl Engine {
         }
     }
 
-    fn metadata_json(&self) -> String {
+    fn metadata(&self) -> SyncDoc {
         let mut doc = self.doc.clone();
         doc.seqs = Some(if self.state_loaded {
             self.scopes
@@ -492,23 +492,19 @@ impl Engine {
         } else {
             self.doc.seqs.clone().unwrap_or_default()
         });
-        doc.to_json()
+        doc
+    }
+
+    fn metadata_json(&self) -> String {
+        self.metadata().to_json()
     }
 
     /// Metadata JSON with `last_synced_at` normalized to a boolean presence marker so idle cycles
     /// that only advance `last_synced_at` (with no durable seq/clock/profile/scope changes) don't
     /// fsync `sync.json` every 15 seconds. `prepare_quit()` always flushes the latest timestamp.
     fn durable_metadata_json(&self) -> String {
-        let mut doc = self.doc.clone();
+        let mut doc = self.metadata();
         doc.last_synced_at = doc.last_synced_at.map(|_| 0);
-        doc.seqs = Some(if self.state_loaded {
-            self.scopes
-                .iter()
-                .map(|(k, s)| (k.clone(), written_seq(s)))
-                .collect()
-        } else {
-            self.doc.seqs.clone().unwrap_or_default()
-        });
         doc.to_json()
     }
 

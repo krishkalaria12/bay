@@ -418,11 +418,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         }
         "toggleOpenLinksInLittleBay" => return bay_runtime::little_bay::toggle_default(b),
         "toggleFullUrl" => {
-            let full = b
-                .settings
-                .value("showFullUrl")
-                .and_then(|v| v.as_bool())
-                .unwrap_or(false);
+            let full = b.settings.flag("showFullUrl").unwrap_or(false);
             return b.update_settings([("showFullUrl".to_owned(), json!(!full))]);
         }
         "toggleAdaptiveDarkMode" => {
@@ -482,7 +478,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
     };
     let b = &mut shell.store;
     let tab = tab_id.as_ref().and_then(|id| b.tabs.get(id)).cloned();
-    let page = tab.clone().filter(|t| !t.url.is_empty());
+    let page = tab.as_ref().filter(|t| !t.url.is_empty());
     match command {
         "newTab" => b.open_new_tab_panel(&window_id, None),
         "reopenClosedTab" => {
@@ -533,7 +529,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "focusCommandBar" => {
-            let url = page.as_ref().map(|t| t.url.clone()).unwrap_or_default();
+            let url = page.map(|t| t.url.clone()).unwrap_or_default();
             b.open_panel(&window_id, &url);
         }
         "closeTab" => {
@@ -645,7 +641,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         }
         "mergeAllWindows" => b.merge_all_windows(&window_id),
         "findInPage" | "findAndReplace" => {
-            if let Some(t) = &page {
+            if let Some(t) = page {
                 let replace = command == "findAndReplace";
                 let at = b.now() as u64;
                 b.set_find(&t.id, |find| {
@@ -656,7 +652,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "findNext" | "findPrevious" => {
-            if let Some(t) = &page {
+            if let Some(t) = page {
                 let query = b
                     .find
                     .get(&t.id)
@@ -674,7 +670,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "useSelectionForFind" => {
-            if let (Some(t), Some(live)) = (&page, page.as_ref().and_then(|t| shell.live(&t.id))) {
+            if let (Some(t), Some(live)) = (page, page.and_then(|t| shell.live(&t.id))) {
                 let tab = t.id.clone();
                 let stamp = live.document_stamp();
                 let to = shell.queue();
@@ -687,7 +683,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "jumpToSelection" => {
-            if let Some(live) = page.as_ref().and_then(|t| shell.live(&t.id)) {
+            if let Some(live) = page.and_then(|t| shell.live(&t.id)) {
                 live.page().evaluate(
                     include_str!(concat!(env!("OUT_DIR"), "/jump_to_selection.js")),
                     |_| {},
@@ -695,12 +691,12 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "copyUrl" | "share" | "clearCookiesAndCache" | "siteControls" | "toggleDeveloperMode" => {
-            if let Some(t) = &page {
+            if let Some(t) = page {
                 crate::site::command(command, &t.id, cx);
             }
         }
         "copyUrlAsMarkdown" => {
-            if let Some(t) = &page {
+            if let Some(t) = page {
                 let title = [t.custom_title.as_deref(), Some(t.title.as_str())]
                     .into_iter()
                     .flatten()
@@ -752,7 +748,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "toggleMute" => {
-            if let Some(t) = &page {
+            if let Some(t) = page {
                 b.set_site_muted(&t.id, !t.muted);
             }
         }
@@ -935,7 +931,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "capture" | "captureFullPage" | "capturePortrait" | "copyScreenshot" => {
-            if let Some(t) = &page {
+            if let Some(t) = page {
                 crate::capture::command(shell, command, &t.id, cx);
             }
         }
@@ -1126,12 +1122,7 @@ fn states_in(
 /// The bar's checkmarks (Menus.swift's state.checked): the setting each item shows.
 fn checked(b: &Browser, window: Option<&str>, id: &str) -> Option<bool> {
     let (command, arg) = split(id);
-    let flag = |key: &str| {
-        b.settings
-            .value(key)
-            .and_then(|v| v.as_bool())
-            .unwrap_or(false)
-    };
+    let flag = |key: &str| b.settings.flag(key).unwrap_or(false);
     let w = window.and_then(|w| b.windows.get(w));
     let tab_layout = w
         .and_then(|w| w.tab_layout.as_deref())

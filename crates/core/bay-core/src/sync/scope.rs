@@ -140,6 +140,18 @@ impl Clone for BaseCache {
     }
 }
 
+impl BaseCache {
+    fn removed(&mut self, prefix: &str, removed: usize) {
+        let rev = self.prefix_revs.entry(prefix.to_owned()).or_default();
+        *rev = rev.wrapping_add(1);
+        if let Some(counts) = &mut self.prefix_counts
+            && let Some(count) = counts.get_mut(prefix)
+        {
+            *count = count.saturating_sub(removed);
+        }
+    }
+}
+
 /// A scope as this device has merged it, saved between cycles.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -237,17 +249,7 @@ impl ScopeState {
         }
         self.base_cache.all_rev = self.base_cache.all_rev.wrapping_add(1);
         if let Some(prefix) = colon_prefix(key) {
-            let rev = self
-                .base_cache
-                .prefix_revs
-                .entry(prefix.to_owned())
-                .or_insert(0);
-            *rev = rev.wrapping_add(1);
-            if let Some(counts) = &mut self.base_cache.prefix_counts
-                && let Some(count) = counts.get_mut(prefix)
-            {
-                *count = count.saturating_sub(1);
-            }
+            self.base_cache.removed(prefix, 1);
         }
         true
     }
@@ -672,17 +674,7 @@ pub fn publish_adapter(
                 if !stale.is_empty() {
                     state.base_cache.all_rev = state.base_cache.all_rev.wrapping_add(1);
                     if use_counts {
-                        let rev = state
-                            .base_cache
-                            .prefix_revs
-                            .entry(prefix.clone())
-                            .or_insert(0);
-                        *rev = rev.wrapping_add(1);
-                        if let Some(counts) = &mut state.base_cache.prefix_counts
-                            && let Some(count) = counts.get_mut(&prefix)
-                        {
-                            *count = count.saturating_sub(stale.len());
-                        }
+                        state.base_cache.removed(&prefix, stale.len());
                     } else {
                         state.base_cache.prefix_counts = None;
                     }
@@ -1010,17 +1002,7 @@ pub fn apply_adapter(
         if removed_any {
             state.base_cache.all_rev = state.base_cache.all_rev.wrapping_add(1);
             for (prefix, removed) in removed_counts {
-                let rev = state
-                    .base_cache
-                    .prefix_revs
-                    .entry(prefix.clone())
-                    .or_insert(0);
-                *rev = rev.wrapping_add(1);
-                if let Some(counts) = &mut state.base_cache.prefix_counts
-                    && let Some(count) = counts.get_mut(&prefix)
-                {
-                    *count = count.saturating_sub(removed);
-                }
+                state.base_cache.removed(&prefix, removed);
             }
         }
     }

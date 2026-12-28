@@ -599,9 +599,7 @@ impl Render for OnboardingView {
             _ => steps::render(self, &roles, window, cx),
         };
         self.keep_keyboard(window, cx);
-        let status = (self.state.step != Step::Import)
-            .then(|| handoff::background_status(self, &theme, cx))
-            .flatten();
+        let status = handoff::background_status(self, &theme, cx);
         let bottom = ((f32::from(viewport.height) - height) / 2. - 40.).max(6.);
         // The card comes in once, as the intro ends (the steps reveal their own parts).
         let key = format!("onboarding-card-{}-{leaving}", self.state.session);

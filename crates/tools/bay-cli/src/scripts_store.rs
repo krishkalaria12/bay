@@ -51,44 +51,26 @@ const ENTRY_KEYS: [&str; 8] = [
 ];
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct ScriptRecord {
-    #[serde(default)]
     pub name: String,
-    #[serde(default)]
     pub namespace: String,
-    #[serde(default)]
     pub version: String,
-    #[serde(default)]
     pub description: String,
-    #[serde(default)]
     pub matches: Vec<String>,
-    #[serde(default)]
     pub exclude_matches: Vec<String>,
-    #[serde(default)]
     pub includes: Vec<String>,
-    #[serde(default)]
     pub excludes: Vec<String>,
-    #[serde(default)]
     pub run_at: String,
-    #[serde(default)]
     pub inject_into: String,
-    #[serde(default)]
     pub noframes: bool,
-    #[serde(default)]
     pub warnings: Vec<String>,
-    #[serde(default)]
     pub id: String,
-    #[serde(default)]
     pub world: String,
-    #[serde(default)]
     pub source_file: String,
-    #[serde(default)]
     pub source: String,
-    #[serde(default)]
     pub installed_at: f64,
-    #[serde(default)]
     pub updated_at: f64,
-    #[serde(default)]
     pub updated: bool,
 }
 

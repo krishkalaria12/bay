@@ -364,11 +364,7 @@ fn toolbar_state(value: &Value) -> Option<Value> {
 fn symbol_name(value: &Value) -> Option<String> {
     value
         .as_str()
-        .filter(|s| {
-            (1..=60).contains(&s.len())
-                && s.bytes()
-                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'.')
-        })
+        .filter(|s| crate::manifest::valid_icon(s))
         .map(str::to_owned)
 }
 

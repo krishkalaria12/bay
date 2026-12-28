@@ -455,18 +455,14 @@ fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
     let all = view.host.store(cx).settings.search_engines();
     let ids: Vec<String> = all.iter().map(|e| e.id.clone()).collect();
     let offered = logic::offered_engines(&ids, &view.steps.engine);
-    let engine_url = |id: &str| {
-        all.iter()
-            .find(|e| e.id == id)
-            .map(|e| format!("https://{}", bay_core::input::engines::engine_host(&e.url)))
-    };
-    let current = all.iter().find(|e| e.id == view.steps.engine).cloned();
+    let engine_url = |url: &str| format!("https://{}", bay_core::input::engines::engine_host(url));
+    let current = all.iter().find(|e| e.id == view.steps.engine);
     let mut engines = Vec::new();
     for id in &offered {
         let Some(e) = all.iter().find(|e| e.id == *id) else {
             continue;
         };
-        let url = engine_url(id).unwrap_or_default();
+        let url = engine_url(&e.url);
         let picture = favicon(view, roles, (&e.name, &url), space::BLOCK, cx);
         let chosen = *id == view.steps.engine;
         let id = id.clone();
@@ -508,11 +504,8 @@ fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
                 .child(div().flex().gap(px(space::SMALL)).children(typed)),
         );
     let github = favicon(view, roles, ("GitHub", "https://github.com"), 14., cx);
-    let engine_icon = match current
-        .as_ref()
-        .and_then(|e| Some((e.name.as_str(), engine_url(&e.id)?)))
-    {
-        Some((name, url)) => favicon(view, roles, (name, &url), 14., cx),
+    let engine_icon = match current {
+        Some(e) => favicon(view, roles, (&e.name, &engine_url(&e.url)), 14., cx),
         None => Icon::new("magnifyingglass")
             .size(11.)
             .color(ink(roles.icon))
@@ -524,10 +517,7 @@ fn search(view: &mut OnboardingView, roles: &Roles, cx: &mut Cx) -> StepParts {
         roles,
         engine_icon,
         "github",
-        format!(
-            "Search {}",
-            current.as_ref().map_or("the web", |e| e.name.as_str())
-        ),
+        format!("Search {}", current.map_or("the web", |e| e.name.as_str())),
         !website,
     );
     let picture = div()

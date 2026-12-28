@@ -905,8 +905,6 @@
 
     class PageNotification extends EventTarget {
       constructor(title, options) {
-        if (!new.target) throw new TypeError("Failed to construct 'Notification': Please use the 'new' operator.");
-
         if (arguments.length < 1) throw new TypeError("Failed to construct 'Notification': 1 argument required, but only 0 present.");
         super();
         options = options || {};
@@ -1935,38 +1933,36 @@
     // MARK: Capture — the primary modifier plus Shift and a drag starts Capture where it was pressed: the app puts its own
     // selection in the page, which goes on with the drag (bay-runtime capture). Until then
     // the page gets neither the press nor the click it ends in (⌘⇧-click on a link would open it).
-    if (isTop) {
-      let swallowClick = false;
+    let swallowClick = false;
 
-      const swallow = (e) => {
-        e.preventDefault();
-        e.stopImmediatePropagation();
-      };
+    const swallow = (e) => {
+      e.preventDefault();
+      e.stopImmediatePropagation();
+    };
 
+    addEventListener(
+      "mousedown",
+      (e) => {
+        swallowClick = false;
+
+        if (!e.isTrusted || e.button !== 0 || !primaryModifier(e) || !e.shiftKey || e.altKey || secondaryModifier(e)) return;
+        swallow(e);
+        swallowClick = true;
+        send("captureGesture", { x: e.clientX, y: e.clientY });
+      },
+      true,
+    );
+
+    for (const type of ["click", "auxclick"])
       addEventListener(
-        "mousedown",
+        type,
         (e) => {
+          if (!swallowClick) return;
           swallowClick = false;
-
-          if (!e.isTrusted || e.button !== 0 || !primaryModifier(e) || !e.shiftKey || e.altKey || secondaryModifier(e)) return;
           swallow(e);
-          swallowClick = true;
-          send("captureGesture", { x: e.clientX, y: e.clientY });
         },
         true,
       );
-
-      for (const type of ["click", "auxclick"])
-        addEventListener(
-          type,
-          (e) => {
-            if (!swallowClick) return;
-            swallowClick = false;
-            swallow(e);
-          },
-          true,
-        );
-    }
 
     // MARK: Link previews — Shift-hover a link for 5 seconds (Arc Max). Send the link after 5 s of hovering while Shift
     // is held; the app shows a summary card with Open, Peek and Copy.

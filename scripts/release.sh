@@ -32,7 +32,6 @@
 # NNCORE_FRAMEWORK      another Chromium Framework.framework than out/Release_GN_arm64's (a prebuilt engine:
 #                       packages/chromium/scripts/fetch-engine.sh), with NNCORE_FRAMEWORK_ENGINE the engine/ tree it was built from
 # RELEASE_BUILD_DIR     the build folder (default target/release-build)
-# RELEASE_BUILD_SETTINGS more xcodebuild settings (CI's compilation cache)
 # RELEASE_PROVISIONING_PROFILE  the Developer ID profile: export by hand (scripts/lib/export-developer-id.sh) instead of Xcode
 # APPCAST_BASE          the published feed this one builds on (URL, file, or none for the very first)
 set -euo pipefail
@@ -107,7 +106,6 @@ chromium_src="${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}"
 framework_src="${NNCORE_FRAMEWORK:-$chromium_src/out/Release_GN_arm64/Chromium Framework.framework}"
 framework_engine="${NNCORE_FRAMEWORK_ENGINE:-}"
 provisioning_profile="${RELEASE_PROVISIONING_PROFILE:-}"
-read -r -a extra_build_settings <<<"${RELEASE_BUILD_SETTINGS:-}"
 build_input="${RELEASE_BUILD_INPUT:-}"
 if [ "$phase" = sign ] && [ -n "$build_input" ]; then
   archive="$build_input/Bay.xcarchive"
@@ -384,15 +382,7 @@ if [ "$phase" = build ]; then
   exit 0
 fi
 
-sign() {
-  local attempt
-  for attempt in 1 2 3 4 5; do
-    codesign --force --timestamp --sign "$identity" "$@" && return 0
-    echo "    signing failed (attempt $attempt), likely no timestamp from Apple; retrying" >&2
-    sleep 5
-  done
-  die "couldn't sign ${*: -1}"
-}
+. "$root/scripts/release/sign-developer-id.sh"
 echo "==> bay CLI (Developer ID)"
 # Bay lets a command in without asking when it carries Bay's own team and the hardened runtime
 # (crates/app/bay-runtime/src/control/code.rs). The app pins the signed archive's checksum before it's sealed.

@@ -30,17 +30,6 @@ pub struct ScriptPlan {
     pub hide_elements: bool,
 }
 
-/// What a tab's navigation state shows on screen.
-#[derive(Debug, Clone, PartialEq, uniffi::Record)]
-pub struct Navigation {
-    pub url: String,
-    pub title: String,
-    pub progress: f64,
-    pub is_loading: bool,
-    pub can_go_back: bool,
-    pub can_go_forward: bool,
-}
-
 #[uniffi::export]
 pub fn initial_timing() -> ScriptTiming {
     ScriptTiming {

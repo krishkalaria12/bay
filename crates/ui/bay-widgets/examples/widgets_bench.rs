@@ -7,7 +7,7 @@ use std::hint::black_box;
 use std::time::Instant;
 
 use bay_theme::{theme_for, theme_for_rc};
-use bay_widgets::{ListItem, ListLayout, color};
+use bay_widgets::{ListLayout, color};
 
 fn bench<F: FnMut()>(name: &str, iters: usize, mut f: F) {
     for _ in 0..iters.clamp(1, 5) {
@@ -54,14 +54,7 @@ fn main() {
         }
     });
 
-    let items: Vec<ListItem> = (0..502)
-        .map(|i| ListItem::new(format!("t:tab-{i}"), 32.0))
-        .collect();
-    bench("3. ListLayout::new (502 rows / frame)", 2000, || {
-        black_box(ListLayout::new(&items));
-    });
-
-    bench("3b. ListLayout::from_heights (502 rows)", 2000, || {
+    bench("3. ListLayout::from_heights (502 rows)", 2000, || {
         black_box(ListLayout::from_heights((0..502).map(|_| 32.0)));
     });
 }

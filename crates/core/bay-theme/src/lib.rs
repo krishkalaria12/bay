@@ -209,28 +209,17 @@ pub struct SpaceColorSpec {
     action: Option<&'static str>,
 }
 
-/// The preset colours, plum first (the fallback).
+/// The preset colour, falling back to plum.
 pub fn space_color(color: &str) -> SpaceColorSpec {
-    let plain = |name, swatch| SpaceColorSpec {
+    let (key, name, swatch) = look::SPACE_COLORS
+        .into_iter()
+        .find(|(key, _, _)| *key == color)
+        .unwrap_or(look::SPACE_COLORS[7]);
+    SpaceColorSpec {
         name,
         swatch,
-        tint: None,
-        action: None,
-    };
-    match color {
-        "blue" => plain("Blue", "#4691C3"),
-        "purple" => plain("Purple", "#7873AF"),
-        "pink" => plain("Pink", "#D37B8B"),
-        "red" => plain("Red", "#C1575C"),
-        "orange" => plain("Orange", "#D87249"),
-        "yellow" => plain("Yellow", "#E3AC38"),
-        "green" => plain("Green", "#3EB489"),
-        "neutral" => plain("Neutral", "#8E8E93"),
-        _ => SpaceColorSpec {
-            tint: Some("#B25B6B"),
-            action: Some("#DD899B"),
-            ..plain("Plum", "#C07A98")
-        },
+        tint: (key == "plum").then_some("#B25B6B"),
+        action: (key == "plum").then_some("#DD899B"),
     }
 }
 

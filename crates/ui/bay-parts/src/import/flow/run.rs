@@ -451,9 +451,6 @@ pub(super) fn safari(flow: &mut ImportFlow, path: Option<String>, cx: &mut Conte
             passwords(&this, cx, &job, &profile, &data["credentials"], &cancel).await;
         service("import.forget", json!({"job": job})).await;
         let _ = this.update(cx, |f, cx| {
-            if data.get("error").is_some() {
-                return;
-            }
             if f.job != job || cancel.load(Ordering::Relaxed) {
                 return;
             }

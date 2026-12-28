@@ -330,15 +330,7 @@ fn diff_added_ids<'a>(
     before: &[String],
     after: impl Iterator<Item = &'a str> + Clone,
 ) -> Vec<String> {
-    let mut b_iter = before.iter();
-    let mut same = true;
-    for id in after.clone() {
-        if b_iter.next().map(String::as_str) != Some(id) {
-            same = false;
-            break;
-        }
-    }
-    if same && b_iter.next().is_none() {
+    if after.clone().eq(before.iter().map(String::as_str)) {
         return Vec::new();
     }
     if before.is_empty() {

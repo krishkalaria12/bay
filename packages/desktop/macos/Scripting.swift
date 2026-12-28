@@ -93,10 +93,7 @@ public enum ShellScripting {
     let id = "as-\(seq)"
     let command = NSScriptCommand.current()
     command?.suspendExecution()
-    var finished = false
     pending[id] = { result, error in
-      guard !finished else { return }
-      finished = true
       if let error { command?.setError(error) }
       let value = error == nil ? transform(result as? [String: Any] ?? [:]) : nil
       if let failure = NNTryCatch({ command?.resumeExecution(withResult: value) }) {

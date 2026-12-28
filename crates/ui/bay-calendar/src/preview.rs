@@ -81,8 +81,8 @@ pub fn card<W: CalendarWindow>(
     cx: &mut Context<W>,
 ) -> AnyElement {
     let now = bay_host::host(cx).store(cx).now();
-    let (access, last_fetch, loading, events) =
-        super::with(|cal| (cal.access, cal.last_fetch, cal.loading, cal.events.clone()));
+    let (access, loading, events) =
+        super::with(|cal| (cal.access, cal.loading, cal.events.clone()));
     let connected = access.connected();
     let agenda = meetings::agenda(&events, now);
     let r = &theme.roles(Ground::Panel);
@@ -126,8 +126,6 @@ pub fn card<W: CalendarWindow>(
     };
     let body = if !connected {
         sign_in(access, r)
-    } else if loading && last_fetch.is_none() {
-        empty("Loading events…")
     } else if agenda.today == 0 {
         empty("No events today")
     } else if agenda.all_day.is_empty() && agenda.timed.is_empty() {

@@ -128,15 +128,14 @@ pub async fn capture_pre_action(
 }
 
 /// Waits briefly for page settle, refreshes interactive refs, and produces a compact JSON change
-/// report describing URL/title transitions, added/changed/removed controls with fresh `@eN` refs,
-/// and any captured network summary lines. `starts_work` is false for an action pages answer at once, such as typing.
+/// report describing URL/title transitions and added/changed/removed controls with fresh `@eN` refs.
+/// `starts_work` is false for an action pages answer at once, such as typing.
 pub async fn build_change_report(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
     target_id: &str,
     pre: &PreActionState,
     starts_work: bool,
-    network_events: &[String],
     data_dir: Option<&str>,
 ) -> Value {
     let started = Instant::now();
@@ -202,7 +201,7 @@ pub async fn build_change_report(
         "titleChanged": title_changed,
         "title": after_title,
         "changes": diff_lines,
-        "network": network_events,
+        "network": [],
     })
 }
 

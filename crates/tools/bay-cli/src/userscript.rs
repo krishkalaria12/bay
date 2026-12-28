@@ -416,9 +416,7 @@ pub fn build(path: &str, sourcemap: bool, data_dirs: Vec<PathBuf>) -> Result<Bui
     let bundled = bundle::bundle_with_map(&resolved, &options, sourcemap)?;
     let mut js = bundled.js;
 
-    if js.ends_with('\n') {
-        // Bun keeps the trailing newline it generates; the wrapper adds one when it isn't there.
-    } else {
+    if !js.ends_with('\n') {
         js.push('\n');
     }
 

@@ -396,12 +396,5 @@ jobs:
           # Optional: without it, the snap isn't uploaded.
           SNAPCRAFT_STORE_CREDENTIALS: ${{ secrets.SNAPCRAFT_STORE_CREDENTIALS }}
         run: |
-          keys=$(mktemp -d)
-          trap 'rm -rf "$keys"' EXIT
-          export GNUPGHOME="$keys/gnupg" AUR_SSH_KEY="$keys/aur"
-          mkdir -m 700 "$GNUPGHOME"
-          gpg --batch --quiet --import <<<"$LINUX_GPG_PRIVATE_KEY"
-          BAY_GPG_KEY=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
-          export BAY_GPG_KEY
-          (umask 077 && printf '%s\n' "$AUR_SSH_PRIVATE_KEY" >"$AUR_SSH_KEY")
+          . scripts/linux/publish-keys.sh
           scripts/linux/publish.sh --packages dist/linux-release --version "$VERSION"

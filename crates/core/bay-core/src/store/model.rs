@@ -217,7 +217,10 @@ pub fn merge_history(
     })
 }
 
-fn unique_by<T, K: std::hash::Hash + Eq>(entries: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
+pub(super) fn unique_by<T, K: std::hash::Hash + Eq>(
+    entries: Vec<T>,
+    key: impl Fn(&T) -> K,
+) -> Vec<T> {
     let mut seen = HashSet::new();
     entries
         .into_iter()

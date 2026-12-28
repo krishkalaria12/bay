@@ -3,6 +3,7 @@
 //! "Bookmark added" panel and Bookmark All Tabs… another.
 
 use bay_state::Browser;
+use bay_state::model::Tab;
 use bay_state::store::{BookmarkDraft, BookmarkNode};
 
 use crate::bookmarks_page::bookmark_space_id;
@@ -111,8 +112,8 @@ fn is_under(b: &Browser, id: &str, roots: &[&str]) -> bool {
     false
 }
 
-/// ⌘D (bookmarkTab): the page's bookmark in the window's space, added when it has none, and its panel.
-pub fn bookmark_tab(b: &mut Browser, window_id: Option<&str>) -> Option<DialogRequest> {
+/// The window, the page it shows and the space its bookmarks go to.
+fn page_to_bookmark(b: &Browser, window_id: Option<&str>) -> Option<(String, Tab, String)> {
     let window_id = b.resolve_window_id(window_id)?;
     let tab = b
         .active_tab_id(&window_id, None)
@@ -122,6 +123,12 @@ pub fn bookmark_tab(b: &mut Browser, window_id: Option<&str>) -> Option<DialogRe
         return None;
     }
     let space = bookmark_space_id(b, &window_id);
+    Some((window_id, tab, space))
+}
+
+/// ⌘D (bookmarkTab): the page's bookmark in the window's space, added when it has none, and its panel.
+pub fn bookmark_tab(b: &mut Browser, window_id: Option<&str>) -> Option<DialogRequest> {
+    let (window_id, tab, space) = page_to_bookmark(b, window_id)?;
     let roots = b.bookmarks.roots.get(&space).cloned();
     let existing = roots.and_then(|r| {
         b.bookmarks
@@ -192,15 +199,7 @@ pub fn add_to_folder(
     folder: Option<&str>,
     new_title: Option<&str>,
 ) -> Option<String> {
-    let window_id = b.resolve_window_id(window_id)?;
-    let tab = b
-        .active_tab_id(&window_id, None)
-        .and_then(|t| b.tabs.get(&t))
-        .cloned()?;
-    if tab.url.is_empty() {
-        return None;
-    }
-    let space = bookmark_space_id(b, &window_id);
+    let (_, tab, space) = page_to_bookmark(b, window_id)?;
     let parent = match (folder, new_title) {
         (Some(folder), _) => folder.to_owned(),
         (None, Some(title)) if !title.trim().is_empty() => {

@@ -10,7 +10,7 @@ use bay_theme::Theme;
 use bay_theme::design::{Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{IconButton, IconButtonSize, ink, picture_button, text, typed};
 use bay_widgets::{Icon, MenuItem, space_glyph};
-use gpui::{AnyElement, App, Context, MouseButton, SharedString, Window, div, img, prelude::*, px};
+use gpui::{AnyElement, App, Context, MouseButton, SharedString, div, img, prelude::*, px};
 use serde_json::Value;
 
 use crate::app::{Shell, update_store};
@@ -559,17 +559,7 @@ pub fn bar(
         .left_0()
         .right_0()
         .h(px(BAR_HEIGHT))
-        .on_mouse_down(MouseButton::Left, |event, window: &mut Window, _| {
-            if event.click_count == 2 {
-                window.zoom_window();
-            } else {
-                window.start_window_move();
-            }
-        })
-        .on_mouse_down(
-            MouseButton::Right,
-            crate::platform::caption::on_titlebar_right_click,
-        )
+        .map(crate::platform::caption::titlebar)
         .child(
             div()
                 .absolute()

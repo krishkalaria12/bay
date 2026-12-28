@@ -205,7 +205,7 @@ pub(super) fn dispatch(ctx: DispatchContext, cx: &mut App) {
 
     // 7. Content blocker / Shields.
     if ctx.method.starts_with("shields.") {
-        dispatch_shields(ctx, cx);
+        dispatch_shields(ctx, shell, cx);
         return;
     }
 
@@ -622,7 +622,6 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
     }
 
     let (tx, rx) = futures::channel::mpsc::unbounded::<(String, Value)>();
-    let total = profiles.len();
     for (profile, space_name) in profiles {
         let tx = tx.clone();
         shell
@@ -638,12 +637,7 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
         use futures::StreamExt;
         let mut rx = rx;
         let mut raw_rows: Vec<(String, String, f64, usize, String)> = Vec::new();
-        let mut received = 0usize;
-        while received < total {
-            let Some((space_name, answer)) = rx.next().await else {
-                break;
-            };
-            received += 1;
+        while let Some((space_name, answer)) = rx.next().await {
             if let Some(entries) = answer.get("entries").and_then(Value::as_array) {
                 for entry in entries {
                     let Some(url) = entry.get("u").and_then(Value::as_str) else {
@@ -1106,11 +1100,7 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
     }
 }
 
-fn dispatch_shields(ctx: DispatchContext, cx: &mut App) {
-    let Some(shell) = state(cx).map(|s| s.shell.clone()) else {
-        ctx.err(ControlError::control_off());
-        return;
-    };
+fn dispatch_shields(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
     let (cmd, args, echo): (&'static str, Value, Option<Value>) = match ctx.method.as_str() {
         "shields.status" => ("state", json!({}), None),
         "shields.setEnabled" => {

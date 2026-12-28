@@ -93,13 +93,7 @@ fn resolved_location(path: &Path) -> Option<PathBuf> {
     let mut suffix = Vec::new();
     loop {
         if let Ok(mut real) = candidate.canonicalize() {
-            for component in suffix.into_iter().rev() {
-                if component == ".." {
-                    real.pop();
-                } else if component != "." {
-                    real.push(component);
-                }
-            }
+            real.extend(suffix.into_iter().rev());
             return Some(real);
         }
         suffix.push(candidate.file_name()?.to_owned());

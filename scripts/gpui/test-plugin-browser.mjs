@@ -224,7 +224,7 @@ try {
     },
     "(" + lab.toString() + ")(" + JSON.stringify(origin) + ");",
   );
-  app = await launch(bundle, { data, js: "none", ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" }, startTimeout: 65000 });
+  app = await launch(bundle, { data, ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" }, startTimeout: 65000 });
   await until("browser", async () => (await plugins()).loaded);
   const [win] = await ask({ get: "windows" });
   await ask({ run: "newTab", args: { window: win.id, url: origin + "/first" } });

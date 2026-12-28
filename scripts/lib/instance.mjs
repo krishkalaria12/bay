@@ -20,8 +20,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer, request as httpRequest } from "node:http";
-import { createServer as createNetServer } from "node:net";
+import { createServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -47,7 +46,7 @@ function listeningPort(server) {
 /** A port nothing listens on yet (another instance's DevTools would answer for the wrong app). */
 export const freePort = () =>
   new Promise((resolve) => {
-    const probe = createNetServer();
+    const probe = createServer();
     probe.listen(0, "127.0.0.1", () => {
       const port = listeningPort(probe);
       probe.close(() => resolve(port));
@@ -246,58 +245,6 @@ export function session({ spaces = ["Personal"], windows = [{}], tabs = [], ...r
   };
 }
 
-// MARK: Metro
-
-// `node instance.mjs --metro-proxy <data dir> <metro port>`: listens on a free port, prints it, passes the bundle
-// through and refuses Metro's websockets (/hot, /message). It exits once the instance recorded in <data>/instance.json
-// has been gone for a minute (a relaunch on the same data dir takes it over), or nothing was recorded within five.
-async function metroProxyMain(data, metroPort) {
-  const proxy = createServer((req, res) => {
-    const up = httpRequest({ host: "127.0.0.1", port: metroPort, path: req.url, method: req.method, headers: req.headers }, (r) => {
-      res.writeHead(r.statusCode ?? 502, r.headers);
-      r.pipe(res);
-    });
-
-    up.on("error", () => res.destroy());
-    req.pipe(up);
-  });
-
-  proxy.on("upgrade", (req, socket) => socket.destroy());
-  await new Promise((r) => proxy.listen(0, "127.0.0.1", () => r(undefined)));
-  process.stdout.write(`${listeningPort(proxy)}\n`);
-  let seen = Date.now();
-  setInterval(() => {
-    let pid = null;
-
-    try {
-      pid = readInstance(join(data, "instance.json")).pid;
-    } catch {}
-
-    if (pid && isAlive(pid)) seen = Date.now();
-    else if (Date.now() - seen > (pid ? 60_000 : 5 * 60_000)) process.exit(0);
-  }, 2000);
-}
-
-async function startMetroProxy(data, metroPort) {
-  const child = spawn(process.execPath, [here, "--metro-proxy", data, String(metroPort)], { detached: true, stdio: ["ignore", "pipe", "ignore"] });
-
-  const port = await new Promise((r, j) => {
-    let out = "";
-    child.stdout.on("data", (d) => {
-      out += d;
-
-      if (out.includes("\n")) r(Number(out.trim()));
-    });
-    child.on("exit", (code) => j(new Error(`the Metro proxy exited (${code})`)));
-    setTimeout(() => j(new Error("the Metro proxy didn't start")), 5000);
-  });
-
-  child.stdout.destroy();
-  child.unref();
-
-  return { pid: child.pid, port, metroPort };
-}
-
 // MARK: DevTools
 
 /** A DevTools session on one target over one socket: eval(expression), send(method, params), on(event, fn). */
@@ -425,9 +372,8 @@ const devToolsAnswers = async (port) => {
 };
 
 /**
- * @typedef {{mode: string, metroPort: number, pid?: number, port?: number}} InstanceJS
  * @typedef {{app: string, binary: string, data: string, log: string, launchedAt: number,
- *   pid: number, port: number, started: string | null, js: InstanceJS, meta: Record<string, unknown>}} InstanceRecord
+ *   pid: number, port: number, started: string | null, meta: Record<string, unknown>}} InstanceRecord
  */
 
 /** @param {unknown} value @returns {value is Record<string, unknown>} */
@@ -445,7 +391,7 @@ const isStartTime = (value) => (typeof value === "string" && value.trim().length
 /** @param {unknown} value @returns {InstanceRecord} */
 function parseInstance(value) {
   if (!isRecord(value)) throw new Error("Invalid instance record");
-  const { app, binary, data, log, launchedAt, pid, port, started, js, meta } = value;
+  const { app, binary, data, log, launchedAt, pid, port, started, meta } = value;
   if (
     !isPath(app) ||
     !isPath(binary) ||
@@ -457,19 +403,12 @@ function parseInstance(value) {
     !isPid(pid) ||
     !isPort(port) ||
     !isStartTime(started) ||
-    !isRecord(meta) ||
-    !isRecord(js) ||
-    typeof js.mode !== "string" ||
-    !isPort(js.metroPort)
+    !isRecord(meta)
   )
     throw new Error("Invalid instance record");
 
   // Only copy known fields. Extra JSON keys must not shadow Instance methods.
-  const script = { mode: js.mode, metroPort: js.metroPort };
-  const record = { app, binary, data, log, launchedAt, pid, port, started, meta };
-  if (js.mode !== "pinned") return { ...record, js: script };
-  if (!isPid(js.pid) || !isPort(js.port)) throw new Error("Invalid instance proxy");
-  return { ...record, js: { ...script, pid: js.pid, port: js.port } };
+  return { app, binary, data, log, launchedAt, pid, port, started, meta };
 }
 
 /** @param {string} file */
@@ -486,7 +425,6 @@ class Instance {
     this.port = record.port;
     this.log = record.log;
     this.launchedAt = record.launchedAt;
-    this.js = record.js;
     this.pid = record.pid;
     this.started = record.started;
     this.meta = record.meta;
@@ -582,18 +520,7 @@ class Instance {
    * `graceful: false` straight to the signals. Only ever signals this instance (pid, start time and binary).
    * Resolves to how it went.
    */
-  async quit(opts = {}) {
-    const how = await this.#quit(opts);
-
-    // The Metro proxy goes with it (a relaunch starts another).
-    if (this.js?.mode === "pinned" && (processInfo(this.js.pid)?.command ?? "").includes(`--metro-proxy ${this.data} `))
-      try {
-        process.kill(this.js.pid);
-      } catch {}
-
-    return how;
-  }
-  async #quit({ timeout = 15000, graceful = true }) {
+  async quit({ timeout = 15000, graceful = true } = {}) {
     const gone = async (ms) => {
       for (const end = Date.now() + ms; Date.now() < end; await sleep(100)) if (!isAlive(this.pid)) return true;
 
@@ -652,8 +579,6 @@ class Instance {
  *             `switches` Chromium switches (string or array)
  *   args      arguments after --args (they reach Chrome's command line)
  *   urls      URLs the launch opens (`open -a <app> <url>…`): a cold launch from a link in another app
- *   js        "pinned" (Metro through a proxy that refuses reloads), "live" (Metro itself), "host:port",
- *             or "none" (a Release build's own bundle); `metroPort` (default METRO_PORT or 8081)
  *   port      the DevTools port (default a free one); `log` the app's stdout and stderr (default <data>/app.out.log)
  *   ready     wait for the dev harness (default true; a JSON command returning truthy to wait for more, or { test, timeout });
  *             an app that never gets ready is quit before the error is thrown
@@ -666,12 +591,6 @@ export async function launch(app, opts = {}) {
 
   if (opts.fresh) rmSync(data, { recursive: true, force: true });
   mkdirSync(data, { recursive: true });
-  // A relaunch on this data dir keeps the Metro proxy its last instance had, while it runs.
-  let previous = null;
-
-  try {
-    previous = readInstance(join(data, "instance.json"));
-  } catch {}
 
   for (const f of ["dev-eval.js", "dev-eval-result.json", "instance.json"]) rmSync(join(data, f), { force: true });
 
@@ -689,26 +608,12 @@ export async function launch(app, opts = {}) {
   const port = opts.port ? parsePort(opts.port) : await freePort();
 
   if (desktopHost ? await devToolsAnswers(port) : listenerPids(port).length) throw new Error(`DevTools port ${port} is already in use`);
-  const metroPort = Number(opts.metroPort ?? process.env.METRO_PORT ?? 8081);
-  const jsMode = opts.js ?? "none";
-  let js = { mode: jsMode, metroPort };
-
-  if (jsMode === "pinned") {
-    const kept = previous?.js;
-    js =
-      kept?.mode === "pinned" && kept.metroPort === metroPort && isAlive(kept.pid) && listenerPids(kept.port).includes(kept.pid)
-        ? kept
-        : { mode: "pinned", ...(await startMetroProxy(data, metroPort)) };
-  }
-
-  const location = jsMode === "pinned" ? `localhost:${js.port}` : jsMode === "live" ? `localhost:${metroPort}` : jsMode === "none" ? null : jsMode;
   const switches = [opts.switches].flat().filter(Boolean).join(" ");
 
   const env = {
     BAY_BACKGROUND: "1",
     BAY_DATA_DIR: data,
     BAY_REMOTE_DEBUGGING_PORT: String(port),
-    ...(location ? { BAY_JS_LOCATION: location } : undefined),
     ...(switches ? { BAY_CHROMIUM_SWITCHES: switches } : undefined),
     ...opts.env,
   };
@@ -721,7 +626,7 @@ export async function launch(app, opts = {}) {
     ? await startDesktop(binary, { env, log, port, args: opts.args, urls: opts.urls, switches, startTimeout })
     : await startMac(app, binary, { env, log, port, args: opts.args, urls: opts.urls, startTimeout });
 
-  const instance = new Instance({ app, binary, data, port, log, launchedAt, js, ...started, meta: opts.meta ?? {} }).save();
+  const instance = new Instance({ app, binary, data, port, log, launchedAt, ...started, meta: opts.meta ?? {} }).save();
 
   if (opts.ready !== false)
     try {
@@ -809,13 +714,10 @@ export function attach(dir) {
   return instance;
 }
 
-// MARK: Self-test and the proxy
+// MARK: Self-test
 
 if (process.argv[1] === here) {
-  const args = process.argv.slice(2);
-
-  if (args[0] === "--metro-proxy") await metroProxyMain(args[1], Number(args[2]));
-  else if (args[0] === "--self-test") {
+  if (process.argv[2] === "--self-test") {
     const bin = "/tmp/Bay.app/Contents/MacOS/Bay";
     const record = {
       app: here,
@@ -826,15 +728,10 @@ if (process.argv[1] === here) {
       pid: 7,
       port: 9474,
       started: "Wed Sep 30 18:44:18 2026",
-      js: { mode: "pinned", metroPort: 8081, pid: 8, port: 9475 },
       meta: {},
     };
     assert.deepEqual(parseInstance({ ...record, stillOwned: false }), record);
-    for (const mode of ["live", "none", "localhost:8082"]) {
-      const saved = { ...record, js: { mode, metroPort: 8081 } };
-      assert.deepEqual(parseInstance(saved), saved);
-    }
-    const desktop = { ...record, started: null, js: { mode: "none", metroPort: 8081 } };
+    const desktop = { ...record, started: null };
     if (desktopHost) assert.deepEqual(parseInstance(desktop), desktop);
     else assert.throws(() => parseInstance(desktop), /Invalid instance/);
     for (const invalid of [
@@ -845,8 +742,8 @@ if (process.argv[1] === here) {
       { ...record, port: "9474" },
       { ...record, started: "" },
       { ...record, data: "relative" },
-      { ...record, js: { ...record.js, pid: 0 } },
-      { ...record, js: { ...record.js, port: 65536 } },
+      { ...record, port: 65536 },
+      { ...record, meta: null },
     ])
       assert.throws(() => parseInstance(invalid), /Invalid instance/);
     const cmd = (map) => (pid) => map[pid];

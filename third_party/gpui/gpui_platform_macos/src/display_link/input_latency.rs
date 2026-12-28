@@ -1,5 +1,6 @@
 use block2::RcBlock;
-use gpui::{InputLatencyKind, InputLatencySample};
+pub use gpui::InputLatencyKind as InputKind;
+use gpui::InputLatencySample;
 use objc2::{
     msg_send,
     runtime::{AnyObject, ProtocolObject},
@@ -21,32 +22,11 @@ const LATENCY_LOG_ENV: &str = "ARDIA_GPUI_LATENCY_LOG";
 const LATE_TOLERANCE_SECONDS: f64 = 0.001;
 const MAX_PENDING_SAMPLES: usize = 256;
 
-/// The kind of input whose presentation latency is logged.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InputKind {
-    /// A scroll event during a gesture, or a wheel tick.
-    Scroll,
-    /// A scroll event in a gesture's momentum phase.
-    Momentum,
-    /// A trackpad pinch.
-    Magnify,
-}
-
-impl InputKind {
-    fn label(self) -> &'static str {
-        match self {
-            InputKind::Scroll => "scroll",
-            InputKind::Momentum => "momentum",
-            InputKind::Magnify => "magnify",
-        }
-    }
-
-    fn latency_kind(self) -> InputLatencyKind {
-        match self {
-            InputKind::Scroll => InputLatencyKind::Scroll,
-            InputKind::Momentum => InputLatencyKind::Momentum,
-            InputKind::Magnify => InputLatencyKind::Magnify,
-        }
+fn label(kind: InputKind) -> &'static str {
+    match kind {
+        InputKind::Scroll => "scroll",
+        InputKind::Momentum => "momentum",
+        InputKind::Magnify => "magnify",
     }
 }
 
@@ -127,7 +107,7 @@ pub fn latency_line(input: PendingInput, presented_time: f64, frame: FrameTimes)
     };
     Some(format!(
         "{} {} {late} {past_target} {} {} {lead} {presented_time:.4}\n",
-        input.kind.label(),
+        label(input.kind),
         ms(presented_time - input.timestamp),
         ms(input.received - input.timestamp),
         ms(frame.update_start - input.received),
@@ -166,7 +146,7 @@ impl PresentedInput {
     pub fn sample(&self, now_seconds: f64, now: Instant) -> Option<InputLatencySample> {
         let at = |seconds: f64| instant_at(seconds, now_seconds, now);
         Some(InputLatencySample {
-            kind: self.input.kind.latency_kind(),
+            kind: self.input.kind,
             event_time: at(self.input.timestamp)?,
             received_time: at(self.input.received)?,
             frame_start: at(self.frame.update_start)?,

@@ -51,8 +51,9 @@ Every window is a recording of Bay 1.8.3. `scripts/bay-horizon/live.mjs` starts 
 and a scratch profile, so the installed Bay is untouched, and drives it through the app's harness (`dev-eval.js`),
 without system input. Run the scripts in `scripts/bay-horizon` from the repository root.
 
-- `~/Movies/bay-horizon-rec` holds the raw takes and needs `Bay Film.app`, `window` and `winid` (built from the Swift
-  files) and `offscreen.dylib` (from `parked.m`: it parks the window at the right edge of the screen with 4 points showing).
+- `~/Movies/bay-horizon-rec` holds the raw takes and needs `Bay Film.app`, `winid` (from `winid.swift`), `window`
+  (`swiftc -O -D ISOLATED scripts/capture/winrec.swift -o window`) and `offscreen.dylib` (from `parked.m`: it parks the
+  window at the right edge of the screen with 4 points showing).
 - Serve `site` on port 8765 (`python3 -m http.server 8765`). `live.mjs start`, then `scenes.mjs tour`; `agent.mjs consent` and
   `agent.mjs` record the agent.
 - `prepare.mjs` turns the takes into the film's clips. ScreenCaptureKit writes the display's P3 values untagged, so it

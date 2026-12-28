@@ -135,7 +135,6 @@ impl PlatformTextSystem for MacTextSystem {
 
 #[derive(Clone, Debug, PartialEq)]
 struct FaceTraits {
-    postscript_name: String,
     style: FontStyle,
     css_weight: f32,
     normal_width: bool,
@@ -276,7 +275,7 @@ fn face_traits(descriptor: CTFontDescriptorRef) -> Option<FaceTraits> {
     if postscript_name.is_null() {
         return None;
     }
-    let postscript_name = unsafe { CFString::wrap_under_create_rule(postscript_name) }.to_string();
+    drop(unsafe { CFString::wrap_under_create_rule(postscript_name) });
     let style = if unsafe { CTFontGetSymbolicTraits(font_ref) } & CT_FONT_ITALIC_TRAIT != 0 {
         FontStyle::Italic
     } else if slant > 0.0 {
@@ -285,7 +284,6 @@ fn face_traits(descriptor: CTFontDescriptorRef) -> Option<FaceTraits> {
         FontStyle::Normal
     };
     Some(FaceTraits {
-        postscript_name,
         style,
         css_weight: font_kit_css_weight(weight as f32),
         normal_width: width == 0.0,

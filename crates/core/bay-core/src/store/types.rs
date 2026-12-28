@@ -387,16 +387,7 @@ impl SiteSetting {
     };
 
     pub fn is_default(&self) -> bool {
-        self.text_size.is_none()
-            && !self.reader
-            && !self.desktop_mode
-            && self.block_off.is_empty()
-            && self.swipe.is_none()
-            && self.font.is_none()
-            && !self.fullscreen
-            && !self.force_dark
-            && self.mini_player
-            && !self.hide_unread
+        self == &Self::EMPTY
     }
 }
 
@@ -628,4 +619,17 @@ pub struct TabUpdate {
         skip_serializing_if = "Option::is_none"
     )]
     pub snapshot: Option<Option<String>>,
+}
+
+impl BrowserData {
+    /// The spaces, the one showing first: a bookmark saved in more than one shows where it is in the space showing.
+    pub(crate) fn spaces_showing_first(&self) -> impl Iterator<Item = &str> {
+        let active = self.active_space_id.as_str();
+        std::iter::once(active).chain(
+            self.spaces
+                .iter()
+                .map(|space| space.id.as_str())
+                .filter(move |id| *id != active),
+        )
+    }
 }

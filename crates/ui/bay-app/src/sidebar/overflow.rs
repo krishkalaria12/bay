@@ -513,7 +513,7 @@ pub(super) fn duplicates(
                     || group
                         .iter()
                         .any(|other| other != id && !review.checked.contains(other)));
-            let last = bay_runtime::site_previews::ago(t.last_active_at.0, b.now());
+            let last = bay_live::preview::ago(t.last_active_at.0 as i64, b.now() as i64);
             let status = if enabled { "" } else { " · Keep" };
             items.push(
                 MenuItem::action(

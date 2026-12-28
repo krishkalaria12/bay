@@ -516,16 +516,14 @@ async fn open_page_in(
 /// storage come along (Bring sign-ins along); and its scroll position is restored once the other engine has loaded it
 /// (Keep the page in view).
 async fn carry_page(shell: &Entity<Shell>, tab_id: &str, engine: &str, cx: &mut AsyncApp) {
-    let (from, zoom, url, profile, carry, keeps_page) = shell.update(cx, |s, _| {
+    let (zoom, url, profile, carry, keeps_page) = shell.update(cx, |s, _| {
         let b = &s.store;
         let t = b.tabs.get(tab_id);
-        let from = b.tab_engine(tab_id);
         (
-            from.clone(),
             t.map_or(1., |t| t.zoom.0),
             b.shown_address(tab_id).to_owned(),
             t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
-            engines::carry_of(b, tab_id, &from, engine)
+            engines::carry_of(b, tab_id, &b.tab_engine(tab_id), engine)
                 .filter(|_| !crate::kill_switches::off("signInCarry")),
             b.settings
                 .value("engineSwitchKeepsPage")
@@ -560,7 +558,6 @@ async fn carry_page(shell: &Entity<Shell>, tab_id: &str, engine: &str, cx: &mut 
             .timer(Duration::from_millis(deadline));
         let carrying = carry_sign_ins(carry, cx);
         let _ = select(pin!(carrying), pin!(timer)).await;
-        debug_assert_eq!(carry.from, from);
     }
     let scroll = if keeps_page {
         evaluate(shell, tab_id, engines::READ_SCROLL, cx)

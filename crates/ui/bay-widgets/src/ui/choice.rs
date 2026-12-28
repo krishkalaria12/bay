@@ -11,10 +11,6 @@ use gpui::{
 use super::{Click, Ring, blend, explained, ink, pressable, progress, round, text, typed};
 use crate::Icon;
 
-const fn toggled(on: bool) -> Toggled {
-    if on { Toggled::True } else { Toggled::False }
-}
-
 /// An on and off switch. Its label is its row's title.
 #[derive(IntoElement)]
 pub struct Switch {
@@ -72,7 +68,7 @@ impl RenderOnce for Switch {
             .p(px(Self::INSET))
             .rounded(px(round(Self::HEIGHT)))
             .bg(blend(r.track, r.accent, t))
-            .aria_toggled(toggled(self.on));
+            .aria_toggled(self.on.into());
         pressable(
             explained(frame, self.about),
             gpui::Role::Switch,
@@ -274,7 +270,7 @@ impl RenderOnce for RadioCard {
                 d.hover(move |d| d.bg(ink(r.hovered)))
                     .active(move |d| d.bg(ink(r.selected)))
             })
-            .aria_toggled(toggled(chosen));
+            .aria_toggled(chosen.into());
         // The edge lies over the card, so a thicker one pushes nothing.
         let edge = div()
             .absolute()
@@ -401,7 +397,7 @@ impl RenderOnce for Segmented {
                     d.bg(ink(face)).shadow(super::shadow(Depth::Knob, r.dark))
                 })
                 .when(!chosen, |d| d.hover(move |d| d.text_color(ink(r.text))))
-                .aria_toggled(toggled(chosen));
+                .aria_toggled(chosen.into());
                 let click = self.pick.clone().map(|pick| -> Click {
                     Box::new(move |_, window, cx| pick(index, window, cx))
                 });

@@ -34,10 +34,6 @@ pub(crate) struct LinuxDispatcher {
 const MIN_THREADS: usize = 2;
 
 impl LinuxDispatcher {
-    pub fn new(main_sender: PriorityQueueCalloopSender<RunnableVariant>) -> Self {
-        Self::with_timer_sender(main_sender, None)
-    }
-
     /// Attached hosts supply a channel registered on their nonblocking UI driver.
     /// Standalone platforms retain the dedicated timer loop.
     pub(crate) fn with_timer_sender(

@@ -1165,7 +1165,7 @@ fn taken(items: &[MenuItem], chord: &str) -> Option<String> {
     None
 }
 
-pub(crate) fn pin_key_taken(b: &Browser, combo: &Combo) -> Option<String> {
+fn effective_bar(b: &Browser) -> Vec<MenuItem> {
     let dynamic = Dynamic::of(b, &mut None);
     let items = bar(&dynamic);
     #[cfg(target_os = "macos")]
@@ -1177,6 +1177,11 @@ pub(crate) fn pin_key_taken(b: &Browser, combo: &Combo) -> Option<String> {
         cfg!(target_os = "linux"),
         false,
     );
+    items
+}
+
+pub(crate) fn pin_key_taken(b: &Browser, combo: &Combo) -> Option<String> {
+    let items = effective_bar(b);
     let chord = combo_id(combo);
     if bay_runtime::links_pane::little_bay_combo(b.settings.value("littleBayShortcut"))
         .is_some_and(|other| combo_id(&other) == chord)
@@ -1227,30 +1232,9 @@ fn install_pins(items: &mut [MenuItem], bindings: &[(String, Combo)]) {
 
 /// The bar's actions with their own keys, for Settings › Shortcuts (Menus.swift shortcutList).
 pub fn shortcut_list(b: &Browser) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
-    shortcut_list_for(
-        &Dynamic::of(b, &mut None),
-        cfg!(target_os = "macos"),
-        cfg!(target_os = "linux"),
-    )
-}
-
-fn shortcut_list_for(
-    dynamic: &Dynamic,
-    macos: bool,
-    linux: bool,
-) -> Vec<bay_runtime::shortcuts::MenuShortcut> {
-    let raw = bar(dynamic);
-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
-    let built = if macos {
-        raw
-    } else {
-        native_items(raw, None, linux, false)
-    };
-    #[cfg(not(any(target_os = "windows", target_os = "linux", test)))]
-    let built = {
-        let _ = (macos, linux);
-        raw
-    };
+    let built = bar(&Dynamic::of(b, &mut None));
+    #[cfg(any(target_os = "windows", target_os = "linux"))]
+    let built = native_items(built, None, cfg!(target_os = "linux"), false);
     let items = serde_json::to_value(built).unwrap_or_default();
     let mut shortcuts = bay_runtime::shortcuts::shortcut_list(&items);
     // Menus.swift exposes Quit as a standard AppKit action, with fixed keys.
@@ -1587,17 +1571,7 @@ pub(crate) fn numbered_keys(b: &Browser, modifiers: gpui::Modifiers) -> BTreeMap
     if held.is_empty() {
         return result;
     }
-    let dynamic = Dynamic::of(b, &mut None);
-    let items = bar(&dynamic);
-    #[cfg(target_os = "macos")]
-    let items = with_shortcuts(items, &dynamic.shortcuts);
-    #[cfg(any(target_os = "windows", target_os = "linux"))]
-    let items = native_items(
-        items,
-        b.settings.value("shortcuts"),
-        cfg!(target_os = "linux"),
-        false,
-    );
+    let items = effective_bar(b);
     collect(&items, &held, &mut result);
     result
 }

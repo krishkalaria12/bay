@@ -69,7 +69,6 @@ pub struct MethodSpec {
     pub name: &'static str,
     pub area: &'static str,
     pub mutates: bool,
-    pub shows_pill: bool,
     pub description: &'static str,
     pub params_schema: &'static str,
     pub result_schema: &'static str,
@@ -92,7 +91,7 @@ pub fn method_mutates(name: &str) -> bool {
 
 /// Whether calling this method activates the floating Control Pill.
 pub fn shows_control_pill(name: &str) -> bool {
-    find_method(name).is_some_and(|spec| spec.shows_pill)
+    method_mutates(name)
 }
 
 /// Serializes the catalog (or one named method, or one area) for the `methods` RPC call.

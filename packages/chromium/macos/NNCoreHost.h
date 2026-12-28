@@ -71,7 +71,6 @@ NS_ASSUME_NONNULL_BEGIN
           name:(nullable NSString *)name
     completion:(void (^)(NSDictionary<NSString *, id> *_Nullable result))completion
     NS_SWIFT_NAME(fetch(_:profile:name:completion:));
-+ (void)pruneProfile:(NSString *)profile keeping:(NSArray<NSString *> *)names NS_SWIFT_NAME(prune(profile:keeping:));
 @end
 
 NS_ASSUME_NONNULL_END

@@ -6,7 +6,7 @@ use std::rc::Rc;
 use bay_theme::design::{Roles, corner, motion, space};
 use gpui::{
     App, Div, ElementId, IntoElement, ParentElement, RenderOnce, Rgba, SharedString,
-    StatefulInteractiveElement, Styled, Toggled, Window, div, prelude::*, px, relative,
+    StatefulInteractiveElement, Styled, Window, div, prelude::*, px, relative,
 };
 
 use super::{Click, RadioCard, Ring, ink, pressable, progress, round};
@@ -167,11 +167,7 @@ impl RenderOnce for ColorDot {
             .flex()
             .items_center()
             .justify_center()
-            .aria_toggled(if self.chosen {
-                Toggled::True
-            } else {
-                Toggled::False
-            })
+            .aria_toggled(self.chosen.into())
             .when(!self.chosen && !self.disabled, |d| {
                 d.hover(move |d| d.bg(ink(r.hovered)))
             })

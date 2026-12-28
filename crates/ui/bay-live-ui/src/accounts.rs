@@ -236,10 +236,10 @@ pub fn disconnect(source: &str, cx: &mut App) {
         }
         m.state.set_account(source, None);
     });
-    if let Some(write) = super::queue_secret_write(source, None, cx) {
+    if let Some(deletion) = super::queue_secret_delete(source, cx) {
         let source = source.to_owned();
         cx.spawn(async move |_| {
-            if write.await != Ok(true) {
+            if deletion.await != Ok(true) {
                 eprintln!(
                     "bay: couldn't reach {} to remove {source}'s secret",
                     secret_store()

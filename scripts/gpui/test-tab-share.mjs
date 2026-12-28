@@ -7,7 +7,7 @@ import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { session, sleep } from "../lib/instance.mjs";
-import { gpuiRequest } from "./desktop-platform.mjs";
+import { enableAccessibility, gpuiRequest, screen } from "./desktop-platform.mjs";
 import { defaultBuild, stopScratchChild } from "./scratch.mjs";
 
 const binary = join(resolve(process.argv[2] ?? defaultBuild), "Bay GPUI.app/Contents/MacOS/bay");
@@ -39,21 +39,7 @@ const menus = () =>
     .filter((line) => line.startsWith("bay-dev menu: "))
     .map((line) => JSON.parse(line.slice("bay-dev menu: ".length)));
 
-async function until(label, check) {
-  for (const end = Date.now() + 10000; Date.now() < end; await sleep(40)) {
-    const found = await check();
-    if (found) return found;
-  }
-  throw new Error("Timed out waiting for " + label);
-}
-
-async function point(id) {
-  const tree = (await ask({ app: "a11y" })).windows[0]?.tree;
-  const node = Object.values(tree?.nodes ?? {}).find((n) => n.element_id === `Name("${id}")` && n.bounds?.width > 0);
-  if (!node) return;
-  const { x, y, width, height } = node.bounds;
-  return { x: (x + width / 2) / tree.frame.scale_factor, y: (y + height / 2) / tree.frame.scale_factor };
-}
+const { until, point } = screen(ask);
 
 /** Right-clicks the tab and answers its menu with `choice` (null cancels), giving back the menu. */
 async function choose(tab, choice) {
@@ -79,14 +65,7 @@ const state = async () => {
 };
 
 try {
-  for (const end = Date.now() + 30000; ;) {
-    try {
-      await ask({ app: "a11y", enabled: true }, 1500);
-      break;
-    } catch (error) {
-      if (error.message !== "GPUI harness timed out" || Date.now() >= end) throw error;
-    }
-  }
+  await enableAccessibility(ask);
   await until("the first tab", async () => (await state()).shown === "reading");
   const before = await state();
 

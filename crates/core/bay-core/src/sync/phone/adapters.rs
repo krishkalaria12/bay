@@ -768,7 +768,7 @@ pub fn bookmark_tree(records: &IndexMap<String, BookmarkValue>, bar_title: &str)
 
 // MARK: History
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 struct HistoryValue {
     t: String,
     n: Number,
@@ -809,19 +809,6 @@ pub struct HistoryAdapter {
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
 }
 
-#[derive(serde::Deserialize)]
-struct RawHistory {
-    t: String,
-    n: Number,
-    vt: Vec<Number>,
-}
-
-impl RawHistory {
-    fn last_visit(&self) -> f64 {
-        self.vt.iter().map(as_f64).fold(0.0, f64::max)
-    }
-}
-
 /// Fast zero-alloc check whether canonical history JSON `raw` already has a visit within `SAME_VISIT_MS` of `target`.
 /// Returns `Some(true)` if present, `Some(false)` if absent, `None` if `raw` isn't simple canonical `"vt":[...]`.
 fn canonical_vt_has(raw: &str, target: f64) -> Option<bool> {
@@ -838,6 +825,27 @@ fn canonical_vt_has(raw: &str, target: f64) -> Option<bool> {
         }
     }
     Some(false)
+}
+
+fn history_record(entry: &crate::store::HistoryEntry, known: Option<&HistoryValue>) -> Value {
+    let last_visit = entry.last_visit as f64;
+    let mut times: Vec<f64> = known
+        .map(|known| known.vt.iter().map(as_f64).collect())
+        .unwrap_or_default();
+    times.push(last_visit);
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
+        .iter()
+        .map(|time| json_number(*time))
+        .collect();
+    let title = if !entry.title.is_empty() {
+        entry.title.clone()
+    } else {
+        known.map(|known| known.t.clone()).unwrap_or_default()
+    };
+    let visits = (entry.visits as f64).max(known.map_or(0.0, |known| as_f64(&known.n)));
+    json!({ "t": title, "n": json_number(visits), "vt": times })
 }
 
 impl Adapter for HistoryAdapter {
@@ -895,7 +903,7 @@ impl Adapter for HistoryAdapter {
                 if canonical_vt_has(raw, last_visit) == Some(true) {
                     continue;
                 }
-                serde_json::from_str::<RawHistory>(raw).ok()
+                serde_json::from_str::<HistoryValue>(raw).ok()
             } else {
                 None
             };
@@ -908,31 +916,7 @@ impl Adapter for HistoryAdapter {
             if !visited {
                 continue;
             }
-            let mut times: Vec<f64> = known
-                .as_ref()
-                .map(|known| known.vt.iter().map(as_f64).collect())
-                .unwrap_or_default();
-            times.push(last_visit);
-            times.sort_by(f64::total_cmp);
-            times.dedup();
-            let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
-                .iter()
-                .map(|time| json_number(*time))
-                .collect();
-            let title = if !entry.title.is_empty() {
-                entry.title.clone()
-            } else {
-                known
-                    .as_ref()
-                    .map(|known| known.t.clone())
-                    .unwrap_or_default()
-            };
-            let visits =
-                (entry.visits as f64).max(known.as_ref().map_or(0.0, |known| as_f64(&known.n)));
-            upserts.insert(
-                key_buf.clone(),
-                json!({ "t": title, "n": json_number(visits), "vt": times }),
-            );
+            upserts.insert(key_buf.clone(), history_record(entry, known.as_ref()));
         }
         let mut removals = Vec::new();
         for (idx, (key, raw)) in base.iter().enumerate() {
@@ -942,7 +926,7 @@ impl Adapter for HistoryAdapter {
             if !kept_in_history(&key[2..]) {
                 continue;
             }
-            let ignored = serde_json::from_str::<RawHistory>(raw)
+            let ignored = serde_json::from_str::<HistoryValue>(raw)
                 .ok()
                 .is_some_and(|known| known.last_visit() < since || known.last_visit() <= floor);
             if !ignored {
@@ -994,31 +978,7 @@ impl Adapter for HistoryAdapter {
                 values.insert(key, known.json());
                 continue;
             }
-            let mut times: Vec<f64> = known
-                .as_ref()
-                .map(|known| known.vt.iter().map(as_f64).collect())
-                .unwrap_or_default();
-            times.push(last_visit);
-            times.sort_by(f64::total_cmp);
-            times.dedup();
-            let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
-                .iter()
-                .map(|time| json_number(*time))
-                .collect();
-            let title = if !entry.title.is_empty() {
-                entry.title.clone()
-            } else {
-                known
-                    .as_ref()
-                    .map(|known| known.t.clone())
-                    .unwrap_or_default()
-            };
-            let visits =
-                (entry.visits as f64).max(known.as_ref().map_or(0.0, |known| as_f64(&known.n)));
-            values.insert(
-                key,
-                json!({ "t": title, "n": json_number(visits), "vt": times }),
-            );
+            values.insert(key, history_record(entry, known.as_ref()));
         }
         // Gone by age everywhere, or below what the phone keeps: not a deletion.
         let ignore = move |key: &str, known: Option<&Value>| {
@@ -1471,23 +1431,13 @@ impl Adapter for PinsAdapter {
                 records.push((id.into(), pin));
             }
         }
-        let by_position = |a: &(String, String), b: &(String, String)| {
+        let by_position = |a: (&str, &str), b: (&str, &str)| {
             a.1.encode_utf16()
                 .cmp(b.1.encode_utf16())
                 .then_with(|| a.0.encode_utf16().cmp(b.0.encode_utf16()))
         };
-        groups.sort_by(|a, b| {
-            by_position(
-                &(a.0.clone(), a.1.pos.clone()),
-                &(b.0.clone(), b.1.pos.clone()),
-            )
-        });
-        records.sort_by(|a, b| {
-            by_position(
-                &(a.0.clone(), a.1.pos.clone()),
-                &(b.0.clone(), b.1.pos.clone()),
-            )
-        });
+        groups.sort_by(|a, b| by_position((&a.0, &a.1.pos), (&b.0, &b.1.pos)));
+        records.sort_by(|a, b| by_position((&a.0, &a.1.pos), (&b.0, &b.1.pos)));
         let group_ids: HashSet<&str> = groups.iter().map(|(id, _)| id.as_str()).collect();
         let folders: Vec<BrowserFolder> = groups
             .iter()

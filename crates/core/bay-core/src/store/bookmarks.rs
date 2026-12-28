@@ -59,31 +59,13 @@ pub(super) fn children_mut<'a>(
 
 /// Every link under a folder, in the order a walk from it meets them.
 pub fn bookmark_links(bookmarks: &Bookmarks, folder_id: &str) -> Vec<(String, String)> {
-    let mut links = Vec::new();
-    let mut seen = HashSet::new();
-    fn walk<'a>(
-        bookmarks: &'a Bookmarks,
-        id: &'a str,
-        links: &mut Vec<(String, String)>,
-        seen: &mut HashSet<&'a str>,
-    ) {
-        if !seen.insert(id) {
-            return;
-        }
-        for child in folder_children(bookmarks, id).into_iter().flatten() {
-            match bookmarks.get(child) {
-                Some(BookmarkNode::Url { url, title, .. }) => {
-                    links.push((url.clone(), title.clone()))
-                }
-                Some(BookmarkNode::Folder { id: child_id, .. }) => {
-                    walk(bookmarks, child_id, links, seen)
-                }
-                None => {}
-            }
-        }
-    }
-    walk(bookmarks, folder_id, &mut links, &mut seen);
-    links
+    link_nodes(bookmarks, folder_id)
+        .into_iter()
+        .filter_map(|node| match node {
+            BookmarkNode::Url { url, title, .. } => Some((url.clone(), title.clone())),
+            BookmarkNode::Folder { .. } => None,
+        })
+        .collect()
 }
 
 /// How many search matches the bookmarks sheet lists.

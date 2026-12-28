@@ -15,6 +15,8 @@ use serde_json::Value;
 use sign_ins::{PageStorage, write_storage_script};
 use visits::Visits;
 
+use crate::capture::page_key;
+
 /// How long a switch waits for the site's cookies to reach the other engine.
 pub const CARRY_DEADLINE_MS: u64 = 1500;
 /// How long the app waits for a page to say whether it holds unsaved work.
@@ -187,10 +189,6 @@ fn prefs_of(settings: &Settings) -> Settings {
             .filter_map(|key| Some(((*key).to_owned(), settings.value(key)?.clone())))
             .collect(),
     )
-}
-
-fn page_key(url: &str) -> &str {
-    url.split('#').next().unwrap_or(url)
 }
 
 impl PageEngines {

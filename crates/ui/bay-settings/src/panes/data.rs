@@ -223,7 +223,8 @@ pub fn sheet(
         | Sheet::DnsTemplate(_)
         | Sheet::WhatsSent => super::privacy::sheet(view, roles, cx)?,
         Sheet::Password(_) => super::passwords::sheet(view, roles, cx)?,
-        Sheet::Address(_) | Sheet::Card(_) => super::autofill::sheet(view, roles, cx)?,
+        Sheet::Address(sheet) => super::autofill::address_sheet(sheet, roles, cx),
+        Sheet::Card(sheet) => super::autofill::card_sheet(sheet, roles, cx),
     })
 }
 

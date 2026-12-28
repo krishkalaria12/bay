@@ -49,70 +49,59 @@ impl FilterGroup {
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
 pub struct FilterList {
     pub id: String,
-    pub title: String,
     pub group: FilterGroup,
     pub url: String,
 }
 
-const LISTS: [(&str, &str, FilterGroup, &str); 8] = [
+const LISTS: [(&str, FilterGroup, &str); 8] = [
     (
         "ublock-filters",
-        "uBlock filters",
         FilterGroup::Ads,
         "https://ublockorigin.github.io/uAssets/filters/filters.min.txt",
     ),
     (
         "ublock-privacy",
-        "uBlock filters – Privacy",
         FilterGroup::Trackers,
         "https://ublockorigin.github.io/uAssets/filters/privacy.min.txt",
     ),
     (
         "ublock-unbreak",
-        "uBlock filters – Unbreak",
         FilterGroup::Shared,
         "https://ublockorigin.github.io/uAssets/filters/unbreak.min.txt",
     ),
     (
         "ublock-badware",
-        "uBlock filters – Badware risks",
         FilterGroup::Ads,
         "https://ublockorigin.github.io/uAssets/filters/badware.min.txt",
     ),
     (
         "easylist",
-        "EasyList",
         FilterGroup::Ads,
         "https://easylist.to/easylist/easylist.txt",
     ),
     (
         "easyprivacy",
-        "EasyPrivacy",
         FilterGroup::Trackers,
         "https://easylist.to/easylist/easyprivacy.txt",
     ),
     (
         "plowe",
-        "Peter Lowe's list",
         FilterGroup::Ads,
         "https://pgl.yoyo.org/adservers/serverlist.php?hostformat=adblock&showintro=0&mimetype=plaintext",
     ),
     (
         "cookies",
-        "EasyList Cookie",
         FilterGroup::Cookies,
         "https://secure.fanboy.co.nz/fanboy-cookiemonster.txt",
     ),
 ];
 
 /// The filter lists, in the order the engines get them.
-#[uniffi::export]
 pub fn filter_lists() -> Vec<FilterList> {
     LISTS
         .iter()
-        .map(|(id, title, group, url)| FilterList {
+        .map(|(id, group, url)| FilterList {
             id: (*id).into(),
-            title: (*title).into(),
             group: *group,
             url: (*url).into(),
         })

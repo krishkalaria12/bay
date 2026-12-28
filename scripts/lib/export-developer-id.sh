@@ -39,15 +39,7 @@ plutil -insert 'com\.apple\.application-identifier' -string "$app_id" "$work/app
 plutil -insert 'com\.apple\.developer\.team-identifier' -string "$team" "$work/app.entitlements"
 plutil -lint -s "$work/app.entitlements" || die "the expanded entitlements aren't a valid plist"
 
-sign() {
-  local attempt
-  for attempt in 1 2 3 4 5; do
-    codesign --force --timestamp --sign "$identity" "$@" && return 0
-    echo "    signing failed (attempt $attempt), likely no timestamp from Apple; retrying" >&2
-    sleep 5
-  done
-  die "couldn't sign ${*: -1}"
-}
+. "$(dirname "$0")/../release/sign-developer-id.sh"
 
 requirement() {
   printf 'designated => anchor apple generic and identifier "%s" and (certificate leaf[field.1.2.840.113635.100.6.1.9] or certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = %s)' "$1" "$team"

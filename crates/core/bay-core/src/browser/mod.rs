@@ -47,8 +47,7 @@ pub use reader::{
 };
 pub use resolve::{MAX_REDIRECTS, RESOLVE_TIMEOUT_MS, resolve_link, resolve_with};
 pub use timing::{
-    Navigation, NavigationReport, ScriptPlan, ScriptTiming, initial_timing, scripts_for,
-    should_hide,
+    NavigationReport, ScriptPlan, ScriptTiming, initial_timing, scripts_for, should_hide,
 };
 pub use youtube::youtube_selectors;
 

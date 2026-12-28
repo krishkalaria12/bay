@@ -307,11 +307,7 @@ function initHorizon(): Cleanup {
 }
 
 /** Any [data-copy] button copies its text and rolls its [data-copy-label] to "Copied". */
-function bindCopyOnce() {
-  const KEY = "__bayCopy";
-  const w = window as unknown as Record<string, boolean>;
-  if (w[KEY]) return;
-  w[KEY] = true;
+function bindCopy() {
   document.addEventListener("click", async (event) => {
     const button = event.target instanceof Element ? event.target.closest<HTMLElement>("[data-copy]") : null;
     if (!button) return;
@@ -366,7 +362,7 @@ const BOUND = "__bayMotion";
 const flag = window as unknown as Record<string, boolean>;
 if (!flag[BOUND]) {
   flag[BOUND] = true;
-  bindCopyOnce();
+  bindCopy();
   document.addEventListener("astro:page-load", boot);
   document.addEventListener("astro:before-swap", (event) => {
     teardown();

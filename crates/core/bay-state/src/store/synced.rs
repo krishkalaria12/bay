@@ -195,17 +195,7 @@ impl Browser {
         self.prune_pinned_folders();
         // The window stays in its source space. Its replacement page may be another saved pin.
         for window_id in moved_windows {
-            let Some(w) = self.windows.get(&window_id) else {
-                continue;
-            };
-            let Some(id) = w.active_tab_ids.get(&w.space_id).cloned() else {
-                continue;
-            };
-            if self.tabs.get(&id).is_some_and(|t| {
-                !t.url.is_empty() && t.navigation.is_none() && t.adopt_id.is_none()
-            }) {
-                self.activate_in(&id, Some(&window_id));
-            }
+            self.activate_replacement(&window_id);
         }
         true
     }

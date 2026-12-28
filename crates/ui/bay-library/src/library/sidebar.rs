@@ -21,8 +21,8 @@ use bay_widgets::ui::{
 };
 use gpui::{
     AnyElement, AnyView, App, AppContext, Context, Entity, InteractiveElement, IntoElement,
-    MouseButton, ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window,
-    div, prelude::FluentBuilder, px,
+    ParentElement, Render, SharedString, StatefulInteractiveElement, Styled, Window, div,
+    prelude::FluentBuilder, px,
 };
 
 use super::page::placeholder;
@@ -337,17 +337,7 @@ impl Render for LibrarySidebar {
                     .left_0()
                     .right_0()
                     .h(px(2. * ADDRESS_LIGHTS_Y))
-                    .on_mouse_down(MouseButton::Left, |event, window, _| {
-                        if event.click_count == 2 {
-                            window.zoom_window();
-                        } else {
-                            window.start_window_move();
-                        }
-                    })
-                    .on_mouse_down(
-                        MouseButton::Right,
-                        bay_platform::caption::on_titlebar_right_click,
-                    ),
+                    .map(bay_platform::caption::titlebar),
             )
             .child(rail)
             .child(list)

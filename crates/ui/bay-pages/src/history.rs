@@ -106,13 +106,7 @@ impl HistoryPage {
     }
 
     fn open_clear(&mut self, cx: &mut Context<Self>) {
-        let space = {
-            let b = self.host.store(cx);
-            b.tabs
-                .get(&self.tab_id)
-                .map(|t| t.space_id.clone())
-                .unwrap_or_default()
-        };
+        let space = self.space_id(cx);
         let (host, w) = (self.host.clone(), Some(self.window_id.clone()));
         let dialog = cx.new(|_| super::clear_data::ClearData::new(host, space, w));
         cx.subscribe(

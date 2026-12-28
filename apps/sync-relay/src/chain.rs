@@ -58,10 +58,6 @@ struct IdSizeRow {
     size: i64,
 }
 
-pub fn params(values: Vec<SqlStorageValue>) -> Option<Vec<SqlStorageValue>> {
-    Some(values)
-}
-
 pub fn text(value: &str) -> SqlStorageValue {
     SqlStorageValue::String(value.to_owned())
 }
@@ -183,7 +179,7 @@ impl ChainSql for WorkerSql<'_> {
 fn bump_version(sql: &impl ChainSql) -> Result<()> {
     sql.exec_none(
         "INSERT INTO meta (key, value) VALUES (?, 1) ON CONFLICT (key) DO UPDATE SET value = value + 1",
-        params(vec![text(VERSION_KEY)]),
+        Some(vec![text(VERSION_KEY)]),
     )?;
     Ok(())
 }
@@ -192,7 +188,7 @@ fn bump_version(sql: &impl ChainSql) -> Result<()> {
 fn chain_size(sql: &impl ChainSql) -> Result<i64> {
     if let Some(total) = sql.query_i64_opt(
         "SELECT value FROM meta WHERE key = ?",
-        params(vec![text(TOTAL_BYTES_KEY)]),
+        Some(vec![text(TOTAL_BYTES_KEY)]),
     )? {
         return Ok(total);
     }
@@ -202,7 +198,7 @@ fn chain_size(sql: &impl ChainSql) -> Result<i64> {
         .unwrap_or(0);
     sql.exec_none(
         "INSERT OR REPLACE INTO meta (key, value) VALUES (?, ?)",
-        params(vec![text(TOTAL_BYTES_KEY), SqlStorageValue::Integer(total)]),
+        Some(vec![text(TOTAL_BYTES_KEY), SqlStorageValue::Integer(total)]),
     )?;
     Ok(total)
 }
@@ -211,7 +207,7 @@ fn write_file(sql: &impl ChainSql, scope: &str, id: &str, data: &[u8], now_ms: i
     for (n, part) in data.chunks(PART).enumerate() {
         sql.exec_none(
             "INSERT OR REPLACE INTO parts (scope, id, n, data) VALUES (?, ?, ?, ?)",
-            params(vec![
+            Some(vec![
                 text(scope),
                 text(id),
                 SqlStorageValue::Integer(n as i64),
@@ -223,7 +219,7 @@ fn write_file(sql: &impl ChainSql, scope: &str, id: &str, data: &[u8], now_ms: i
     let len = data.len() as i64;
     sql.exec_none(
         "INSERT INTO files (scope, id, size, at) VALUES (?, ?, ?, ?)",
-        params(vec![
+        Some(vec![
             text(scope),
             text(id),
             SqlStorageValue::Integer(len),
@@ -235,7 +231,7 @@ fn write_file(sql: &impl ChainSql, scope: &str, id: &str, data: &[u8], now_ms: i
     // updating 0 rows leaves it absent so the next `chain_size` computes the exact SUM(size).
     sql.exec_none(
         "UPDATE meta SET value = value + ? WHERE key = ?",
-        params(vec![SqlStorageValue::Integer(len), text(TOTAL_BYTES_KEY)]),
+        Some(vec![SqlStorageValue::Integer(len), text(TOTAL_BYTES_KEY)]),
     )?;
 
     bump_version(sql)
@@ -253,7 +249,7 @@ fn read_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<protoc
             "SELECT id, size FROM files WHERE scope = ? AND id IN ({})",
             placeholders(chunk.len())
         );
-        for (id, size) in sql.query_id_sizes(&query, params(scope_and_ids(scope, chunk)))? {
+        for (id, size) in sql.query_id_sizes(&query, Some(scope_and_ids(scope, chunk)))? {
             sizes.insert(id, size);
         }
     }
@@ -301,7 +297,7 @@ fn read_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<protoc
             "SELECT id, data FROM parts WHERE scope = ? AND id IN ({}) ORDER BY id, n",
             placeholders(chunk.len())
         );
-        for (id, part) in sql.query_id_blobs(&query, params(scope_and_ids(scope, chunk)))? {
+        for (id, part) in sql.query_id_blobs(&query, Some(scope_and_ids(scope, chunk)))? {
             if let Some(buf) = raw_files.get_mut(&id) {
                 buf.extend_from_slice(&part);
             }
@@ -340,14 +336,14 @@ fn remove_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<()> 
         let ph = placeholders(chunk.len());
         let deleted_sizes = sql.query_sizes(
             &format!("DELETE FROM files WHERE scope = ? AND id IN ({ph}) RETURNING size"),
-            params(scope_and_ids(scope, chunk)),
+            Some(scope_and_ids(scope, chunk)),
         )?;
         if !deleted_sizes.is_empty() {
             removed += deleted_sizes.len();
             freed += deleted_sizes.iter().sum::<i64>();
             sql.exec_none(
                 &format!("DELETE FROM parts WHERE scope = ? AND id IN ({ph})"),
-                params(scope_and_ids(scope, chunk)),
+                Some(scope_and_ids(scope, chunk)),
             )?;
         }
     }
@@ -355,7 +351,7 @@ fn remove_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<()> 
     if freed > 0 {
         sql.exec_none(
             "UPDATE meta SET value = MAX(0, value - ?) WHERE key = ?",
-            params(vec![SqlStorageValue::Integer(freed), text(TOTAL_BYTES_KEY)]),
+            Some(vec![SqlStorageValue::Integer(freed), text(TOTAL_BYTES_KEY)]),
         )?;
     }
 
@@ -434,7 +430,7 @@ impl Chain {
             .sql()
             .exec(
                 "SELECT id FROM files WHERE scope = ? AND id = ?",
-                params(vec![text(scope), text(id)]),
+                Some(vec![text(scope), text(id)]),
             )?
             .to_array::<IdRow>()?
             .is_empty())
@@ -529,7 +525,7 @@ impl DurableObject for Chain {
                 .sql()
                 .exec(
                     "SELECT id FROM files WHERE scope = ? ORDER BY id",
-                    params(vec![text(scope)]),
+                    Some(vec![text(scope)]),
                 )?
                 .to_array::<IdRow>()?
                 .into_iter()
@@ -611,7 +607,7 @@ impl DurableObject for Chain {
             if claimed.is_none() {
                 self.state.storage().sql().exec(
                     "INSERT INTO auth (id, hash) VALUES (1, ?)",
-                    params(vec![text(&hash)]),
+                    Some(vec![text(&hash)]),
                 )?;
             }
 

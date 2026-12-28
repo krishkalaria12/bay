@@ -75,10 +75,6 @@ enum DiaScript {
   }
 }
 
-protocol DiaScriptingSource {
-  func windows() throws -> [DiaScript.Window]
-}
-
 struct DiaTabsProfile: Codable, Equatable, Sendable {
   var id: String
   var name: String
@@ -95,10 +91,6 @@ struct DiaTabsResult: Codable, Equatable, Sendable {
 }
 
 enum DiaTabsImport {
-  static func read(from source: DiaScriptingSource) throws -> DiaTabsResult {
-    build(try source.windows())
-  }
-
   static func build(_ windows: [DiaScript.Window]) -> DiaTabsResult {
     struct Accumulator {
       var name: String
@@ -169,7 +161,7 @@ enum DiaTabsImport {
   }
 }
 
-class DiaAppleEvents: DiaScriptingSource {
+class DiaAppleEvents {
   let target: NSAppleEventDescriptor
   let timeout: TimeInterval
 

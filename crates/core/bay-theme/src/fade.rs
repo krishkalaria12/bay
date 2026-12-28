@@ -18,18 +18,16 @@ impl PageFade {
     /// The look to draw at `now` where `theme` is the one for `space`. Only another page's colour fades: a look being
     /// edited follows the pointer, and spaces cross over on their own. `still` is Reduce Motion, or a space on its way.
     pub fn frame(&mut self, space: &str, theme: Rc<Theme>, now: f64, still: bool) -> Rc<Theme> {
-        let shown = self.shown(now);
-        let last = self.last.replace((space.to_owned(), theme.clone()));
-        let page_only = last.is_some_and(|(was_in, was)| {
-            let kind = |t: &Theme| (t.dark, t.glass, t.contrast);
-            if was.page != theme.page {
-                self.from = shown.map(|shown| (shown, now));
+        let kind = |t: &Theme| (t.dark, t.glass, t.contrast);
+        match &self.last {
+            Some((was_in, was)) if !still && was_in == space && kind(was) == kind(&theme) => {
+                if was.page != theme.page {
+                    self.from = self.shown(now).map(|shown| (shown, now));
+                }
             }
-            was_in == space && kind(&was) == kind(&theme)
-        });
-        if still || !page_only {
-            self.from = None;
+            _ => self.from = None,
         }
+        self.last = Some((space.to_owned(), theme.clone()));
         self.shown(now).unwrap_or(theme)
     }
 

@@ -98,12 +98,6 @@ fn first_char(data: &[u8]) -> Option<(u32, usize)> {
     }
 
     let text = std::str::from_utf8(&data[..size]).ok()?;
-    let mut chars = text.chars();
-
-    if chars.next()?.len_utf8() != size || chars.next().is_some() {
-        return None;
-    }
-
     Some((text.chars().next()? as u32, size))
 }
 
@@ -714,17 +708,12 @@ fn matches_path(spec: &MatchPattern, test: &str) -> bool {
 }
 
 fn is_ip(host: &str) -> bool {
-    let bytes = host.as_bytes();
     let dotted = host.split('.').count() == 4
         && host
             .split('.')
             .all(|part| !part.is_empty() && part.bytes().all(|byte| byte.is_ascii_digit()));
 
-    host.starts_with('[')
-        || (dotted
-            && bytes
-                .iter()
-                .all(|byte| byte.is_ascii_digit() || *byte == b'.'))
+    host.starts_with('[') || dotted
 }
 
 fn matches_host(spec: &MatchPattern, host: &str) -> bool {

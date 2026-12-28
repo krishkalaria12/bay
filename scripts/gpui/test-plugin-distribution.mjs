@@ -2,9 +2,11 @@
 // Terminal control owns the browser port, so no remote-debugging port is set.
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, openSync, closeSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { session } from "../lib/instance.mjs";
+import { gpuiRequest } from "./desktop-platform.mjs";
 
 const binary = resolve(process.argv[2] ?? "target/gpui/Bay GPUI.app/Contents/MacOS/bay");
 const cli = resolve(process.argv[3] ?? "target/debug/bay");
@@ -18,48 +20,29 @@ const file = (name) => join(data, name);
 const save = (name, value) => writeFileSync(file(name), JSON.stringify(value));
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
 save("onboarding.json", { version: 1, completedAt: 1 });
-save("session.json", {
-  version: 2,
-  settings: { cliControl: true, warnBeforeQuitting: false },
-  spaces: { default: { id: "default", name: "Personal", color: "plum", createdAt: 0 } },
-  spaceOrder: ["default"],
-  windowOrder: ["w1"],
-  focusedWindowId: "w1",
-  windows: [{ id: "w1", incognito: false, sidebarOpen: true, frame: [80, 80, 1200, 800], createdAt: 1, spaceId: "default", tabIds: [], activeTabIds: {} }],
-  tabs: [],
-  groups: [],
-  splits: [],
-  closedTabs: [],
-  closedWindows: [],
-  closedGroups: [],
-  cleanedTabs: [],
-});
+save(
+  "session.json",
+  session({
+    spaces: [{ name: "Personal", icon: undefined }],
+    windows: [{ frame: [80, 80, 1200, 800] }],
+    settings: { cliControl: true, warnBeforeQuitting: false },
+  }),
+);
 let child;
-let seq = 0;
 const launch = () => {
   const log = openSync(file("app.log"), "a");
   child = spawn(binary, [], { env, stdio: ["ignore", log, log] });
   closeSync(log);
 };
+const alive = () => child.exitCode === null && child.signalCode === null;
+const ask = (command) => gpuiRequest(data, command, { timeout: 20000, alive });
 async function until(description, probe, timeout = 20000) {
   for (const end = Date.now() + timeout; Date.now() < end; await delay(80)) {
-    if (child.exitCode !== null || child.signalCode) throw Error("App stopped during " + description);
+    if (!alive()) throw Error("App stopped during " + description);
     const result = await probe();
     if (result) return result;
   }
   throw Error("Timed out waiting for " + description);
-}
-async function ask(command) {
-  const id = "plugin-" + process.pid + "-" + ++seq;
-  writeFileSync(file("request.tmp"), "// " + id + "\n" + JSON.stringify(command) + "\n");
-  renameSync(file("request.tmp"), file("dev-eval.js"));
-  const answer = await until("desktop response", () => {
-    if (!existsSync(file("dev-eval-result.json"))) return;
-    const value = read(file("dev-eval-result.json"));
-    if (value.id === id) return value;
-  });
-  if (answer.error) throw Error(answer.error);
-  return answer.result;
 }
 const plugins = (args = {}) => ask({ app: "plugins", ...args });
 const find = async (id) => (await plugins()).plugins.find((p) => p.id === id);

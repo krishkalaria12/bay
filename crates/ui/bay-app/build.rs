@@ -58,20 +58,21 @@ fn main() {
     ] {
         std::fs::write(out.join(file), script(&source, name)).expect("a page script");
     }
-    for (name, file, output) in [
-        ("SCRIPT", "inspectorScript.ts", "inspector.js"),
-        (
-            "JSON_VIEWER_SCRIPT",
-            "jsonViewerScript.ts",
-            "json_viewer.js",
-        ),
-    ] {
-        let path = manifest.join("scripts").join(file);
+    let raw_script = |file: &str, name: &str| {
+        let path = manifest.join(file);
         println!("cargo:rerun-if-changed={}", path.display());
         let source = std::fs::read_to_string(path).expect("developer script");
         let marker = format!("const {name} = String.raw`");
         let raw = source.split_once(&marker).expect("script start").1;
-        let raw = raw.rsplit_once("`;").expect("script end").0;
-        std::fs::write(out.join(output), raw).expect("developer script output");
-    }
+        raw.split_once("`;").expect("script end").0.to_owned()
+    };
+    let description = raw_script(
+        "../../../packages/mobile-pagescripts/src/elementInfo.ts",
+        "ELEMENT_DESCRIPTION",
+    );
+    let inspector = raw_script("scripts/inspectorScript.ts", "SCRIPT")
+        .replace("${ELEMENT_DESCRIPTION}", &description);
+    std::fs::write(out.join("inspector.js"), inspector).expect("inspector script");
+    let viewer = raw_script("scripts/jsonViewerScript.ts", "JSON_VIEWER_SCRIPT");
+    std::fs::write(out.join("json_viewer.js"), viewer).expect("JSON viewer script");
 }

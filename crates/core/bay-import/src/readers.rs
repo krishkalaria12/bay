@@ -420,24 +420,8 @@ fn is_html_ascii_whitespace(b: u8) -> bool {
 }
 
 #[inline]
-fn skip_whitespace(text: &str, mut i: usize) -> usize {
-    let bytes = text.as_bytes();
-    while i < bytes.len() {
-        let b = bytes[i];
-        if b < 0x80 {
-            if !is_html_ascii_whitespace(b) {
-                break;
-            }
-            i += 1;
-        } else {
-            let ch = text[i..].chars().next().expect("valid utf-8");
-            if !ch.is_whitespace() {
-                break;
-            }
-            i += ch.len_utf8();
-        }
-    }
-    i
+fn skip_whitespace(text: &str, i: usize) -> usize {
+    skip_whitespace_until(text, i, text.len())
 }
 
 #[inline]
@@ -878,40 +862,20 @@ fn scan_tag_fast(
                 };
             }
             match bytes[val_start] {
-                b'"' => {
-                    if val_start >= limits.no_dquote_after {
-                        return if saw_any_quote {
-                            TagScan::NotATag
-                        } else {
-                            TagScan::SkipTo(val_start + 1)
-                        };
-                    }
-                    if let Some(rel) = html[val_start + 1..comment_start].find('"') {
-                        saw_any_quote = true;
-                        let val = &html[val_start + 1..val_start + 1 + rel];
-                        attrs.record(kind, &html[attr_start..attr_end], val);
-                        i = val_start + 1 + rel + 1;
-                        continue;
-                    }
-                    if comment_start < html.len() {
-                        return TagScan::HitComment;
-                    }
-                    limits.no_dquote_after = limits.no_dquote_after.min(val_start);
-                    return if saw_any_quote {
-                        TagScan::NotATag
+                quote @ (b'"' | b'\'') => {
+                    let limit = if quote == b'"' {
+                        &mut limits.no_dquote_after
                     } else {
-                        TagScan::SkipTo(val_start + 1)
+                        &mut limits.no_squote_after
                     };
-                }
-                b'\'' => {
-                    if val_start >= limits.no_squote_after {
+                    if val_start >= *limit {
                         return if saw_any_quote {
                             TagScan::NotATag
                         } else {
                             TagScan::SkipTo(val_start + 1)
                         };
                     }
-                    if let Some(rel) = html[val_start + 1..comment_start].find('\'') {
+                    if let Some(rel) = html[val_start + 1..comment_start].find(char::from(quote)) {
                         saw_any_quote = true;
                         let val = &html[val_start + 1..val_start + 1 + rel];
                         attrs.record(kind, &html[attr_start..attr_end], val);
@@ -921,7 +885,7 @@ fn scan_tag_fast(
                     if comment_start < html.len() {
                         return TagScan::HitComment;
                     }
-                    limits.no_squote_after = limits.no_squote_after.min(val_start);
+                    *limit = val_start;
                     return if saw_any_quote {
                         TagScan::NotATag
                     } else {

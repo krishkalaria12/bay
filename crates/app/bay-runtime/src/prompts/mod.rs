@@ -128,11 +128,7 @@ pub struct BlockedPopup {
 impl BlockedPopup {
     /// Its row's title: the address without its scheme.
     pub fn title(&self) -> String {
-        let bare = self
-            .url
-            .strip_prefix("https://")
-            .or_else(|| self.url.strip_prefix("http://"))
-            .unwrap_or(&self.url);
+        let bare = crate::settings_panes::without_scheme(&self.url);
         if bare.is_empty() {
             "about:blank".to_owned()
         } else {

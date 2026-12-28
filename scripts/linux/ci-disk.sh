@@ -1,12 +1,17 @@
 #!/bin/bash
-# Gives a free GitHub Ubuntu runner one large volume for the engine build at $1 (default /engine).
+# Gives a free GitHub Ubuntu runner one large volume for the engine build at $1 (default /engine),
+# with an inode per $2 bytes when given (ext4's default is 16 KB; the Android tree is millions of small files).
 #
 # The runner's root disk starts with about 20 GB free and its second disk (/mnt) with about 70 GB; Chromium's source,
 # output and the saved build state need more than either. This removes preinstalled toolchains the build never uses,
 # then joins the free space of both disks into one ext4 volume with LVM, as loop files on each.
+#
+# The runner's Android SDK (/usr/local/lib/android) and JDKs (/usr/lib/jvm) go for the Android build too: the pinned
+# Chromium checkout brings its own SDK, NDK and JDK through DEPS, and the build must use those exact versions.
 set -euo pipefail
 
 mountpoint=${1:-/engine}
+inode_bytes=${2:-}
 gib=$((1024 * 1024 * 1024))
 df -h / /mnt 2>/dev/null || true
 
@@ -36,8 +41,9 @@ fi
 sudo pvcreate -q "${devices[@]}"
 sudo vgcreate -q bay "${devices[@]}"
 sudo lvcreate -q -l 100%FREE -n engine bay
-sudo mkfs.ext4 -q -m 0 -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /dev/bay/engine
+sudo mkfs.ext4 -q -m 0 ${inode_bytes:+-i "$inode_bytes"} -E lazy_itable_init=1,lazy_journal_init=1,nodiscard /dev/bay/engine
 sudo mkdir -p "$mountpoint"
 sudo mount -o noatime /dev/bay/engine "$mountpoint"
 sudo chown "$(id -u):$(id -g)" "$mountpoint"
 df -h / /mnt "$mountpoint" 2>/dev/null || true
+if [[ -n "$inode_bytes" ]]; then df -i "$mountpoint"; fi

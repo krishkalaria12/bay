@@ -1,8 +1,6 @@
-//! A list's layout by its items' keys and heights: where each row sits, which rows a scroll position shows (with some
-//! overscan, so fast scrolling doesn't show gaps), and moving through or scrolling to rows by key. The sidebar's rows
-//! change height (groups, folders, headers), so heights are per row; keys keep a row's place across reorders.
+//! Per-row heights determine the visible range, including overscan above and below the viewport.
+//! The virtual list keeps the item keys for anchoring across reorders.
 
-use std::collections::HashMap;
 use std::ops::Range;
 
 /// Rows drawn beyond the visible ones, in points, above and below.
@@ -25,39 +23,12 @@ impl ListItem {
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListLayout {
-    keys: Vec<String>,
     tops: Vec<f32>,
     bottoms: Vec<f32>,
-    index: HashMap<String, usize>,
     total: f32,
 }
 
 impl ListLayout {
-    pub fn new(items: &[ListItem]) -> Self {
-        let n = items.len();
-        let mut keys = Vec::with_capacity(n);
-        let mut tops = Vec::with_capacity(n);
-        let mut bottoms = Vec::with_capacity(n);
-        let mut index = HashMap::with_capacity(n);
-        let mut top = 0.0;
-        for (i, item) in items.iter().enumerate() {
-            let height = item.height.max(0.0);
-            keys.push(item.key.clone());
-            tops.push(top);
-            bottoms.push(top + height);
-            index.insert(item.key.clone(), i);
-            top += height;
-        }
-        Self {
-            keys,
-            tops,
-            bottoms,
-            index,
-            total: top,
-        }
-    }
-
-    /// Height-only layout without per-row key cloning or HashMap indexing (for `VirtualList` viewport culling).
     pub fn from_heights(heights: impl IntoIterator<Item = f32>) -> Self {
         let iter = heights.into_iter();
         let (cap, _) = iter.size_hint();
@@ -71,10 +42,8 @@ impl ListLayout {
             top += height;
         }
         Self {
-            keys: Vec::new(),
             tops,
             bottoms,
-            index: HashMap::new(),
             total: top,
         }
     }
@@ -85,10 +54,6 @@ impl ListLayout {
 
     pub fn total_height(&self) -> f32 {
         self.total
-    }
-
-    pub fn key(&self, index: usize) -> Option<&str> {
-        self.keys.get(index).map(String::as_str)
     }
 
     /// A row's top and height.
@@ -115,18 +80,9 @@ impl ListLayout {
 mod tests {
     use super::*;
 
-    fn rows(heights: &[f32]) -> ListLayout {
-        let items: Vec<ListItem> = heights
-            .iter()
-            .enumerate()
-            .map(|(i, h)| ListItem::new(format!("r{i}"), *h))
-            .collect();
-        ListLayout::new(&items)
-    }
-
     #[test]
     fn larger_interface_keeps_the_first_visible_row_and_draws_fewer_rows() {
-        let layout = rows(&[36.; 100]);
+        let layout = ListLayout::from_heights([36.; 100]);
         let top = 22. * 36. + 6.;
         let standard = layout.visible(top, 360., 0.);
         let enlarged = layout.visible(top, 360. / 1.25, 0.);
@@ -147,11 +103,7 @@ mod tests {
             let heights: Vec<_> = (0..next() % 65)
                 .map(|_| (next() % 80) as f32 - 8.0)
                 .collect();
-            let layout = rows(&heights);
-            let rendered = ListLayout::from_heights(heights.iter().copied());
-            assert_eq!(rendered.tops, layout.tops);
-            assert_eq!(rendered.bottoms, layout.bottoms);
-            assert_eq!(rendered.total_height(), layout.total_height());
+            let layout = ListLayout::from_heights(heights.iter().copied());
             let scroll = (next() % 3000) as f32;
             let viewport = (next() % 600 + 1) as f32;
             let overscan = (next() % 100) as f32;

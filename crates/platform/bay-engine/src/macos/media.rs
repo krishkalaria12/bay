@@ -2,10 +2,11 @@
 //! screen-share picker's switch, and Chrome's cast dialog, cast routes and tab capture. Main thread only.
 
 use std::cell::RefCell;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::shell::PageView;
+use super::{c, text};
 
 type EventHandler = unsafe extern "C" fn(*const c_char, *const c_char);
 type Answer = unsafe extern "C" fn(*mut c_void, *const c_char);
@@ -117,20 +118,6 @@ type EventSink = Box<dyn Fn(&str, &str)>;
 
 thread_local! {
     static CHROME_UI_SINK: RefCell<Option<EventSink>> = const { RefCell::new(None) };
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
-
-fn text(raw: *const c_char) -> String {
-    if raw.is_null() {
-        return String::new();
-    }
-    // SAFETY: a NUL-terminated string the glue keeps alive through the call.
-    unsafe { CStr::from_ptr(raw) }
-        .to_string_lossy()
-        .into_owned()
 }
 
 fn owned(raw: *mut c_char) -> Option<String> {

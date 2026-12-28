@@ -260,10 +260,6 @@ impl Worker {
         Ok(())
     }
 
-    pub fn begin_ending(&self, client: &mut Client) {
-        client.seal();
-    }
-
     pub fn seal_by(
         &mut self,
         client: &mut Client,
@@ -271,7 +267,7 @@ impl Worker {
         now: f64,
         deadline: Instant,
     ) -> io::Result<()> {
-        self.begin_ending(client);
+        client.seal();
         let saved = self.save(client, daily, now, false, Some(deadline));
         self.generation.fetch_add(1, Ordering::AcqRel);
         self.sealed = true;

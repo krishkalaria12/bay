@@ -59,19 +59,15 @@ impl SessionSyncKeys {
 
     fn save_session(&self, namespace: &str, account: &str, secret: &[u8]) {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mut previous) = entries.insert(
+        entries.insert(
             (namespace.to_owned(), account.to_owned()),
             SessionSecret(secret.to_vec()),
-        ) {
-            wipe(&mut previous.0);
-        }
+        );
     }
 
     fn remove_session(&self, namespace: &str, account: &str) {
         let mut entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
-        if let Some(mut previous) = entries.remove(&(namespace.to_owned(), account.to_owned())) {
-            wipe(&mut previous.0);
-        }
+        entries.remove(&(namespace.to_owned(), account.to_owned()));
     }
 
     pub(crate) fn get(

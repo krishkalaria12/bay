@@ -51,7 +51,7 @@ async function press(label, input = []) {
 }
 const run = (command) => plugins({ do: "command", id: "orbit", command });
 try {
-  app = await launch(bundle, { data, js: "none", ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" } });
+  app = await launch(bundle, { data, ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" } });
   await until("plugins", async () => (await plugins()).loaded);
   await ask({ run: "activate", args: { id: "planet0", window: "w1" } });
   await sleep(900);

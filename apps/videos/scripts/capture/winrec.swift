@@ -1,5 +1,6 @@
 // Records the screen under one window (by its id) with ScreenCaptureKit, at the display's scale and 60 fps, into an
 // H.264 .mov, without the pointer. The window still has to be in front: a covered Chromium window stops painting.
+// Built with `-D ISOLATED` it captures the window alone, wherever it is (the bay-horizon takes, scripts/bay-horizon).
 //
 //   swiftc -O scripts/capture/winrec.swift -o <bin>
 //   <bin> WINDOW_ID SECONDS OUT.mov
@@ -69,6 +70,11 @@ Task {
       FileHandle.standardError.write("no window \(windowID)\n".data(using: .utf8)!)
       exit(1)
     }
+    let config = SCStreamConfiguration()
+#if ISOLATED
+    let filter = SCContentFilter(desktopIndependentWindow: window)
+    config.ignoreShadowsSingleWindow = true
+#else
     // The whole display cropped to the window: a filter naming the window makes macOS swap its traffic lights for a
     // "being shared" badge.
     guard let display = content.displays.first(where: { $0.frame.intersects(window.frame) }) else {
@@ -76,17 +82,17 @@ Task {
       exit(1)
     }
     let filter = SCContentFilter(display: display, excludingWindows: [])
+    config.sourceRect = CGRect(x: window.frame.minX - display.frame.minX, y: window.frame.minY - display.frame.minY, width: window.frame.width, height: window.frame.height)
+#endif
     let scale = CGFloat(filter.pointPixelScale)
     let width = Int(window.frame.width * scale) & ~1
     let height = Int(window.frame.height * scale) & ~1
-    let config = SCStreamConfiguration()
     config.width = width
     config.height = height
     config.minimumFrameInterval = CMTime(value: 1, timescale: 60)
     config.showsCursor = false
     config.pixelFormat = kCVPixelFormatType_32BGRA
     config.queueDepth = 8
-    config.sourceRect = CGRect(x: window.frame.minX - display.frame.minX, y: window.frame.minY - display.frame.minY, width: window.frame.width, height: window.frame.height)
     let recorder = try Recorder(url: outURL, width: width, height: height)
     let stream = SCStream(filter: filter, configuration: config, delegate: recorder)
     try stream.addStreamOutput(recorder, type: .screen, sampleHandlerQueue: DispatchQueue(label: "winrec"))

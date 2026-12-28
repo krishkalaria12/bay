@@ -1,7 +1,6 @@
 // NNChromeWindowHost on NNCore: the class packages/desktop's ChromeWindows looks up by name. Each app window is
 // one NNCoreWindow (a Views-backed NSWindow, so Chrome's bubbles and dialogs attach to it) holding a Chrome
-// Browser per profile shown in it. Paging between profiles is a change of the active profile, never a window
-// swap, so swappedHandler never fires here.
+// Browser per profile shown in it. Paging between profiles is a change of the active profile, never a window swap.
 #import "NNChromeWindow.h"
 #import "NNCoreInternal.h"
 #import "NNCoreWebView.h"
@@ -17,7 +16,6 @@
 namespace {
 
 BOOL (^gShouldClose)(NSWindow *);
-void (^gSwapped)(NSWindow *, NSWindow *);
 
 NSMapTable<NSWindow *, NNCoreWindowController *> *Controllers() {
   static NSMapTable *controllers = [NSMapTable weakToStrongObjectsMapTable];
@@ -1193,10 +1191,6 @@ NSView *NNWindowRootView(NSWindow *window) {
   return window;
 }
 
-+ (NSWindow *)makePopupWindowForProfile:(NSString *)profile root:(NSView *)root {
-  return nil;
-}
-
 + (void)showProfile:(NSString *)profile inWindow:(NSWindow *)window {
   NNCoreWindowController *controller = [NNCoreWindowController forNSWindow:window];
   if (!controller) return;
@@ -1222,14 +1216,6 @@ NSView *NNWindowRootView(NSWindow *window) {
   if (current == center || [current isEqual:center]) return;
   objc_setAssociatedObject(window, kLightsCenterKey, center, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
   RetileTrafficLights(window);
-}
-
-+ (void)setSwappedHandler:(void (^)(NSWindow *, NSWindow *))handler {
-  gSwapped = [handler copy];
-}
-
-+ (void (^)(NSWindow *, NSWindow *))swappedHandler {
-  return gSwapped;
 }
 
 + (NSNumber *)focusedPageEditableInWindow:(NSWindow *)window {

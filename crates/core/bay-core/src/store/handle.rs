@@ -1247,32 +1247,24 @@ impl BrowserStore {
     pub fn bookmark_location(&self, url: String) -> Option<BookmarkLocation> {
         let state = lock(&self.state);
         let data = &state.data;
-        let active = data.active_space_id.as_str();
-        std::iter::once(active)
-            .chain(
-                data.spaces
-                    .iter()
-                    .map(|space| space.id.as_str())
-                    .filter(|id| *id != active),
-            )
-            .find_map(|space_id| {
-                let node = bookmark_of(data.bookmarks.get(space_id)?, &url)?;
-                let BookmarkNode::Url {
-                    id,
-                    parent_id,
-                    title,
-                    ..
-                } = node
-                else {
-                    return None;
-                };
-                Some(BookmarkLocation {
-                    space_id: space_id.to_owned(),
-                    id: id.clone(),
-                    parent_id: parent_id.clone(),
-                    title: title.clone(),
-                })
+        data.spaces_showing_first().find_map(|space_id| {
+            let node = bookmark_of(data.bookmarks.get(space_id)?, &url)?;
+            let BookmarkNode::Url {
+                id,
+                parent_id,
+                title,
+                ..
+            } = node
+            else {
+                return None;
+            };
+            Some(BookmarkLocation {
+                space_id: space_id.to_owned(),
+                id: id.clone(),
+                parent_id: parent_id.clone(),
+                title: title.clone(),
             })
+        })
     }
 
     /// The folder a new bookmark in a space starts in: where its newest bookmark went, else the top.

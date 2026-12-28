@@ -21,6 +21,7 @@ use gpui::{
     Bounds, DrawOrder, KeyDownEvent, ModifiersChangedEvent, NativeViewId, PaintNativeView, Pixels,
     PlatformInput, Point, Rgba, ScaledPixels, Scene, WindowBackgroundAppearance,
 };
+use itertools::Itertools;
 use objc2::{
     class, msg_send,
     rc::Retained,
@@ -519,10 +520,17 @@ pub(super) fn plan_layout(state: &MacWindowState, scene: &Scene) -> Layout {
         gpui_frame.size.width,
         gpui_frame.size.height,
     ];
+    let pages = shown_pages(scene);
+    let effects = scene
+        .visual_effect_regions
+        .iter()
+        .map(|region| (region.order, region.visible_bounds()));
+    let mut occluders = pages.iter().copied().chain(effects).collect::<Vec<_>>();
+    occluders.sort_by_key(|(order, _)| *order);
     let glass = GlassLayout::new(
         &scene.liquid_glass_regions,
-        glass_occluders(scene),
-        &shown_pages(scene),
+        occluders,
+        &pages,
         scale_factor,
         gpui_frame,
         state.glass_appearance(),
@@ -594,20 +602,6 @@ fn shown_pages(scene: &Scene) -> Vec<(DrawOrder, Bounds<ScaledPixels>)> {
             (native_view.order, visible)
         })
         .collect()
-}
-
-fn glass_occluders(scene: &Scene) -> Vec<(DrawOrder, Bounds<ScaledPixels>)> {
-    let mut occluders = shown_pages(scene)
-        .into_iter()
-        .chain(
-            scene
-                .visual_effect_regions
-                .iter()
-                .map(|region| (region.order, region.visible_bounds())),
-        )
-        .collect::<Vec<_>>();
-    occluders.sort_by_key(|(order, _)| *order);
-    occluders
 }
 
 /// Applies a planned layout. The window state must be unlocked, because AppKit
@@ -722,9 +716,10 @@ pub(super) fn apply_layout(window_state: &Rc<Mutex<MacWindowState>>, layout: Lay
         }
     };
     let glass_units = merge_units(effect_units, glass_units);
-    let stacked = merge_by_order(glass_units, shown)
+    let stacked = glass_units
         .iter()
-        .map(Retained::as_ptr)
+        .merge_by(&shown, |a, b| a.0 <= b.0)
+        .map(|(_, view)| Retained::as_ptr(view))
         .collect::<Vec<_>>();
     let stacking = {
         let mut lock = window_state.lock();
@@ -825,27 +820,6 @@ fn merge_units<V>(first: Vec<(DrawOrder, V)>, second: Vec<(DrawOrder, V)>) -> Ve
     let mut merged = first;
     merged.extend(second);
     merged.sort_by_key(|(order, _)| *order);
-    merged
-}
-
-fn merge_by_order<V>(glass: Vec<(DrawOrder, V)>, native: Vec<(DrawOrder, V)>) -> Vec<V> {
-    let mut merged = Vec::with_capacity(glass.len() + native.len());
-    let mut glass = glass.into_iter().peekable();
-    let mut native = native.into_iter().peekable();
-    loop {
-        let take_glass = match (glass.peek(), native.peek()) {
-            (Some((glass_order, _)), Some((native_order, _))) => glass_order <= native_order,
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => break,
-        };
-        let next = if take_glass {
-            glass.next()
-        } else {
-            native.next()
-        };
-        merged.extend(next.map(|(_, view)| view));
-    }
     merged
 }
 

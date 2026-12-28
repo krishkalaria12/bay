@@ -380,27 +380,31 @@ pub async fn run_theme(args: ThemeArgs) -> i32 {
             if gradient.len() > 3 {
                 return fail(2, "bay theme space: --gradient accepts at most 3 colors").status;
             }
-            let mut params = json!({ "spaceId": space_id });
-            if let Some(c) = color.clone() {
-                params["color"] = json!(c);
+            let mut patch = Map::new();
+            if let Some(c) = color {
+                patch.insert("color".into(), json!(c));
             }
             if clear_gradient {
-                params["theme"] = Value::Null;
+                patch.insert("theme".into(), Value::Null);
             } else if !gradient.is_empty() {
-                params["theme"] = json!({
-                    "colors": gradient,
-                    "intensity": intensity.unwrap_or(0.5).clamp(0.0, 1.0),
-                    "grain": grain.unwrap_or(0.3).clamp(0.0, 1.0),
-                });
+                patch.insert(
+                    "theme".into(),
+                    json!({
+                        "colors": gradient,
+                        "intensity": intensity.unwrap_or(0.5).clamp(0.0, 1.0),
+                        "grain": grain.unwrap_or(0.3).clamp(0.0, 1.0),
+                    }),
+                );
             }
             if let Some(f) = follow_site {
-                params["followSite"] = json!(f);
+                patch.insert("followSite".into(), json!(f));
             }
             if !args.offline
                 && let Ok(mut client) = ControlClient::connect(dd, Duration::from_secs(2)).await
             {
+                patch.insert("spaceId".into(), json!(space_id));
                 match client
-                    .call("spaces.update", params, Duration::from_secs(5))
+                    .call("spaces.update", patch.into(), Duration::from_secs(5))
                     .await
                 {
                     Ok(val) => {
@@ -412,33 +416,12 @@ pub async fn run_theme(args: ThemeArgs) -> i32 {
             }
             // Offline fallback editing session.json directly.
             match update_session_doc(&session_path, |doc| {
-                if let Some(space) = doc
-                    .get_mut("spaces")
+                doc.get_mut("spaces")
                     .and_then(Value::as_object_mut)
                     .and_then(|spaces| spaces.get_mut(&space_id))
                     .and_then(Value::as_object_mut)
-                {
-                    if let Some(c) = color.clone() {
-                        space.insert("color".into(), json!(c));
-                    }
-                    if clear_gradient {
-                        space.insert("theme".into(), Value::Null);
-                    } else if !gradient.is_empty() {
-                        space.insert(
-                            "theme".into(),
-                            json!({
-                                "colors": gradient,
-                                "intensity": intensity.unwrap_or(0.5).clamp(0.0, 1.0),
-                                "grain": grain.unwrap_or(0.3).clamp(0.0, 1.0),
-                            }),
-                        );
-                    }
-                    if let Some(f) = follow_site {
-                        space.insert("followSite".into(), json!(f));
-                    }
-                } else {
-                    return Err(format!("no space '{space_id}' in session.json"));
-                }
+                    .ok_or_else(|| format!("no space '{space_id}' in session.json"))?
+                    .extend(patch);
                 Ok(())
             }) {
                 Ok(()) => {
@@ -601,9 +584,6 @@ fn update_session_doc(
 }
 
 fn ensure_object<'a>(doc: &'a mut Value, key: &str) -> &'a mut Map<String, Value> {
-    if !doc.is_object() {
-        *doc = json!({});
-    }
     let obj = doc.as_object_mut().expect("object");
     if !obj.get(key).is_some_and(Value::is_object) {
         obj.insert(key.to_owned(), Value::Object(Map::new()));

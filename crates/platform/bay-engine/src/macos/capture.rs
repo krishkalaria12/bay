@@ -3,9 +3,10 @@
 //! cards. Pictures come back as `{path, width, height}` JSON, written to the temporary folder's Bay Captures. Main
 //! thread only.
 
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
+use super::c;
 use super::shell::PageView;
 
 type Answer = unsafe extern "C" fn(*mut c_void, *const c_char);
@@ -62,7 +63,6 @@ unsafe extern "C" {
         dark: bool,
     ) -> *mut c_char;
     fn bay_capture_copy_quote(path: *const c_char, url: *const c_char) -> bool;
-    fn free(pointer: *mut c_void);
 }
 
 #[cfg(bay_engine_stub)]
@@ -160,7 +160,6 @@ mod stub {
     pub(super) unsafe fn bay_capture_copy_quote(_: *const c_char, _: *const c_char) -> bool {
         false
     }
-    pub(super) unsafe fn free(_: *mut c_void) {}
 }
 
 type Reply = Box<dyn FnOnce(Option<String>)>;
@@ -181,21 +180,9 @@ fn boxed(done: impl FnOnce(Option<String>) + 'static) -> *mut c_void {
     Box::into_raw(Box::new(Box::new(done) as Reply)) as *mut c_void
 }
 
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
-
 fn owned(raw: *mut c_char) -> Option<String> {
-    if raw.is_null() {
-        return None;
-    }
-    // SAFETY: a strdup'd NUL-terminated string from capture.mm, freed once here.
-    let text = unsafe { CStr::from_ptr(raw) }
-        .to_string_lossy()
-        .into_owned();
-    // SAFETY: as above.
-    unsafe { free(raw.cast()) };
-    Some(text)
+    // SAFETY: a strdup'd string from capture.mm, or NULL, that nothing else frees.
+    unsafe { super::owned(raw) }
 }
 
 fn json(raw: *mut c_char) -> Option<serde_json::Value> {

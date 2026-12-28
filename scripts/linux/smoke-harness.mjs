@@ -54,14 +54,9 @@ export function harness(data) {
 
     // AccessKit bounds are physical pixels relative to GPUI. Only the symmetric resize border
     // should separate the GPUI viewport from the X window on the test display.
-    const geometry = Object.fromEntries(
-      xdotool("getwindowgeometry", "--shell", window)
-        .trim()
-        .split("\n")
-        .map((line) => line.split("=")),
-    );
-    const dx = geometry.WIDTH - frame.viewport_size.width * frame.scale_factor;
-    const dy = geometry.HEIGHT - frame.viewport_size.height * frame.scale_factor;
+    const { width, height } = windowSize(window);
+    const dx = width - frame.viewport_size.width * frame.scale_factor;
+    const dy = height - frame.viewport_size.height * frame.scale_factor;
     assert.ok(Math.abs(dx - dy) <= 2, `Unexpected top bar or frame insets (extra width ${dx}, height ${dy})`);
     return [String(Math.round(bounds.x + (bounds.width + dx) / 2)), String(Math.round(bounds.y + (bounds.height + dy) / 2))];
   }

@@ -270,7 +270,6 @@ const uninstall = () => {
 Object.defineProperty(document, KEY, { value: uninstall, configurable: true });
 
 document.documentElement.append(host);
-if (pointer && !drag) snapped = snapAt(pointer.x, pointer.y);
 redraw();
 post("result", "true");
 "##;

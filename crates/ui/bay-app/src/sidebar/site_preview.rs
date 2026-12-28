@@ -290,8 +290,12 @@ pub fn card(
                         m.subject.clone()
                     },
                     (m.at > 0.).then(|| {
-                        text(TextRole::Support, r.text_faint, sites::ago(m.at, now))
-                            .into_any_element()
+                        text(
+                            TextRole::Support,
+                            r.text_faint,
+                            bay_live::preview::ago(m.at as i64, now as i64),
+                        )
+                        .into_any_element()
                     }),
                     m.url.clone(),
                 )

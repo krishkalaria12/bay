@@ -119,7 +119,6 @@ pub struct WarmCdp {
     world_name: String,
     cdp: Option<Cdp>,
     active_endpoint_url: Option<String>,
-    intentional_idle_drop: bool,
     /// The program whose command runs now. The daemon outlives the one that started it.
     caller: CallerPayload,
 }
@@ -134,7 +133,6 @@ impl WarmCdp {
             world_name: format!("{ISOLATED_WORLD_NAME}-{nonce:016x}"),
             cdp: None,
             active_endpoint_url: None,
-            intentional_idle_drop: false,
             caller: CallerPayload::default(),
         })
     }
@@ -155,19 +153,9 @@ impl WarmCdp {
         self.cdp.as_ref().is_some_and(|c| !c.is_closed())
     }
 
-    /// Voluntarily drops the CDP WebSocket after 30s idle so Bay's Control Pill hides while the
-    /// daemon keeps session state warm in RAM.
-    pub async fn disconnect_for_idle(&mut self, state: &mut SessionState) {
-        self.intentional_idle_drop = true;
-        if let Some(cdp) = self.cdp.take() {
-            cdp.close().await;
-        }
-        state.clear_cdp_links();
-    }
-
-    /// Shuts down the CDP WebSocket completely.
+    /// Shuts down the CDP WebSocket completely. After 30s idle this hides Bay's Control Pill, while the daemon keeps
+    /// session state warm in RAM.
     pub async fn close(&mut self, state: &mut SessionState) {
-        self.intentional_idle_drop = true;
         if let Some(cdp) = self.cdp.take() {
             cdp.close().await;
         }
@@ -189,13 +177,11 @@ impl WarmCdp {
             // Connection dropped while we were holding it!
             self.cdp = None;
             state.clear_cdp_links();
-            if !self.intentional_idle_drop {
-                state.terminal_disconnect = true;
-                if mutating {
-                    return Err(BrowseError::outcome_unknown(
-                        "Bay closed the control connection; refusing to auto-retry a mutating command.",
-                    ));
-                }
+            state.terminal_disconnect = true;
+            if mutating {
+                return Err(BrowseError::outcome_unknown(
+                    "Bay closed the control connection; refusing to auto-retry a mutating command.",
+                ));
             }
         }
 
@@ -218,7 +204,6 @@ impl WarmCdp {
                 BrowseError::unreachable(format!("couldn't connect to Bay DevTools: {err}"))
             })?;
 
-        self.intentional_idle_drop = false;
         self.active_endpoint_url = active_url;
         self.cdp = Some(cdp.clone());
         state.cdp_connected = true;

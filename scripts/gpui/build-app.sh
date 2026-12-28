@@ -63,21 +63,15 @@ if [ "$distribution" = 1 ]; then
 else
   unset BAY_DISTRIBUTION
 fi
-cargo_args=(build -p bay-app --bin bay-gpui --profile "$profile" --locked)
-if [ "$distribution" = 0 ]; then
-  cargo_args+=(--features harness)
-else
-  # Rust runs dsymutil before its temporary native archive paths disappear.
-  cargo_args[0]=rustc
-  cargo_args+=(--config 'profile.app.strip="none"' --config 'profile.app.debug=1' -- -C split-debuginfo=packed)
-fi
 # The trusted plugin broker goes in the bundle. Never look for a command on PATH.
 if [ "$distribution" = 0 ]; then
   (cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network -p bay-app --bin bay-gpui \
     --features bay-app/harness --profile "$profile" --locked)
 else
   (cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network --profile "$profile" --locked)
-  (cd "$workspace" && cargo "${cargo_args[@]}")
+  # Rust runs dsymutil before its temporary native archive paths disappear.
+  (cd "$workspace" && cargo rustc -p bay-app --bin bay-gpui --profile "$profile" --locked \
+    --config 'profile.app.strip="none"' --config 'profile.app.debug=1' -- -C split-debuginfo=packed)
 fi
 cargo_target=$(cd "$workspace" && cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")

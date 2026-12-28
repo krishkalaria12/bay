@@ -32,12 +32,6 @@ pub struct ColorField {
 
 #[derive(Clone)]
 struct ColorDrag;
-struct DragPreview;
-impl Render for DragPreview {
-    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div()
-    }
-}
 
 impl ColorField {
     pub fn new(width: f32, height: f32, colors: Vec<String>) -> Self {
@@ -241,39 +235,25 @@ impl ColorField {
                         }),
                 );
             }
+            let color_at = move |local: gpui::Point<Pixels>| {
+                let dx = f32::from(local.x) - width / 2.;
+                let dy = f32::from(local.y) - height / 2.;
+                wheel_color(
+                    (dy.atan2(dx) / std::f32::consts::TAU) as f64,
+                    (dx.hypot(dy) / radius) as f64,
+                )
+            };
             let down = change.clone();
             element = element
                 .on_mouse_down(MouseButton::Left, move |event, window, cx| {
                     let local = event.position - placed.get().origin;
-                    let (dx, dy) = (
-                        f32::from(local.x) - width / 2.,
-                        f32::from(local.y) - height / 2.,
-                    );
-                    down(
-                        &wheel_color(
-                            (dy.atan2(dx) / std::f32::consts::TAU) as f64,
-                            (dx.hypot(dy) / radius) as f64,
-                        ),
-                        window,
-                        cx,
-                    );
+                    down(&color_at(local), window, cx);
                     cx.stop_propagation();
                 })
-                .on_drag(ColorDrag, |_, _, _, cx| cx.new(|_| DragPreview))
+                .on_drag(ColorDrag, |_, _, _, cx| cx.new(|_| crate::NoPreview))
                 .on_drag_move::<ColorDrag>(move |event: &DragMoveEvent<ColorDrag>, window, cx| {
                     let local = event.event.position - event.bounds.origin;
-                    let (dx, dy) = (
-                        f32::from(local.x) - width / 2.,
-                        f32::from(local.y) - height / 2.,
-                    );
-                    change(
-                        &wheel_color(
-                            (dy.atan2(dx) / std::f32::consts::TAU) as f64,
-                            (dx.hypot(dy) / radius) as f64,
-                        ),
-                        window,
-                        cx,
-                    );
+                    change(&color_at(local), window, cx);
                 });
         }
         element

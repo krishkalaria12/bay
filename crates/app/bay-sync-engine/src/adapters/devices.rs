@@ -24,6 +24,34 @@ fn own(key: String, value: Option<Value>) -> Extraction {
     }
 }
 
+fn plan_device(
+    base: &IndexMap<String, String>,
+    key: String,
+    retired: bool,
+    live: impl FnOnce() -> Option<Value>,
+) -> PublishPlan {
+    if retired {
+        return if base.contains_key(&key) {
+            PublishPlan::Delta {
+                upserts: IndexMap::new(),
+                removals: vec![key],
+            }
+        } else {
+            PublishPlan::Skip
+        };
+    }
+    let Some(value) = live() else {
+        return PublishPlan::Skip;
+    };
+    if base.get(&key).is_some_and(|raw| *raw == canonical(&value)) {
+        return PublishPlan::Skip;
+    }
+    PublishPlan::Delta {
+        upserts: IndexMap::from([(key, value)]),
+        removals: Vec::new(),
+    }
+}
+
 /// The device's name; `retired`, it goes.
 pub struct DeviceAdapter {
     pub host: Arc<dyn Host>,
@@ -43,24 +71,9 @@ impl Adapter for DeviceAdapter {
 
     fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
         let key = format!("dev:{}", self.device);
-        if self.retired {
-            return if base.contains_key(&key) {
-                PublishPlan::Delta {
-                    upserts: IndexMap::new(),
-                    removals: vec![key],
-                }
-            } else {
-                PublishPlan::Skip
-            };
-        }
-        let value = json!({ "n": self.host.device_name() });
-        if base.get(&key).is_some_and(|raw| *raw == canonical(&value)) {
-            return PublishPlan::Skip;
-        }
-        PublishPlan::Delta {
-            upserts: IndexMap::from([(key, value)]),
-            removals: Vec::new(),
-        }
+        plan_device(base, key, self.retired, || {
+            Some(json!({ "n": self.host.device_name() }))
+        })
     }
 
     fn apply(
@@ -133,30 +146,12 @@ impl Adapter for DeviceTabsAdapter {
 
     fn plan_publish(&mut self, base: &IndexMap<String, String>, _token: BaseToken) -> PublishPlan {
         let key = format!("tabs:{}", self.device);
-        if self.retired {
-            return if base.contains_key(&key) {
-                PublishPlan::Delta {
-                    upserts: IndexMap::new(),
-                    removals: vec![key],
-                }
-            } else {
-                PublishPlan::Skip
-            };
-        }
-        let space = self.space.clone();
-        let host = self.host.clone();
-        let Some(tabs) = on_store(&self.host, move |b| device_tabs(b, &space, host.as_ref()))
-        else {
-            return PublishPlan::Skip;
-        };
-        let value = json!({ "n": self.host.device_name(), "tabs": tabs });
-        if base.get(&key).is_some_and(|raw| *raw == canonical(&value)) {
-            return PublishPlan::Skip;
-        }
-        PublishPlan::Delta {
-            upserts: IndexMap::from([(key, value)]),
-            removals: Vec::new(),
-        }
+        plan_device(base, key, self.retired, || {
+            let space = self.space.clone();
+            let host = self.host.clone();
+            let tabs = on_store(&self.host, move |b| device_tabs(b, &space, host.as_ref()))?;
+            Some(json!({ "n": self.host.device_name(), "tabs": tabs }))
+        })
     }
 
     fn apply(

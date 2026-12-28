@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::Path;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 
 use bay_platform::services;
 
@@ -33,8 +33,8 @@ struct SharedFolders {
     started: bool,
     bindings: BTreeMap<String, Binding>,
     status: HashMap<String, FolderStatus>,
-    /// Each folder's tabs and its directory's modification time when it last synced.
-    seen: HashMap<String, (String, Option<SystemTime>)>,
+    /// The tab signature at each folder's last sync.
+    seen: HashMap<String, String>,
     /// The sync each folder waits to run, replaced by a later change.
     soon: HashMap<String, gpui::Task<()>>,
     /// A folder has at most one disk operation in flight. Rebinding invalidates its completion.
@@ -139,10 +139,6 @@ fn bound_ids(cx: &App) -> Vec<String> {
         .unwrap_or_default()
 }
 
-fn modified(path: &str) -> Option<SystemTime> {
-    std::fs::metadata(path).and_then(|m| m.modified()).ok()
-}
-
 /// Watches the bound folders' directories, and only those.
 fn watch(cx: &App) {
     let paths: Vec<String> = cx
@@ -207,7 +203,7 @@ fn tabs_changed(host: &Host, cx: &mut App) {
             let _ = unbind(&id, cx);
             continue;
         }
-        if state.seen.get(&id).map(|(t, _)| t) != Some(&tabs) && !state.soon.contains_key(&id) {
+        if state.seen.get(&id) != Some(&tabs) && !state.soon.contains_key(&id) {
             soon(host, &id, cx);
         }
     }
@@ -408,9 +404,7 @@ fn finish_sync(
         return;
     }
     let state = cx.global_mut::<SharedFolders>();
-    state
-        .seen
-        .insert(folder.to_owned(), (tabs, modified(&snapshot.binding.path)));
+    state.seen.insert(folder.to_owned(), tabs);
     state.status.insert(folder.to_owned(), FolderStatus::Synced);
     if again {
         soon(host, folder, cx);

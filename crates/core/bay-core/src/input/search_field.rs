@@ -126,19 +126,6 @@ fn history_hosts(data: &BrowserData) -> Vec<String> {
     hosts
 }
 
-/// The spaces, the one showing first: a bookmark saved in more than one shows where it is in the space showing.
-fn spaces_showing_first(data: &BrowserData) -> Vec<&str> {
-    let active = data.active_space_id.as_str();
-    std::iter::once(active)
-        .chain(
-            data.spaces
-                .iter()
-                .map(|space| space.id.as_str())
-                .filter(|id| *id != active),
-        )
-        .collect()
-}
-
 /// Lazily annotates only the visible `Suggestion::Page` rows with where they are bookmarked, without
 /// building a map over the entire bookmark tree.
 fn fill_bookmark_places(data: &BrowserData, items: &mut [Suggestion]) {
@@ -150,7 +137,7 @@ fn fill_bookmark_places(data: &BrowserData, items: &mut [Suggestion]) {
     if remaining == 0 {
         return;
     }
-    'spaces: for space_id in spaces_showing_first(data) {
+    'spaces: for space_id in data.spaces_showing_first() {
         let Some(tree) = data.bookmarks.get(space_id) else {
             continue;
         };
@@ -158,15 +145,11 @@ fn fill_bookmark_places(data: &BrowserData, items: &mut [Suggestion]) {
             let BookmarkNode::Url { url, parent_id, .. } = node else {
                 continue;
             };
-            let mut matched_any = false;
             for (idx, item) in items.iter().enumerate() {
                 if results[idx].is_none()
                     && let Suggestion::Page { url: target, .. } = item
                     && target == url
                 {
-                    if !matched_any {
-                        matched_any = true;
-                    }
                     let folder = match tree.get(parent_id) {
                         Some(BookmarkNode::Folder { title, .. }) if parent_id != BOOKMARKS_ROOT => {
                             title.clone()
@@ -180,7 +163,7 @@ fn fill_bookmark_places(data: &BrowserData, items: &mut [Suggestion]) {
                     remaining -= 1;
                 }
             }
-            if matched_any && remaining == 0 {
+            if remaining == 0 {
                 break 'spaces;
             }
         }
@@ -256,7 +239,7 @@ fn build_source(
     let mut seen: HashSet<&str> = HashSet::new();
     let mut bookmarks = Vec::new();
     let mut places = BookmarkPlaces::default();
-    for space_id in spaces_showing_first(data) {
+    for space_id in data.spaces_showing_first() {
         let Some(tree) = data.bookmarks.get(space_id) else {
             continue;
         };

@@ -258,7 +258,7 @@ impl Worker {
         // A cycle that takes a while says so; exit immediately via condvar when fast.
         let slow = Arc::new((Mutex::new(true), std::sync::Condvar::new()));
         let still = slow.clone();
-        let ui = self.engine_ui();
+        let ui = self.engine.updating_marker();
         thread::spawn(move || {
             let (lock, cv) = &*still;
             let guard = lock.lock().unwrap_or_else(PoisonError::into_inner);
@@ -282,12 +282,6 @@ impl Worker {
         if self.due.is_none() && self.engine.runs() {
             self.due = Some(Instant::now() + Duration::from_millis(CYCLE_MS));
         }
-    }
-
-    /// Marks the shown state "updating" from another thread, while the cycle holds this one.
-    fn engine_ui(&self) -> impl FnOnce() + Send + 'static {
-        let updating = self.engine.updating_marker();
-        move || updating()
     }
 
     fn handle(&mut self, request: Request) -> bool {

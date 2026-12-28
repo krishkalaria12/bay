@@ -132,18 +132,18 @@ pub fn panes(
     let Some(active) = b.active_tab_id(window_id, None) else {
         return (Vec::new(), Vec::new(), None);
     };
-    let split = b.split_of(&active).cloned();
+    let split = b.split_of(&active);
     if let Some(tab) = fullscreen {
         return (
             vec![(tab.to_owned(), full)],
             Vec::new(),
-            split.map(|s| s.id),
+            split.map(|s| s.id.clone()),
         );
     }
     match split {
         Some(split) => {
-            let g = split_geometry(&split, width, height);
-            (g.panes, g.dividers, Some(split.id))
+            let g = split_geometry(split, width, height);
+            (g.panes, g.dividers, Some(split.id.clone()))
         }
         None => (vec![(active, full)], Vec::new(), None),
     }
@@ -746,17 +746,7 @@ fn toolbar_bar(
         .h(px(TOOLBAR_HEIGHT))
         .flex_none()
         .w_full()
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
-                window.zoom_window();
-            } else {
-                window.start_window_move();
-            }
-        })
-        .on_mouse_down(
-            MouseButton::Right,
-            crate::platform::caption::on_titlebar_right_click,
-        )
+        .map(crate::platform::caption::titlebar)
         .children(sidebar_toggle(view, r, plan))
         .children(
             plan.back

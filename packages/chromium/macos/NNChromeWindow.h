@@ -6,8 +6,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (nullable NSWindow *)makeWindowForProfile:(NSString *)profile;
 
-+ (nullable NSWindow *)makePopupWindowForProfile:(NSString *)profile root:(NSView *)root;
-
 + (void)embedRootView:(NSView *)root inWindow:(NSWindow *)window;
 
 + (nullable NSView *)rootViewOfWindow:(NSWindow *)window;
@@ -23,7 +21,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 + (void)showProfile:(NSString *)profile inWindow:(NSWindow *)window;
 + (void)prepareProfiles:(NSArray<NSString *> *)profiles forWindow:(NSWindow *)window;
-@property(class, nonatomic, copy, nullable) void (^swappedHandler)(NSWindow *from, NSWindow *to);
 
 @property(class, nonatomic, copy, nullable) BOOL (^shouldCloseHandler)(NSWindow *window);
 + (BOOL)windowShouldClose:(NSWindow *)window;

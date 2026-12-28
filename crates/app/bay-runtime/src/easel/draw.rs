@@ -57,17 +57,7 @@ pub fn wrapped(text: &str, width: f64, size: f64, measure: Measure) -> Vec<Strin
     for paragraph in text.split('\n') {
         let mut line = String::new();
         // Each word keeps the space after it, as splitting on /(?<=\s)/ does.
-        let mut words = Vec::new();
-        let mut start = 0;
-        for (i, c) in paragraph.char_indices() {
-            if c.is_whitespace() {
-                let end = i + c.len_utf8();
-                words.push(&paragraph[start..end]);
-                start = end;
-            }
-        }
-        words.push(&paragraph[start..]);
-        for word in words.into_iter().filter(|w| !w.is_empty()) {
+        for word in paragraph.split_inclusive(char::is_whitespace) {
             if !line.is_empty() && measure(&format!("{line}{word}"), size) > width {
                 lines.push(line.trim_end().to_owned());
                 line.clear();

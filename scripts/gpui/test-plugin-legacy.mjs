@@ -95,7 +95,7 @@ try {
   writeFileSync(join(path, "manifest.json"), JSON.stringify(manifest));
   writeFileSync(join(path, "main.js"), "(" + notebook.toString() + ")(" + JSON.stringify(origin) + ");");
   execFileSync(cli, ["plugins", "check", path]);
-  app = await launch(bundle, { data, js: "none", ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" }, startTimeout: 65000 });
+  app = await launch(bundle, { data, ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" }, startTimeout: 65000 });
   await until("startup", (s) => s.loaded);
   const [{ id: window }] = await ask({ get: "windows" });
   const tab = await ask({ run: "newTab", args: { window, url: origin + "/first" } });

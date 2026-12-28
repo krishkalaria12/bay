@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 use serde::Deserialize;
 use worker::*;
 
-use crate::chain::{params, text};
+use crate::chain::text;
 use crate::protocol::{self, BoxAnswer, Envelope, Wait};
 use crate::util;
 
@@ -88,10 +88,7 @@ impl Pairing {
         }
 
         let hit = sql
-            .exec(
-                "SELECT at, n FROM hits WHERE ip = ?",
-                params(vec![text(&ip)]),
-            )?
+            .exec("SELECT at, n FROM hits WHERE ip = ?", Some(vec![text(&ip)]))?
             .to_array::<HitRow>()?
             .into_iter()
             .next();
@@ -104,13 +101,13 @@ impl Pairing {
 
                 sql.exec(
                     "UPDATE hits SET n = n + 1 WHERE ip = ?",
-                    params(vec![text(&ip)]),
+                    Some(vec![text(&ip)]),
                 )?;
             }
             _ => {
                 sql.exec(
           "INSERT INTO hits (ip, at, n) VALUES (?, ?, 1) ON CONFLICT (ip) DO UPDATE SET at = excluded.at, n = 1",
-          params(vec![text(&ip), SqlStorageValue::Integer(now)]),
+          Some(vec![text(&ip), SqlStorageValue::Integer(now)]),
         )?;
             }
         }
@@ -156,11 +153,11 @@ impl DurableObject for Pairing {
 
         sql.exec(
             "DELETE FROM boxes WHERE expires <= ?",
-            params(vec![SqlStorageValue::Integer(now)]),
+            Some(vec![SqlStorageValue::Integer(now)]),
         )?;
         sql.exec(
             "DELETE FROM hits WHERE at <= ?",
-            params(vec![SqlStorageValue::Integer(now - HITS_WINDOW)]),
+            Some(vec![SqlStorageValue::Integer(now - HITS_WINDOW)]),
         )?;
 
         if let Some(limited) = self.rate_limit(&request, now)? {
@@ -185,13 +182,13 @@ impl DurableObject for Pairing {
             let now = Date::now().as_millis() as i64;
             sql.exec(
                 "DELETE FROM boxes WHERE box = ? AND expires <= ?",
-                params(vec![text(&body.at), SqlStorageValue::Integer(now)]),
+                Some(vec![text(&body.at), SqlStorageValue::Integer(now)]),
             )?;
 
             if !sql
                 .exec(
                     "SELECT box FROM boxes WHERE box = ?",
-                    params(vec![text(&body.at)]),
+                    Some(vec![text(&body.at)]),
                 )?
                 .to_array::<BoxName>()?
                 .is_empty()
@@ -201,7 +198,7 @@ impl DurableObject for Pairing {
 
             sql.exec(
                 "INSERT INTO boxes (box, pub, expires) VALUES (?, ?, ?)",
-                params(vec![
+                Some(vec![
                     text(&body.at),
                     text(&body.key),
                     SqlStorageValue::Integer(now + TTL),
@@ -221,7 +218,7 @@ impl DurableObject for Pairing {
         let row = sql
             .exec(
                 "SELECT pub, envelope, reads, expires FROM boxes WHERE box = ?",
-                params(vec![text(boxed)]),
+                Some(vec![text(boxed)]),
             )?
             .to_array::<BoxRow>()?
             .into_iter()
@@ -241,14 +238,14 @@ impl DurableObject for Pairing {
             }
 
             if row.reads >= MAX_READS {
-                sql.exec("DELETE FROM boxes WHERE box = ?", params(vec![text(boxed)]))?;
+                sql.exec("DELETE FROM boxes WHERE box = ?", Some(vec![text(boxed)]))?;
 
                 return util::fail(404, "not-found", None);
             }
 
             sql.exec(
                 "UPDATE boxes SET reads = reads + 1 WHERE box = ?",
-                params(vec![text(boxed)]),
+                Some(vec![text(boxed)]),
             )?;
 
             return util::json(&BoxAnswer {
@@ -272,7 +269,7 @@ impl DurableObject for Pairing {
             let now = Date::now().as_millis() as i64;
             let written = sql.exec(
                 "UPDATE boxes SET envelope = ? WHERE box = ? AND pub = ? AND expires = ? AND expires > ? AND envelope IS NULL",
-                params(vec![
+                Some(vec![
                     text(&body.envelope), text(boxed), text(&row.key),
                     SqlStorageValue::Integer(row.expires), SqlStorageValue::Integer(now),
                 ]),
@@ -280,7 +277,7 @@ impl DurableObject for Pairing {
             if written == 0 {
                 let same_box = !sql.exec(
                     "SELECT box FROM boxes WHERE box = ? AND pub = ? AND expires = ? AND expires > ?",
-                    params(vec![
+                    Some(vec![
                         text(boxed), text(&row.key), SqlStorageValue::Integer(row.expires),
                         SqlStorageValue::Integer(now),
                     ]),
@@ -303,7 +300,7 @@ impl DurableObject for Pairing {
 
         sql.exec(
             "DELETE FROM boxes WHERE expires <= ?",
-            params(vec![SqlStorageValue::Integer(
+            Some(vec![SqlStorageValue::Integer(
                 Date::now().as_millis() as i64
             )]),
         )?;

@@ -53,10 +53,7 @@ pub struct SpaceSummary {
 pub struct BrowserProfile {
     pub id: String,
     pub name: String,
-    #[serde(default)]
-    pub path: String,
     pub email: Option<String>,
-    pub avatar_path: Option<String>,
     pub color: Option<String>,
     #[serde(default)]
     pub is_default: bool,
@@ -72,7 +69,6 @@ pub struct BrowserSource {
     pub id: String,
     pub name: String,
     pub family: String,
-    pub app_path: Option<String>,
     pub icon_path: Option<String>,
     #[serde(default)]
     pub requires_export: bool,

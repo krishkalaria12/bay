@@ -93,7 +93,7 @@ impl Address {
 
     /// The sheet's starting values, by ADDRESS_FIELDS key: the street's first line, and the rest joined.
     pub fn field_values(&self) -> Vec<(&'static str, String)> {
-        let street = self.street.clone().unwrap_or_default();
+        let street = self.street.as_deref().unwrap_or_default();
         let mut lines = street.split('\n');
         let line1 = lines.next().unwrap_or("").to_owned();
         let line2 = lines.collect::<Vec<_>>().join(", ");

@@ -432,9 +432,7 @@ impl Render for CaptureLayer {
             let editor = match self.editor.clone() {
                 Some(editor) => editor,
                 None => {
-                    let image = session.image.clone().unwrap_or_else(|| {
-                        bay_runtime::capture::session::CapturedImage::new(String::new(), 1., 1.)
-                    });
+                    let image = session.image.clone().expect("a ready capture has an image");
                     let editor = cx.new(|cx| Editor::new(self.tab_id.clone(), image, cx));
                     self.editor = Some(editor.clone());
                     editor

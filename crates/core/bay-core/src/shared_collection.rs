@@ -12,6 +12,7 @@ use serde_json::Value;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::input::idn::punycode_decode;
+use crate::js::{decode_uri_component as percent_decode, utf16_len as js_len};
 
 const MAX_TOKEN_LENGTH: usize = 16_000;
 const MAX_RAW_LENGTH: usize = 128_000;
@@ -64,11 +65,6 @@ type Result<T> = std::result::Result<T, Invalid>;
 
 fn invalid<T>(message: impl Into<String>) -> Result<T> {
     Err(Invalid(message.into()))
-}
-
-/// A JS string's length: UTF-16 code units.
-fn js_len(text: &str) -> usize {
-    text.encode_utf16().count()
 }
 
 fn token_chars_valid(token: &str) -> bool {
@@ -497,23 +493,6 @@ fn ipv6(host: &str, path: &str) -> Result<[u32; 8]> {
         words[8 - tail.len() + i] = u32::from_str_radix(p, 16).unwrap_or(0);
     }
     Ok(words)
-}
-
-fn percent_decode(text: &str) -> Option<String> {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' {
-            let hex = text.get(i + 1..i + 3)?;
-            out.push(u8::from_str_radix(hex, 16).ok()?);
-            i += 3;
-        } else {
-            out.push(bytes[i]);
-            i += 1;
-        }
-    }
-    String::from_utf8(out).ok()
 }
 
 fn is_private_host(hostname: &str, path: &str) -> Result<bool> {

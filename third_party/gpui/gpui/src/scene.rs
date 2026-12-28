@@ -1652,45 +1652,25 @@ fn liquid_glass_cutouts(
     bounds: Bounds<ScaledPixels>,
     corner_radius: ScaledPixels,
 ) -> SmallVec<[Bounds<ScaledPixels>; 32]> {
-    let mut cutouts = SmallVec::new();
     let (left, top) = (bounds.left().0, bounds.top().0);
     let (right, bottom) = (bounds.right().0, bounds.bottom().0);
     let radius = corner_radius
         .0
         .min((right - left) / 2.)
         .min((bottom - top) / 2.);
-    if radius.is_nan() || radius < 1. {
-        if !bounds.is_empty() {
-            cutouts.push(bounds);
-        }
-        return cutouts;
-    }
-    let mut push = |top: f32, bottom: f32, inset: f32| {
-        if bottom > top && right - inset > left + inset {
-            cutouts.push(Bounds::from_corners(
-                point(ScaledPixels(left + inset), ScaledPixels(top)),
-                point(ScaledPixels(right - inset), ScaledPixels(bottom)),
-            ));
-        }
-    };
-    let rows = (0..radius.ceil() as u32).map(|row| {
-        let distance = radius - row as f32;
-        let inset = (radius - (radius * radius - distance * distance).max(0.).sqrt()).ceil();
-        (row as f32, (row as f32 + 1.).min(radius), inset)
-    });
-    let mut bands: SmallVec<[(f32, f32, f32); 16]> = SmallVec::new();
-    for (start, end, inset) in rows {
-        match bands.last_mut() {
-            Some(band) if band.2 == inset => band.1 = end,
-            _ => bands.push((start, end, inset)),
-        }
-    }
-    for &(start, end, inset) in &bands {
-        push(top + start, top + end, inset);
-        push(bottom - end, bottom - start, inset);
-    }
-    push(top + radius, bottom - radius, 0.);
-    cutouts
+    visual_effect::rounded_cutouts(bounds, Corners::all(ScaledPixels(radius)))
+}
+
+#[test]
+fn glass_narrower_than_two_pixels_keeps_its_full_cutout() {
+    let bounds = Bounds::from_corners(
+        point(ScaledPixels(0.), ScaledPixels(0.)),
+        point(ScaledPixels(1.5), ScaledPixels(12.)),
+    );
+    assert_eq!(
+        liquid_glass_cutouts(bounds, ScaledPixels(4.)).as_slice(),
+        &[bounds]
+    );
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

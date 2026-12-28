@@ -75,9 +75,7 @@ impl BrowserWindow {
             || y > f64::from(f32::from(size.height));
         if !outside {
             self.drag_out = None;
-        } else if event.button == MouseButton::Left
-            && let Some(ids) = self.drag_out.take()
-        {
+        } else if let Some(ids) = self.drag_out.take() {
             let source = self.id.clone();
             let mut opened = None;
             update_store(&self.shell, cx, |b| {

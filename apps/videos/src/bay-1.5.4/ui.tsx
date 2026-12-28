@@ -1,6 +1,6 @@
 import "@fontsource/caveat/600.css";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
-import { continueRender, delayRender, Easing, interpolate, spring, useCurrentFrame, useVideoConfig } from "remotion";
+import { AbsoluteFill, continueRender, delayRender, Easing, Img, interpolate, spring, staticFile, useCurrentFrame, useVideoConfig } from "remotion";
 
 // The site's look (apps/web/src/styles/global.css): light paper, ink, highlighter notes, the handwriting's pen.
 export const C = {
@@ -217,5 +217,86 @@ export function Pointer({ x, y, pressed = 0 }: { x: number; y: number; pressed?:
     >
       <path d="M5 2.5v17.2l4.6-4.4 3 6.8 3-1.3-3-6.6h6.3z" fill="#000" stroke="#fff" strokeWidth={1.6} strokeLinejoin="round" />
     </svg>
+  );
+}
+
+// MARK: Intro and end card, shared by the release videos
+
+export function Intro({ version, subtitle }: { version: string; subtitle: string }) {
+  const fade = useSceneFade(1, 12);
+  const icon = useSpring(2);
+  const title = useIn(8, 22);
+  const mark = useIn(22, 16);
+  const sub = useIn(28, 20);
+
+  return (
+    <Paper>
+      <AbsoluteFill style={{ opacity: fade, alignItems: "center", justifyContent: "center", flexDirection: "column" }}>
+        <Img
+          src={staticFile("app-icon.png")}
+          style={{ width: 150, height: 150, transform: `scale(${icon}) rotate(${(1 - icon) * -8}deg)`, marginBottom: 34 }}
+        />
+        <div style={{ fontSize: 30, fontWeight: 600, color: C.muted, letterSpacing: "-0.01em", opacity: title, marginBottom: 6 }}>What’s new in</div>
+        <div
+          style={{ fontSize: 150, fontWeight: 800, letterSpacing: "-0.05em", lineHeight: 1, opacity: title, transform: `translateY(${(1 - title) * 24}px)` }}
+        >
+          Bay <Marker progress={mark}>{version}</Marker>
+        </div>
+        <div style={{ fontSize: 34, color: C.muted, marginTop: 30, opacity: sub, transform: `translateY(${(1 - sub) * 12}px)` }}>{subtitle}</div>
+      </AbsoluteFill>
+    </Paper>
+  );
+}
+
+export function EndCard({ version }: { version: string }) {
+  const fade = useSceneFade(10, 1);
+  const icon = useSpring(0);
+  const title = useIn(6, 20);
+  const pill = useSpring(18, { damping: 12, mass: 0.7 });
+  const note = useIn(30, 16);
+  const mark = useIn(16, 16);
+
+  return (
+    <Paper>
+      <AbsoluteFill style={{ opacity: fade, alignItems: "center", justifyContent: "center", flexDirection: "column" }}>
+        <div style={{ display: "flex", alignItems: "center", gap: 30, opacity: title, transform: `translateY(${(1 - title) * 20}px)` }}>
+          <Img src={staticFile("app-icon.png")} style={{ width: 120, height: 120, transform: `scale(${icon})` }} />
+          <div style={{ fontSize: 120, fontWeight: 800, letterSpacing: "-0.05em" }}>
+            Bay <Marker progress={mark}>{version}</Marker>
+          </div>
+        </div>
+        <div style={{ fontSize: 32, color: C.muted, marginTop: 26, opacity: title }}>Out now. Bay › Check for Updates…, or download it fresh.</div>
+        <div
+          style={{
+            marginTop: 40,
+            padding: "18px 34px",
+            borderRadius: 16,
+            background: C.ink,
+            color: "#fff",
+            fontSize: 30,
+            fontWeight: 600,
+            transform: `scale(${pill})`,
+            boxShadow: "0 18px 30px -16px rgba(28,30,35,0.6)",
+          }}
+        >
+          bay.krishkalaria.in
+        </div>
+        <div
+          style={{
+            position: "absolute",
+            right: 360,
+            bottom: 300,
+            fontFamily: HAND,
+            fontWeight: 600,
+            fontSize: 46,
+            color: C.pen,
+            transform: "rotate(-6deg)",
+            opacity: note,
+          }}
+        >
+          for your Mac ↙
+        </div>
+      </AbsoluteFill>
+    </Paper>
   );
 }

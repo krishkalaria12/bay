@@ -38,14 +38,10 @@ pub fn choose(cx: &mut App) {
         },
         |folder, cx| {
             if let Some(folder) = folder {
-                add(Path::new(&folder), cx);
+                super::distribution::folder(Path::new(&folder), cx);
             }
         },
     );
-}
-
-pub fn add(folder: &Path, cx: &mut App) {
-    super::distribution::folder(folder, cx);
 }
 
 pub(super) fn error(message: &str, cx: &mut App) {

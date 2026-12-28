@@ -952,10 +952,10 @@ pub(super) fn sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     Some(match view.data.sheet.as_ref()? {
-        Sheet::Site(_) => site_sheet(view, roles, cx),
-        Sheet::AddList(_) => add_list_sheet(view, roles, cx),
-        Sheet::MyFilters(_) => my_filters_sheet(view, roles, cx),
-        Sheet::DnsTemplate(_) => dns_sheet(view, roles, cx),
+        Sheet::Site(site) => site_sheet(site, &view.host, roles, cx),
+        Sheet::AddList(sheet) => add_list_sheet(sheet, roles, cx),
+        Sheet::MyFilters(sheet) => my_filters_sheet(sheet, roles, cx),
+        Sheet::DnsTemplate(sheet) => dns_sheet(sheet, roles, cx),
         Sheet::WhatsSent => whats_sent_sheet(roles, cx),
         _ => return None,
     })
@@ -1162,13 +1162,10 @@ fn export_my_filters(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
 
 /// My Filters (MyFiltersSheet): the rules in a monospaced multi-line field, with Import…, Export… and Save.
 fn my_filters_sheet(
-    view: &SettingsWindow,
+    sheet: &MyFiltersSheet,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() else {
-        return div().into_any_element();
-    };
     let (input, loaded, saving) = (sheet.input.clone(), sheet.loaded, sheet.saving);
     let status = sheet.status.clone().unwrap_or_default();
     let has_text = !input.read(cx).text().is_empty();
@@ -1220,13 +1217,11 @@ fn my_filters_sheet(
 const MY_FILTERS_HELP: &str = "One rule a line, in adblock syntax: ||ads.example.com^ blocks a host, example.com##.banner hides an element, @@||example.com^ allows one.";
 
 fn site_sheet(
-    view: &mut SettingsWindow,
+    site: &SiteSheet,
+    host: &Host,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let Some(Sheet::Site(site)) = view.data.sheet.as_ref() else {
-        return div().into_any_element();
-    };
     let request = site.request.clone();
     let (profile, origin, status) = (
         site.profile.clone(),
@@ -1318,7 +1313,7 @@ fn site_sheet(
             .flex()
             .items_center()
             .gap(px(space::ITEM))
-            .child(site_icon(&view.host, &origin, roles, cx))
+            .child(site_icon(host, &origin, roles, cx))
             .child(
                 div()
                     .flex_1()
@@ -1386,13 +1381,10 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
 }
 
 fn add_list_sheet(
-    view: &SettingsWindow,
+    sheet: &AddListSheet,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let Some(Sheet::AddList(sheet)) = view.data.sheet.as_ref() else {
-        return div().into_any_element();
-    };
     let (line, color) = match &sheet.error {
         Some(e) => (e.as_str(), roles.problem),
         None => (
@@ -1440,10 +1432,7 @@ pub(super) fn use_dns(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow
     cx.notify();
 }
 
-fn dns_sheet(view: &SettingsWindow, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
-    let Some(Sheet::DnsTemplate(sheet)) = view.data.sheet.as_ref() else {
-        return div().into_any_element();
-    };
+fn dns_sheet(sheet: &DnsSheet, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
     let body = vec![
         kit::sheet_title(if sheet.nextdns {
             "NextDNS"

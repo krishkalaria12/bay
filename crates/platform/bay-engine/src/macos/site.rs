@@ -1,8 +1,9 @@
 //! What the page's chrome asks of macOS and the host glue (src/macos/site.mm): the share sheet and the search engine a
 //! page's menu names. Main thread only.
 
-use std::ffi::{CString, c_char, c_void};
+use std::ffi::{c_char, c_void};
 
+use super::c;
 use super::shell::PageView;
 
 #[cfg(not(bay_engine_stub))]
@@ -21,10 +22,6 @@ unsafe fn bay_site_blocking_repair(_: *mut c_void, _: *const c_char, _: i32) -> 
 unsafe fn bay_site_share(_: *mut c_void, _: *const c_char, _: *const c_char) {}
 #[cfg(bay_engine_stub)]
 unsafe fn bay_site_set_search_engine_name(_: *const c_char) {}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
 
 /// Query or change this live tab's pause. Older NNCore and WebKit return None.
 pub fn blocking_repair(

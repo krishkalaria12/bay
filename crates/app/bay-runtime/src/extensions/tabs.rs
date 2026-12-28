@@ -90,17 +90,12 @@ pub fn route(b: &Browser, request: &TabsRequest) -> TabRoute {
             .get(id)
             .is_some_and(|w| !w.incognito && b.engine_profile(&w.space_id) == request.profile)
     };
-    let window_id = request
-        .window
-        .clone()
-        .filter(|w| b.windows.contains_key(w))
-        .or_else(|| b.ui.focus_order.iter().find(|w| of_profile(w)).cloned())
-        .or_else(|| {
-            b.ui.focus_order
-                .iter()
-                .find(|w| b.windows.contains_key(*w))
-                .cloned()
-        });
+    let window_id = window_of_profile(b, request).or_else(|| {
+        b.ui.focus_order
+            .iter()
+            .find(|w| b.windows.contains_key(*w))
+            .cloned()
+    });
     let background = request.active == Some(false);
     if let Some(adopt_id) = &request.adopt_id {
         let in_window = window_id.clone().filter(|w| of_profile(w));

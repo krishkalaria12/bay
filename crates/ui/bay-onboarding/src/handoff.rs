@@ -69,8 +69,8 @@ pub struct Handoff {
     /// The icon held: where the press was and where the pointer is.
     drag: Option<(Point<Pixels>, Point<Pixels>)>,
     near: bool,
-    /// Let go over Bay (or Return): the icon goes in, from where it was, over this long.
-    dropping: Option<(f32, f32, u64)>,
+    /// The icon is moving into Bay after a drop or Return.
+    dropping: Option<()>,
     /// The import carries on behind the later steps (Keep Setting Up).
     pub background: bool,
     motion: logic::motion::HandoffMotion,
@@ -252,10 +252,6 @@ impl Handoff {
             return;
         };
         self.notice = None;
-        let (dx, dy) = self.drag.map_or((0., 0.), |(a, b)| {
-            (f32::from(b.x - a.x), f32::from(b.y - a.y))
-        });
-        let travel = if from_drag { 220 } else { 520 };
         self.drop_version += 1;
         let version = self.drop_version;
         let delay = self.motion.drop(
@@ -264,7 +260,7 @@ impl Handoff {
             bay_widgets::clock::now(),
             cx.reduce_motion(),
         );
-        self.dropping = Some((dx, dy, travel));
+        self.dropping = Some(());
         self.drag = None;
         cx.notify();
         cx.spawn(async move |this, cx| {
