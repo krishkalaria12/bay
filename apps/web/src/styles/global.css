@@ -78,7 +78,6 @@
   /* Night water: footer, CLI band, page-transition backdrop */
   --color-night: #0f1115;
   --color-night-2: #171a20;
-  --color-night-3: #20242c;
   --color-night-ink: #ede6da;
   --color-night-muted: #8c877f;
 
@@ -502,16 +501,6 @@ html[data-quiet-hero] [data-page-hero] [data-fade] {
 
   .btn-line:active {
     transform: scale(0.97);
-  }
-
-  .btn-line--night {
-    border-color: rgb(255 255 255 / 0.18);
-    color: var(--color-night-ink);
-  }
-
-  .btn-line--night:hover {
-    background-color: rgb(255 255 255 / 0.06);
-    border-color: rgb(255 255 255 / 0.5);
   }
 
   /* Underlined text link that draws its rule on hover */

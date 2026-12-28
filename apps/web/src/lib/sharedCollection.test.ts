@@ -5,8 +5,6 @@ import {
   decodeSharedCollection,
   encodeSharedCollection,
   sharedCollectionAppUrl,
-  sharedCollectionToken,
-  sharedCollectionUrl,
   sharedLinkCount,
   type JsonValue,
   type SharedCollection,
@@ -418,88 +416,12 @@ test("the token boundary is 16000 characters and incompressible collections cann
   assert.throws(() => encodeSharedCollection(value), /share token exceeds 16000/);
 });
 
-test("web and app URL helpers preserve token bytes and use the official fragment routes", () => {
+test("the app URL preserves token bytes and refuses an invalid collection", () => {
   const value = collection();
   const token = encodeSharedCollection(value);
-  assert.equal(sharedCollectionUrl(value), `https://baybrowser.in/share/#${token}`);
   assert.equal(sharedCollectionAppUrl(token), `bay://share/#${token}`);
-
-  for (const prefix of [
-    "https://baybrowser.in/share#",
-    "https://baybrowser.in/share/#",
-    "HTTPS://BAYBROWSER.IN/share/#",
-    // Links shared before the site moved.
-    "https://bay.krishkalaria.in/share/#",
-    "HTTPS://BAY.KRISHKALARIA.IN/share/#",
-    "bay://share/#",
-    "BAY://SHARE/#",
-  ]) {
-    assert.equal(sharedCollectionToken(`${prefix}${token}`), token);
-  }
-
-  assert.equal(sharedCollectionToken("bay://share/#a+b-c"), "a+b-c");
   assert.throws(() => sharedCollectionAppUrl("junk"), /Invalid shared collection/);
   assert.throws(() => sharedCollectionAppUrl(compress(collection([link("http://localhost/")]))), /localhost/);
-});
-
-test("token extraction rejects lookalike origins, credentials, ports, query strings, and normalized path tricks", () => {
-  const token = encodeSharedCollection(collection());
-
-  for (const base of [
-    "http://baybrowser.in/share/",
-    "https://baybrowser.in.evil.example/share/",
-    "https://baybrowser.in:443/share/",
-    "https://user@baybrowser.in/share/",
-    "https://baybrowser.in@evil.example/share/",
-    "https://baybrowser.in/Share/",
-    "https://baybrowser.in/share/?query=1",
-    "https://bay.baybrowser.in/share/",
-    "http://bay.krishkalaria.in/share/",
-    "https://evil.example/share/",
-    "https://bay.krishkalaria.in.evil.example/share/",
-    "https://bay.krishkalaria.in./share/",
-    "https://bay.krishkalaria.in:443/share/",
-    "https://bay.krishkalaria.in:8443/share/",
-    "https://user@bay.krishkalaria.in/share/",
-    "https://@bay.krishkalaria.in/share/",
-    "https://bay.krishkalaria.in@evil.example/share/",
-    "https://bay.krishkalaria.in/Share/",
-    "https://bay.krishkalaria.in/other/../share/",
-    "https://bay.krishkalaria.in//share/",
-    "https://bay.krishkalaria.in/%73hare/",
-    "https://bay.krishkalaria.in/share/extra",
-    "https://bay.krishkalaria.in/share/?query=1",
-    "https://bay.krishkalaria.in/share/?",
-    "https://bay.krishkalaria.in/share//",
-    "bay://share",
-    "bay:///share/",
-    "bay://share.evil/",
-    "bay://share:80/",
-    "bay://user@share/",
-    "bay://share/extra",
-    "bay://share/?query=1",
-    "bay://SHARE/../",
-    " bay://share/",
-    "bay://share/\n",
-    "https://bay.krishkalaria.in\\share/",
-  ])
-    assert.equal(sharedCollectionToken(`${base}#${token}`), null, base);
-
-  for (const url of [
-    "bay://share/",
-    "bay://share/#",
-    `bay://share/#${token}#extra`,
-    "bay://share/#a%2Bb",
-    "bay://share/#a b",
-    "bay://share/#abc_",
-    "bay://share/#abc\n",
-    `bay://share/#${"A".repeat(16_001)}`,
-  ]) {
-    assert.equal(sharedCollectionToken(url), null, url.slice(0, 80));
-  }
-
-  assert.equal(sharedCollectionToken(null), null);
-  assert.equal(sharedCollectionToken(`bay://share/#${"A".repeat(16_000)}`)?.length, 16_000);
 });
 
 test("codec runs without URL, Buffer, base64 globals, or text encoding globals", () => {

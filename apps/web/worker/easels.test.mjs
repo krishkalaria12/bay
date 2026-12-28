@@ -57,6 +57,16 @@ class FakeR2 {
   }
 }
 
+const rawPut = (env, body) =>
+  worker.fetch(
+    new Request(`${ORIGIN}/api/easels/${ID}`, {
+      method: "PUT",
+      body,
+      headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
+    }),
+    env,
+  );
+
 function setup() {
   const bucket = new FakeR2();
   const limiterKeys = [];
@@ -235,14 +245,7 @@ test("bounded streaming body rejects oversized chunked/lying-length UTF-8 reques
   const json = JSON.stringify(snapshot({ image: null }));
   const body = json + " ".repeat(MAX_BODY_BYTES - Buffer.byteLength(json));
 
-  const response = await worker.fetch(
-    new Request(`${ORIGIN}/api/easels/${ID}`, {
-      method: "PUT",
-      body,
-      headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
-    }),
-    env,
-  );
+  const response = await rawPut(env, body);
 
   assert.equal(response.status, 200, "exactly 16 MiB is accepted");
 });
@@ -253,14 +256,7 @@ test("rejects malformed JSON, invalid UTF-8, wrong media types, and excessive de
   assert.equal((await send("PUT", snapshot(), { headers: { "Content-Type": "text/plain" } })).status, 415);
 
   for (const body of ["{bad json", new Uint8Array([0xff])]) {
-    const response = await worker.fetch(
-      new Request(`${ORIGIN}/api/easels/${ID}`, {
-        method: "PUT",
-        body,
-        headers: { Authorization: `Bearer ${KEY}`, "Content-Type": "application/json" },
-      }),
-      env,
-    );
+    const response = await rawPut(env, body);
 
     assert.equal(response.status, 400);
   }
