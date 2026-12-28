@@ -4,6 +4,8 @@
 use serde::Serialize;
 use serde_json::{Map, Value};
 
+use crate::styles::{self, Styles};
+
 /// The manifest format this Bay reads.
 pub const MANIFEST_VERSION: u64 = 1;
 /// Opt-in declarations for the portable runtime. These packages cannot execute in v1.
@@ -19,9 +21,24 @@ const MAX_HOSTS: usize = 20;
 const MAX_KEYWORDS: usize = 10;
 const MAX_THEME_COLORS: usize = 3;
 
+/// What a folder is. A plugin has a script; a mod is only its manifest.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Kind {
+    #[default]
+    Plugin,
+    Mod,
+}
+
+fn plugin_kind(kind: &Kind) -> bool {
+    *kind == Kind::Plugin
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Manifest {
+    #[serde(skip_serializing_if = "plugin_kind")]
+    pub kind: Kind,
     // Preserve the exact v1 JSON shape consumed by native hosts.
     #[serde(skip_serializing_if = "legacy_version")]
     pub manifest_version: u64,
@@ -35,8 +52,9 @@ pub struct Manifest {
     pub description: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub author: Option<String>,
-    /// The script the sandbox runs, relative to the plugin's folder.
-    pub main: String,
+    /// The script the sandbox runs, relative to the plugin's folder. A mod has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub main: Option<String>,
     pub permissions: Permissions,
     pub settings: Vec<Setting>,
     pub contributes: Contributes,
@@ -114,6 +132,9 @@ pub struct Contributes {
     pub sidebar_views: Vec<SidebarView>,
     pub live_sources: Vec<LiveSource>,
     pub themes: Vec<Theme>,
+    /// A mod's, and only a mod's.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub styles: Option<Styles>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -178,6 +199,17 @@ pub struct Theme {
 }
 
 impl Manifest {
+    pub fn is_mod(&self) -> bool {
+        self.kind == Kind::Mod
+    }
+
+    /// A plugin's script; a tool that builds or runs one refuses a mod with this.
+    pub fn script(&self) -> Result<&str, Refusal> {
+        self.main
+            .as_deref()
+            .ok_or_else(|| Refusal("A mod has no script; `bay plugins check` checks it".into()))
+    }
+
     /// Never send a v2 plugin through the legacy bridge.
     pub fn legacy_runtime(&self) -> Result<(), String> {
         if self.manifest_version == MANIFEST_VERSION && self.api_version.is_none() {
@@ -408,6 +440,12 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
     let value: Value = serde_json::from_str(text)
         .map_err(|error| Refusal(format!("manifest.json isn’t JSON: {error}")))?;
     let root = Fields::new(&value, "The manifest")?;
+    if let Some(kind) = value.get("kind") {
+        if kind.as_str() != Some("mod") {
+            return refuse("The manifest’s kind should be “mod”; leave it out for a plugin");
+        }
+        return check_mod(text, &root);
+    }
     root.only(&[
         "manifestVersion",
         "apiVersion",
@@ -433,11 +471,7 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         None => return refuse("The manifest has no manifestVersion"),
     };
     let (api_version, capabilities) = if manifest_version == NEXT_MANIFEST_VERSION {
-        if value.get("apiVersion").and_then(Value::as_u64) != Some(API_VERSION) {
-            return refuse(
-                "Unsupported or missing apiVersion; manifestVersion 2 requires apiVersion 1. Update Bay for newer APIs",
-            );
-        }
+        check_api(&root)?;
         if value.get("permissions").is_some() {
             return refuse("manifestVersion 2 uses capabilities instead of permissions");
         }
@@ -454,12 +488,7 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         (None, None)
     };
 
-    let id = root.required("id", 40)?;
-    if !valid_id(&id) {
-        return refuse(format!(
-            "The id “{id}” should be 2–40 lowercase letters, digits and dashes, starting with a letter"
-        ));
-    }
+    let id = check_id(&root)?;
 
     let main = root
         .text("main", 512)?
@@ -512,11 +541,95 @@ pub fn check(text: &str) -> Result<Manifest, Refusal> {
         version: root.required("version", 20)?,
         description: root.text("description", 300)?.unwrap_or_default(),
         author: root.text("author", 100)?,
+        kind: Kind::Plugin,
         id,
-        main,
+        main: Some(main),
         permissions,
         settings,
         contributes,
+    })
+}
+
+fn check_api(root: &Fields) -> Result<(), Refusal> {
+    if root.map.get("apiVersion").and_then(Value::as_u64) != Some(API_VERSION) {
+        return refuse(
+            "Unsupported or missing apiVersion; manifestVersion 2 requires apiVersion 1. Update Bay for newer APIs",
+        );
+    }
+    Ok(())
+}
+
+fn check_id(root: &Fields) -> Result<String, Refusal> {
+    let id = root.required("id", 40)?;
+    if !valid_id(&id) {
+        return refuse(format!(
+            "The id “{id}” should be 2–40 lowercase letters, digits and dashes, starting with a letter"
+        ));
+    }
+    Ok(id)
+}
+
+/// A mod's manifest: who made it and its styles. Anything a script or a grant would need is refused, so a mod that
+/// doesn't check out never becomes a plugin that runs.
+fn check_mod(text: &str, root: &Fields) -> Result<Manifest, Refusal> {
+    styles::no_duplicate_names(text)?;
+    root.only(&[
+        "manifestVersion",
+        "apiVersion",
+        "kind",
+        "id",
+        "name",
+        "version",
+        "description",
+        "author",
+        "capabilities",
+        "contributes",
+    ])?;
+    match root.map.get("manifestVersion").and_then(Value::as_u64) {
+        Some(NEXT_MANIFEST_VERSION) => {}
+        Some(other) if other > NEXT_MANIFEST_VERSION => {
+            return refuse(format!(
+                "Unsupported manifestVersion {other}; a mod uses 2, or update Bay"
+            ));
+        }
+        _ => return refuse("A mod requires manifestVersion 2"),
+    }
+    check_api(root)?;
+    if root
+        .map
+        .get("capabilities")
+        .and_then(Value::as_array)
+        .is_none_or(|list| !list.is_empty())
+    {
+        return refuse("A mod’s capabilities must be an empty list");
+    }
+    let contributes = match root.map.get("contributes") {
+        Some(contributes) => Fields::new(contributes, "contributes")?,
+        None => return refuse("The mod has no contributes"),
+    };
+    if let Some(other) = contributes.map.keys().find(|key| *key != "styles") {
+        return refuse(format!(
+            "A mod only contributes styles; “{other}” needs a plugin"
+        ));
+    }
+
+    Ok(Manifest {
+        kind: Kind::Mod,
+        manifest_version: NEXT_MANIFEST_VERSION,
+        api_version: Some(API_VERSION),
+        capabilities: Some(std::collections::BTreeSet::new()),
+        id: check_id(root)?,
+        name: root.required("name", 60)?,
+        version: root.required("version", 20)?,
+        description: root.text("description", 300)?.unwrap_or_default(),
+        author: root.text("author", 100)?,
+        main: None,
+        permissions: Permissions::default(),
+        settings: Vec::new(),
+        contributes: Contributes {
+            styles: Some(styles::parse(contributes.map.get("styles"))?),
+            ..Contributes::default()
+        },
     })
 }
 

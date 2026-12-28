@@ -1,0 +1,18 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "square-tabs",
+  "name": "Square Tabs",
+  "version": "1.0.0",
+  "description": "Tabs in the sidebar with square corners.",
+  "author": "Bay",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "sidebar.tab": {
+        "radius": 0
+      }
+    }
+  }
+}

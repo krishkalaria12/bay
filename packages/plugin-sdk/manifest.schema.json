@@ -1735,6 +1735,125 @@
           }
         }
       }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "manifestVersion",
+        "id",
+        "name",
+        "version",
+        "apiVersion",
+        "kind",
+        "capabilities",
+        "contributes"
+      ],
+      "properties": {
+        "manifestVersion": {
+          "const": 2
+        },
+        "apiVersion": {
+          "const": 1
+        },
+        "kind": {
+          "const": "mod"
+        },
+        "id": {
+          "type": "string",
+          "pattern": "^[a-z][a-z0-9-]{0,38}[a-z0-9]$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "version": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 20
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 300
+        },
+        "author": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "capabilities": {
+          "type": "array",
+          "maxItems": 0
+        },
+        "contributes": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": [
+            "styles"
+          ],
+          "properties": {
+            "styles": {
+              "type": "object",
+              "additionalProperties": false,
+              "minProperties": 1,
+              "properties": {
+                "sidebar.tab": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "properties": {
+                    "radius": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 12
+                    }
+                  }
+                },
+                "sidebar.tab.active": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "properties": {
+                    "indicator": {
+                      "enum": [
+                        "stripe",
+                        "default"
+                      ]
+                    }
+                  }
+                },
+                "sidebar.tab.unloaded": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "properties": {
+                    "tone": {
+                      "enum": [
+                        "muted",
+                        "default"
+                      ]
+                    }
+                  }
+                },
+                "sidebar.essential": {
+                  "type": "object",
+                  "additionalProperties": false,
+                  "minProperties": 1,
+                  "properties": {
+                    "iconSize": {
+                      "enum": [
+                        "large",
+                        "default"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
     }
   ]
 }

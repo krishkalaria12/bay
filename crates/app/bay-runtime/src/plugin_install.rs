@@ -412,6 +412,12 @@ pub fn prepare_development(
         &canonical,
         Some(format!("{DEVELOPMENT}{path}")),
     )?;
+    // A mod shows nothing until its preview is applied, so its folder can't reload by itself.
+    if prepared.manifest().is_mod() {
+        return Err(error(
+            "a mod isn’t watched; add its folder again to preview a change",
+        ));
+    }
     if (prepared.baseline.is_some() || prepared.previous_grant().is_some())
         && prepared
             .previous_grant()
@@ -450,6 +456,22 @@ pub(super) fn prepare_from(
         return Err(error(
             "installed code differs from its grant; restore the approved copy before updating",
         ));
+    }
+    // An update can't turn a mod into code, or the other way round, under the approval the first one got.
+    let is_mod = staged.package().manifest.is_mod();
+    if baseline
+        .as_ref()
+        .is_some_and(|p| p.manifest.is_mod() != is_mod)
+        || record
+            .as_ref()
+            .and_then(|r| r.active.as_ref())
+            .is_some_and(|a| a.is_mod() != is_mod)
+    {
+        return Err(error(if is_mod {
+            "a plugin with this id is installed; remove it before adding a mod with the same id"
+        } else {
+            "a mod with this id is installed; remove it before adding a plugin with the same id"
+        }));
     }
     let canonical = source.canonicalize().map_err(error)?;
     let source = canonical

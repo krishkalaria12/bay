@@ -8,6 +8,7 @@ use serde_json::{Value, json};
 use crate::{
     files::Package,
     manifest::{API_VERSION, MANIFEST_VERSION, Manifest, NEXT_MANIFEST_VERSION, Refusal, valid_id},
+    styles::Styles,
 };
 
 /// The complete authority reviewed for one immutable package and local source folder.
@@ -23,6 +24,10 @@ pub struct Approval {
     pub source: String,
     pub access: BTreeSet<String>,
 }
+
+/// What a mod's claims start with: `style.sidebar.tab.radius`. A script has nothing to claim here, so these also tell
+/// an approved mod from an approved plugin.
+pub const STYLE_CLAIM: &str = "style.";
 
 // serde_json's preserve_order feature is selected by some hosts but not others.
 // Sort recursively so approval identity does not depend on feature unification.
@@ -59,6 +64,9 @@ pub fn access(manifest: &Manifest) -> BTreeSet<String> {
             }
             claims.insert(canonical(json!(capability)));
         }
+        for (property, _) in manifest.contributes.styles.iter().flat_map(Styles::iter) {
+            claims.insert(format!("{STYLE_CLAIM}{}", property.path()));
+        }
     } else {
         for host in &manifest.permissions.hosts {
             claims.insert(json!({"v1.network":host}).to_string());
@@ -89,6 +97,12 @@ impl Approval {
             source,
             access: access(&package.manifest),
         }
+    }
+
+    pub fn is_mod(&self) -> bool {
+        self.access
+            .iter()
+            .any(|claim| claim.starts_with(STYLE_CLAIM))
     }
 
     pub fn matches(&self, package: &Package) -> bool {

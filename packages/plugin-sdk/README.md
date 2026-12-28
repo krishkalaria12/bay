@@ -9,6 +9,8 @@ JavaScript API signatures. Run `python3 packages/plugin-sdk/generate.py` to gene
 - `manifest.schema.json` helps editors validate both manifest versions.
 - `index.d.ts` exports capability requests, available privileged methods, manifests and runtime types.
 - `host-methods.json` maps privileged methods to scopes and indicates desktop availability.
+- `mod-fixtures` holds [mods](../../docs/plugins/mods.md) for the tests: one that overlaps Bay's own and one it refuses.
+- `crates/core/bay-plugins/src/styles_generated.rs` lists the styles a mod may set, from `styles` in the contract.
 - `denial-fixtures.json` lists requests that every legacy entry point must refuse.
 - `crates/core/bay-plugins/src/capabilities_generated.rs` contains the shared Rust declarations.
 

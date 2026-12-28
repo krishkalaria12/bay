@@ -507,14 +507,19 @@ fn run(args: &[String]) -> i32 {
         } => match bay_plugins::files::check_package(&folder) {
             Ok(package) => {
                 let runnable = package.manifest.legacy_runtime().is_ok();
+                let kind = package.manifest.kind;
                 if json {
-                    say(&serde_json::json!({"valid":true,"id":package.manifest.id,"manifestVersion":package.manifest.manifest_version,"apiVersion":package.manifest.api_version,"sha256":package.digest,"legacyRuntime":runnable}).to_string());
+                    say(&serde_json::json!({"valid":true,"kind":kind,"id":package.manifest.id,"manifestVersion":package.manifest.manifest_version,"apiVersion":package.manifest.api_version,"sha256":package.digest,"legacyRuntime":runnable}).to_string());
                 } else {
                     say(&format!(
                         "{}: valid manifest v{}, SHA-256 {}",
                         package.manifest.id, package.manifest.manifest_version, package.digest
                     ));
-                    if !runnable {
+                    if package.manifest.is_mod() {
+                        say(
+                            "A mod: it only changes how Bay draws its own controls and runs no code.",
+                        );
+                    } else if !runnable {
                         say("v2 declarations are valid; desktop execution requires host approval.");
                     }
                 }

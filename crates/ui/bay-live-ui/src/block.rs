@@ -57,9 +57,16 @@ pub struct SelectedRow {
     pub fill: gpui::Rgba,
     pub edge: gpui::Rgba,
     pub text: gpui::Rgba,
+    /// A mod's stripe along its leading edge.
+    stripe: Option<gpui::Rgba>,
 }
 
 impl SelectedRow {
+    /// Where the stripe is: clear of the outline of the row the keyboard is on, and before its icon.
+    const STRIPE_LEFT: f32 = 3.;
+    const STRIPE_WIDTH: f32 = 3.;
+    const STRIPE_INSET: f32 = 7.;
+
     /// A light card in light, white on a frame of any color and a little clear on glass; a wash of `frame`'s own text
     /// in dark.
     pub fn new(theme: &Theme, frame: &Roles) -> Self {
@@ -68,6 +75,7 @@ impl SelectedRow {
                 fill: ink(frame.selected),
                 edge: ink(frame.control_edge),
                 text: ink(frame.text),
+                stripe: None,
             };
         }
         let panel = theme.roles(Ground::Panel);
@@ -84,7 +92,34 @@ impl SelectedRow {
             fill: ink(fill),
             edge: ink(edge),
             text: ink(panel.text),
+            stripe: None,
         }
+    }
+
+    /// With the stripe of a mod that asks for one, which shows on the row's fill whatever the space's color.
+    pub fn striped(mut self, on: bool, frame: &Roles) -> Self {
+        let read = |c: gpui::Rgba| bay_theme::Rgba {
+            r: c.r,
+            g: c.g,
+            b: c.b,
+            a: c.a,
+        };
+        self.stripe = on.then(|| ink(frame.accent_on(read(self.fill), read(self.text))));
+        self
+    }
+
+    pub fn stripe(&self) -> Option<Div> {
+        Some(
+            div()
+                .absolute()
+                .left(px(Self::STRIPE_LEFT))
+                .top(px(Self::STRIPE_INSET))
+                .bottom(px(Self::STRIPE_INSET))
+                .w(px(Self::STRIPE_WIDTH))
+                .rounded_full()
+                .bg(self.stripe?)
+                .pointer_events_none(),
+        )
     }
 
     /// How thick its edge is.
@@ -716,7 +751,9 @@ fn item_row(
                     .border(px(SelectedRow::border(r)))
                     .shadow(raised(r))
                     .border_color(ctx.selected.edge);
-                d.bg(ctx.selected.fill).child(edge)
+                // The unread pip has the stripe's place.
+                let stripe = ctx.selected.stripe().filter(|_| !unread);
+                d.bg(ctx.selected.fill).child(edge).children(stripe)
             } else {
                 pressed(d, r)
             }

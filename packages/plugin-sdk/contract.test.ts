@@ -1,6 +1,6 @@
 // Compile with the repository's TypeScript version, using --strict --noEmit.
 import "./manifest-fixtures.test";
-import type { Capability, HostMethod, Manifest } from "./index";
+import type { Capability, HostMethod, Manifest, ModManifest } from "./index";
 
 const manifest = {
   manifestVersion: 2,
@@ -128,3 +128,32 @@ void cli;
 // @ts-expect-error the CLI invokes a plugin command, plugins cannot invoke the CLI
 const outbound: HostMethod = "cli.command";
 void outbound;
+
+const mod: ModManifest = {
+  manifestVersion: 2,
+  apiVersion: 1,
+  kind: "mod",
+  id: "focus-stripe",
+  name: "Focus Stripe",
+  version: "1.0.0",
+  capabilities: [],
+  contributes: { styles: { "sidebar.tab.active": { indicator: "stripe" }, "sidebar.tab": { radius: 4 } } },
+};
+void mod;
+const either: Manifest = mod;
+void either;
+// @ts-expect-error a mod has no script
+const scripted: ModManifest = { ...mod, main: "main.js" };
+void scripted;
+const glow: ModManifest = {
+  manifestVersion: 2,
+  apiVersion: 1,
+  kind: "mod",
+  id: "glow",
+  name: "Glow",
+  version: "1.0.0",
+  capabilities: [],
+  // @ts-expect-error only the looks Bay draws
+  contributes: { styles: { "sidebar.tab.active": { indicator: "glow" } } },
+};
+void glow;

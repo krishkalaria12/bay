@@ -1,6 +1,7 @@
 //! Each sidebar row's look and handlers (TabRow.tsx, PinnedGrid.tsx, GroupBlock.tsx, FolderBlock.tsx, SpaceTitle.tsx,
 //! Sidebar.tsx PinnedDivider and NewTabRow).
 
+use bay_runtime::mods::SidebarLook;
 use bay_runtime::sidebar::{DragSource, Row, RowKind, Section};
 use bay_runtime::site::address::own_page;
 use bay_runtime::unread::Unread;
@@ -24,6 +25,8 @@ use crate::live::block::SelectedRow;
 use crate::window::BrowserWindow;
 use bay_widgets::tokens::group_color;
 
+/// How large a mod makes the icon in a tile, comfortable and compact. A tile's badges keep their corners.
+const LARGE_ICON: [f32; 2] = [22., 18.];
 const SLEEPING_OPACITY: f32 = 0.45;
 /// A title's box. The fading label draws its text in the middle of it.
 const TITLE_HEIGHT: f32 = 18.;
@@ -49,6 +52,8 @@ pub struct RowContext {
     theme: Theme,
     pub(super) roles: Roles,
     card: SelectedRow,
+    /// What the mods that are on ask of this window (worked out when they change).
+    look: SidebarLook,
     metrics: bay_runtime::sidebar::Metrics,
     show_reading_progress: bool,
     active: Option<String>,
@@ -115,6 +120,7 @@ impl RowContext {
             std::collections::HashMap::new()
         };
         let roles = theme.roles(Ground::Window);
+        let look = crate::plugins::mods::look(b, &view.id);
         Self {
             hints: view.sidebar.hints.tabs.clone(),
             view: cx.entity().downgrade(),
@@ -122,7 +128,8 @@ impl RowContext {
             window_id: view.id.clone(),
             space_id: None,
             theme: theme.clone(),
-            card: SelectedRow::new(theme, &roles),
+            card: SelectedRow::new(theme, &roles).striped(look.stripe, &roles),
+            look,
             roles,
             metrics: bay_runtime::sidebar::metrics(b),
             show_reading_progress: b.settings.show_sidebar_reading_progress(),
@@ -165,6 +172,25 @@ impl RowContext {
     /// Whether the keyboard is on the row itself, which is outlined.
     fn is_outlined(&self, key: &str) -> bool {
         self.keyboard_here && self.has_keyboard(key)
+    }
+
+    /// The corner of a row's fill, its outline and what's drawn along them.
+    fn corner(&self) -> f32 {
+        let most = self.metrics.row as f32 / 2.;
+        let asked = self.look.radius.map(f32::from);
+        asked.map_or(corner::CONTROL, |radius| radius.min(most))
+    }
+
+    /// Whether a mod fades the tab's row: one whose site isn't in memory (Bay draws its own pages itself), that isn't
+    /// shown, and only while text may be faint.
+    fn is_muted(&self, tab_id: &str, selected: bool, cx: &App) -> bool {
+        if !self.look.muted || selected || self.roles.contrast {
+            return false;
+        }
+        let shell = self.shell.read(cx);
+        let tab = shell.store.tabs.get(tab_id);
+        tab.is_some_and(|t| !t.url.is_empty() && own_page(&t.url).is_none())
+            && shell.is_asleep(tab_id)
     }
 
     /// The outline of what the keyboard is on, along its inside: what the rows are in would cut one round them off.
@@ -298,6 +324,7 @@ impl RowContext {
             image,
             &tab.url,
             self.metrics.icon as f32,
+            false,
             &self.theme,
         );
         self.row_frame(&format!("closing:{}", tab.id), active)
@@ -356,17 +383,20 @@ impl RowContext {
 
     /// The tab's icon at the rows' icon size.
     fn favicon(&self, tab_id: &str, cx: &mut Context<BrowserWindow>) -> AnyElement {
+        self.sized_favicon(tab_id, self.metrics.icon as f32, false, cx)
+    }
+
+    fn sized_favicon(
+        &self,
+        tab_id: &str,
+        size: f32,
+        gray: bool,
+        cx: &mut Context<BrowserWindow>,
+    ) -> AnyElement {
         if let Some(key) = self.hints.get(tab_id) {
             return super::hints::badge(key, self.metrics.icon as f32, &self.theme);
         }
-        tab_favicon(
-            &self.shell,
-            &self.theme,
-            tab_id,
-            self.metrics.icon as f32,
-            true,
-            cx,
-        )
+        inked_favicon(&self.shell, &self.theme, tab_id, size, true, gray, cx)
     }
 
     /// The handlers every tab row and tile shares: a click (⌘ and ⇧ select), a middle click closes, a right click opens
@@ -486,12 +516,13 @@ impl RowContext {
         let picture = (selected && !self.hints.contains_key(id))
             .then(|| self.selected_tile(id, tile_width as f32, cx))
             .flatten();
-        let icon = self.favicon(id, cx);
+        let icon_size = self.tile_icon();
+        let icon = self.sized_favicon(id, icon_size, false, cx);
         let icon = crate::media::badged(
             icon,
             &self.shell.read(cx).media.state,
             id,
-            self.metrics.icon as f32,
+            icon_size,
             Some(r),
         );
         // A one-color icon is in the picture already, in white.
@@ -656,6 +687,16 @@ impl RowContext {
             .into_any_element()
     }
 
+    /// How large a tile's icon is.
+    fn tile_icon(&self) -> f32 {
+        let compact = self.metrics.tile < bay_runtime::sidebar::PINNED_HEIGHT;
+        if self.look.large_essentials {
+            LARGE_ICON[usize::from(compact)]
+        } else {
+            self.metrics.icon as f32
+        }
+    }
+
     /// The shown tile in its icon's colors, and whether its icon is in it already.
     fn selected_tile(
         &self,
@@ -682,7 +723,14 @@ impl RowContext {
                 )
             })
             .flatten();
-        super::tiles::selected(emoji, image, width, self.metrics.tile as f32, &self.theme)
+        let height = self.metrics.tile as f32;
+        // Bay's own size is the picture's, at either density.
+        let icon = if self.look.large_essentials {
+            self.tile_icon()
+        } else {
+            super::tiles::ICON
+        };
+        super::tiles::selected(emoji, image, width, height, icon, &self.theme)
     }
 
     fn space_title(&self, cx: &mut Context<BrowserWindow>) -> AnyElement {
@@ -722,13 +770,13 @@ impl RowContext {
             .pr(px(TRAIL))
             .flex()
             .items_center()
-            .rounded(px(corner::CONTROL))
+            .rounded(px(self.corner()))
             .hover(move |d| d.bg(hovered))
             .active(move |d| d.bg(pressed))
             .role(Role::Button)
             .when(self.is_outlined("space-title"), |d| {
                 d.aria_active_descendant()
-                    .child(self.outline(corner::CONTROL, 0.))
+                    .child(self.outline(self.corner(), 0.))
             })
             .aria_label(SharedString::from(format!(
                 "{} {name}",
@@ -786,6 +834,7 @@ impl RowContext {
         let into = self.into.as_deref().is_some_and(|i| key.ends_with(i));
         let outlined = self.is_outlined(key);
         let (hovered, pressed) = (ink(r.hovered), ink(r.selected));
+        let radius = self.corner();
         // "New Tab" is fainter than the tabs' names until it's pointed at.
         let bright = (key == "new-tab").then(|| ink(r.text));
         typed(div(), TextRole::Body)
@@ -798,7 +847,7 @@ impl RowContext {
             .pr(px(TRAIL))
             .flex()
             .items_center()
-            .rounded(px(corner::CONTROL))
+            .rounded(px(radius))
             .text_color(if selected {
                 self.card.text
             } else {
@@ -815,13 +864,14 @@ impl RowContext {
                         .right_0()
                         .top(px(offset))
                         .bottom(px(-offset))
-                        .rounded(px(corner::CONTROL))
+                        .rounded(px(radius))
                         .bg(self.card.fill)
                         .shadow(raised(r))
                         .border(px(SelectedRow::border(r)))
                         .border_color(self.card.edge)
                         .pointer_events_none()
-                        .opacity(motion.map_or(1., |h| h.opacity) as f32),
+                        .opacity(motion.map_or(1., |h| h.opacity) as f32)
+                        .children(self.card.stripe()),
                 )
             })
             .when(!selected, |row| {
@@ -833,8 +883,7 @@ impl RowContext {
             })
             .when(into, |row| row.bg(pressed))
             .when(outlined, |row| {
-                row.aria_active_descendant()
-                    .child(self.outline(corner::CONTROL, 0.))
+                row.aria_active_descendant().child(self.outline(radius, 0.))
             })
     }
 
@@ -870,7 +919,8 @@ impl RowContext {
         let selected = self.active.as_deref() == Some(tab_id);
         let multi = !selected && self.selection.iter().any(|s| s == tab_id);
         let renaming = self.renaming.as_deref() == Some(r.key.as_str());
-        let icon = self.favicon(tab_id, cx);
+        let faded = self.is_muted(tab_id, selected, cx);
+        let icon = self.sized_favicon(tab_id, self.metrics.icon as f32, faded, cx);
         let icon = crate::media::badged(
             icon,
             &self.shell.read(cx).media.state,
@@ -920,7 +970,7 @@ impl RowContext {
             .role(Role::Tab)
             .aria_selected(selected)
             .aria_label(SharedString::from(accessible))
-            .children(self.driven_ring(tab_id, corner::CONTROL, cx))
+            .children(self.driven_ring(tab_id, self.corner(), cx))
             .when(percent > 0 && !renaming, |row| {
                 row.child(
                     div()
@@ -944,7 +994,7 @@ impl RowContext {
                     div()
                         .absolute()
                         .inset_0()
-                        .rounded(px(corner::CONTROL))
+                        .rounded(px(self.corner()))
                         .border(px(1.))
                         .border_color(ink(roles.control_edge))
                         .pointer_events_none(),
@@ -978,6 +1028,7 @@ impl RowContext {
                 // The slot at the end is empty until the row is hovered, unless something is shown in it.
                 let ends = if loading || keyboard { 0. } else { CONTROL };
                 roomy_title(&title, "row", 24., ends)
+                    .when(faded, |d| d.text_color(ink(roles.text_faint)))
                     .h(px(TITLE_HEIGHT))
                     .ml(px(TITLE_GAP))
                     .into_any_element()
@@ -995,7 +1046,8 @@ impl RowContext {
         const INSET: f32 = 3.;
         const LINE: f32 = 16.;
         let selected = self.active.as_ref().is_some_and(|a| tabs.contains(a));
-        let names: Vec<(String, String, AnyElement)> = tabs
+        let radius = corner::nested(self.corner(), INSET);
+        let names: Vec<(String, String, bool, AnyElement)> = tabs
             .iter()
             .map(|t| {
                 let name = self
@@ -1006,12 +1058,14 @@ impl RowContext {
                     .get(t)
                     .map(tab_title)
                     .unwrap_or_default();
-                (t.clone(), name, self.favicon(t, cx))
+                let faded = self.is_muted(t, selected, cx);
+                let icon = self.sized_favicon(t, self.metrics.icon as f32, faded, cx);
+                (t.clone(), name, faded, icon)
             })
             .collect();
         let title = names
             .iter()
-            .map(|(_, n, _)| n.as_str())
+            .map(|(_, n, _, _)| n.as_str())
             .collect::<Vec<_>>()
             .join(", ");
         let first = tabs.first().cloned().unwrap_or_default();
@@ -1030,7 +1084,7 @@ impl RowContext {
             .role(Role::Tab)
             .aria_selected(selected)
             .aria_label(SharedString::from(format!("Split view, {title}")));
-        for (i, (tab, name, icon)) in names.into_iter().enumerate() {
+        for (i, (tab, name, faded, icon)) in names.into_iter().enumerate() {
             let pane_active = self.active.as_deref() == Some(tab.as_str());
             let (pane_shell, pane_window, pane_tab) =
                 (self.shell.clone(), self.window_id.clone(), tab.clone());
@@ -1051,13 +1105,14 @@ impl RowContext {
                 .flex_1()
                 .min_w_0()
                 .h(px(self.metrics.row as f32 - 2. * INSET))
-                .rounded(px(corner::nested(corner::CONTROL, INSET)))
-                .children(self.driven_ring(&tab, corner::nested(corner::CONTROL, INSET), cx))
+                .rounded(px(radius))
+                .children(self.driven_ring(&tab, radius, cx))
                 .pl(px(LEAD - INSET))
                 .flex()
                 .items_center()
                 .text_size(px(TextRole::Support.size()))
                 .when(selected && !pane_active, |d| d.text_color(beside))
+                .when(faded, |d| d.text_color(ink(roles.text_faint)))
                 .when(!pane_active, |d| d.hover(move |d| d.bg(hovered)))
                 .child(icon)
                 .child(
@@ -1776,6 +1831,19 @@ pub(crate) fn tab_favicon(
     custom: bool,
     cx: &mut App,
 ) -> AnyElement {
+    inked_favicon(shell, theme, tab_id, size, custom, false, cx)
+}
+
+/// The tab's icon, `gray` when a mod fades it.
+fn inked_favicon(
+    shell: &Entity<Shell>,
+    theme: &Theme,
+    tab_id: &str,
+    size: f32,
+    custom: bool,
+    gray: bool,
+    cx: &mut App,
+) -> AnyElement {
     let (space, url, favicon, custom, status) = match shell.read(cx).store.tabs.get(tab_id) {
         Some(t) => (
             t.space_id.clone(),
@@ -1790,7 +1858,7 @@ pub(crate) fn tab_favicon(
         super::tab_icon::pull_request_icon(status, size, theme.dark)
     } else {
         let image = page_icon(shell, &space, &url, favicon.as_deref(), theme.dark, cx);
-        icon_for(custom.as_deref(), image, &url, size, theme)
+        icon_for(custom.as_deref(), image, &url, size, gray, theme)
     };
     let shell = shell.read(cx);
     let dim = shell.lifecycle.discarded.contains(tab_id);
@@ -1840,16 +1908,18 @@ fn icon_for(
     image: Option<crate::engine::Favicon>,
     url: &str,
     size: f32,
+    gray: bool,
     theme: &Theme,
 ) -> AnyElement {
     match (custom, image) {
-        (Some(custom), _) => custom_icon(custom, size, None, theme),
+        (Some(custom), _) => custom_icon(custom, size, gray.then(|| color(&theme.icon)), theme),
         (None, Some(image)) => img(image)
+            .grayscale(gray)
             .size(px(size))
             .rounded(px(corner::MARK))
             .into_any_element(),
         (None, None) if url.is_empty() => super::tab_icon::new_tab_mark(size, theme.dark),
-        (None, None) => super::tab_icon::fallback(url, size, theme),
+        (None, None) => super::tab_icon::inked_fallback(url, size, gray, theme),
     }
 }
 

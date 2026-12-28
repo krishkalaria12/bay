@@ -98,6 +98,7 @@ pub fn source_status(
             ("dev", Some(status))
         }
         Some(s) if s.starts_with("release:") => ("catalog", None),
+        Some(s) if crate::mods::is_bundled(s) => ("bundled", None),
         _ => ("local", None),
     }
 }
@@ -168,6 +169,10 @@ mod tests {
         assert_eq!(
             source_status(Some("release:publisher:my-plugin"), None),
             ("catalog", None)
+        );
+        assert_eq!(
+            source_status(Some("bundled:square-tabs"), None),
+            ("bundled", None)
         );
         assert_eq!(source_status(Some("/tmp/plugin"), None), ("local", None));
     }

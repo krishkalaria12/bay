@@ -20,13 +20,14 @@ pub const KEPT_DOC: &str = "switches.json";
 pub const SWITCHES_URL: &str = "https://baybrowser.in/switches.json";
 /// How often the feed is fetched again.
 pub const CHECK_EVERY_MS: u64 = 6 * 3_600_000;
-/// The feature a switch names for plugins, the shared folders, WebKit and the rest (killSwitches.ts SWITCHABLE).
-pub const SWITCHABLE: [(&str, &str); 6] = [
+/// The feature a switch names for plugins, mods, the shared folders, WebKit and the rest (killSwitches.ts SWITCHABLE).
+pub const SWITCHABLE: [(&str, &str); 7] = [
     ("webkit", "WebKit pages"),
     ("signInCarry", "Carrying sign-ins between engines"),
     ("askPage", "Ask About This Page"),
     ("sparePage", "Starting the next page early"),
     ("plugins", "Plugins"),
+    (crate::mods::SWITCH, "Mods"),
     ("sharedFolders", "Keeping folders in shared folders"),
 ];
 
