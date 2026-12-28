@@ -508,10 +508,6 @@ void WindowRegistry::LoadProfile(const std::string& name,
     std::move(done).Run(nullptr);
     return;
   }
-  if (auto* loaded = manager->GetProfileByPath(*path)) {
-    std::move(done).Run(loaded);
-    return;
-  }
   manager->CreateProfileAsync(*path, std::move(done));
 }
 
