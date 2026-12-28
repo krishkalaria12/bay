@@ -137,10 +137,6 @@ std::optional<base::DictValue> FormPrompts::Autofill(
     content::WebContents* contents) {
   return forms::AutofillPrompt(contents);
 }
-bool FormPrompts::IsPasswordActionAllowed(const std::string& state,
-                                          const std::string& action) {
-  return forms::IsPasswordActionAllowed(state, action);
-}
 bool FormPrompts::ResolvePassword(content::WebContents* contents,
                                   const std::string& action,
                                   const std::optional<std::string>& username,

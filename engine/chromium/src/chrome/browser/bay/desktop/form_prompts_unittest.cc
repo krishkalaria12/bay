@@ -1,6 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/form_prompts.h"
 
+#include "bay/core/nn_form_prompts.h"
 #include "base/functional/bind.h"
 #include "base/test/bind.h"
 #include "chrome/browser/ui/autofill/address_bubble_controller_delegate.h"
@@ -172,16 +173,16 @@ TEST(FormPasswordPayload, ExposesDisplayFieldsWithoutTheSavedSecret) {
 TEST(FormPasswordActions, RejectsStaleOrIncompatibleAnswers) {
   for (const auto& state : {"", "saved"}) {
     for (const auto& action : {"save", "update", "never", "nope"})
-      EXPECT_FALSE(FormPrompts::IsPasswordActionAllowed(state, action));
+      EXPECT_FALSE(nncore::forms::IsPasswordActionAllowed(state, action));
   }
-  EXPECT_TRUE(FormPrompts::IsPasswordActionAllowed("save", "save"));
-  EXPECT_TRUE(FormPrompts::IsPasswordActionAllowed("update", "update"));
-  EXPECT_TRUE(FormPrompts::IsPasswordActionAllowed("save", "never"));
-  EXPECT_FALSE(FormPrompts::IsPasswordActionAllowed("update", "never"));
-  EXPECT_TRUE(FormPrompts::IsPasswordActionAllowed("update", "nope"));
-  EXPECT_FALSE(FormPrompts::IsPasswordActionAllowed("save", "nope"));
-  EXPECT_FALSE(FormPrompts::IsPasswordActionAllowed("save", "unknown"));
-  EXPECT_TRUE(FormPrompts::IsPasswordActionAllowed("save", "dismiss"));
+  EXPECT_TRUE(nncore::forms::IsPasswordActionAllowed("save", "save"));
+  EXPECT_TRUE(nncore::forms::IsPasswordActionAllowed("update", "update"));
+  EXPECT_TRUE(nncore::forms::IsPasswordActionAllowed("save", "never"));
+  EXPECT_FALSE(nncore::forms::IsPasswordActionAllowed("update", "never"));
+  EXPECT_TRUE(nncore::forms::IsPasswordActionAllowed("update", "nope"));
+  EXPECT_FALSE(nncore::forms::IsPasswordActionAllowed("save", "nope"));
+  EXPECT_FALSE(nncore::forms::IsPasswordActionAllowed("save", "unknown"));
+  EXPECT_TRUE(nncore::forms::IsPasswordActionAllowed("save", "dismiss"));
   EXPECT_FALSE(FormPrompts::ResolvePassword(nullptr, "save", {}, {}));
 }
 }  // namespace
