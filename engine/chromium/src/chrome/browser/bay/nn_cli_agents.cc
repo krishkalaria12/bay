@@ -345,17 +345,8 @@ class Agents {
   base::DictValue Snapshot() const {
     base::ListValue agents;
     for (const Grant& grant : grants_) {
-      base::DictValue item;
-      item.Set("id", grant.id);
-      item.Set("name", grant.name);
-      item.Set("created", grant.created);
-      if (grant.profiles) {
-        base::ListValue profiles;
-        for (const std::string& profile : *grant.profiles) {
-          profiles.Append(profile);
-        }
-        item.Set("profiles", std::move(profiles));
-      } else {
+      base::DictValue item = Describe(grant);
+      if (!grant.profiles) {
         item.Set("profiles", base::Value());
       }
       agents.Append(std::move(item));
@@ -374,6 +365,23 @@ class Agents {
   }
 
  private:
+  // A grant without its token, for the app and the file. No "profiles" means
+  // every profile.
+  static base::DictValue Describe(const Grant& grant) {
+    base::DictValue item;
+    item.Set("id", grant.id);
+    item.Set("name", grant.name);
+    item.Set("created", grant.created);
+    if (grant.profiles) {
+      base::ListValue profiles;
+      for (const std::string& profile : *grant.profiles) {
+        profiles.Append(profile);
+      }
+      item.Set("profiles", std::move(profiles));
+    }
+    return item;
+  }
+
   void Loaded(std::optional<std::string> contents) {
     loading_ = false;
     loaded_ = true;
@@ -422,18 +430,8 @@ class Agents {
         revoked.insert(grant.token);
         continue;
       }
-      base::DictValue item;
-      item.Set("id", grant.id);
-      item.Set("name", grant.name);
+      base::DictValue item = Describe(grant);
       item.Set("token", grant.token);
-      item.Set("created", grant.created);
-      if (grant.profiles) {
-        base::ListValue profiles;
-        for (const std::string& profile : *grant.profiles) {
-          profiles.Append(profile);
-        }
-        item.Set("profiles", std::move(profiles));
-      }
       agents.Append(std::move(item));
     }
     std::string contents =
