@@ -463,10 +463,6 @@ impl WindowsWindow {
         params: WindowParams,
         creation_info: WindowCreationInfo,
     ) -> Result<Self> {
-        anyhow::ensure!(
-            params.host_window.is_none(),
-            "borrowed Windows host windows require a compositor bridge"
-        );
         // Native popups are not implemented on Windows yet. Rejecting lets callers fall back to
         // gpui's in-window popovers.
         if let WindowKind::AnchoredPopup(_) = params.kind {
