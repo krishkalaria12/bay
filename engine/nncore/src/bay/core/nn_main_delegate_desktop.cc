@@ -391,9 +391,6 @@ void NNMainDelegate::SandboxInitialized(const std::string& process_type) {
   }
 }
 #endif
-void NNMainDelegate::CreateThreadPool(std::string_view name) {
-  ChromeMainDelegate::CreateThreadPool(name);
-}
 content::ContentBrowserClient* NNMainDelegate::CreateContentBrowserClient() {
   chrome_content_browser_client_ =
       std::make_unique<NNDesktopContentBrowserClient>();
