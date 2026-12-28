@@ -288,3 +288,33 @@ async fn phase1_end_to_end_workspace_apply_and_offline_config_theme() {
     let val: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(val["value"], json!("compact"));
 }
+
+#[test]
+fn fresh_offline_edits_write_a_session_the_desktop_can_read() {
+    let root = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env("BAY_DATA_DIR", root.path())
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let dir = bay_state::DataDir::new(bay_cli::browsing::documents_root(root.path()));
+    assert!(
+        !run(&["theme", "--offline", "space", "missing", "--color", "blue"])
+            .status
+            .success()
+    );
+    assert!(!dir.root().join("session.json").exists());
+    let set = run(&["config", "--offline", "set", "adaptiveDarkMode", "true"]);
+    assert!(set.status.success(), "{:?}", set.stderr);
+    let saved = bay_state::Session::load(&dir, 1.).unwrap().unwrap();
+    assert!(!saved.spaces.is_empty());
+    assert_eq!(saved.settings["adaptiveDarkMode"], true);
+    let dark = run(&["theme", "--offline", "--json", "adaptive-dark"]);
+    assert!(dark.status.success());
+    assert_eq!(
+        serde_json::from_slice::<Value>(&dark.stdout).unwrap()["enabled"],
+        true
+    );
+}

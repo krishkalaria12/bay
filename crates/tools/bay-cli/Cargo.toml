@@ -11,6 +11,7 @@ name = "bay"
 path = "src/main.rs"
 
 [dependencies]
+bay-state.workspace = true
 hex.workspace = true
 bay-telemetry.workspace = true
 getrandom.workspace = true
@@ -59,7 +60,6 @@ windows-sys = { version = "0.61", features = [
 
 [dev-dependencies]
 bay-runtime.workspace = true
-bay-state.workspace = true
 rcgen = "0.14"
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 
