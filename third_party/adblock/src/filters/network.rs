@@ -17,7 +17,6 @@ use crate::filters::abstract_network::{
     NetworkFilterRightAnchor,
 };
 use crate::lists::ParseOptions;
-use crate::regex_manager::RegexManager;
 use crate::request;
 use crate::utils::{self, Hash, TokensBuffer};
 
@@ -1122,11 +1121,6 @@ impl fmt::Display for NetworkFilter<'_> {
             None => write!(f, "NetworkFilter"),
         }
     }
-}
-
-#[allow(dead_code)]
-pub(crate) trait NetworkMatchable {
-    fn matches(&self, request: &request::Request, regex_manager: &mut RegexManager) -> bool;
 }
 
 // ---------------------------------------------------------------------------

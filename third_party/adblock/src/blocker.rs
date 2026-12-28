@@ -95,13 +95,6 @@ pub(crate) trait RegexManagerProvider {
     fn get_mut(&mut self) -> &mut RegexManager;
 }
 
-impl RegexManagerProvider for RegexManager {
-    #[inline]
-    fn get_mut(&mut self) -> &mut RegexManager {
-        self
-    }
-}
-
 pub(crate) struct LazyRegexManager<'a> {
     blocker: &'a Blocker,
     guard: Option<RegexManagerRef<'a>>,
