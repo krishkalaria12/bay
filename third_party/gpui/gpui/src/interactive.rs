@@ -840,10 +840,6 @@ impl Render for ExternalItems {
 pub enum ExternalDragPayload {
     /// Real on-disk paths, handed to the platform as an outbound file drag.
     Files(FileDragPaths),
-    /// Plain text, handed to the platform as an outbound text drag (a
-    /// `public.utf8-plain-text` pasteboard item on macOS). Platforms that
-    /// can't drag text out of a window decline it, and the drag stays inside.
-    Text(String),
 }
 
 /// Paths handed to the platform for a native file drag. Directory metadata is
