@@ -3482,27 +3482,14 @@ impl Window {
         if !self.focus_enabled {
             return;
         }
-        let next = |window: &mut Self, from: Option<&FocusId>| {
-            if backwards {
-                window.rendered_frame.tab_stops.prev(from)
-            } else {
-                window.rendered_frame.tab_stops.next(from)
-            }
-        };
-        let focused = self.focus;
-        let first = next(self, focused.as_ref());
-        let mut candidate = first.clone();
-        while let Some(handle) = candidate {
-            if scope.contains(&handle, self) {
-                self.focus(&handle, cx);
-                return;
-            }
-            candidate = next(self, Some(&handle.id));
-            if candidate == first {
-                break;
-            }
-        }
-        self.focus(scope, cx);
+        let round = self
+            .rendered_frame
+            .tab_stops
+            .round_from(self.focus.as_ref(), backwards);
+        let next = round
+            .into_iter()
+            .find(|handle| scope.contains(handle, self));
+        self.focus(next.as_ref().unwrap_or(scope), cx);
     }
 
     /// Accessor for the text system.
