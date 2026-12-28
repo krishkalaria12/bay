@@ -432,3 +432,22 @@ fn safe_url_only_allows_http_with_a_host_and_bounds_include_strokes() {
     );
     assert_eq!(content_bounds(&[]), None);
 }
+
+#[test]
+fn background_and_shapes_undo_separately_without_reverting_a_rename() {
+    let mut e = editor(vec![square("a", 0., 0.)]);
+    drag(&mut e, p(10., 10.), p(110., 10.), NONE);
+    let mut changed = e.document.clone();
+    changed.title = "New".into();
+    changed.background = "#000000".into();
+    e.load(changed);
+    e.undo();
+    assert_eq!(x_of(&e, 0), 100.);
+    assert_eq!(e.document.background, "#FFFFFF");
+    e.undo();
+    assert_eq!(x_of(&e, 0), 0.);
+    assert_eq!(e.document.title, "New");
+    e.redo();
+    e.redo();
+    assert_eq!(e.document.background, "#000000");
+}

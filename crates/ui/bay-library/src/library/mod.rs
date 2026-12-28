@@ -919,3 +919,11 @@ pub fn export_pinned(host: &Host, window: &str, space: &str, choice: &str, cx: &
     })
     .detach();
 }
+
+pub fn forget_closed(b: &Browser, cx: &mut App) {
+    if cx.has_global::<LibraryState>() {
+        let state = cx.global_mut::<LibraryState>();
+        state.views.retain(|w, _| b.windows.contains_key(w));
+        state.sidebars.retain(|w, _| b.windows.contains_key(w));
+    }
+}

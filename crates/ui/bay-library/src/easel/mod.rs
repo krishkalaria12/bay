@@ -174,7 +174,13 @@ impl EaselPage {
         cx: &mut Context<Self>,
     ) -> Self {
         crate::library::start(cx);
-        cx.on_release(|page, cx| {
+        let owner = cx.weak_entity();
+        cx.on_release(move |page, cx| {
+            OPEN.with_borrow_mut(|open| {
+                if open.get(&page.tab_id) == Some(&owner) {
+                    open.remove(&page.tab_id);
+                }
+            });
             page.flush_text(cx);
         })
         .detach();

@@ -19,8 +19,9 @@ use crate::Host;
 mod elements;
 mod view;
 
+// Keep the tab beside the entity: a menu may replace the editor during its own update.
 #[derive(Default)]
-struct Editors(HashMap<String, Entity<Editor>>);
+struct Editors(HashMap<String, (String, Entity<Editor>)>);
 impl Global for Editors {}
 
 struct Editor {
@@ -110,16 +111,20 @@ pub fn open(host: &Host, window_id: &str, boost_id: Option<&str>, fresh: bool, c
 /// The editor for `b` over the tab's page, in place of its site controls.
 fn show(host: &Host, window: &str, tab: &str, b: &Boost, cx: &mut App) {
     host.close_site(tab, cx);
-    take_editor(window, cx);
+    if let Some((previous, _)) = cx.default_global::<Editors>().0.remove(window) {
+        host.boost_pages(cx)
+            .evaluate_picker(&previous, &model::picker::picker(None, None));
+        crate::library::flush_boosts(cx);
+    }
     let editor = cx.new(|cx| Editor::new(host.clone(), window, tab, b, cx));
     cx.default_global::<Editors>()
         .0
-        .insert(window.to_owned(), editor);
+        .insert(window.to_owned(), (tab.to_owned(), editor));
 }
 
 /// The editor over its tab's page (TabPageCard's BoostEditor): at the top right, 10 from the edges.
 pub fn overlay(window: &str, tab_id: &str, cx: &App) -> Option<AnyElement> {
-    let editor = cx.try_global::<Editors>()?.0.get(window)?;
+    let (_, editor) = cx.try_global::<Editors>()?.0.get(window)?;
     let e = editor.read(cx);
     (e.tab == tab_id && e.valid(cx)).then(|| {
         div()
@@ -143,7 +148,7 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
 
     let stale = cx
         .try_global::<Editors>()
-        .and_then(|s| s.0.get(window))
+        .and_then(|s| s.0.get(window).map(|(_, e)| e))
         .is_some_and(|e| !e.read(cx).valid(cx));
     if stale {
         close(window, cx);
@@ -208,6 +213,14 @@ pub fn follow(host: &Host, window: &str, theme: &Theme, cx: &mut App) {
     });
 }
 
+pub fn forget_closed(b: &bay_state::Browser, cx: &mut App) {
+    if cx.has_global::<Editors>() {
+        cx.global_mut::<Editors>()
+            .0
+            .retain(|w, (tab, _)| b.windows.contains_key(w) && b.tabs.contains_key(tab));
+    }
+}
+
 /// Takes the window's editor away, what was typed in it written.
 fn take_editor(window: &str, cx: &mut App) {
     cx.default_global::<Editors>().0.remove(window);
@@ -218,7 +231,7 @@ fn take_editor(window: &str, cx: &mut App) {
 fn close(window: &str, cx: &mut App) {
     let editor = cx
         .try_global::<Editors>()
-        .and_then(|s| s.0.get(window))
+        .and_then(|s| s.0.get(window).map(|(_, e)| e))
         .cloned();
     if let Some(editor) = editor {
         editor.update(cx, |e, cx| e.close(cx));
@@ -227,8 +240,11 @@ fn close(window: &str, cx: &mut App) {
 
 /// The editor over a tab's page, if one is open.
 fn editor_on(tab: &str, cx: &App) -> Option<Entity<Editor>> {
-    cx.try_global::<Editors>()
-        .and_then(|s| s.0.values().find(|e| e.read(cx).tab == tab).cloned())
+    cx.try_global::<Editors>().and_then(|s| {
+        s.0.values()
+            .find(|(id, _)| id == tab)
+            .map(|(_, e)| e.clone())
+    })
 }
 
 /// Closes the editor in `window` over `tab`, its picker gone from the page.
@@ -453,7 +469,7 @@ impl Editor {
     fn valid(&self, cx: &App) -> bool {
         let current = cx
             .try_global::<Editors>()
-            .and_then(|s| s.0.get(&self.window))
+            .and_then(|s| s.0.get(&self.window).map(|(_, e)| e))
             .is_some_and(|e| e.entity_id() == self.entity_id);
         current
             && crate::library::state(cx).is_some_and(|s| {
@@ -659,7 +675,7 @@ pub fn dev(host: &Host, args: &Value, cx: &mut App) -> Value {
         Some("view") => {
             let editor = cx
                 .try_global::<Editors>()
-                .and_then(|s| s.0.get(&window).cloned());
+                .and_then(|s| s.0.get(&window).map(|(_, e)| e.clone()));
             if let Some(editor) = editor {
                 editor.update(cx, |e, cx| {
                     e.code = args["code"] == true;
@@ -689,11 +705,11 @@ pub fn dev(host: &Host, args: &Value, cx: &mut App) -> Value {
         }
         _ => {}
     }
-    json!({"document":crate::library::state(cx).map(|s| &s.boosts.0), "editor":cx.try_global::<Editors>().and_then(|s| s.0.get(&window)).map(|e| e.read(cx).id.clone())})
+    json!({"document":crate::library::state(cx).map(|s| &s.boosts.0), "editor":cx.try_global::<Editors>().and_then(|s| s.0.get(&window)).map(|(_,e)| e.read(cx).id.clone())})
 }
 
 pub fn describe(cx: &App) -> Value {
-    let editors: serde_json::Map<String, Value> = cx.try_global::<Editors>().map(|s| s.0.iter().map(|(window, e)| {
+    let editors: serde_json::Map<String, Value> = cx.try_global::<Editors>().map(|s| s.0.iter().map(|(window, (_,e))| {
         let e = e.read(cx);
         (window.clone(), json!({"id":e.id,"tab":e.tab,"wheel":e.wheel_bounds.get().map(|b| [f32::from(b.origin.x), f32::from(b.origin.y), f32::from(b.size.width), f32::from(b.size.height)]),"codeFieldHeights":[f32::from(e.css.read(cx).viewport_height()),f32::from(e.script.read(cx).viewport_height())]}))
     }).collect()).unwrap_or_default();

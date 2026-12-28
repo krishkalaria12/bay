@@ -20,6 +20,7 @@ use super::Onboard;
 /// Where a control is, and its corner.
 #[derive(Clone, Copy)]
 struct Anchor {
+    painted: bool,
     bounds: Bounds<Pixels>,
     corner: f32,
 }
@@ -27,6 +28,36 @@ struct Anchor {
 #[derive(Default)]
 struct Anchors(HashMap<(String, &'static str), Anchor>);
 impl Global for Anchors {}
+
+pub fn forget_closed(b: &bay_state::Browser, cx: &mut App) {
+    if cx.has_global::<Anchors>() {
+        cx.global_mut::<Anchors>()
+            .0
+            .retain(|(w, _), _| b.windows.contains_key(w));
+    }
+}
+
+/// Keep last frame's bounds through layout. Only probes still present renew them.
+pub fn begin_frame(window: &str, cx: &mut App) {
+    let mut any = false;
+    for ((w, _), anchor) in &mut cx.default_global::<Anchors>().0 {
+        if w == window {
+            anchor.painted = false;
+            any = true;
+        }
+    }
+    if any {
+        let id = window.to_owned();
+        cx.defer(move |cx| {
+            let anchors = &mut cx.global_mut::<Anchors>().0;
+            let before = anchors.len();
+            anchors.retain(|(w, _), a| *w != id || a.painted);
+            if anchors.len() != before {
+                cx.refresh_windows();
+            }
+        });
+    }
+}
 
 /// The corner a control has unless it says otherwise.
 fn usual_corner(name: &str) -> f32 {
@@ -46,9 +77,14 @@ pub fn shaped_anchor(window: &str, name: &'static str, corner: f32) -> impl Into
     let window = window.to_owned();
     canvas(
         move |bounds, _, cx| {
-            cx.default_global::<Anchors>()
-                .0
-                .insert((window.clone(), name), Anchor { bounds, corner });
+            cx.default_global::<Anchors>().0.insert(
+                (window.clone(), name),
+                Anchor {
+                    bounds,
+                    corner,
+                    painted: true,
+                },
+            );
         },
         |_, (), _, _| {},
     )
@@ -315,6 +351,15 @@ impl Render for Tour {
         let theme = super::window_theme(&self.window, window, cx);
         let look = solid_look(SurfaceRole::Popover, &theme);
         let r = look.roles;
+        let current = self.stops[self.index];
+        let anchors = cx.try_global::<Anchors>();
+        self.stops.retain(|i| {
+            STOPS[*i].2.is_none_or(|name| {
+                anchors.is_some_and(|a| a.0.contains_key(&(self.window.clone(), name)))
+            })
+        });
+        // The final stop never requires an anchor.
+        self.index = self.stops.partition_point(|i| *i < current);
         let (title, body, target) = STOPS[self.stops[self.index]];
         let frame = self.place(target, window, cx);
         let width = note_width(f32::from(window.viewport_size().width));

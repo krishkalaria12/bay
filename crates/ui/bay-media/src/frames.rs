@@ -32,3 +32,19 @@ pub fn keep_frame(key: String) -> impl IntoElement {
     .absolute()
     .inset_0()
 }
+
+pub fn forget_closed(window: impl Fn(&str) -> bool, tab: impl Fn(&str) -> bool) {
+    FRAMES.with_borrow_mut(|frames| {
+        frames.retain(|key, _| {
+            if let Some(w) = key.strip_prefix("more:") {
+                return window(w);
+            }
+            if let Some(t) = key.strip_prefix("seek-mini:") {
+                return tab(t);
+            }
+            key.strip_prefix("seek-side:")
+                .and_then(|k| k.split_once(':'))
+                .is_some_and(|(w, t)| window(w) && tab(t))
+        })
+    });
+}

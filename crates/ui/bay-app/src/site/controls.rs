@@ -998,7 +998,12 @@ pub fn run_tile(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }
         "bookmark" => update_store(shell, cx, |b| {
             let space = bay_runtime::bookmarks_page::bookmark_space_id(b, &tab.window_id);
-            b.toggle_bookmark(&space, &tab.url, &tab.title, tab.favicon.clone());
+            b.toggle_bookmark(
+                &space,
+                &tab.url,
+                super::page_title(&tab),
+                tab.favicon.clone(),
+            );
         }),
         "details" => {
             let t = state(cx).tabs.tab(tab_id);

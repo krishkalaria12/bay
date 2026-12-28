@@ -189,3 +189,7 @@ pub fn render(window_id: &str, theme: &Theme, cx: &App) -> Option<(f32, AnyEleme
         .into_any_element();
     Some((PLUGIN_PANEL_WIDTH + gap, panel))
 }
+
+pub fn forget_closed(b: &bay_state::Browser) {
+    SHOWN.with_borrow_mut(|m| m.retain(|w, _| b.windows.contains_key(w)));
+}

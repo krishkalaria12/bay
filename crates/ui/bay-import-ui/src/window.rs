@@ -691,12 +691,7 @@ impl ImportWindow {
         let (why, what) = if cfg!(target_os = "macos") {
             (
                 format!(
-                    "{name} encrypts your passwords, cookies and cards. macOS asks for your computer password{} before Bay can bring them over.",
-                    if flow.source_profiles.len() > 1 {
-                        ", once for each profile,"
-                    } else {
-                        ""
-                    }
+                    "{name} encrypts your passwords, cookies and cards. macOS asks for your computer password once per browser before Bay can bring them over."
                 ),
                 format!(
                     "It may ask about “{name} Safe Storage”, the key they’re encrypted with. Click Allow. Your data stays on this Mac."

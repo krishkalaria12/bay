@@ -1030,7 +1030,7 @@ fn save_my_filters(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) 
         "setUserFilters",
         json!({ "text": text }),
         cx,
-        move |view, answer, _| {
+        move |view, answer, cx| {
             let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut() else {
                 return;
             };
@@ -1043,7 +1043,10 @@ fn save_my_filters(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) 
                     sheet.status = Some(error.to_owned());
                 }
                 None => {
-                    view.data.sheet = None;
+                    sheet.saving = false;
+                    if input.read(cx).text() == text {
+                        view.data.sheet = None;
+                    }
                     view.data.blocker.reset();
                 }
             }
@@ -1053,7 +1056,11 @@ fn save_my_filters(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) 
 }
 
 /// Import…: a text file's rules after those in the field.
-fn import_my_filters(cx: &mut Context<SettingsWindow>) {
+fn import_my_filters(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
+    let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() else {
+        return;
+    };
+    let requested = sheet.input.clone();
     let chosen = cx.prompt_for_paths(gpui::PathPromptOptions {
         files: true,
         directories: false,
@@ -1061,14 +1068,20 @@ fn import_my_filters(cx: &mut Context<SettingsWindow>) {
         prompt: None,
     });
     cx.spawn(async move |this, cx| {
-        let Ok(Ok(Some(paths))) = chosen.await else {
-            return;
-        };
-        let Some(imported) = paths.first().and_then(|p| std::fs::read_to_string(p).ok()) else {
-            return;
+        let imported = match chosen.await {
+            Ok(Ok(Some(paths))) => paths.first().and_then(|p| std::fs::read_to_string(p).ok()),
+            Ok(Ok(None)) => return,
+            _ => None,
         };
         let _ = this.update(cx, |view, cx| {
-            if let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() {
+            if let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut()
+                && sheet.input == requested
+            {
+                let Some(imported) = imported else {
+                    sheet.status = Some("Couldn’t import filters.".into());
+                    return cx.notify();
+                };
+                sheet.status = None;
                 let joined = model::join_filters(sheet.input.read(cx).text(), &imported);
                 sheet.input.update(cx, |field, cx| {
                     field.set_text(joined, cx);
@@ -1085,6 +1098,7 @@ fn export_my_filters(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_ref() else {
         return;
     };
+    let requested = sheet.input.clone();
     let text = sheet.input.read(cx).text().to_owned();
     let home = std::env::var_os("HOME")
         .map(std::path::PathBuf::from)
@@ -1093,11 +1107,21 @@ fn export_my_filters(view: &SettingsWindow, cx: &mut Context<SettingsWindow>) {
     cx.spawn(async move |this, cx| {
         let saved = match chosen.await {
             Ok(Ok(Some(path))) => std::fs::write(path, text).is_ok(),
+            Ok(Ok(None)) => return,
             _ => false,
         };
         let _ = this.update(cx, |view, cx| {
-            if let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut() {
-                sheet.status = saved.then(|| "Exported.".to_owned());
+            if let Some(Sheet::MyFilters(sheet)) = view.data.sheet.as_mut()
+                && sheet.input == requested
+            {
+                sheet.status = Some(
+                    if saved {
+                        "Exported."
+                    } else {
+                        "Couldn’t export filters."
+                    }
+                    .to_owned(),
+                );
                 cx.notify();
             }
         });
@@ -1134,7 +1158,7 @@ fn my_filters_sheet(
                     Kind::Normal,
                     loaded,
                     roles,
-                    cx.listener(|_, _, _, cx| import_my_filters(cx)),
+                    cx.listener(|view, _, _, cx| import_my_filters(view, cx)),
                 ),
                 kit::sheet_action(
                     "my-filters-export",
@@ -1290,6 +1314,10 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
     let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() else {
         return;
     };
+    if sheet.adding {
+        return;
+    }
+    let requested = sheet.url.clone();
     let url = sheet.url.read(cx).text().trim().to_owned();
     if !model::valid_list_url(&url) {
         sheet.error = Some("Enter the list’s address, starting with https://.".to_owned());
@@ -1302,18 +1330,22 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
         "addList",
         json!({ "url": url, "title": title }),
         cx,
-        |this, a, _| {
+        move |this, a, _| {
             this.data.blocker.reset();
+            let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() else {
+                return;
+            };
+            if sheet.url != requested {
+                return;
+            }
             match a.get("error").and_then(Value::as_str) {
                 Some(error) => {
-                    if let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() {
-                        sheet.adding = false;
-                        sheet.error = Some(if error.is_empty() {
-                            "Couldn’t add the list.".to_owned()
-                        } else {
-                            error.to_owned()
-                        });
-                    }
+                    sheet.adding = false;
+                    sheet.error = Some(if error.is_empty() {
+                        "Couldn’t add the list.".to_owned()
+                    } else {
+                        error.to_owned()
+                    });
                 }
                 None => this.data.sheet = None,
             }

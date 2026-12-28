@@ -357,9 +357,10 @@ impl Worker {
             Request::LetPhoneIn(reply) => {
                 let ok = self
                     .phone
-                    .take()
-                    .is_some_and(|phone| self.engine.let_phone_in(&phone));
+                    .as_ref()
+                    .is_some_and(|phone| self.engine.let_phone_in(phone));
                 if ok {
+                    self.phone = None;
                     self.schedule(0);
                 }
                 let _ = reply.send(ok);

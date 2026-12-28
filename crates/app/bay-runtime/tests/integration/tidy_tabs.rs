@@ -291,3 +291,17 @@ fn preview_does_not_regroup_pages_that_navigated() {
     );
     assert!(f.b.groups.is_empty());
 }
+
+#[test]
+fn tidy_undo_never_pops_a_later_edit() {
+    let mut f = fixture(&SITES, false);
+    let run = f.begin();
+    assert!(matches!(f.finish(&run, None), Outcome::Tidied { .. }));
+    let id = bay_runtime::tidy_tabs::latest_edit(&f.b, &f.w)
+        .unwrap()
+        .to_owned();
+    f.b.push_sidebar_undo(&f.w, "later", Value::Null);
+    assert!(!bay_runtime::tidy_tabs::undo(&mut f.b, &f.w, &id));
+    assert!(matches!(f.b.undo_sidebar_edit(&f.w), Some(Some((kind, _))) if kind == "later"));
+    assert!(bay_runtime::tidy_tabs::undo(&mut f.b, &f.w, &id));
+}

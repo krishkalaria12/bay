@@ -8,6 +8,7 @@ use crate::artwork::card_badge;
 use crate::controls::{centered, empty_row, field_box, group, loading_row, row, row_with, text_in};
 use bay_runtime::prompts::dialog::ConfirmOptions;
 use bay_runtime::settings_nav::Setting;
+use bay_runtime::settings_panes::SwitchPref;
 use bay_runtime::settings_panes::autofill::{self as model, Address, Card};
 use bay_theme::design::{Roles, TextRole, space};
 use bay_widgets::Icon;
@@ -22,6 +23,7 @@ pub struct AddressSheet {
     identity: Rc<()>,
     profile: String,
     saved: Option<Address>,
+    error: String,
     fields: Vec<(&'static str, Entity<TextInput>)>,
 }
 
@@ -59,9 +61,7 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
             json!({}),
             cx,
             move |this, a, cx| {
-                this.data
-                    .addresses
-                    .answer(&key, Address::parse_list(&a).unwrap_or_default());
+                this.data.addresses.answer(&key, Address::parse_list(&a));
                 // The preferences follow the list, which starts the profile's request context.
                 if switches && this.data.autofill_on.is_for(&key) {
                     read_switches(this, &key, cx);
@@ -71,14 +71,13 @@ fn load(view: &mut SettingsWindow, profile: &str, cx: &mut Context<SettingsWindo
     } else if switches {
         read_switches(view, profile, cx);
     }
-    let cards = |a: &Value| Card::parse_list(a).unwrap_or_default();
     super::data::fetch(
         view,
         |d| &mut d.cards,
         "nn_autofill_cards",
         profile,
         json!({}),
-        cards,
+        Card::parse_list,
         cx,
     );
 }
@@ -95,7 +94,7 @@ fn read_switches(this: &SettingsWindow, profile: &str, cx: &mut Context<Settings
             if !this.data.autofill_on.is_for(&key) {
                 return;
             }
-            let addresses = a.get("value").and_then(Value::as_bool).unwrap_or(true);
+            let addresses = SwitchPref::read(&a);
             let profile = key.clone();
             ask(
                 this,
@@ -104,8 +103,8 @@ fn read_switches(this: &SettingsWindow, profile: &str, cx: &mut Context<Settings
                 json!({ "name": "autofill.credit_card_enabled" }),
                 cx,
                 move |this, c, _| {
-                    let cards = c.get("value").and_then(Value::as_bool).unwrap_or(true);
-                    this.data.autofill_on.answer(&key, (addresses, cards));
+                    let cards = SwitchPref::read(&c);
+                    this.data.autofill_on.answer(&key, [addresses, cards]);
                 },
             );
         },
@@ -114,12 +113,23 @@ fn read_switches(this: &SettingsWindow, profile: &str, cx: &mut Context<Settings
 
 fn switch(
     profile: &str,
-    on: Option<(bool, bool)>,
+    on: Option<[Option<SwitchPref>; 2]>,
     cards: bool,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let value = on.is_none_or(|(a, c)| if cards { c } else { a });
+    let Some(state) = on.and_then(|values| values[usize::from(cards)]) else {
+        return kit::note(
+            if on.is_none() {
+                "Loading…"
+            } else {
+                "Unknown"
+            },
+            roles.text_second,
+        )
+        .into_any_element();
+    };
+    let value = state.on;
     let pref = if cards {
         "autofill.credit_card_enabled"
     } else {
@@ -137,7 +147,7 @@ fn switch(
         value,
         roles,
     )
-    .disabled(on.is_none())
+    .disabled(state.managed)
     .on_click(cx.listener(move |this, _, _, cx| {
         let key = key.clone();
         ask(
@@ -147,14 +157,37 @@ fn switch(
             json!({ "name": pref, "value": !value }),
             cx,
             move |this, _, _| {
-                if let Some((a, c)) = this.data.autofill_on.value {
-                    let next = if cards { (a, !value) } else { (!value, c) };
-                    this.data.autofill_on.answer(&key, next);
+                if this.data.autofill_on.is_for(&key) {
+                    this.data.autofill_on.reset();
                 }
             },
         );
     }))
     .into_any_element()
+}
+
+fn retry(cards: bool, roles: &Roles, cx: &mut Context<SettingsWindow>) -> AnyElement {
+    let (id, title) = if cards {
+        ("retry-cards", "Couldn’t load cards")
+    } else {
+        ("retry-addresses", "Couldn’t load addresses")
+    };
+    let button = kit::action(
+        id,
+        "Retry",
+        Kind::Normal,
+        true,
+        roles,
+        cx.listener(move |this, _, _, cx| {
+            if cards {
+                this.data.cards.reset();
+            } else {
+                this.data.addresses.reset();
+            }
+            cx.notify();
+        }),
+    );
+    row(roles, title, None, Some(button))
 }
 
 pub(super) fn pane(
@@ -212,13 +245,14 @@ pub(super) fn pane(
     out.push(group(
         roles,
         match addresses {
-            Some(list) if list.is_empty() => vec![empty_row(
+            Some(None) => vec![retry(false, roles, cx)],
+            Some(Some(list)) if list.is_empty() => vec![empty_row(
                 roles,
                 "No saved addresses yet",
                 Some("Bay offers to save the ones you enter in forms."),
             )],
             None => vec![loading_row(roles)],
-            Some(list) => list
+            Some(Some(list)) => list
                 .into_iter()
                 .map(|a| {
                     let p = profile.clone();
@@ -260,13 +294,14 @@ pub(super) fn pane(
     out.push(group(
         roles,
         match cards {
-            Some(list) if list.is_empty() => vec![empty_row(
+            Some(None) => vec![retry(true, roles, cx)],
+            Some(Some(list)) if list.is_empty() => vec![empty_row(
                 roles,
                 "No saved cards yet",
                 Some("Bay offers to save the ones you enter at checkout."),
             )],
             None => vec![loading_row(roles)],
-            Some(list) => list
+            Some(Some(list)) => list
                 .into_iter()
                 .map(|c| {
                     let p = profile.clone();
@@ -311,6 +346,7 @@ fn open_address(
         profile: profile.to_owned(),
         saved,
         fields,
+        error: String::new(),
     }));
     cx.notify();
 }
@@ -387,6 +423,15 @@ fn changed(this: &mut SettingsWindow, identity: &Rc<()>) {
     }
 }
 
+fn failed(this: &mut SettingsWindow, identity: &Rc<()>, message: &str) {
+    let error = match this.data.sheet.as_mut() {
+        Some(Sheet::Address(sheet)) if Rc::ptr_eq(&sheet.identity, identity) => &mut sheet.error,
+        Some(Sheet::Card(sheet)) if Rc::ptr_eq(&sheet.identity, identity) => &mut sheet.error,
+        _ => return,
+    };
+    message.clone_into(error);
+}
+
 pub(super) fn save_address(this: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     let Some(Sheet::Address(sheet)) = this.data.sheet.as_ref() else {
         return;
@@ -409,7 +454,13 @@ pub(super) fn save_address(this: &mut SettingsWindow, cx: &mut Context<SettingsW
         &profile,
         json!({ "address": address }),
         cx,
-        move |this, _, _| changed(this, &identity),
+        move |this, a, _| {
+            if a["id"].as_str().is_some_and(|id| !id.is_empty()) {
+                changed(this, &identity)
+            } else {
+                failed(this, &identity, "Couldn’t save this address.")
+            }
+        },
     );
 }
 
@@ -443,7 +494,13 @@ fn delete_entry(
             &profile,
             args,
             cx,
-            move |this, _, _| changed(this, &identity),
+            move |this, a, _| {
+                if a["ok"] == true {
+                    changed(this, &identity)
+                } else {
+                    failed(this, &identity, "Couldn’t delete this entry.")
+                }
+            },
         );
     });
 }
@@ -580,6 +637,9 @@ fn address_sheet(
         div()
             .mt(px(space::ROW))
             .child(group(roles, rows))
+            .when(!sheet.error.is_empty(), |d| {
+                d.child(kit::note(&sheet.error, roles.problem))
+            })
             .into_any_element(),
         sheet_buttons(
             sheet.saved.is_some(),

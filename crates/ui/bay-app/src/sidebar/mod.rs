@@ -598,6 +598,7 @@ fn list(
     let top_gap = layout_rows.rows.first().map_or(0., |r| r.y as f32);
     let (frames, animated_layout, list_layout) =
         row_motion::sample(view, width, top_gap, window, cx);
+    drag_motion::begin_frame(&view.id, cx);
     let ctx = rows::RowContext::new(view, theme, layout_rows, cx);
     let files_fill = ink(ctx.roles.selected);
     // Only the rows the list draws are built: the rest would be dropped unseen.
@@ -1198,7 +1199,7 @@ impl BrowserWindow {
     fn follow_keyboard(&mut self, window: &Window, cx: &mut Context<Self>) {
         let here = self.sidebar_focus.is_focused(window);
         let within = here || self.sidebar_focus.contains_focused(window, cx);
-        let came = within && !std::mem::replace(&mut self.sidebar.keyboard_within, within);
+        let came = !std::mem::replace(&mut self.sidebar.keyboard_within, within) && within;
         self.sidebar.keyboard_here = here;
         if !within {
             self.sidebar.keyboard_pane = None;

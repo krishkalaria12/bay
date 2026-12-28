@@ -24,13 +24,7 @@ pub(super) fn show(
     let preview = STATE.with_borrow_mut(|s| s.tabs.preview(b, &run, answer));
     let Some(preview) = preview else { return };
     if preview.plan.new_groups.is_empty() && preview.plan.joins.is_empty() {
-        report(
-            shell,
-            &run.window_id,
-            &run.space_id,
-            &tidy_tabs::Outcome::Nothing,
-            cx,
-        );
+        report(shell, &run.window_id, &tidy_tabs::Outcome::Nothing, cx);
         return;
     }
     let id = run.window_id.clone();
@@ -94,7 +88,7 @@ impl Review {
                         .accept(b, &run, preview, crate::calendar::is_meeting_group)
                 });
             });
-            report(shell, &run.window_id, &run.space_id, &outcome, cx);
+            report(shell, &run.window_id, &outcome, cx);
         });
     }
 }

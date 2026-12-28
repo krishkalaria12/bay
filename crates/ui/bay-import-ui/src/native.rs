@@ -390,13 +390,24 @@ fn imported_extensions(profile: &str) -> Option<PathBuf> {
     Some(root?.join(folder).join("Imported Extensions"))
 }
 
+/// A fresh unpacked copy belongs to the pending import until the engine takes it.
+struct Prepared(Option<PathBuf>);
+
+impl Drop for Prepared {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_dir_all(path);
+        }
+    }
+}
+
 /// What an extension import found in the source profile, before the engine's turn.
 struct Selection {
     info: Value,
     expected: Option<String>,
     store: bool,
     source_path: PathBuf,
-    prepared: Option<PathBuf>,
+    prepared: Prepared,
 }
 
 /// Imports extension `id` into Bay's `profile`: a Chrome Web Store one by its id, anything else as a copy Bay's profile
@@ -470,7 +481,7 @@ fn extension(args: &Value, job: String, cancel: Arc<AtomicBool>, done: Box<dyn F
                 expected,
                 store,
                 source_path,
-                prepared,
+                prepared: Prepared(prepared),
             })
         },
         move |result| {
@@ -500,8 +511,9 @@ async fn install(profile: &str, selection: Selection) -> Result<Value, Failure> 
         mut expected,
         store,
         source_path,
-        prepared,
+        mut prepared,
     } = selection;
+    let prepared = prepared.0.take();
     // The engine names a copy's id itself when the source never did.
     #[cfg(target_os = "macos")]
     if expected.is_none()

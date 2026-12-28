@@ -62,7 +62,11 @@ final class IntroMusic {
   }
 
   func stop(fade duration: Double) {
-    guard engine != nil else { return }
+    guard engine != nil else {
+      // Discard a buffer still being synthesized.
+      session += 1
+      return
+    }
     let current = session
     fade(to: 0, duration: duration) { [weak self] in
       if self?.session == current { self?.stopNow() }

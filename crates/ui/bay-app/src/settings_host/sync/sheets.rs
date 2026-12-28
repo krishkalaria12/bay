@@ -265,18 +265,30 @@ fn phrase_sheet(
                 *error = None;
             }
             let period = crate::telemetry::epoch().filter(|_| !crate::sync::ui().enabled);
+            let input = input.clone();
             answered(
                 handle.enter_phrase(&folder, &text),
                 cx,
-                move |view, outcome, _| match crate::sync::phrase_message(&outcome) {
-                    None if outcome == PhraseOutcome::Ok => {
+                move |view, outcome, _| {
+                    if outcome == PhraseOutcome::Ok {
                         crate::feature_metrics::sync_changed(period, true);
-                        view.slot::<SyncPane>().sheet = None
                     }
-                    message => {
-                        if let Some(SyncSheet::Phrase { busy, error, .. }) =
-                            view.slot::<SyncPane>().sheet.as_mut()
-                        {
+                    let sheet = &mut view.slot::<SyncPane>().sheet;
+                    let Some(SyncSheet::Phrase {
+                        input: current,
+                        busy,
+                        error,
+                        ..
+                    }) = sheet
+                    else {
+                        return;
+                    };
+                    if *current != input {
+                        return;
+                    }
+                    match crate::sync::phrase_message(&outcome) {
+                        None if outcome == PhraseOutcome::Ok => *sheet = None,
+                        message => {
                             *busy = false;
                             *error = message;
                         }
@@ -549,15 +561,27 @@ fn phone_sheet(
                         let Some(handle) = crate::sync::handle() else {
                             return;
                         };
-                        if let Some(SyncSheet::AddPhone { busy, .. }) =
-                            view.slot::<SyncPane>().sheet.as_mut()
-                        {
-                            *busy = true;
+                        let Some(SyncSheet::AddPhone {
+                            busy, input, error, ..
+                        }) = view.slot::<SyncPane>().sheet.as_mut()
+                        else {
+                            return;
+                        };
+                        if *busy {
+                            return;
                         }
-                        answered(handle.let_phone_in(), cx, |view, ok, _| {
+                        *busy = true;
+                        *error = None;
+                        let requested = input.clone();
+                        answered(handle.let_phone_in(), cx, move |view, ok, _| {
                             if let Some(SyncSheet::AddPhone {
-                                busy, error, done, ..
+                                busy,
+                                error,
+                                done,
+                                input,
+                                ..
                             }) = view.slot::<SyncPane>().sheet.as_mut()
+                                && *input == requested
                             {
                                 *busy = false;
                                 *done = ok;

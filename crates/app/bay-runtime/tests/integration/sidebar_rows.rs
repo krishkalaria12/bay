@@ -171,3 +171,20 @@ fn folding_the_space_also_removes_the_empty_pinned_sections_top_gap() {
         sidebar_layout(&f.b, &f.window, None, 216., true).rows
     );
 }
+
+#[test]
+fn completed_closures_release_each_tabs_fold() {
+    let mut f = fixture();
+    let mut rows = Rows::default();
+    for i in 0..500 {
+        let tab = add(&mut f.b, &f.window);
+        let key = format!("t:{tab}");
+        let now = f64::from(i);
+        sample(&mut rows, &f, now, false);
+        assert!(rows.progress(&key, now).is_some());
+        f.b.close_tab(&tab);
+        sample(&mut rows, &f, now + 0.3, false);
+        sample(&mut rows, &f, now + 0.6, false);
+        assert_eq!(rows.progress(&key, now + 0.6), None);
+    }
+}

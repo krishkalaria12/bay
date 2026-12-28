@@ -263,6 +263,7 @@ pub fn begin(
         let reduced = cx.reduce_motion();
         let source = drag.source.clone();
         view.update(cx, |view, cx| {
+            view.sidebar.last_pointer = None;
             view.sidebar.hover = None;
             view.sidebar.hover_ticket += 1;
             view.sidebar.pressed_tile = None;
@@ -573,4 +574,20 @@ pub fn finish_in_strip(view: &mut BrowserWindow) {
 
 pub fn original_layout(view: &BrowserWindow) -> Option<&SidebarLayout> {
     view.sidebar.drag.run.as_ref().map(|run| &run.layout)
+}
+
+pub fn forget_closed(b: &bay_state::Browser, cx: &mut App) {
+    if cx.has_global::<Anchors>() {
+        cx.global_mut::<Anchors>().0.retain(|(w, k), _| {
+            b.windows.contains_key(w)
+                && k.strip_prefix("t:")
+                    .is_none_or(|id| b.tabs.contains_key(id))
+        });
+    }
+}
+
+pub(super) fn begin_frame(window: &str, cx: &mut App) {
+    if cx.has_global::<Anchors>() {
+        cx.global_mut::<Anchors>().0.retain(|(w, _), _| w != window);
+    }
 }

@@ -167,9 +167,19 @@ pub fn meeting_of(url: &str) -> Option<Call> {
         });
     }
     if h.ends_with(".webex.com") && WEBEX.is_match(&p) {
+        let mut key = format!("webex:{h}{p}");
+        if p.ends_with("/j.php")
+            && let Ok(parsed) = url::Url::parse(url)
+            && let Some((_, id)) = parsed
+                .query_pairs()
+                .find(|(k, _)| k.eq_ignore_ascii_case("MTID"))
+        {
+            key.push_str("?MTID=");
+            key.push_str(&id);
+        }
         return Some(Call {
             provider: Provider::Webex,
-            key: format!("webex:{h}{p}"),
+            key,
         });
     }
     None
@@ -651,6 +661,13 @@ mod tests {
         assert_eq!(id(joinable_meeting(&events, NOW, lead)), Some("late"));
         let events = [event("b", 8., 30.), event("a", 3., 30.)];
         assert_eq!(id(joinable_meeting(&events, NOW, lead)), Some("a"));
+    }
+
+    #[test]
+    fn webex_meeting_ids_distinguish_calls() {
+        let call =
+            |id| meeting_of(&format!("https://acme.webex.com/acme/j.php?x=2&MTID={id}")).unwrap();
+        assert_ne!(call("one"), call("two"));
     }
 
     #[test]

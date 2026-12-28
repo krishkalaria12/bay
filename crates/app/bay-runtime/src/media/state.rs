@@ -112,6 +112,8 @@ pub struct MediaState {
     pub access: HashMap<String, MediaAccess>,
     pub session_list: Option<SessionList>,
     pub shares: Shares,
+    gaps: HashMap<String, u64>,
+    gap_generation: u64,
     pub casts: Casts,
     /// Automatic Picture in Picture, as decided while each tab was last shown (pip.ts useAutoPictureInPicture).
     auto_pip: HashMap<String, bool>,
@@ -155,15 +157,30 @@ impl MediaState {
         }
     }
 
-    /// The page's capture changed; true when a screen share just ended on a tab that shared another.
-    pub fn set_access(&mut self, tab_id: &str, access: MediaAccess) -> bool {
+    /// A falling edge starts a grace period. Its timer only owns this interruption.
+    pub fn set_access(&mut self, tab_id: &str, access: MediaAccess) -> Option<u64> {
         let was_screen = self.access.get(tab_id).is_some_and(|a| a.screen);
         if access.any() {
             self.access.insert(tab_id.to_owned(), access);
         } else {
             self.access.remove(tab_id);
         }
-        was_screen && !access.screen && self.shares.tab_shares.contains_key(tab_id)
+        if access.screen {
+            self.gaps.remove(tab_id);
+        }
+        if was_screen && !access.screen && self.shares.tab_shares.contains_key(tab_id) {
+            self.gap_generation += 1;
+            self.gaps.insert(tab_id.into(), self.gap_generation);
+            return Some(self.gap_generation);
+        }
+        None
+    }
+
+    pub fn finish_gap(&mut self, tab: &str, generation: u64) {
+        if self.gaps.get(tab) == Some(&generation) {
+            self.gaps.remove(tab);
+            self.shares.ended(tab, self.capturing_screen(tab));
+        }
     }
 
     pub fn capturing_screen(&self, tab_id: &str) -> bool {
@@ -181,6 +198,7 @@ impl MediaState {
         self.dismissed.retain(|id| exists(id));
         self.pip.retain(|id| exists(id));
         self.pip_open.retain(|id, _| exists(id));
+        self.gaps.retain(|id, _| exists(id));
         self.access.retain(|id, _| exists(id));
         self.auto_pip.retain(|id, _| exists(id));
         self.shares.forget_gone(&exists);
@@ -192,6 +210,7 @@ impl MediaState {
         self.sessions.shift_remove(tab_id);
         self.pip.remove(tab_id);
         self.pip_open.remove(tab_id);
+        self.gaps.remove(tab_id);
         self.access.remove(tab_id);
         self.auto_pip.remove(tab_id);
         self.shares.page_gone(tab_id);
@@ -676,6 +695,24 @@ pub(crate) mod tests {
         assert!(m.auto_pip(&b, &t, true), "a call pops out");
         m.set_access(&t, MediaAccess::default());
         assert!(m.auto_pip(&b, &t, false), "left: what was decided stays");
+    }
+
+    #[test]
+    fn only_the_latest_screen_capture_gap_can_end_a_share() {
+        let mut m = MediaState::default();
+        m.shares.tab_shares.insert("t".into(), Default::default());
+        let on = MediaAccess {
+            screen: true,
+            ..Default::default()
+        };
+        m.set_access("t", on);
+        let first = m.set_access("t", MediaAccess::default()).unwrap();
+        m.set_access("t", on);
+        let second = m.set_access("t", MediaAccess::default()).unwrap();
+        m.finish_gap("t", first);
+        assert!(m.shares.tab_shares.contains_key("t"));
+        m.finish_gap("t", second);
+        assert!(!m.shares.tab_shares.contains_key("t"));
     }
 
     #[test]

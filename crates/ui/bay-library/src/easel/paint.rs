@@ -2,7 +2,7 @@
 //! the draft being drawn, then the selection's box and handles and the marquee, in the canvas's own points.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::VecDeque;
 use std::sync::Arc;
 
 use bay_parts::drawing::decode_image;
@@ -19,8 +19,7 @@ use gpui::{
 };
 
 thread_local! {
-    /// Each image file decoded once, as GPUI draws it (EaselDrawing.cacheImages); none for one that can't be read.
-    static IMAGES: RefCell<HashMap<String, Option<Arc<RenderImage>>>> = RefCell::new(HashMap::new());
+    static IMAGES: RefCell<VecDeque<(String, Arc<RenderImage>)>> = const { RefCell::new(VecDeque::new()) };
 }
 
 /// How much of the selection's color is inside the marquee.
@@ -29,12 +28,26 @@ const MARQUEE_FILL: f32 = 0.08;
 const SYSTEM_FONT: &str = ".SystemUIFont";
 /// The image at `path`, decoded the first time it's asked for.
 pub fn image(path: &str) -> Option<Arc<RenderImage>> {
-    IMAGES.with(|cache| {
-        cache
-            .borrow_mut()
-            .entry(path.to_owned())
-            .or_insert_with(|| decode_image(path))
-            .clone()
+    const LIMIT: usize = 64 * 1024 * 1024;
+    IMAGES.with_borrow_mut(|cache| {
+        if let Some(at) = cache.iter().position(|(key, _)| key == path) {
+            let entry = cache.remove(at)?;
+            let image = entry.1.clone();
+            cache.push_back(entry);
+            return Some(image);
+        }
+        let image = decode_image(path)?;
+        let bytes = |img: &RenderImage| img.as_bytes(0).map_or(0, <[u8]>::len);
+        if bytes(&image) <= LIMIT {
+            let mut used = bytes(&image) + cache.iter().map(|(_, i)| bytes(i)).sum::<usize>();
+            while used > LIMIT
+                && let Some((_, old)) = cache.pop_front()
+            {
+                used -= bytes(&old);
+            }
+            cache.push_back((path.into(), image.clone()));
+        }
+        Some(image)
     })
 }
 

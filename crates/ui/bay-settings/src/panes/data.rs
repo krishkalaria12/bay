@@ -90,9 +90,9 @@ pub struct PaneData {
     pub import_status: String,
     pub importing: bool,
     pub export_status: String,
-    pub addresses: Slot<Vec<autofill::Address>>,
-    pub cards: Slot<Vec<autofill::Card>>,
-    pub autofill_on: Slot<(bool, bool)>,
+    pub addresses: Slot<Option<Vec<autofill::Address>>>,
+    pub cards: Slot<Option<Vec<autofill::Card>>>,
+    pub autofill_on: Slot<[Option<bay_runtime::settings_panes::SwitchPref>; 2]>,
     pub extensions: Slot<Vec<extensions::Extension>>,
     /// The extension whose details show: its id and name.
     pub extension: Option<(String, String)>,

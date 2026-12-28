@@ -885,7 +885,12 @@ pub fn set_setting(id: &str, key: &str, value: Value, cx: &mut App) -> Result<()
 }
 
 /// Keeps a secret setting in the keychain; None forgets it (setPluginSecret).
-pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Result<(), String> {
+pub fn set_secret(
+    id: &str,
+    key: &str,
+    secret: Option<&str>,
+    cx: &mut App,
+) -> Result<oneshot::Receiver<bool>, String> {
     writable()?;
     if removing(id) {
         return Err("Removal pending".into());
@@ -909,9 +914,10 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
     let account = secret_account(&id, &key);
     let store = Secrets::for_process();
     let answer = secret_job(move || store.set_account(&account, secret.as_deref()), cx);
+    let (complete, result) = oneshot::channel();
     cx.spawn(async move |cx| {
         if answer.await != Ok(true) {
-            eprintln!("bay: plugin {id}'s {key} wasn't kept: Bay couldn't update the secret");
+            let _ = complete.send(false);
             cx.update(|cx| cx.refresh_windows());
             return;
         }
@@ -926,14 +932,17 @@ pub fn set_secret(id: &str, key: &str, secret: Option<&str>, cx: &mut App) -> Re
                     saved.mark_secret(&id, &key, has_secret);
                     Ok(())
                 }) {
-                    Ok(()) => settings_changed(&id, cx),
+                    Ok(()) => {
+                        settings_changed(&id, cx);
+                        let _ = complete.send(true);
+                    }
                     Err(error) => eprintln!("bay: plugin {id}'s {key} wasn't saved: {error}"),
                 }
             }
         });
     })
     .detach();
-    Ok(())
+    Ok(result)
 }
 
 /// Where a command was run from.
@@ -1083,8 +1092,16 @@ pub fn select_item(plugin: &str, view: &str, item: &str, cx: &mut App) {
         return;
     }
     let (plugin, view) = (plugin.to_owned(), view.to_owned());
+    let Some(generation) =
+        MODEL.with_borrow(|m| m.running.get(&plugin).map(|live| live.generation))
+    else {
+        return;
+    };
     let args = json!({ "item": item });
     cx.spawn(async move |cx| {
+        if !current(&plugin, generation) {
+            return;
+        }
         if let Err(error) = run_in_plugin(&plugin, "item", &view, args, RUN_MS, true, cx).await {
             eprintln!("bay: plugin {plugin}: {error}");
         }
@@ -1284,12 +1301,9 @@ pub fn dev(request: &Value, cx: &mut App) {
             request.get("value").cloned().unwrap_or_default(),
             cx,
         )),
-        "secret" => told(set_secret(
-            &id,
-            &key,
-            request.get("value").and_then(Value::as_str),
-            cx,
-        )),
+        "secret" => {
+            told(set_secret(&id, &key, request.get("value").and_then(Value::as_str), cx).map(drop))
+        }
         "command" => {
             let from = match text("from").as_str() {
                 "tabMenu" => Source::TabMenu,

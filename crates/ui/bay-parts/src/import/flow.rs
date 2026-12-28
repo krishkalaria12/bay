@@ -187,7 +187,7 @@ impl ImportFlow {
         if self.step != step
             && matches!(
                 self.step,
-                Step::Progress | Step::PrimaryPassword | Step::Unlock
+                Step::Dia | Step::Progress | Step::PrimaryPassword | Step::Unlock
             )
         {
             self.cancel();

@@ -1052,6 +1052,7 @@ impl Focusable for BrowserWindow {
 
 impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        crate::onboarding::tour::begin_frame(&self.id, cx);
         let mut timing = self.layout_timing.begin();
         let _render = crate::diagnostics::span("render");
         self.activation_frame

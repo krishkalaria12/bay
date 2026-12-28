@@ -62,10 +62,26 @@ fn local(ms: f64) -> chrono::DateTime<Local> {
 /// The local midnight the moment falls in, in ms (dayStart).
 pub fn day_start(ms: f64) -> i64 {
     let d = local(ms);
-    Local
-        .with_ymd_and_hms(d.year(), d.month(), d.day(), 0, 0, 0)
-        .earliest()
-        .map_or(ms as i64, |m| m.timestamp_millis())
+    let midnight = d.date_naive().and_time(chrono::NaiveTime::MIN);
+    let first = |second| {
+        Local
+            .from_local_datetime(&(midnight + chrono::Duration::seconds(second)))
+            .earliest()
+    };
+    if let Some(start) = first(0) {
+        return start.timestamp_millis();
+    }
+    // Some zones advance the clock at midnight. Find the first representable second.
+    let (mut low, mut high) = (0, i64::from(d.num_seconds_from_midnight()));
+    while low < high {
+        let mid = (low + high) / 2;
+        if first(mid).is_some() {
+            high = mid;
+        } else {
+            low = mid + 1;
+        }
+    }
+    first(low).map_or(ms as i64, |m| m.timestamp_millis())
 }
 
 /// How the system writes dates and times: which comes first, the day or the month, and whether hours go to 24. Every
@@ -180,20 +196,12 @@ pub fn host_label(url: &str) -> String {
     if let Some(app) = bay_core::input::app_urls::app_url_origin(url) {
         return app;
     }
-    let Some((scheme, rest)) = url.split_once("://") else {
+    let Ok(parsed) = url::Url::parse(url) else {
         return url.to_owned();
     };
-    let valid_scheme = scheme
-        .chars()
-        .next()
-        .is_some_and(|c| c.is_ascii_alphabetic())
-        && scheme
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-'));
-    let host = rest.split(['/', '?', '#', ':']).next().unwrap_or_default();
-    if !valid_scheme || host.is_empty() {
+    let Some(host) = parsed.host_str() else {
         return url.to_owned();
-    }
+    };
     let shown = bay_core::input::idn::display_host(&host.to_ascii_lowercase());
     shown.strip_prefix("www.").unwrap_or(&shown).to_owned()
 }

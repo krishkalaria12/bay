@@ -235,6 +235,14 @@ pub struct Run {
     pub prompt: Option<String>,
 }
 
+pub fn latest_edit<'a>(b: &'a Browser, window: &str) -> Option<&'a str> {
+    Some(&b.sidebar_undo.get(window)?.last()?.id)
+}
+
+pub fn undo(b: &mut Browser, window: &str, id: &str) -> bool {
+    latest_edit(b, window) == Some(id) && b.undo_sidebar_edit(window).is_some()
+}
+
 /// What a run came to.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Outcome {

@@ -363,8 +363,9 @@ pub fn sweep(b: &mut Browser, groups: &mut MeetingGroups, now: f64) -> Swept {
         };
         let shown: Vec<String> = b
             .windows
-            .keys()
-            .filter_map(|w| b.active_tab_id(w, Some(&g.space_id)))
+            .values()
+            .filter(|w| w.space_id == g.space_id)
+            .filter_map(|w| b.active_tab_id(&w.id, None))
             .collect();
         let busy = g
             .tab_ids
@@ -618,6 +619,22 @@ mod tests {
                 .iter()
                 .any(|t| b.tabs[t].url == "https://docs.example.com/spec")
         );
+    }
+
+    #[test]
+    fn hidden_spaces_do_not_keep_an_ended_call_busy() {
+        let (mut b, w) = browser();
+        let (mut groups, mut seen) = (MeetingGroups::new(), None);
+        follow(&mut b, &mut groups, &mut seen, &[], true);
+        let call = open(&mut b, &w, CALL, None);
+        follow(&mut b, &mut groups, &mut seen, &[], true);
+        let group = b.group_of(&call).unwrap().id.clone();
+        groups.get_mut(&group).unwrap().ended_at = Some(b.now());
+        let later = b.now() + CLEANUP_IDLE_MS + 1.;
+        assert!(!sweep(&mut b, &mut groups, later).store);
+        let other = b.create_space("Other", None, None, None, None);
+        b.switch_space(&w, &other);
+        assert!(sweep(&mut b, &mut groups, later).store);
     }
 
     #[test]

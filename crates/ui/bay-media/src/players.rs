@@ -675,10 +675,15 @@ fn session_row(
     r: &Roles,
     cx: &mut App,
 ) -> Option<AnyElement> {
-    let s = shown(host, tab_id, cx)?;
-    let domain = host_of(&s.tab.url);
-    let playing = s.session.is_playing();
-    let title = match s.session.title_or(&s.tab.title) {
+    let (tab, session) = host.cache(cx, |host| {
+        Some((
+            host.store.tabs.get(tab_id)?.clone(),
+            host.media.state.sessions.get(tab_id)?.clone(),
+        ))
+    })?;
+    let domain = host_of(&tab.url);
+    let playing = session.is_playing();
+    let title = match session.title_or(&tab.title) {
         "" => domain.clone(),
         title => title.to_owned(),
     };
@@ -698,7 +703,7 @@ fn session_row(
     } else {
         ("play.fill", "Play Tab")
     };
-    let (mute, mute_name) = if s.tab.muted {
+    let (mute, mute_name) = if tab.muted {
         ("speaker.slash.fill", "Unmute Tab")
     } else {
         ("speaker.wave.2.fill", "Mute Tab")

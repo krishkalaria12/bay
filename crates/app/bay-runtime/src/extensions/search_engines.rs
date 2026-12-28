@@ -78,11 +78,25 @@ pub fn extension_engines_from_chrome(profile: &str, list: &Value) -> Vec<Value> 
 
 /// The settings' engines with this profile's replaced (applyExtensionSearchEngines); None when nothing changed.
 pub fn apply(current: &[Value], profile: &str, engines: Vec<Value>) -> Option<Vec<Value>> {
+    if current
+        .iter()
+        .filter(|e| e.get("profile").and_then(Value::as_str) == Some(profile))
+        .eq(&engines)
+    {
+        return None;
+    }
     let mut next: Vec<Value> = current
         .iter()
         .filter(|e| e.get("profile").and_then(Value::as_str) != Some(profile))
         .cloned()
         .collect();
     next.extend(engines);
-    (next != current).then_some(next)
+    Some(next)
+}
+
+#[test]
+fn unchanged_engines_do_not_reorder_profiles() {
+    let p = serde_json::json!({"profile":"p"});
+    let q = serde_json::json!({"profile":"q"});
+    assert_eq!(apply(&[p.clone(), q], "p", vec![p]), None);
 }

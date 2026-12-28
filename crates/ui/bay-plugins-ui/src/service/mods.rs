@@ -310,14 +310,18 @@ pub fn styles(manifest: &Manifest) -> Vec<(StyleProperty, StyleValue)> {
 }
 
 /// What a property ends up as and the name of the mod that decides it; None while Bay's own look holds.
-pub fn effective(property: StyleProperty) -> Option<(StyleValue, String)> {
+pub fn effective(property: StyleProperty) -> Option<(StyleValue, String, String)> {
     if paused().is_some() {
         return None;
     }
     let names = names(&manifests());
     STATE.with_borrow(|s| {
         let choice = s.resolved.choices.get(&property)?;
-        Some((choice.value.clone(), named(&names, &choice.source)))
+        Some((
+            choice.value.clone(),
+            choice.source.clone(),
+            named(&names, &choice.source),
+        ))
     })
 }
 
@@ -735,4 +739,8 @@ pub(super) fn dev(request: &Value, id: &str, cx: &mut App) {
         "halt" => set_halted(on, cx),
         other => eprintln!("bay-dev plugins: no mod step {other:?}"),
     }
+}
+
+pub fn forget_closed(b: &bay_state::Browser) {
+    STATE.with_borrow_mut(|s| s.drawn.retain(|w, _| b.windows.contains_key(w)));
 }

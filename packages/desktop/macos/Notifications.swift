@@ -89,9 +89,8 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
   }
 
   private func attachment(from url: URL, completion: @escaping (UNNotificationAttachment?) -> Void) -> URLSessionDataTask? {
-    let make = { (file: URL) in completion(try? UNNotificationAttachment(identifier: "icon", url: file)) }
     if url.isFileURL {
-      make(url)
+      completion(try? UNNotificationAttachment(identifier: "icon", url: url))
       return nil
     }
     let task = URLSession.shared.dataTask(with: url) { data, response, _ in
@@ -101,7 +100,11 @@ final class NotificationHub: NSObject, UNUserNotificationCenterDelegate {
       let file = FileManager.default.temporaryDirectory.appendingPathComponent("nn-notification-\(UUID().uuidString).\(ext)")
       do {
         try data.write(to: file)
-        DispatchQueue.main.async { make(file) }
+        DispatchQueue.main.async {
+          let icon = try? UNNotificationAttachment(identifier: "icon", url: file)
+          if icon == nil { try? FileManager.default.removeItem(at: file) }
+          completion(icon)
+        }
       } catch {
         DispatchQueue.main.async { completion(nil) }
       }
