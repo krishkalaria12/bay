@@ -498,10 +498,7 @@ impl Gallery {
                     .detail("Rest the pointer on a tab to see its page")
                     .control(
                         Switch::new("row-switch", "Show tab previews", self.samples.on, r)
-                            .on_click(cx.listener(|view, _, _, cx| {
-                                view.samples.on = !view.samples.on;
-                                cx.notify();
-                            })),
+                            .on_click(Self::flip(cx)),
                     )
                     .into_any_element(),
                 Row::new("Search engine", r)

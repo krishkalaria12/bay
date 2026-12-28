@@ -112,10 +112,7 @@ mod tests {
 
     #[test]
     fn a_scroll_past_the_end_still_shows_the_last_rows() {
-        let items: Vec<ListItem> = (0..500)
-            .map(|i| ListItem::new(format!("r{i}"), 36.0))
-            .collect();
-        let layout = ListLayout::new(&items);
+        let layout = ListLayout::from_heights([36.; 500]);
         let scroll = ScrollHandle::new();
         scroll.set_offset(gpui::point(gpui::px(0.0), gpui::px(-100_000.0)));
         let range = visible_range(&layout, &scroll);

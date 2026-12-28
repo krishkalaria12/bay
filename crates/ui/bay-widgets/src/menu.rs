@@ -440,12 +440,10 @@ pub use native::PopupParent;
 
 /// The menu as the native backend built it, without showing it: each item's title, key, modifiers, state and children.
 pub fn describe_menu(items: &[MenuItem]) -> serde_json::Value {
-    let json = serde_json::to_string(items).unwrap_or_default();
     #[cfg(target_os = "macos")]
-    let described = native::describe(&json);
+    let described = native::describe(&serde_json::to_string(items).unwrap_or_default());
     #[cfg(not(target_os = "macos"))]
     {
-        let _ = json;
         host::backend().describe(items)
     }
     #[cfg(target_os = "macos")]
@@ -457,14 +455,13 @@ pub fn describe_menu(items: &[MenuItem]) -> serde_json::Value {
 /// The app's menu bar: `items` are its top-level menus. A command item's id goes to `chosen` when it's picked (from
 /// AppKit's event handling: queue the work rather than doing it there). Main thread only.
 pub fn set_menu_bar(items: &[MenuItem], chosen: impl Fn(&str) + 'static) {
-    let json = serde_json::to_string(items).unwrap_or_default();
     #[cfg(target_os = "macos")]
-    native::set_bar(&json, Box::new(chosen));
+    native::set_bar(
+        &serde_json::to_string(items).unwrap_or_default(),
+        Box::new(chosen),
+    );
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = json;
-        host::backend().set_bar(items, Box::new(chosen));
-    }
+    host::backend().set_bar(items, Box::new(chosen));
 }
 
 /// Replaces an ordinary top-level submenu, keeping the installed bar and its target.
@@ -475,14 +472,10 @@ pub fn replace_submenu(title: &str, items: &[MenuItem]) -> bool {
 
 /// Changes the bar's commands, by id, without rebuilding it.
 pub fn update_menu_bar(states: &std::collections::BTreeMap<String, MenuState>) {
-    let json = serde_json::to_string(states).unwrap_or_default();
     #[cfg(target_os = "macos")]
-    native::update_bar(&json);
+    native::update_bar(&serde_json::to_string(states).unwrap_or_default());
     #[cfg(not(target_os = "macos"))]
-    {
-        let _ = json;
-        host::backend().update_bar(states);
-    }
+    host::backend().update_bar(states);
 }
 
 /// The bar as the native backend has it (as `describe_menu`).
