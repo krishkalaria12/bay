@@ -82,12 +82,7 @@ class Step:
 
 
 def dedupe(items):
-    seen, out = set(), []
-    for item in items:
-        if item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
+    return list(dict.fromkeys(items))
 
 
 def layer_paths(layer, target=None):
