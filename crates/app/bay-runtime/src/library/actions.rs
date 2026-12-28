@@ -121,11 +121,6 @@ pub fn open_easel_tab(
     Some(id)
 }
 
-/// A tab in the Library opened: its space shown, then the tab (Library rows' press).
-pub fn show_tab(b: &mut Browser, window_id: &str, tab_id: &str) {
-    b.show_tab(tab_id, window_id);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

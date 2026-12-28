@@ -102,6 +102,7 @@ jobs:
               - "packages/plugin-sdk/**"
               - "packages/plugin-catalog/**"
               - "packages/mobile-pagescripts/src/elementRules.ts"
+              - "packages/mobile-pagescripts/src/selectorFor.ts"
               - "packaging/macos/Assets.xcassets/**"
               - "scripts/linux/install-gpui-rust-deps.sh"
               - ".github/ci-base.sh"

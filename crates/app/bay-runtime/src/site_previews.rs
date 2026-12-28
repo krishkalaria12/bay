@@ -537,25 +537,6 @@ pub fn interpret(site: PreviewSite, answer: Option<&str>) -> SitePreview {
     }
 }
 
-/// How long ago, as the previews say it: "just now", "5 min ago", "3 hr ago", "yesterday", "4 days ago".
-pub fn ago(at: f64, now: f64) -> String {
-    let min = ((now - at).max(0.) / 60_000.).floor() as u64;
-    if min < 1 {
-        return "just now".into();
-    }
-    if min < 60 {
-        return format!("{min} min ago");
-    }
-    let hr = min / 60;
-    if hr < 24 {
-        return format!("{hr} hr ago");
-    }
-    match hr / 24 {
-        1 => "yesterday".into(),
-        days => format!("{days} days ago"),
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

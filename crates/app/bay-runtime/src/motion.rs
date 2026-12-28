@@ -26,11 +26,7 @@ impl Spring {
         };
         let blend = 2. * b - b * b;
         let friction = blend * 0.01 + (1. - blend) * no_bounce;
-        Self {
-            stiffness: (tension - 30.) * 3.62 + 194.,
-            damping: (friction - 8.) * 3. + 25.,
-            mass: 1.,
-        }
+        Self::tension(tension, friction)
     }
 
     /// SwiftUI's response and damping ratio as stiffness and damping (swipeMotion.ts springParams).

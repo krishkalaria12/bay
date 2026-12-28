@@ -769,9 +769,7 @@ pub(crate) fn tab_menu(host: &Host, window_id: &str, tab_id: &str, cx: &mut App)
             };
             let w = window_id.to_owned();
             match choice {
-                Some("open") => {
-                    host.edit(cx, |b| bay_runtime::library::actions::show_tab(b, &w, &tab))
-                }
+                Some("open") => host.edit(cx, |b| b.show_tab(&tab, &w)),
                 Some("close") => host.close_tab(&tab, cx),
                 Some(other) => {
                     if let Some(space) = other.strip_prefix("space:").map(str::to_owned) {

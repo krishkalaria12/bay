@@ -146,14 +146,7 @@ impl Extension {
 
     /// The first five errors, a line each.
     pub fn errors_text(&self) -> Option<String> {
-        (!self.errors.is_empty()).then(|| {
-            self.errors
-                .iter()
-                .take(5)
-                .cloned()
-                .collect::<Vec<_>>()
-                .join("\n")
-        })
+        (!self.errors.is_empty()).then(|| self.errors[..self.errors.len().min(5)].join("\n"))
     }
 }
 

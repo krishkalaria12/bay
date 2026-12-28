@@ -252,8 +252,9 @@ pub const PERSONALIZE_TITLE: &str = "Make it yours";
 pub const PERSONALIZE_SUBTITLE: &str = "Pick the theme color and layout that feel right for you.";
 pub const PERSONALIZE_LAYOUTS: &str = "Choose how you’d like to view your tabs";
 
-/// Bay's own look (the first space's), which leads the theme colours.
-pub const BAY_THEME: [&str; 3] = ["#3A6073", "#733A43", "#736A3A"];
+pub use crate::new_tab::{
+    BAY_THEME_COLORS as BAY_THEME, pick_tab_layout as pick_layout, tab_layout as tab_layout_of,
+};
 
 /// The preset colours in the picker's order (lib/theme.ts SPACE_COLORS): id, name, swatch.
 pub const THEME_COLORS: [(&str, &str, &str); 9] = [
@@ -283,14 +284,6 @@ pub struct Look {
     pub theme: Option<Option<bay_state::model::SpaceTheme>>,
     pub tab_layout: String,
     pub appearance: String,
-}
-
-pub fn tab_layout_of(b: &Browser, window_id: &str) -> String {
-    b.windows
-        .get(window_id)
-        .and_then(|w| w.tab_layout.clone())
-        .or_else(|| b.settings.str("tabLayout").map(str::to_owned))
-        .unwrap_or_else(|| "sidebar".into())
 }
 
 pub fn look_of(b: &Browser, window_id: &str) -> Look {
@@ -329,13 +322,6 @@ pub fn pick_color(b: &mut Browser, space_id: &str, color: Option<&str>) {
             ..Default::default()
         },
     );
-}
-
-/// Sidebar or top tabs: the window's layout switched when it differs.
-pub fn pick_layout(b: &mut Browser, window_id: &str, layout: &str) {
-    if tab_layout_of(b, window_id) != layout {
-        b.toggle_tab_layout(window_id);
-    }
 }
 
 pub fn pick_appearance(b: &mut Browser, appearance: &str) {

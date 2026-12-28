@@ -224,11 +224,10 @@ pub fn join_link(event: &CalendarEvent) -> Option<(String, Provider)> {
 
 /// The invitation's other links, for Open All and Join (relatedLinks).
 pub fn related_links(event: &CalendarEvent) -> Vec<String> {
-    let join = join_link(event).map(|(url, _)| url);
     links(&format!("{} {} {}", event.url, event.location, event.notes))
         .into_iter()
         .filter(|u| {
-            if join.as_deref() == Some(u.as_str()) || is_meeting_url(u) {
+            if is_meeting_url(u) {
                 return false;
             }
             let (h, _) = parts(u);

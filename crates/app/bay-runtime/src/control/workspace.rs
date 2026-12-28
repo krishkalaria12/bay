@@ -6,7 +6,7 @@
 use std::collections::HashMap;
 
 use bay_state::Browser;
-use bay_state::model::{BrowserWindow, PinnedFolder, Space, SplitView, Tab, TabGroup};
+use bay_state::model::{BrowserWindow, ClosedTab, PinnedFolder, Space, SplitView, Tab, TabGroup};
 use bay_state::store::{BookmarkNode, Settings};
 use serde_json::{Map, Value, json};
 
@@ -514,40 +514,27 @@ pub fn folders_list(b: &Browser, space_id: Option<&str>) -> Result<Value, Contro
 }
 
 pub fn local_files_list(b: &Browser, space_id: Option<&str>) -> Result<Value, ControlError> {
-    let pins: Vec<Value> = if let Some(sid) = space_id {
-        let sid = resolve_public_space(b, Some(sid))?;
-        b.local_file_pins(&sid)
-            .into_iter()
-            .map(|p| {
-                json!({
-                    "id": p.id,
-                    "spaceId": p.space_id,
-                    "path": p.path,
-                    "name": p.name,
-                    "kind": p.kind,
-                    "expanded": p.expanded,
-                    "order": p.order.0,
-                })
+    let one = space_id
+        .map(|sid| resolve_public_space(b, Some(sid)))
+        .transpose()?;
+    let pins: Vec<Value> = one
+        .as_ref()
+        .map_or(b.space_order.as_slice(), std::slice::from_ref)
+        .iter()
+        .filter(|sid| !is_private_space_id(sid))
+        .flat_map(|sid| b.local_file_pins(sid))
+        .map(|p| {
+            json!({
+                "id": p.id,
+                "spaceId": p.space_id,
+                "path": p.path,
+                "name": p.name,
+                "kind": p.kind,
+                "expanded": p.expanded,
+                "order": p.order.0,
             })
-            .collect()
-    } else {
-        b.space_order
-            .iter()
-            .filter(|sid| !is_private_space_id(sid))
-            .flat_map(|sid| b.local_file_pins(sid))
-            .map(|p| {
-                json!({
-                    "id": p.id,
-                    "spaceId": p.space_id,
-                    "path": p.path,
-                    "name": p.name,
-                    "kind": p.kind,
-                    "expanded": p.expanded,
-                    "order": p.order.0,
-                })
-            })
-            .collect()
-    };
+        })
+        .collect();
     Ok(json!({ "localFiles": pins }))
 }
 
@@ -649,9 +636,8 @@ pub fn closed_list(b: &Browser, kind: Option<&str>) -> Result<Value, ControlErro
             "kind must be 'all', 'tabs', 'windows', 'groups', or 'cleaned'.",
         ));
     }
-    let tabs: Vec<Value> = if matches!(want, "all" | "tabs") {
-        b.closed_tabs
-            .iter()
+    let list = |tabs: &[ClosedTab]| -> Vec<Value> {
+        tabs.iter()
             .filter(|c| !is_private_space_id(&c.tab.space_id))
             .map(|c| {
                 json!({
@@ -663,6 +649,9 @@ pub fn closed_list(b: &Browser, kind: Option<&str>) -> Result<Value, ControlErro
                 })
             })
             .collect()
+    };
+    let tabs: Vec<Value> = if matches!(want, "all" | "tabs") {
+        list(&b.closed_tabs)
     } else {
         Vec::new()
     };
@@ -705,19 +694,7 @@ pub fn closed_list(b: &Browser, kind: Option<&str>) -> Result<Value, ControlErro
         Vec::new()
     };
     let cleaned: Vec<Value> = if matches!(want, "all" | "cleaned") {
-        b.cleaned_tabs
-            .iter()
-            .filter(|c| !is_private_space_id(&c.tab.space_id))
-            .map(|c| {
-                json!({
-                    "id": c.id,
-                    "title": c.tab.title,
-                    "url": c.tab.url,
-                    "spaceId": c.tab.space_id,
-                    "closedAt": c.closed_at.0,
-                })
-            })
-            .collect()
+        list(&b.cleaned_tabs)
     } else {
         Vec::new()
     };

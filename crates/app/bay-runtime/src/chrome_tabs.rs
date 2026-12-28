@@ -483,13 +483,7 @@ impl Strips {
             if self.pending.contains_key(&strip_id) {
                 continue;
             }
-            let Some(cache) = self.strip_caches.get_mut(&strip_id) else {
-                eligible_ids.push(strip_id);
-                fast_arrange_ok.push(false);
-                fast_group_ok.push(false);
-                matched_grouped.push(0);
-                continue;
-            };
+            let cache = self.strip_caches.get_mut(&strip_id).expect("cached strip");
             let arrange_ok = check_arrange_fast(b, strip, cache);
             let group_ok = arrange_ok && !self.duplicate_tab_across_strips;
             if group_ok && strip.groups.is_some() {

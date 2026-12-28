@@ -275,7 +275,7 @@ impl Network {
             }
         };
 
-        for attempt in 0..2 {
+        for _ in 0..2 {
             let mut state = lock(&self.state);
             while state.launching_broker && !self.stopped.load(Ordering::Acquire) {
                 state = self
@@ -356,12 +356,6 @@ impl Network {
                     mark_broker_dead(&mut state, broker.id);
                     drop(state);
                     broker.kill();
-                    if attempt == 0 {
-                        continue;
-                    }
-                    let mut state = lock(&self.state);
-                    release_opening(&mut state);
-                    return Err("Network helper stopped".into());
                 }
                 Err(TrySendError::Full(_)) => {
                     state.active.remove(&handle);

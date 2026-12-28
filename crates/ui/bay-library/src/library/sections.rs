@@ -507,7 +507,7 @@ pub fn tab_row(
     ))
     .on_menu(move |_, cx| menu(cx))
     .on_click(move |_, _, cx| {
-        host.edit(cx, |b| bay_runtime::library::actions::show_tab(b, &w, &t));
+        host.edit(cx, |b| b.show_tab(&t, &w));
     })
 }
 

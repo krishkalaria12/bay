@@ -82,7 +82,9 @@ impl Reply {
 
 impl Drop for Reply {
     fn drop(&mut self) {
-        self.send(b"{\"error\":\"host call cancelled\"}\n".to_vec());
+        if self.sender.is_some() {
+            self.send(b"{\"error\":\"host call cancelled\"}\n".to_vec());
+        }
     }
 }
 

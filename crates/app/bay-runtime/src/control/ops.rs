@@ -798,20 +798,24 @@ fn op_windows_set_layout(b: &mut Browser, params: &Value) -> Result<OpOutcome, C
     Ok(OpOutcome::ok(json!({ "window": window })))
 }
 
+/// Shows the space in the window, giving back the window that shows it now.
+fn switch_space(b: &mut Browser, wid: &str, sid: &str) -> Value {
+    if b.windows.get(wid).is_some_and(|w| w.is_small()) {
+        b.switch_little_bay_space(wid, sid);
+    } else {
+        b.switch_space(wid, sid);
+    }
+    let wid = b.window_showing(wid, sid);
+    b.windows
+        .get(&wid)
+        .map(|w| serialize_window(b, w))
+        .unwrap_or(Value::Null)
+}
+
 fn op_windows_switch_space(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
     let sid = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
-    if b.windows.get(&wid).is_some_and(|w| w.is_small()) {
-        b.switch_little_bay_space(&wid, &sid);
-    } else {
-        b.switch_space(&wid, &sid);
-    }
-    let wid = b.window_showing(&wid, &sid);
-    let window = b
-        .windows
-        .get(&wid)
-        .map(|w| serialize_window(b, w))
-        .unwrap_or(Value::Null);
+    let window = switch_space(b, &wid, &sid);
     Ok(OpOutcome::ok(json!({ "window": window })))
 }
 
@@ -894,17 +898,7 @@ fn op_spaces_reorder(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
 fn op_spaces_switch(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let sid = resolve_public_space(b, Some(req_str(params, "spaceId")?))?;
     let wid = resolve_public_window(b, str_opt(params, "windowId"))?;
-    if b.windows.get(&wid).is_some_and(|w| w.is_small()) {
-        b.switch_little_bay_space(&wid, &sid);
-    } else {
-        b.switch_space(&wid, &sid);
-    }
-    let wid = b.window_showing(&wid, &sid);
-    let window = b
-        .windows
-        .get(&wid)
-        .map(|w| serialize_window(b, w))
-        .unwrap_or(Value::Null);
+    let window = switch_space(b, &wid, &sid);
     let space = b
         .spaces
         .get(&sid)
