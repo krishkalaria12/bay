@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { uxSeed, summarize } from "./ux.mjs";
+import { uxSeed, summarize, typeFirstKey } from "./ux.mjs";
 import { goals, report } from "./ux-study.mjs";
 test("two separate Spaces and a foreground destination at every scale", () => {
   for (const n of [10, 100, 500]) {
@@ -42,4 +42,20 @@ test("reject extra fields and unbounded text", () => {
   assert.throws(() => report([{ ...row, id: 1 }]));
   assert.throws(() => report([{ ...row, cohort: "free text" }]));
   assert.throws(() => report([{ ...row, tasks: { ...row.tasks, compare: { ...row.tasks.compare, url: "" } } }]));
+});
+
+test("the first key follows the queued menu action in the measured window", async () => {
+  const sent = [];
+  let reads = 0;
+  await typeFirstKey(async (command) => {
+    if (command.get === "ui") {
+      const panel = { open: true, mode: "newTab" };
+      return { w2: { panel }, w1: { panel: ++reads === 1 ? { open: false } : panel } };
+    }
+    sent.push([reads, command]);
+  });
+  assert.deepEqual(sent, [
+    [0, { app: "menu", id: "newTab", window: "w1" }],
+    [2, { app: "keys", keys: ["h"] }],
+  ]);
 });

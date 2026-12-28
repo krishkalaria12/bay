@@ -47,6 +47,18 @@ function cpu(pid) {
   );
 }
 
+// Menu dispatch is queued. Observe the intended window before sending a
+// single key, keeping the entire menu round trip inside the timing sample.
+export async function typeFirstKey(ask) {
+  await ask({ app: "menu", id: "newTab", window: "w1" });
+  await until(
+    "new tab panel",
+    () => ask({ get: "ui" }),
+    (ui) => ui.w1?.panel?.open && ui.w1.panel.mode === "newTab",
+  );
+  await ask({ app: "keys", keys: ["h"] });
+}
+
 export async function measureUx({ app, ask, origin, count, frames, residentBytes }) {
   const samples = {};
   const windows = () => ask({ get: "windows" });
@@ -63,7 +75,12 @@ export async function measureUx({ app, ask, origin, count, frames, residentBytes
   const { x, y, width, height } = find(first, "sidebar-rows").bounds;
   const wheel = (phase, dx) =>
     ask({ app: "windowParity", do: "targetPointer", event: "wheel", phase, dx, dy: 0, x: (x + width / 2) / size, y: (y + height / 2) / size, window: "w1" });
-  const overlay = async () => (await ask({ app: "overlays", do: "snapshot", window: "w1" })).snapshot?.window?.palette;
+  const overlay = async () => {
+    // The snapshot is captured after the command returns. Read the completed
+    // sample separately so a prior window or iteration cannot satisfy the check.
+    await ask({ app: "overlays", do: "snapshot", window: "w1" });
+    return (await ask({ app: "overlays" })).snapshot?.window?.palette;
+  };
   async function sample(name, work) {
     const before = cpu(app.pid);
     const at = performance.now();
@@ -107,8 +124,7 @@ export async function measureUx({ app, ask, origin, count, frames, residentBytes
       });
     }
     await sample("firstKey", async () => {
-      await ask({ app: "menu", id: "newTab" });
-      await ask({ app: "keys", keys: ["h"] });
+      await typeFirstKey(ask);
       await until("first typed character", overlay, (p) => p?.open && p.typed === "h");
     });
     await sample("localSuggestions", async () => {
