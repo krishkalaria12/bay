@@ -9,8 +9,8 @@ use super::groups::{GroupOptions, order_sections, place_block, sync_group_order}
 use super::model::{TabList, is_incognito_space, snapshot_tab};
 use super::names::host_of;
 use super::tabs::same_page;
-use super::{Browser, NewTab, keep_last};
-use crate::model::{ClosedTab, GroupRef, Tab, TabSnapshot};
+use super::{Browser, NewTab};
+use crate::model::{CleanupBatch, CleanupSource, ClosedTab, GroupRef, Tab, TabSnapshot};
 use crate::number::JsNumber;
 
 /// How long tabs stay unused before the clean-up puts them away, unless the settings or the space say otherwise.
@@ -39,17 +39,6 @@ pub fn away_from_pin(t: &Tab) -> bool {
         && t.pinned_url
             .as_ref()
             .is_some_and(|p| !t.url.is_empty() && !same_page(&t.url, p))
-}
-
-/// The most recently used tab, the first of those on a tie (a stable sort's first).
-fn most_recent_first<'a, 'b>(tabs: &'b [&'a Tab]) -> Option<&'b &'a Tab> {
-    let mut best: Option<&&Tab> = None;
-    for t in tabs {
-        if best.is_none_or(|b| t.last_active_at.0 > b.last_active_at.0) {
-            best = Some(t);
-        }
-    }
-    best
 }
 
 fn is_tidy_url(url: &str) -> bool {
@@ -119,8 +108,19 @@ impl Browser {
         self.selection.insert(window_id.to_owned(), next);
     }
 
-    /// The tabs the clean-up would put away in the window's space (or `space_id`): unused for `inactive_for_ms`, and
-    /// duplicates of one page, but never the shown, pinned, kept, playing, split ones (or grouped, unless duplicates).
+    /// Full-address matches are suggestions for explicit review only. Never use
+    /// identity alone as permission to archive an open page.
+    pub fn duplicate_groups(&self, window: &str, space: &str) -> Vec<Vec<String>> {
+        let mut groups = indexmap::IndexMap::<String, Vec<String>>::new();
+        for id in self.view_tab_ids(window, Some(space)) {
+            if let Some(key) = bay_core::sync::tab_search::tab_identity(&self.tabs[&id].url) {
+                groups.entry(key).or_default().push(id);
+            }
+        }
+        groups.into_values().filter(|ids| ids.len() > 1).collect()
+    }
+
+    /// The same ordered candidate list drives counts, previews, probes and commit.
     pub fn clean_up_candidates(
         &self,
         window_id: &str,
@@ -128,20 +128,12 @@ impl Browser {
         now: f64,
         space_id: Option<&str>,
     ) -> Vec<String> {
-        let view = self.view_tab_ids(window_id, space_id);
-        let mut out = HashSet::new();
-        self.visit_clean_up(
-            &view,
-            window_id,
-            inactive_for_ms,
-            now,
-            space_id,
-            &mut |id| {
-                out.insert(id.to_owned());
-                false
-            },
-        );
-        view.into_iter().filter(|id| out.contains(id)).collect()
+        let mut out = Vec::new();
+        self.visit_clean_up_iter(window_id, inactive_for_ms, now, space_id, &mut |id| {
+            out.push(id.to_owned());
+            false
+        });
+        out
     }
 
     /// Whether the clean-up would put a tab away.
@@ -158,26 +150,6 @@ impl Browser {
     /// Whether Clear would put a tab away: the window's space has a tab besides the protected ones.
     pub fn has_clearable_tabs(&self, window_id: &str, space_id: Option<&str>) -> bool {
         self.has_clean_up_candidates(window_id, 0.0, self.now(), space_id)
-    }
-
-    // `visit` returning true stops the scan.
-    fn visit_clean_up(
-        &self,
-        view: &[String],
-        window_id: &str,
-        inactive_for_ms: f64,
-        now: f64,
-        space_id: Option<&str>,
-        visit: &mut dyn FnMut(&str) -> bool,
-    ) -> bool {
-        self.visit_clean_up_slice(
-            view.iter().map(String::as_str),
-            window_id,
-            inactive_for_ms,
-            now,
-            space_id,
-            visit,
-        )
     }
 
     fn visit_clean_up_iter(
@@ -215,7 +187,7 @@ impl Browser {
 
     fn visit_clean_up_slice<'a>(
         &'a self,
-        view: impl Iterator<Item = &'a str> + Clone,
+        view: impl Iterator<Item = &'a str>,
         window_id: &str,
         inactive_for_ms: f64,
         now: f64,
@@ -229,7 +201,7 @@ impl Browser {
             .keys()
             .filter_map(|w| self.active_tab_id(w, Some(&space)))
             .collect();
-        let active = self.active_tab_id(window_id, space_id);
+        let selected: HashSet<_> = self.selection.values().flatten().collect();
         let grouped: HashSet<&str> = self
             .groups
             .values()
@@ -242,47 +214,20 @@ impl Browser {
             .collect();
         let keep = |t: &Tab| {
             shown.contains(&t.id)
+                || selected.contains(&t.id)
+                || t.peek_of.is_some()
+                || self.peeks.contains_key(&t.id)
                 || t.pinned_page()
                 || t.kept == Some(true)
                 || self.live.get(&t.id).is_some_and(|l| l.playing_audio)
         };
-        for id in view.clone() {
+        for id in view {
             let t = &self.tabs[id];
             if keep(t) || grouped.contains(id) || in_splits.contains(id) {
                 continue;
             }
             if now - t.last_active_at.0 >= inactive_for_ms && visit(id) {
                 return true;
-            }
-        }
-        let mut by_page: indexmap::IndexMap<&str, Vec<&Tab>> = indexmap::IndexMap::new();
-        for id in view {
-            let t = &self.tabs[id];
-            if t.url.is_empty() {
-                continue;
-            }
-            let key = t.url.split('#').next().unwrap_or(&t.url);
-            by_page.entry(key).or_default().push(t);
-        }
-        for (_, same) in by_page {
-            if same.len() < 2 {
-                continue;
-            }
-            let keeper = same
-                .iter()
-                .find(|t| t.pinned_page())
-                .or_else(|| same.iter().find(|t| Some(&t.id) == active.as_ref()))
-                .or_else(|| most_recent_first(&same))
-                .map(|t| t.id.as_str());
-            // Being in a group protects an unused tab, but not a duplicate.
-            for t in &same {
-                if Some(t.id.as_str()) != keeper
-                    && !keep(t)
-                    && !in_splits.contains(t.id.as_str())
-                    && visit(&t.id)
-                {
-                    return true;
-                }
             }
         }
         false
@@ -710,15 +655,16 @@ impl Browser {
         made
     }
 
-    fn closed_entries(&self, ids: &[String]) -> Vec<ClosedTab> {
+    fn closed_entries(&self, ids: &[String], batch: &CleanupBatch) -> Vec<ClosedTab> {
         let now = JsNumber(self.now());
         ids.iter()
-            .filter_map(|id| self.tabs.get(id).filter(|t| !t.url.is_empty()))
+            .filter_map(|id| self.tabs.get(id))
             .map(|t| ClosedTab {
+                batch: Some(batch.clone()),
                 kind: "tab".to_owned(),
                 id: self.new_id("ct"),
                 tab: snapshot_tab(t),
-                tab_id: None,
+                tab_id: Some(t.id.clone()),
                 window_id: t.window_id.clone(),
                 index: JsNumber(
                     self.list_of_tab(&t.id)
@@ -749,34 +695,83 @@ impl Browser {
         space_id: Option<&str>,
     ) -> usize {
         let space = self.space_or_shown(window_id, space_id);
-        let after = inactive_for_ms.unwrap_or_else(|| match self.clean_up_hours(&space) {
-            Some(hours) if hours != 0.0 => hours * 3_600_000.0,
-            _ => CLEAN_UP_AFTER_MS,
-        });
-        let ids = self.clean_up_candidates(window_id, after, self.now(), Some(&space));
-        if ids.is_empty() {
+        let Some(after) =
+            inactive_for_ms.or_else(|| self.clean_up_hours(&space).map(|hours| hours * 3_600_000.))
+        else {
             return 0;
-        }
-        let entries = self.closed_entries(&ids);
-        let private = self.windows.get(window_id).is_some_and(|w| w.incognito);
-        self.close_quietly(&ids);
-        if private {
-            let own = self
-                .private_cleaned_tabs
-                .entry(window_id.to_owned())
-                .or_default();
-            own.extend(entries);
-            keep_last(own, MAX_CLEANED);
+        };
+        let ids = self.clean_up_candidates(window_id, after, self.now(), Some(&space));
+        let source = if after == 0. {
+            CleanupSource::Clear
         } else {
-            self.cleaned_tabs.extend(entries);
-            keep_last(&mut self.cleaned_tabs, MAX_CLEANED);
+            CleanupSource::Inactive
+        };
+        self.archive_checked(window_id, &space, &ids, after, source)
+    }
+
+    /// Commit only the checked subset, in current sidebar order. Hosts stage this
+    /// on a copy and publish it only after the complete session is durable.
+    pub fn archive_checked(
+        &mut self,
+        window_id: &str,
+        space: &str,
+        checked: &[String],
+        after: f64,
+        source: CleanupSource,
+    ) -> usize {
+        self.try_archive_checked(window_id, space, checked, after, source)
+            .unwrap_or(0)
+    }
+
+    /// None means even the mandatory recovery records exceed the storage budget.
+    pub fn try_archive_checked(
+        &mut self,
+        window_id: &str,
+        space: &str,
+        checked: &[String],
+        after: f64,
+        source: CleanupSource,
+    ) -> Option<usize> {
+        let Some(w) = self.windows.get(window_id) else {
+            return Some(0);
+        };
+        if w.is_small()
+            || (w.incognito && space != w.space_id)
+            || (!w.incognito && !self.spaces.contains_key(space))
+        {
+            return Some(0);
         }
-        ids.len()
+        let checked: HashSet<_> = checked.iter().collect();
+        let mut ids = self.clean_up_candidates(window_id, after, self.now(), Some(space));
+        ids.retain(|id| checked.contains(id));
+        if ids.is_empty() {
+            return Some(0);
+        }
+        let batch = CleanupBatch {
+            version: 1,
+            id: self.new_id("batch"),
+            source,
+            notify: source == CleanupSource::Automatic,
+        };
+        let entries = self.closed_entries(&ids, &batch);
+        let private = self.windows.get(window_id).is_some_and(|w| w.incognito);
+        let archive = if private {
+            self.private_cleaned_tabs
+                .entry(window_id.to_owned())
+                .or_default()
+        } else {
+            &mut self.cleaned_tabs
+        };
+        if !retain_batches(archive, entries) {
+            return None;
+        }
+        self.close_quietly(&ids);
+        Some(ids.len())
     }
 
     /// The automatic clean-up (Arc's archive): every space, each after its own time, through a main window; a
     /// private window its own.
-    pub fn clean_up_inactive_tabs(&mut self) -> usize {
+    pub fn cleanup_spaces(&self) -> Vec<(String, String)> {
         let main = self
             .window_order
             .iter()
@@ -800,12 +795,24 @@ impl Browser {
                 .filter(|w| w.incognito)
                 .map(|w| (w.id.clone(), w.space_id.clone())),
         );
+        runs
+    }
+
+    pub fn clean_up_inactive_tabs(&mut self) -> usize {
         let mut count = 0;
-        for (window_id, space_id) in runs {
+        for (window_id, space_id) in self.cleanup_spaces() {
             if let Some(hours) = self.clean_up_hours(&space_id)
                 && self.windows.contains_key(&window_id)
             {
-                count += self.clean_up_tabs(&window_id, Some(hours * 3_600_000.0), Some(&space_id));
+                let after = hours * 3_600_000.;
+                let ids = self.clean_up_candidates(&window_id, after, self.now(), Some(&space_id));
+                count += self.archive_checked(
+                    &window_id,
+                    &space_id,
+                    &ids,
+                    after,
+                    CleanupSource::Automatic,
+                );
             }
         }
         count
@@ -817,76 +824,120 @@ impl Browser {
         entry_id: Option<&str>,
         from_window_id: Option<&str>,
     ) -> Option<String> {
-        let private_id = from_window_id
-            .filter(|w| self.windows.get(*w).is_some_and(|w| w.incognito))
-            .map(str::to_owned)
-            .or_else(|| {
-                let entry = entry_id?;
-                self.private_cleaned_tabs
-                    .iter()
-                    .find(|(_, list)| list.iter().any(|c| c.id == entry))
-                    .map(|(id, _)| id.clone())
-            });
-        let list = match &private_id {
+        self.restore_archive(entry_id, None, from_window_id).1
+    }
+
+    /// A retry consumes only surviving members of this Space's batch.
+    pub fn restore_batch(&mut self, window: &str, space: &str, batch: &str) -> usize {
+        self.restore_archive(None, Some((space, batch)), Some(window))
+            .0
+    }
+
+    fn restore_archive(
+        &mut self,
+        entry_id: Option<&str>,
+        batch: Option<(&str, &str)>,
+        from: Option<&str>,
+    ) -> (usize, Option<String>) {
+        if from.is_some_and(|id| !self.windows.contains_key(id)) {
+            return (0, None);
+        }
+        let private = from.filter(|w| self.windows.get(*w).is_some_and(|w| w.incognito));
+        let list = match private {
             Some(id) => self
                 .private_cleaned_tabs
                 .get(id)
-                .cloned()
-                .unwrap_or_default(),
-            None => self.cleaned_tabs.clone(),
+                .map_or(&[][..], Vec::as_slice),
+            None => &self.cleaned_tabs,
         };
-        let entries: Vec<ClosedTab> = list
+        let mut entries: Vec<_> = list
             .iter()
-            .filter(|c| entry_id.is_none_or(|e| c.id == e))
+            .filter(|e| {
+                e.batch.as_ref().is_none_or(|info| info.version == 1)
+                    && entry_id.is_none_or(|id| e.id == id)
+                    && batch.is_none_or(|(space, batch)| {
+                        e.tab.space_id == space
+                            && e.batch
+                                .as_ref()
+                                .is_some_and(|b| b.id == batch && b.version == 1)
+                    })
+            })
             .cloned()
             .collect();
-        if entries.is_empty() {
-            return None;
+        // An individual item may come back before its predecessors. Its saved
+        // position includes those missing rows, so discount them until restored.
+        if entry_id.is_some()
+            && let Some(item) = entries.first_mut()
+            && let Some(info) = &item.batch
+        {
+            let missing = list
+                .iter()
+                .filter(|other| {
+                    other.tab.space_id == item.tab.space_id
+                        && other.batch.as_ref().is_some_and(|b| b.id == info.id)
+                        && other.index.0 < item.index.0
+                })
+                .count();
+            item.index.0 -= missing as f64;
         }
-        let left: Vec<ClosedTab> = list
-            .into_iter()
-            .filter(|c| !entries.iter().any(|e| e.id == c.id))
-            .collect();
-        match &private_id {
-            Some(id) => {
-                self.private_cleaned_tabs.insert(id.clone(), left);
+        // Restore newer removals first. Within a batch insert left to right.
+        // Archive insertion order breaks ties when two sweeps share a clock tick.
+        // Keep batches contiguous even when their original indices overlap.
+        entries.reverse();
+        let mut batch_order = HashMap::new();
+        for (i, entry) in entries.iter().enumerate() {
+            if let Some(info) = &entry.batch {
+                batch_order.entry(info.id.clone()).or_insert(i);
             }
-            None => self.cleaned_tabs = left,
         }
-        self.opening_together(|b| b.put_back(entries, private_id.as_deref(), entry_id.is_some()))
-    }
-
-    /// The cleaned-up tabs back in their windows; `show` shows the last one, and gives its id.
-    fn put_back(
-        &mut self,
-        entries: Vec<ClosedTab>,
-        private_id: Option<&str>,
-        show: bool,
-    ) -> Option<String> {
+        let rank = |e: &ClosedTab| e.batch.as_ref().map(|info| batch_order[&info.id]);
+        entries.sort_by(|a, b| {
+            b.closed_at
+                .0
+                .total_cmp(&a.closed_at.0)
+                .then_with(|| rank(a).cmp(&rank(b)))
+                .then_with(|| a.index.0.total_cmp(&b.index.0))
+        });
         let mut restored = None;
+        let mut consumed = HashSet::new();
         for e in entries {
-            // A private tab only ever goes back to its own private window.
-            let window_id = match private_id {
-                Some(id) => self
-                    .windows
-                    .get(id)
-                    .filter(|w| w.incognito)
-                    .map(|_| id.to_owned()),
-                None => self.restore_target(&e.window_id, None),
+            let window_id = if let Some(w) = private {
+                if self.windows[w].space_id != e.tab.space_id || e.window_id != w {
+                    continue;
+                }
+                w.to_owned()
+            } else {
+                if !self.spaces.contains_key(&e.tab.space_id) || is_incognito_space(&e.tab.space_id)
+                {
+                    continue;
+                }
+                let Some(w) = self
+                    .main_window_for(Some(&e.tab.space_id))
+                    .or_else(|| self.main_window_for(None))
+                else {
+                    continue;
+                };
+                w
             };
-            let Some(window_id) = window_id else {
+            let show = entry_id.is_some();
+            let options = NewTab {
+                url: (!e.tab.url.is_empty()).then(|| e.tab.url.clone()),
+                space_id: Some(e.tab.space_id.clone()),
+                snapshot: Some(e.tab.clone()),
+                index: Some(e.index.0.max(0.) as usize),
+                background: true,
+                ..Default::default()
+            };
+            let original = e.tab_id.as_deref().filter(|_| e.batch.is_some());
+            let Some(id) = self.insert_new_tab(&window_id, &options, original) else {
                 continue;
             };
-            if is_incognito_space(&e.tab.space_id) && e.window_id != window_id {
-                continue;
+            if !show {
+                let tab = &mut self.tabs[&id];
+                tab.navigation = None;
+                tab.unloaded = Some(true);
             }
-            let index = (window_id == e.window_id).then_some(e.index.0.max(0.0) as usize);
-            let Some(id) = self
-                .restore_snapshots(&window_id, vec![(e.tab.clone(), index)])
-                .pop()
-            else {
-                continue;
-            };
+            consumed.insert(e.id);
             if let (Some(group), Some(list)) = (
                 e.group
                     .as_ref()
@@ -915,10 +966,18 @@ impl Browser {
             }
             if show {
                 self.activate_in(&id, Some(&window_id));
-                restored = Some(id);
             }
+            // Control clients need a successful result even for a background restore.
+            restored.get_or_insert(id);
         }
-        restored
+        if let Some(w) = private {
+            if let Some(list) = self.private_cleaned_tabs.get_mut(w) {
+                list.retain(|e| !consumed.contains(&e.id));
+            }
+        } else {
+            self.cleaned_tabs.retain(|e| !consumed.contains(&e.id));
+        }
+        (consumed.len(), restored)
     }
 
     /// A closed private window's cleaned-up tabs and site mutes go with it.
@@ -933,3 +992,60 @@ impl Browser {
 
 /// Private windows' site mutes, by window and host.
 pub type PrivateSiteMutes = HashMap<String, HashMap<String, bool>>;
+
+/// Prefer whole recent batches. Each Space's newest batch is mandatory, even
+/// when it alone exceeds the normal 100-entry history. Reject a new archive
+/// if those guarantees cannot fit inside the session's recovery budget.
+fn retain_batches(archive: &mut Vec<ClosedTab>, entries: Vec<ClosedTab>) -> bool {
+    const BUDGET: usize = 16 * 1024 * 1024;
+    let old_len = archive.len();
+    archive.extend(entries);
+    let mut remaining = BUDGET;
+    let mut seen = HashSet::new();
+    let mut keep = HashSet::new();
+    let mut optional = Vec::new();
+    let mut end = archive.len();
+    while end > 0 {
+        let entry = &archive[end - 1];
+        let mut start = end - 1;
+        if let Some(batch) = &entry.batch {
+            while start > 0
+                && archive[start - 1]
+                    .batch
+                    .as_ref()
+                    .is_some_and(|b| b.id == batch.id)
+            {
+                start -= 1;
+            }
+        }
+        let size = serde_json::to_vec(&archive[start..end]).map_or(usize::MAX, |v| v.len());
+        if entry.batch.is_some() && seen.insert(&entry.tab.space_id) {
+            if size > remaining {
+                archive.truncate(old_len);
+                return false;
+            }
+            remaining -= size;
+            keep.extend(start..end);
+        } else {
+            optional.push((start..end, size));
+        }
+        end = start;
+    }
+    // The old list's cap applies only to legacy entries. Keep earlier complete
+    // batches (even a second large sweep in the same Space) while budget allows.
+    let mut legacy = MAX_CLEANED;
+    for (range, size) in optional {
+        let ordinary = archive[range.start].batch.is_none();
+        if size <= remaining && (!ordinary || legacy > 0) {
+            remaining -= size;
+            legacy -= usize::from(ordinary);
+            keep.extend(range);
+        }
+    }
+    let mut index = 0;
+    archive.retain(|_| {
+        index += 1;
+        keep.contains(&(index - 1))
+    });
+    true
+}

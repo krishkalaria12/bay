@@ -537,10 +537,47 @@ pub struct GroupRef {
     pub extra: Extra,
 }
 
+/// Each member carries its batch identity so a single restore or a history deletion
+/// cannot leave a second copy in a separate recovery journal.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CleanupBatch {
+    pub version: u32,
+    pub id: String,
+    pub source: CleanupSource,
+    #[serde(default)]
+    pub notify: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum CleanupSource {
+    Automatic,
+    Clear,
+    Inactive,
+    Duplicates,
+    #[serde(other)]
+    Unknown,
+}
+
+impl CleanupSource {
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Automatic => "Automatic archive",
+            Self::Clear => "Clear",
+            Self::Inactive => "Archive inactive tabs",
+            Self::Duplicates => "Review duplicates",
+            Self::Unknown => "Archived",
+        }
+    }
+}
+
 /// A closed tab (Recently Closed), or a tab the clean-up put away (`cleaned_tabs`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClosedTab {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub batch: Option<CleanupBatch>,
     /// "tab".
     pub kind: String,
     pub id: String,
