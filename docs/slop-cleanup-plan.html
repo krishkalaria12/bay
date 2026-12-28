@@ -172,6 +172,18 @@
       .plain td:first-child {
         width: 54%;
       }
+      .grid {
+        margin: 14px 0 18px;
+      }
+      .grid td:first-child {
+        width: 25%;
+      }
+      .grid td:nth-child(2) {
+        width: 33%;
+      }
+      #computer h3 {
+        margin: 30px 0 8px;
+      }
       .shared {
         list-style: none;
         padding: 0;
@@ -421,7 +433,9 @@
           color: var(--sub);
           font-weight: 600;
         }
-        .plain td:first-child {
+        .plain td:first-child,
+        .grid td:first-child,
+        .grid td:nth-child(2) {
           width: auto;
         }
         .n {
@@ -471,11 +485,12 @@
         <p class="brand">Bay · plan · 28 December 2026</p>
         <h1>Repair and cleanup plan</h1>
         <p class="lead">
-          A full read of the code found 378 bugs and 8,913 lines Bay doesn’t need. This plan fixes all of it in ten pull requests: bugs first, cleanup last.
+          A full read of the code found 378 bugs and 8,913 lines Bay doesn’t need. This plan fixes all of it in ten pull requests: bugs first, cleanup last. An
+          eleventh makes <code>bay computer</code> work on Windows and Linux.
         </p>
         <nav aria-label="Sections">
-          <a href="#order">Order</a><a href="#decisions">Decisions</a><a href="#shared">Shared fixes</a><a href="#prs">The ten PRs</a
-          ><a href="#kept">What stays</a><a href="#checks">Checks and release</a><a href="#gaps">Known gaps</a>
+          <a href="#order">Order</a><a href="#decisions">Decisions</a><a href="#shared">Shared fixes</a><a href="#prs">Pull requests</a
+          ><a href="#computer">Computer use</a><a href="#kept">What stays</a><a href="#checks">Checks and release</a><a href="#gaps">Known gaps</a>
         </nav>
       </header>
 
@@ -587,6 +602,15 @@
               <td data-l="Lines freed" class="n">3,223</td>
               <td data-l="Builds on">PR 9</td>
             </tr>
+            <tr>
+              <td data-l="PR">
+                <a href="#pr11"><b>11. Computer use on Windows and Linux</b></a>
+              </td>
+              <td data-l="Bugs" class="n">–</td>
+              <td data-l="Critical or high" class="n">–</td>
+              <td data-l="Lines freed" class="n">–</td>
+              <td data-l="Builds on">PR 3</td>
+            </tr>
           </tbody>
           <tfoot>
             <tr>
@@ -606,37 +630,39 @@
             <b>PRs 9 and 10 come last.</b> Fixes are easier to review in code that hasn’t moved. Seven cleanups sit on the same lines as a bug, so they go in
             with that bug’s PR.
           </li>
+          <li><b>PR 11 needs only PR 3.</b> It adds a feature, so it can go on beside the rest and holds nothing up.</li>
         </ul>
       </section>
 
       <section id="decisions" aria-labelledby="dec-h">
-        <h2 id="dec-h">Decisions to make</h2>
+        <h2 id="dec-h">Decisions</h2>
+        <p>All three questions from the first version are settled.</p>
         <table class="plain">
           <thead>
             <tr>
               <th scope="col">Question</th>
-              <th scope="col">Recommendation</th>
+              <th scope="col">Decision</th>
             </tr>
           </thead>
           <tbody>
             <tr>
-              <td data-l="Question">
-                <b>What happens to the open draft PR #75?</b> It’s an earlier cleanup of the same crates, 868 commits behind main. It changes the files behind
-                125 of these cleanups (1,652 lines) and 75 of these bugs.
-              </td>
-              <td data-l="Recommendation">Close it, and take over ideas that still fit in PR 10. Merging both would mean redoing one of them by hand.</td>
+              <td data-l="Question"><b>What happens to draft PR #75?</b> It was an earlier cleanup of the same crates, 868 commits behind main.</td>
+              <td data-l="Decision">Closed. Its branch is still there. Take over ideas that still fit in PR 10.</td>
             </tr>
             <tr>
               <td data-l="Question"><b>Do we take the 39 high-risk cleanups?</b> They free 723 lines in sync, saved data, public interfaces and releases.</td>
-              <td data-l="Recommendation">
-                Yes, but one commit each, at the end of their PR, and only where old and new output can be compared. Drop the rest.
+              <td data-l="Decision">
+                Yes. One commit each, at the end of their PR, and only where old and new output can be compared. Any that can’t be compared is dropped and noted
+                here.
               </td>
             </tr>
             <tr>
               <td data-l="Question">
                 <b>What should <code>bay computer</code> do on Windows and Linux?</b> Most tools there answer “done” without doing anything.
               </td>
-              <td data-l="Recommendation">Return a clear “unsupported” error now. Building the tools for those systems is a feature with its own plan.</td>
+              <td data-l="Decision">
+                PR 3 makes them answer honestly. PR 11 makes them work, using open source code. See <a href="#computer">Computer use</a>.
+              </td>
             </tr>
           </tbody>
         </table>
@@ -742,7 +768,7 @@
       </section>
 
       <section id="prs" aria-labelledby="prs-h">
-        <h2 id="prs-h">The ten pull requests</h2>
+        <h2 id="prs-h">The pull requests</h2>
         <p>Every bug fix starts with a test that fails for the reason under “How to see it”. Open a list to see each item, or search all 867.</p>
         <form class="filters" role="search" onsubmit="return false;">
           <label>Search <input type="search" id="q" placeholder="File, ID or word" autocomplete="off" /></label>
@@ -1801,9 +1827,14 @@
                 </li>
                 <li>
                   <code>bay computer</code>: tools without an implementation return an “unsupported” error and leave the tool list; scroll, right click, double
-                  click, shortcuts and display choice get built on macOS; setup really installs the helper <a class="ref" href="#C046-02">C046-02</a>
-                  <a class="ref" href="#C046-03">C046-03</a> <a class="ref" href="#C046-04">C046-04</a> <a class="ref" href="#C046-05">C046-05</a>
-                  <a class="ref" href="#C046-06">C046-06</a> <a class="ref" href="#C046-07">C046-07</a> <a class="ref" href="#C046-08">C046-08</a>.
+                  click, shortcuts and display choice get built on macOS <a class="ref" href="#C046-02">C046-02</a> <a class="ref" href="#C046-03">C046-03</a>
+                  <a class="ref" href="#C046-04">C046-04</a> <a class="ref" href="#C046-05">C046-05</a> <a class="ref" href="#C046-06">C046-06</a>
+                  <a class="ref" href="#C046-07">C046-07</a>. The macOS helper isn’t built or shipped anywhere, so its route and install step go
+                  <a class="ref" href="#C046-08">C046-08</a>.
+                </li>
+                <li>
+                  Correct the lines about <code>bay computer</code> in the macOS 1.9.0 and Linux 1.2.0 release notes, which promise the helper and the isolated
+                  display. Send the <code>computer_action</code> event: it’s registered, but no code sends it.
                 </li>
                 <li>
                   Browse scripts: one deadline for the whole script, and one evaluate helper that turns page exceptions into errors
@@ -1875,7 +1906,9 @@
                       >
                     </td>
                     <td data-l="How to see it">Run bay computer setup &#45;&#45;bundle with a valid signed helper outside the install location on macOS.</td>
-                    <td data-l="Fix">Copy the verified bundle to its install place through a temporary name, then check it there before reporting success.</td>
+                    <td data-l="Fix">
+                      No helper is built or shipped, so remove the macOS helper route and its install step. Until PR 11, setup says there is nothing to install.
+                    </td>
                   </tr>
                   <tr id="C046-02" data-kind="bug" data-sev="high" data-likely="0">
                     <td data-l="Bug">
@@ -16316,6 +16349,299 @@
             </div>
           </details>
         </section>
+        <section class="pr" id="pr11" aria-labelledby="pr11-h">
+          <h3 id="pr11-h"><span class="num">11</span>Computer use on Windows and Linux</h3>
+          <p class="facts"><code>feat(cli): use desktop apps on windows and linux</code><span>New feature</span><span>Builds on PR 3</span></p>
+          <p>
+            This one adds a feature: all ten <code>bay computer</code> tools, working on Windows and Linux. The design is under
+            <a href="#computer">Computer use</a>.
+          </p>
+          <div class="two">
+            <div>
+              <h4>How</h4>
+              <ol>
+                <li>
+                  Trial, before any code: run the pinned driver by hand on Windows 11, X11, GNOME, KDE and Sway. Try each tool, time it, and write the result
+                  into this page. This decides between the driver and the libraries.
+                </li>
+                <li>
+                  <code>setup</code>: download, check, unpack and replace. <code>&#45;&#45;bundle</code> with <code>&#45;&#45;expected-sha256</code> installs
+                  your own copy, for offline machines and NixOS.
+                </li>
+                <li>The driver connection: start, first message, time limit, and a clear error when the child ends early.</li>
+                <li>The adapter for the ten tools, then <code>element</code> and <code>window</code> in the schemas and in Bay’s agent skill.</li>
+                <li><code>doctor</code> and <code>permissions</code> ask the driver instead of looking for PowerShell or xdotool.</li>
+                <li>The isolated Linux display.</li>
+              </ol>
+            </div>
+            <div>
+              <h4>Done when</h4>
+              <ul class="checks">
+                <li>
+                  A fake driver in the tests covers every tool, every refusal, a wrong hash, a cut-off download and a child that dies. It runs on all three
+                  systems.
+                </li>
+                <li>
+                  On Linux in CI, under a virtual X11 display: open a test app, click, type, press a shortcut, scroll, and read each result back from the app.
+                </li>
+                <li>By hand on Windows 11, GNOME and Sway: the same steps, plus a second monitor and 150% scaling.</li>
+                <li>Tools never report success the driver didn’t report. An unconfirmed action says it’s unconfirmed.</li>
+                <li>No connection leaves the machine after <code>setup</code>.</li>
+                <li>Removing the driver’s folder brings back the “run setup” answer.</li>
+              </ul>
+              <h4>Watch</h4>
+              <p>
+                <code>computer_action.success</code> by route and tool, with a new <code>desktop</code> field (Windows, X11, GNOME, KDE, Sway, other), and a new
+                <code>computer_setup</code> event with the outcome. Both need their What’s Sent line. No app names, window titles or text.
+              </p>
+            </div>
+          </div>
+        </section>
+      </section>
+
+      <section id="computer" aria-labelledby="comp-h">
+        <h2 id="comp-h">Computer use on Windows and Linux</h2>
+        <p>
+          <code>bay computer</code> lets a script or agent use apps outside Bay. It has ten tools. On Windows and Linux nine of them do nothing and still report
+          success or an empty list, and <code>screenshot</code> always fails. PR 3 makes them say so. PR 11 makes them work.
+        </p>
+        <h3>Which code to build on</h3>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th scope="col">Option</th>
+              <th scope="col">What Bay gets</th>
+              <th scope="col">What it costs</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-l="Option">
+                <b>Use Cua Driver</b> (recommended)<br /><a href="https://github.com/trycua/cua/tree/main/libs/cua-driver">trycua/cua</a>, MIT, Rust
+              </td>
+              <td data-l="What Bay gets">
+                All ten tools on Windows, X11, GNOME and Sway, tested by its makers against real apps. KDE and Hyprland are experimental. It refuses clearly
+                when it can’t act.
+              </td>
+              <td data-l="What it costs">
+                A separate program, 15 MB to download on Linux and 18 MB on Windows. It’s before 1.0 and changes often, so Bay has to pin one version.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Option">
+                <b>Build it from libraries</b><br /><a href="https://github.com/leexgone/uiautomation-rs">uiautomation</a>,
+                <a href="https://github.com/odilia-app/atspi">atspi</a>, <a href="https://github.com/nashaofu/xcap">xcap</a>,
+                <a href="https://github.com/enigo-rs/enigo">enigo</a>, <a href="https://github.com/bilelmoussaoui/ashpd">ashpd</a>, all MIT or Apache-2.0
+              </td>
+              <td data-l="What Bay gets">No extra download, and full control over each call.</td>
+              <td data-l="What it costs">
+                Bay would own every desktop’s quirks. Cua’s own Windows and Linux layers are about 36,500 and 111,600 lines. The released enigo can’t yet keep a
+                Wayland permission between runs.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Option"><b>Leave it unsupported</b></td>
+              <td data-l="What Bay gets">Honest errors, which PR 3 adds anyway.</td>
+              <td data-l="What it costs">Bay’s 1.9.0 and Linux 1.2.0 release notes already promise more than that.</td>
+            </tr>
+          </tbody>
+        </table>
+        <p>
+          Use Cua Driver on both systems, behind Bay’s own ten tools. Agents never see the driver’s names, so Bay can swap it later without breaking anyone. If
+          the trial in PR 11 fails on one system, build that system from the libraries and keep the driver for the other.
+        </p>
+        <h3>How it fits together</h3>
+        <ol>
+          <li>
+            <b><code>bay computer setup</code></b> downloads the pinned driver from its GitHub release, checks size and SHA-256 against values built into Bay,
+            unpacks it to a temporary folder and moves it into Bay’s data folder. Nothing is downloaded before someone runs this.
+          </li>
+          <li>
+            <b><code>bay computer mcp</code></b> starts the driver as a child process and talks to it over stdin and stdout. The two end together. There’s no
+            background service and no open port.
+          </li>
+          <li>
+            <b><code>bay computer call</code></b> does the same for one action. Element handles last only as long as that process, so work in several steps goes
+            through <code>mcp</code>.
+          </li>
+          <li>
+            <b>One adapter</b> in <code>crates/tools/bay-cli/src/computer</code> translates calls and replies. It’s plain data in, data out, the same on both
+            systems, and is tested without a desktop.
+          </li>
+        </ol>
+        <h3>The ten tools</h3>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th scope="col">Bay tool</th>
+              <th scope="col">Driver calls</th>
+              <th scope="col">What the adapter does</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-l="Bay tool"><code>list_apps</code></td>
+              <td data-l="Driver calls"><code>list_apps</code></td>
+              <td data-l="What the adapter does">Keeps running apps only. The driver also lists installed ones.</td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>list_windows</code></td>
+              <td data-l="Driver calls"><code>list_windows</code></td>
+              <td data-l="What the adapter does">Adds the window and process IDs, so a later call can name a window.</td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>accessibility_tree</code></td>
+              <td data-l="Driver calls"><code>list_windows</code>, <code>get_window_state</code></td>
+              <td data-l="What the adapter does">
+                Finds the named app’s window, or the front one, and asks for the tree without a picture. Each row carries an <code>element</code> handle.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>screenshot</code></td>
+              <td data-l="Driver calls"><code>get_desktop_state</code> or <code>get_window_state</code></td>
+              <td data-l="What the adapter does">
+                Writes the PNG to <code>out</code>. New: <code>window</code> captures one window. The driver only knows the primary display, so any other number
+                is an error.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>focus_app</code></td>
+              <td data-l="Driver calls"><code>list_windows</code>, <code>bring_to_front</code></td>
+              <td data-l="What the adapter does">Finds the window, brings it forward and checks that it’s in front.</td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>open_app</code></td>
+              <td data-l="Driver calls"><code>launch_app</code></td>
+              <td data-l="What the adapter does">Passes the name. The app opens without taking focus.</td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>click</code></td>
+              <td data-l="Driver calls"><code>click</code></td>
+              <td data-l="What the adapter does">
+                Accepts x and y, or an <code>element</code> from the tree. Sends button and count. Screen points need a screenshot in the same session, so it
+                takes one first if there is none.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>type_text</code></td>
+              <td data-l="Driver calls"><code>type_text</code></td>
+              <td data-l="What the adapter does">Types into the focused app, or into an <code>element</code>.</td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>press_key</code></td>
+              <td data-l="Driver calls"><code>press_key</code></td>
+              <td data-l="What the adapter does">
+                Splits <code>ctrl+shift+t</code> into a key and modifiers. <code>cmd</code> is refused with a hint to use <code>ctrl</code> or
+                <code>super</code>.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Bay tool"><code>scroll</code></td>
+              <td data-l="Driver calls"><code>scroll</code></td>
+              <td data-l="What the adapter does">Turns pixels into 1 to 50 steps and a direction. A negative <code>dy</code> scrolls down, as on macOS.</td>
+            </tr>
+          </tbody>
+        </table>
+        <h3>Where it works</h3>
+        <table class="grid">
+          <thead>
+            <tr>
+              <th scope="col">Desktop</th>
+              <th scope="col">State</th>
+              <th scope="col">What the person has to do</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-l="Desktop"><b>Windows 10 and 11</b></td>
+              <td data-l="State">Full. Apps running as administrator refuse input from Bay unless Bay runs that way too.</td>
+              <td data-l="What the person has to do">Run <code>bay computer setup</code>.</td>
+            </tr>
+            <tr>
+              <td data-l="Desktop"><b>Linux, X11</b></td>
+              <td data-l="State">Full. A few toolkits refuse background input and get focus instead.</td>
+              <td data-l="What the person has to do">
+                The same. It needs <code>at-spi2-core</code>, which only Bay’s Arch and Nix packages ask for today. PR 11 adds it to the others.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Desktop"><b>GNOME on Wayland</b></td>
+              <td data-l="State">Works, with the driver’s small Shell extension. Its makers tested GNOME 46.</td>
+              <td data-l="What the person has to do">
+                <code>setup &#45;&#45;desktop-helper</code>, sign out and in once, then allow Remote Interaction when GNOME asks.
+              </td>
+            </tr>
+            <tr>
+              <td data-l="Desktop"><b>Sway</b></td>
+              <td data-l="State">Works. Input goes to the focused window only.</td>
+              <td data-l="What the person has to do">The same as X11.</td>
+            </tr>
+            <tr>
+              <td data-l="Desktop"><b>KDE on Wayland</b></td>
+              <td data-l="State">Experimental, off until asked for.</td>
+              <td data-l="What the person has to do"><code>setup &#45;&#45;desktop-helper</code> turns on exact window capture.</td>
+            </tr>
+            <tr>
+              <td data-l="Desktop"><b>Hyprland and others</b></td>
+              <td data-l="State">Not promised. Often only apps that use X11 are reachable.</td>
+              <td data-l="What the person has to do"><code>doctor</code> says so.</td>
+            </tr>
+            <tr>
+              <td data-l="Desktop"><b>Snap and Flatpak</b></td>
+              <td data-l="State">No. Their sandbox keeps Bay away from other apps.</td>
+              <td data-l="What the person has to do">Use another Linux package. The command says which.</td>
+            </tr>
+          </tbody>
+        </table>
+        <div class="two">
+          <div>
+            <h4>Safety</h4>
+            <ul>
+              <li>Running <code>setup</code> is the consent. Until then every tool answers “run bay computer setup”.</li>
+              <li>
+                Bay writes a policy file that allows only the driver tools in the table above. Clipboard, recording, browser profiles and ending other apps stay
+                closed.
+              </li>
+              <li>
+                It always starts in the driver’s <code>standard</code> mode, which refuses to type into most password and permission prompts. Bay clears the
+                <code>CUA_</code> variables it inherits, except an administrator’s <code>CUA_DRIVER_MANAGED_POLICY_FILE</code>, and never passes the mode that
+                skips checks.
+              </li>
+              <li>
+                The driver sends its own usage data unless told not to. Bay always sets <code>DO_NOT_TRACK=1</code> and
+                <code>CUA_DRIVER_RS_TELEMETRY_ENABLED=false</code>, and a test watches for connections.
+              </li>
+              <li>Add the download to <a href="https://github.com/krishkalaria12/bay/blob/93b0613c9/docs/privacy.md">privacy.md</a>.</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Versions and licences</h4>
+            <ul>
+              <li>Start with 0.87.0 for x64. Bay moves to a newer version only on purpose, after the live checks pass again.</li>
+              <li>A script in <code>scripts/</code> updates the pin. It checks the release’s signature first, then writes version, sizes and hashes.</li>
+              <li>
+                <code>doctor</code> compares the installed version with the pin. <code>setup</code> replaces an old one and keeps it if the new one fails to
+                start.
+              </li>
+              <li>
+                Keep the driver’s <code>LICENSE</code> and <code>THIRD_PARTY_NOTICES.md</code> beside it. Both are missing from some archives, so use the
+                <code>-cli</code> ones.
+              </li>
+              <li>Never install the optional <code>cua-perception</code> add-on. It contains an AGPL-3.0 model. The driver works without it.</li>
+            </ul>
+          </div>
+        </div>
+        <h3>The isolated display on Linux</h3>
+        <p>
+          <code>bay computer display on</code> starts a service that no Bay package installs, so it always fails. PR 11 starts Sway without a screen through
+          <code>systemd-run &#45;&#45;user</code>, using a small config Bay writes itself, and points the driver at it. Sway stays optional: without it, the
+          command names the package to install.
+        </p>
+        <h3>macOS</h3>
+        <p>
+          macOS keeps its own code, repaired in PR 3. The “Bay Computer Helper” it looks for isn’t built or shipped anywhere, so that route goes. Cua Driver
+          also runs on macOS, but it brings its own app and its own two permissions. Look at that again once Windows and Linux work.
+        </p>
       </section>
 
       <section id="kept" aria-labelledby="kept-h">
@@ -16353,6 +16679,7 @@
             <ul>
               <li>Ship a nightly after each of PRs 1 to 5 and after PR 7.</li>
               <li>Cut a stable release after PR 5, and another with the new engine. Each needs green CI and a go-ahead.</li>
+              <li>PR 11 ships in a nightly of its own. It joins a stable release once the live checks pass on Windows, X11 and GNOME.</li>
               <li>Let PRs 9 and 10 run in nightlies for a few days before a stable release.</li>
               <li>To undo: revert the one commit. PR 1 changes no file formats, so an older version can still read everything.</li>
             </ul>
@@ -16374,6 +16701,15 @@
             >. Search by name if the code has moved.
           </li>
           <li>Some checks need real hardware: Windows updates and pickers, voice search on an iPhone, background video on Android.</li>
+          <li>
+            Cua Driver hasn’t been run for this plan. The facts about it come from its documentation, source and 0.87.0 release files. The trial in PR 11 comes
+            first for that reason.
+          </li>
+          <li>
+            Bay’s first version of computer use has no second display, no Hyprland promise and no Snap or Flatpak support. On GNOME and KDE, each
+            <code>bay computer call</code> may ask for permission again, because the permission belongs to one running process.
+          </li>
+          <li>The driver can’t recognise GNOME’s built-in password dialog, or prompts drawn above the desktop on Wayland, so it may type into them.</li>
           <li>Freed lines are counted once each, after subtracting the code written back. New tests aren’t counted.</li>
         </ul>
       </section>
