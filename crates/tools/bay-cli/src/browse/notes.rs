@@ -2,6 +2,7 @@
 //! top of `bay browse snapshot` and manageable via `bay notes`.
 
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Subcommand};
@@ -102,6 +103,40 @@ pub fn write_note(
     Ok(path)
 }
 
+/// Adds `text` to the note at `path` on a line of its own, leaving what's there as it is. A note that can't be read is
+/// an error.
+fn append_note(data_dir: Option<&str>, path: &Path, text: &str) -> Result<(), String> {
+    let existing = match fs::read_to_string(path) {
+        Ok(existing) => existing,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => String::new(),
+        Err(e) => return Err(format!("couldn't read {}: {e}", path.display())),
+    };
+    let gap = !existing.is_empty() && !existing.ends_with('\n');
+    let size = existing.len() + usize::from(gap) + text.len();
+    if size > MAX_NOTE_BYTES {
+        return Err(format!(
+            "note exceeds the {MAX_NOTE_BYTES}-byte limit ({size} bytes)"
+        ));
+    }
+    ensure_private_dir(&notes_dir(data_dir))?;
+    let mut options = fs::OpenOptions::new();
+    options.append(true).create(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    let added = if gap {
+        format!("\n{text}")
+    } else {
+        text.to_owned()
+    };
+    options
+        .open(path)
+        .and_then(|mut note| note.write_all(added.as_bytes()))
+        .map_err(|e| format!("couldn't write note: {e}"))
+}
+
 fn ensure_private_dir(dir: &Path) -> Result<(), String> {
     fs::create_dir_all(dir).map_err(|e| format!("couldn't create {}: {e}", dir.display()))?;
     #[cfg(unix)]
@@ -198,15 +233,10 @@ pub fn run_notes(args: NotesArgs) -> i32 {
                 Ok(p) => p,
                 Err(e) => return fail(2, &format!("bay notes append: {e}")).status,
             };
-            let mut existing = fs::read_to_string(&path).unwrap_or_default();
-            if !existing.is_empty() && !existing.ends_with('\n') {
-                existing.push('\n');
-            }
-            existing.push_str(&text);
-            match write_note(dd, &host, &existing) {
-                Ok(p) => {
+            match append_note(dd, &path, &text) {
+                Ok(()) => {
                     if args.json {
-                        say(&json!({ "saved": true, "path": p.to_string_lossy() }).to_string());
+                        say(&json!({ "saved": true, "path": path.to_string_lossy() }).to_string());
                     } else {
                         say(&format!("Updated note for {host}"));
                     }
@@ -231,5 +261,26 @@ pub fn run_notes(args: NotesArgs) -> i32 {
             }
             0
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn appending_keeps_the_note_and_refuses_one_it_cant_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().to_str();
+        let path = note_path(data, "site.test").unwrap();
+        append_note(data, &path, "one").unwrap();
+        append_note(data, &path, "two").unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one\ntwo");
+        assert!(append_note(data, &path, &"x".repeat(MAX_NOTE_BYTES)).is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"one\ntwo");
+
+        fs::write(&path, b"caf\xe9").unwrap();
+        assert!(append_note(data, &path, "more").is_err());
+        assert_eq!(fs::read(&path).unwrap(), b"caf\xe9");
     }
 }
