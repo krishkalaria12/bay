@@ -386,18 +386,28 @@ impl BrowserWindow {
         crate::ask::follow(self, window, cx);
         self.follow_closed_find(window, cx);
         // What a menu or command asked of this window's sidebar: a rename, or the keyboard.
-        let (rename, focus) = self.shell.update(cx, |shell, _| {
+        let (rename, focus, expand) = self.shell.update(cx, |shell, _| {
             let rename = shell
                 .rename_request
                 .take_if(|(w, _)| *w == self.id)
                 .map(|(_, key)| key);
             let focus = shell
                 .focus_sidebar_request
-                .take_if(|w| *w == self.id)
+                .take_if(|(w, _)| *w == self.id)
+                .map(|(_, direction)| direction);
+            let expand = shell
+                .expand_tab_search
+                .take_if(|id| *id == self.id)
                 .is_some();
-            (rename, focus)
+            (rename, focus, expand)
         });
-        if focus {
+        if expand {
+            self.command_bar.update(cx, |bar, cx| bar.expand_tabs(cx));
+        }
+        if let Some(direction) = focus {
+            if let Some(reverse) = direction {
+                return self.cycle_region(reverse, window, cx);
+            }
             self.focus_tabs(window, cx);
         }
         let switch = self.shell.update(cx, |shell, _| {
@@ -761,6 +771,71 @@ impl BrowserWindow {
         }
     }
 
+    /// The page panes in layout order, followed by the address field and tab list.
+    fn cycle_region(&mut self, reverse: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let b = &self.shell.read(cx).store;
+        let active = b.active_tab_id(&self.id, None);
+        let split = active.as_deref().and_then(|id| b.split_of(id));
+        let pages = split.map_or(1, |s| s.tab_ids.len().max(1));
+        let current = if b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open) {
+            pages
+        } else if self.sidebar_focus.contains_focused(window, cx)
+            || self.strip_focus.contains_focused(window, cx)
+        {
+            pages + 1
+        } else {
+            split
+                .and_then(|s| s.tab_ids.iter().position(|id| Some(id) == active.as_ref()))
+                .unwrap_or(0)
+        };
+        let next = bay_runtime::desktop_shortcuts::adjacent_region(current, pages, reverse);
+        if crate::telemetry::sharing() && crate::feature_metrics::counted(b, &self.id) {
+            crate::diagnostics::hit("focus_region_cycle");
+        }
+        self.sidebar.keyboard_row = None;
+        if next == pages + 1 {
+            let top = b.windows.get(&self.id).is_some_and(|w| {
+                w.tab_layout.as_deref().or(b.settings.str("tabLayout")) == Some("top")
+            });
+            self.bar_was_open = false;
+            self.shell.update(cx, |shell, cx| {
+                shell.store.close_panel(&self.id);
+                shell.changed(cx);
+            });
+            window.focus(
+                if top {
+                    &self.strip_focus
+                } else {
+                    &self.sidebar_focus
+                },
+                cx,
+            );
+            cx.notify();
+        } else if next == pages {
+            let url = active
+                .as_ref()
+                .and_then(|id| b.tabs.get(id))
+                .map(|t| t.url.clone())
+                .unwrap_or_default();
+            self.shell.update(cx, |shell, cx| {
+                shell.store.open_panel(&self.id, &url);
+                shell.changed(cx);
+            });
+        } else {
+            let target = split.and_then(|s| s.tab_ids.get(next)).cloned();
+            self.shell.update(cx, |shell, cx| {
+                shell.store.close_panel(&self.id);
+                if let Some(id) = target.filter(|id| Some(id) != active.as_ref()) {
+                    shell.store.activate(&id, Some(&self.id));
+                }
+                shell.changed(cx);
+            });
+            self.bar_was_open = false;
+            self.focused_tab = self.shell.read(cx).store.active_tab_id(&self.id, None);
+            window.focus(&self.focus_handle_for_page(cx), cx);
+        }
+    }
+
     /// Focus Sidebar: the keyboard goes to the tabs, down the side or across the top, which show if they're hidden.
     fn focus_tabs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let b = &self.shell.read(cx).store;
@@ -1112,8 +1187,11 @@ impl Render for BrowserWindow {
             self.motion.page_width = f32::from(window.viewport_size().width);
         }
         let right = b.settings.str("sidebarPosition") == Some("right") && !tab_layout_top;
-        let w_sidebar_open = w.sidebar_open;
-        let sidebar_open = w.sidebar_open && !fullscreen_page && !tab_layout_top;
+        // Keyboard-only reveal never writes the saved auto-hide preference.
+        let w_sidebar_open = w.sidebar_open
+            || self.sidebar_focus.contains_focused(window, cx)
+            || self.strip_focus.contains_focused(window, cx);
+        let sidebar_open = w_sidebar_open && !fullscreen_page && !tab_layout_top;
         let address_in_sidebar = b.settings.str("addressBar") == Some("sidebar") && !tab_layout_top;
         let panel_open = b.window_ui.get(&self.id).is_some_and(|ui| ui.panel.open);
         let small = w.is_small();
@@ -1239,7 +1317,7 @@ impl Render for BrowserWindow {
             width: (f32::from(viewport.width) - slot - end - panel_room - docks.width).max(0.),
             height: (f32::from(viewport.height) - top - bottom - docks.height).max(0.),
             tab_layout_top,
-            sidebar_open: w.sidebar_open,
+            sidebar_open: w_sidebar_open,
             sidebar_right: right,
             address_in_sidebar,
             small,

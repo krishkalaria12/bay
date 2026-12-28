@@ -819,13 +819,24 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "toggleKeepOnTop" => shell.toggle_keep_on_top(&window_id),
-        "focusSidebar" => shell.focus_sidebar_request = Some(window_id.clone()),
+        "focusSidebar" => {
+            let reverse = match arg {
+                Some("previousRegion") => Some(true),
+                Some("nextRegion") => Some(false),
+                _ => None,
+            };
+            shell.focus_sidebar_request = Some((window_id.clone(), reverse));
+        }
         "renameTab" => {
             if let Some(t) = &tab {
                 shell.rename_request = Some((window_id.clone(), format!("t:{}", t.id)));
             }
         }
         "newSpace" => shell.edit_space = Some((window_id.clone(), String::new(), false)),
+        "searchTabs" if b.window_ui.get(&window_id).is_some_and(|ui| ui.panel.open) => {
+            // Keep the existing panel and its new-tab group destination intact.
+            shell.expand_tab_search = Some(window_id.clone());
+        }
         "searchTabs" => b.open_search_tabs(&window_id),
         "tabSwitcher" => {
             shell.switcher_request = Some((window_id.clone(), arg == Some("backward")))

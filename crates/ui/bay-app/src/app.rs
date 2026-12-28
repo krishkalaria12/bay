@@ -572,7 +572,8 @@ pub struct Shell {
     /// Window that requested the All Spaces overview.
     pub overview_request: Option<String>,
     /// A window ⌘. gave the sidebar to, for it to take the keyboard.
-    pub focus_sidebar_request: Option<String>,
+    pub focus_sidebar_request: Option<(String, Option<bool>)>,
+    pub expand_tab_search: Option<String>,
     /// A row a menu asked to rename, for its window to start: (window, row key).
     pub rename_request: Option<(String, String)>,
     /// The space panel a window shows: (window, space, at its look); an empty space makes a new one.
@@ -641,6 +642,7 @@ impl Shell {
             rename_request: None,
             overview_request: None,
             focus_sidebar_request: None,
+            expand_tab_search: None,
             switcher_request: None,
             lifecycle: bay_runtime::lifecycle::Lifecycle::default(),
             media: Default::default(),

@@ -709,13 +709,13 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
         }
         Some("menu") => {
             let space = s("space").unwrap_or_else(|| "default".into());
-            let devices = handle
-                .ui()
-                .remote_tabs
-                .get(&space)
-                .cloned()
-                .unwrap_or_default();
-            let menu = bay_sync_engine::ui::synced_devices_menu(&devices);
+            let menu = shell
+                .read(cx)
+                .store
+                .windows
+                .values()
+                .find(|w| w.space_id == space && !w.incognito)
+                .and_then(|w| menu::for_window(shell, &w.id, cx));
             return Ok(menu.map_or(Value::Null, |m| menu_json(&m)));
         }
         Some(other) => return Err(format!("unknown sync step {other}")),
@@ -724,12 +724,12 @@ pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value
 }
 
 #[cfg(feature = "harness")]
-fn menu_json(line: &bay_sync_engine::ui::MenuLine) -> Value {
+fn menu_json(line: &bay_widgets::MenuItem) -> Value {
     json!({
         "id": line.id,
         "title": line.title,
         "enabled": line.enabled,
-        "children": line.children.iter().map(menu_json).collect::<Vec<_>>(),
+        "children": line.children.iter().flatten().map(menu_json).collect::<Vec<_>>(),
     })
 }
 

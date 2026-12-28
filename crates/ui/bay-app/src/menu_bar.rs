@@ -418,6 +418,7 @@ impl BarState {
                         cfg!(target_os = "linux"),
                         dynamic.small,
                     );
+                    install_focus_cycle(&mut items);
                     install_pins(&mut items, &dynamic.pins);
                     self.ids = command_ids(&items);
                     self.states.clear();
@@ -1190,6 +1191,31 @@ pub(crate) fn pin_key_taken(b: &Browser, combo: &Combo) -> Option<String> {
     taken(&items, &chord)
 }
 
+/// Route only the installed F6 accelerators, leaving the editable command IDs and
+/// alternate split shortcuts intact.
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+fn install_focus_cycle(items: &mut [MenuItem]) {
+    for item in items {
+        if let Some(children) = &mut item.children {
+            install_focus_cycle(children);
+        }
+        if item.key != "\u{F709}" {
+            continue;
+        }
+        match item.id.as_deref() {
+            Some("focusNextPane") if item.modifiers.is_empty() => {
+                item.id = Some("focusSidebar|nextRegion".into());
+                item.title = "Focus Next Region".into();
+            }
+            Some("focusPreviousPane") if item.modifiers == ["shift"] => {
+                item.id = Some("focusSidebar|previousRegion".into());
+                item.title = "Focus Previous Region".into();
+            }
+            _ => {}
+        }
+    }
+}
+
 fn install_pins(items: &mut [MenuItem], bindings: &[(String, Combo)]) {
     for (id, combo) in bindings {
         if taken(items, &combo_id(combo)).is_some() {
@@ -1471,21 +1497,6 @@ fn native_items(
                 continue;
             }
             if let Some(combo) = keys.get_mut(&name).and_then(VecDeque::pop_front) {
-                // Route only the resolved F6 bindings through the whole window. Other pane
-                // accelerators, including overrides, keep their split-only behavior.
-                if combo.key == "\u{F709}" {
-                    match name.as_str() {
-                        "focusNextPane" if combo.modifiers.is_empty() => {
-                            item.id = Some("focusSidebar|nextRegion".into());
-                            item.title = "Focus Next Region".into();
-                        }
-                        "focusPreviousPane" if combo.modifiers == ["shift"] => {
-                            item.id = Some("focusSidebar|previousRegion".into());
-                            item.title = "Focus Previous Region".into();
-                        }
-                        _ => {}
-                    }
-                }
                 item.key = combo.key;
                 item.modifiers = combo.modifiers;
             }
@@ -1701,7 +1712,8 @@ mod tests {
         let mut b = Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms);
         b.create_window(Default::default());
         let work = b.create_space("Work", None, None, None, None);
-        let items = native_items(bar(&Dynamic::of(&b, &mut None)), None, false, false);
+        let mut items = native_items(bar(&Dynamic::of(&b, &mut None)), None, false, false);
+        install_focus_cycle(&mut items);
         let mut all = Vec::new();
         leaves(&items, &mut all);
         let keys = |id: &str| -> Vec<(bool, String, Vec<String>)> {

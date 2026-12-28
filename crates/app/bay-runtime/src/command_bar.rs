@@ -1,5 +1,6 @@
 //! Command bar suggestions, row ordering, destinations and remote request lifetimes.
 
+pub mod handoff;
 pub mod lines;
 pub mod presentation;
 
@@ -36,15 +37,82 @@ impl Disposition {
     }
 }
 
+fn searchable_tab(b: &Browser, from: &str, tab: &bay_state::model::Tab) -> bool {
+    let Some(source) = b.windows.get(from) else {
+        return false;
+    };
+    if tab.peek_of.is_some() {
+        return false;
+    }
+    if source.incognito || source.is_small() {
+        return tab.window_id == from && tab.space_id == source.space_id;
+    }
+    // A sleeping tab can have no owner until it is shown.
+    !bay_state::store::is_incognito_space(&tab.space_id)
+        && b.windows
+            .get(&tab.window_id)
+            .is_none_or(|w| !w.incognito && !w.is_small())
+}
+
+/// Rank before paging. The tab map contains each identity once, even for shared Spaces.
+pub fn matching_tabs<'a>(
+    b: &'a Browser,
+    window: &str,
+    query: &str,
+) -> Vec<&'a bay_state::model::Tab> {
+    use bay_core::input::suggest::fold_for_match;
+    let folded = fold_for_match(query);
+    let words: Vec<_> = folded.split_whitespace().collect();
+    let mut matches = Vec::new();
+    for tab in b.tabs.values() {
+        if !searchable_tab(b, window, tab) {
+            continue;
+        }
+        let mut score = 0;
+        if !words.is_empty() {
+            let title = fold_for_match(&crate::library::lists::tab_title(tab));
+            let original = fold_for_match(&tab.title);
+            let address = fold_for_match(&tab.url);
+            if !words.iter().all(|word| {
+                title.contains(word) || original.contains(word) || address.contains(word)
+            }) {
+                continue;
+            }
+            score = if title == folded || original == folded {
+                3
+            } else if title.starts_with(&folded) || original.starts_with(&folded) {
+                2
+            } else if words
+                .iter()
+                .all(|word| title.contains(word) || original.contains(word))
+            {
+                1
+            } else {
+                0
+            };
+        }
+        matches.push((score, tab));
+    }
+    matches.sort_by(|(a, left), (b, right)| {
+        b.cmp(a)
+            .then_with(|| right.last_active_at.0.total_cmp(&left.last_active_at.0))
+            .then_with(|| left.id.cmp(&right.id))
+    });
+    matches.into_iter().map(|(_, tab)| tab).collect()
+}
+
 /// Activate the existing page in its owning window, waking it if necessary.
 pub fn switch_to_tab(b: &mut Browser, window: &str, target: &str) -> bool {
-    b.close_panel(window);
     let Some(tab) = b.tabs.get(target) else {
         return false;
     };
     let Some(owner) = b.window_for(tab, Some(&tab.window_id)) else {
         return false;
     };
+    if !searchable_tab(b, window, tab) {
+        return false;
+    }
+    b.close_panel(window);
     b.activate(target, Some(&owner));
     b.set_focused_window(&owner);
     b.active_tab_id_ref(&owner, None) == Some(target)
@@ -289,7 +357,9 @@ pub fn same_destination(
         ) => {
             at == bt
                 && ac == bc
-                && (a == b
+                && (at.is_some()
+                    || ac.is_some()
+                    || a == b
                     || source.is_some_and(|s| {
                         s.search_key(a)
                             .is_some_and(|key| Some(key) == s.search_key(b))
@@ -525,6 +595,8 @@ impl CommandBarSource {
                 tab_id: Some(id), ..
             } => !self.suggestions.tabs.iter().any(|tab| tab.id == *id),
             Suggestion::Page { .. } => cleared,
+            // Synced tabs are rebuilt in their own section from the latest device snapshot.
+            Suggestion::Result { .. } => true,
             Suggestion::Create { id, .. } => id.starts_with(ACTION),
             _ => false,
         };
@@ -579,7 +651,7 @@ pub fn suggestion_source(b: &Browser, window_id: &str) -> CommandBarSource {
     let tabs = b
         .tabs
         .values()
-        .filter(|t| t.space_id == space && t.peek_of.is_none())
+        .filter(|t| t.space_id == space && searchable_tab(b, window_id, t))
         .map(|t| SuggestTab {
             id: t.id.clone(),
             url: t.url.clone(),
@@ -936,6 +1008,61 @@ mod tests {
                 .history
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn tab_search_folds_all_fields_across_windows_and_excludes_private_tabs() {
+        let mut b = Browser::new(|raw, _| raw.to_owned(), crate::clock::now_ms);
+        let first = b.create_window(CreateWindow::default());
+        let second = b.create_window(CreateWindow::default());
+        let private = b.create_window(CreateWindow {
+            incognito: true,
+            ..Default::default()
+        });
+        let spaces = [
+            b.windows[&first].space_id.clone(),
+            b.create_space("Work", None, None, None, None),
+            b.create_space("Study", None, None, None, None),
+        ];
+        for i in 0..81 {
+            let window = if i == 80 {
+                &private
+            } else if i % 2 == 0 {
+                &first
+            } else {
+                &second
+            };
+            let id = b
+                .new_tab(
+                    window,
+                    bay_state::store::NewTab {
+                        url: Some(format!("https://example.org/{i}")),
+                        space_id: Some(spaces[i % 3].clone()),
+                        background: true,
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let tab = &mut b.tabs[&id];
+            tab.title = "Cafe\u{301} 東京".into();
+            tab.custom_title = Some("Résumé 🦊".into());
+            tab.last_active_at.0 = i as f64;
+            if i == 0 {
+                tab.window_id.clear();
+            }
+        }
+        let query = "CAFE 東京 resume 🦊 example";
+        let found = matching_tabs(&b, &first, query);
+        assert_eq!(found.len(), 80);
+        assert_eq!(found[40].last_active_at.0, 39.);
+        assert_eq!(found[79].last_active_at.0, 0.);
+        let target = found[0].id.clone();
+        let hidden = matching_tabs(&b, &private, query);
+        assert_eq!(hidden.len(), 1);
+        let secret = hidden[0].id.clone();
+        assert!(!switch_to_tab(&mut b, &first, &secret));
+        assert!(switch_to_tab(&mut b, &first, &target));
+        assert_eq!(b.active_tab_id_ref(&second, None), Some(target.as_str()));
     }
 
     #[test]
@@ -1340,6 +1467,18 @@ mod tests {
     }
 
     #[test]
+    fn tab_identity_survives_navigation_but_never_transfers_to_a_duplicate_url() {
+        let selected = page("https://one.example/", Some("one"));
+        let duplicate = page("https://one.example/", Some("two"));
+        let moved = page("https://two.example/", Some("one"));
+        assert_eq!(
+            kept_row(&[duplicate.clone(), moved], Some(&selected), None),
+            Some(1)
+        );
+        assert_eq!(kept_row(&[duplicate], Some(&selected), None), None);
+    }
+
+    #[test]
     fn late_rows_keep_what_return_opens() {
         let source = CommandBarSource::default();
         let typed = search_row("rust", "one.example", false);
@@ -1409,5 +1548,12 @@ mod tests {
         });
         assert!(!kept(&action, &[], false));
         assert!(kept(&action, std::slice::from_ref(&action), false));
+        let remote = Suggestion::Result {
+            title: "Reader".into(),
+            detail: "Laptop".into(),
+            image: None,
+            url: "https://reader.example/".into(),
+        };
+        assert!(!kept(&remote, &[], false), "a removed peer stays gone");
     }
 }

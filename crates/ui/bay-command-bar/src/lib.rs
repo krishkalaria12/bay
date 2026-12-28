@@ -32,6 +32,12 @@ use std::rc::Rc;
 pub type Host = Rc<dyn CommandBarHost>;
 
 /// Only the kind and position of a choice cross the diagnostics boundary.
+pub enum TabSearchEvent {
+    Expanded,
+    ShowMore,
+    StaleTarget,
+}
+
 pub enum RowKind {
     Page,
     History,
@@ -53,13 +59,24 @@ pub enum RowKind {
 pub trait CommandBarHost: AppHost {
     fn query_timing(&self, started: bool);
     fn sync_revision(&self) -> u64;
+    fn synced_start(
+        &self,
+        window: &str,
+        cx: &App,
+    ) -> Option<(Vec<bay_core::sync::tab_search::SyncedTabMatch>, bool)>;
+    fn show_devices(&self, window_id: &str, window: &Window, cx: &mut App);
     fn synced_tabs(
         &self,
         window: &str,
         query: &str,
         cx: &App,
     ) -> Vec<bay_core::sync::tab_search::SyncedTabMatch>;
-    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App);
+    fn synced_tab_opened(
+        &self,
+        tab: &str,
+        outcome: bay_runtime::command_bar::handoff::Outcome,
+        cx: &App,
+    );
     fn discovered_scope(
         &self,
         window: &str,
@@ -70,6 +87,7 @@ pub trait CommandBarHost: AppHost {
     fn site_search_used(&self, window: &str, cx: &App);
     fn completion_opened(&self);
     fn completion_rejected(&self);
+    fn tab_search_event(&self, window: &str, event: TabSearchEvent, cx: &App);
     fn row_chosen(&self, kind: RowKind, rank: usize);
     fn history_search_opened(&self);
     fn new_tab_panel_switched(&self);
@@ -93,6 +111,7 @@ pub trait CommandBarHost: AppHost {
 mod draw;
 mod network;
 mod synced;
+pub use synced::handoff_actions;
 mod view;
 
 use bay_core::input::url::host_of;
@@ -160,6 +179,20 @@ fn key_bindings(macos: bool) -> Vec<KeyBinding> {
     keys
 }
 
+const TAB_BATCH: usize = 40;
+
+struct PreviousSearch {
+    typed: String,
+    edited: bool,
+    keyboard: bool,
+    completion: String,
+    suppress_completion: bool,
+    selected: Option<Suggestion>,
+    text: String,
+    selection: (std::ops::Range<usize>, bool),
+    scope: Option<SearchScope>,
+}
+
 pub struct CommandBar {
     host: Host,
     window_id: String,
@@ -168,7 +201,9 @@ pub struct CommandBar {
     /// The panel session the bar shows; a new one starts it over.
     session: Option<String>,
     new_tab: bool,
-    /// Search Tabs (⇧⌘A): the rows are the window's tabs, nothing else.
+    previous_search: Option<PreviousSearch>,
+    tab_limit: usize,
+    missing_target: bool,
     search_tabs: bool,
     initial: String,
     /// What the person typed (the field also shows the completion after it).
@@ -250,6 +285,9 @@ impl CommandBar {
             session: None,
             new_tab: false,
             search_tabs: false,
+            previous_search: None,
+            tab_limit: TAB_BATCH,
+            missing_target: false,
             initial: String::new(),
             typed: String::new(),
             edited: false,
@@ -309,14 +347,20 @@ impl CommandBar {
             if requests_changed
                 || self.history_cleared(cx)
                 || (self.sync_revision != self.host.sync_revision()
-                    && (self.search_tabs || self.edited)
                     && self.scope.is_none()
-                    && !self.typed.trim().is_empty())
+                    && (!self.page_context || self.search_tabs || self.edited))
             {
                 self.refresh(cx);
             }
             return;
         }
+        self.previous_search = None;
+        if panel.mode.as_deref() == Some("searchTabs") {
+            self.host
+                .tab_search_event(&self.window_id, TabSearchEvent::Expanded, cx);
+        }
+        self.available_actions.clear();
+        self.tab_limit = TAB_BATCH;
         self.addons = None;
         self.height = BarHeight::default();
         self.drawn.opened += 1;
@@ -374,7 +418,7 @@ impl CommandBar {
         let on_page = !self.new_tab
             && !self.initial.is_empty()
             && tab.is_some_and(|t| !t.url.is_empty() && t.url == self.initial);
-        self.page_context = on_page && !self.edited;
+        self.page_context = on_page && (!self.edited || self.typed.trim().is_empty());
         let sections = match tab.filter(|_| self.page_context) {
             Some(t) => current_page_actions(&t.url, &bay_runtime::library::lists::tab_title(t)),
             None => {
@@ -426,8 +470,73 @@ impl CommandBar {
                 (section.title, count)
             })
             .collect();
+        self.append_tab_search(cx);
+        if !self.page_context {
+            self.append_devices(cx);
+        }
         self.completion.clear();
         cx.notify();
+    }
+
+    fn append_tab_search(&mut self, cx: &App) {
+        if self.actions.iter().any(|a| a.id == "searchTabs") {
+            return;
+        }
+        let action = self
+            .available_actions
+            .iter()
+            .find(|a| a.id == "searchTabs")
+            .cloned()
+            .or_else(|| {
+                bar_actions(self.host.store(cx), &self.window_id, false, |id| {
+                    id == "searchTabs"
+                })
+                .into_iter()
+                .find(|a| a.id == "searchTabs")
+            });
+        if let Some(mut action) = action {
+            action.title = if self.regular_window(cx) {
+                "Search open tabs across Spaces"
+            } else {
+                "Search tabs in this private window"
+            }
+            .into();
+            self.items.push(action_row(&action));
+            self.hosts.push(None);
+            self.actions.push(action);
+            self.sections.push((None, 1));
+        }
+    }
+
+    pub fn expand_tabs(&mut self, cx: &mut Context<Self>) {
+        if self.search_tabs || !self.is_open(cx) {
+            return;
+        }
+        let field = self.field.read(cx);
+        self.host
+            .tab_search_event(&self.window_id, TabSearchEvent::Expanded, cx);
+        self.previous_search = Some(PreviousSearch {
+            typed: self.typed.clone(),
+            edited: self.edited,
+            keyboard: self.keyboard_selection,
+            completion: self.completion.clone(),
+            suppress_completion: self.suppress_completion,
+            selected: self.current_row(),
+            text: field.text().to_owned(),
+            selection: field.selection(),
+            scope: self.scope.take(),
+        });
+        if !self.edited {
+            self.typed.clear();
+        }
+        self.edited = true;
+        self.page_context = false;
+        self.search_tabs = true;
+        self.keyboard_selection = false;
+        self.tab_limit = TAB_BATCH;
+        self.show_typed(cx);
+        self.scroll.set_offset(Default::default());
+        self.refresh_typed(cx);
     }
 
     /// The rows as one untitled section, nothing beside them but their own.
@@ -454,6 +563,7 @@ impl CommandBar {
         // Deleting just the selected suffix leaves the original prefix unchanged.
         self.suppress_completion = text.len() <= self.typed.len() || !text.starts_with(&self.typed);
         self.typed = text;
+        self.tab_limit = TAB_BATCH;
         self.scroll.set_offset(Default::default());
         self.edited = true;
         self.selected = Some(0);
@@ -479,6 +589,7 @@ impl CommandBar {
     fn suggestions_allowed(&self, cx: &App) -> bool {
         let b = self.host.store(cx);
         self.is_open(cx)
+            && !self.search_tabs
             && self.regular_window(cx)
             && b.settings
                 .value("searchSuggestions")
@@ -488,6 +599,7 @@ impl CommandBar {
 
     /// The rows for what the person just typed or chose to search.
     fn refresh_typed(&mut self, cx: &mut Context<Self>) {
+        self.missing_target = false;
         self.settle_rows();
         self.refresh_rows(false, cx);
     }
@@ -684,15 +796,10 @@ impl CommandBar {
                 .insert(result.items.len().min(1), Suggestion::Scope { scope });
         }
         let mut rows = source.with_commands(result, lead.as_ref(), &after);
-        self.synced_tabs = self.host.synced_tabs(&self.window_id, &query, cx);
         if late {
             let kept = |row: &Suggestion| source.still_offered(row, &rows.items, cleared);
             let first = self.items.first().and_then(kept);
-            // Another device's tab is listed in its own section while that device has it.
-            let local = selected
-                .as_ref()
-                .filter(|row| self.synced_row(row).is_none())
-                .and_then(kept);
+            let local = selected.as_ref().and_then(kept);
             source.preserve_rows(&mut rows.items, first.as_ref(), local.as_ref());
             if first.is_none() {
                 self.completion.clear();
@@ -707,8 +814,12 @@ impl CommandBar {
         }
         self.items = rows.items;
         self.one_section();
-        self.add_synced_tabs(cx);
         self.actions = lead.into_iter().chain(after).collect();
+        self.append_tab_search(cx);
+        if self.regular_window(cx) {
+            self.synced_tabs = self.host.synced_tabs(&self.window_id, &query, cx);
+            self.add_synced_tabs(cx);
+        }
         if late {
             self.keep_selection(selected, cx);
         } else {
@@ -763,6 +874,15 @@ impl CommandBar {
         self.show_completion(cx);
     }
 
+    fn mark_stale_target(&mut self, cx: &App) {
+        if !self.missing_target {
+            self.host
+                .tab_search_event(&self.window_id, TabSearchEvent::StaleTarget, cx);
+        }
+        self.missing_target = true;
+        self.selected = None;
+    }
+
     /// The selection after rows changed that nobody typed for. A row that's gone leaves the typed words, never the row
     /// that took its place.
     fn keep_selection(&mut self, selected: Option<Suggestion>, cx: &mut Context<Self>) {
@@ -771,7 +891,17 @@ impl CommandBar {
             return;
         }
         self.keyboard_selection = false;
-        if !self.search_tabs {
+        if matches!(
+            selected,
+            Some(
+                Suggestion::Page {
+                    tab_id: Some(_),
+                    ..
+                } | Suggestion::Result { .. }
+            )
+        ) {
+            self.mark_stale_target(cx);
+        } else if !self.search_tabs && !self.missing_target {
             self.selected = typed_row(&self.items);
         }
         if self.field.read(cx).text() != self.typed {
@@ -790,21 +920,44 @@ impl CommandBar {
     /// Search Tabs' rows: matching tabs, other devices' after them, or a search of the web when there are none. `kept`
     /// is the row Return leads to when only the rows changed; it stays while it leads somewhere.
     fn show_tabs(&mut self, query: &str, kept: Option<&Suggestion>, cx: &App) {
-        if !query.is_empty() {
+        if !query.is_empty() && self.regular_window(cx) {
             self.synced_tabs = self.host.synced_tabs(&self.window_id, query, cx);
         }
-        let mut rows = self.tab_rows(query, cx);
-        if let Some(row) = kept
-            && kept_row(&rows, kept, None).is_none()
-            && match row {
-                Suggestion::Page {
-                    tab_id: Some(id), ..
-                } => self.host.store(cx).tabs.contains_key(id),
-                Suggestion::Result { .. } => self.synced_row(row).is_none(),
-                _ => false,
-            }
+        self.actions.clear();
+        let tabs =
+            bay_runtime::command_bar::matching_tabs(self.host.store(cx), &self.window_id, query);
+        if let Some(Suggestion::Page {
+            tab_id: Some(id), ..
+        }) = kept
+            && let Some(index) = tabs.iter().position(|t| t.id == *id)
         {
-            rows.push(row.clone());
+            self.tab_limit = self.tab_limit.max(index + 1);
+        }
+        let remaining = tabs.len().saturating_sub(self.tab_limit);
+        let mut rows: Vec<_> = tabs
+            .into_iter()
+            .take(self.tab_limit)
+            .map(|t| Suggestion::Page {
+                url: t.url.clone(),
+                title: bay_runtime::library::lists::tab_title(t),
+                favicon: t.favicon.clone(),
+                tab_id: Some(t.id.clone()),
+                cleaned_id: None,
+                bookmarked: false,
+                visited: false,
+                location: None,
+            })
+            .collect();
+        if remaining > 0 {
+            let more = BarAction {
+                id: "moreOpenTabs".into(),
+                title: format!("Show more ({remaining} remaining)"),
+                icon: "chevron.down".into(),
+                hint: None,
+                keywords: Vec::new(),
+            };
+            rows.push(action_row(&more));
+            self.actions.push(more);
         }
         let chosen = matches!(kept, Some(Suggestion::Search { .. }));
         if offers_web_search(query, rows.len(), self.synced_tabs.len(), chosen) {
@@ -834,73 +987,6 @@ impl CommandBar {
             Suggestion::Search { query, .. } if self.search_tabs => web_search_title(query),
             _ => title_of(row),
         }
-    }
-
-    /// Search Tabs' rows: the window's tabs (every space's, a private window's own), most recent first, those whose
-    /// name or address holds every word typed.
-    fn tab_rows(&self, query: &str, cx: &App) -> Vec<Suggestion> {
-        let b = self.host.store(cx);
-        let words: Vec<String> = query
-            .to_lowercase()
-            .split_whitespace()
-            .map(str::to_owned)
-            .collect();
-        let mut tabs: Vec<&bay_state::model::Tab> = b
-            .recent_tab_ids(&self.window_id)
-            .iter()
-            .chain(b.window_tab_ids(&self.window_id).iter())
-            .filter_map(|id| b.tabs.get(id))
-            .filter(|t| t.peek_of.is_none())
-            .collect();
-        fn contains_case_insensitive(haystack: &str, needle_lower: &str) -> bool {
-            if needle_lower.is_empty() {
-                return true;
-            }
-            if haystack.is_ascii() && needle_lower.is_ascii() {
-                let h = haystack.as_bytes();
-                let n = needle_lower.as_bytes();
-                if n.len() > h.len() {
-                    return false;
-                }
-                let first = n[0];
-                let limit = h.len() - n.len();
-                for i in 0..=limit {
-                    if h[i].to_ascii_lowercase() == first
-                        && h[i..i + n.len()]
-                            .iter()
-                            .zip(n.iter())
-                            .all(|(a, b)| a.to_ascii_lowercase() == *b)
-                    {
-                        return true;
-                    }
-                }
-                return false;
-            }
-            haystack.to_lowercase().contains(needle_lower)
-        }
-        let mut seen: std::collections::HashSet<&str> = std::collections::HashSet::new();
-        tabs.retain(|t| seen.insert(t.id.as_str()));
-        tabs.into_iter()
-            .filter(|t| {
-                let display = bay_runtime::library::lists::tab_title(t);
-                words.iter().all(|w| {
-                    contains_case_insensitive(&display, w)
-                        || contains_case_insensitive(&t.title, w)
-                        || contains_case_insensitive(&t.url, w)
-                })
-            })
-            .take(40)
-            .map(|t| Suggestion::Page {
-                url: t.url.clone(),
-                title: bay_runtime::library::lists::tab_title(t),
-                favicon: t.favicon.clone(),
-                tab_id: Some(t.id.clone()),
-                cleaned_id: None,
-                bookmarked: false,
-                visited: false,
-                location: None,
-            })
-            .collect()
     }
 
     fn on_forget(&mut self, _: &Forget, window: &mut Window, cx: &mut Context<Self>) {
@@ -964,6 +1050,9 @@ impl CommandBar {
         if self.page_context {
             self.run_action(page_action, cx);
         } else if let Some(row) = self.current_row() {
+            if self.synced_row(&row).is_some() && self.current_synced_tab(&row, cx).is_none() {
+                return self.stale_handoff(cx);
+            }
             let text = if page_action == "copyUrlAsMarkdown" {
                 row_markdown_link(&row)
             } else {
@@ -1006,6 +1095,27 @@ impl CommandBar {
     }
 
     fn dismiss(&mut self, _: &Dismiss, window: &mut Window, cx: &mut Context<Self>) {
+        if let Some(saved) = self.previous_search.take() {
+            self.search_tabs = false;
+            self.typed = saved.typed;
+            self.edited = saved.edited;
+            self.scope = saved.scope;
+            self.suppress_completion = saved.suppress_completion;
+            self.keyboard_selection = false;
+            self.refresh_typed(cx);
+            self.keyboard_selection = saved.keyboard;
+            self.selected = self.index_of(saved.selected.as_ref());
+            self.missing_target = self.selected.is_none() && saved.selected.is_some();
+            self.completion = saved.completion;
+            self.field.update(cx, |field, cx| {
+                field.restore_selection(saved.text, saved.selection, cx)
+            });
+            if let Some(index) = self.selected {
+                self.scroll.scroll_to_item(self.child_index(index));
+            }
+            cx.notify();
+            return;
+        }
         if self.scope.is_some() {
             return self.leave_scope(false, cx);
         }
@@ -1033,6 +1143,7 @@ impl CommandBar {
         let len = self.items.len() as isize;
         let at = self.selected.map_or(-1, |s| s as isize);
         let next = ((at + delta).max(-1) + len) % len;
+        self.missing_target = false;
         self.selected = Some(next as usize);
         self.keyboard_selection = true;
         self.scroll.scroll_to_item(self.child_index(next as usize));
@@ -1080,7 +1191,8 @@ impl CommandBar {
 
     /// ⇥: into the site's search the text names, else the completion accepted, else the next row.
     fn tab_key(&mut self, _: &TabKey, _: &mut Window, cx: &mut Context<Self>) {
-        if self.scope.is_none()
+        if !self.search_tabs
+            && self.scope.is_none()
             && let Some(scope) = self.tab_scope(cx)
         {
             return self.enter_scope(scope, cx);
@@ -1300,7 +1412,7 @@ impl CommandBar {
                 self.requests.hold(disposition, background);
                 return;
             }
-            if self.search_tabs && !self.typed.trim().is_empty() {
+            if self.search_tabs || self.missing_target {
                 return;
             }
             let engine = self.engine(cx);
@@ -1330,15 +1442,34 @@ impl CommandBar {
                 cx,
             );
         };
+        if matches!(row, Suggestion::Result { .. })
+            && (!self.items.contains(&row)
+                || (self.scope.is_none()
+                    && self.plugin.is_none()
+                    && self.synced_row(&row).is_none()))
+        {
+            return self.stale_handoff(cx);
+        }
+        if self
+            .action_of(&row)
+            .is_some_and(|action| action.id == "allDevices")
+        {
+            self.record_choice(&row, cx);
+            return self.host.show_devices(&self.window_id, window, cx);
+        }
         if let Some(tab) = self.synced_row(&row) {
-            let first = &tab.sources[0];
-            if disposition == Disposition::Current && (tab.sources.len() > 1 || first.percent > 0) {
+            if disposition == Disposition::Current && !background {
                 return self.synced_menu(row, window, cx);
             }
-            let verb = if background { "behind" } else { "device" };
-            let action = format!("{verb}:{}", first.device_id);
-            if !self.open_synced(&row, &action, disposition, cx) {
-                self.refresh(cx);
+            let current = bay_runtime::command_bar::handoff::Handoff::new(
+                self.host.store(cx),
+                &self.window_id,
+                &tab.space_id,
+                &tab.sources[0],
+            );
+            let action = current.map(|h| h.id(if background { "behind" } else { "start" }));
+            if !action.is_some_and(|id| self.open_synced(&row, &id, disposition, cx)) {
+                self.stale_handoff(cx);
             }
             return;
         }
@@ -1360,13 +1491,34 @@ impl CommandBar {
     ) {
         self.record_choice(&row, cx);
         if let Some(id) = self.action_of(&row).map(|a| a.id.clone()) {
+            if id == "searchTabs" {
+                return self.expand_tabs(cx);
+            }
+            if id == "moreOpenTabs" {
+                self.host
+                    .tab_search_event(&self.window_id, TabSearchEvent::ShowMore, cx);
+                let first = self.tab_limit;
+                self.tab_limit += TAB_BATCH;
+                self.refresh_typed(cx);
+                self.selected = (first < self.items.len()).then_some(first);
+                self.keyboard_selection = true;
+                if self.selected.is_some() {
+                    self.scroll.scroll_to_item(self.child_index(first));
+                }
+                return;
+            }
             return self.run_action(&id, cx);
         }
         if let Some(target) = disposition.tab_target(&row) {
             let switched = self
                 .host
                 .edit(cx, |b| switch_to_tab(b, &self.window_id, target));
-            if switched && self.new_tab && self.regular_window(cx) {
+            if !switched {
+                self.refresh(cx);
+                self.mark_stale_target(cx);
+                return;
+            }
+            if self.new_tab && self.regular_window(cx) {
                 self.host.new_tab_panel_switched();
             }
             return;

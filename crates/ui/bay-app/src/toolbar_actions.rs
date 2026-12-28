@@ -8,6 +8,20 @@ use gpui::{AnyElement, Context, Modifiers, MouseButton, SharedString, div, prelu
 
 use crate::app::{Inbound, Shell};
 
+/// GPUI keeps the Windows logo key separate from Control. Ctrl+Alt may be AltGr.
+pub(crate) fn primary_modifier(keys: Modifiers) -> bool {
+    bay_runtime::desktop_shortcuts::primary_modifier(
+        cfg!(target_os = "macos"),
+        keys.platform,
+        keys.control,
+        keys.alt,
+    )
+}
+
+fn alt_graph(keys: Modifiers) -> bool {
+    !cfg!(target_os = "macos") && keys.control && keys.alt
+}
+
 pub struct HistoryReply {
     tab: String,
     back: bool,
@@ -22,8 +36,12 @@ impl Shell {
         tab: &str,
         window: &str,
         modifiers: Modifiers,
+        middle: bool,
         cx: &mut Context<Self>,
     ) {
+        if alt_graph(modifiers) {
+            return;
+        }
         let Some(source) = self.store.tabs.get(tab).filter(|t| !t.url.is_empty()) else {
             return;
         };
@@ -32,12 +50,12 @@ impl Shell {
         self.tab_command(tab, "focus");
         if self.store.live.get(tab).is_some_and(|l| l.is_loading) {
             self.tab_command(tab, "stop");
-        } else if modifiers.platform {
+        } else if middle || primary_modifier(modifiers) {
             self.store.new_tab(
                 window,
                 bay_state::store::NewTab {
                     url: Some(url),
-                    background: true,
+                    background: !modifiers.shift,
                     opener_id: Some(tab.to_owned()),
                     ..Default::default()
                 },
@@ -64,13 +82,21 @@ impl Shell {
         middle: bool,
         cx: &mut Context<Self>,
     ) {
+        if alt_graph(modifiers) {
+            return;
+        }
         let available = self.history_state(tab);
         if !(if back { available.0 } else { available.1 }) {
             return;
         }
         self.store.activate(tab, Some(window));
         self.tab_command(tab, "focus");
-        let mode = open_mode_for(modifiers.platform, modifiers.shift, modifiers.alt, middle);
+        let mode = open_mode_for(
+            primary_modifier(modifiers),
+            modifiers.shift,
+            modifiers.alt,
+            middle,
+        );
         if matches!(mode, OpenMode::Current | OpenMode::Split) {
             self.go(tab, back);
         } else if let Some(page) = self.live(tab) {
@@ -136,10 +162,16 @@ impl Place<'_> {
 /// Back or Forward: a click goes; held or right-clicked, it lists the history; a middle click opens it in a new tab.
 pub fn history_button(place: Place, r: &Roles, back: bool, enabled: bool) -> AnyElement {
     let (id, hold, symbol, name) = if back {
-        let name = bay_widgets::tokens::hint("Go Back (⌘[)", "Go Back (Alt+Left)");
+        let name = bay_runtime::desktop_text::shortcut(
+            "pageMenu.back",
+            bay_widgets::tokens::hint("⌘[", "Alt+Left"),
+        );
         ("back", "back-hold", "chevron.left", name)
     } else {
-        let name = bay_widgets::tokens::hint("Go Forward (⌘])", "Go Forward (Alt+Right)");
+        let name = bay_runtime::desktop_text::shortcut(
+            "pageMenu.forward",
+            bay_widgets::tokens::hint("⌘]", "Alt+Right"),
+        );
         ("forward", "forward-hold", "chevron.right", name)
     };
     let button = IconButton::new(place.id(id), symbol, name, r);
@@ -177,25 +209,45 @@ pub fn history_button(place: Place, r: &Roles, back: bool, enabled: bool) -> Any
 }
 
 /// Reload, or Stop while the page loads.
-pub fn reload_button(place: Place, r: &Roles, has_page: bool, loading: bool) -> IconButton {
+pub fn reload_button(place: Place, r: &Roles, has_page: bool, loading: bool) -> AnyElement {
     let (symbol, name) = if loading {
-        ("xmark", "Stop Loading This Page")
+        (
+            "xmark",
+            bay_runtime::desktop_text::label("pageMenu.stop").to_owned(),
+        )
     } else {
-        let name = bay_widgets::tokens::hint("Reload (⌘R)", "Reload (Ctrl+R)");
+        let name = bay_runtime::desktop_text::shortcut(
+            "pageMenu.reload",
+            bay_widgets::tokens::hint("⌘R", "Ctrl+R"),
+        );
         ("arrow.clockwise", name)
     };
     let (shell, window) = (place.shell.clone(), place.window.to_owned());
     let tab = place.tab.map(str::to_owned);
-    IconButton::new(place.id("reload"), symbol, name, r)
+    let middle = (shell.clone(), window.clone(), tab.clone());
+    let button = IconButton::new(place.id("reload"), symbol, name, r)
         .disabled(!has_page)
         .on_click(move |event, _, cx| {
             cx.stop_propagation();
             if let Some(tab) = &tab {
                 shell.update(cx, |shell, cx| {
-                    shell.toolbar_reload(tab, &window, event.modifiers(), cx)
+                    shell.toolbar_reload(tab, &window, event.modifiers(), false, cx)
+                });
+            }
+        });
+    div()
+        .flex_none()
+        .child(button)
+        .on_mouse_down(MouseButton::Middle, move |event, _, cx| {
+            cx.stop_propagation();
+            let (shell, window, tab) = &middle;
+            if let Some(tab) = tab {
+                shell.update(cx, |shell, cx| {
+                    shell.toolbar_reload(tab, window, event.modifiers, true, cx);
                 });
             }
         })
+        .into_any_element()
 }
 
 #[derive(Default)]

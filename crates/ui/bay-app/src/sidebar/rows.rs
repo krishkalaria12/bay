@@ -1728,7 +1728,7 @@ pub fn click_tab(
         let b = &mut shell.store;
         let current = b.selection.get(&w).cloned().unwrap_or_default();
         let active = b.active_tab_id(&w, None);
-        if modifiers.platform {
+        if crate::toolbar_actions::primary_modifier(modifiers) {
             let mut base = if current.is_empty() {
                 active.into_iter().collect()
             } else {

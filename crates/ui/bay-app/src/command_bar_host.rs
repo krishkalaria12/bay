@@ -2,6 +2,7 @@
 use crate::host::ShellHost;
 use bay_command_bar::{CommandBarHost, RowKind};
 use bay_runtime::bar_actions::{BarAction, addons};
+use bay_runtime::command_bar::handoff::Outcome;
 use gpui::App;
 
 impl CommandBarHost for ShellHost {
@@ -47,6 +48,59 @@ impl CommandBarHost for ShellHost {
         crate::sync::revision()
     }
 
+    fn synced_start(
+        &self,
+        window: &str,
+        cx: &App,
+    ) -> Option<(Vec<bay_core::sync::tab_search::SyncedTabMatch>, bool)> {
+        let shell = self.0.read(cx);
+        let w = shell.store.windows.get(window).filter(|w| !w.incognito)?;
+        let now = shell.store.now() as i64;
+        crate::sync::with_ui(|sync| {
+            let devices = crate::sync::menu::available(sync, &w.space_id)?;
+            let (mut tabs, more) =
+                bay_core::sync::tab_search::start_preview(devices, now, shell.reading.enabled());
+            for tab in &mut tabs {
+                tab.space_id.clone_from(&w.space_id);
+                tab.offline = sync.status == bay_sync_engine::SyncStatus::Offline;
+            }
+            Some((tabs, more))
+        })?
+    }
+
+    fn show_devices(&self, window_id: &str, window: &gpui::Window, cx: &mut App) {
+        let Some(items) =
+            crate::sync::menu::for_window(&self.0, window_id, cx).and_then(|menu| menu.children)
+        else {
+            crate::toast::show(
+                cx,
+                window_id,
+                bay_host::Toast::plain("Devices unavailable. Check this Space or unlock Sync."),
+            );
+            return;
+        };
+        let shell = self.0.clone();
+        let id = window_id.to_owned();
+        let session = shell
+            .read(cx)
+            .store
+            .window_ui
+            .get(&id)
+            .and_then(|ui| ui.panel.session_id.clone());
+        bay_platform::menus::show(window, items, cx, move |result, cx| {
+            if let Ok(Some(choice)) = result
+                && shell
+                    .read(cx)
+                    .store
+                    .window_ui
+                    .get(&id)
+                    .is_some_and(|ui| ui.panel.open && ui.panel.session_id == session)
+            {
+                crate::sync::menu::open(&shell, &id, &choice, cx);
+            }
+        });
+    }
+
     fn synced_tabs(
         &self,
         window: &str,
@@ -66,24 +120,22 @@ impl CommandBarHost for ShellHost {
         let reading_enabled = shell.reading.enabled();
         let space_id = window.space_id.as_str();
         crate::sync::with_ui(|sync| {
-            if !sync.enabled
-                || !sync.types.tabs
-                || matches!(
-                    sync.status,
-                    bay_sync_engine::SyncStatus::Locked | bay_sync_engine::SyncStatus::Reset
-                )
-            {
-                return Vec::new();
-            }
-            let Some(tabs) = sync.remote_tabs.get(space_id) else {
+            let Some(tabs) = crate::sync::menu::available(sync, space_id) else {
                 return Vec::new();
             };
-            bay_core::sync::tab_search::tab_matches(tabs, query, now, reading_enabled)
+            bay_core::sync::tab_search::space_matches(
+                tabs,
+                space_id,
+                query,
+                now,
+                reading_enabled,
+                sync.status == bay_sync_engine::SyncStatus::Offline,
+            )
         })
         .unwrap_or_default()
     }
 
-    fn synced_tab_opened(&self, tab: &str, percent: i32, cx: &App) {
+    fn synced_tab_opened(&self, tab: &str, outcome: Outcome, cx: &App) {
         let shell = self.0.read(cx);
         let Some(tab) = shell.store.tabs.get(tab) else {
             return;
@@ -97,14 +149,14 @@ impl CommandBarHost for ShellHost {
         {
             return;
         }
-        if percent > 0 {
+        if let Outcome::Resumed(percent) = outcome {
             shell
                 .reading
                 .resume_synced(&tab.space_id, &tab.id, &tab.url, false, percent);
         }
         crate::telemetry::record(
             "browser_action",
-            serde_json::json!({"action":"remote_tab_opened"}),
+            serde_json::json!({"action":outcome.action()}),
         );
     }
 
@@ -116,6 +168,18 @@ impl CommandBarHost for ShellHost {
     }
     fn completion_rejected(&self) {
         crate::diagnostics::hit("command_bar_completions_rejected");
+    }
+    fn tab_search_event(&self, window: &str, event: bay_command_bar::TabSearchEvent, cx: &App) {
+        use bay_command_bar::TabSearchEvent;
+        if crate::telemetry::sharing()
+            && crate::feature_metrics::counted(&self.0.read(cx).store, window)
+        {
+            crate::diagnostics::hit(match event {
+                TabSearchEvent::Expanded => "tab_search_expanded",
+                TabSearchEvent::ShowMore => "tab_search_show_more",
+                TabSearchEvent::StaleTarget => "tab_search_stale_target",
+            });
+        }
     }
     fn row_chosen(&self, kind: RowKind, rank: usize) {
         match kind {
