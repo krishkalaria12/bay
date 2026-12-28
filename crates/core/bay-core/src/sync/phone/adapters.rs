@@ -768,7 +768,7 @@ pub fn bookmark_tree(records: &IndexMap<String, BookmarkValue>, bar_title: &str)
 
 // MARK: History
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Deserialize)]
 struct HistoryValue {
     t: String,
     n: Number,
@@ -807,19 +807,6 @@ pub struct HistoryAdapter {
     pub space_id: String,
     pub limit: usize,
     pub now: Arc<dyn Fn() -> i64 + Send + Sync>,
-}
-
-#[derive(serde::Deserialize)]
-struct RawHistory {
-    t: String,
-    n: Number,
-    vt: Vec<Number>,
-}
-
-impl RawHistory {
-    fn last_visit(&self) -> f64 {
-        self.vt.iter().map(as_f64).fold(0.0, f64::max)
-    }
 }
 
 /// Fast zero-alloc check whether canonical history JSON `raw` already has a visit within `SAME_VISIT_MS` of `target`.
@@ -895,7 +882,7 @@ impl Adapter for HistoryAdapter {
                 if canonical_vt_has(raw, last_visit) == Some(true) {
                     continue;
                 }
-                serde_json::from_str::<RawHistory>(raw).ok()
+                serde_json::from_str::<HistoryValue>(raw).ok()
             } else {
                 None
             };
@@ -942,7 +929,7 @@ impl Adapter for HistoryAdapter {
             if !kept_in_history(&key[2..]) {
                 continue;
             }
-            let ignored = serde_json::from_str::<RawHistory>(raw)
+            let ignored = serde_json::from_str::<HistoryValue>(raw)
                 .ok()
                 .is_some_and(|known| known.last_visit() < since || known.last_visit() <= floor);
             if !ignored {
