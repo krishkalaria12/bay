@@ -10,9 +10,10 @@
 //        |size| pixels. A page with no icon of its own falls back to its host's
 //        (Chrome's fallback_to_host); one with none at all is left out. |icons|
 //        asks by icon URL (the app's light/dark pick).
-//   nn_favicons_set({page, icon, png}) -> {ok}: an icon fetched for a page that
-//        was never visited (an imported bookmark), stored as Chrome stores
+//   nn_favicons_set({page, icon, png}) -> {stored}: an icon fetched for a page
+//        that was never visited (an imported bookmark), stored as Chrome stores
 //        on-demand icons: only if the page has none, and expiring unless used.
+//        stored: whether it was kept.
 
 #include <memory>
 #include <string>
