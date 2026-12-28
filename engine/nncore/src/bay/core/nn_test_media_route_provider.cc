@@ -8,7 +8,6 @@
 #include <vector>
 
 #include "base/command_line.h"
-#include "base/memory/raw_ptr.h"
 #include "base/no_destructor.h"
 #include "base/scoped_observation.h"
 #include "chrome/browser/media/router/media_router_feature.h"
@@ -39,7 +38,7 @@ constexpr MediaRouteProviderId kId = MediaRouteProviderId::TEST;
 class Provider : public mr::mojom::MediaRouteProvider, public ProfileObserver {
  public:
   Provider(Profile* profile, mr::mojom::MediaRouter* router)
-      : profile_(profile), router_receiver_(router) {
+      : router_receiver_(router) {
     profile_observation_.Observe(profile);
     // The router's mojom side, called through a pipe of our own (MediaRouterDesktop keeps
     // its receiver private); the receiver goes with this, before the router.
@@ -129,7 +128,6 @@ class Provider : public mr::mojom::MediaRouteProvider, public ProfileObserver {
     return routes;
   }
 
-  raw_ptr<Profile> profile_;
   base::ScopedObservation<Profile, ProfileObserver> profile_observation_{this};
   mojo::Receiver<mr::mojom::MediaRouteProvider> receiver_{this};
   mojo::Receiver<mr::mojom::MediaRouter> router_receiver_;
