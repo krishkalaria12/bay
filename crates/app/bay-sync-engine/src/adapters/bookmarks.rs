@@ -32,6 +32,28 @@ struct Record {
 }
 
 impl Record {
+    fn from_node(node: &BookmarkNode, parent: &str, pos: String) -> Self {
+        let (title, url, added_at) = match node {
+            BookmarkNode::Url {
+                title,
+                url,
+                added_at,
+                ..
+            } => (title, Some(url.clone()), *added_at),
+            BookmarkNode::Folder {
+                title, added_at, ..
+            } => (title, None, *added_at),
+        };
+        Self {
+            k: if url.is_some() { "u" } else { "f" }.to_owned(),
+            p: parent.to_owned(),
+            t: title.clone(),
+            u: url,
+            a: added_at,
+            pos,
+        }
+    }
+
     fn of(value: &Value) -> Option<Self> {
         let record: Self = serde_json::from_value(value.clone()).ok()?;
         record.valid().then_some(record)
@@ -145,25 +167,7 @@ fn records(
             .collect();
         let places = assign_positions(&known);
         for ((node, key), pos) in children.iter().zip(keys).zip(places) {
-            let (title, url, added_at) = match node {
-                BookmarkNode::Url {
-                    title,
-                    url,
-                    added_at,
-                    ..
-                } => (title, Some(url.clone()), *added_at),
-                BookmarkNode::Folder {
-                    title, added_at, ..
-                } => (title, None, *added_at),
-            };
-            let record = Record {
-                k: if url.is_some() { "u" } else { "f" }.to_owned(),
-                p: parent.to_owned(),
-                t: title.clone(),
-                u: url,
-                a: added_at,
-                pos,
-            };
+            let record = Record::from_node(node, parent, pos);
             values.insert(key, json!(record));
         }
         waiting.extend(children.iter().rev().map(|node| node.id().to_owned()));
@@ -311,25 +315,7 @@ fn diff_records(
         for (((node, key), pos), base_entry) in
             children.iter().zip(keys).zip(places).zip(base_entries)
         {
-            let (title, url, added_at) = match node {
-                BookmarkNode::Url {
-                    title,
-                    url,
-                    added_at,
-                    ..
-                } => (title, Some(url.clone()), *added_at),
-                BookmarkNode::Folder {
-                    title, added_at, ..
-                } => (title, None, *added_at),
-            };
-            let record = Record {
-                k: if url.is_some() { "u" } else { "f" }.to_owned(),
-                p: parent.to_owned(),
-                t: title.clone(),
-                u: url,
-                a: added_at,
-                pos,
-            };
+            let record = Record::from_node(node, parent, pos);
             let mut unchanged = false;
             if let Some((idx, parsed)) = base_entry {
                 seen_base[idx] = true;
