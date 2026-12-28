@@ -185,6 +185,24 @@ int main(int argc, char **argv) {
     Until(^BOOL { return newDone && Blocks("https://german.example/pixel"); }, "newer download applies after stale failure");
     puts("PASS: an older failed download cannot overwrite a newer list selection");
 
+    // A list that can't be downloaded says so, also when another list changed while it was tried.
+    __block NSString *slowList = nil, *slowError = nil;
+    __block BOOL otherDone = NO;
+    [NNCoreContentBlocker addListWithURL:@"https://fixture.test/slow" title:@"Slow" completion:^(NSString *listId, NSString *error) {
+      slowList = listId;
+      slowError = error;
+    }];
+    Until(^BOOL { return Request(@"/slow", NO) != nil; }, "custom list download pending");
+    [NNCoreContentBlocker setList:@"FRA-0" enabled:NO completion:^(NSString *error) { Require(!error, "another list turns off"); otherDone = YES; }];
+    while (RequestCount(@"/slow")) Respond(@"/slow", nil);
+    Until(^BOOL {
+      while (RequestCount(@"/slow")) Respond(@"/slow", nil);
+      return slowList && otherDone;
+    }, "both changes finish");
+    Require(slowError && !Selected(slowList), "a custom list that couldn't be downloaded is turned off again");
+    Require(!Selected(@"FRA-0"), "and the other list's change stays");
+    puts("PASS: overlapping list changes each report their own download");
+
     __block BOOL failedDone = NO;
     Apply(nullptr, gGeneration.load(), ^(BOOL current) { Require(!current, "a failed build isn't applied"); failedDone = YES; });
     Until(^BOOL { return failedDone; }, "a failed build finishes");

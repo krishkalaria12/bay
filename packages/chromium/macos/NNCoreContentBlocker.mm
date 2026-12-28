@@ -22,6 +22,7 @@
 #import "NNCoreInternal.h"
 
 #include <atomic>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -263,15 +264,14 @@ void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *mi
   NSString *bundled = [resourcePath stringByAppendingPathComponent:@"FilterLists"];
   NSString *resources = [resourcePath stringByAppendingPathComponent:@"ContentBlocker/blocker-resources.json"];
   void (^buildAndPublish)(BOOL, NSArray<NSString *> *) = ^(BOOL finished, NSArray<NSString *> *missing) {
-    // A newer selection is on its way: this one would be replaced at once. Nothing counts as missing, so a stale
-    // failure can't turn off a list a newer selection has on.
+    // A newer selection is on its way: this one would be replaced at once. What it couldn't download is still missing.
     if (generation != gGeneration.load()) {
-      if (finished && completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(@[]); });
+      if (finished && completion) dispatch_async(dispatch_get_main_queue(), ^{ completion(missing); });
       return;
     }
     BayListsBuilt *built = bay_lists_build(Directory().fileSystemRepresentation, lists.UTF8String, resources.fileSystemRepresentation, useCache);
-    Apply(built, generation, ^(BOOL current) {
-      if (finished && completion) completion(current ? missing : @[]);
+    Apply(built, generation, ^(BOOL) {
+      if (finished && completion) completion(missing);
     });
   };
   WorkAt(first ? QOS_CLASS_USER_INITIATED : QOS_CLASS_BACKGROUND, ^{
@@ -295,6 +295,25 @@ void Rebuild(BOOL useCache, void (^_Nullable completion)(NSArray<NSString *> *mi
     Apply(standIn, generation, nil);
     // Out of the first pages' way, but not in the background: the stand-in lacks some of the lists.
     WorkAt(QOS_CLASS_UTILITY, build);
+  });
+}
+
+// How many times each list was turned on or off, or added. Main thread only.
+std::map<std::string, NSUInteger> gListChanges;
+
+// Rebuilds for a change to one list. Done when the engine has it (a new list downloads first), as uBO answered once its
+// lists had reloaded. A list that couldn't be downloaded is turned off again, unless a newer change to it decides.
+void RebuildForList(NSString *listId, void (^completion)(BOOL downloaded)) {
+  completion = [completion copy];
+  const NSUInteger change = ++gListChanges[listId.UTF8String];
+  Rebuild(YES, ^(NSArray<NSString *> *missing) {
+    const BOOL downloaded = ![missing containsObject:listId];
+    if (!downloaded && change == gListChanges[listId.UTF8String]) {
+      bay_lists_set_list(Lists(), listId.UTF8String, NO);
+      SaveSettings();
+      Rebuild(YES, nil);
+    }
+    completion(downloaded);
   });
 }
 
@@ -474,15 +493,9 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
   const int32_t changed = bay_lists_set_list(Lists(), listId.UTF8String, enabled);
   if (changed <= 0) return completion(changed ? [@"couldn't change list " stringByAppendingString:listId] : nil);
   SaveSettings();
-  // Done when the engine has it (a new list downloads first), as uBO answered once its lists had reloaded. A list that
-  // couldn't be downloaded isn't turned on.
   completion = [completion copy];
-  Rebuild(YES, ^(NSArray<NSString *> *missing) {
-    if (!enabled || ![missing containsObject:listId]) return completion(nil);
-    bay_lists_set_list(Lists(), listId.UTF8String, NO);
-    SaveSettings();
-    Rebuild(YES, nil);
-    completion([@"couldn't download " stringByAppendingString:listId]);
+  RebuildForList(listId, ^(BOOL downloaded) {
+    completion(downloaded ? nil : [@"couldn't download " stringByAppendingString:listId]);
   });
 }
 
@@ -491,13 +504,8 @@ NSNotificationName const NNCoreContentBlockerChangedNotification = @"NNCoreConte
   if (!listId) return completion(nil, @"not a list address");
   SaveSettings();
   completion = [completion copy];
-  // Done when the engine has it; a list that couldn't be downloaded is turned off again, as setList: does.
-  Rebuild(YES, ^(NSArray<NSString *> *missing) {
-    if (![missing containsObject:listId]) return completion(listId, nil);
-    bay_lists_set_list(Lists(), listId.UTF8String, NO);
-    SaveSettings();
-    Rebuild(YES, nil);
-    completion(listId, [@"couldn't download " stringByAppendingString:url]);
+  RebuildForList(listId, ^(BOOL downloaded) {
+    completion(listId, downloaded ? nil : [@"couldn't download " stringByAppendingString:url]);
   });
 }
 
