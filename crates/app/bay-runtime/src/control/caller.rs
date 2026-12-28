@@ -124,20 +124,12 @@ fn clean_app_path(raw: &str) -> Option<String> {
     {
         return None;
     }
-    // Reject traversal or empty segments and keep only the outermost `.app` bundle path.
-    let mut parts = raw.split('/').skip(1).peekable();
-    let mut normalized = String::new();
-    while let Some(part) = parts.next() {
-        if part.is_empty() || part == "." || part == ".." {
-            return None;
-        }
-        normalized.push('/');
-        normalized.push_str(part);
-        if part.ends_with(".app") {
-            return parts.peek().is_none().then_some(normalized);
-        }
-    }
-    None
+    // Reject traversal or empty segments, and anything inside another `.app` bundle.
+    (!raw.contains(".app/")
+        && raw[1..]
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..")))
+    .then(|| raw.to_owned())
 }
 
 fn is_invisible_or_control(ch: char) -> bool {
