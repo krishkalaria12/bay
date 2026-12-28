@@ -104,26 +104,29 @@ fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
             }
             let outcome = finish(&shell, &run, answer.as_ref(), cx);
             cx.refresh_windows();
-            report(shell, &run.window_id, &run.space_id, &outcome, cx);
+            report(shell, &run.window_id, &outcome, cx);
         });
     })
     .detach();
 }
 
 /// The window's toast for a run: what was sorted, with Undo, or that nothing was.
-fn report(shell: Entity<Shell>, window_id: &str, space_id: &str, outcome: &Outcome, cx: &mut App) {
+fn report(shell: Entity<Shell>, window_id: &str, outcome: &Outcome, cx: &mut App) {
     let Some((title, message)) = tidy_tabs::outcome_text(outcome) else {
         return;
     };
     let mut toast = Toast::new(ICON, title).message(message);
-    if matches!(outcome, Outcome::Tidied { .. }) {
+    if matches!(outcome, Outcome::Tidied { .. })
+        && let Some(edit) =
+            tidy_tabs::latest_edit(&shell.read(cx).store, window_id).map(str::to_owned)
+    {
         let window = window_id.to_owned();
         toast = toast
-            .key(format!("tidy-tabs:{space_id}"))
+            .key(format!("tidy-tabs:{edit}"))
             .stays_ms(6000)
             .action("Undo", move |cx| {
                 update_store(&shell, cx, |b| {
-                    b.undo_sidebar_edit(&window);
+                    tidy_tabs::undo(b, &window, &edit);
                 });
             });
     }
@@ -150,7 +153,7 @@ pub fn dev(command: &Value, cx: &mut App) {
             let run = STATE.with_borrow_mut(|s| s.fixture.take());
             if let (Some(shell), Some(run)) = (shell(), run) {
                 let outcome = finish(&shell, &run, command.get("answer"), cx);
-                report(shell, &run.window_id, &run.space_id, &outcome, cx);
+                report(shell, &run.window_id, &outcome, cx);
             }
         }
         "tabs" => tidy_tabs(window, cx),

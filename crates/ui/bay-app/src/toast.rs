@@ -37,6 +37,24 @@ fn toasts(cx: &mut App) -> &mut Toasts {
     cx.default_global::<Toasts>()
 }
 
+pub fn follow(b: &bay_state::Browser, cx: &mut App) {
+    if !cx.has_global::<Toasts>() {
+        return;
+    }
+    toasts(cx).shown.retain(|w, shown| {
+        if let Some(id) = shown
+            .toast
+            .key
+            .as_deref()
+            .and_then(|k| k.strip_prefix("tidy-tabs:"))
+            && bay_runtime::tidy_tabs::latest_edit(b, w) != Some(id)
+        {
+            shown.toast.action = None;
+        }
+        b.windows.contains_key(w)
+    });
+}
+
 /// What the dev harness reads: each window's toast.
 pub fn describe(cx: &App) -> serde_json::Value {
     let Some(toasts) = cx.try_global::<Toasts>() else {
