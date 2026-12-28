@@ -454,7 +454,9 @@ fn run(args: &[String]) -> i32 {
     }
 
     let Some(command) = cli.command else {
-        let _ = Cli::try_parse_from(["bay", "--help"]);
+        if let Err(help) = Cli::try_parse_from(["bay", "--help"]) {
+            return clap_failure(&help, args);
+        }
         return 0;
     };
 
@@ -580,7 +582,9 @@ fn run(args: &[String]) -> i32 {
         Command::Notes(args) => notes_cli::run_notes(args),
         Command::Events(args) => block_on(events_cli::run_events(args)),
         Command::Hooks(args) => block_on(hooks_daemon::run_hooks_cli(args)),
-        Command::Computer(args) => block_on(computer_cli::run_computer(args)),
+        Command::Computer(args) => {
+            block_on(computer_cli::run_computer(args, telemetry::computer_action))
+        }
     };
 
     lease.release();

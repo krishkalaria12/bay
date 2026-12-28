@@ -814,7 +814,7 @@
       "group": "Usage",
       "line": "Native desktop computer-use route, tool category, duration and success, without window titles, screen contents or typed text.",
       "fields": {
-        "computer_route": ["macos-helper", "macos-native", "linux-desktop", "linux-agent-display", "windows-uia"],
+        "computer_route": ["unsupported", "macos-native", "linux-desktop", "linux-agent-display", "windows-uia"],
         "tool": [
           "list_apps",
           "list_windows",

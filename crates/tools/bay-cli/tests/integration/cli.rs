@@ -673,3 +673,41 @@ fn a_repl_error_says_what_went_wrong() {
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert!(stderr.contains("RangeError: too far"), "{stderr}");
 }
+
+#[test]
+fn bare_command_prints_help_and_computer_setup_needs_no_bundle() {
+    let help = bay(&[]);
+    assert!(help.status.success());
+    assert_eq!(help.stdout, bay(&["--help"]).stdout);
+    let setup = bay(&["computer", "setup"]);
+    assert!(setup.status.success());
+    assert!(String::from_utf8_lossy(&setup.stdout).contains("nothing to install"));
+    let display = bay(&["computer", "display", "run", "nonexistent"]);
+    assert!(!display.status.success());
+    assert!(String::from_utf8_lossy(&display.stderr).contains("unsupported"));
+}
+
+#[test]
+fn computer_stdin_reaches_validation_without_posting_input() {
+    use std::{io::Write, process::Stdio};
+    let mut child = Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env("BAY_DATA_DIR", "/nonexistent")
+        .args(["computer", "call", "click", "--params", "-"])
+        .stdin(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(br#"{"x":1}"#)
+        .unwrap();
+    let result = child.wait_with_output().unwrap();
+    assert_eq!(result.status.code(), Some(1));
+    let message = String::from_utf8_lossy(&result.stderr);
+    assert!(
+        message.contains("numeric") || message.contains("unsupported"),
+        "{message}"
+    );
+}

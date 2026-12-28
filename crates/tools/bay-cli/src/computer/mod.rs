@@ -1,12 +1,7 @@
 //! `bay computer`: fast native OS desktop computer use for apps outside Bay.
-//!
-//! Operates native apps via platform accessibility trees, screen capture, and input routing:
-//! - macOS: pinned, SHA-256 + `codesign --verify --deep --strict` verified helper bundle under
-//!   flock in `/Applications` + native Accessibility / CoreGraphics / `screencapture`
-//! - Linux: auto-selects `desktop` (X11 / wlroots Wayland / GNOME) or isolated headless
-//!   `agent-display` (headless Sway via `systemd --user` + `bay computer display`)
-//! - Windows: native UI Automation (UIA) route
-
+#[cfg(target_os = "macos")]
+mod macos;
+use std::io::Read;
 pub mod mcp;
 pub mod platform;
 
@@ -50,7 +45,7 @@ pub const COMPUTER_TOOLS: &[ComputerToolSpec] = &[
     },
     ComputerToolSpec {
         name: "screenshot",
-        description: "Capture a PNG screenshot of the desktop or a specific window/region.",
+        description: "Capture a PNG screenshot of the desktop or a specific display.",
         mutates: false,
         input_schema: r#"{"type":"object","properties":{"out":{"type":"string","description":"Output PNG file path."},"display":{"type":"integer"}}}"#,
     },
@@ -70,7 +65,7 @@ pub const COMPUTER_TOOLS: &[ComputerToolSpec] = &[
         name: "click",
         description: "Click at screen coordinates (x, y) using the active OS computer-use route.",
         mutates: true,
-        input_schema: r#"{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"string","default":"left"},"count":{"type":"integer","default":1}},"required":["x","y"]}"#,
+        input_schema: r#"{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"button":{"type":"string","enum":["left","right"],"default":"left"},"count":{"type":"integer","minimum":1,"maximum":3,"default":1}},"required":["x","y"]}"#,
     },
     ComputerToolSpec {
         name: "type_text",
@@ -88,7 +83,7 @@ pub const COMPUTER_TOOLS: &[ComputerToolSpec] = &[
         name: "scroll",
         description: "Scroll vertically/horizontally at screen coordinates (x, y).",
         mutates: true,
-        input_schema: r#"{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"dx":{"type":"number","default":0},"dy":{"type":"number","default":-300}}}"#,
+        input_schema: r#"{"type":"object","properties":{"x":{"type":"number"},"y":{"type":"number"},"dx":{"type":"number","default":0},"dy":{"type":"number","default":-300}},"required":["x","y"]}"#,
     },
 ];
 
@@ -96,8 +91,32 @@ pub fn find_tool(name: &str) -> Option<&'static ComputerToolSpec> {
     COMPUTER_TOOLS.iter().find(|t| t.name == name)
 }
 
+fn available_tools() -> &'static [ComputerToolSpec] {
+    if platform::supported() {
+        COMPUTER_TOOLS
+    } else {
+        &[]
+    }
+}
+
+pub type MeasureAction = fn(Option<&str>, &'static str) -> Box<dyn FnOnce(bool) + Send>;
+
+async fn call_tool(
+    tool: &str,
+    params: &Value,
+    root: Option<&str>,
+    measure: MeasureAction,
+) -> Result<Value, String> {
+    let spec = find_tool(tool).ok_or_else(|| format!("unknown computer tool '{tool}'"))?;
+    let finish = measure(root, spec.name);
+    let result = platform::execute_tool(tool, params).await;
+    let success = result.is_ok();
+    let _ = tokio::task::spawn_blocking(move || finish(success)).await;
+    result
+}
+
 pub fn tools_json() -> Value {
-    let list: Vec<Value> = COMPUTER_TOOLS
+    let list: Vec<Value> = available_tools()
         .iter()
         .map(|t| {
             let schema: Value = serde_json::from_str(t.input_schema).unwrap_or_else(|_| json!({}));
@@ -109,7 +128,7 @@ pub fn tools_json() -> Value {
             })
         })
         .collect();
-    json!({ "route": platform::detect_route().as_str(), "tools": list })
+    json!({ "route": platform::route(), "tools": list })
 }
 
 #[derive(Args)]
@@ -141,21 +160,11 @@ pub enum ComputerCommand {
     },
     /// check OS Accessibility and Screen Recording permissions
     Permissions,
-    /// diagnose platform route, permissions, helper signature, and display status
+    /// diagnose platform support and permissions
     Doctor,
-    /// install or verify the pinned OS computer-use helper bundle
-    Setup {
-        /// path to helper `.app` bundle or binary to verify and install
-        #[arg(long)]
-        bundle: Option<String>,
-        /// expected SHA-256 hex digest of the helper binary
-        #[arg(long = "expected-sha256")]
-        expected_sha256: Option<String>,
-        /// validate without writing to `/Applications`
-        #[arg(long = "dry-run")]
-        dry_run: bool,
-    },
-    /// manage isolated headless display on Linux (`on`, `off`, `status`, `run`)
+    /// show whether anything needs to be installed
+    Setup,
+    /// isolated displays are currently unsupported
     Display {
         /// action: on, off, status, or run
         action: String,
@@ -170,15 +179,15 @@ pub enum ComputerCommand {
     McpConfig,
 }
 
-pub async fn run_computer(args: ComputerArgs) -> i32 {
+pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
     match args.command {
         ComputerCommand::ListTools => {
             let payload = tools_json();
             if args.json {
                 say(&serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()));
             } else {
-                say(&format!("Route: {}", platform::detect_route().as_str()));
-                for t in COMPUTER_TOOLS {
+                say(&format!("Route: {}", platform::route()));
+                for t in available_tools() {
                     let tag = if t.mutates { "mutates" } else { "read" };
                     say(&format!("  {:20} [{}]  {}", t.name, tag, t.description));
                 }
@@ -189,13 +198,16 @@ pub async fn run_computer(args: ComputerArgs) -> i32 {
             let Some(spec) = find_tool(&tool) else {
                 return fail(2, &format!("bay computer describe: unknown tool '{tool}'")).status;
             };
+            if !platform::supported() {
+                return fail(1, "bay computer: unsupported on this system").status;
+            }
             let schema: Value =
                 serde_json::from_str(spec.input_schema).unwrap_or_else(|_| json!({}));
             let payload = json!({
                 "name": spec.name,
                 "description": spec.description,
                 "mutates": spec.mutates,
-                "route": platform::detect_route().as_str(),
+                "route": platform::route(),
                 "inputSchema": schema,
             });
             if args.json {
@@ -213,11 +225,17 @@ pub async fn run_computer(args: ComputerArgs) -> i32 {
             if find_tool(&tool).is_none() {
                 return fail(2, &format!("bay computer call: unknown tool '{tool}'")).status;
             }
-            let parsed = match parse_call_params(params.as_deref(), None, &param) {
+            let mut text = String::new();
+            if params.as_deref() == Some("-")
+                && let Err(err) = std::io::stdin().read_to_string(&mut text)
+            {
+                return fail(2, &format!("bay computer: couldn’t read stdin: {err}")).status;
+            }
+            let parsed = match parse_call_params(params.as_deref(), Some(&text), &param) {
                 Ok(v) => v,
                 Err(err) => return fail(2, &format!("bay computer call: {err}")).status,
             };
-            match platform::execute_tool(&tool, &parsed).await {
+            match call_tool(&tool, &parsed, args.data_dir.as_deref(), measure).await {
                 Ok(result) => {
                     if args.json {
                         say(&serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into()));
@@ -248,35 +266,22 @@ pub async fn run_computer(args: ComputerArgs) -> i32 {
             }
             i32::from(!ok)
         }
-        ComputerCommand::Setup {
-            bundle,
-            expected_sha256,
-            dry_run,
-        } => match platform::setup_helper(bundle.as_deref(), expected_sha256.as_deref(), dry_run) {
-            Ok(report) => {
-                if args.json {
-                    say(&serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
-                } else {
-                    say(&format_outline(&report, 0));
-                }
-                0
-            }
-            Err(err) => fail(1, &format!("bay computer setup: {err}")).status,
-        },
-        ComputerCommand::Display { action, command } => {
-            match platform::manage_display(&action, &command).await {
-                Ok(report) => {
-                    if args.json {
-                        say(&serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
-                    } else {
-                        say(&format_outline(&report, 0));
-                    }
-                    0
-                }
-                Err(err) => fail(1, &format!("bay computer display {action}: {err}")).status,
-            }
+        ComputerCommand::Setup => {
+            say(if args.json {
+                r#"{"message":"nothing to install"}"#
+            } else {
+                "bay computer: nothing to install"
+            });
+            0
         }
-        ComputerCommand::Mcp => mcp::serve_computer_mcp().await,
+        ComputerCommand::Display { .. } => {
+            fail(
+                1,
+                "bay computer: isolated displays are unsupported on this system",
+            )
+            .status
+        }
+        ComputerCommand::Mcp => mcp::serve_computer_mcp(args.data_dir.as_deref(), measure).await,
         ComputerCommand::McpConfig => {
             let cfg = json!({
                 "mcpServers": {
