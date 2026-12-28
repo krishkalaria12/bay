@@ -1,11 +1,12 @@
 import type { CSSProperties, ReactNode } from "react";
-import { AbsoluteFill, Audio, Img, interpolate, OffthreadVideo, Series, staticFile, useVideoConfig } from "remotion";
+import { AbsoluteFill, Audio, interpolate, OffthreadVideo, Series, staticFile, useVideoConfig } from "remotion";
 import {
   C,
   Caption,
   clamp,
+  EndCard,
   Frame,
-  HAND,
+  Intro,
   Keycap,
   Marker,
   Paper,
@@ -117,89 +118,6 @@ function Note({
         {children}
       </Sticky>
     </div>
-  );
-}
-
-// MARK: Intro and end card
-
-function Intro() {
-  const fade = useSceneFade(1, 12);
-  const icon = useSpring(2);
-  const title = useIn(8, 22);
-  const mark = useIn(22, 16);
-  const sub = useIn(28, 20);
-
-  return (
-    <Paper>
-      <AbsoluteFill style={{ opacity: fade, alignItems: "center", justifyContent: "center", flexDirection: "column" }}>
-        <Img
-          src={staticFile("app-icon.png")}
-          style={{ width: 150, height: 150, transform: `scale(${icon}) rotate(${(1 - icon) * -8}deg)`, marginBottom: 34 }}
-        />
-        <div style={{ fontSize: 30, fontWeight: 600, color: C.muted, letterSpacing: "-0.01em", opacity: title, marginBottom: 6 }}>What’s new in</div>
-        <div
-          style={{ fontSize: 150, fontWeight: 800, letterSpacing: "-0.05em", lineHeight: 1, opacity: title, transform: `translateY(${(1 - title) * 24}px)` }}
-        >
-          Bay <Marker progress={mark}>1.6</Marker>
-        </div>
-        <div style={{ fontSize: 34, color: C.muted, marginTop: 30, opacity: sub, transform: `translateY(${(1 - sub) * 12}px)` }}>
-          Tidier tabs, named downloads, and a lighter, faster Bay.
-        </div>
-      </AbsoluteFill>
-    </Paper>
-  );
-}
-
-function EndCard() {
-  const fade = useSceneFade(10, 1);
-  const icon = useSpring(0);
-  const title = useIn(6, 20);
-  const pill = useSpring(18, { damping: 12, mass: 0.7 });
-  const note = useIn(30, 16);
-  const mark = useIn(16, 16);
-
-  return (
-    <Paper>
-      <AbsoluteFill style={{ opacity: fade, alignItems: "center", justifyContent: "center", flexDirection: "column" }}>
-        <div style={{ display: "flex", alignItems: "center", gap: 30, opacity: title, transform: `translateY(${(1 - title) * 20}px)` }}>
-          <Img src={staticFile("app-icon.png")} style={{ width: 120, height: 120, transform: `scale(${icon})` }} />
-          <div style={{ fontSize: 120, fontWeight: 800, letterSpacing: "-0.05em" }}>
-            Bay <Marker progress={mark}>1.6</Marker>
-          </div>
-        </div>
-        <div style={{ fontSize: 32, color: C.muted, marginTop: 26, opacity: title }}>Out now. Bay › Check for Updates…, or download it fresh.</div>
-        <div
-          style={{
-            marginTop: 40,
-            padding: "18px 34px",
-            borderRadius: 16,
-            background: C.ink,
-            color: "#fff",
-            fontSize: 30,
-            fontWeight: 600,
-            transform: `scale(${pill})`,
-            boxShadow: "0 18px 30px -16px rgba(28,30,35,0.6)",
-          }}
-        >
-          bay.krishkalaria.in
-        </div>
-        <div
-          style={{
-            position: "absolute",
-            right: 360,
-            bottom: 300,
-            fontFamily: HAND,
-            fontWeight: 600,
-            fontSize: 46,
-            color: C.pen,
-            transform: "rotate(-6deg)",
-            opacity: note,
-          }}
-        >
-          for your Mac ↙
-        </div>
-      </AbsoluteFill>
-    </Paper>
   );
 }
 
@@ -433,7 +351,7 @@ function AlsoScene() {
 // MARK: The edit
 
 const SCENES: [ReactNode, number][] = [
-  [<Intro />, 84],
+  [<Intro version="1.6" subtitle="Tidier tabs, named downloads, and a lighter, faster Bay." />, 84],
   [<TidyScene />, TIDY_LEN + UNDO_LEN],
   [<DownloadsScene />, 150],
   [<PerformanceScene />, PERFORMANCE_LEN],
@@ -441,7 +359,7 @@ const SCENES: [ReactNode, number][] = [
   [<LibraryScene />, 150],
   [<ThemeScene />, 170],
   [<AlsoScene />, 110],
-  [<EndCard />, 100],
+  [<EndCard version="1.6" />, 100],
 ];
 
 /** The edit's length in frames at `fps`. */
