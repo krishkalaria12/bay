@@ -251,6 +251,10 @@ fn swift(manifest: &Path, repo: &Path, packages: &Path, glue: &Path) {
     for file in sources
         .iter()
         .chain([&bridging, &page])
+        .chain(&[
+            packages.join("desktop/macos/NNTryCatch.h"),
+            packages.join("desktop/macos/NNIsolation.h"),
+        ])
         .chain(&files(glue, "h"))
     {
         file.file_name().and_then(|n| n.to_str()).hash(&mut hasher);

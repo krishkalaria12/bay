@@ -1119,9 +1119,9 @@ namespace {
 
 int KeyCodeForCharacter(NSString *wanted) {
   TISInputSourceRef source = TISCopyCurrentKeyboardLayoutInputSource();
-  if (!source) return 0;
+  if (!source) return -1;
   CFDataRef data = static_cast<CFDataRef>(TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData));
-  int found = 0;
+  int found = -1;
   if (data) {
     const UCKeyboardLayout *layout = reinterpret_cast<const UCKeyboardLayout *>(CFDataGetBytePtr(data));
     for (UInt16 code = 0; code < 128; ++code) {
@@ -1179,12 +1179,16 @@ extern "C" void bay_shell_window_simulate_keys(void *pointer, const char *steps)
       if (NSArray *n = named[key.lowercaseString]) {
         code = [n[0] intValue];
         if ([n[1] boolValue]) flags |= NSEventModifierFlagFunction | NSEventModifierFlagNumericPad;
-      } else if (key.length > 1 && [key.lowercaseString hasPrefix:@"f"] && [key substringFromIndex:1].intValue >= 1 &&
-                 [key substringFromIndex:1].intValue <= 12) {
+      } else if ([key.lowercaseString rangeOfString:@"^f([1-9]|1[0-2])$" options:NSRegularExpressionSearch].location != NSNotFound) {
         code = fkeys[[key substringFromIndex:1].intValue - 1].intValue;
         flags |= NSEventModifierFlagFunction;
       } else {
         code = KeyCodeForCharacter(key);
+        if (code < 0) {
+          [results addObject:@{@"key" : key, @"error" : @"Unknown key"}];
+          if (results.count == list.count) gSimulatedKeys = Json(results);
+          return;
+        }
       }
       // Built from the key code, as the keyboard's events are: the system derives their characters from the layout,
       // so menus match them the way they match a real press.
