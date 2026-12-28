@@ -350,18 +350,13 @@ public final class BayTab extends WebContentsDelegateAndroid {
         switch (payload.optString("kind")) {
             case "message":
                 Object message = payload.opt("message");
-                mClient.onPageMessage(message == null ? "null" : JSONObject.wrap(message).toString());
+                mClient.onPageMessage(json(message));
                 break;
             case "result":
                 {
                     EvaluationCallback callback = mEvaluations.remove(payload.optString("id"));
                     Object value = payload.opt("value");
-                    if (callback != null) {
-                        callback.onResult(
-                                value == null || value == JSONObject.NULL
-                                        ? "null"
-                                        : JSONObject.wrap(value).toString());
-                    }
+                    if (callback != null) callback.onResult(json(value));
                     break;
                 }
             case "error":
@@ -370,6 +365,12 @@ public final class BayTab extends WebContentsDelegateAndroid {
             default:
                 break;
         }
+    }
+
+    /** A value out of a parsed payload, as JSON text again: a string keeps its quotes. */
+    private static String json(@Nullable Object value) {
+        if (value instanceof String) return JSONObject.quote((String) value);
+        return value == null ? "null" : value.toString();
     }
 
     // Requests from the page -------------------------------------------------------------------------------------
