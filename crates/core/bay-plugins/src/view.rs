@@ -501,13 +501,11 @@ mod tests {
         assert!(validate(&image(513, 1, false)).is_err());
         assert!(validate(&image(1, 1, true)).is_err());
         let mut bad = small;
-        for data in [
-            "invalid png".to_owned(),
-            STANDARD.encode([0; 24]),
-            STANDARD.encode(vec![0; MAX_IMAGE_BYTES + 1]),
-        ] {
+        for data in ["invalid png".to_owned(), STANDARD.encode([0; 24])] {
             bad["data"] = json!(data);
             assert!(validate(&bad).is_err());
         }
+        bad["data"] = json!(STANDARD.encode(vec![0; MAX_IMAGE_BYTES + 1]));
+        assert_eq!(validate(&bad).unwrap_err(), "View image budget exceeded");
     }
 }

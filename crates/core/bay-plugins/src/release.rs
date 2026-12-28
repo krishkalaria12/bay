@@ -499,7 +499,9 @@ mod tests {
         ] {
             assert!(verified(tampered.as_bytes()).is_err());
         }
-        assert!(verified(&vec![b' '; MAX_METADATA + 1]).is_err());
+        let mut padded = bytes.clone();
+        padded.resize(MAX_METADATA + 1, b' ');
+        assert!(verified(&padded).is_err());
         assert!(verified(&resign(&bytes, |m| m.api_version += 1)).is_err());
         assert!(verified(&resign(&bytes, |m| m.url = "http://example.com".into())).is_err());
         assert!(
