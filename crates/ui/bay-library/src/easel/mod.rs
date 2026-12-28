@@ -113,6 +113,14 @@ pub fn flush(cx: &mut App) {
         OPEN.with_borrow(|open| open.values().filter_map(WeakEntity::upgrade).collect());
     for page in pages {
         page.update(cx, |page, cx| {
+            OPEN.with_borrow_mut(|open| {
+                if open
+                    .get(&page.tab_id)
+                    .is_some_and(|entry| entry.upgrade().is_none())
+                {
+                    open.remove(&page.tab_id);
+                }
+            });
             page.flush_text(cx);
         });
     }
