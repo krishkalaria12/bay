@@ -24,9 +24,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let mut languages = Vec::new();
     let mut out_dir: Option<Utf8PathBuf> = None;
     let mut format = true;
-    let mut config: Option<Utf8PathBuf> = None;
-    let mut crate_filter: Option<String> = None;
-    let mut metadata_no_deps = false;
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
@@ -41,8 +38,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 let language = match value.as_str() {
                     "swift" => TargetLanguage::Swift,
                     "kotlin" => TargetLanguage::Kotlin,
-                    "python" => TargetLanguage::Python,
-                    "ruby" => TargetLanguage::Ruby,
                     other => return Err(format!("unsupported language `{other}`").into()),
                 };
                 languages.push(language);
@@ -52,14 +47,6 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 out_dir = Some(Utf8PathBuf::from(value));
             }
             "--no-format" => format = false,
-            "--config" | "-c" => {
-                let value = args.next().ok_or("missing value for --config")?;
-                config = Some(Utf8PathBuf::from(value));
-            }
-            "--crate" => {
-                crate_filter = Some(args.next().ok_or("missing value for --crate")?);
-            }
-            "--metadata-no-deps" => metadata_no_deps = true,
             other if !other.starts_with('-') && source.is_none() => {
                 source = Some(Utf8PathBuf::from(other));
             }
@@ -78,9 +65,9 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         source,
         out_dir,
         format,
-        crate_filter,
-        metadata_no_deps,
-        config_override: config,
+        crate_filter: None,
+        metadata_no_deps: false,
+        config_override: None,
     })?;
     Ok(())
 }
