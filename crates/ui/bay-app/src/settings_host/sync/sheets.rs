@@ -273,21 +273,24 @@ fn phrase_sheet(
                     if outcome == PhraseOutcome::Ok {
                         crate::feature_metrics::sync_changed(period, true);
                     }
-                    if !matches!(view.slot::<SyncPane>().sheet.as_ref(),Some(SyncSheet::Phrase {input:current,..}) if *current==input)
-                    {
+                    let sheet = &mut view.slot::<SyncPane>().sheet;
+                    let Some(SyncSheet::Phrase {
+                        input: current,
+                        busy,
+                        error,
+                        ..
+                    }) = sheet
+                    else {
+                        return;
+                    };
+                    if *current != input {
                         return;
                     }
                     match crate::sync::phrase_message(&outcome) {
-                        None if outcome == PhraseOutcome::Ok => {
-                            view.slot::<SyncPane>().sheet = None
-                        }
+                        None if outcome == PhraseOutcome::Ok => *sheet = None,
                         message => {
-                            if let Some(SyncSheet::Phrase { busy, error, .. }) =
-                                view.slot::<SyncPane>().sheet.as_mut()
-                            {
-                                *busy = false;
-                                *error = message;
-                            }
+                            *busy = false;
+                            *error = message;
                         }
                     }
                 },

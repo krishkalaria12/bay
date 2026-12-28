@@ -1332,19 +1332,20 @@ pub(super) fn add_list(this: &mut SettingsWindow, cx: &mut Context<SettingsWindo
         cx,
         move |this, a, _| {
             this.data.blocker.reset();
-            if !matches!(this.data.sheet.as_ref(),Some(Sheet::AddList(s)) if s.url==requested) {
+            let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() else {
+                return;
+            };
+            if sheet.url != requested {
                 return;
             }
             match a.get("error").and_then(Value::as_str) {
                 Some(error) => {
-                    if let Some(Sheet::AddList(sheet)) = this.data.sheet.as_mut() {
-                        sheet.adding = false;
-                        sheet.error = Some(if error.is_empty() {
-                            "Couldn’t add the list.".to_owned()
-                        } else {
-                            error.to_owned()
-                        });
-                    }
+                    sheet.adding = false;
+                    sheet.error = Some(if error.is_empty() {
+                        "Couldn’t add the list.".to_owned()
+                    } else {
+                        error.to_owned()
+                    });
                 }
                 None => this.data.sheet = None,
             }
