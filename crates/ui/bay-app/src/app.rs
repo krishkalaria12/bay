@@ -90,6 +90,10 @@ pub enum Inbound {
         request: SleepRequest,
         reason: Option<String>,
     },
+    DestinationDrawn {
+        ticket: (u64, u64),
+        stamp: (u64, u64),
+    },
     RecoveryDrawn {
         token: u64,
         epoch: u64,
@@ -795,6 +799,7 @@ impl Shell {
     /// The store changed: the windows and pages follow once the current update is over (a window's own event handler
     /// may be running, and its pages are made in it).
     pub fn changed(&mut self, cx: &mut Context<Self>) {
+        crate::diagnostics::selection(self);
         self.store.record_tab_visits();
         for token in self.pending_offers.removed(&self.store) {
             host::release_page_offer(&token);
@@ -2581,6 +2586,9 @@ impl Shell {
                     crate::telemetry::resume_after_quit();
                     self.changed(cx);
                 }
+            }
+            Inbound::DestinationDrawn { ticket, stamp } => {
+                crate::diagnostics::destination_drawn(self, ticket, stamp);
             }
             Inbound::RecoveryDrawn { token, epoch } => {
                 if let Some(id) = self.tokens.get(&token)

@@ -30,6 +30,7 @@ struct Diagnostics {
     since: Option<Instant>,
     counts: Counts,
     performance: Performance,
+    activation: perf::Activation,
     system: System,
     tabs: usize,
     windows: usize,
@@ -122,15 +123,91 @@ pub fn command(id: &str) {
             return;
         }
         s.counts.command(id);
-        match id {
-            "nextTab" | "previousTab" | "selectTab" | "selectLastTab" => {
-                s.performance.begin(Journey::Switch, elapsed())
-            }
-            "newTab" => s.performance.begin(Journey::NewTab, elapsed()),
-            _ => {}
-        }
     });
 }
+/// Observe committed selection changes, including those that bypass commands.
+pub fn selection(shell: &app::Shell) {
+    STATE.with_borrow_mut(|s| {
+        if s.epoch.is_none() {
+            return;
+        }
+        let store = &shell.store;
+        let Some(window) = store.ui.focused_window_id.as_deref().filter(|w| {
+            store
+                .windows
+                .get(*w)
+                .is_some_and(|w| !w.incognito && !w.is_small())
+        }) else {
+            s.activation.clear();
+            return;
+        };
+        let tab = store.active_tab_id_ref(window, None).unwrap_or_default();
+        if !tab.is_empty() && shell.nonprivate_tab(tab).is_none() {
+            s.activation.clear();
+            return;
+        }
+        let panel = store
+            .window_ui
+            .get(window)
+            .map(|ui| &ui.panel)
+            .filter(|p| p.open && p.mode.as_deref() == Some("newTab"))
+            .and_then(|p| p.session_id.as_deref())
+            .unwrap_or_default();
+        s.activation
+            .select(window, tab, panel, elapsed(), &mut s.performance);
+    });
+}
+
+pub fn rendering(window: &str) -> Option<(u64, u64)> {
+    STATE.with_borrow(|s| Some((s.epoch?, s.activation.rendering(window)?)))
+}
+
+pub fn submitted(shell: &app::Shell, window: &str, ticket: (u64, u64), input_ready: bool) {
+    if rendering(window) != Some(ticket) {
+        return;
+    }
+    let tab = shell.store.active_tab_id_ref(window, None);
+    let live = tab
+        .filter(|id| shell.nonprivate_tab(id).is_some())
+        .and_then(|id| shell.live(id));
+    let stamp = live.map(app::Live::document_stamp);
+    let probe = STATE.with_borrow_mut(|s| {
+        s.activation
+            .submitted(ticket.1, input_ready, stamp, elapsed(), &mut s.performance)
+    });
+    if probe && let (Some(live), Some(stamp)) = (live, stamp) {
+        let to = shell.menu.sender();
+        // This is renderer paint confirmation after submission. It is not a
+        // hardware presentation timestamp, and no page data is returned.
+        live.page()
+            .evaluate(bay_runtime::renderer::DRAW_CHECK, move |answer| {
+                if answer.as_deref() == Some("true") {
+                    let _ = to.unbounded_send(app::Inbound::DestinationDrawn { ticket, stamp });
+                }
+            });
+    }
+}
+
+pub fn destination_drawn(shell: &app::Shell, ticket: (u64, u64), stamp: (u64, u64)) {
+    let Some(window) = shell.store.ui.focused_window_id.as_deref() else {
+        return;
+    };
+    if rendering(window) != Some(ticket) {
+        return;
+    }
+    let Some(tab) = shell.store.active_tab_id_ref(window, None) else {
+        return;
+    };
+    if shell.nonprivate_tab(tab).is_some()
+        && shell.live(tab).map(app::Live::document_stamp) == Some(stamp)
+    {
+        STATE.with_borrow_mut(|s| {
+            s.activation
+                .drawn(ticket.1, stamp, elapsed(), &mut s.performance)
+        });
+    }
+}
+
 pub fn omnibox(start: bool) {
     STATE.with_borrow_mut(|s| {
         if s.epoch.is_some() {
@@ -185,11 +262,6 @@ pub fn observe_frames(
                     .is_some_and(|target| timing.submitted_at > target);
                 s.performance
                     .frame(kind, duration.as_millis() as u64, stages, render, late);
-                if browser.is_some() {
-                    for kind in [Journey::Switch, Journey::NewTab] {
-                        s.performance.finish(kind, elapsed());
-                    }
-                }
             });
         })
         .detach();

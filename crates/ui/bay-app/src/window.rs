@@ -138,6 +138,7 @@ pub struct BrowserWindow {
     launch_tabs: HashSet<String>,
     bar_was_open: bool,
     layout_timing: bay_widgets::frames::LayoutTiming,
+    activation_frame: Rc<std::cell::Cell<Option<(u64, u64)>>>,
     frame_pending: Rc<std::cell::Cell<Option<u64>>>,
     /// The rename field's placeholder color and text size, once given.
     last_rename_style: Option<(gpui::Rgba, bay_runtime::mods::TextSize)>,
@@ -279,6 +280,24 @@ impl BrowserWindow {
             .collect();
         let host = std::rc::Rc::new(crate::host::ShellHost(shell.clone()));
         let command_bar = cx.new(|cx| CommandBar::new(host.clone(), id.clone(), window, cx));
+        let activation_frame = Rc::new(std::cell::Cell::new(None));
+        let pending = activation_frame.clone();
+        let owner = shell.downgrade();
+        let field = command_bar.downgrade();
+        let destination = id.clone();
+        window
+            .on_frame_presented(move |_, window, cx| {
+                if let Some(ticket) = pending.take()
+                    && let Some(owner) = owner.upgrade()
+                {
+                    let ready = field
+                        .upgrade()
+                        .and_then(|bar| bar.read(cx).input_focus_if_open(cx))
+                        .is_some_and(|focus| focus.is_focused(window));
+                    crate::diagnostics::submitted(owner.read(cx), &destination, ticket, ready);
+                }
+            })
+            .detach();
         let downloads_panel = cx.new(|cx| {
             crate::pages::downloads_panel::DownloadsPanel::new(host.clone(), id.clone(), window, cx)
         });
@@ -343,6 +362,7 @@ impl BrowserWindow {
             launch_tabs,
             bar_was_open: false,
             layout_timing,
+            activation_frame,
             frame_pending,
             last_rename_style: None,
             report_bands: (0., 0., false),
@@ -958,6 +978,8 @@ impl Render for BrowserWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let mut timing = self.layout_timing.begin();
         let _render = crate::diagnostics::span("render");
+        self.activation_frame
+            .set(crate::diagnostics::rendering(&self.id));
         let period = crate::telemetry::epoch();
         if self
             .frame_pending

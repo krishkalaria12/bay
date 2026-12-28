@@ -1,0 +1,170 @@
+//! Only the current foreground destination can complete a switch. This state is
+//! local to the consent period and is never included in a payload.
+use super::{Journey, Performance};
+
+#[derive(Default)]
+pub struct Activation {
+    window: String,
+    tab: String,
+    panel: String,
+    sequence: u64,
+    pending: Option<Journey>,
+    feedback: bool,
+    probing: Option<(u64, u64)>,
+}
+
+impl Activation {
+    /// A private window or loss of focus invalidates outstanding replies.
+    pub fn clear(&mut self) {
+        self.window.clear();
+        self.tab.clear();
+        self.panel.clear();
+        self.pending = None;
+    }
+
+    pub fn select(
+        &mut self,
+        window: &str,
+        tab: &str,
+        panel: &str,
+        at: u64,
+        perf: &mut Performance,
+    ) {
+        if self.window == window && self.tab == tab && self.panel == panel {
+            return;
+        }
+        let changed = self.window == window && self.tab != tab && !tab.is_empty();
+        let opened = !panel.is_empty() && (self.panel != panel || self.window != window);
+        let same_window = self.window == window;
+        window.clone_into(&mut self.window);
+        tab.clone_into(&mut self.tab);
+        panel.clone_into(&mut self.panel);
+        if same_window && self.pending == Some(Journey::Switch) {
+            perf.superseded += 1;
+        }
+        self.sequence += 1;
+        self.feedback = false;
+        self.probing = None;
+        self.pending = if opened {
+            Some(Journey::NewTab)
+        } else if changed {
+            perf.begin(Journey::Selection, at);
+            Some(Journey::Switch)
+        } else {
+            None
+        };
+        if let Some(kind) = self.pending {
+            perf.begin(kind, at);
+        }
+    }
+
+    pub fn rendering(&self, window: &str) -> Option<u64> {
+        self.pending
+            .filter(|_| self.window == window)
+            .map(|_| self.sequence)
+    }
+
+    /// Return a single probe request per live document. Cold pages can acquire
+    /// their first document after selection feedback has already been drawn.
+    pub fn submitted(
+        &mut self,
+        seq: u64,
+        input_ready: bool,
+        document: Option<(u64, u64)>,
+        at: u64,
+        perf: &mut Performance,
+    ) -> bool {
+        if seq != self.sequence {
+            return false;
+        }
+        let Some(kind) = self.pending else {
+            return false;
+        };
+        if perf
+            .pending
+            .get(&kind)
+            .is_none_or(|start| at.saturating_sub(*start) > kind.timeout())
+        {
+            self.pending = None;
+            return false;
+        }
+        if kind == Journey::NewTab {
+            if input_ready {
+                perf.finish(kind, at);
+                self.pending = None;
+            }
+            return false;
+        }
+        if !self.feedback {
+            perf.finish(Journey::Selection, at);
+            self.feedback = true;
+        }
+        if document.is_some() && document != self.probing {
+            self.probing = document;
+            return true;
+        }
+        false
+    }
+
+    pub fn drawn(&mut self, seq: u64, document: (u64, u64), at: u64, perf: &mut Performance) {
+        if self.sequence == seq
+            && self.pending == Some(Journey::Switch)
+            && self.probing == Some(document)
+        {
+            self.pending = None;
+            perf.finish(Journey::Switch, at);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_the_destination_can_finish_once() {
+        let mut p = Performance::default();
+        let mut a = Activation::default();
+        a.select("w", "a", "", 0, &mut p);
+        a.select("w", "b", "", 1, &mut p);
+        let old = a.rendering("w").unwrap();
+        assert!(a.rendering("other").is_none());
+        assert!(a.submitted(old, false, Some((1, 2)), 5, &mut p));
+        a.select("w", "c", "", 10, &mut p);
+        a.select("w", "c", "", 14, &mut p);
+        let new = a.rendering("w").unwrap();
+        assert!(!a.submitted(old, false, Some((1, 2)), 15, &mut p));
+        assert!(!a.submitted(new, false, None, 16, &mut p));
+        assert!(a.submitted(new, false, Some((2, 1)), 17, &mut p));
+        assert!(a.submitted(new, false, Some((2, 2)), 19, &mut p));
+        a.drawn(old, (1, 2), 20, &mut p);
+        a.drawn(new, (2, 1), 21, &mut p);
+        a.drawn(new, (2, 2), 30, &mut p);
+        a.drawn(new, (2, 2), 40, &mut p);
+        let out = p.take();
+        assert_eq!(out["switch_superseded"], 1);
+        assert_eq!(out["journey_selection_n"], 2);
+        assert_eq!(out["journey_selection_max_ms"], 6);
+        assert_eq!(out["journey_switch_n"], 1);
+        assert_eq!(out["journey_switch_max_ms"], 20);
+        assert_eq!(p.take(), serde_json::json!({}));
+    }
+
+    #[test]
+    fn new_tab_waits_for_focus_and_private_transitions_cancel() {
+        let mut a = Activation::default();
+        let mut p = Performance::default();
+        a.select("w", "a", "new", 1, &mut p);
+        let seq = a.rendering("w").unwrap();
+        a.submitted(seq, false, None, 2, &mut p);
+        assert_eq!(p.take(), serde_json::json!({}));
+        a.submitted(seq, true, None, 10, &mut p);
+        assert_eq!(p.take()["journey_new_tab_max_ms"], 9);
+        a.select("w", "b", "", 11, &mut p);
+        let old = a.rendering("w").unwrap();
+        a.clear();
+        a.submitted(old, true, Some((42, 7)), 12, &mut p);
+        a.drawn(old, (42, 7), 13, &mut p);
+        assert_eq!(p.take(), serde_json::json!({}));
+    }
+}

@@ -1,5 +1,7 @@
 //! Bounded, per-period counters. All timestamps are elapsed milliseconds from
 //! the same host-provided monotonic clock. No page identifiers are serialized.
+mod activation;
+pub use activation::Activation;
 use serde_json::{Map, Value};
 use std::collections::BTreeMap;
 
@@ -126,6 +128,7 @@ impl Histogram {
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Journey {
+    Selection,
     Switch,
     NewTab,
     Navigate,
@@ -134,6 +137,7 @@ pub enum Journey {
 impl Journey {
     fn label(self) -> &'static str {
         match self {
+            Self::Selection => "journey_selection",
             Self::Switch => "journey_switch",
             Self::NewTab => "journey_new_tab",
             Self::Navigate => "journey_navigate",
@@ -142,7 +146,7 @@ impl Journey {
     }
     fn timeout(self) -> u64 {
         match self {
-            Self::Switch => 20_000,
+            Self::Switch | Self::Selection => 20_000,
             Self::NewTab => 60_000,
             Self::Navigate => 30_000,
             Self::Omnibox => 5000,
@@ -160,6 +164,7 @@ struct Stages {
 
 #[derive(Default)]
 pub struct Performance {
+    superseded: u64,
     stalls: BTreeMap<&'static str, u64>,
     longest: u64,
     frames: Histogram,
@@ -276,6 +281,7 @@ impl Performance {
             }
         }
         for (key, count) in [
+            ("switch_superseded", &mut self.superseded),
             ("frame_late", &mut self.late),
             ("frame_dropped", &mut self.dropped),
             ("frame_scrolls", &mut self.scrolls),
