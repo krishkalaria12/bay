@@ -353,17 +353,7 @@ impl Render for ImportWindow {
                     .left_0()
                     .right_0()
                     .h(px(DRAG_BAR))
-                    .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
-                        if event.click_count == 2 {
-                            window.zoom_window();
-                        } else {
-                            window.start_window_move();
-                        }
-                    })
-                    .on_mouse_down(
-                        gpui::MouseButton::Right,
-                        bay_platform::caption::on_titlebar_right_click,
-                    ),
+                    .map(bay_platform::caption::titlebar),
             )
             .children(caption_buttons)
     }
