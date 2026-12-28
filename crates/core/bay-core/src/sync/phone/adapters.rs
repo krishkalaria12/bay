@@ -827,6 +827,27 @@ fn canonical_vt_has(raw: &str, target: f64) -> Option<bool> {
     Some(false)
 }
 
+fn history_record(entry: &crate::store::HistoryEntry, known: Option<&HistoryValue>) -> Value {
+    let last_visit = entry.last_visit as f64;
+    let mut times: Vec<f64> = known
+        .map(|known| known.vt.iter().map(as_f64).collect())
+        .unwrap_or_default();
+    times.push(last_visit);
+    times.sort_by(f64::total_cmp);
+    times.dedup();
+    let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
+        .iter()
+        .map(|time| json_number(*time))
+        .collect();
+    let title = if !entry.title.is_empty() {
+        entry.title.clone()
+    } else {
+        known.map(|known| known.t.clone()).unwrap_or_default()
+    };
+    let visits = (entry.visits as f64).max(known.map_or(0.0, |known| as_f64(&known.n)));
+    json!({ "t": title, "n": json_number(visits), "vt": times })
+}
+
 impl Adapter for HistoryAdapter {
     fn not_stored(
         &self,
@@ -895,31 +916,7 @@ impl Adapter for HistoryAdapter {
             if !visited {
                 continue;
             }
-            let mut times: Vec<f64> = known
-                .as_ref()
-                .map(|known| known.vt.iter().map(as_f64).collect())
-                .unwrap_or_default();
-            times.push(last_visit);
-            times.sort_by(f64::total_cmp);
-            times.dedup();
-            let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
-                .iter()
-                .map(|time| json_number(*time))
-                .collect();
-            let title = if !entry.title.is_empty() {
-                entry.title.clone()
-            } else {
-                known
-                    .as_ref()
-                    .map(|known| known.t.clone())
-                    .unwrap_or_default()
-            };
-            let visits =
-                (entry.visits as f64).max(known.as_ref().map_or(0.0, |known| as_f64(&known.n)));
-            upserts.insert(
-                key_buf.clone(),
-                json!({ "t": title, "n": json_number(visits), "vt": times }),
-            );
+            upserts.insert(key_buf.clone(), history_record(entry, known.as_ref()));
         }
         let mut removals = Vec::new();
         for (idx, (key, raw)) in base.iter().enumerate() {
@@ -981,31 +978,7 @@ impl Adapter for HistoryAdapter {
                 values.insert(key, known.json());
                 continue;
             }
-            let mut times: Vec<f64> = known
-                .as_ref()
-                .map(|known| known.vt.iter().map(as_f64).collect())
-                .unwrap_or_default();
-            times.push(last_visit);
-            times.sort_by(f64::total_cmp);
-            times.dedup();
-            let times: Vec<Value> = times[times.len().saturating_sub(MAX_VISIT_TIMES)..]
-                .iter()
-                .map(|time| json_number(*time))
-                .collect();
-            let title = if !entry.title.is_empty() {
-                entry.title.clone()
-            } else {
-                known
-                    .as_ref()
-                    .map(|known| known.t.clone())
-                    .unwrap_or_default()
-            };
-            let visits =
-                (entry.visits as f64).max(known.as_ref().map_or(0.0, |known| as_f64(&known.n)));
-            values.insert(
-                key,
-                json!({ "t": title, "n": json_number(visits), "vt": times }),
-            );
+            values.insert(key, history_record(entry, known.as_ref()));
         }
         // Gone by age everywhere, or below what the phone keeps: not a deletion.
         let ignore = move |key: &str, known: Option<&Value>| {
