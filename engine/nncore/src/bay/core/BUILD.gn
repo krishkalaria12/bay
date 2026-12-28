@@ -98,6 +98,7 @@ source_set("portable") {
   if (!is_mac) {
     sources += [
       "nn_boost_host.h",
+      "nn_browser_client.h",
       "nn_extension_view.cc",
       "nn_extension_view.h",
       "nn_installed_bubble.cc",
@@ -151,6 +152,7 @@ if (is_mac) {
       "nn_boost_host.h",
       "nn_browser.h",
       "nn_browser.mm",
+      "nn_browser_client.h",
       "nn_browser_window.h",
       "nn_browser_window.mm",
       "nn_cast_dialog.h",
