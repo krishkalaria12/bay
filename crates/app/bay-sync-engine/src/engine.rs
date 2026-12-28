@@ -1536,6 +1536,7 @@ mod perf_regression_tests {
     use bay_state::store::HistoryEntry;
 
     use super::*;
+    use crate::tests::MemoryKeys as MemKeys;
 
     struct TestHost {
         store: Mutex<Browser>,
@@ -1577,24 +1578,6 @@ mod perf_regression_tests {
         fn changed(&self) {}
         fn now(&self) -> i64 {
             self.clock.load(Ordering::SeqCst)
-        }
-    }
-
-    #[derive(Default)]
-    struct MemKeys(Mutex<HashMap<String, Vec<u8>>>);
-    impl KeyStore for MemKeys {
-        fn load(&self, account: &str) -> Result<Option<Vec<u8>>, bay_secrets::SecretError> {
-            Ok(self.0.lock().unwrap().get(account).cloned())
-        }
-        fn save(&self, account: &str, secret: &[u8]) -> bool {
-            self.0
-                .lock()
-                .unwrap()
-                .insert(account.into(), secret.to_vec());
-            true
-        }
-        fn delete(&self, account: &str) {
-            self.0.lock().unwrap().remove(account);
         }
     }
 

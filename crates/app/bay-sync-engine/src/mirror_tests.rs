@@ -41,7 +41,7 @@ impl HttpClient for CountingRelay {
 fn mirror(
     folder: &std::path::Path,
     keys: Arc<SyncKeys>,
-    relay: Arc<CountingRelay>,
+    relay: Arc<dyn HttpClient>,
 ) -> MirrorTransport {
     MirrorTransport {
         folder: FolderTransport(Vault::new(folder, keys.clone())),
@@ -426,11 +426,7 @@ fn slow_network_100_file_mirror_catchup_pipelines_uploads() {
         let relay = Arc::new(network_helpers::InstrumentedRelay::new(
             Duration::from_millis(100),
         ));
-        let transport = MirrorTransport {
-            folder: FolderTransport(Vault::new(root.path(), keys.clone())),
-            relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay.clone())),
-            state: Arc::new(Mutex::new(MirrorState::default())),
-        };
+        let transport = mirror(root.path(), keys, relay.clone());
         let mut expected = HashMap::with_capacity(100);
         for i in 0..100 {
             let payload = format!(r#"{{"v":1,"op":{i},"payload":"data"}}"#);
@@ -460,17 +456,13 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
     use std::time::Duration;
 
     block_on(async {
-        // Case A: pure transient drop at PUT #50/100; retry uploads only the remaining 51 files.
-        {
+        // Retry after a dropped upload, with and without compaction by another device.
+        for (seed, removed) in [(22, 0), (24, 10)] {
             let root = tempfile::tempdir().unwrap();
-            let keys = Arc::new(SyncKeys::new([22; 32]));
+            let keys = Arc::new(SyncKeys::new([seed; 32]));
             let relay = Arc::new(network_helpers::InstrumentedRelay::new(Duration::ZERO));
             relay.fail_put_at.store(50, Ordering::SeqCst);
-            let transport = MirrorTransport {
-                folder: FolderTransport(Vault::new(root.path(), keys.clone())),
-                relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay.clone())),
-                state: Arc::new(Mutex::new(MirrorState::default())),
-            };
+            let transport = mirror(root.path(), keys, relay.clone());
             for i in 0..100 {
                 transport
                     .folder
@@ -485,60 +477,17 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
             ));
             assert_eq!(transport.state.lock().unwrap()["app"].len(), 49);
 
-            relay.fail_put_at.store(0, Ordering::SeqCst);
-            relay.dropped.store(false, Ordering::SeqCst);
-            relay.puts.store(0, Ordering::SeqCst);
-            relay.read_file_count.store(0, Ordering::SeqCst);
-
-            let listing = transport.read("app", &[]).await.unwrap();
-            assert_eq!(relay.puts.load(Ordering::SeqCst), 51);
-            assert_eq!(relay.read_file_count.load(Ordering::SeqCst), 0);
-            assert_eq!(listing.present.len(), 100);
-            assert_eq!(
-                transport
-                    .relay
-                    .read("app", &[])
-                    .await
-                    .unwrap()
-                    .present
-                    .len(),
-                100
-            );
-            assert_eq!(transport.state.lock().unwrap()["app"].len(), 100);
-        }
-
-        // Case B: drop at PUT #50/100 + another device compacts 10 already-uploaded files before retry.
-        // Because the 49 completed files were recorded in `state` immediately, compaction propagates
-        // instead of resurrecting and re-uploading deleted files.
-        {
-            let root = tempfile::tempdir().unwrap();
-            let keys = Arc::new(SyncKeys::new([24; 32]));
-            let relay = Arc::new(network_helpers::InstrumentedRelay::new(Duration::ZERO));
-            relay.fail_put_at.store(50, Ordering::SeqCst);
-            let transport = MirrorTransport {
-                folder: FolderTransport(Vault::new(root.path(), keys.clone())),
-                relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay.clone())),
-                state: Arc::new(Mutex::new(MirrorState::default())),
-            };
-            for i in 0..100 {
-                transport
-                    .folder
-                    .write("app", &format!(r#"{{"v":1,"op":{i}}}"#))
-                    .await
-                    .unwrap();
+            if removed != 0 {
+                let on_relay_before_retry = transport.relay.read("app", &[]).await.unwrap().present;
+                assert_eq!(on_relay_before_retry.len(), 49);
+                let compacted: Vec<String> = on_relay_before_retry
+                    .iter()
+                    .take(removed)
+                    .cloned()
+                    .collect();
+                transport.relay.remove("app", &compacted).await.unwrap();
             }
 
-            assert!(matches!(
-                transport.read("app", &[]).await,
-                Err(TransportError::Relay(_))
-            ));
-            assert_eq!(transport.state.lock().unwrap()["app"].len(), 49);
-
-            let on_relay_before_retry = transport.relay.read("app", &[]).await.unwrap().present;
-            assert_eq!(on_relay_before_retry.len(), 49);
-            let compacted: Vec<String> = on_relay_before_retry.iter().take(10).cloned().collect();
-            transport.relay.remove("app", &compacted).await.unwrap();
-
             relay.fail_put_at.store(0, Ordering::SeqCst);
             relay.dropped.store(false, Ordering::SeqCst);
             relay.puts.store(0, Ordering::SeqCst);
@@ -547,7 +496,8 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
             let listing = transport.read("app", &[]).await.unwrap();
             assert_eq!(relay.puts.load(Ordering::SeqCst), 51);
             assert_eq!(relay.read_file_count.load(Ordering::SeqCst), 0);
-            assert_eq!(listing.present.len(), 90);
+            let expected = 100 - removed;
+            assert_eq!(listing.present.len(), expected);
             assert_eq!(
                 transport
                     .folder
@@ -556,7 +506,7 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
                     .unwrap()
                     .present
                     .len(),
-                90
+                expected
             );
             assert_eq!(
                 transport
@@ -566,9 +516,9 @@ fn dropped_connection_mid_batch_preserves_progress_and_converges() {
                     .unwrap()
                     .present
                     .len(),
-                90
+                expected
             );
-            assert_eq!(transport.state.lock().unwrap()["app"].len(), 90);
+            assert_eq!(transport.state.lock().unwrap()["app"].len(), expected);
         }
     });
 }
@@ -581,11 +531,7 @@ fn huge_uncompacted_scope_2000_files_reads_and_mirrors_cleanly() {
         let root = tempfile::tempdir().unwrap();
         let keys = Arc::new(SyncKeys::new([23; 32]));
         let relay = Arc::new(network_helpers::InstrumentedRelay::new(Duration::ZERO));
-        let transport = MirrorTransport {
-            folder: FolderTransport(Vault::new(root.path(), keys.clone())),
-            relay: RelayTransport::new(keys, Relay::new("https://relay.test", relay)),
-            state: Arc::new(Mutex::new(MirrorState::default())),
-        };
+        let transport = mirror(root.path(), keys, relay);
         let mut ids = Vec::with_capacity(2_000);
         for i in 0..2_000 {
             let id = transport
