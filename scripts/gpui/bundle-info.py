@@ -42,7 +42,6 @@ def distribution_info(version, build, channel):
     if channel == "nightly":
         # Its own name beside a stable Bay.app: the Dock, the menu bar and Finder all say Bay Nightly.
         info["CFBundleName"] = info["CFBundleDisplayName"] = "Bay Nightly"
-    info.pop("RCTNewArchEnabled", None)
     info["CFBundleIconFile"] = "AppIcon.icns"
     info["BayUIRuntime"] = "gpui"
     info["NSHighResolutionCapable"] = True
