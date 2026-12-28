@@ -247,15 +247,22 @@ impl BrowserWindow {
         key: &str,
         cx: &Context<Self>,
     ) -> Option<gpui::Point<gpui::Pixels>> {
-        let tile = key
-            .strip_prefix("t:")
-            .and_then(|id| self.tile_anchor(id, cx));
-        if let Some((left, top, _, height)) = tile {
+        if let Some(id) = key.strip_prefix("t:")
+            && self
+                .shell
+                .read(cx)
+                .store
+                .tabs
+                .get(id)
+                .is_some_and(|t| t.pinned)
+            && let Some((left, top, _, height)) = self.tile_anchor(id, cx)
+        {
             return Some(point(px(left), px(top + height)));
         }
+        let top = self.row_top(key, cx)?;
         let left = self.sidebar.scroll.bounds().left() + px(super::layout::SIDEBAR_INSET);
-        let bottom = self.row_top(key, cx)? + bay_runtime::sidebar::ROW_HEIGHT as f32;
-        Some(point(left, px(bottom)))
+        let height = bay_runtime::sidebar::metrics(&self.shell.read(cx).store).row;
+        Some(point(left, px(top + height as f32)))
     }
 
     /// A sidebar row's top in its list.
@@ -774,5 +781,13 @@ impl BrowserWindow {
                 )
             })
             .into_any_element()
+    }
+}
+
+pub fn forget_closed(b: &bay_state::Browser, cx: &mut App) {
+    if cx.has_global::<TileAnchors>() {
+        cx.global_mut::<TileAnchors>().0.retain(|(w, t), _| {
+            b.windows.contains_key(w) && b.tabs.get(t).is_some_and(|tab| tab.pinned)
+        });
     }
 }
