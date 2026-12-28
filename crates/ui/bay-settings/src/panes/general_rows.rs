@@ -7,7 +7,7 @@ use crate::{Host, SettingsWindow};
 use bay_runtime::settings_nav::Setting;
 use bay_theme::design::Roles;
 use gpui::{AnyElement, Context, prelude::*};
-use serde_json::{Value, json};
+use serde_json::json;
 
 const SPELL_PREF: &str = "browser.enable_spellchecking";
 
@@ -134,42 +134,42 @@ pub(super) fn spelling(
     if !view.pane_state.asked_spelling {
         view.pane_state.asked_spelling = true;
         let first = profiles(view, cx).into_iter().next().unwrap_or_default();
-        let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-        view.host.engine_call(
+        super::data::ask(
+            view,
             "nn_prefs_get",
             &first,
-            json!({ "name": SPELL_PREF }),
+            json!({"name":SPELL_PREF}),
             cx,
-            move |answer| {
-                let _ = tx.send(answer);
+            |view, answer, _| {
+                view.pane_state.spell_check =
+                    bay_runtime::settings_panes::SwitchPref::read(&answer);
             },
         );
-        cx.spawn(async move |this, cx| {
-            let Ok(answer) = rx.await else { return };
-            if answer.get("error").is_some() {
-                return;
-            }
-            let on = answer.get("value") != Some(&Value::Bool(false));
-            let _ = this.update(cx, |view, cx| {
-                view.pane_state.spell_check = Some(on);
-                cx.notify();
-            });
-        })
-        .detach();
     }
-    let on = view.pane_state.spell_check?;
+    let Some(state) = view.pane_state.spell_check else {
+        return Some(row(
+            roles,
+            Setting::SpellCheck,
+            None,
+            Some(kit::note("Unknown", roles.text_second).into_any_element()),
+        ));
+    };
+    let on = state.on;
     let click = cx.listener(move |view: &mut SettingsWindow, _, _, cx| {
-        view.pane_state.spell_check = Some(!on);
-        for profile in profiles(view, cx) {
-            view.host.engine_call(
+        for (index, profile) in profiles(view, cx).into_iter().enumerate() {
+            super::data::ask(
+                view,
                 "nn_prefs_set",
                 &profile,
-                json!({ "name": SPELL_PREF, "value": !on }),
+                json!({"name":SPELL_PREF,"value":!on}),
                 cx,
-                |_| {},
+                move |view, _, _| {
+                    if index == 0 {
+                        view.pane_state.asked_spelling = false;
+                    }
+                },
             );
         }
-        cx.notify();
     });
     Some(switch_row(
         roles,
@@ -181,7 +181,7 @@ pub(super) fn spelling(
             "Uses the languages in your system settings."
         }),
         on,
-        true,
+        !state.managed,
         click,
     ))
 }

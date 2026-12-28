@@ -23,6 +23,21 @@ pub const DATA_PROTECTION: &str = if cfg!(target_os = "macos") {
     "Secret Service"
 };
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SwitchPref {
+    pub on: bool,
+    pub managed: bool,
+}
+
+impl SwitchPref {
+    pub fn read(answer: &Value) -> Option<Self> {
+        Some(Self {
+            on: answer.get("value")?.as_bool()?,
+            managed: answer["managed"] == true,
+        })
+    }
+}
+
 static LOCAL_GROUPING: std::sync::OnceLock<fn(u64) -> Option<String>> = std::sync::OnceLock::new();
 
 /// Lets the host write numbers as the Mac's region does (`toLocaleString`, e.g. 2,47,445 in India); the first call wins.
@@ -95,4 +110,17 @@ pub(crate) fn texts(v: &Value, key: &str) -> Vec<String> {
                 .collect()
         })
         .unwrap_or_default()
+}
+
+#[test]
+fn policy_and_unavailable_switches_are_distinct() {
+    use serde_json::json;
+    assert_eq!(
+        SwitchPref::read(&json!({"value":false,"managed":true})),
+        Some(SwitchPref {
+            on: false,
+            managed: true
+        })
+    );
+    assert_eq!(SwitchPref::read(&json!({"error":"missing"})), None);
 }

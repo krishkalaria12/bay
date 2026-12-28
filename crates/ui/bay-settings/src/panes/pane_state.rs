@@ -49,7 +49,7 @@ pub struct PaneState {
     pub hovered_field: Option<String>,
     pub rule_sheet: Option<RuleSheet>,
     /// Spelling's switch, as the engine's first profile has it (None until it answers).
-    pub spell_check: Option<bool>,
+    pub spell_check: Option<bay_runtime::settings_panes::SwitchPref>,
     pub asked_spelling: bool,
     pub engine_rule: Option<EngineRuleSheet>,
     pub engine_differences: bool,
