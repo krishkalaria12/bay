@@ -9,12 +9,12 @@
 
   const webkit = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.bay;
 
-  const send = (message) => {
-    const text = JSON.stringify(message);
-
+  const post = (text) => {
     if (webkit) webkit.postMessage(text);
     else window.parent.postMessage(text, "chrome://bay");
   };
+
+  const send = (message) => post(JSON.stringify(message));
 
   const handlers = { command: new Map(), source: new Map(), item: new Map(), links: null };
   const listeners = { settings: [] };
@@ -24,8 +24,10 @@
   const call = (method, ...args) =>
     new Promise((resolve, reject) => {
       const n = ++next;
+      // First: what can't be sent throws here, and nothing would ever answer it.
+      const text = JSON.stringify({ t: "call", n, m: method, a: args });
       pending.set(n, { resolve, reject });
-      send({ t: "call", n, m: method, a: args });
+      post(text);
     });
 
   const errorText = (error) => String((error && error.message) || error || "Error").slice(0, 2000);
