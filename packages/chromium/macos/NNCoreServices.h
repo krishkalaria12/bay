@@ -33,8 +33,7 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
                 completion:(NNCoreResult)completion NS_SWIFT_NAME(configureExtension(_:profile:options:completion:));
 + (void)searchEngineList:(NSString *)profile completion:(NNCoreResult)completion NS_SWIFT_NAME(searchEngineList(profile:completion:));
 
-// Downloads (nn_downloads_*): the app's Download dictionaries; every change goes to the handler.
-@property(class, nonatomic, copy, nullable) void (^downloadsHandler)(NSDictionary<NSString *, id> *download);
+// Downloads (nn_downloads_*): starts the profile's events.
 + (void)watchDownloads:(NSString *)profile NS_SWIFT_NAME(watchDownloads(profile:));
 
 // Site settings (nn_site_settings_*, nn_site_data_clear).

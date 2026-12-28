@@ -812,6 +812,24 @@ NSEvent *SyntheticScroll(NSWindow *window, NSPoint point, NSDictionary *step, ui
       }
       gWrongRendererHit = [s[@"wrongRendererHit"] boolValue];
       gLegacyHitRouting = [s[@"legacyHitRouting"] boolValue];
+      // Called after the event's dispatch, for what the gesture made of it.
+      void (^record)(NSDictionary *) = ^(NSDictionary *extra) {
+        NSMutableDictionary *entry = [@{
+          @"phase" : phase,
+          @"time" : @(event.timestamp),
+          @"atMs" : @(atMs),
+          @"lateMs" : s[@"atMs"] ? @(atMs - [s[@"atMs"] doubleValue]) : @0,
+          @"nsPhase" : @(event.phase),
+          @"nsMomentumPhase" : @(event.momentumPhase),
+          @"scrollingDeltaX" : @(event.scrollingDeltaX),
+          @"scrollingDeltaY" : @(event.scrollingDeltaY),
+          @"seq" : @(gGesture.seq),
+          @"state" : @((int)gGesture.state),
+          @"targetWindow" : @(gGesture.target.window.windowNumber),
+        } mutableCopy];
+        [entry addEntriesFromDictionary:extra];
+        [log addObject:entry];
+      };
       if ([s[@"dispatch"] isEqualToString:@"app"]) {
         // Through NSApp as AppKit delivers it; the monitor trace shows whether the tracker saw it.
         const NSUInteger mark = gTrace.count;
@@ -823,40 +841,18 @@ NSEvent *SyntheticScroll(NSWindow *window, NSPoint point, NSDictionary *step, ui
           if ([entry[@"diag"] isEqual:@"monitorEntry"]) entered = YES;
           if ([entry[@"diag"] isEqual:@"monitorExit"]) exit = entry;
         }
-        [log addObject:@{
-          @"phase" : phase,
+        record(@{
           @"dispatch" : @"app",
-          @"time" : @(event.timestamp),
-          @"atMs" : @(atMs),
-          @"lateMs" : s[@"atMs"] ? @(atMs - [s[@"atMs"] doubleValue]) : @0,
-          @"nsPhase" : @(event.phase),
-          @"nsMomentumPhase" : @(event.momentumPhase),
-          @"scrollingDeltaX" : @(event.scrollingDeltaX),
-          @"scrollingDeltaY" : @(event.scrollingDeltaY),
           @"monitorEntered" : @(entered),
           // Unknown unless the monitor ran.
           @"monitorSwallowed" : exit ? exit[@"swallowed"] : NSNull.null,
-          @"seq" : @(gGesture.seq),
-          @"state" : @((int)gGesture.state),
-          @"targetWindow" : @(gGesture.target.window.windowNumber),
-        }];
+        });
       } else {
         NSEvent *out = HandleScroll(event, event.window, event.locationInWindow, ignoreSystemPreference);
-        [log addObject:@{
-          @"phase" : phase,
-          @"time" : @(event.timestamp),
-          @"atMs" : @(atMs),
-          @"lateMs" : s[@"atMs"] ? @(atMs - [s[@"atMs"] doubleValue]) : @0,
-          @"nsPhase" : @(event.phase),
-          @"nsMomentumPhase" : @(event.momentumPhase),
-          @"scrollingDeltaX" : @(event.scrollingDeltaX),
-          @"scrollingDeltaY" : @(event.scrollingDeltaY),
-          @"seq" : @(gGesture.seq),
-          @"state" : @((int)gGesture.state),
+        record(@{
           @"swallowed" : @(out == nil),
           @"renderer" : gGesture.renderer ? @((int)gGesture.renderer.scroll) : @(-1),
-          @"targetWindow" : @(gGesture.target.window.windowNumber),
-        }];
+        });
         if (out) [window sendEvent:out];
       }
       gWrongRendererHit = NO;

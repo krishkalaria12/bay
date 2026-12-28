@@ -71,10 +71,8 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
   // lives in memory and goes when the window closes (endPrivateSession).
   static func isPrivate(_ profile: String) -> Bool { profile.hasPrefix("incognito") }
 
-  static func privateSession(_ profile: String) -> String { profile }
-
   /// Whether what a page did may still be remembered: not once its private window closed.
-  func remembers(_ profile: String) -> Bool { !Self.isPrivate(profile) || privateSessions[Self.privateSession(profile)] != nil }
+  func remembers(_ profile: String) -> Bool { !Self.isPrivate(profile) || privateSessions[profile] != nil }
 
   private func session(_ name: String) -> PrivateSession {
     if let live = privateSessions[name] { return live }
@@ -85,8 +83,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 
   func storeKey(_ profile: String) -> String {
     guard Self.isPrivate(profile) else { return profile }
-    let name = Self.privateSession(profile)
-    return "private@\(name)#\(session(name).token)"
+    return "private@\(profile)#\(session(profile).token)"
   }
 
   static func storeIdentifier(_ profile: String) -> UUID {
@@ -98,7 +95,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
   }
 
   func dataStore(for profile: String) -> WKWebsiteDataStore {
-    if Self.isPrivate(profile) { return session(Self.privateSession(profile)).store }
+    if Self.isPrivate(profile) { return session(profile).store }
     if let store = persistentStores[profile] { return store }
     let store = WKWebsiteDataStore(forIdentifier: Self.storeIdentifier(profile))
     persistentStores[profile] = store
@@ -644,11 +641,6 @@ enum WebKitPasskeys {
 final class WebKitDownloads: NSObject, WKDownloadDelegate {
   private enum Phase { case running, pausing, paused, resuming, done }
 
-  private struct FileIdentity: Equatable {
-    let device: dev_t
-    let inode: ino_t
-  }
-
   private final class Item {
     let uuid = UUID().uuidString
     var id: String { "wk-download-" + uuid }
@@ -670,7 +662,6 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     var filename = ""
     var path = ""
     var final: URL?
-    var replaces: FileIdentity?
     var staging: URL?
     var state = "downloading"
     var received: Int64 = 0
@@ -696,15 +687,11 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
   /// The addresses each profile finished downloading, to ask before downloading one again.
   private var finished: [String: Set<String>] = [:]
   private var byDownload: [ObjectIdentifier: String] = [:]
+  // Where Chromium saves too: the Downloads folder, without asking (Bay has no download settings).
   // BAY_DOWNLOADS_DIR: a check's own folder.
   private let fallbackFolder: URL = ProcessInfo.processInfo.environment["BAY_DOWNLOADS_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
     ?? FileManager.default.urls(for: .downloadsDirectory, in: .userDomainMask).first
     ?? URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent("Downloads")
-
-  // Where Chromium saves too: the Downloads folder, without asking (Bay has no download settings).
-  private func resolveDestination(for profile: String, completion: @escaping (URL, Bool) -> Void) {
-    completion(fallbackFolder, false)
-  }
 
   func adopt(_ download: WKDownload, profile: String, webView: WKWebView?) {
     let item = Item(url: download.originalRequest?.url?.absoluteString ?? "", profile: profile)
@@ -825,20 +812,13 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     return (try? FileManager.default.removeItem(atPath: path)) != nil
   }
 
-  private static func identity(_ path: String) -> FileIdentity? {
-    var info = stat()
-    guard lstat(path, &info) == 0 else { return nil }
-    return FileIdentity(device: info.st_dev, inode: info.st_ino)
-  }
-
   private static func dropStaging(_ item: Item) {
     guard let staging = item.staging else { return }
     item.staging = nil
     try? FileManager.default.removeItem(at: staging)
   }
 
-  private static func place(_ file: URL, at final: URL, replacing: FileIdentity?) -> URL? {
-    if let replacing, identity(final.path) == replacing, rename(file.path, final.path) == 0 { return final }
+  private static func place(_ file: URL, at final: URL) -> URL? {
     let base = final.deletingPathExtension().lastPathComponent
     let ext = final.pathExtension
     for n in 0...9999 {
@@ -863,14 +843,14 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     item.suggestedFilename = name
     item.mimeType = response.mimeType ?? ""
     item.total = max(0, response.expectedContentLength)
-    let accept = { (target: URL?, replacing: Bool) in
-      guard let target, let staging = Self.makeStaging(in: target.deletingLastPathComponent(), uuid: item.uuid) else {
-        self.end(item, target == nil ? "cancelled" : "failed")
+    let accept = {
+      let target = self.fallbackFolder.appendingPathComponent(name)
+      guard let staging = Self.makeStaging(in: self.fallbackFolder, uuid: item.uuid) else {
+        self.end(item, "failed")
         completionHandler(nil)
         return
       }
       item.final = target
-      item.replaces = replacing ? Self.identity(target.path) : nil
       item.staging = staging
       item.filename = target.lastPathComponent
       let file = staging.appendingPathComponent(item.filename)
@@ -884,13 +864,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
         self.items.removeValue(forKey: item.id)
         return completionHandler(nil)
       }
-      self.resolveDestination(for: item.profile) { folder, ask in
-        guard ask, !WebKitHub.background else { return accept(folder.appendingPathComponent(name), false) }
-        let panel = NSSavePanel()
-        panel.directoryURL = folder
-        panel.nameFieldStringValue = name
-        panel.begin { response in accept(response == .OK ? panel.url : nil, true) }
-      }
+      accept()
     }
     let address = Self.address(item)
     if item.repeatable, !WebKitHub.background, finished[item.profile]?.contains(address) == true || items.values.contains(where: {
@@ -906,7 +880,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
   func downloadDidFinish(_ download: WKDownload) {
     guard let item = item(for: download) else { return }
     var state = "failed"
-    if let file = item.stagingFile, let final = item.final, let placed = Self.place(file, at: final, replacing: item.replaces) {
+    if let file = item.stagingFile, let final = item.final, let placed = Self.place(file, at: final) {
       item.path = placed.path
       item.filename = placed.lastPathComponent
       state = "finished"

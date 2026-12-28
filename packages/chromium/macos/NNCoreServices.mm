@@ -160,43 +160,9 @@ NSString *StoreFolder(NSString *profile, NSString *extensionId, id version) {
 
 // MARK: Downloads
 
-void (^gDownloadsHandler)(NSDictionary *);
-NSMutableDictionary<NSString *, NSString *> *DownloadProfiles() {
-  static NSMutableDictionary *profiles = [NSMutableDictionary dictionary];
-  return profiles;
-}
-
-+ (void (^)(NSDictionary *))downloadsHandler {
-  return gDownloadsHandler;
-}
-
-+ (void)setDownloadsHandler:(void (^)(NSDictionary *))handler {
-  gDownloadsHandler = [handler copy];
-  static bool observing = false;
-  if (observing) return;
-  observing = true;
-  [NNCoreEngineBridge observe:@"downloads.changed"
-                      handler:^(NSDictionary *payload) {
-                        NSDictionary *download = [payload[@"download"] isKindOfClass:NSDictionary.class] ? payload[@"download"] : nil;
-                        if (!download) return;
-                        NSMutableDictionary *d = [download mutableCopy];
-                        d[@"profile"] = payload[@"profile"] ?: @"";
-                        if ([d[@"id"] isKindOfClass:NSString.class]) DownloadProfiles()[d[@"id"]] = d[@"profile"];
-                        if (gDownloadsHandler) gDownloadsHandler(d);
-                      }];
-}
-
 + (void)watchDownloads:(NSString *)profile {
-  // The list starts the profile's events, and reports what's in flight now.
-  [self call:@"nn_downloads_list" profile:profile args:nil completion:^(NSDictionary *result) {
-    for (NSDictionary *download in [result[@"downloads"] isKindOfClass:NSArray.class] ? result[@"downloads"] : @[]) {
-      if (![download isKindOfClass:NSDictionary.class]) continue;
-      NSMutableDictionary *d = [download mutableCopy];
-      d[@"profile"] = profile ?: @"";
-      if ([d[@"id"] isKindOfClass:NSString.class]) DownloadProfiles()[d[@"id"]] = d[@"profile"];
-      if (gDownloadsHandler) gDownloadsHandler(d);
-    }
-  }];
+  // The list starts the profile's events.
+  [self call:@"nn_downloads_list" profile:profile args:nil completion:^(NSDictionary *) {}];
 }
 
 // MARK: Site settings
