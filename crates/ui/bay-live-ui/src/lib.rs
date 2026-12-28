@@ -479,8 +479,12 @@ fn queue_secret_write(
 }
 
 /// What a source's fetch reaches: its secret, refreshed for Google Drive.
-async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> Option<String> {
-    let (generation, endpoints, client) = with(|m| {
+async fn source_secret(
+    source: &str,
+    http: &http::EngineHttp,
+    cx: &AsyncApp,
+) -> Result<Option<String>, LiveError> {
+    let Some((generation, endpoints, client)) = with(|m| {
         m.account_current(source, m.account_gen(source)).then(|| {
             (
                 m.account_gen(source),
@@ -488,45 +492,47 @@ async fn source_secret(source: &str, http: &http::EngineHttp, cx: &AsyncApp) -> 
                 m.state.config.google_client_id.clone(),
             )
         })
-    })??;
-    let secret = read_secret(source, generation, cx).await?;
+    })
+    .flatten() else {
+        return Ok(None);
+    };
+    let Some(secret) = read_secret(source, generation, cx).await else {
+        return Ok(None);
+    };
     if with(|m| m.account_current(source, generation)) != Some(true) {
-        return None;
+        return Ok(None);
     }
     if source != "gdrive" {
-        return Some(secret);
+        return Ok(Some(secret));
     }
-    match bay_live::connect::google_token(http, &endpoints, &secret, &client, now()).await {
-        Ok((token, kept)) => {
-            if with(|m| m.account_current(source, generation)) != Some(true) {
-                return None;
-            }
-            if let Some(kept) = kept {
-                let write = cx.update(|cx| {
-                    let (secrets, account, queue, epoch) = with(|m| {
-                        m.account_current(source, generation).then(|| {
-                            (
-                                m.secrets.clone(),
-                                m.endpoints.secret_account(source),
-                                m.secret_jobs.clone(),
-                                m.account_epoch(source),
-                            )
-                        })
-                    })
-                    .flatten()?;
-                    Some(queue.run(cx.background_executor(), move || {
-                        epoch.load(Ordering::SeqCst) == generation
-                            && secrets.set_account(&account, Some(&kept))
-                    }))
-                });
-                if let Some(write) = write {
-                    let _ = write.await;
-                }
-            }
-            (with(|m| m.account_current(source, generation)) == Some(true)).then_some(token)
+    let (token, kept) =
+        bay_live::connect::google_token(http, &endpoints, &secret, &client, now()).await?;
+    if with(|m| m.account_current(source, generation)) != Some(true) {
+        return Ok(None);
+    }
+    if let Some(kept) = kept {
+        let write = cx.update(|cx| {
+            let (secrets, account, queue, epoch) = with(|m| {
+                m.account_current(source, generation).then(|| {
+                    (
+                        m.secrets.clone(),
+                        m.endpoints.secret_account(source),
+                        m.secret_jobs.clone(),
+                        m.account_epoch(source),
+                    )
+                })
+            })
+            .flatten()?;
+            Some(queue.run(cx.background_executor(), move || {
+                epoch.load(Ordering::SeqCst) == generation
+                    && secrets.set_account(&account, Some(&kept))
+            }))
+        });
+        if let Some(write) = write {
+            let _ = write.await;
         }
-        Err(_) => None,
     }
+    Ok((with(|m| m.account_current(source, generation)) == Some(true)).then_some(token))
 }
 
 /// Cancels the whole refresh, including queued sources and the missing-item pass.

@@ -37,7 +37,10 @@ impl EngineHttp {
             source: source.to_owned(),
             folder: Some(folder.to_owned()),
             attempt: None,
-            generation: super::with(|m| m.account_gen(source)),
+            generation: super::with(|m| {
+                bay_live::sources::requires_account(source).then(|| m.account_gen(source))
+            })
+            .flatten(),
         }
     }
 
@@ -103,7 +106,7 @@ impl Http for EngineHttp {
             "headers": request.headers.iter().map(|(k, v)| json!([k, v])).collect::<Vec<_>>(),
             "body": request.body,
         });
-        if self.source == "feed" {
+        if !bay_live::sources::requires_account(&self.source) {
             spec["anonymous"] = json!(true);
             spec["redirects"] = json!(false);
             spec["maxResponseBytes"] = json!(bay_live::feed::MAX_BYTES);
