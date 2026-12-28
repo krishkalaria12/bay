@@ -474,6 +474,8 @@
   "save.addressField": "Address",
   "save.cancel": "Cancel",
   "save.done": "Save",
+  "save.failed": "Couldn’t save this bookmark.",
+  "save.invalid": "Enter an HTTP or HTTPS address.",
   "save.folderName": "Folder name",
   "save.folders": "Folders",
   "save.newFolder": "New folder",

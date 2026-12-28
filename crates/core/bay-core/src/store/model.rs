@@ -510,6 +510,15 @@ pub enum Action {
         space_id: String,
         bookmark: BookmarkNode,
     },
+    /// Edit a saved page in place, or transfer it to another space after accepting the destination.
+    EditBookmark {
+        source: String,
+        space_id: String,
+        id: String,
+        parent_id: String,
+        title: String,
+        url: String,
+    },
     /// A bookmark or folder moved into `parent_id`, at `index` among its children (at the end without one).
     MoveBookmark {
         space_id: String,
@@ -872,6 +881,52 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
                 save_bookmark_in_place(tree, bookmark)
             });
         }
+        Action::EditBookmark {
+            source,
+            space_id,
+            id,
+            parent_id,
+            title,
+            url,
+        } => {
+            if !crate::input::address::is_web_url(url) || !has_space(data, space_id) {
+                return false;
+            }
+            let Some(tree) = data.bookmarks.get_mut(source) else {
+                return false;
+            };
+            let Some(BookmarkNode::Url {
+                added_at,
+                parent_id: old_parent,
+                ..
+            }) = tree.get(id)
+            else {
+                return false;
+            };
+            if source == space_id {
+                let moved = old_parent != parent_id;
+                if moved && !move_bookmark_in_place(tree, id, parent_id, None) {
+                    return false;
+                }
+                return rename_bookmark_in_place(tree, id, title, Some(url)) || moved;
+            }
+            let node = BookmarkNode::Url {
+                id: id.clone(),
+                parent_id: parent_id.clone(),
+                url: url.clone(),
+                title: title.clone(),
+                added_at: *added_at,
+            };
+            let accepted = update_space_bookmarks(data, space_id, |dest| {
+                folder_children(dest, parent_id).is_some()
+                    && !dest.contains_key(id)
+                    && save_bookmark_in_place(dest, &node)
+            });
+            if !accepted {
+                return false;
+            }
+            return remove_bookmark_in_place(data.bookmarks.get_mut(source).unwrap(), id);
+        }
         Action::MoveBookmark {
             space_id,
             id,
@@ -1083,6 +1138,7 @@ fn apply_spaces(data: &mut BrowserData, action: &Action) -> bool {
         Action::AddBookmarks { .. }
         | Action::RemoveBookmark { .. }
         | Action::SaveBookmark { .. }
+        | Action::EditBookmark { .. }
         | Action::MoveBookmark { .. }
         | Action::RenameBookmark { .. }
         | Action::ToggleBookmark { .. }
@@ -2421,6 +2477,47 @@ mod parity_tests {
                 .title,
             "Work"
         );
+    }
+
+    #[test]
+    fn editing_a_saved_page_preserves_order_and_requires_a_valid_destination() {
+        let mut data = rich_state();
+        let edit = |space: &str, folder: &str, url: &str| Action::EditBookmark {
+            source: "personal".into(),
+            space_id: space.into(),
+            id: "bm1".into(),
+            parent_id: folder.into(),
+            title: "Updated".into(),
+            url: url.into(),
+        };
+        let url = "https://example.org/";
+        assert_action_parity(&data, &edit("work", BOOKMARKS_ROOT, "example.org/"), false);
+        assert_action_parity(&data, &edit("work", "missing", url), false);
+        let next = BookmarkNode::Url {
+            id: "next".into(),
+            parent_id: "bf1".into(),
+            title: "Next".into(),
+            url: "https://next.org/".into(),
+            added_at: 3,
+        };
+        apply_in_place(
+            &mut data,
+            &Action::SaveBookmark {
+                space_id: "personal".into(),
+                bookmark: next,
+            },
+        );
+        assert!(apply_in_place(&mut data, &edit("personal", "bf1", url)));
+        assert_eq!(
+            folder_children(&data.bookmarks["personal"], "bf1").unwrap(),
+            &["bm1", "next"]
+        );
+        assert!(apply_in_place(
+            &mut data,
+            &edit("work", BOOKMARKS_ROOT, url)
+        ));
+        assert!(!data.bookmarks["personal"].contains_key("bm1"));
+        assert!(data.bookmarks["work"].contains_key("bm1"));
     }
 
     #[test]

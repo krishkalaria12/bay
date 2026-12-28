@@ -474,6 +474,8 @@
   "save.addressField": "Adresse",
   "save.cancel": "Abbrechen",
   "save.done": "Sichern",
+  "save.failed": "Lesezeichen konnte nicht gespeichert werden.",
+  "save.invalid": "Gib eine HTTP- oder HTTPS-Adresse ein.",
   "save.folderName": "Ordnername",
   "save.folders": "Ordner",
   "save.newFolder": "Neuer Ordner",

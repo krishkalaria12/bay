@@ -474,6 +474,8 @@
   "save.addressField": "Adresse",
   "save.cancel": "Annuler",
   "save.done": "Enregistrer",
+  "save.failed": "Impossible d’enregistrer ce favori.",
+  "save.invalid": "Saisissez une adresse HTTP ou HTTPS.",
   "save.folderName": "Nom du dossier",
   "save.folders": "Dossiers",
   "save.newFolder": "Nouveau dossier",

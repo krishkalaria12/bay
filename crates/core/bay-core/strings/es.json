@@ -474,6 +474,8 @@
   "save.addressField": "Dirección",
   "save.cancel": "Cancelar",
   "save.done": "Guardar",
+  "save.failed": "No se pudo guardar el marcador.",
+  "save.invalid": "Introduce una dirección HTTP o HTTPS.",
   "save.folderName": "Nombre de la carpeta",
   "save.folders": "Carpetas",
   "save.newFolder": "Carpeta nueva",

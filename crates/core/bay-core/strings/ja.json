@@ -474,6 +474,8 @@
   "save.addressField": "アドレス",
   "save.cancel": "キャンセル",
   "save.done": "保存",
+  "save.failed": "ブックマークを保存できませんでした。",
+  "save.invalid": "HTTP または HTTPS のアドレスを入力してください。",
   "save.folderName": "フォルダ名",
   "save.folders": "フォルダ",
   "save.newFolder": "新規フォルダ",

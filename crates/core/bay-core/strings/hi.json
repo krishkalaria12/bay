@@ -474,6 +474,8 @@
   "save.addressField": "पता",
   "save.cancel": "रद्द करें",
   "save.done": "सहेजें",
+  "save.failed": "बुकमार्क सेव नहीं हो सका।",
+  "save.invalid": "HTTP या HTTPS पता डालें।",
   "save.folderName": "फ़ोल्डर का नाम",
   "save.folders": "फ़ोल्डर",
   "save.newFolder": "नया फ़ोल्डर",
