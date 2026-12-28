@@ -1,10 +1,5 @@
-// What an element is, for the mobile inspector (desktop's Developer Mode keeps its own copy in
-// crates/ui/bay-app/scripts/inspectorScript.ts): its name and a selector for it, size and place, type and colours, the
-// CSS rules that match it, React's components for it, which font renders its text, and all of that as text for a coding
-// agent. Page-script source run inside a page script, in the page's main world or an isolated one. No backticks inside:
-// it is one string.
-/** Page-script source defining nameOf, selectorOf, hex, describe, rulesOf, componentsOf, forAgent and fontOf. */
-export const ELEMENT_INFO = String.raw`
+// Page source shared by the desktop and mobile inspectors. bay-app/build.rs reads this raw string.
+export const ELEMENT_DESCRIPTION = String.raw`
 const MAX_RULES = 6;
 const TICK = "\x60";
 const FENCE = TICK + TICK + TICK;
@@ -157,7 +152,12 @@ const forAgent = (el) => {
   lines.push("", "HTML:", FENCE + "html", html, FENCE);
   return lines.join("\n");
 };
+`;
 
+/** The mobile inspector also identifies which font renders the text. */
+export const ELEMENT_INFO =
+  ELEMENT_DESCRIPTION +
+  String.raw`
 // MARK: Which font renders it
 
 const GENERIC_FAMILIES = ["serif", "sans-serif", "monospace", "cursive", "fantasy", "system-ui", "ui-serif", "ui-sans-serif", "ui-monospace", "ui-rounded", "math", "emoji", "fangsong", "-apple-system", "blinkmacsystemfont"];

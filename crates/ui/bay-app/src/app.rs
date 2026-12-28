@@ -739,6 +739,10 @@ impl Shell {
         });
         self.menu_installed = true;
         self.menu_dirty = false;
+        self.follow_bookmarks(cx);
+    }
+
+    fn follow_bookmarks(&mut self, cx: &mut Context<Self>) {
         if self.engine.follow_bookmarks(&mut self.store) {
             cx.spawn(async move |shell, cx| {
                 cx.background_executor()
@@ -1557,17 +1561,7 @@ impl Shell {
             crate::prompts::follow(self, cx);
             crate::desktop::follow(self, cx);
             crate::profile_cleanup::follow(self, cx);
-            if self.engine.follow_bookmarks(&mut self.store) {
-                cx.spawn(async move |shell, cx| {
-                    cx.background_executor()
-                        .timer(std::time::Duration::from_secs(2))
-                        .await;
-                    let _ = shell.update(cx, |shell, _| {
-                        shell.engine.write_bookmark_cache(&shell.store)
-                    });
-                })
-                .detach();
-            }
+            self.follow_bookmarks(cx);
         }
         crate::adaptive_dark::follow(self, cx);
         // Settings opens outside this update: its window draws its first frame as it opens, reading the shell.

@@ -707,37 +707,31 @@ pub(super) fn contents(
             "The ones that sync on this device."
         }),
     ));
-    type SpaceSummary = (String, String, String, Option<String>, Option<String>);
-    let spaces: Vec<SpaceSummary> = {
-        let b = view.host.store(cx);
-        b.space_order
-            .iter()
-            .filter(|id| !bay_state::store::is_incognito_space(id))
-            .filter_map(|id| b.spaces.get(id))
-            .map(|s| {
-                (
-                    s.id.clone(),
-                    s.name.clone(),
-                    s.color.clone(),
-                    s.icon.clone(),
-                    s.theme
-                        .as_ref()
-                        .and_then(Option::as_ref)
-                        .and_then(|t| t.colors.first())
-                        .cloned(),
-                )
-            })
-            .collect()
-    };
-    let mut space_rows: Vec<AnyElement> = spaces
+    let b = view.host.store(cx);
+    let mut space_rows: Vec<AnyElement> = b
+        .space_order
         .iter()
-        .map(|(id, name, colour, icon, theme_colour)| {
+        .filter(|id| !bay_state::store::is_incognito_space(id))
+        .filter_map(|id| b.spaces.get(id))
+        .map(|s| {
+            let (id, name) = (&s.id, &s.name);
+            let theme_colour = s
+                .theme
+                .as_ref()
+                .and_then(Option::as_ref)
+                .and_then(|t| t.colors.first());
             let link = ui.profiles.get(id);
             let synced = link.is_some_and(|l| l.enabled);
             let space = id.clone();
             icon_row(
                 roles,
-                kit::space_badge(name, colour, theme_colour.as_deref(), icon.as_deref(), 24.),
+                kit::space_badge(
+                    name,
+                    &s.color,
+                    theme_colour.map(String::as_str),
+                    s.icon.as_deref(),
+                    24.,
+                ),
                 name,
                 None,
                 Some(

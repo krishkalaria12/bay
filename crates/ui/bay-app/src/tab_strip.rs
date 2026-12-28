@@ -314,17 +314,7 @@ fn render_in(
         .tab_stop(false)
         // It isn't one the pointer gives the keyboard to: a click beside the tabs leaves it to the page.
         .on_any_mouse_down(|_, window, _| window.prevent_default())
-        .on_mouse_down(MouseButton::Left, |event, window, _| {
-            if event.click_count == 2 {
-                window.zoom_window();
-            } else {
-                window.start_window_move();
-            }
-        })
-        .on_mouse_down(
-            MouseButton::Right,
-            crate::platform::caption::on_titlebar_right_click,
-        )
+        .map(crate::platform::caption::titlebar)
         .on_scroll(cx.listener(|this, event: &gpui::ScrollEvent, _, cx| {
             scroll::let_go(&this.id);
             this.swipe(event, cx);

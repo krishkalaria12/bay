@@ -357,17 +357,7 @@ pub fn render(
                 .left_0()
                 .right_0()
                 .h(px(header))
-                .on_mouse_down(MouseButton::Left, |event, window, _| {
-                    if event.click_count == 2 {
-                        window.zoom_window();
-                    } else {
-                        window.start_window_move();
-                    }
-                })
-                .on_mouse_down(
-                    MouseButton::Right,
-                    crate::platform::caption::on_titlebar_right_click,
-                )
+                .map(crate::platform::caption::titlebar)
                 .children(header_el)
                 .children(field_el),
         )
