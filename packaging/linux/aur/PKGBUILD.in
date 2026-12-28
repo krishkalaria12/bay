@@ -9,7 +9,10 @@ url="https://baybrowser.in"
 license=(Apache-2.0)
 # release.sh ends depends with a GPUI build's own libraries (and nothing for the WebUI build).
 depends=(alsa-lib at-spi2-core gtk3 libcups libdrm libsecret libxkbcommon mesa nss xdg-utils@GPUI_DEPENDS@)
-optdepends=('kwallet: keep saved passwords in KWallet')
+optdepends=('kwallet: keep saved passwords in KWallet'
+            'at-spi2-core: let bay computer read other apps'
+            'xorg-server-xvfb: the isolated display of bay computer'
+            'openbox: the isolated display of bay computer')
 provides=(bay-browser)
 conflicts=(bay-browser)
 options=(!strip !debug)

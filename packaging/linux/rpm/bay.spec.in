@@ -14,6 +14,10 @@ License:        Apache-2.0
 URL:            https://baybrowser.in
 BuildArch:      x86_64
 Requires:       xdg-utils
+# `bay computer` reads other apps through at-spi2-core. Its isolated display needs the other two.
+Recommends:     at-spi2-core
+Suggests:       xorg-x11-server-Xvfb
+Suggests:       openbox
 # A GPUI build (release.sh defines bay_gpui) opens these at run time, where rpm's scan of linked libraries can't see them.
 %if 0%{?bay_gpui}
 Requires:       libEGL.so.1()(64bit)
