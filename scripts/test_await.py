@@ -37,6 +37,10 @@ class Await(unittest.TestCase):
         self.assertEqual(self.wait_for("--every", "15", "--", "test", "-f", "delays"), 0)
         self.assertEqual((self.root / "delays").read_text().split(), ["15"])
 
+    def test_fixed_interval_cannot_outlast_deadline(self):
+        self.assertEqual(self.wait_for("--timeout", "3", "--every", "60", "--", "test", "-f", "delays"), 0)
+        self.assertLessEqual(float((self.root / "delays").read_text()), 3)
+
     def test_timeout(self):
         self.assertEqual(self.wait_for("--timeout", "0", "--", "false"), 124)
 

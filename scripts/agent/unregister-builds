@@ -8,7 +8,8 @@ lsr=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.
 "$lsr" -dump 2>/dev/null | sed -n 's/^path: *\(.*\/Bay[^/]*\.app\) (0x.*/\1/p' | grep -v '/Contents/' | sort -u |
   while IFS= read -r app; do
     case "$app" in
-      /Applications/Bay.app | */dist/*-rc/export/Bay.app) ;;
-      *) "$lsr" -u "$app" 2>/dev/null ;;
+      /Applications/* | */Applications/*) ;;
+      */target/gpui/Bay\ GPUI.app | */Build/Products/Debug/Bay.app | */Build/Products/Release/Bay.app)
+        "$lsr" -u "$app" 2>/dev/null ;;
     esac
   done

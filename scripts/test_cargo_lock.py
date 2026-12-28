@@ -24,6 +24,12 @@ class CargoLockTests(unittest.TestCase):
         return subprocess.run([LOCKED, "cargo", "--wait", "1", "--", *args], cwd=self.root,
                               env=self.env, capture_output=True, text=True, timeout=10)
 
+    def test_child_status_is_not_lock_contention(self):
+        for code in (77, 76):
+            result = self.invoke("sh", "-c", f"echo ran; exit {code}")
+            self.assertEqual(result.stdout.split(), ["ran"])
+            self.assertEqual(result.returncode, code)
+
     def test_budget_and_nested_command_status(self):
         result = self.invoke(LOCKED, "cargo", "--", "sh", "-c", 'echo "$CARGO_BUILD_JOBS"; exit 101')
         self.assertEqual(result.returncode, 101, result.stderr)
