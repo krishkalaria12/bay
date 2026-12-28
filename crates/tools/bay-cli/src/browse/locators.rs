@@ -21,6 +21,7 @@ pub enum LocatorStep {
     Text(String),
     Role { role: String, name: Option<String> },
     Label(String),
+    LabelOrCss(String),
     Placeholder(String),
     TestId(String),
     XPath(String),
@@ -103,16 +104,16 @@ fn parse_single_step(step: &str, prefer_label: bool) -> Vec<LocatorStep> {
     // Plain human field label fallback when filling forms (e.g. `fill "Email" "a@b.com"`):
     // if it doesn't look like a CSS selector (#, ., [, >, :, *, tag#id), try label/placeholder first!
     if prefer_label && looks_like_plain_label(step) {
-        return vec![LocatorStep::Label(step.to_owned())];
+        return vec![LocatorStep::LabelOrCss(step.to_owned())];
     }
     vec![LocatorStep::Css(step.to_owned())]
 }
 
 fn looks_like_plain_label(s: &str) -> bool {
     !s.is_empty()
-        && !s.starts_with('#')
-        && !s.starts_with('.')
-        && !s.starts_with('[')
+        && !s.contains('#')
+        && !s.contains('.')
+        && !s.contains('[')
         && !s.contains('>')
         && !s.contains(':')
         && !s.contains('*')
@@ -144,6 +145,9 @@ pub fn steps_to_json(steps: &[LocatorStep]) -> Value {
                 LocatorStep::Text(v) => json!({ "kind": "text", "value": v }),
                 LocatorStep::Role { role, name } => {
                     json!({ "kind": "role", "role": role, "name": name })
+                }
+                LocatorStep::LabelOrCss(v) => {
+                    json!({ "kind": "label", "value": v, "fallbackCss": true })
                 }
                 LocatorStep::Label(v) => json!({ "kind": "label", "value": v }),
                 LocatorStep::Placeholder(v) => json!({ "kind": "placeholder", "value": v }),
@@ -264,6 +268,9 @@ const __bayResolveSteps = (steps) => {
             const ph = (el.getAttribute('placeholder') || '').toLowerCase();
             if (n.includes(needle) || ph.includes(needle)) next.push(el);
           }
+        }
+        if (!next.length && step.fallbackCss) {
+          try { next.push(...root.querySelectorAll(step.value)); } catch {}
         }
       } else if (step.kind === 'role') {
         const wantRole = step.role.toLowerCase();
@@ -419,4 +426,13 @@ return {{
         .pointer("/result/value")
         .cloned()
         .unwrap_or_else(|| json!({ "found": false })))
+}
+
+#[test]
+fn compound_selectors_are_not_labels() {
+    for selector in ["input#email", "input[name=email]", "input.email"] {
+        assert!(
+            matches!(parse_locator(selector, None, true).as_slice(), [LocatorStep::Css(s)] if s == selector)
+        );
+    }
 }

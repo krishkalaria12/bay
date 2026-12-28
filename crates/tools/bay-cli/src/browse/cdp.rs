@@ -54,7 +54,16 @@ const INSTANT_MOTION_SCRIPT: &str = r#"(() => {
   const s = document.createElement('style');
   s.id = '__bay_instant_motion';
   s.textContent = '*, *::before, *::after { animation-duration: 0.001ms !important; animation-iteration-count: 1 !important; transition-duration: 0.001ms !important; scroll-behavior: auto !important; }';
-  (document.head || document.documentElement).appendChild(s);
+  const attach = () => (document.head || document.documentElement).appendChild(s);
+  if (document.documentElement) attach();
+  else {
+    const observer = new MutationObserver(() => {
+      if (!document.documentElement) return;
+      observer.disconnect();
+      attach();
+    });
+    observer.observe(document, {childList: true});
+  }
 })();"#;
 
 #[derive(Clone, Debug)]
@@ -326,7 +335,12 @@ impl WarmCdp {
     ) -> Result<Value, BrowseError> {
         let cdp = self.ensure_connected(state, mutating).await?;
         match cdp.call(method, params, session_id, timeout_ms).await {
-            Ok(val) => Ok(val),
+            Ok(val) => {
+                if method == "Runtime.evaluate" && val.get("exceptionDetails").is_some() {
+                    evaluated_value(&val)?;
+                }
+                Ok(val)
+            }
             Err(CdpFailure::Lost) => {
                 self.cdp = None;
                 state.clear_cdp_links();
@@ -663,6 +677,15 @@ impl WarmCdp {
             .await?;
         }
         if options.instant_motion {
+            self.cdp_call(
+                state,
+                "Page.enable",
+                &json!({}),
+                Some(session_id),
+                false,
+                5_000,
+            )
+            .await?;
             self.cdp_call(
                 state,
                 "Page.addScriptToEvaluateOnNewDocument",

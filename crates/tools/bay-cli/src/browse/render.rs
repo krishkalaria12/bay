@@ -141,6 +141,29 @@ pub fn compute_incremental_diff(prev: &[String], next: &[String]) -> Option<Vec<
     if prev.is_empty() || next.is_empty() {
         return None;
     }
+    let changes = snapshot_diff(prev, next);
+    if changes.is_empty() {
+        return Some(vec!["(no changes)".to_owned()]);
+    }
+    (changes.len() * 100 <= prev.len().max(next.len()) * 40).then_some(changes)
+}
+
+pub fn find_lines(lines: &[SnapshotLine], query: &str, max_chars: usize) -> (Vec<String>, usize) {
+    let needle = query.to_ascii_lowercase();
+    let matches = lines
+        .iter()
+        .filter(|l| {
+            l.tier == LineTier::Interactive && l.text.to_ascii_lowercase().contains(&needle)
+        })
+        .cloned()
+        .collect::<Vec<_>>();
+    if matches.is_empty() {
+        return (vec![format!("(no snapshot lines matching {query:?})")], 0);
+    }
+    fit_to_budget(&matches, max_chars)
+}
+
+pub fn snapshot_diff(prev: &[String], next: &[String]) -> Vec<String> {
     use std::collections::HashSet;
 
     // Stable refs distinguish duplicate labels and make replacement of an
@@ -188,18 +211,10 @@ pub fn compute_incremental_diff(prev: &[String], next: &[String]) -> Option<Vec<
     }
 
     let total_changes = added_or_changed.len() + removed.len();
-    if total_changes == 0 {
-        return Some(vec!["(no changes)".to_owned()]);
-    }
-    let base = prev.len().max(next.len());
-    if total_changes * 100 > base * 40 {
-        return None;
-    }
-
     let mut out = Vec::with_capacity(total_changes);
     out.extend(removed);
     out.extend(added_or_changed);
-    Some(out)
+    out
 }
 
 /// Formats a compact JSON value on one line with terminal control characters escaped.
@@ -211,4 +226,27 @@ pub fn format_compact_value(v: &Value) -> String {
         Value::String(s) => sanitize_terminal_text(s),
         other => sanitize_terminal_text(&other.to_string()),
     }
+}
+
+#[test]
+fn explicit_diffs_keep_large_removals_and_search_precedes_fitting() {
+    let first = "@e1 button First".to_string();
+    let last = "@e2 button Last".to_string();
+    let previous = vec![first.clone(), last.clone()];
+    assert_eq!(
+        snapshot_diff(&previous, std::slice::from_ref(&first)),
+        [format!("- {last}")]
+    );
+    assert_eq!(snapshot_diff(&previous, &[]).len(), 2);
+    let lines = previous
+        .into_iter()
+        .map(|text| SnapshotLine {
+            text,
+            tier: LineTier::Interactive,
+            disabled_role: None,
+            indent: 0,
+        })
+        .collect::<Vec<_>>();
+    assert_eq!(find_lines(&lines, "Last", 20).0, [last]);
+    assert!(find_lines(&lines, "lower-priority", 20).0[0].starts_with("(no snapshot"));
 }

@@ -143,6 +143,7 @@ pub struct SessionState {
     pub next_ref_id: u64,
     pub mouse: (f64, f64),
     pub held: HeldInput,
+    pub(super) watched_target: Option<String>,
     pub browser_generation: Option<u64>,
     pub terminal_disconnect: bool,
     pub cdp_connected: bool,
@@ -181,6 +182,7 @@ impl SessionState {
             next_ref_id: 1,
             mouse: (0.0, 0.0),
             held: HeldInput::default(),
+            watched_target: None,
             browser_generation: None,
             terminal_disconnect: false,
             cdp_connected: false,
@@ -254,6 +256,7 @@ impl SessionState {
         self.cdp_connected = false;
         self.attached.clear();
         self.held = HeldInput::default();
+        self.watched_target = None;
     }
 
     pub fn status_json(&self) -> Value {

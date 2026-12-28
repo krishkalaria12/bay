@@ -86,7 +86,9 @@ pub async fn confirmed_click(
                     format!("Element '{locator}' is covered by `{blocker}`."),
                 ));
             }
-            if p.get("disabled").and_then(Value::as_bool) == Some(true) && Instant::now() < deadline
+            if !force
+                && p.get("disabled").and_then(Value::as_bool) == Some(true)
+                && Instant::now() < deadline
             {
                 tokio::time::sleep(Duration::from_millis(50)).await;
                 continue;
@@ -177,9 +179,8 @@ pub async fn confirmed_click(
         .await?;
     state.held.mouse_button = None;
 
-    // No flag means the click left the page, which counts as delivered.
-    let check_params = json!({ "contextId": world_id, "expression": "window.__bayClickDelivered ?? true", "returnByValue": true });
-    let delivered = cdp
+    let check_params = json!({ "contextId": world_id, "expression": "window.__bayClickDelivered ?? false", "returnByValue": true });
+    let verification = cdp
         .cdp_call(
             state,
             "Runtime.evaluate",
@@ -188,11 +189,10 @@ pub async fn confirmed_click(
             false,
             2_000,
         )
-        .await
-        .ok()
-        .and_then(|v| v.pointer("/result/value").and_then(Value::as_bool))
-        .unwrap_or(true);
-
+        .await;
+    let delivered = verification
+        .as_ref()
+        .is_ok_and(|v| v.pointer("/result/value") == Some(&Value::Bool(true)));
     let mut out = json!({
         "clicked": true,
         "confirmed": delivered,
@@ -200,6 +200,12 @@ pub async fn confirmed_click(
         "x": x,
         "y": y,
     });
+    if !delivered {
+        out["reason"] = json!(verification.err().map_or_else(
+            || "Click delivery was not observed.".to_owned(),
+            |e| e.message
+        ));
+    }
     if let Some(pre_state) = pre {
         out["report"] =
             build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
@@ -374,13 +380,15 @@ const want = {opt_json};
 if (el.tagName.toLowerCase() === 'select') {{
   const opt = [...el.options].find(o => o.value === want || o.text.trim() === want || o.text.trim().toLowerCase() === want.toLowerCase());
   if (!opt) return {{ ok: false, error: 'option_not_found' }};
-  el.value = opt.value;
+  el.selectedIndex = opt.index;
   el.dispatchEvent(new Event('input', {{ bubbles: true }}));
   el.dispatchEvent(new Event('change', {{ bubbles: true }}));
   return {{ ok: true, selected: opt.value, label: opt.text.trim() }};
 }}
 el.click();
-const candidates = [...document.querySelectorAll('[role="option"],[role="menuitem"],li')];
+const ids = [el.getAttribute('aria-controls'), el.getAttribute('aria-owns')].filter(Boolean).join(' ').split(/\s+/);
+const candidates = ids.map(id => document.getElementById(id)).filter(Boolean)
+  .flatMap(list => [...list.querySelectorAll('[role="option"],[role="menuitem"],li')]);
 const hit = candidates.find(o => (o.innerText || o.textContent || '').trim().toLowerCase() === want.toLowerCase());
 if (hit) {{
   hit.click();
@@ -484,8 +492,13 @@ return {{ ok: true, checked: after }};
         ));
     }
 
+    if res["checked"] != checked {
+        return Err(BrowseError::failed(
+            "The checkbox did not reach the requested state.",
+        ));
+    }
     let mut out = json!({
-        "checked": res.get("checked").and_then(Value::as_bool).unwrap_or(checked),
+        "checked": checked,
         "targetId": target_id,
     });
     if let Some(pre_state) = pre {
@@ -511,11 +524,13 @@ pub async fn fill_otp(
 const root = {scope_json} ? document.querySelector({scope_json}) : document;
 if (!root) return {{ ok: false, filled: 0 }};
 const chars = [...{code_json}];
-const boxes = [...root.querySelectorAll('input')].filter(el => {{
+const explicit = root.querySelector('input[autocomplete="one-time-code" i]');
+const inputs = [...root.querySelectorAll('input')].filter(el => !/postal|zip/i.test([el.name, el.id, el.autocomplete].join(' ')));
+const boxes = inputs.slice(explicit ? inputs.indexOf(explicit) : 0).filter(el => {{
   const t = (el.type || 'text').toLowerCase();
-  return ['text','tel','number','password'].includes(t) && (el.maxLength === 1 || el.getAttribute('autocomplete') === 'one-time-code');
+  return ['text','tel','number','password'].includes(t) && el.maxLength === 1;
 }});
-if (boxes.length >= chars.length) {{
+if ((!explicit || explicit.maxLength === 1) && boxes.length >= chars.length) {{
   for (let i = 0; i < chars.length; i++) {{
     const el = boxes[i];
     el.focus();
@@ -525,7 +540,8 @@ if (boxes.length >= chars.length) {{
   }}
   return {{ ok: true, filled: chars.length, mode: 'multi-box' }};
 }}
-const single = root.querySelector('input[autocomplete="one-time-code"],input[name*="otp" i],input[name*="code" i]');
+const single = explicit || inputs.find(el => /otp|verification.?code/i.test([el.name, el.id].join(' ')))
+  || inputs.find(el => el.inputMode === 'numeric' || el.type === 'number');
 if (single) {{
   single.focus();
   single.value = {code_json};
@@ -669,6 +685,9 @@ pub async fn drag_and_drop(
         .ok_or_else(|| not_found(&format!("source '{from_locator}'")))?;
 
     let (_subscription, mut events) = cdp.ensure_connected(state, true).await?.subscribe();
+    // A disconnect can cancel the request before its reply arrives.
+    state.held.target_session = Some(session.clone());
+    state.held.dragging = true;
     cdp.cdp_call(
         state,
         "Input.setInterceptDrags",
@@ -678,8 +697,6 @@ pub async fn drag_and_drop(
         5_000,
     )
     .await?;
-    state.held.target_session = Some(session.clone());
-    state.held.dragging = true;
 
     let dragged = async {
         drag_mouse(cdp, state, &session, "mouseMoved", from.x, from.y).await?;
@@ -726,7 +743,6 @@ pub async fn drag_and_drop(
         }
         drag_mouse(cdp, state, &session, "mouseReleased", to.x, to.y).await?;
         state.held.mouse_button = None;
-        state.held.dragging = false;
         Ok(json!({
             "dragged": true,
             "native": data.is_some(),
@@ -751,6 +767,7 @@ pub async fn drag_and_drop(
             5_000,
         )
         .await;
+    state.held.dragging = false;
     dragged
 }
 
@@ -878,13 +895,28 @@ pub async fn browse_here(
     capture_snapshot(cdp, state, &tid, &opts, data_dir).await
 }
 
+const RESTORE_SCROLL: &str = r#"async (x, y, timeout) => {
+  const deadline = performance.now() + timeout;
+  for (;;) {
+    const root = document.scrollingElement;
+    const ready = root && root.scrollHeight - innerHeight >= y && root.scrollWidth - innerWidth >= x;
+    if (ready || performance.now() >= deadline) {
+      scrollTo({left:x, top:y, behavior:'instant'});
+      return [scrollX, scrollY];
+    }
+    await new Promise(resolve => setTimeout(resolve, 40));
+  }
+}"#;
+
 /// Safe tab etiquette `clone`: forks the current tab's URL and scroll position into a new
 /// session-owned background tab so the user's tab stays undisturbed.
 pub async fn clone_tab(
     cdp: &mut WarmCdp,
     state: &mut SessionState,
     target_id: &str,
+    timeout_ms: u64,
 ) -> Result<Value, BrowseError> {
+    let deadline = Instant::now() + Duration::from_millis(timeout_ms.saturating_sub(100));
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
     let eval_params = json!({ "contextId": world_id,
         "expression": "({ url: location.href, scrollX: window.scrollX || 0, scrollY: window.scrollY || 0 })",
@@ -928,25 +960,38 @@ pub async fn clone_tab(
         .ok_or_else(|| BrowseError::failed("Target.createTarget returned no targetId"))?
         .to_owned();
     state.record_owned_tab(&new_tid, None, &url);
-    let new_session = cdp.ensure_attached(state, &new_tid, true).await?;
+    cdp.ensure_attached(state, &new_tid, true).await?;
     state.current_target_id = Some(new_tid.clone());
-    if sx != 0.0 || sy != 0.0 {
-        let _ = cdp
-            .cdp_call(
-                state,
-                "Runtime.evaluate",
-                &json!({ "expression": format!("window.scrollTo({sx}, {sy})"), "returnByValue": true }),
-                Some(&new_session),
-                true,
-                5_000,
-            )
-            .await;
-    }
+    let scroll = if sx != 0. || sy != 0. {
+        loop {
+            let remaining = deadline
+                .saturating_duration_since(Instant::now())
+                .as_millis() as u64;
+            let expr = format!("({RESTORE_SCROLL})({sx},{sy},{remaining})");
+            match cdp
+                .eval_in_tab(state, &new_tid, &expr, true, true, remaining + 100)
+                .await
+            {
+                Ok(position) if position.is_array() => break position,
+                Err(error) if error.code == "outcome_unknown" || error.code == "tab_closed" => {
+                    return Err(error);
+                }
+                result if Instant::now() >= deadline => {
+                    return Err(result.err().unwrap_or_else(|| {
+                        BrowseError::failed("Couldn’t read the cloned tab’s scroll position.")
+                    }));
+                }
+                _ => tokio::time::sleep(Duration::from_millis(25)).await,
+            }
+        }
+    } else {
+        json!([0, 0])
+    };
     Ok(json!({
         "clonedFrom": target_id,
         "targetId": new_tid,
         "url": url,
-        "scroll": [sx, sy],
+        "scroll": scroll,
     }))
 }
 

@@ -570,7 +570,10 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
             base.insert("all".into(), json!(all));
             ("here", Value::Object(base), true, None)
         }
-        BrowseCommand::Clone => ("clone", Value::Object(base), true, None),
+        BrowseCommand::Clone => {
+            base.insert("timeoutMs".into(), json!(timeout.as_millis()));
+            ("clone", Value::Object(base), true, None)
+        }
         BrowseCommand::Click {
             selector,
             x,
@@ -1039,13 +1042,18 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
     (status, reply.cold_start)
 }
 
-/// 1 when a step of a batch failed.
+/// Preserve the distinct status of a write whose outcome is unknown.
 fn batch_status(reply: &Value) -> i32 {
-    let failed = reply
-        .get("results")
-        .and_then(Value::as_array)
-        .is_some_and(|steps| steps.iter().any(|step| step["ok"] == json!(false)));
-    i32::from(failed)
+    let Some(steps) = reply["results"].as_array() else {
+        return 0;
+    };
+    if steps
+        .iter()
+        .any(|step| step["error"]["code"] == "outcome_unknown")
+    {
+        return 3;
+    }
+    i32::from(steps.iter().any(|step| step["ok"] == false))
 }
 
 fn parse_viewport(raw: &str) -> Result<(u32, u32), String> {
@@ -1063,4 +1071,14 @@ fn parse_viewport(raw: &str) -> Result<(u32, u32), String> {
         .filter(|&n| (100..=10000).contains(&n))
         .ok_or_else(|| format!("invalid viewport height '{h}'"))?;
     Ok((width, height))
+}
+
+#[test]
+fn an_unknown_batch_outcome_takes_priority_over_ordinary_errors() {
+    assert_eq!(
+        batch_status(
+            &json!({"results":[{"ok":false},{"ok":false,"error":{"code":"outcome_unknown"}}]})
+        ),
+        3
+    );
 }

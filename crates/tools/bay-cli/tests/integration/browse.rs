@@ -36,6 +36,9 @@ struct MockCdpState {
     visibility_polls: AtomicUsize,
     drop_next_mouse_pressed: AtomicBool,
     reject_enter: AtomicBool,
+    hold_drag: AtomicBool,
+    empty: AtomicBool,
+    reject_verification: AtomicBool,
     reject_close: AtomicBool,
     /// The isolated world of the page now showing; `navigate` ends it.
     world: AtomicU64,
@@ -58,6 +61,9 @@ impl MockCdpState {
             visibility_polls: AtomicUsize::new(0),
             drop_next_mouse_pressed: AtomicBool::new(false),
             reject_enter: AtomicBool::new(false),
+            hold_drag: AtomicBool::new(false),
+            empty: AtomicBool::new(false),
+            reject_verification: AtomicBool::new(false),
             reject_close: AtomicBool::new(false),
             world: AtomicU64::new(42),
             closed_sessions: AtomicUsize::new(0),
@@ -134,6 +140,13 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
 
                     state.methods.lock().await.push(method.clone());
 
+                    if method == "Input.setInterceptDrags"
+                        && params["enabled"] == true
+                        && state.hold_drag.load(Ordering::SeqCst)
+                    {
+                        // Chromium applied interception but the acknowledgement hasn't arrived.
+                        continue;
+                    }
                     if method == "Input.dispatchMouseEvent"
                         && params.get("type").and_then(Value::as_str) == Some("mousePressed")
                         && state.drop_next_mouse_pressed.swap(false, Ordering::SeqCst)
@@ -196,6 +209,9 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                             let mut pages = vec![json!({
                                 "targetId":"T1", "type":"page", "title":"Bay Fast Page", "url":"https://bay.example"
                             })];
+                            if state.empty.load(Ordering::SeqCst) {
+                                pages.clear();
+                            }
                             if !state.created_targets.lock().await.is_empty() {
                                 pages.push(
                                     json!({"targetId":"T2", "type":"page", "url":"about:blank"}),
@@ -230,6 +246,16 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                             json!({ "frameId": "F1", "errorText": "net::ERR_NAME_NOT_RESOLVED" })
                         }
                         "Page.navigate" => json!({ "frameId": "F1", "loaderId": "L1" }),
+                        "Runtime.evaluate"
+                            if params["expression"].as_str().is_some_and(|e| {
+                                e.contains("bad-query")
+                                    || e.contains("bad-tool")
+                                    || (e.starts_with("window.__bayClickDelivered")
+                                        && state.reject_verification.load(Ordering::SeqCst))
+                            }) =>
+                        {
+                            json!({"exceptionDetails":{"text":"page failed"}})
+                        }
                         "Runtime.evaluate" => {
                             let expr = params
                                 .get("expression")
@@ -266,6 +292,11 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                 })
                             } else if expr.contains("const middle = ()") {
                                 json!({ "x": 120.0, "y": 240.0, "native": expr.contains("#card") })
+                            } else if expr.contains("const after =") && expr.contains("#disabled") {
+                                json!({"ok":true,"checked":false})
+                            } else if expr.contains("__bayResolveSteps") && expr.contains("#absent")
+                            {
+                                json!({"found":false})
                             } else if expr.contains("__bayResolveSteps") {
                                 json!({
                                     "found": true,
@@ -276,7 +307,7 @@ async fn start_mock_cdp(state: Arc<MockCdpState>) -> (String, tokio::task::JoinH
                                     "height": 32.0,
                                     "tag": "button",
                                     "inputType": "",
-                                    "disabled": false,
+                                    "disabled": expr.contains("#disabled"),
                                     "outsideViewport": false,
                                     "coveredBy": null
                                 })
@@ -1957,4 +1988,101 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
     let _ = send_command(&opts, "stop", json!({}), Duration::from_secs(2), false).await;
     let _ = tokio::time::timeout(Duration::from_secs(2), daemon_task).await;
     server.abort();
+}
+
+#[tokio::test]
+async fn cancelled_interception_is_disabled_before_the_next_command() {
+    let browser = MockCdpState::new();
+    browser.hold_drag.store(true, Ordering::SeqCst);
+    let (url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("drag-cancel", url).await;
+    let request = daemon.send("drag", json!({"from":"#card","to":"#list"}));
+    tokio::select! {
+        result = request => panic!("unexpected result {result:?}"),
+        () = async {
+            while !browser.methods.lock().await.iter().any(|m| m == "Input.setInterceptDrags") {
+                tokio::task::yield_now().await;
+            }
+        } => {}
+    }
+    daemon.send("tabs", json!({})).await.unwrap();
+    assert_eq!(
+        browser
+            .methods
+            .lock()
+            .await
+            .iter()
+            .filter(|m| *m == "Input.setInterceptDrags")
+            .count(),
+        2
+    );
+}
+
+#[tokio::test]
+async fn batch_can_open_with_no_existing_page() {
+    let browser = MockCdpState::new();
+    browser.empty.store(true, Ordering::SeqCst);
+    let (url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("empty", url).await;
+    let batch = daemon
+        .send(
+            "batch",
+            json!({"steps":[{"cmd":"open","params":{"url":"https://example.org"}}]}),
+        )
+        .await
+        .unwrap();
+    assert_eq!(batch["results"][0]["ok"], true);
+}
+
+#[tokio::test]
+async fn rejected_page_actions_and_evaluations_are_visible() {
+    let browser = MockCdpState::new();
+    let (url, _server) = start_mock_cdp(browser.clone()).await;
+    let daemon = TestDaemon::start("refusals", url).await;
+    for (cmd, params) in [
+        ("query", json!({"selector":"bad-query["})),
+        ("tool", json!({"name":"bad-tool"})),
+    ] {
+        assert!(
+            daemon
+                .send(cmd, params)
+                .await
+                .unwrap_err()
+                .to_string()
+                .contains("page failed")
+        );
+    }
+    assert!(
+        daemon
+            .send("click", json!({"selector":"#absent","changes":true}))
+            .await
+            .is_err()
+    );
+    assert!(
+        browser
+            .expressions
+            .lock()
+            .await
+            .iter()
+            .any(|e| e.contains("delete globalThis.__bayChanges"))
+    );
+    browser.reject_verification.store(true, Ordering::SeqCst);
+    let click = send_command(
+        &daemon.opts,
+        "click",
+        json!({"selector":"#disabled","force":true}),
+        Duration::from_secs(1),
+        false,
+    )
+    .await
+    .unwrap()
+    .value;
+    assert_eq!(click["confirmed"], false);
+    let steps = json!([{"cmd":"check","params":{"selector":"#disabled"}},{"cmd":"tabs"}]);
+    let batch = daemon
+        .send("batch", json!({"bail":true,"steps":steps}))
+        .await
+        .unwrap();
+    assert_eq!(batch["bailed"], true);
+    assert_eq!(batch["completed"], 1);
 }

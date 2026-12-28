@@ -230,6 +230,7 @@ pub async fn execute_batch(
             Ok(v) => results.push(json!({ "ok": true, "cmd": cmd, "result": v })),
             Err(err) => {
                 cdp.release_held_inputs(state).await;
+                super::changes::stop_watching(cdp, state).await;
                 results.push(json!({
                     "ok": false,
                     "cmd": cmd,
@@ -273,23 +274,22 @@ async fn run_single_batch_step(
     data_dir: Option<&str>,
     healed_refs: &mut usize,
 ) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(
-            state,
-            params
-                .get("targetId")
-                .and_then(Value::as_str)
-                .or(default_target),
-        )
-        .await?;
-
+    let target = params
+        .get("targetId")
+        .and_then(Value::as_str)
+        .or(default_target);
     match cmd {
         "snapshot" => {
+            let tid = cdp.resolve_target(state, target).await?;
             let opts = SnapshotOptions::from_params(params);
             capture_snapshot(cdp, state, &tid, &opts, data_dir).await
         }
-        "click" => confirmed_click(cdp, state, &tid, params, include_changes, data_dir).await,
+        "click" => {
+            let tid = cdp.resolve_target(state, target).await?;
+            confirmed_click(cdp, state, &tid, params, include_changes, data_dir).await
+        }
         "fill" => {
+            let tid = cdp.resolve_target(state, target).await?;
             let sel = params
                 .get("selector")
                 .and_then(Value::as_str)
@@ -301,6 +301,7 @@ async fn run_single_batch_step(
             confirmed_fill(cdp, state, &tid, sel, val, include_changes, data_dir).await
         }
         "select" => {
+            let tid = cdp.resolve_target(state, target).await?;
             let sel = params
                 .get("selector")
                 .and_then(Value::as_str)
@@ -312,6 +313,7 @@ async fn run_single_batch_step(
             confirmed_select(cdp, state, &tid, sel, val, include_changes, data_dir).await
         }
         "check" | "uncheck" => {
+            let tid = cdp.resolve_target(state, target).await?;
             let sel = params
                 .get("selector")
                 .and_then(Value::as_str)
@@ -328,6 +330,7 @@ async fn run_single_batch_step(
             .await
         }
         "get" => {
+            let tid = cdp.resolve_target(state, target).await?;
             let res = cmd_get(cdp, state, &tid, params).await;
             // Safe read-only stale-ref healing (`↻ @e14→@e352`) ONLY on read-only commands!
             if let Err(ref err) = res

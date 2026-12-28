@@ -345,6 +345,7 @@ async fn handle_connection<R, W>(
             // its client disconnects while we're recovering from a CDP error.
             let DaemonCore { cdp, state, .. } = &mut *guard;
             cdp.release_held_inputs(state).await;
+            super::changes::stop_watching(cdp, state).await;
             guard.last_activity = Instant::now();
             let Some(result) = outcome else {
                 return;
@@ -543,7 +544,13 @@ async fn run_command(
             let tid = cdp
                 .resolve_target(state, str_opt(params, "targetId"))
                 .await?;
-            clone_tab(cdp, state, &tid).await
+            clone_tab(
+                cdp,
+                state,
+                &tid,
+                params["timeoutMs"].as_u64().unwrap_or(5_000).min(600_000),
+            )
+            .await
         }
         "click" => {
             let tid = cdp
