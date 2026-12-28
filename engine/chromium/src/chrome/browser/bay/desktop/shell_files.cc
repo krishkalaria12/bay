@@ -209,16 +209,12 @@ bool ShellFiles::Dispatch(const std::string& module,
         base::BindOnce(&ShellFiles::CopyToClipboard, weak_factory_.GetWeakPtr(),
                        request, path));
   } else {
-#if BUILDFLAG(IS_LINUX)
     // DownloadsPanel opens the downloads directory with openFile(). Resolve
     // type off UI and let OpenItem verify it again when submitting the request.
     DiskRunner()->PostTaskAndReplyWithResult(
         FROM_HERE, base::BindOnce(&ShellFiles::Classify, path),
         base::BindOnce(&ShellFiles::Open, weak_factory_.GetWeakPtr(), request,
                        path));
-#else
-    Open(request, std::move(path), ItemType::kFile);
-#endif
   }
   return true;
 }
@@ -234,8 +230,12 @@ ShellFiles::ItemType ShellFiles::Classify(const base::FilePath& path) {
     return ItemType::kFile;
   if (S_ISDIR(info.st_mode))
     return ItemType::kDirectory;
-#endif
   return ItemType::kUnavailable;
+#else
+  if (base::DirectoryExists(path))
+    return ItemType::kDirectory;
+  return base::PathExists(path) ? ItemType::kFile : ItemType::kUnavailable;
+#endif
 }
 void ShellFiles::Open(uint64_t request, base::FilePath path, ItemType type) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
