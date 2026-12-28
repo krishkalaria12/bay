@@ -4,6 +4,8 @@ import vm from "node:vm";
 import { JSDOM } from "jsdom";
 import * as v from "valibot";
 
+import { withArgs } from "../src/args.ts";
+import { FORCE_DARK_SCRIPT, PAGE_FONT_SCRIPT } from "../src/fonts.ts";
 import { ARTICLE_HELPERS } from "../src/article.ts";
 import { MARKDOWN_SCRIPT } from "../src/markdown.ts";
 import { hideElementsScript, PICK_PARENT_SCRIPT, START_PICKER_SCRIPT, STOP_PICKER_SCRIPT } from "../src/picker.ts";
@@ -337,3 +339,63 @@ test("an image press parses only a real web address into a link press", () => {
   assert.equal(parseImagePress(JSON.stringify({ type: "image", src: "data:image/png;base64,x", title: "" })), null);
   assert.equal(parseImagePress("not json"), null);
 });
+
+test("Reader restores each overflow axis and priority independently", () => {
+  const f = fixture(`<article>${paragraphs}</article>`);
+  const style = f.document.documentElement.style;
+  style.setProperty("overflow-x", "hidden", "important");
+  for (const y of ["", "auto"]) {
+    style.setProperty("overflow-y", y);
+    assert.equal(f.run(openReaderScript(DEFAULT_READER)).ok, true);
+    assert.equal(style.getPropertyValue("overflow-y"), "hidden");
+    f.run(CLOSE_READER_SCRIPT);
+    assert.equal(style.getPropertyValue("overflow-x"), "hidden");
+    assert.equal(style.getPropertyPriority("overflow-x"), "important");
+    assert.equal(style.getPropertyValue("overflow-y"), y);
+    assert.equal(style.getPropertyPriority("overflow-y"), "");
+  }
+});
+
+test("resetting zoom restores the original inline declaration", () => {
+  const f = fixture();
+  const style = f.document.body.style;
+  style.setProperty("zoom", "0.8", "important");
+  for (const textSize of [130, 150, 100]) f.run(pageTweaksScript({ textSize, skipAmp: false }));
+  assert.equal(style.getPropertyValue("zoom"), "0.8");
+  assert.equal(style.getPropertyPriority("zoom"), "important");
+});
+
+test("font and dark rules leave page elements with matching IDs alone", async () => {
+  const f = fixture('<div id="bay-site-font">Font</div><div id="bay-force-dark">Dark</div>');
+  for (const on of [false, true, true, false]) {
+    const font = withArgs(PAGE_FONT_SCRIPT, { family: on ? "serif" : "" });
+    await vm.runInContext(`(async () => { ${font} })()`, f.context);
+    f.run(withArgs(FORCE_DARK_SCRIPT, { on }));
+    assert.equal(f.document.body.textContent, "FontDark");
+    assert.equal(f.document.head.querySelectorAll("style").length, on ? 2 : 0);
+  }
+});
+
+for (const press of ["shadow", "cancelled", "missing", "empty"]) {
+  test(`image watcher handles a ${press} image press`, () => {
+    const f = fixture();
+    const image = f.document.createElement("img");
+    if (press !== "missing") image.setAttribute("src", press === "empty" ? "" : "/photo.jpg");
+    const host = f.document.createElement("div");
+    f.document.body.append(host);
+    (press === "shadow" ? host.attachShadow({ mode: "open" }) : host).append(image);
+    const timers = new Set<() => void>();
+    f.window.setTimeout = (fn: () => void) => timers.add(fn) && fn;
+    f.window.clearTimeout = (fn: () => void) => timers.delete(fn);
+    f.run(WATCH_IMAGES_SCRIPT);
+    f.messages.length = 0;
+    const start = new f.window.Event("touchstart", { bubbles: true, composed: true });
+    image.dispatchEvent(Object.assign(start, { touches: [{}] }));
+    if (press === "cancelled") image.dispatchEvent(new f.window.Event("touchcancel", { bubbles: true }));
+    for (const fire of timers) fire();
+    assert.deepEqual(
+      f.messages.map((m) => m.src),
+      press === "shadow" ? ["https://example.com/photo.jpg"] : [],
+    );
+  });
+}

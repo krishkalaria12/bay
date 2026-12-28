@@ -9,7 +9,7 @@ import { withArgs } from "./args.ts";
  */
 export const PAGE_FONT_SCRIPT = `
 const state = (window[Symbol.for("bay.font")] ??= { added: new Map() });
-let style = document.getElementById("bay-site-font");
+let style = state.style;
 if (!args.family) {
   style?.remove();
   return "ok";
@@ -28,9 +28,9 @@ for (const face of args.faces || []) {
   }
   faces.push(font);
 }
-if (!style) {
+if (!style?.isConnected) {
   style = document.createElement("style");
-  style.id = "bay-site-font";
+  state.style = style;
   (document.head || document.documentElement).append(style);
 }
 // :where keeps the rule's weight at nothing, so only !important lifts it over the page's own.
@@ -50,7 +50,8 @@ export function pageFontScript({ family, faces }: { family: string; faces: reado
  * page back. Safe to run more than once per page.
  */
 export const FORCE_DARK_SCRIPT = `
-let style = document.getElementById("bay-force-dark");
+const state = (window[Symbol.for("bay.dark")] ??= {});
+let style = state.style;
 if (!args.on) {
   style?.remove();
   return "off";
@@ -71,9 +72,9 @@ if (light < 0.4) {
   style?.remove();
   return "dark";
 }
-if (!style) {
+if (!style?.isConnected) {
   style = document.createElement("style");
-  style.id = "bay-force-dark";
+  state.style = style;
   (document.head || document.documentElement).append(style);
 }
 const back = "img, video, canvas, picture, iframe, embed, object, svg image, [style*='background-image']";

@@ -19,16 +19,11 @@ post({ type: "image", ready: true });
 let timer = null;
 let target = null;
 const imageIn = (event) => {
-  const target = event.target;
-  if (!(target instanceof Element)) return null;
-  // Shadow DOM hosts an image just as strongly; composedPath covers it, and plain elements climb by hand.
-  const path = typeof target.composedPath === "function" ? target.composedPath() : [target];
-  const image = path.some((node) => node instanceof HTMLImageElement && node.isConnected)
-    ? path.find((node) => node instanceof HTMLImageElement)
-    : null;
-  if (!image) return null;
-  // Images a link already covers are links: WebKit reports their menu natively.
-  return image.closest("a") ? null : image;
+  const path = event.composedPath?.() || [];
+  const image = path[0]?.nodeType === 1 ? path[0] : event.target;
+  if (image?.localName !== "img" || !image.isConnected) return null;
+  // A link around the shadow host also owns the gesture.
+  return image.closest("a") || path.some((node) => node.localName === "a") ? null : image;
 };
 document.addEventListener("touchstart", (event) => {
   timer !== null && clearTimeout(timer);
@@ -41,7 +36,8 @@ document.addEventListener("touchstart", (event) => {
     const image = target;
     target = null;
     if (!image || !image.isConnected) return;
-    const src = image.currentSrc || image.src || "";
+    const src = image.currentSrc || image.getAttribute("src")?.trim();
+    if (!src) return;
     try {
       const address = new URL(src, location.href).toString();
       if (address.startsWith("http")) {
@@ -50,19 +46,12 @@ document.addEventListener("touchstart", (event) => {
     } catch {}
   }, 400);
 }, true);
-const leave = (event) => {
-  if (target && event.touches && event.touches.length === 0) {
-    timer !== null && clearTimeout(timer);
-    timer = null;
-    target = null;
-  }
-};
-document.addEventListener("touchend", leave, true);
-document.addEventListener("touchmove", () => {
+const leave = () => {
   if (timer !== null) clearTimeout(timer);
   timer = null;
   target = null;
-}, true);
+};
+for (const type of ["touchend", "touchmove", "touchcancel"]) document.addEventListener(type, leave, true);
 return true;
 `;
 

@@ -113,9 +113,9 @@ const body = safeArticle(article.content);
 main.append(site, title, byline, body);
 root.append(style, main);
 for (const [name, value] of Object.entries(args.variables)) host.style.setProperty(name, value);
-const overflow = document.documentElement.style.getPropertyValue("overflow");
-const priority = document.documentElement.style.getPropertyPriority("overflow");
-document.documentElement.style.overflow = "hidden";
+const page = document.documentElement.style;
+const overflow = ["overflow-x", "overflow-y"].map((axis) => [axis, page.getPropertyValue(axis), page.getPropertyPriority(axis)]);
+for (const [axis] of overflow) page.setProperty(axis, "hidden");
 document.documentElement.append(host);
 state.articleUrl = articleUrl;
 state.host = host;
@@ -129,8 +129,7 @@ state.close = () => {
     outline.transfer = null;
   }
   host.remove();
-  if (overflow) document.documentElement.style.setProperty("overflow", overflow, priority);
-  else document.documentElement.style.removeProperty("overflow");
+  for (const [axis, value, priority] of overflow) page.setProperty(axis, value, priority);
   state.host = null;
   state.main = null;
   state.highlights = null;
