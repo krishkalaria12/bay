@@ -8,6 +8,7 @@
 //! A null handle or directory, or a panic, gives the answer that changes nothing: null, false, 0 or "not done".
 
 use std::ffi::{CStr, CString, c_char};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Instant;
@@ -22,11 +23,15 @@ pub struct BayLists {
     directory: PathBuf,
     catalogue: Catalogue,
     languages: Vec<String>,
+    /// `settings.json` was there and couldn't be read, so it's never written over.
+    unreadable: bool,
     state: Mutex<State>,
 }
 
 struct State {
     settings: Settings,
+    /// The last save failed: the settings here aren't the ones on disk.
+    unsaved: bool,
     counts: Vec<(String, ListCounts)>,
     parse_ms: f64,
     /// When the blocker opened, and how long after that its first engine took over and where that one came from.
@@ -174,14 +179,24 @@ pub unsafe extern "C" fn bay_lists_open(
             .unwrap_or_default();
         // SAFETY: as the caller's.
         let languages = unsafe { read_ids(languages) };
-        let saved = std::fs::read_to_string(directory.join("settings.json")).ok();
+        let saved = match std::fs::read_to_string(directory.join("settings.json")) {
+            Ok(text) => Some(text),
+            Err(error) if error.kind() == ErrorKind::NotFound => None,
+            // Read as no settings, which `unreadable` tells from a missing file.
+            Err(_) => Some(String::new()),
+        };
+        let unreadable = saved
+            .as_deref()
+            .is_some_and(|text| !Settings::readable(text));
         let settings = Settings::load(saved.as_deref(), &catalogue, &languages);
         Box::into_raw(Box::new(BayLists {
             directory,
             catalogue,
             languages,
+            unreadable,
             state: Mutex::new(State {
                 settings,
+                unsaved: false,
                 counts: Vec::new(),
                 parse_ms: 0.0,
                 opened,
@@ -399,7 +414,7 @@ pub unsafe extern "C" fn bay_lists_set_page_allowed(
     }
 }
 
-/// Writes `settings.json`. Blocks on the disk. False when it couldn't.
+/// Writes `settings.json`. Blocks on the disk. False when it couldn't, or when the file there couldn't be read.
 ///
 /// # Safety
 /// `lists` must be live.
@@ -409,8 +424,12 @@ pub unsafe extern "C" fn bay_lists_save(lists: *const BayLists) -> bool {
     unsafe {
         with_lists(lists, false, |lists| {
             let text = lists.lock().settings.to_json();
-            std::fs::create_dir_all(&lists.directory).is_ok()
-                && std::fs::write(lists.directory.join("settings.json"), text).is_ok()
+            let saved = !lists.unreadable
+                && std::fs::create_dir_all(&lists.directory).is_ok()
+                && files::write_atomically(&lists.directory.join("settings.json"), text.as_bytes())
+                    .is_ok();
+            lists.lock().unsaved = !saved;
+            saved
         })
     }
 }
@@ -439,7 +458,9 @@ pub unsafe extern "C" fn bay_lists_stats(
 }
 
 /// Everything Settings › Privacy shows: `{"enabled", "version", "lists": [{"id", "title", "category", "enabled",
-/// "defaultOn", "filters"}], "allowedHosts", "allowedPages", "stats"}`. `timing` as for `bay_lists_stats`.
+/// "defaultOn", "filters"}], "allowedHosts", "allowedPages", "unreadable", "unsaved", "stats"}`. `unreadable`: the saved
+/// settings couldn't be read, so changes aren't saved; `unsaved`: the last save failed. `timing` as for
+/// `bay_lists_stats`.
 ///
 /// # Safety
 /// `lists` must be live; `timing` null or a valid string.
@@ -490,6 +511,8 @@ pub unsafe extern "C" fn bay_lists_state(
                 "lists": rows,
                 "allowedHosts": state.settings.allowed_hosts,
                 "allowedPages": state.settings.allowed_pages,
+                "unreadable": lists.unreadable,
+                "unsaved": state.unsaved,
                 "stats": state.stats(&timing),
             }))
         })
@@ -1120,6 +1143,65 @@ mod tests {
                 lists,
                 text("https://www.site.test").as_ptr()
             ));
+            bay_lists_free(lists);
+        }
+    }
+
+    #[test]
+    fn settings_that_cant_be_read_are_never_saved_over() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = directory.path().join("settings.json");
+        // Bytes that aren't text, and a document cut short.
+        for damaged in [
+            &b"{\"enabled\": false, \"lists\": [\"\xff\"]}"[..],
+            b"{\"enabled\": fal",
+        ] {
+            std::fs::write(&settings, damaged).unwrap();
+            let (_, lists) = open(directory.path());
+            // SAFETY: a handle this test owns.
+            unsafe {
+                assert_eq!(
+                    take(bay_lists_state(lists, NONE))["unreadable"],
+                    json!(true)
+                );
+                bay_lists_set_enabled(lists, false);
+                assert!(!bay_lists_save(lists));
+                bay_lists_free(lists);
+            }
+            assert_eq!(std::fs::read(&settings).unwrap(), damaged);
+        }
+        std::fs::remove_file(&settings).unwrap();
+        let (_, lists) = open(directory.path());
+        // SAFETY: a handle this test owns.
+        unsafe {
+            assert_eq!(
+                take(bay_lists_state(lists, NONE))["unreadable"],
+                json!(false)
+            );
+            assert!(bay_lists_save(lists));
+            bay_lists_free(lists);
+        }
+        assert!(settings.exists());
+    }
+
+    #[test]
+    fn a_failed_save_leaves_the_last_settings_whole() {
+        let directory = tempfile::tempdir().unwrap();
+        let settings = directory.path().join("settings.json");
+        let (_, lists) = open(directory.path());
+        // SAFETY: a handle this test owns.
+        unsafe {
+            assert!(bay_lists_save(lists));
+            let before = std::fs::read(&settings).unwrap();
+            // The draft can't be made where a folder has its name.
+            std::fs::create_dir(directory.path().join("settings.json.tmp")).unwrap();
+            bay_lists_set_enabled(lists, false);
+            assert!(!bay_lists_save(lists));
+            assert_eq!(std::fs::read(&settings).unwrap(), before);
+            assert_eq!(take(bay_lists_state(lists, NONE))["unsaved"], json!(true));
+            std::fs::remove_dir(directory.path().join("settings.json.tmp")).unwrap();
+            assert!(bay_lists_save(lists));
+            assert_eq!(take(bay_lists_state(lists, NONE))["unsaved"], json!(false));
             bay_lists_free(lists);
         }
     }

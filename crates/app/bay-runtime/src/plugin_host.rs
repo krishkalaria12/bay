@@ -3,6 +3,7 @@
 //! and what a plugin's row says.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::path::Path;
 
 use bay_plugins::protocol::{LinkDecision, web_address};
 use bay_state::Browser;
@@ -47,6 +48,15 @@ impl Saved {
         for key in keys {
             self.mark_secret(id, key, true);
         }
+    }
+
+    /// The removals that stopped after the plugin's folder went: no row is left to ask for them again.
+    pub fn half_removed(&self, root: &Path) -> Vec<String> {
+        self.removing
+            .iter()
+            .filter(|id| matches!(root.join(id).try_exists(), Ok(false)))
+            .cloned()
+            .collect()
     }
 
     /// Everything of a plugin, gone.

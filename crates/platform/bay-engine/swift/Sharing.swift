@@ -5,6 +5,7 @@ import UniformTypeIdentifiers
 /// the shared folders' watch (SharedFoldersModule.watch). A test instance notes what it would share and never opens the
 /// sheet; it watches only folders inside its own data folder.
 func registerSharingServices() {
+  if !TestInstance.isOne { SharedCopy.removeLeftovers() }
   // ShellModule.openTextFile: one UTF-8 file, up to a megabyte; cancellation has no result.
   MacServices.on("sharing.openText") { args, reply in
     func read(_ url: URL) {
@@ -105,28 +106,88 @@ private enum SharingSheet {
   static var picker: NSSharingServicePicker?
 
   static func file(path: String, name: String, link: URL?, windowId: String?, anchor: [Double]?) -> Bool {
-    // Shared under its name, not the temporary file's.
-    let dir = FileManager.default.temporaryDirectory.appendingPathComponent("Bay Shared Captures", isDirectory: true)
-    try? FileManager.default.removeItem(at: dir)
-    try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-    let ext = URL(fileURLWithPath: path).pathExtension.isEmpty ? "png" : URL(fileURLWithPath: path).pathExtension
-    let base = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
-    let file = dir.appendingPathComponent(base).appendingPathExtension(ext)
-    guard (try? FileManager.default.copyItem(at: URL(fileURLWithPath: path), to: file)) != nil else { return false }
-    var items: [Any] = [NSPreviewRepresentingActivityItem(item: file as NSURL, title: name, image: NSImage(contentsOf: file), icon: nil)]
+    guard let copy = SharedCopy(of: URL(fileURLWithPath: path), name: name) else { return false }
+    var items: [Any] = [NSPreviewRepresentingActivityItem(item: copy.file as NSURL, title: name, image: NSImage(contentsOf: copy.file), icon: nil)]
     if let link { items.append(link as NSURL) }
-    return show(items, windowId: windowId, anchor: anchor)
+    guard show(items, windowId: windowId, anchor: anchor, copy: copy) else {
+      copy.remove()
+      return false
+    }
+    return true
   }
 
-  static func show(_ items: [Any], windowId: String?, anchor: [Double]?) -> Bool {
+  static func show(_ items: [Any], windowId: String?, anchor: [Double]?, copy: SharedCopy? = nil) -> Bool {
     guard let window = windowId.flatMap({ WindowManager.shared.windows[$0] }) ?? NSApp.keyWindow,
           let view = window.contentView else { return false }
     var rect = NSRect(x: view.bounds.midX - 1, y: 40, width: 2, height: 2)
     if let a = anchor, a.count == 4 { rect = NSRect(x: a[0], y: a[1], width: max(a[2], 1), height: max(a[3], 1)) }
     if !view.isFlipped { rect.origin.y = view.bounds.height - rect.maxY }
     let current = NSSharingServicePicker(items: items)
+    current.delegate = copy
     picker = current
     current.show(relativeTo: rect, of: view, preferredEdge: view.isFlipped ? .maxY : .minY)
     return true
   }
+}
+
+/// The copy a file is shared from, under its name and not the temporary file's. It goes when the sheet closes without a
+/// service, when the service is done or fails, and as Bay quits; the next launch removes one that was left.
+private final class SharedCopy: NSObject, NSSharingServicePickerDelegate, NSSharingServiceDelegate {
+  private static let folder = FileManager.default.temporaryDirectory.appendingPathComponent("Bay Shared Captures", isDirectory: true)
+  /// The copies on disk: a picker doesn't keep its delegate.
+  private static var kept = Set<SharedCopy>()
+  /// An app that took the file may still be reading it as its service says it's done.
+  private static let readingTime: TimeInterval = 60
+
+  let file: URL
+  private let own: URL
+  private var quitting: NSObjectProtocol?
+
+  init?(of source: URL, name: String) {
+    own = Self.folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
+    let ext = source.pathExtension.isEmpty ? "png" : source.pathExtension
+    let base = name.replacingOccurrences(of: "/", with: "-").replacingOccurrences(of: ":", with: ".")
+    file = own.appendingPathComponent(base).appendingPathExtension(ext)
+    super.init()
+    do {
+      try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+      try FileManager.default.copyItem(at: source, to: file)
+    } catch {
+      try? FileManager.default.removeItem(at: own)
+      return nil
+    }
+    quitting = NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: nil) { [weak self] _ in
+      self?.remove()
+    }
+    Self.kept.insert(self)
+  }
+
+  func remove() {
+    try? FileManager.default.removeItem(at: own)
+    if let quitting { NotificationCenter.default.removeObserver(quitting) }
+    quitting = nil
+    Self.kept.remove(self)
+  }
+
+  /// What an earlier run left: its copies, and a recovery kit's PDF it was still writing.
+  static func removeLeftovers() {
+    let files = FileManager.default
+    try? files.removeItem(at: folder)
+    let temporary = files.temporaryDirectory
+    for name in (try? files.contentsOfDirectory(atPath: temporary.path)) ?? [] where name.hasPrefix("bay-recovery-kit-") && name.hasSuffix(".pdf") {
+      try? files.removeItem(at: temporary.appendingPathComponent(name))
+    }
+  }
+
+  func sharingServicePicker(_ picker: NSSharingServicePicker, didChoose service: NSSharingService?) {
+    if service == nil { remove() }
+  }
+
+  func sharingServicePicker(_ picker: NSSharingServicePicker, delegateFor service: NSSharingService) -> NSSharingServiceDelegate? { self }
+
+  func sharingService(_ service: NSSharingService, didShareItems items: [Any]) {
+    DispatchQueue.main.asyncAfter(deadline: .now() + Self.readingTime) { self.remove() }
+  }
+
+  func sharingService(_ service: NSSharingService, didFailToShareItems items: [Any], error: Error) { remove() }
 }

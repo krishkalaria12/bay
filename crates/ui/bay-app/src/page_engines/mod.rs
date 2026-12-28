@@ -525,7 +525,8 @@ async fn carry_page(shell: &Entity<Shell>, tab_id: &str, engine: &str, cx: &mut 
             t.map_or(1., |t| t.zoom.0),
             b.shown_address(tab_id).to_owned(),
             t.map(|t| b.engine_profile(&t.space_id)).unwrap_or_default(),
-            engines::carry_of(b, tab_id, &from, engine),
+            engines::carry_of(b, tab_id, &from, engine)
+                .filter(|_| !crate::kill_switches::off("signInCarry")),
             b.settings
                 .value("engineSwitchKeepsPage")
                 .and_then(Value::as_bool)
@@ -599,9 +600,6 @@ async fn shell_settings(profile: &str, origin: &str, cx: &mut AsyncApp) -> Value
 /// The site's cookies go from the engine the page leaves to the one it opens in; the ledger remembers which both had,
 /// so a sign-out carries too (carrySignIns).
 async fn carry_sign_ins(carry: &engines::Carry, cx: &mut AsyncApp) {
-    if crate::kill_switches::off("signInCarry") {
-        return;
-    }
     let settings = shell_settings(&carry.profile, &carry.origin, cx).await;
     if !sign_ins::cookies_may_carry(&settings) {
         return;
@@ -624,10 +622,14 @@ async fn carry_sign_ins(carry: &engines::Carry, cx: &mut AsyncApp) {
     webkit::apply_site_cookies(&carry.to, &carry.profile, set, remove, move |v| {
         let _ = to.send(v);
     });
-    if answer.await.is_ok_and(|a| sign_ins::applied(&a)) {
+    if !answer.await.is_ok_and(|a| sign_ins::applied(&a)) {
+        return;
+    }
+    if let Some(target) = read(&carry.to).await {
+        let known = sign_ins::carried(&source, &target, &known);
         cx.update(|cx| {
             let s = state(cx);
-            s.ledger.remember(&carry.profile, &carry.site, plan.known);
+            s.ledger.remember(&carry.profile, &carry.site, known);
             write_doc(sign_ins::LEDGER_DOC, &s.ledger.document());
         });
     }

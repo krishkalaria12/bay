@@ -485,6 +485,12 @@ pub fn start(
     })
     .detach();
     reload(cx);
+    let left = root().map_or_else(Vec::new, |root| {
+        MODEL.with_borrow(|m| m.saved.half_removed(&root))
+    });
+    for id in left {
+        delete(&id, cx);
+    }
 }
 
 /// A kill switch turned plugins off or on again: they stop or start, and what the person chose stays saved.
@@ -847,16 +853,19 @@ pub fn delete(id: &str, cx: &mut App) {
                     .await
                     .is_ok();
         MODEL.with_borrow_mut(|m| m.deleting.remove(&id));
-        if removed
-            && change_saved(|saved| {
-                saved.forget(&id);
-                Ok(())
-            })
-            .is_ok()
-            && let Some((root, grants)) = root().zip(approvals())
-            && let Err(error) = bay_runtime::plugin_install::uninstall(&root, &grants, &id)
-        {
-            eprintln!("bay: plugin {id} removal failed: {}", error.0);
+        // The approval and the folder go before the mark: until both are gone, the removal can be asked for again.
+        if removed && let Some((root, grants)) = root().zip(approvals()) {
+            let gone = bay_runtime::plugin_install::uninstall(&root, &grants, &id)
+                .map_err(|e| e.0)
+                .and_then(|()| {
+                    change_saved(|saved| {
+                        saved.forget(&id);
+                        Ok(())
+                    })
+                });
+            if let Err(error) = gone {
+                eprintln!("bay: plugin {id} removal failed: {error}");
+            }
         }
         cx.update(reload);
     })

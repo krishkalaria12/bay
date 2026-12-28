@@ -38,8 +38,15 @@ impl Vault {
         self.chain().join(self.keys.scope_tag(scope))
     }
 
-    pub fn chain_exists(&self) -> bool {
-        self.chain().is_dir()
+    /// Whether the folder holds the chain. Only a folder that says the chain isn't there answers `false`; one that
+    /// won't let its contents be seen is an error, and nothing is known about the chain.
+    pub fn chain_exists(&self) -> io::Result<bool> {
+        match fs::metadata(self.chain()) {
+            Ok(meta) if meta.is_dir() => Ok(true),
+            Ok(_) => Err(io::Error::other("The sync chain is not a directory.")),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(error),
+        }
     }
 
     pub fn create_chain(&self) -> io::Result<()> {
@@ -47,7 +54,7 @@ impl Vault {
     }
 
     pub fn delete_chain(&self) -> io::Result<()> {
-        if !self.chain_exists() {
+        if !self.chain_exists()? {
             return Ok(());
         }
         files::deleting(&self.chain(), |path| fs::remove_dir_all(path))
@@ -162,10 +169,16 @@ impl Vault {
                 listing.pending.push(id.to_owned());
                 continue;
             }
-            let opened = files::read(&path)
-                .ok()
-                .and_then(|data| self.keys.open(&data, &scope_tag, id).ok());
-            match opened {
+            // One that can't be read now says nothing about what's in it: it waits, as one still downloading does.
+            let data = match files::read(&path) {
+                Ok(data) => data,
+                Err(error) => {
+                    eprintln!("[sync] a sync file couldn't be read: {error}");
+                    listing.pending.push(id.to_owned());
+                    continue;
+                }
+            };
+            match self.keys.open(&data, &scope_tag, id).ok() {
                 Some(plain) => listing
                     .files
                     .push((id.to_owned(), String::from_utf8_lossy(&plain).into_owned())),
@@ -423,9 +436,9 @@ mod tests {
     fn files_are_sealed_under_the_chains_names_and_read_back() {
         let dir = tempfile::tempdir().unwrap();
         let vault = vault(dir.path(), 1);
-        assert!(!vault.chain_exists());
+        assert!(!vault.chain_exists().unwrap());
         vault.create_chain().unwrap();
-        assert!(vault.chain_exists());
+        assert!(vault.chain_exists().unwrap());
         let first = vault.write("app", "one").unwrap();
         let second = vault.write("app", "two").unwrap();
         let file = vault.scope("app").join(format!("{first}.nns"));
@@ -444,7 +457,7 @@ mod tests {
         vault.remove("app", std::slice::from_ref(&first)).unwrap();
         assert_eq!(vault.read("app", &[]).unwrap().present, vec![second]);
         vault.delete_chain().unwrap();
-        assert!(!vault.chain_exists());
+        assert!(!vault.chain_exists().unwrap());
         vault.delete_chain().unwrap();
     }
 
@@ -474,6 +487,25 @@ mod tests {
         assert_eq!(listing.damaged[0].0, moved);
         assert_eq!(listing.present.len(), 2);
         assert!(ours.write_as("app", "../out", "x").is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_cant_be_read_waits_and_is_never_called_damaged() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = tempfile::tempdir().unwrap();
+        let vault = vault(dir.path(), 1);
+        let id = vault.write("app", "whole").unwrap();
+        let file = vault.scope("app").join(format!("{id}.nns"));
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o000)).unwrap();
+        let listing = vault.read("app", &[]).unwrap();
+        assert!(listing.damaged.is_empty() && listing.files.is_empty());
+        assert_eq!(listing.pending, vec![id.clone()]);
+        assert_eq!(listing.present, vec![id.clone()]);
+        fs::set_permissions(&file, fs::Permissions::from_mode(0o600)).unwrap();
+        let listing = vault.read("app", &[]).unwrap();
+        assert_eq!(listing.files, vec![(id, "whole".to_owned())]);
     }
 
     #[test]

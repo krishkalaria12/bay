@@ -13,10 +13,10 @@ use bay_platform::services;
 
 use bay_runtime::sharing::folders::{
     BINDINGS, Binding, FolderStatus, LinkFormat, SyncPlan, bindings_json, folder_tabs,
-    parse_bindings, plan_sync, signature, status_title, valid_file_name,
+    load_bindings, plan_sync, signature, status_title, valid_file_name,
 };
-use bay_state::DataDir;
 use bay_state::store::SharedLinkChanges;
+use bay_state::{DataDir, SaveError};
 use bay_widgets::MenuItem;
 use gpui::{App, Global};
 
@@ -41,6 +41,11 @@ struct SharedFolders {
     /// A folder has at most one disk operation in flight. Rebinding invalidates its completion.
     syncing: HashMap<String, Rc<()>>,
     again: HashSet<String>,
+    /// Folders the person stopped sharing while the bindings couldn't be saved: they stay bound and don't sync, and go
+    /// with the next save that works.
+    stopped: HashSet<String>,
+    /// The bindings couldn't be read, so none are written.
+    unreadable: bool,
 }
 
 impl Global for SharedFolders {}
@@ -55,15 +60,34 @@ fn data_dir() -> Option<DataDir> {
     bay_platform::data_dir()
 }
 
-fn save(bindings: &BTreeMap<String, Binding>) -> bool {
-    let Some(dir) = data_dir() else {
-        return false;
-    };
-    match dir.write(BINDINGS, &bindings_json(bindings)) {
-        Ok(()) => true,
-        Err(e) => {
-            eprintln!("bay: shared-folders.json couldn't be written: {e}");
-            false
+/// Writes these bindings, less the stopped ones, then takes them on. What's in memory and in the document changes
+/// together or not at all.
+fn save(mut bindings: BTreeMap<String, Binding>, cx: &mut App) -> Result<(), NotSaved> {
+    let state = cx.default_global::<SharedFolders>();
+    if state.unreadable {
+        return Err(NotSaved::Refused);
+    }
+    bindings.retain(|id, _| !state.stopped.contains(id));
+    let dir = data_dir().ok_or(NotSaved::NoFolder)?;
+    dir.write(BINDINGS, &bindings_json(&bindings))
+        .map_err(|error| NotSaved::Failed(SaveError::Failed(error)))?;
+    state.bindings = bindings;
+    state.stopped.clear();
+    Ok(())
+}
+
+pub(super) enum NotSaved {
+    NoFolder,
+    Refused,
+    Failed(SaveError),
+}
+
+impl NotSaved {
+    fn tell(&self, title: &'static str, cx: &mut App) {
+        match self {
+            Self::NoFolder => {}
+            Self::Refused => bay_host::save_refused(BINDINGS, title, cx),
+            Self::Failed(error) => bay_host::not_saved(BINDINGS, title, error, cx),
         }
     }
 }
@@ -74,10 +98,15 @@ pub fn start(host: &Host, cx: &mut App) {
     if cx.try_global::<SharedFolders>().is_some_and(|s| s.started) {
         return;
     }
-    let text = data_dir().and_then(|d| d.read(BINDINGS).ok().flatten());
+    let loaded = data_dir().map_or_else(|| Ok(BTreeMap::new()), |dir| load_bindings(&dir));
+    if let Err(error) = &loaded {
+        eprintln!("bay: shared folders don't sync until restart: {error}");
+        bay_host::document_unreadable(BINDINGS, cx);
+    }
     let state = cx.default_global::<SharedFolders>();
     state.started = true;
-    state.bindings = parse_bindings(text.as_deref());
+    state.unreadable = loaded.is_err();
+    state.bindings = loaded.unwrap_or_default();
     let ids: Vec<String> = state.bindings.keys().cloned().collect();
     watch(cx);
     for id in ids {
@@ -174,11 +203,14 @@ fn tabs_changed(host: &Host, cx: &mut App) {
                 b.pinned_folders.contains_key(&id),
             )
         };
-        if !exists {
-            unbind(&id, cx);
+        let state = cx.global::<SharedFolders>();
+        if state.stopped.contains(&id) {
             continue;
         }
-        let state = cx.global::<SharedFolders>();
+        if !exists {
+            let _ = unbind(&id, cx);
+            continue;
+        }
         if state.seen.get(&id).map(|(t, _)| t) != Some(&tabs) && !state.soon.contains_key(&id) {
             soon(host, &id, cx);
         }
@@ -201,6 +233,9 @@ pub(crate) fn sync(host: &Host, folder_id: &str, cx: &mut App) {
     else {
         return;
     };
+    if cx.global::<SharedFolders>().stopped.contains(folder_id) {
+        return;
+    }
     let set_status = |status: FolderStatus, cx: &mut App| {
         cx.global_mut::<SharedFolders>()
             .status
@@ -215,16 +250,21 @@ pub(crate) fn sync(host: &Host, folder_id: &str, cx: &mut App) {
     if host.shared_folders_off() {
         return set_status(FolderStatus::Paused, cx);
     }
-    let files = match io::read_dir(&binding.path, &binding.known) {
-        Ok(files) => files,
+    let directory = match io::read_dir(&binding.path, &binding.known) {
+        Ok(directory) => directory,
         Err(status) => return set_status(status, cx),
     };
     let tabs = folder_tabs(host.store(cx), folder_id);
     let before = signature(&tabs);
-    let format = LinkFormat::native();
-    let plan = plan_sync(&binding.known, &files, &tabs, format);
+    let plan = plan_sync(
+        &binding.known,
+        &directory.links,
+        &tabs,
+        LinkFormat::native(),
+        &directory.others,
+    );
     if plan.remove_files.iter().any(|name| !valid_file_name(name))
-        || io::write_files(Path::new(&binding.path), &plan.write_files, format).is_err()
+        || io::write_files(Path::new(&binding.path), &plan.write_files).is_err()
     {
         return set_status(FolderStatus::Inaccessible, cx);
     }
@@ -239,21 +279,32 @@ pub(crate) fn sync(host: &Host, folder_id: &str, cx: &mut App) {
         ticket,
     };
     if plan.remove_files.is_empty() {
-        return finish_sync(host, folder_id, &snapshot, plan, true, cx);
+        return finish_sync(host, folder_id, &snapshot, plan, Pass::Done, cx);
     }
     let (host, folder) = (host.clone(), folder_id.to_owned());
     cx.spawn(async move |cx| {
-        let mut ok = true;
-        for name in &plan.remove_files {
+        let mut pass = Pass::Done;
+        let root = Path::new(&snapshot.binding.path);
+        let removed = directory
+            .links
+            .iter()
+            .filter(|file| plan.remove_files.contains(&file.name));
+        for file in removed {
             let current = cx.update(|cx| sync_current(&host, &folder, &snapshot, cx));
             if !current {
-                ok = false;
+                pass = Pass::Overtaken;
                 break;
             }
-            let path = Path::new(&snapshot.binding.path).join(name);
-            if !path.exists() {
-                continue;
+            match io::since_read(root, file) {
+                io::SinceRead::Same => {}
+                io::SinceRead::Gone => continue,
+                // Someone changed it since: the next pass brings that in.
+                io::SinceRead::Changed => {
+                    pass = Pass::Overtaken;
+                    break;
+                }
             }
+            let path = root.join(&file.name);
             let (tx, rx) = futures::channel::oneshot::channel();
             bay_platform::files::perform(
                 bay_platform::files::FileAction::Trash,
@@ -263,13 +314,22 @@ pub(crate) fn sync(host: &Host, folder_id: &str, cx: &mut App) {
                 },
             );
             if !matches!(rx.await, Ok(true)) {
-                ok = false;
+                pass = Pass::Failed;
                 break;
             }
         }
-        cx.update(|cx| finish_sync(&host, &folder, &snapshot, plan, ok, cx));
+        cx.update(|cx| finish_sync(&host, &folder, &snapshot, plan, pass, cx));
     })
     .detach();
+}
+
+/// How a sync's work on the disk ended.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Pass {
+    Done,
+    Failed,
+    /// The folder, its tabs or a file changed meanwhile: it's planned again.
+    Overtaken,
 }
 
 fn sync_current(host: &Host, folder: &str, snapshot: &SyncSnapshot, cx: &App) -> bool {
@@ -290,7 +350,7 @@ fn finish_sync(
     folder: &str,
     snapshot: &SyncSnapshot,
     plan: SyncPlan,
-    ok: bool,
+    pass: Pass,
     cx: &mut App,
 ) {
     let owns = cx
@@ -301,7 +361,7 @@ fn finish_sync(
     if !owns {
         return;
     }
-    let current = sync_current(host, folder, snapshot, cx);
+    let current = pass != Pass::Overtaken && sync_current(host, folder, snapshot, cx);
     cx.global_mut::<SharedFolders>().syncing.remove(folder);
     let again = cx.global_mut::<SharedFolders>().again.remove(folder);
     if !current {
@@ -310,7 +370,7 @@ fn finish_sync(
         }
         return;
     }
-    if !ok {
+    if pass == Pass::Failed {
         cx.global_mut::<SharedFolders>()
             .status
             .insert(folder.to_owned(), FolderStatus::Inaccessible);
@@ -345,14 +405,13 @@ fn finish_sync(
     if let Some(binding) = bindings.get_mut(folder) {
         binding.known = known;
     }
-    if !save(&bindings) {
+    if save(bindings, cx).is_err() {
         cx.global_mut::<SharedFolders>()
             .status
             .insert(folder.to_owned(), FolderStatus::Inaccessible);
         return;
     }
     let state = cx.global_mut::<SharedFolders>();
-    state.bindings = bindings;
     state
         .seen
         .insert(folder.to_owned(), (tabs, modified(&snapshot.binding.path)));
@@ -369,9 +428,9 @@ pub(crate) fn bind(host: &Host, folder_id: &str, path: &str, cx: &mut App) {
         .file_name()
         .map_or_else(|| path.to_owned(), |n| n.to_string_lossy().into_owned());
     let state = cx.global_mut::<SharedFolders>();
-    state.syncing.remove(folder_id);
-    state.again.remove(folder_id);
-    state.bindings.insert(
+    let stopped = state.stopped.remove(folder_id);
+    let mut bindings = state.bindings.clone();
+    bindings.insert(
         folder_id.to_owned(),
         Binding {
             path: path.to_owned(),
@@ -379,31 +438,44 @@ pub(crate) fn bind(host: &Host, folder_id: &str, path: &str, cx: &mut App) {
             known: BTreeMap::new(),
         },
     );
+    if let Err(error) = save(bindings, cx) {
+        if stopped {
+            cx.global_mut::<SharedFolders>()
+                .stopped
+                .insert(folder_id.to_owned());
+        }
+        return error.tell("Couldn’t share this folder", cx);
+    }
+    let state = cx.global_mut::<SharedFolders>();
+    state.syncing.remove(folder_id);
+    state.again.remove(folder_id);
     state
         .status
         .insert(folder_id.to_owned(), FolderStatus::Syncing);
-    save(&state.bindings);
     watch(cx);
     sync(host, folder_id, cx);
 }
 
-/// Stop Keeping in Shared Folder (unbind): the folder and its directory stay as they are.
-pub(crate) fn unbind(folder_id: &str, cx: &mut App) {
-    let Some(state) = cx.try_global::<SharedFolders>() else {
-        return;
-    };
-    if !state.bindings.contains_key(folder_id) {
-        return;
+/// Stop Keeping in Shared Folder (unbind): the folder and its directory stay as they are. When that can't be saved the
+/// folder stays bound, and doesn't sync again while Bay is open.
+pub(super) fn unbind(folder_id: &str, cx: &mut App) -> Result<(), NotSaved> {
+    if !bound_ids(cx).iter().any(|id| id == folder_id) {
+        return Ok(());
     }
     let state = cx.global_mut::<SharedFolders>();
-    state.bindings.remove(folder_id);
     state.syncing.remove(folder_id);
     state.again.remove(folder_id);
-    state.status.remove(folder_id);
     state.seen.remove(folder_id);
     state.soon.remove(folder_id);
-    save(&state.bindings);
+    state.stopped.insert(folder_id.to_owned());
+    state
+        .status
+        .insert(folder_id.to_owned(), FolderStatus::Stopped);
+    let bindings = state.bindings.clone();
+    save(bindings, cx)?;
+    cx.global_mut::<SharedFolders>().status.remove(folder_id);
     watch(cx);
+    Ok(())
 }
 
 /// The folder menu's items for it (sharedFolderItems).
@@ -428,7 +500,9 @@ pub fn menu_items(folder_id: &str, cx: &App) -> Vec<MenuItem> {
                 MenuItem::action("shared:invite", "Invite People…")
                     .symbol("person.crop.circle.badge.plus")
                     .enabled(!missing),
-                MenuItem::action("shared:sync", "Sync Now").symbol("arrow.triangle.2.circlepath"),
+                MenuItem::action("shared:sync", "Sync Now")
+                    .symbol("arrow.triangle.2.circlepath")
+                    .enabled(status != FolderStatus::Stopped),
                 MenuItem::separator(),
                 MenuItem::action("shared:stop", "Stop Keeping in Shared Folder")
                     .symbol("xmark.circle"),
@@ -468,7 +542,11 @@ pub fn run_menu(host: &Host, window_id: &str, folder_id: &str, choice: &str, cx:
         }
         "shared:invite" => invite(host, folder_id, cx),
         "shared:sync" => sync(host, folder_id, cx),
-        "shared:stop" => unbind(folder_id, cx),
+        "shared:stop" => {
+            if let Err(error) = unbind(folder_id, cx) {
+                error.tell("Sharing stopped, but only until Bay restarts", cx);
+            }
+        }
         _ => {}
     }
 }

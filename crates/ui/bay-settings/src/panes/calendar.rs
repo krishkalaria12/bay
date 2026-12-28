@@ -22,19 +22,24 @@ pub(super) fn live_text() -> Option<String> {
     dir.read(live_doc::LIVE_DOC).ok().flatten()
 }
 
-/// Writes live.json whole (nothing without a data folder).
-pub(super) fn write_live(text: &str) {
+/// Changes live.json (nothing without a data folder).
+fn change_live(cx: &mut App, edit: impl FnOnce(Option<&str>) -> String) {
     if let Some(dir) = bay_platform::data_dir()
-        && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
+        && let Err(error) = dir.change_object(live_doc::LIVE_DOC, edit)
     {
-        eprintln!("bay: live.json couldn't be saved: {error}");
+        bay_host::not_saved(
+            live_doc::LIVE_DOC,
+            "Couldn’t save your calendar settings",
+            &error,
+            cx,
+        );
     }
+    cx.refresh_windows();
 }
 
 /// Changes the calendar's settings (updateCalendarSettings).
 fn update(patch: Value, cx: &mut App) {
-    write_live(&live_doc::with_calendar(live_text().as_deref(), patch));
-    cx.refresh_windows();
+    change_live(cx, |doc| live_doc::with_calendar(doc, patch));
 }
 
 /// A row whose switch turns one of the calendar's settings on and off.
@@ -164,12 +169,7 @@ fn calendar_list(
             roles,
         )
         .on_click(move |_, _, cx| {
-            write_live(&live_doc::with_calendar_hidden(
-                live_text().as_deref(),
-                &id,
-                shown,
-            ));
-            cx.refresh_windows();
+            change_live(cx, |doc| live_doc::with_calendar_hidden(doc, &id, shown));
         });
         Row::new("", roles)
             .icon(

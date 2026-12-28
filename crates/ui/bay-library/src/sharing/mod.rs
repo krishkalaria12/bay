@@ -232,7 +232,7 @@ fn run_dev(host: &Host, command: &serde_json::Value, cx: &mut App) -> serde_json
             folders::describe(cx)
         }
         "unbind" => {
-            folders::unbind(&text("folder"), cx);
+            let _ = folders::unbind(&text("folder"), cx);
             folders::describe(cx)
         }
         other => json!({ "error": format!("no sharing command called {other}") }),

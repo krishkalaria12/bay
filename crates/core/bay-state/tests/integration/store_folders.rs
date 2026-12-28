@@ -374,3 +374,26 @@ fn local_files_pin_once_per_space_and_keep_their_order() {
         "only absolute paths"
     );
 }
+
+#[test]
+fn a_private_windows_folder_is_in_no_saved_session() {
+    let Setup { mut b, w, a, .. } = setup();
+    let kept = folder(&mut b, &w, &[&a], None);
+    let private = b.create_window(CreateWindow {
+        incognito: true,
+        url: Some("https://private.example".into()),
+        ..Default::default()
+    });
+    let tab = b.active_tab_id(&private, None).unwrap();
+    let hidden = folder(&mut b, &private, &[&tab], None);
+    assert!(b.pinned_folders.contains_key(&hidden));
+    let session = b.to_session();
+    let ids: Vec<_> = session
+        .pinned_folders
+        .iter()
+        .map(|f| f.id.clone())
+        .collect();
+    assert_eq!(ids, [kept]);
+    let json = b.to_session_json().unwrap();
+    assert!(!json.contains(&hidden) && !json.contains("private.example"));
+}

@@ -74,10 +74,35 @@ pub(super) fn keyboard_field(view: &SettingsWindow, window: &gpui::Window, cx: &
 /// Reads the content blocker's state, unless it's read already.
 fn load_blocker(view: &mut SettingsWindow, cx: &mut Context<SettingsWindow>) {
     if view.data.blocker.want("") {
-        blocker("state", json!({}), cx, |this, answer, _| {
-            this.data.blocker.answer("", Blocker::parse(&answer));
+        blocker("state", json!({}), cx, |this, answer, cx| {
+            let state = Blocker::parse(&answer);
+            if state.as_ref().is_some_and(|s| s.unreadable) {
+                bay_host::document_unreadable(BLOCKER_SETTINGS, cx);
+            }
+            this.data.blocker.answer("", state);
         });
     }
+}
+
+/// The content blocker's settings, in the data folder.
+const BLOCKER_SETTINGS: &str = "Content Blocker/settings.json";
+
+/// Said while changes to blocking aren't kept: the saved settings can't be read, or the last save failed.
+fn unsaved_note(state: Option<&Blocker>, roles: &Roles) -> Option<AnyElement> {
+    let state = state?;
+    let text = if state.unreadable {
+        "Bay couldn’t read your blocking settings, so it’s using the defaults. Changes you make here last until you quit."
+    } else if state.unsaved {
+        "Your last change to blocking couldn’t be saved. Check that your disk has free space, then try again."
+    } else {
+        return None;
+    };
+    Some(
+        kit::note(text, roles.problem)
+            .mt(px(space::ROW))
+            .px(px(space::ROW))
+            .into_any_element(),
+    )
 }
 
 /// Reads the engine's Secure DNS setting, unless it's read already.
@@ -180,6 +205,10 @@ fn blocker_steps(steps: Vec<(&'static str, Value)>, cx: &mut Context<SettingsWin
             }
         }
         let _ = this.update(cx, |this, cx| {
+            if matches!(this.data.blocker.value.as_ref(), Some(Some(s)) if s.unreadable) {
+                let title = "Couldn’t save your blocking settings";
+                bay_host::save_refused(BLOCKER_SETTINGS, title, cx);
+            }
             this.data.blocker.reset();
             cx.notify();
         });
@@ -309,9 +338,10 @@ pub(super) fn pane(
             }),
         ),
         group(roles, blocking),
-        section_header(roles, "Sites", None),
-        group(roles, sites),
     ];
+    out.extend(unsaved_note(state.as_ref(), roles));
+    out.push(section_header(roles, "Sites", None));
+    out.push(group(roles, sites));
     out.extend(diagnostics(&view.host, roles, cx));
     out
 }
@@ -325,6 +355,7 @@ pub(super) fn filters(
     load_blocker(view, cx);
     let state = view.data.blocker.value.clone().flatten();
     let mut out = own_filters(view, state.as_ref(), roles, cx);
+    out.extend(unsaved_note(state.as_ref(), roles));
     let Some(state) = state else {
         return out;
     };

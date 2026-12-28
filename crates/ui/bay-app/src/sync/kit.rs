@@ -86,6 +86,12 @@ fn kit(words: &[String], entropy: &[u8; 32], text: bool) -> Option<Vec<u8>> {
     }
 }
 
+/// Writes the kit to `path`: whole, or not at all. False when it couldn't be made or written.
+fn write(words: &[String], entropy: &[u8; 32], text: bool, path: &std::path::Path) -> bool {
+    kit(words, entropy, text)
+        .is_some_and(|bytes| bay_core::disk::replace_file(path, &bytes).is_ok())
+}
+
 /// With the words and key, once sync gives them.
 fn with_key(cx: &mut App, then: impl FnOnce(Vec<String>, [u8; 32], &mut App) + 'static) {
     let Some(handle) = handle() else {
@@ -105,14 +111,13 @@ fn with_key(cx: &mut App, then: impl FnOnce(Vec<String>, [u8; 32], &mut App) + '
 #[cfg(feature = "harness")]
 pub fn save_to(path: PathBuf, text: bool, cx: &mut App) {
     with_key(cx, move |words, entropy, _| {
-        let written =
-            kit(&words, &entropy, text).is_some_and(|bytes| std::fs::write(&path, bytes).is_ok());
+        let written = write(&words, &entropy, text, &path);
         super::remember(json!({ "saveKit": written.then(|| path.to_string_lossy().into_owned()) }));
     });
 }
 
-/// Asks where to save the kit (a save panel), then saves it; `saved` hears the path.
-pub fn save(text: bool, cx: &mut App, saved: impl FnOnce(String, &mut App) + 'static) {
+/// Asks where to save the kit (a save panel), then saves it; `done` hears the path, or None when it wasn't saved.
+pub fn save(text: bool, cx: &mut App, done: impl FnOnce(Option<String>, &mut App) + 'static) {
     let name = if text {
         "Bay Recovery Kit.txt"
     } else {
@@ -128,11 +133,8 @@ pub fn save(text: bool, cx: &mut App, saved: impl FnOnce(String, &mut App) + 'st
         };
         cx.update(|cx| {
             with_key(cx, move |words, entropy, cx| {
-                if kit(&words, &entropy, text)
-                    .is_some_and(|bytes| std::fs::write(&path, bytes).is_ok())
-                {
-                    saved(path.to_string_lossy().into_owned(), cx);
-                }
+                let written = write(&words, &entropy, text, &path);
+                done(written.then(|| path.to_string_lossy().into_owned()), cx);
             });
         });
     })
@@ -193,4 +195,28 @@ pub fn share_kit(cx: &mut App) {
 #[cfg(any(target_os = "windows", target_os = "linux"))]
 pub fn share_kit(_cx: &mut App) {
     eprintln!("bay: sharing a recovery kit PDF is unavailable on this desktop");
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[test]
+    fn a_kit_that_cant_be_written_says_so_and_leaves_the_last_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Bay Recovery Kit.txt");
+        std::fs::write(&path, "the last kit").unwrap();
+        let words = vec!["abandon".to_owned(); 24];
+        let allow = |mode| {
+            std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(mode)).unwrap()
+        };
+        allow(0o500);
+        assert!(!write(&words, &[0; 32], true, &path));
+        allow(0o700);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "the last kit");
+        assert!(write(&words, &[0; 32], true, &path));
+        assert!(std::fs::read_to_string(&path).unwrap().contains("abandon"));
+        assert_eq!(std::fs::read_dir(dir.path()).unwrap().count(), 1);
+    }
 }

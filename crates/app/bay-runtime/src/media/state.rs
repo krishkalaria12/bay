@@ -12,6 +12,7 @@ use serde_json::{Value, json};
 use super::cast::Casts;
 use super::session::{NowPlaying, PlaybackState, Session};
 use super::share::Shares;
+use crate::control::workspace::{is_private_space_id, is_public_tab, is_public_window};
 
 /// What the players ask of the page (ChromiumView.tsx MediaCommand).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -415,6 +416,38 @@ impl MediaState {
             "casts": self.casts.describe(),
         })
     }
+
+    /// The same for the control socket: the media of the tabs, windows and profiles it may see.
+    pub fn describe_public(&self, b: &Browser) -> Value {
+        let public = |id: &str| b.tabs.get(id).is_some_and(|t| is_public_tab(b, t));
+        let mut state = self.describe();
+        let mut keep = |path: &str, shown: &dyn Fn(&str) -> bool| match state.pointer_mut(path) {
+            Some(Value::Object(of)) => of.retain(|id, _| shown(id)),
+            Some(Value::Array(ids)) => ids.retain(|id| id.as_str().is_some_and(shown)),
+            _ => {}
+        };
+        for by_tab in [
+            "/sessions",
+            "/dismissed",
+            "/pip",
+            "/pipOpen",
+            "/access",
+            "/shares/requests",
+            "/shares/tabShares",
+            "/casts/dialogs",
+        ] {
+            keep(by_tab, &public);
+        }
+        for by_profile in ["/casts/routes", "/casts/watched"] {
+            keep(by_profile, &|profile| !is_private_space_id(profile));
+        }
+        if let Some(list) = &self.session_list
+            && !is_public_window(b, &list.window_id)
+        {
+            state["sessionList"] = Value::Null;
+        }
+        state
+    }
 }
 
 /// What a Picture in Picture toggle asks of the page.
@@ -813,5 +846,71 @@ pub(crate) mod tests {
         );
         m.set_pip_state("t", PipKind::Document, true);
         assert_eq!(m.pip_toggle("t"), PipToggle::CloseDocument);
+    }
+
+    #[test]
+    fn the_control_socket_sees_only_the_media_it_may() {
+        let (mut b, mut m, open, _) = two_playing();
+        let window = b.tabs[&open].window_id.clone();
+        let hidden_window = b.create_window(CreateWindow {
+            incognito: true,
+            url: Some("https://hidden.example/".into()),
+            ..Default::default()
+        });
+        let hidden = b.active_tab_id(&hidden_window, None).unwrap();
+        let profile = super::super::cast::cast_profile(&b, &hidden_window);
+        for id in [&open, &hidden] {
+            m.set_now_playing(id, Some(report(PlaybackState::Playing, 3.)), 3.);
+            m.set_access(
+                id,
+                MediaAccess {
+                    camera: true,
+                    ..Default::default()
+                },
+            );
+            m.set_pip_state(id, PipKind::Video, true);
+            m.pip_requested(id, true);
+            m.dismiss(id);
+            m.shares
+                .request(id, Default::default(), "https://hidden.example/");
+            m.shares.share_tab(id, "", id, Some("source".into()));
+            m.shares
+                .request(id, Default::default(), "https://hidden.example/");
+            m.casts.dialogs.insert(id.clone(), Default::default());
+        }
+        for profile in ["", &profile] {
+            m.casts.routes.insert(profile.to_owned(), Vec::new());
+        }
+        m.casts.profiles_to_watch(&b);
+        m.session_list = Some(SessionList {
+            window_id: hidden_window.clone(),
+            anchor: Default::default(),
+        });
+
+        assert!(m.describe().to_string().contains(&hidden));
+        let shown = m.describe_public(&b);
+        let text = shown.to_string();
+        for private in [&hidden, &hidden_window, &profile] {
+            assert!(!text.contains(private.as_str()), "{private} in {text}");
+        }
+        for path in [
+            "/sessions",
+            "/pipOpen",
+            "/access",
+            "/shares/requests",
+            "/shares/tabShares",
+            "/casts/dialogs",
+        ] {
+            assert!(shown.pointer(path).unwrap().get(&open).is_some(), "{path}");
+        }
+        assert_eq!(shown["dismissed"], json!([open]));
+        assert_eq!(shown["pip"], json!([open]));
+        assert!(shown["casts"]["routes"].get("").is_some());
+        assert_eq!(m.pause_all(&b, &window).len(), 2, "its own window's only");
+        m.session_list = Some(SessionList {
+            window_id: window.clone(),
+            anchor: Default::default(),
+        });
+        assert_eq!(m.describe_public(&b)["sessionList"], json!(window));
     }
 }

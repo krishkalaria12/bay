@@ -31,6 +31,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 
   private struct PendingExternal {
     let url: URL
+    let app: URL
     let allowance: String?
     let grant: ExternalGrant?
   }
@@ -71,6 +72,9 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
   static func isPrivate(_ profile: String) -> Bool { profile.hasPrefix("incognito") }
 
   static func privateSession(_ profile: String) -> String { profile }
+
+  /// Whether what a page did may still be remembered: not once its private window closed.
+  func remembers(_ profile: String) -> Bool { !Self.isPrivate(profile) || privateSessions[Self.privateSession(profile)] != nil }
 
   private func session(_ name: String) -> PrivateSession {
     if let live = privateSessions[name] { return live }
@@ -114,6 +118,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     rememberedPermissions = rememberedPermissions.filter { !$0.key.hasPrefix(prefix) }
     zoomByHost = zoomByHost.filter { !$0.key.hasPrefix(prefix) }
     externalAllowances = externalAllowances.filter { !$0.key.hasPrefix(prefix) }
+    downloads.forget(name)
     let uses = { (view: WKWebView) in view.configuration.websiteDataStore === ended.store }
     for (key, view) in parked where uses(view) {
       parked.removeValue(forKey: key)
@@ -398,15 +403,16 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     let trusted = origin.map(Self.isTrustworthy) ?? false
     let allowance = app != nil && trusted && !Self.isPrivate(profile) ? storeKey(profile) + "|" + origin! + "|" + scheme : nil
     let grant = allowance != nil ? ExternalGrant(origin: origin!, scheme: scheme, app: name!, appPath: app!.path) : nil
-    if let allowance, externalAllowances[allowance] != nil {
-      open(url)
+    // Allowed for the app the prompt named: with another set to open these links since, it's asked again.
+    if let app, let allowance, externalAllowances[allowance]?.appPath == app.path {
+      open(url, in: app)
       return nil
     }
     lastExternal += 1
     let id = "wk-external-\(lastExternal)"
-    if app != nil {
+    if let app {
       if pendingExternal.count >= 50 { pendingExternal.removeAll() }
-      pendingExternal[id] = PendingExternal(url: url, allowance: allowance, grant: grant)
+      pendingExternal[id] = PendingExternal(url: url, app: app, allowance: allowance, grant: grant)
     }
     let title = name.map { "Open “\($0)”?" } ?? "No application is set to open this link"
     let message = app == nil
@@ -423,7 +429,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
   func resolveExternalApp(_ id: String, open: Bool, remember: Bool) {
     guard let pending = pendingExternal.removeValue(forKey: id), open else { return }
     if remember, let allowance = pending.allowance, let grant = pending.grant { externalAllowances[allowance] = grant }
-    self.open(pending.url)
+    self.open(pending.url, in: pending.app)
   }
 
   static func isTrustworthy(_ origin: String) -> Bool {
@@ -444,9 +450,9 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     externalAllowances.removeValue(forKey: storeKey(profile) + "|" + origin + "|" + scheme)
   }
 
-  private func open(_ url: URL) {
+  private func open(_ url: URL, in app: URL) {
     if Self.background { return NSLog("[webkit] external URL (background mode, not opened): %@", url.absoluteString) }
-    NSWorkspace.shared.open(url)
+    NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
   }
 
   static func iconURI(_ app: URL) -> String? {
@@ -692,7 +698,10 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     var stagingFile: URL? { staging.map { $0.appendingPathComponent(filename.isEmpty ? "download" : filename) } }
   }
 
+  /// The downloads under way.
   private var items: [String: Item] = [:]
+  /// The addresses each profile finished downloading, to ask before downloading one again.
+  private var finished: [String: Set<String>] = [:]
   private var byDownload: [ObjectIdentifier: String] = [:]
   // BAY_DOWNLOADS_DIR: a check's own folder.
   private let fallbackFolder: URL = ProcessInfo.processInfo.environment["BAY_DOWNLOADS_DIR"].map { URL(fileURLWithPath: $0, isDirectory: true) }
@@ -744,6 +753,25 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     item.progress = nil
     item.download = nil
   }
+
+  /// Nothing more comes of a download: its request, page and progress go with it.
+  private func end(_ item: Item, _ state: String) {
+    item.phase = .done
+    item.state = state
+    let waiting = item.pending
+    item.pending = nil
+    waiting?(false)
+    detach(item)
+    items.removeValue(forKey: item.id)
+    if state == "finished", item.repeatable, WebKitHub.shared.remembers(item.profile) {
+      finished[item.profile, default: []].insert(Self.address(item))
+    }
+    report(item)
+  }
+
+  func forget(_ profile: String) { finished.removeValue(forKey: profile) }
+
+  private static func address(_ item: Item) -> String { String(item.url.prefix { $0 != "#" }) }
 
   private func item(for download: WKDownload) -> Item? { byDownload[ObjectIdentifier(download)].flatMap { items[$0] } }
 
@@ -844,9 +872,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     item.total = max(0, response.expectedContentLength)
     let accept = { (target: URL?, replacing: Bool) in
       guard let target, let staging = Self.makeStaging(in: target.deletingLastPathComponent(), uuid: item.uuid) else {
-        item.phase = .done
-        item.state = target == nil ? "cancelled" : "failed"
-        self.report(item)
+        self.end(item, target == nil ? "cancelled" : "failed")
         completionHandler(nil)
         return
       }
@@ -873,9 +899,9 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
         panel.begin { response in accept(response == .OK ? panel.url : nil, true) }
       }
     }
-    if item.repeatable, !WebKitHub.background, items.values.contains(where: {
-      $0 !== item && $0.profile == item.profile && $0.repeatable && ($0.staging != nil || $0.state == "finished")
-        && $0.url.prefix { $0 != "#" } == item.url.prefix { $0 != "#" }
+    let address = Self.address(item)
+    if item.repeatable, !WebKitHub.background, finished[item.profile]?.contains(address) == true || items.values.contains(where: {
+      $0 !== item && $0.profile == item.profile && $0.repeatable && $0.staging != nil && Self.address($0) == address
     }) {
       item.pending = proceed
       report(item)
@@ -886,39 +912,33 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
 
   func downloadDidFinish(_ download: WKDownload) {
     guard let item = item(for: download) else { return }
-    item.phase = .done
-    detach(item)
+    var state = "failed"
     if let file = item.stagingFile, let final = item.final, let placed = Self.place(file, at: final, replacing: item.replaces) {
       item.path = placed.path
       item.filename = placed.lastPathComponent
-      item.state = "finished"
+      state = "finished"
       let size = ((try? FileManager.default.attributesOfItem(atPath: placed.path))?[.size] as? NSNumber)?.int64Value
       if let size {
         item.received = size
         item.total = size
       }
-    } else {
-      item.state = "failed"
     }
     Self.dropStaging(item)
-    report(item)
+    end(item, state)
   }
 
   func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
     guard let item = item(for: download) else { return }
-    detach(item)
     switch item.phase {
     case .pausing, .paused:
+      detach(item)
       if let resumeData { item.resumeData = resumeData }
       item.phase = .paused
-    case .done:
-      break
-    case .running, .resuming:
-      item.phase = .done
-      item.state = (error as NSError).code == NSURLErrorCancelled ? "cancelled" : "failed"
+      report(item)
+    case .running, .resuming, .done:
       Self.dropStaging(item)
+      end(item, (error as NSError).code == NSURLErrorCancelled ? "cancelled" : "failed")
     }
-    report(item)
   }
 
   func handles(_ id: String) -> Bool { id.hasPrefix("wk-download-") }
@@ -934,11 +954,7 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
     case "cancel":
       guard item.phase != .done else { return }
       let download = item.download
-      item.phase = .done
-      item.state = "cancelled"
-      item.resumeData = nil
-      detach(item)
-      report(item)
+      end(item, "cancelled")
       if let download {
         download.cancel { _ in DispatchQueue.main.async { Self.dropStaging(item) } }
       } else {
@@ -961,10 +977,8 @@ final class WebKitDownloads: NSObject, WKDownloadDelegate {
       let saved = item.request ?? URL(string: item.url).map { URLRequest(url: $0) }
       let request = saved.flatMap { ["GET", "HEAD"].contains(($0.httpMethod ?? "GET").uppercased()) ? $0 : nil }
       guard data != nil || request != nil else {
-        item.phase = .done
-        item.state = "failed"
         Self.dropStaging(item)
-        return report(item)
+        return end(item, "failed")
       }
       item.phase = .resuming
       item.resumeData = nil
