@@ -233,12 +233,9 @@ source_set("impl") {
       ":default_browser",
       ":shell_clipboard",
       ":window_button_layout_linux",
-      "//components/input",
       "//components/os_crypt/async/browser",
       "//components/os_crypt/async/common",
-      "//ui/base",
       "//ui/content_accelerators",
-      "//ui/events",
     ]
   }
   if (is_win) {
