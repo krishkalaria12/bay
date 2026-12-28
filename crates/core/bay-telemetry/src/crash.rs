@@ -82,15 +82,7 @@ fn process(path: &str, bundle: &str) -> Option<(&'static str, &'static str)> {
 
 fn identifier(value: &Value) -> Option<String> {
     let s = value.as_str()?;
-    (s.len() == 36
-        && s.bytes().enumerate().all(|(i, b)| {
-            if matches!(i, 8 | 13 | 18 | 23) {
-                b == b'-'
-            } else {
-                b.is_ascii_hexdigit()
-            }
-        }))
-    .then(|| s.to_ascii_uppercase())
+    crate::ids::valid(s).then(|| s.to_ascii_uppercase())
 }
 
 fn version(v: &Value) -> Option<&str> {
