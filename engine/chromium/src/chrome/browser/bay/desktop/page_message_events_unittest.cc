@@ -70,7 +70,7 @@ class PageMessageEventsTest : public ChromeRenderViewHostTestHarness {
 };
 
 TEST_F(PageMessageEventsTest, ExplicitPeekOnlyOpensWebLinks) {
-  Post("peekLink", R"({"url":"javascript:alert(1)"})");
+  Post("peekLink", R"json({"url":"javascript:alert(1)"})json");
   Post("peekLink", R"({"url":"chrome://settings/"})");
   Post("peekLink", R"({"url":"https://example.test/next"})");
   ASSERT_EQ(events_.size(), 1u);
@@ -80,7 +80,7 @@ TEST_F(PageMessageEventsTest, ExplicitPeekOnlyOpensWebLinks) {
 }
 
 TEST_F(PageMessageEventsTest, SplitLinkOnlyOpensWebLinks) {
-  Post("splitLink", R"({"url":"javascript:alert(1)"})");
+  Post("splitLink", R"json({"url":"javascript:alert(1)"})json");
   Post("splitLink", R"({"url":"file:///etc/hosts"})");
   Post("splitLink", R"({"url":"https://example.test/side"})");
   ASSERT_EQ(events_.size(), 1u);
