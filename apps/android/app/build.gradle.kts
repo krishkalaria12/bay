@@ -6,11 +6,15 @@ plugins {
 // Debug builds install as `…mobile.native`, beside a release build; release keeps the store ID.
 android {
     namespace = "bay.app"
+    val baseId = "in.krishkalaria.bay.mobile"
     val lab = providers.gradleProperty("bayLab").orNull == "true"
-    buildFeatures { buildConfig = true }
+    buildFeatures {
+        buildConfig = true
+        resValues = true
+    }
 
     defaultConfig {
-        applicationId = "in.krishkalaria.bay.mobile"
+        applicationId = baseId
         // CI passes its run number (-PbayVersionCode), so each APK it publishes installs over the last as an update.
         versionCode = providers.gradleProperty("bayVersionCode").orNull?.toInt() ?: 1
         buildConfigField("boolean", "BAY_LAB", "false")
@@ -45,7 +49,9 @@ android {
 
     buildTypes {
         debug {
-            applicationIdSuffix = if (lab) ".native.lab" else ".native"
+            val suffix = if (lab) ".native.lab" else ".native"
+            applicationIdSuffix = suffix
+            resValue("string", "shortcut_package", baseId + suffix)
             buildConfigField("boolean", "BAY_LAB", lab.toString())
         }
         release {
@@ -58,6 +64,7 @@ android {
         create("profile") {
             initWith(getByName("release"))
             applicationIdSuffix = ".native"
+            resValue("string", "shortcut_package", "$baseId.native")
             signingConfig = signingConfigs.getByName("debug")
             matchingFallbacks += "release"
         }
