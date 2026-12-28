@@ -34,16 +34,6 @@ fn engine_padding(offset: usize) -> usize {
     offset.wrapping_add(SERIALIZED_HEADER_LENGTH).wrapping_neg() % 8
 }
 
-#[derive(Serialize)]
-pub struct CosmeticResources {
-    /// Site-specific selectors to hide.
-    pub hide: Vec<String>,
-    /// Class and id selectors exempt from generic hiding on this site; pass back to [`Blocker::hidden_selectors`].
-    pub exceptions: Vec<String>,
-    /// True when the site turns generic hiding off (`$generichide`).
-    pub generichide: bool,
-}
-
 /// One filter list for [`Blocker::from_lists`]: its text, in Adblock Plus syntax or as a hosts file.
 pub struct FilterList<'a> {
     pub text: &'a str,
@@ -567,19 +557,6 @@ impl Blocker {
         matched
     }
 
-    pub fn cosmetic_resources(&self, url: &str) -> CosmeticResources {
-        let resources = self.engine().url_cosmetic_resources(url);
-        let mut exceptions: Vec<String> = resources.exceptions.into_iter().collect();
-        exceptions.extend(self.modifiers.cosmetic_exceptions().iter().cloned());
-        exceptions.sort();
-        exceptions.dedup();
-        CosmeticResources {
-            hide: resources.hide_selectors.into_iter().collect(),
-            exceptions,
-            generichide: resources.generichide,
-        }
-    }
-
     /// Generic hiding selectors for the classes and ids a page uses.
     pub fn hidden_selectors(
         &self,
@@ -858,10 +835,10 @@ mod tests {
 
     #[test]
     fn returns_site_and_generic_cosmetic_rules() {
-        let blocker = Blocker::new(LIST);
+        let blocker = Blocker::new(&format!("{LIST}\nexample.com##.aside"));
         assert_eq!(
-            blocker.cosmetic_resources("https://example.com/").hide,
-            vec![".banner".to_owned()]
+            blocker.page_resources("https://example.com/").hide,
+            [".aside", ".banner"]
         );
         assert_eq!(
             blocker.hidden_selectors(&["ad-slot".to_owned()], &[], &[]),
