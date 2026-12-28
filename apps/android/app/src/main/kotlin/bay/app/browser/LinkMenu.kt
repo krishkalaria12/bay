@@ -42,7 +42,6 @@ import bay.design.BayIcon
 import bay.design.BaySheet
 import bay.design.BayText
 import bay.design.Radius
-import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.SheetIconButton
 import bay.design.SheetPage
@@ -165,11 +164,8 @@ private fun LinkActions(
     RowGroup {
         if (link.image) {
             ActionRow(strings.t("linkMenu.saveImage"), "link-image-save", icon = BayIcon.DOWNLOAD, onClick = act { browser.saveImage(link.url) })
-            RowDivider()
             ActionRow(strings.t("linkMenu.shareImage"), "link-image-share", icon = BayIcon.SHARE, onClick = act { browser.share(link.url) })
-            RowDivider()
             ActionRow(strings.t("linkMenu.copyImage"), "link-image-copy", icon = BayIcon.COPY, onClick = act { browser.copyAddress(link.url) })
-            RowDivider()
             ActionRow(strings.t("linkMenu.openImage"), "link-open-tab", icon = BayIcon.ADD, onClick = act { browser.openTab(link.url, privately) })
         } else {
             val checking = destination == Destination.Checking
@@ -181,20 +177,15 @@ private fun LinkActions(
                 // Resolving belongs to the menu: closing it (or opening it on another link) drops the answer.
                 scope.launch { destination = Destination.Found(resolveLink(app.linkProbe, link.url)) }
             }
-            RowDivider()
             ActionRow(strings.t("linkMenu.share"), "link-share", icon = BayIcon.SHARE, onClick = act { browser.share(link.url) })
-            RowDivider()
             ActionRow(strings.t("linkMenu.copyLink"), "link-copy", icon = BayIcon.LINK, onClick = act { browser.copyAddress(link.url) })
             if (domain != null && app.spaces.size > 1) {
-                RowDivider()
                 ActionRow(strings.t("routes.choose"), "link-choose-space", icon = BayIcon.GLOBE, chevron = true, onClick = choose)
             }
-            RowDivider()
             ActionRow(
                 name?.let { strings.t("routes.background", mapOf("name" to it)) } ?: strings.t("linkMenu.openBackground"),
                 "link-open-background", icon = BayIcon.TABS, onClick = { openLink(browser, link, true, routed?.id) },
             )
-            RowDivider()
             ActionRow(
                 name?.let { strings.t("routes.open", mapOf("name" to it)) } ?: strings.t("linkMenu.openTab"),
                 "link-open-tab", icon = BayIcon.ADD, detail = if (routed == null) null else strings.t("routes.reload"),

@@ -2,7 +2,6 @@ package bay.app.browser
 
 import bay.app.BlockerStatus
 import bay.core.TipId
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 

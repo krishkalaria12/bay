@@ -132,8 +132,7 @@ class MainActivity : ComponentActivity(), EngineHost {
         // Brought back after the system let it go, the activity has its launch intent again: answered the first time.
         if (savedInstanceState == null) receive(intent)
         setContent {
-            // The stand-in screens (the engine check, the store check, the parts gallery) in debug builds, behind a long
-            // press on Settings or straight from a computer: `adb shell am start -n <app> --es checks gallery`.
+            // Open a debug screen with `adb shell am start -n <app> --es checks gallery`.
             var checks by remember { mutableStateOf(if (BuildConfig.DEBUG) intent.getStringExtra("checks") else null) }
             LaunchedEffect(model.syncView, model.spaces, strings.locale) {
                 model.publishWidgetTabs(applicationContext, strings)

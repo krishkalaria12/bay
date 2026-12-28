@@ -8,7 +8,6 @@ import bay.core.BrowserTab
 import bay.core.PinKind
 import bay.core.PinnedSite
 import java.util.UUID
-import kotlinx.coroutines.cancel
 
 /** Takes a pin away, with a toast to put it back where it was. */
 internal fun BrowserModel.unpin(site: PinnedSite): Boolean =

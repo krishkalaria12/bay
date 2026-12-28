@@ -8,7 +8,6 @@ import bay.engine.findMatches
 import bay.engine.stepMatch
 import bay.engine.PageScript
 import bay.engine.runScript
-import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch

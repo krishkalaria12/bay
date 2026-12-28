@@ -72,7 +72,6 @@ internal fun SpaceOverview(browser: BrowserModel, strings: Strings) {
                         moving = null
                         destination = null
                     }
-                    RowDivider()
                     ActionRow(strings.t("tabs.cancel"), "overview-cancel") { back() }
                 }
             }

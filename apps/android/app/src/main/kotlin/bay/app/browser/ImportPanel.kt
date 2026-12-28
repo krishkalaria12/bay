@@ -66,7 +66,6 @@ import bay.design.BayText
 import bay.design.IconSize
 import bay.design.PillButton
 import bay.design.Radius
-import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.SheetPage
 import bay.design.Space
@@ -232,13 +231,11 @@ fun ImportPanel(browser: BrowserModel, strings: Strings, visible: Boolean) {
                             readError = null
                             step = ImportStep.Guide(phone)
                         }
-                        RowDivider()
                     }
                     ActionRow(strings.t("import.another"), "import-browser-other", icon = BayIcon.IMPORT, detail = strings.t("import.method.file"), chevron = true) {
                         readError = null
                         step = ImportStep.Guide(ANOTHER)
                     }
-                    RowDivider()
                     ActionRow(strings.t("import.pasteTabs"), "import-paste-tabs", icon = BayIcon.TABS, detail = strings.t("import.method.paste"), chevron = true) {
                         step = ImportStep.Paste
                     }
@@ -323,9 +320,7 @@ private fun Review(strings: Strings, review: ImportStep.Review, onChange: (Impor
         variant = TextVariant.SUBHEAD, tone = TextTone.MUTED, maxLines = 2,
     )
     RowGroup(modifier = Modifier.padding(top = Space.md)) {
-        var first = true
         if (bookmarks > 0) {
-            first = false
             ActionRow(
                 if (bookmarks == 1) strings.t("bookmarks.folderOne") else strings.t("bookmarks.folderCount", mapOf("count" to "$bookmarks")),
                 "import-review-bookmarks", icon = BayIcon.BOOKMARK,
@@ -333,15 +328,12 @@ private fun Review(strings: Strings, review: ImportStep.Review, onChange: (Impor
             ) { onChange(review.copy(choice = choice.copy(bookmarks = !choice.bookmarks))) }
         }
         if (favorites > 0) {
-            if (!first) RowDivider()
-            first = false
             ActionRow(
                 if (favorites == 1) strings.t("import.review.favoriteOne") else strings.t("import.review.favorites", mapOf("count" to "$favorites")),
                 "import-review-favorites", icon = BayIcon.PIN, detail = strings.t("import.review.favoritesDetail"), toggle = choice.favorites,
             ) { onChange(review.copy(choice = choice.copy(favorites = !choice.favorites))) }
         }
         if (history > 0) {
-            if (!first) RowDivider()
             ActionRow(
                 if (history == 1) strings.t("settings.historyOnePage") else strings.t("settings.historyPages", mapOf("count" to "$history")),
                 "import-review-history", icon = BayIcon.HISTORY,

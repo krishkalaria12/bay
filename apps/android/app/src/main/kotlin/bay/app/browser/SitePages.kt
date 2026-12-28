@@ -36,7 +36,6 @@ import bay.design.BayText
 import bay.design.Choice
 import bay.design.ChoiceList
 import bay.design.IconSize
-import bay.design.RowDivider
 import bay.design.RowGroup
 import bay.design.SheetPage
 import bay.design.Space
@@ -78,7 +77,6 @@ internal fun sitePage(
             RowGroup {
                 if (browser.siteSetting.changed) {
                     ActionRow(strings.t("site.reset"), "site-reset", icon = BayIcon.DELETE, destructive = true) { browser.changeSiteSetting { it.usual() } }
-                    RowDivider()
                 }
                 ActionRow(strings.t("site.settings"), "site-bay-settings", icon = BayIcon.SETTINGS, chevron = true, onClick = onSettings)
             }
@@ -100,21 +98,18 @@ private fun Safety(browser: BrowserModel, strings: Strings, url: String, act: Me
                     PageBlocking.RESTORED -> strings.t("pageMenu.blocking.restored")
                     else -> strings.t("pageMenu.blocking.on")
                 }
-                RowDivider()
                 ActionRow(label, "page-blocking", icon = BayIcon.SHIELD, detail = detail, toggle = blocking == PageBlocking.ON, onClick = browser::toggleBlocking)
             }
             if (blocking == PageBlocking.ON) {
-                RowDivider()
                 ActionRow(strings.t("pageMenu.restore"), "page-restore", icon = BayIcon.RELOAD, onClick = act(browser::restoreOriginal))
             }
         }
     }
     if (blocking == PageBlocking.ON) {
         RowGroup(strings.t("site.blockingHere")) {
-            listOf(SiteBlockGroup.ADS, SiteBlockGroup.TRACKERS, SiteBlockGroup.COOKIES).forEachIndexed { index, group ->
+            listOf(SiteBlockGroup.ADS, SiteBlockGroup.TRACKERS, SiteBlockGroup.COOKIES).forEach { group ->
                 val name = group.name.lowercase()
                 val off = group in browser.siteSetting.blockOff
-                if (index > 0) RowDivider(afterIcon = false)
                 ActionRow(strings.t("site.block.$name"), "site-block-$name", toggle = !off) {
                     browser.changeSiteSetting { it.copy(blockOff = if (off) it.blockOff - group else it.blockOff + group) }
                 }
@@ -129,7 +124,6 @@ private fun Looks(browser: BrowserModel, strings: Strings, open: (MenuStep) -> U
     val setting = browser.siteSetting
     RowGroup {
         SiteZoomRow(browser, strings, "site-zoom-value", "site-zoom-smaller", "site-zoom-larger")
-        RowDivider()
         ActionRow(
             strings.t("site.font"), "site-font", icon = BayIcon.FONT,
             value = setting.font?.let { strings.t(siteFontLabel(it)) } ?: strings.t("site.font.same"),
@@ -144,7 +138,6 @@ private fun Looks(browser: BrowserModel, strings: Strings, open: (MenuStep) -> U
                 tone = TextTone.MUTED,
             )
         }
-        RowDivider()
         ActionRow(strings.t("site.forceDark"), "site-force-dark", icon = BayIcon.DARK, toggle = setting.forceDark) {
             browser.changeSiteSetting { it.copy(forceDark = !setting.forceDark) }
         }
@@ -161,27 +154,22 @@ private fun Habits(browser: BrowserModel, strings: Strings) {
         ActionRow(strings.t("site.desktop"), "site-desktop", icon = BayIcon.DESKTOP, toggle = setting.desktopMode) {
             browser.setDesktop(!setting.desktopMode)
         }
-        RowDivider()
         ActionRow(strings.t("site.reader"), "site-reader", icon = BayIcon.READER, toggle = setting.reader) {
             browser.changeSiteSetting { it.copy(reader = !setting.reader) }
         }
-        RowDivider()
         ActionRow(strings.t("site.fullscreen"), "site-fullscreen", icon = BayIcon.FULLSCREEN, toggle = setting.fullscreen) {
             browser.changeSiteSetting { it.copy(fullscreen = !setting.fullscreen) }
         }
-        RowDivider()
         // Settings keeps the whole choice, Off included; here it's anywhere or from the edges.
         ActionRow(strings.t("site.swipeAnywhere"), "site-swipe", icon = BayIcon.SWIPE, toggle = swipe == SwipeMode.ANYWHERE) {
             // Back on the global choice, the site keeps none of its own (and has nothing to reset).
             val next = if (swipe == SwipeMode.ANYWHERE) SwipeMode.EDGES else SwipeMode.ANYWHERE
             browser.changeSiteSetting { it.copy(swipe = next.takeIf { mode -> mode != usual }) }
         }
-        RowDivider()
         ActionRow(strings.t("site.miniPlayer"), "site-mini-player", icon = BayIcon.PIP, toggle = setting.miniPlayer) {
             browser.changeSiteSetting { it.copy(miniPlayer = !setting.miniPlayer) }
         }
         if (browser.isPinned || setting.hideUnread) {
-            RowDivider()
             ActionRow(strings.t("pin.showUnread"), "site-pin-badges", icon = BayIcon.PIN, toggle = !setting.hideUnread) {
                 browser.changeSiteSetting { it.copy(hideUnread = !setting.hideUnread) }
             }
@@ -213,17 +201,14 @@ private fun Upkeep(browser: BrowserModel, strings: Strings, url: String, open: (
             ActionRow(strings.t("site.downloaded"), "site-downloaded", icon = BayIcon.DOWNLOAD, value = "$downloaded", chevron = true) {
                 browser.openLibrary(LibraryPart.DOWNLOADS)
             }
-            RowDivider()
         }
         if (!isWebUrl(url)) return@RowGroup
         if (domain != null) {
             val target = app.store.spaceRoute(url, false)?.spaceId
             val name = app.spaces.firstOrNull { it.id == target }?.let { spaceName(it, strings) }
             ActionRow(strings.t("routes.title"), "site-routes", icon = BayIcon.TABS, value = name ?: strings.t("routes.current"), chevron = true) { open(MenuStep.ROUTES) }
-            RowDivider()
         }
         ActionRow(strings.t("site.repair"), "site-repair", icon = BayIcon.RELOAD, chevron = true) { open(MenuStep.REPAIR) }
-        RowDivider()
         ActionRow(strings.t("site.repair.clear"), "site-repair-clear", icon = BayIcon.DELETE, chevron = true, destructive = true) { open(MenuStep.CLEAR) }
     }
 }
@@ -261,12 +246,10 @@ internal fun repairPage(browser: BrowserModel, strings: Strings, back: (() -> Un
                 repairs.run(BrowserAction.REPAIR_RELOAD) { browser.repairReload() }
             }
             if (browser.blocking == PageBlocking.ON) {
-                RowDivider()
                 ActionRow(strings.t("site.repair.blocking"), "site-repair-blocking", icon = BayIcon.SHIELD) {
                     repairs.run(BrowserAction.REPAIR_BLOCKER) { browser.restoreOriginal() }
                 }
             }
-            RowDivider()
             ActionRow(strings.t("site.repair.display"), "site-repair-display", icon = BayIcon.FONT) {
                 repairs.run(BrowserAction.REPAIR_DISPLAY) {
                     browser.changeSiteSetting {
@@ -292,7 +275,6 @@ internal fun clearSitePage(browser: BrowserModel, strings: Strings, back: (() ->
             ActionRow(title, "site-repair-confirm", icon = BayIcon.DELETE, destructive = true) {
                 repairs.run(BrowserAction.REPAIR_CLEAR) { browser.clearSiteData(repairs.url, repairs.tab.id, repairs.tab.spaceId) }
             }
-            RowDivider()
             ActionRow(strings.t("pageRequest.cancel"), "site-repair-cancel", icon = BayIcon.CLOSE) { back?.invoke() }
         }
     }
