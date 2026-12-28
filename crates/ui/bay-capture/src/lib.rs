@@ -65,7 +65,12 @@ impl Document {
         let t = pages.browser().tabs.get(tab)?;
         Some(Self {
             stamp,
-            title: title_of(pages, tab).0,
+            title: t
+                .custom_title
+                .as_ref()
+                .filter(|c| !c.is_empty())
+                .unwrap_or(&t.title)
+                .clone(),
             url: t.url.clone(),
             profile: pages.browser().engine_profile(&t.space_id),
             window: t.window_id.clone(),
@@ -283,23 +288,6 @@ fn shoot(
     );
 }
 
-/// The tab's title as a capture's name takes it: its own name, else its page's.
-fn title_of(pages: &dyn CapturePages, tab_id: &str) -> (String, String) {
-    pages
-        .browser()
-        .tabs
-        .get(tab_id)
-        .map_or_else(Default::default, |t| {
-            (
-                t.custom_title
-                    .clone()
-                    .filter(|c| !c.is_empty())
-                    .unwrap_or_else(|| t.title.clone()),
-                t.url.clone(),
-            )
-        })
-}
-
 fn window_of(pages: &dyn CapturePages, tab_id: &str) -> Option<String> {
     pages
         .browser()
@@ -353,9 +341,7 @@ pub fn page_message(pages: &dyn CapturePages, tab_id: &str, payload: &Value, cx:
                     .and_then(Value::as_f64)
                     .filter(|n| n.is_finite())
             };
-            if let (Some(x), Some(y)) = (at("x"), at("y"))
-                && state(cx).captures.begin(tab_id, true) != Begin::Busy
-            {
+            if let (Some(x), Some(y)) = (at("x"), at("y")) {
                 begin(pages, tab_id, Some((x, y)), cx);
             }
         }
