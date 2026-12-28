@@ -3,6 +3,7 @@
 use super::{Command, McpCommand, ScriptsCommand};
 use bay_cli::{
     browsing::documents_root,
+    computer::Work,
     endpoint::{data_root, explicit_data_root},
     version::VERSION,
 };
@@ -106,11 +107,11 @@ pub struct Measurement {
     sharing: bool,
 }
 
-pub fn computer_action(root: Option<&str>, tool: &'static str) -> Box<dyn FnOnce(bool) + Send> {
+pub fn computer_work(root: Option<&str>, work: Work) -> Box<dyn FnOnce(bool) + Send> {
     let measurement = Measurement::begin("computer", root);
     Box::new(move |success| {
         if let Some(m) = measurement {
-            m.record(success, Some(tool));
+            m.record(success, Some(work));
         }
     })
 }
@@ -139,7 +140,7 @@ impl Measurement {
         self.record(success, None)
     }
 
-    fn record(self, success: bool, tool: Option<&'static str>) {
+    fn record(self, success: bool, work: Option<Work>) {
         // A long-running command may outlive a consent period or ID reset.
         let Some(mut client) = read(&self.dir) else {
             return;
@@ -166,16 +167,23 @@ impl Measurement {
             client.saved.session_id = Some(ids::uuid(ms, session));
         }
         let duration = self.start.elapsed().as_millis().min(u32::MAX as u128);
-        let (name, fields) = if let Some(tool) = tool {
-            (
+        let (name, fields) = match work {
+            Some(Work {
+                tool: Some(tool),
+                route,
+                desktop,
+            }) => (
                 "computer_action",
-                json!({"tool":tool,"computer_route":bay_cli::computer::platform::route(),"success":success,"duration_ms":duration}),
-            )
-        } else {
-            (
+                json!({"tool":tool,"computer_route":route,"desktop":desktop,"success":success,"duration_ms":duration}),
+            ),
+            Some(work) => (
+                "computer_setup",
+                json!({"desktop":work.desktop,"success":success,"duration_ms":duration}),
+            ),
+            None => (
                 "cli_command",
                 json!({"command":self.command,"success":success,"duration_ms":duration}),
-            )
+            ),
         };
         client.record(name, fields, ids::uuid(ms, event), ms);
         let _ = local::append(

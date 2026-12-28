@@ -6,9 +6,9 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use crate::mcp::PROTOCOL_VERSION;
 use crate::version::VERSION;
 
-use super::{MeasureAction, available_tools, call_tool};
+use super::{COMPUTER_TOOLS, Session};
 
-pub async fn serve_computer_mcp(root: Option<&str>, measure: MeasureAction) -> i32 {
+pub async fn serve_computer_mcp(mut session: Session<'_>) -> i32 {
     let stdin = BufReader::new(tokio::io::stdin());
     let mut lines = stdin.lines();
     let mut stdout = tokio::io::stdout();
@@ -18,7 +18,7 @@ pub async fn serve_computer_mcp(root: Option<&str>, measure: MeasureAction) -> i
         if trimmed.is_empty() {
             continue;
         }
-        if let Some(reply) = handle_computer_mcp_line(trimmed, root, measure).await {
+        if let Some(reply) = handle_computer_mcp_line(trimmed, &mut session).await {
             let encoded = format!("{reply}\n");
             if stdout.write_all(encoded.as_bytes()).await.is_err() {
                 break;
@@ -29,11 +29,7 @@ pub async fn serve_computer_mcp(root: Option<&str>, measure: MeasureAction) -> i
     0
 }
 
-pub async fn handle_computer_mcp_line(
-    line: &str,
-    root: Option<&str>,
-    measure: MeasureAction,
-) -> Option<Value> {
+async fn handle_computer_mcp_line(line: &str, session: &mut Session<'_>) -> Option<Value> {
     let Ok(msg) = serde_json::from_str::<Value>(line) else {
         return Some(json!({
             "jsonrpc": "2.0",
@@ -53,15 +49,13 @@ pub async fn handle_computer_mcp_line(
         }),
         "ping" => json!({}),
         "tools/list" => {
-            let tools: Vec<Value> = available_tools()
+            let tools: Vec<Value> = COMPUTER_TOOLS
                 .iter()
                 .map(|t| {
-                    let schema: Value =
-                        serde_json::from_str(t.input_schema).unwrap_or_else(|_| json!({}));
                     json!({
                         "name": t.name,
                         "description": t.description,
-                        "inputSchema": schema,
+                        "inputSchema": t.schema(),
                     })
                 })
                 .collect();
@@ -73,7 +67,7 @@ pub async fn handle_computer_mcp_line(
                 .get("arguments")
                 .cloned()
                 .unwrap_or_else(|| json!({}));
-            match call_tool(name, &args, root, measure).await {
+            match session.call(name, &args).await {
                 Ok(val) => json!({
                     "content": [{ "type": "text", "text": serde_json::to_string_pretty(&val).unwrap_or_else(|_| "{}".into()) }]
                 }),

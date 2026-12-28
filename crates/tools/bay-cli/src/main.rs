@@ -589,7 +589,7 @@ fn run(args: &[String]) -> i32 {
         Command::Events(args) => block_on(events_cli::run_events(args)),
         Command::Hooks(args) => block_on(hooks_daemon::run_hooks_cli(args)),
         Command::Computer(args) => {
-            block_on(computer_cli::run_computer(args, telemetry::computer_action))
+            block_on(computer_cli::run_computer(args, telemetry::computer_work))
         }
     };
 

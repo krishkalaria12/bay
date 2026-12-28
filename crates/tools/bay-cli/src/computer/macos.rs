@@ -32,10 +32,10 @@ pub(super) async fn execute_tool(tool: &str, params: &Value) -> Result<Value, St
             let script = pointer_script(tool, params)?;
             run_jxa(&script).await?;
             if tool == "click" {
-                Ok(json!({"clicked":true,"x":params["x"],"y":params["y"],"route":route()}))
+                Ok(json!({"clicked":true,"x":params["x"],"y":params["y"],"route":route(false)}))
             } else {
                 Ok(
-                    json!({"scrolled":true,"dx":params.get("dx").cloned().unwrap_or(json!(0)),"dy":params.get("dy").cloned().unwrap_or(json!(-300)),"route":route()}),
+                    json!({"scrolled":true,"dx":params.get("dx").cloned().unwrap_or(json!(0)),"dy":params.get("dy").cloned().unwrap_or(json!(-300)),"route":route(false)}),
                 )
             }
         }
@@ -64,7 +64,7 @@ const procs = se.applicationProcesses.whose({ backgroundOnly: false })();
 JSON.stringify(procs.map(p => ({ name: p.name(), pid: p.unixId(), bundleId: p.bundleIdentifier(), frontmost: p.frontmost() })));"#;
     let out = run_jxa(script).await?;
     let apps: Value = serde_json::from_str(&out).map_err(|err| err.to_string())?;
-    Ok(json!({ "route": route(), "apps": apps }))
+    Ok(json!({ "route": route(false), "apps": apps }))
 }
 
 async fn list_windows(app_filter: Option<&str>) -> Result<Value, String> {
@@ -87,7 +87,7 @@ JSON.stringify(out);"#
     );
     let out = run_jxa(&script).await?;
     let windows: Value = serde_json::from_str(&out).map_err(|err| err.to_string())?;
-    Ok(json!({ "route": route(), "windows": windows }))
+    Ok(json!({ "route": route(false), "windows": windows }))
 }
 
 async fn accessibility_tree(app: Option<&str>, max_depth: u64) -> Result<Value, String> {
@@ -119,7 +119,7 @@ JSON.stringify({{ app: proc.name(), windows: wins }});"#
     );
     let out = run_jxa(&script).await?;
     let tree: Value = serde_json::from_str(&out).map_err(|err| err.to_string())?;
-    Ok(json!({ "route": route(), "tree": tree }))
+    Ok(json!({ "route": route(false), "tree": tree }))
 }
 
 fn display_args(params: &Value) -> Result<Vec<String>, String> {
@@ -148,13 +148,13 @@ async fn desktop_screenshot(out_path: Option<&str>, display: Vec<String>) -> Res
         return Err("screencapture failed (check Screen Recording permission)".to_owned());
     }
     let bytes = std::fs::metadata(&target).map(|m| m.len()).unwrap_or(0);
-    Ok(json!({ "saved": target.to_string_lossy(), "bytes": bytes, "route": route() }))
+    Ok(json!({ "saved": target.to_string_lossy(), "bytes": bytes, "route": route(false) }))
 }
 
 async fn focus_app(app: &str) -> Result<Value, String> {
     let app_json = serde_json::to_string(app).unwrap_or_default();
     let _ = run_jxa(&format!("Application({app_json}).activate(); 'ok';")).await?;
-    Ok(json!({ "focused": app, "route": route() }))
+    Ok(json!({ "focused": app, "route": route(false) }))
 }
 
 async fn open_app(app: &str) -> Result<Value, String> {
@@ -166,7 +166,7 @@ async fn open_app(app: &str) -> Result<Value, String> {
     if !status.success() {
         return Err(format!("couldn't launch application '{app}'"));
     }
-    Ok(json!({ "opened": app, "route": route() }))
+    Ok(json!({ "opened": app, "route": route(false) }))
 }
 
 fn pointer_script(tool: &str, params: &Value) -> Result<String, String> {
@@ -229,7 +229,7 @@ async fn desktop_type(text: &str) -> Result<Value, String> {
         "Application('System Events').keystroke({txt_json}); 'ok';"
     ))
     .await?;
-    Ok(json!({ "typed": text.len(), "route": route() }))
+    Ok(json!({ "typed": text.len(), "route": route(false) }))
 }
 
 fn key_script(key: &str) -> Result<String, String> {
@@ -275,7 +275,7 @@ fn key_script(key: &str) -> Result<String, String> {
 
 async fn desktop_press_key(key: &str) -> Result<Value, String> {
     run_jxa(&key_script(key)?).await?;
-    Ok(json!({ "pressed": key, "route": route() }))
+    Ok(json!({ "pressed": key, "route": route(false) }))
 }
 
 async fn run_jxa(script: &str) -> Result<String, String> {

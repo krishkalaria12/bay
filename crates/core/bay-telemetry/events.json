@@ -812,9 +812,10 @@
     },
     "computer_action": {
       "group": "Usage",
-      "line": "Native desktop computer-use route, tool category, duration and success, without window titles, screen contents or typed text.",
+      "line": "Native desktop computer-use route, kind of desktop, tool category, duration and success, without window titles, screen contents or typed text.",
       "fields": {
         "computer_route": ["unsupported", "macos-native", "linux-desktop", "linux-agent-display", "windows-uia"],
+        "desktop": ["macos", "windows", "x11", "gnome", "kde", "sway", "other"],
         "tool": [
           "list_apps",
           "list_windows",
@@ -828,6 +829,15 @@
           "scroll",
           "other"
         ],
+        "duration_ms": "number",
+        "success": "boolean"
+      }
+    },
+    "computer_setup": {
+      "group": "Usage",
+      "line": "Installing the desktop driver for computer use: kind of desktop, duration and success, without file names or errors.",
+      "fields": {
+        "desktop": ["macos", "windows", "x11", "gnome", "kde", "sway", "other"],
         "duration_ms": "number",
         "success": "boolean"
       }
