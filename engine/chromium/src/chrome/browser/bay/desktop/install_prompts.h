@@ -55,10 +55,6 @@ class InstallPrompts {
  private:
   friend class base::NoDestructor<InstallPrompts>;
   struct Pending {
-    Pending();
-    Pending(Pending&&);
-    Pending& operator=(Pending&&);
-    ~Pending();
     ExtensionInstallPrompt::DoneCallback done;
     base::WeakPtr<Profile> profile;
     base::WeakPtr<HostSession> session;
@@ -71,7 +67,6 @@ class InstallPrompts {
                      content::WebContents* parent,
                      const extensions::InstallPromptData& prompt,
                      ExtensionInstallPrompt::DoneCallback* done_callback);
-  void Finish(const std::string& request_id, bool accepted);
 
   Sink sink_;
   int last_id_ = 0;

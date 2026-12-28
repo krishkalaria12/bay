@@ -43,12 +43,6 @@ const char* TypeName(Prompt::PromptType type) {
 
 }  // namespace
 
-InstallPrompts::Pending::Pending() = default;
-InstallPrompts::Pending::Pending(Pending&&) = default;
-InstallPrompts::Pending& InstallPrompts::Pending::operator=(Pending&&) =
-    default;
-InstallPrompts::Pending::~Pending() = default;
-
 InstallPrompts& InstallPrompts::Get() {
   static base::NoDestructor<InstallPrompts> prompts;
   return *prompts;
@@ -118,10 +112,6 @@ bool InstallPrompts::Handle(Profile* profile,
   return true;
 }
 
-void InstallPrompts::Resolve(const std::string& request_id, bool accepted) {
-  Finish(request_id, accepted);
-}
-
 void InstallPrompts::SessionGone(const HostSession* session) {
   std::vector<std::string> cancelled;
   for (const auto& [id, pending] : pending_) {
@@ -129,10 +119,10 @@ void InstallPrompts::SessionGone(const HostSession* session) {
       cancelled.push_back(id);
   }
   for (const auto& id : cancelled)
-    Finish(id, false);
+    Resolve(id, false);
 }
 
-void InstallPrompts::Finish(const std::string& request_id, bool accepted) {
+void InstallPrompts::Resolve(const std::string& request_id, bool accepted) {
   auto it = pending_.find(request_id);
   if (it == pending_.end())
     return;
