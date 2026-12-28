@@ -44,12 +44,8 @@ def webkit(unix_seconds):
     return int((unix_seconds + 11644473600) * 1_000_000)
 
 
-def openssl(cipher, key, iv, data, decrypt=False, nopad=False):
+def openssl(cipher, key, iv, data):
     args = ["openssl", "enc", "-" + cipher, "-K", key.hex(), "-iv", iv.hex()]
-    if decrypt:
-        args.append("-d")
-    if nopad:
-        args.append("-nopad")
     return subprocess.run(args, input=data, capture_output=True, check=True).stdout
 
 
@@ -85,12 +81,9 @@ def new_db(path, wal=False):
 
 
 def chromium_local_state(root, profiles, last_used="Default"):
-    info = {}
-    for directory, meta in profiles.items():
-        info[directory] = meta
     write_json(os.path.join(root, "Local State"), {
         "browser": {"enabled_labs_experiments": []},
-        "profile": {"info_cache": info, "last_used": last_used, "profiles_order": list(profiles.keys())},
+        "profile": {"info_cache": profiles, "last_used": last_used, "profiles_order": list(profiles.keys())},
     })
 
 
