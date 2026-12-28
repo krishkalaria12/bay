@@ -676,7 +676,7 @@ pub fn render(
 
     // Bay's half.
     let content = bay_content(view, phase, &name, ready, &sky, cx);
-    let start_fresh = phase == Phase::Handoff;
+    let start_fresh = matches!(phase, Phase::Handoff | Phase::Empty);
     root = root.child(
         div()
             .relative()
@@ -765,12 +765,23 @@ pub fn render(
             )
             .when(start_fresh, |d| {
                 d.child(
-                    div().absolute().right(px(22.)).bottom(px(22.)).child(
-                        Button::new("start-fresh", "Start Fresh", &sky)
-                            .kind(ButtonKind::Plain)
-                            .size(ButtonSize::Large)
-                            .on_click(cx.listener(|this, _, _, cx| this.advance(None, cx))),
-                    ),
+                    div()
+                        .absolute()
+                        .right(px(22.))
+                        .bottom(px(22.))
+                        .flex()
+                        .child(
+                            Button::new("start-browsing", "Start browsing", &sky)
+                                .kind(ButtonKind::Main)
+                                .size(ButtonSize::Large)
+                                .on_click(cx.listener(|this, _, _, cx| this.browse(cx))),
+                        )
+                        .child(
+                            Button::new("start-fresh", "Continue setup", &sky)
+                                .kind(ButtonKind::Plain)
+                                .size(ButtonSize::Large)
+                                .on_click(cx.listener(|this, _, _, cx| this.advance(None, cx))),
+                        ),
                 )
             }),
     );

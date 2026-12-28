@@ -395,3 +395,24 @@ fn http_authentication_realms_are_rejected_without_becoming_html_passwords() {
     assert!(passwords.rows.len() < passwords.expected());
     assert_eq!(passwords.expected(), 6);
 }
+
+#[test]
+fn result_shortcut_skips_local_files_and_rechecks_the_destination() {
+    let mut b = store();
+    let s = space(&b);
+    let before = b.tabs.len();
+    let tabs = tabs_of(
+        Some(&json!([
+            {"url":"file:///tmp/private"},
+            {"url":"https://person:secret@example.org/"},
+            {"url":"https://example.org/article"}
+        ])),
+        None,
+    );
+    import_tabs(&mut b, &s, &tabs, None);
+    let id = first_imported_page(&b, &s, before).unwrap();
+    assert_eq!(b.tabs[&id].url, "https://example.org/article");
+    assert!(!can_open_imported_page(&b, "another", &id));
+    b.tabs.get_mut(&id).unwrap().url = "javascript:void(0)".into();
+    assert!(!can_open_imported_page(&b, &s, &id));
+}

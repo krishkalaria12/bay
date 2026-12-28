@@ -327,6 +327,70 @@ impl TidyTabs {
         })
     }
 
+    /// Release the run before showing a preview. Only the reviewed IDs may move on acceptance.
+    pub fn preview(&mut self, b: &Browser, run: &Run, answer: Option<&Value>) -> Option<Preview> {
+        self.running.remove(&run.space_id);
+        if b.windows.get(&run.window_id)?.space_id != run.space_id {
+            return None;
+        }
+        let now = b.tidy_candidates(&run.window_id, Some(&run.space_id));
+        let ids: Vec<_> = now.iter().take(MAX_TIDY_TABS).cloned().collect();
+        let (mut plan, by_model) = run.proposed_plan(b, &ids, answer);
+        if !by_model {
+            plan.new_groups
+                .retain(|(name, _)| name.as_deref() != Some("Other"));
+        }
+        Some(Preview {
+            plan,
+            by_model,
+            urls: ids
+                .into_iter()
+                .map(|id| (id.clone(), b.tabs[&id].url.clone()))
+                .collect(),
+            candidates: now,
+        })
+    }
+
+    pub fn accept(
+        &mut self,
+        b: &mut Browser,
+        run: &Run,
+        mut preview: Preview,
+        meeting: impl Fn(&str) -> bool,
+    ) -> Outcome {
+        if b.windows.get(&run.window_id).map(|w| &w.space_id) != Some(&run.space_id) {
+            return Outcome::Gone;
+        }
+        let now = b.tidy_candidates(&run.window_id, Some(&run.space_id));
+        let eligible: HashSet<_> = now
+            .iter()
+            .filter(|id| {
+                preview
+                    .urls
+                    .get(*id)
+                    .is_some_and(|url| b.tabs[*id].url == *url)
+            })
+            .collect();
+        preview.plan.new_groups.retain_mut(|(_, ids)| {
+            ids.retain(|id| eligible.contains(id));
+            ids.len() >= 2
+        });
+        preview.plan.joins.retain_mut(|(group, ids)| {
+            ids.retain(|id| eligible.contains(id));
+            !ids.is_empty()
+                && b.groups.get(group).is_some_and(|g| {
+                    g.space_id == run.space_id
+                        && !g.pinned
+                        && g.pinned_opener_id.is_none()
+                        && !meeting(group)
+                })
+        });
+        if preview.plan.new_groups.is_empty() && preview.plan.joins.is_empty() {
+            return Outcome::Nothing;
+        }
+        self.apply(b, run, now, preview.plan, preview.by_model)
+    }
+
     /// The model answered, or couldn't (none): its groups are made if the tabs are still those it was asked about, else
     /// the tabs are grouped by site.
     pub fn finish(&mut self, b: &mut Browser, run: &Run, answer: Option<&Value>) -> Outcome {
@@ -337,13 +401,18 @@ impl TidyTabs {
         }
         let mut now = b.tidy_candidates(&run.window_id, Some(&run.space_id));
         now.truncate(MAX_TIDY_TABS);
-        let made = answer
-            .filter(|_| now == run.tab_ids)
-            .and_then(proposals)
-            .map(|p| run.plan(&p))
-            .filter(|p| !p.new_groups.is_empty() || !p.joins.is_empty());
-        let by_model = made.is_some();
-        let plan = made.unwrap_or_else(|| b.site_tidy_plan(&now));
+        let (plan, by_model) = run.proposed_plan(b, &now, answer);
+        self.apply(b, run, now, plan, by_model)
+    }
+
+    fn apply(
+        &mut self,
+        b: &mut Browser,
+        run: &Run,
+        now: Vec<String>,
+        plan: TabTidyPlan,
+        by_model: bool,
+    ) -> Outcome {
         let groups = b.record_sidebar_edit(Some(&run.window_id), |b| {
             b.tidy_tabs(&run.window_id, Some(plan))
         });
@@ -365,7 +434,31 @@ impl TidyTabs {
     }
 }
 
+pub struct Preview {
+    pub plan: TabTidyPlan,
+    pub candidates: Vec<String>,
+    urls: HashMap<String, String>,
+    by_model: bool,
+}
+
 impl Run {
+    fn proposed_plan(
+        &self,
+        b: &Browser,
+        ids: &[String],
+        answer: Option<&Value>,
+    ) -> (TabTidyPlan, bool) {
+        let model = answer
+            .filter(|_| ids == self.tab_ids)
+            .and_then(proposals)
+            .map(|p| self.plan(&p))
+            .filter(|p| !p.new_groups.is_empty() || !p.joins.is_empty());
+        match model {
+            Some(plan) => (plan, true),
+            None => (b.site_tidy_plan(ids), false),
+        }
+    }
+
     fn plan(&self, proposals: &[Proposal]) -> TabTidyPlan {
         let names: Vec<String> = self.groups.iter().map(|(_, name)| name.clone()).collect();
         let made = plan(proposals, self.tab_ids.len(), &names);

@@ -245,3 +245,49 @@ fn after_a_run_tidy_waits_for_a_new_tab_and_undoing_it_offers_tidy_again() {
     f.b.update_settings([("tidyTabs".to_owned(), json!(false))]);
     assert!(!f.offered());
 }
+
+#[test]
+fn preview_is_inert_and_accept_only_moves_reviewed_loose_tabs_in_one_edit() {
+    let mut f = fixture(&SITES, false);
+    let run = f.begin();
+    let preview = f.tidy.preview(&f.b, &run, None).unwrap();
+    assert_eq!(preview.plan.new_groups.len(), 1);
+    assert!(f.b.groups.is_empty());
+    assert!(!f.tidy.is_running(&run.space_id));
+    let run = f.begin();
+    let preview = f
+        .tidy
+        .preview(
+            &f.b,
+            &run,
+            Some(&group(
+                "Reading",
+                &matching(run.prompt.as_ref().unwrap(), &["nasa", "wikipedia"]),
+            )),
+        )
+        .unwrap();
+    f.b.toggle_pin(&f.ids[1]);
+    let order = f.b.view_tab_ids(&f.w, None);
+    assert!(matches!(
+        f.tidy.accept(&mut f.b, &run, preview, |_| false),
+        Outcome::Tidied { moved: 2, .. }
+    ));
+    assert!(f.group_of(&f.ids[1]).is_none());
+    assert!(f.b.tabs[&f.ids[1]].pinned);
+    f.b.undo_sidebar_edit(&f.w);
+    assert!(f.b.groups.is_empty());
+    assert_eq!(f.b.view_tab_ids(&f.w, None), order);
+}
+
+#[test]
+fn preview_does_not_regroup_pages_that_navigated() {
+    let mut f = fixture(&SITES, false);
+    let run = f.begin();
+    let preview = f.tidy.preview(&f.b, &run, None).unwrap();
+    f.b.tabs.get_mut(&f.ids[0]).unwrap().url = "https://example.org/changed".into();
+    assert_eq!(
+        f.tidy.accept(&mut f.b, &run, preview, |_| false),
+        Outcome::Nothing
+    );
+    assert!(f.b.groups.is_empty());
+}

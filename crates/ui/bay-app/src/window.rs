@@ -205,7 +205,8 @@ impl BrowserWindow {
         window
             .on_frame_presented(move |_, _, _| submitted.set(None))
             .detach();
-        cx.on_release(|view, _| {
+        cx.on_release(|view, cx| {
+            crate::tidy::preview::forget(&view.id, cx);
             crate::platform::caption::forget(&view.id);
             if view.switcher.is_some() {
                 switcher::capture(false);
@@ -1061,6 +1062,7 @@ impl Render for BrowserWindow {
                 })
                 .children(crate::toast::toast_layer(self, &theme, cx))
                 .children(crate::cli::control_pill_layer(&theme, window, cx))
+                .children(crate::tidy::preview::overlay(&self.id, cx))
                 .children(crate::onboarding::overlay(&self.id, cx))
                 .children(crate::prompts::dialog_overlay(&self.id, cx))
                 .into_any_element();
@@ -1786,6 +1788,7 @@ impl Render for BrowserWindow {
             )
             .children(self.render_overview(&theme, cx))
             .children(live_icon)
+            .children(crate::tidy::preview::overlay(&self.id, cx))
             .children(crate::onboarding::overlay(&self.id, cx))
             .children(crate::prompts::dialog_overlay(&self.id, cx))
             .children(design_samples(&theme, window, cx))

@@ -3,6 +3,7 @@
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
 
+use bay_host::HostExt;
 use bay_runtime::motion::Spring;
 use bay_theme::Theme;
 use bay_theme::design::{Roles, TextRole, corner, space};
@@ -119,7 +120,7 @@ fn close(view: &NewTab, roles: &Roles, check_in: bool) -> IconButton {
         .on_click(move |_, _, cx| leave(&host, &window, check_in, false, None, cx))
 }
 
-/// Asks how Bay is going. All of it but the close button opens feedback.
+/// Each shortcut retires the check-in without submitting feedback.
 fn check_in_body(view: &NewTab, roles: &Roles) -> Div {
     const PICTURE: f32 = 37.;
     let window = || view.id.to_owned();
@@ -167,20 +168,48 @@ fn check_in_body(view: &NewTab, roles: &Roles) -> Div {
                 .size(px(PICTURE)),
         )
         .child(words);
+    let help = div().flex().gap(px(space::TIGHT)).children(
+        [
+            ("Import", "importBrowserData"),
+            ("History", "showHistory"),
+            ("Fix a site", "sitePermissions"),
+        ]
+        .map(|(label, command)| {
+            let host = view.host.clone();
+            let id = window();
+            Button::new(command, label, roles)
+                .kind(ButtonKind::Plain)
+                .on_click(move |_, _, cx| {
+                    host.finished(host.sharing_period(), bay_host::FeatureOutcome::CheckInHelp);
+                    super::cards::dismiss_check_in(cx);
+                    if command == "sitePermissions" {
+                        host.open_settings(Some(command), None, cx);
+                    } else {
+                        host.run_command(&id, command, cx);
+                    }
+                })
+        }),
+    );
     let (host, window) = (view.host.clone(), window());
     div()
-        .p(px(space::SMALL))
         .flex()
-        .items_center()
-        .gap(px(space::TIGHT))
-        .child(picture_button(
-            feedback,
-            "How are you liking Bay? Leave us feedback",
-            corner::CONTROL,
-            roles,
-            move |_, _, cx| leave(&host, &window, true, true, None, cx),
-        ))
-        .child(close(view, roles, true))
+        .flex_col()
+        .child(
+            div()
+                .p(px(space::SMALL))
+                .flex()
+                .items_center()
+                .gap(px(space::TIGHT))
+                .child(picture_button(
+                    feedback,
+                    "How are you liking Bay? Leave us feedback",
+                    corner::CONTROL,
+                    roles,
+                    move |_, _, cx| leave(&host, &window, true, true, None, cx),
+                ))
+                .child(close(view, roles, true)),
+        )
+        .child(help)
 }
 
 /// Asks whether Bay may send crash reports and usage. Neither answer stands out.
@@ -309,5 +338,176 @@ pub fn render(view: &NewTab, theme: &Theme, check_in: bool, cx: &mut App) -> Any
                 .shown(opacity)
                 .child(over_page(body)),
         )
+        .into_any_element()
+}
+
+/// Keeps the command field focused while shortcuts are visible.
+pub(super) fn start_row(
+    view: &NewTab,
+    theme: &Theme,
+    quick: bool,
+    previous: Option<String>,
+    cx: &App,
+) -> AnyElement {
+    let look = solid_look(SurfaceRole::Toast, theme);
+    let r = &look.roles;
+    let (host, w) = (view.host.clone(), view.id.to_owned());
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(space::TIGHT))
+        .p(px(space::TIGHT));
+    if quick {
+        let b = host.store(cx);
+        let visited = b
+            .windows
+            .get(&w)
+            .is_some_and(|window| !b.history_of(&window.space_id).is_empty());
+        let setup = host.clone();
+        let id = w.clone();
+        row = row
+            .child(
+                Button::new("quick-import", "Import", r)
+                    .on_click(move |_, _, cx| host.import(None, cx)),
+            )
+            .child(
+                Button::new(
+                    "quick-setup",
+                    if visited {
+                        "Personalize Bay"
+                    } else {
+                        "Set up Bay"
+                    },
+                    r,
+                )
+                .on_click(move |_, _, cx| {
+                    if visited {
+                        super::set_open(Some(id.clone()), cx);
+                    } else {
+                        setup.run_command(&id, "showOnboarding", cx);
+                    }
+                }),
+            );
+        if visited {
+            let setup = view.host.clone();
+            row = row.child(
+                Button::new("quick-continue", "Setup", r)
+                    .on_click(move |_, _, cx| setup.run_command(&w, "showOnboarding", cx)),
+            );
+        }
+        row = row.child(
+            Button::new("quick-dismiss", "Dismiss", r)
+                .kind(ButtonKind::Plain)
+                .on_click(|_, _, cx| super::cards::dismiss_quick_start(cx)),
+        );
+    } else if let Some(id) = previous {
+        let tab = &host.store(cx).tabs[&id];
+        let label = if tab.title.is_empty() {
+            &tab.url
+        } else {
+            &tab.title
+        };
+        let short: String = label.chars().take(38).collect();
+        row = row.child(
+            Button::new("previous-work", format!("Resume · {short}"), r).on_click(
+                move |_, _, cx| {
+                    host.edit(cx, |b| {
+                        if bay_runtime::new_tab::previous_work(b, &w).as_ref() == Some(&id) {
+                            b.close_panel(&w);
+                            b.activate(&id, Some(&w));
+                            host.finished(
+                                host.sharing_period(),
+                                bay_host::FeatureOutcome::PreviousWorkOpened,
+                            );
+                        }
+                    });
+                },
+            ),
+        );
+    }
+    div()
+        .absolute()
+        .left(px(INSET))
+        .top(px(INSET))
+        .child(Surface::new("start-row", &look).child(over_page(row)))
+        .into_any_element()
+}
+
+pub(super) fn import_row(
+    view: &NewTab,
+    theme: &Theme,
+    receipt: &serde_json::Value,
+    cx: &App,
+) -> AnyElement {
+    let look = solid_look(SurfaceRole::Toast, theme);
+    let r = &look.roles;
+    let (host, w) = (view.host.clone(), view.id.to_owned());
+    let mut row = div()
+        .flex()
+        .items_center()
+        .gap(px(space::TIGHT))
+        .p(px(space::TIGHT));
+    let retained = cx
+        .try_global::<bay_parts::import::BackgroundImport>()
+        .is_some_and(|s| s.0.is_some());
+    let label = match (receipt["state"].as_str(), retained) {
+        (Some("started"), true) => "View progress",
+        (Some("started"), false) => "Check import",
+        (Some("partial"), true) => "Review import",
+        (Some("partial"), false) => "Retry import",
+        _ => "Import details",
+    };
+    if let Some(id) = receipt["tab"].as_str()
+        && let Some(space) = receipt["space"].as_str()
+        && bay_runtime::import_apply::can_open_imported_page(host.store(cx), space, id)
+    {
+        let space = space.to_owned();
+        let id = id.to_owned();
+        let open = host.clone();
+        let window = w.clone();
+        row = row.child(
+            Button::new("import-open", "Open a page", r).on_click(move |_, _, cx| {
+                open.edit(cx, |b| {
+                    if b.windows
+                        .get(&window)
+                        .is_some_and(|w| !w.incognito && w.space_id == space)
+                        && bay_runtime::import_apply::can_open_imported_page(b, &space, &id)
+                    {
+                        b.show_tab(&id, &window);
+                    }
+                });
+            }),
+        );
+    }
+    for (key, command, title) in [
+        ("bookmarks", "manageBookmarks", "Bookmarks"),
+        ("history", "showHistory", "History"),
+    ] {
+        if receipt[key].as_u64().unwrap_or_default() > 0 {
+            let open = host.clone();
+            let window = w.clone();
+            row = row.child(
+                Button::new(command, title, r)
+                    .on_click(move |_, _, cx| open.run_command(&window, command, cx)),
+            );
+        }
+    }
+    if retained || receipt["state"] != "done" {
+        let source = receipt["source"].as_str().map(str::to_owned);
+        row = row.child(
+            Button::new("import-review", label, r)
+                .on_click(move |_, _, cx| host.import(source.as_deref(), cx)),
+        );
+    }
+    row = row.child(
+        Button::new("import-dismiss", "Dismiss", r)
+            .kind(ButtonKind::Plain)
+            .on_click(|_, _, cx| super::cards::dismiss_import(cx)),
+    );
+    div()
+        .absolute()
+        .left(px(INSET))
+        .top(px(INSET))
+        .child(Surface::new("import-row", &look).child(over_page(row)))
         .into_any_element()
 }

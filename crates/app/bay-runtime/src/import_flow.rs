@@ -248,6 +248,16 @@ pub struct Failure {
     pub profiles: Vec<String>,
 }
 
+/// A retry starts with just the failed data types selected. Never restore an encrypted
+/// type the user excluded before starting the job.
+pub fn retry_kinds(selected: &BTreeSet<String>, failures: &[Failure]) -> BTreeSet<String> {
+    failures
+        .iter()
+        .filter(|failure| selected.contains(&failure.kind))
+        .map(|failure| failure.kind.clone())
+        .collect()
+}
+
 /// "a", "a and b", "a, b and c".
 pub fn listed(items: &[String]) -> String {
     match items {
@@ -934,6 +944,16 @@ mod tests {
             ..Default::default()
         });
         assert_eq!(default_target(&browser), fallback);
+    }
+
+    #[test]
+    fn retry_does_not_repeat_successes_or_restore_skipped_passwords() {
+        let selected = ["tabs".into(), "bookmarks".into()].into();
+        let errors = ["tabs", "passwords"].map(|kind| Failure {
+            kind: kind.into(),
+            profiles: Vec::new(),
+        });
+        assert_eq!(retry_kinds(&selected, &errors), ["tabs".into()].into());
     }
 
     #[test]

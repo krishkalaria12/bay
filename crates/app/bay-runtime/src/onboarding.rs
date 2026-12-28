@@ -563,6 +563,11 @@ pub const SHARING_FOOTNOTE: &str = "Sharing uses a random ID you can reset in Se
 
 // MARK: Default browser (steps.tsx DefaultBrowserStep)
 
+/// Consent alone never starts the clock. The timestamp belongs to the host reply.
+pub fn trial_patch(confirmed: bool, opted_in: bool, now: f64) -> Option<Value> {
+    (confirmed && opted_in).then(|| json!({"defaultBrowserTrialStartedAt":now}))
+}
+
 /// The postcard's lines for the system choices made.
 pub fn system_picked(
     set_default: bool,
@@ -576,9 +581,9 @@ pub fn system_picked(
     if set_default && !is_default {
         lines.push(
             if check_in {
-                "Default browser with a 7-day check-in"
+                "Check default in Settings · Check-in only if confirmed"
             } else {
-                "Bay is your default browser"
+                "Check default browser in Settings"
             }
             .to_owned(),
         );

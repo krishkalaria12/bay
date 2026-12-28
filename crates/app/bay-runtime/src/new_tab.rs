@@ -12,6 +12,31 @@ pub fn shows_personalize(b: &Browser, window_id: &str) -> bool {
     b.windows.get(window_id).is_some_and(|w| !w.incognito)
 }
 
+/// Only live tabs belong to a specific Space. History can span several Spaces sharing a profile.
+pub fn previous_work(b: &Browser, window: &str) -> Option<String> {
+    let w = b.windows.get(window).filter(|w| !w.incognito)?;
+    let now = b.now();
+    let active = b.active_tab_id_ref(window, None);
+    b.view_tab_ids(window, Some(&w.space_id))
+        .into_iter()
+        .filter(|id| {
+            active != Some(id.as_str())
+                && b.tabs.get(id).is_some_and(|tab| {
+                    tab.space_id == w.space_id
+                        && !tab.pinned
+                        && (tab.url.starts_with("https://") || tab.url.starts_with("http://"))
+                        && (6. * 3_600_000. ..=7. * 86_400_000.)
+                            .contains(&(now - tab.last_active_at.0))
+                })
+        })
+        .max_by(|a, b_id| {
+            b.tabs[a]
+                .last_active_at
+                .0
+                .total_cmp(&b.tabs[b_id].last_active_at.0)
+        })
+}
+
 /// What the colour picker has chosen for the window's space (ThemeColorPicker): Bay's look, a preset colour, or
 /// neither (another theme).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -91,6 +116,30 @@ mod tests {
         );
         let w = b.create_window(CreateWindow::default());
         (b, w)
+    }
+
+    #[test]
+    fn previous_work_excludes_new_pinned_and_other_space_tabs() {
+        let (mut b, w) = browser();
+        assert_eq!(previous_work(&b, &w), None);
+        let id = b
+            .new_tab(
+                &w,
+                bay_state::store::NewTab {
+                    url: Some("https://example.org/article".into()),
+                    background: true,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(previous_work(&b, &w), None);
+        b.tabs.get_mut(&id).unwrap().last_active_at.0 -= 86_400_000.;
+        assert_eq!(previous_work(&b, &w), Some(id.clone()));
+        b.tabs.get_mut(&id).unwrap().pinned = true;
+        assert_eq!(previous_work(&b, &w), None);
+        b.tabs.get_mut(&id).unwrap().pinned = false;
+        b.tabs.get_mut(&id).unwrap().space_id = "elsewhere".into();
+        assert_eq!(previous_work(&b, &w), None);
     }
 
     #[test]

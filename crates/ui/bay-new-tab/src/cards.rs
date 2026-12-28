@@ -136,6 +136,35 @@ pub fn render(
         return vec![super::postcard::page(view, theme, size, cx)];
     }
     let mut out = Vec::new();
+    if !personalizing && !notes && size.0 >= 540. {
+        let b = view.host.store(cx);
+        let quick = onboarding["quickStart"] == true;
+        let previous = (std::env::var("BAY_RETURN_ROW").as_deref() == Ok("1"))
+            .then(|| bay_runtime::new_tab::previous_work(b, view.id))
+            .flatten();
+        let receipt = &onboarding["lastImport"];
+        if b.windows
+            .get(view.id)
+            .is_some_and(|w| receipt["space"] == w.space_id)
+            && (receipt["state"] != "done"
+                || receipt["bookmarks"].as_u64().unwrap_or_default() > 0
+                || receipt["history"].as_u64().unwrap_or_default() > 0
+                || receipt["tab"].as_str().is_some_and(|id| {
+                    bay_runtime::import_apply::can_open_imported_page(
+                        b,
+                        &b.windows[view.id].space_id,
+                        id,
+                    )
+                })
+                || cx
+                    .try_global::<bay_parts::import::BackgroundImport>()
+                    .is_some_and(|s| s.0.is_some()))
+        {
+            out.push(super::banners::import_row(view, theme, receipt, cx));
+        } else if quick || previous.is_some() {
+            out.push(super::banners::start_row(view, theme, quick, previous, cx));
+        }
+    }
     if notes {
         out.extend(super::postcard::card(view, theme, size, cx));
     }
@@ -164,4 +193,18 @@ pub(super) fn close_page(window: &str, cx: &mut App) {
         cx.default_global::<Cards>().page = None;
         cx.refresh_windows();
     }
+}
+
+pub(super) fn dismiss_quick_start(cx: &mut App) {
+    let mut saved = onboarding();
+    saved["quickStart"] = json!(false);
+    write("onboarding.json", &saved);
+    cx.refresh_windows();
+}
+
+pub(super) fn dismiss_import(cx: &mut App) {
+    let mut saved = onboarding();
+    saved["lastImport"] = Value::Null;
+    write("onboarding.json", &saved);
+    cx.refresh_windows();
 }
