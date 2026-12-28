@@ -1431,23 +1431,13 @@ impl Adapter for PinsAdapter {
                 records.push((id.into(), pin));
             }
         }
-        let by_position = |a: &(String, String), b: &(String, String)| {
+        let by_position = |a: (&str, &str), b: (&str, &str)| {
             a.1.encode_utf16()
                 .cmp(b.1.encode_utf16())
                 .then_with(|| a.0.encode_utf16().cmp(b.0.encode_utf16()))
         };
-        groups.sort_by(|a, b| {
-            by_position(
-                &(a.0.clone(), a.1.pos.clone()),
-                &(b.0.clone(), b.1.pos.clone()),
-            )
-        });
-        records.sort_by(|a, b| {
-            by_position(
-                &(a.0.clone(), a.1.pos.clone()),
-                &(b.0.clone(), b.1.pos.clone()),
-            )
-        });
+        groups.sort_by(|a, b| by_position((&a.0, &a.1.pos), (&b.0, &b.1.pos)));
+        records.sort_by(|a, b| by_position((&a.0, &a.1.pos), (&b.0, &b.1.pos)));
         let group_ids: HashSet<&str> = groups.iter().map(|(id, _)| id.as_str()).collect();
         let folders: Vec<BrowserFolder> = groups
             .iter()
