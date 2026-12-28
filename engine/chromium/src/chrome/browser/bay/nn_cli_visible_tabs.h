@@ -30,9 +30,6 @@ class VisibleTabKeeper {
   // Releases the capturer hold for `session_id`, if any.
   void Release(const std::string& session_id);
 
-  // Releases every held capturer (called on connection close).
-  void ReleaseAll();
-
  private:
   class HeldTab;
 
