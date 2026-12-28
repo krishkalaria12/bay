@@ -2,8 +2,6 @@
 import importlib.util
 import json
 import pathlib
-import re
-import shutil
 import subprocess
 import tempfile
 import unittest
@@ -22,7 +20,6 @@ def load(name, path):
 
 engine = load("engine", HERE / "engine.py")
 fetch = load("fetch", HERE / "fetch-engine.py")
-series = load("series", engine.REPO / "engine/patches/series.py")
 build_app = load("build_app", HERE / "build-app.py")
 embed_config = load("embed_config", HERE / "embed-update-config.py")
 
