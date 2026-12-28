@@ -598,7 +598,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                         );
                     }
                     "unsplit" => b.remove_tab_from_split(&tab),
-                    "close" => b.close_tab(&tab),
+                    "close" => bay_runtime::sidebar::close_tab_target(b, w, &tab),
                     other => {
                         if let Some(group) = other.strip_prefix("group:") {
                             b.add_tabs_to_group(group, &ids);

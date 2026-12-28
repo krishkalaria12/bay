@@ -988,7 +988,15 @@ fn split_chip(
                     .when(narrow, |d| d.justify_center())
                     .role(Role::Tab)
                     .aria_selected(focused)
-                    .aria_label(SharedString::from(title.clone()))
+                    .aria_label(crate::sidebar::rows::pane_label(
+                        view.shell.read(cx),
+                        &tab,
+                        i,
+                        tab_ids.len(),
+                    ))
+                    .when(focused, |d| {
+                        d.child(crate::sidebar::rows::pane_marker(ink(r.text)).bottom(px(-3.)))
+                    })
                     .when(keyboard, |d| d.aria_active_descendant())
                     .map(|row| strip_hover(row, &tab, cx))
                     .child(div().flex_none().child(icon))

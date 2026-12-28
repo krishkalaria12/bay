@@ -1460,10 +1460,11 @@ impl Render for BrowserWindow {
         }
         let switcher = self.render_switcher(&theme, window, cx);
         // The hovered row's card, beside the sidebar or its peek. A panel or the tab switcher ends it.
-        if !extension_overlays.is_empty() || self.panel_is_open(cx) || self.switcher.is_some() {
-            self.dismiss_hover(cx);
-        }
-        let hover_card = if window.is_window_active()
+        let hover_card = if extension_overlays.is_empty()
+            && self.shell.read(cx).store.shown_peek(&self.id).is_none()
+            && !self.panel_is_open(cx)
+            && self.switcher.is_none()
+            && window.is_window_active()
             && (sidebar_open
                 || (can_peek && self.peek_out)
                 || (strip.is_some() && !crate::tab_strip::drag::is_active(&self.id)))
@@ -1474,7 +1475,7 @@ impl Render for BrowserWindow {
             } else {
                 edge
             };
-            self.render_hover_card(&theme, left, sidebar_width, right, cx)
+            self.render_hover_card(&theme, left, sidebar_width, right, window, cx)
         } else {
             // With what it was beside gone, it doesn't come back when that does.
             self.dismiss_hover(cx);

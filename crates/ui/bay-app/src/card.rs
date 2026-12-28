@@ -253,8 +253,14 @@ fn active_outline(rect: Rect, r: &Roles) -> Div {
         .border_color(ink(r.accent))
         .pointer_events_none()
         .child(
-            div().absolute().top_0().left(px((rect.width as f32 - 30.) / 2.))
-                .w(px(30.)).h(px(3.)).rounded_full().bg(ink(r.text))
+            div()
+                .absolute()
+                .top_0()
+                .left(px((rect.width as f32 - 30.) / 2.))
+                .w(px(30.))
+                .h(px(3.))
+                .rounded_full()
+                .bg(ink(r.text)),
         )
 }
 
@@ -542,7 +548,9 @@ fn pane(
     let bar = if toolbar {
         Some(toolbar_bar(view, &bars, &plan, &tab, developer, marks, cx))
     } else if compact {
-        Some(split_controls::header(view, theme, &plan, &tab, focused, cx))
+        Some(split_controls::header(
+            view, theme, &plan, &tab, focused, cx,
+        ))
     } else {
         None
     };
@@ -632,7 +640,13 @@ fn sidebar_toggle(view: &BrowserWindow, r: &Roles, plan: &fit::Plan) -> Option<D
 }
 
 /// The active pane's button, in a split.
-fn split_button(view: &BrowserWindow, r: &Roles, plan: &fit::Plan, tab_id: &str, cx: &gpui::App) -> Option<Div> {
+fn split_button(
+    view: &BrowserWindow,
+    r: &Roles,
+    plan: &fit::Plan,
+    tab_id: &str,
+    cx: &gpui::App,
+) -> Option<Div> {
     let left = plan.split?;
     let button = split_controls::button(view, r, tab_id, button_size(plan), cx);
     Some(placed(plan, left, button))

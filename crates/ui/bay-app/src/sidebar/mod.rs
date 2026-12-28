@@ -105,6 +105,7 @@ pub fn bind_keys(cx: &mut App) {
         KeyBinding::new("enter", KeyEnter, c),
         KeyBinding::new("space", KeySpace, c),
         KeyBinding::new("backspace", KeyClose, c),
+        KeyBinding::new("delete", KeyClose, c),
         KeyBinding::new("m", KeyMute, c),
         KeyBinding::new(
             bay_widgets::tokens::key_spec("cmd-enter", "ctrl-enter"),
@@ -171,6 +172,8 @@ pub struct SidebarState {
     last_pointer: Option<(Point<Pixels>, Instant)>,
     /// The row the keyboard is on, while the rows or a button in one has it.
     pub keyboard_row: Option<String>,
+    /// Pane under the keyboard within a split row, independent of the visible page.
+    pub(crate) keyboard_pane: Option<String>,
     /// The rows themselves have the keyboard, rather than a button in one: `keyboard_row` is outlined.
     pub(crate) keyboard_here: bool,
     /// The rows, or a button in one, had the keyboard when last drawn.
@@ -1199,6 +1202,7 @@ impl BrowserWindow {
         let came = within && !std::mem::replace(&mut self.sidebar.keyboard_within, within);
         self.sidebar.keyboard_here = here;
         if !within {
+            self.sidebar.keyboard_pane = None;
             self.sidebar.keyboard_row = None;
         } else if came && here && window.last_input_was_keyboard() {
             if crate::feature_metrics::counted(&self.shell.read(cx).store, &self.id) {
@@ -1216,6 +1220,7 @@ impl BrowserWindow {
             Some(at) => stops.rows.get(next(&stops, at)).map(|r| r.0.clone()),
             None => self.keyboard_start(&stops, cx),
         };
+        self.sidebar.keyboard_pane = None;
         self.sidebar.keyboard_row = row;
         self.reveal_row(cx);
         cx.notify();
@@ -1336,10 +1341,33 @@ impl BrowserWindow {
         });
     }
 
+    fn move_in_split(&mut self, key: &str, step: isize, cx: &mut Context<Self>) -> bool {
+        let Some(id) = key.strip_prefix("s:") else {
+            return false;
+        };
+        let b = &self.shell.read(cx).store;
+        let next = bay_runtime::sidebar::split_target(
+            b,
+            &self.id,
+            id,
+            self.sidebar.keyboard_pane.as_deref(),
+            step,
+        );
+        if next != self.row_tab(key, cx) && crate::feature_metrics::counted(b, &self.id) {
+            crate::diagnostics::hit("split_pane_keys");
+        }
+        self.sidebar.keyboard_pane = next;
+        cx.notify();
+        true
+    }
+
     fn sidebar_left(&mut self, _: &KeyLeft, window: &mut Window, cx: &mut Context<Self>) {
         let Some((key, parent, collapsed)) = self.keyboard_entry(window, cx) else {
             return;
         };
+        if self.move_in_split(&key, -1, cx) {
+            return;
+        }
         if collapsed == Some(false) {
             self.fold(&key, true, window, cx);
         } else if let Some(parent) = parent {
@@ -1355,6 +1383,9 @@ impl BrowserWindow {
         let Some((key, _, collapsed)) = self.keyboard_entry(window, cx) else {
             return;
         };
+        if self.move_in_split(&key, 1, cx) {
+            return;
+        }
         match collapsed {
             Some(true) => self.fold(&key, false, window, cx),
             Some(false) => self.keyboard_way(Way::Down, cx),
@@ -1406,7 +1437,13 @@ impl BrowserWindow {
         let b = &self.shell.read(cx).store;
         match key.split_once(':') {
             Some(("t", id)) => Some(id.to_owned()),
-            Some(("s", id)) => b.splits.get(id).and_then(|s| s.tab_ids.first().cloned()),
+            Some(("s", id)) => bay_runtime::sidebar::split_target(
+                b,
+                &self.id,
+                id,
+                self.sidebar.keyboard_pane.as_deref(),
+                0,
+            ),
             Some(("li" | "lx", id)) => id
                 .split_once('|')
                 .and_then(|(folder, item)| crate::live::item_tab(b, &self.id, folder, item)),
@@ -1444,6 +1481,30 @@ impl BrowserWindow {
         let Some((key, parent, _)) = self.keyboard_entry(window, cx) else {
             return;
         };
+        if let Some(split) = key.strip_prefix("s:") {
+            if let Some(tab) = self.row_tab(&key, cx) {
+                let w = self.id.clone();
+                let mut sibling = None;
+                update_store(&self.shell, cx, |b| {
+                    b.record_sidebar_edit(Some(&w), |b| {
+                        sibling = bay_runtime::sidebar::close_split_target(b, &w, split, &tab);
+                    })
+                });
+                let stops = self.stops(cx);
+                self.sidebar.keyboard_pane = sibling.clone();
+                self.sidebar.keyboard_row = if stops.at(Some(&key)).is_some() {
+                    Some(key)
+                } else {
+                    sibling
+                        .map(|id| format!("t:{id}"))
+                        .filter(|key| stops.at(Some(key)).is_some())
+                        .or_else(|| self.keyboard_start(&stops, cx))
+                };
+                self.reveal_row(cx);
+                cx.notify();
+            }
+            return;
+        }
         // A file in a pinned folder only closes its page: its row stays.
         if parent.is_none() || !bay_runtime::local_files::is_file_row(&key) {
             self.keyboard_move(
@@ -1462,14 +1523,6 @@ impl BrowserWindow {
         update_store(&shell, cx, |b| {
             b.record_sidebar_edit(Some(&w), |b| match key.split_once(':') {
                 Some(("t", id)) => rows::close_row(b, id),
-                Some(("s", id)) => {
-                    let tabs = b
-                        .splits
-                        .get(id)
-                        .map(|s| s.tab_ids.clone())
-                        .unwrap_or_default();
-                    b.close_tabs(&tabs);
-                }
                 Some(("g", id)) => b.close_group(id),
                 Some(("li" | "lx", _)) => {
                     if let Some(tab) = crate::live::keyboard::tab_id(b, &w, &key) {

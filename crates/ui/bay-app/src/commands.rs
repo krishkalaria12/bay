@@ -850,6 +850,9 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
         }
         "editMarkdownFile" => crate::app::markdown::edit_file(shell, &window_id, cx),
         "markdownToEasel" => shell.export_markdown(&window_id),
+        "openFile" if b.shown_peek(&window_id).is_some() => {
+            b.keep_peek(&window_id);
+        }
         "openFile" => {
             let space = tab.as_ref().map(|t| t.space_id.clone());
             let parent = crate::platform::services::ServiceParent::capture(cx, Some(&window_id));

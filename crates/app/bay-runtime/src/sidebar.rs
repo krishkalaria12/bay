@@ -6,6 +6,92 @@
 use bay_state::Browser;
 use bay_state::store::{Entry, GroupPlacement, TabPlacement};
 
+/// Which pane a split row's actions address. Follow identity across reorders,
+/// skipping pins that already have a row of their own in a mixed split.
+pub fn split_target(
+    b: &Browser,
+    window: &str,
+    split: &str,
+    cursor: Option<&str>,
+    step: isize,
+) -> Option<String> {
+    let tabs = b.split_row_tabs(b.splits.get(split)?);
+    let at = |id: &str| tabs.iter().position(|tab| tab == id);
+    let current = cursor
+        .and_then(at)
+        .or_else(|| b.active_tab_id_ref(window, None).and_then(at))
+        .unwrap_or_default();
+    let next = current.checked_add_signed(step);
+    next.and_then(|i| tabs.get(i))
+        .or_else(|| tabs.get(current))
+        .cloned()
+}
+
+/// Delete addresses one specific pane. An inactive split must stay in the
+/// background. The active one passes focus to a sibling before closing.
+pub fn close_split_target(b: &mut Browser, window: &str, split: &str, tab: &str) -> Option<String> {
+    let panes = b.splits.get(split)?;
+    let index = panes.tab_ids.iter().position(|id| id == tab)?;
+    let sibling = panes
+        .tab_ids
+        .get(index + 1)
+        .or_else(|| panes.tab_ids.first())?
+        .clone();
+    if b.active_tab_id_ref(window, None)
+        .is_some_and(|active| panes.tab_ids.iter().any(|id| id == active))
+    {
+        b.close_pane(window, tab);
+    } else {
+        b.remove_tab_from_split(tab);
+        b.close_tab(tab);
+    }
+    Some(sibling)
+}
+
+/// A single tab entry in the strip or a tab menu can also be a pinned pane.
+/// Closing its whole pinned row would unload all of its siblings.
+pub fn close_tab_target(b: &mut Browser, window: &str, tab: &str) {
+    if let Some(split) = b.split_of(tab).map(|split| split.id.clone()) {
+        close_split_target(b, window, &split, tab);
+    } else {
+        b.close_tab(tab);
+    }
+}
+
+/// A namesake needs its address to distinguish same-site documents.
+pub fn tab_site(b: &Browser, tab: &bay_state::model::Tab) -> String {
+    let host = bay_core::input::url::host_of(&tab.url);
+    if host.is_empty() || crate::site::address::own_page(&tab.url).is_some() || has_namesake(b, tab)
+    {
+        bay_core::input::suggest::display_url(&tab.url)
+    } else {
+        host
+    }
+}
+
+/// Whether another tab of the space has the tab's name, on another page.
+fn has_namesake(b: &Browser, tab: &bay_state::model::Tab) -> bool {
+    b.tabs.values().any(|other| {
+        other.id != tab.id
+            && other.custom_title.as_deref().unwrap_or(&other.title)
+                == tab.custom_title.as_deref().unwrap_or(&tab.title)
+            && other.space_id == tab.space_id
+            && other.window_id == tab.window_id
+            && other.url != tab.url
+    })
+}
+
+/// Full identity for pane summaries, including the host even for unique titles.
+pub fn pane_name(b: &Browser, tab: &bay_state::model::Tab) -> String {
+    let title = crate::library::lists::tab_title(tab);
+    let host = tab_site(b, tab);
+    if host.is_empty() || title == host {
+        title
+    } else {
+        format!("{title} — {host}")
+    }
+}
+
 /// The sidebar's metrics (lib/constants.ts layout, sidebar/constants.ts).
 pub const ROW_HEIGHT: f64 = 36.;
 pub const ROW_GAP: f64 = 2.;

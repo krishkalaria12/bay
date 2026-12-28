@@ -42,6 +42,46 @@ fn setup() -> Setup {
     Setup { b, w, mail, a, tb }
 }
 
+#[test]
+fn first_peek_labels_retire_on_visible_dismissal_or_promotion_only() {
+    for action in ["close", "keep", "split"] {
+        let Setup {
+            mut b, w, mail, a, ..
+        } = setup();
+        let parked = b.open_peek(&a, "https://docs.com", None, None).unwrap();
+        b.close_peek_tab(&parked);
+        assert_eq!(b.settings.flag("peekActionsSeen"), Some(false));
+        let original = b.tabs[&mail].clone();
+        let child = b.open_peek(&mail, "https://docs.com", None, None).unwrap();
+        match action {
+            "close" => b.close_peek(&w),
+            "keep" => {
+                b.keep_peek(&w);
+                b.activate(&mail, Some(&w));
+            }
+            _ => b.split_peek(&w),
+        }
+        assert_eq!(b.settings.flag("peekActionsSeen"), Some(true));
+        assert_eq!(b.active_tab_id_ref(&w, None), Some(mail.as_str()));
+        assert_eq!(b.tabs[&mail].navigation, original.navigation);
+        assert_eq!(b.tabs.contains_key(&child), action != "close");
+    }
+}
+
+#[test]
+fn a_private_peek_leaves_first_use_intact() {
+    let mut b = browser();
+    let w = b.create_window(CreateWindow {
+        incognito: true,
+        ..Default::default()
+    });
+    let parent = b.active_tab_id(&w, None).unwrap();
+    b.open_peek(&parent, "https://docs.com", None, None)
+        .unwrap();
+    b.close_peek(&w);
+    assert_eq!(b.settings.flag("peekActionsSeen"), Some(false));
+}
+
 fn route(b: &mut Browser, rule: serde_json::Value) {
     b.update_settings([("externalLinkRules".to_owned(), json!([rule]))]);
 }

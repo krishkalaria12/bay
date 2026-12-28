@@ -139,6 +139,18 @@ impl Browser {
         Some(id)
     }
 
+    /// Only a preview the user actually saw teaches the controls. A private
+    /// window must never change this preference for the next regular window.
+    fn remember_peek_actions(&mut self, window_id: &str, tab: &str) {
+        if self.windows.get(window_id).is_some_and(|w| !w.incognito)
+            && self
+                .shown_peek(window_id)
+                .is_some_and(|peek| peek.tab_id == tab)
+        {
+            self.settings.set("peekActionsSeen", true);
+        }
+    }
+
     pub fn close_peek(&mut self, window_id: &str) {
         if let Some(peek) = self.shown_peek(window_id) {
             self.close_peek_tab(&peek.tab_id.clone());
@@ -173,6 +185,8 @@ impl Browser {
                 },
             );
         }
+        let window_id = window_id.to_owned();
+        self.remember_peek_actions(&window_id, tab_id);
         self.remove_tabs(&[peek.tab_id], false);
     }
 
@@ -198,6 +212,7 @@ impl Browser {
     /// Puts the window's peek in its opener's list, as a link opened from it would be, and forgets the peek.
     fn list_peek(&mut self, window_id: &str, background: bool) -> Option<Peek> {
         let peek = self.shown_peek(window_id)?.clone();
+        self.remember_peek_actions(window_id, &peek.tab_id);
         self.tabs[&peek.tab_id].peek_of = None;
         let tab = &self.tabs[&peek.tab_id];
         self.opened.tabs += usize::from(!is_incognito_space(&tab.space_id));

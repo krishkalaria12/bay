@@ -6,7 +6,6 @@
 
 use std::{cell::Cell, collections::HashMap, rc::Rc, time::Duration};
 
-use bay_runtime::site::address::own_page;
 use bay_runtime::site::hover_card::{self, Tab as Beside};
 use bay_theme::Theme;
 use bay_theme::design::{Depth, Ground, TextRole, corner, motion, space};
@@ -334,16 +333,35 @@ impl BrowserWindow {
         sidebar_left: f32,
         sidebar_width: f32,
         right: bool,
+        window: &gpui::Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let sidebar = (sidebar_left, sidebar_width, right);
+        let strip = self.strip_focus.is_focused(window);
+        if window.last_input_was_keyboard() && (strip || self.sidebar_focus.is_focused(window)) {
+            let key = self.sidebar.keyboard_row.as_deref()?;
+            let tab = self.row_tab(key, cx)?;
+            let card = HoverCard {
+                target: if strip {
+                    HoverTarget::Strip(tab)
+                } else {
+                    HoverTarget::Tab(tab)
+                },
+                top: self.row_top(key, cx).unwrap_or_default(),
+                anchor: strip.then(|| (0., 0., f32::from(window.viewport_size().width), 42.)),
+                spot: None,
+                sidebar: Cell::new(None),
+            };
+            return self.hover_card(&card, theme, sidebar, window, true, cx);
+        }
         let card = self.sidebar.hover.as_ref()?;
-        let sidebar = (sidebar_left, sidebar_width);
-        let drawn = card.sidebar.replace(Some(sidebar));
-        let stays = drawn.is_none_or(|drawn| drawn == sidebar)
+        let position = (sidebar_left, sidebar_width);
+        let drawn = card.sidebar.replace(Some(position));
+        let stays = drawn.is_none_or(|drawn| drawn == position)
             && self.hover_spot(&card.target, cx) == card.spot;
         let card = card.clone();
         let shown = stays
-            .then(|| self.hover_card(&card, theme, sidebar, right, cx))
+            .then(|| self.hover_card(&card, theme, sidebar, window, false, cx))
             .flatten();
         if shown.is_none() {
             // Its tab went, or it isn't where the card is any more.
@@ -359,8 +377,9 @@ impl BrowserWindow {
         &self,
         card: &HoverCard,
         theme: &Theme,
-        (sidebar_left, sidebar_width): (f32, f32),
-        right: bool,
+        (sidebar_left, sidebar_width, right): (f32, f32, bool),
+        window: &gpui::Window,
+        keyboard: bool,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let mut width = CARD_WIDTH;
@@ -368,10 +387,45 @@ impl BrowserWindow {
         // CalendarPreview and LiveItemCard's HoverSurface: its own shadow, and it comes out of the sidebar.
         let mut surface = false;
         let player = match &card.target {
-            HoverTarget::Tab(id) => crate::media::hover_player(self, theme, id, cx),
+            HoverTarget::Tab(id) if !keyboard => crate::media::hover_player(self, theme, id, cx),
             _ => None,
         };
         let body = match &card.target {
+            HoverTarget::Tab(id) | HoverTarget::Strip(id) if keyboard => {
+                let b = &self.shell.read(cx).store;
+                let tab = b.tabs.get(id)?;
+                let r = theme.roles(Ground::Panel);
+                let mut details = div().flex().flex_col().gap(px(space::TIGHT));
+                if let Some(panes) = b.split_of(id) {
+                    let rank = panes.tab_ids.iter().position(|t| t == id)? + 1;
+                    let active = if b.active_tab_id_ref(&self.id, None) == Some(id) {
+                        " · Active"
+                    } else {
+                        ""
+                    };
+                    details = details.child(text(
+                        TextRole::Support,
+                        r.text_second,
+                        format!("Pane {rank} of {}{active}", panes.tab_ids.len()),
+                    ));
+                }
+                details = details.child(text(TextRole::Label, r.text, tab_title(tab)));
+                if !tab.url.is_empty() {
+                    details = details.child(text(
+                        TextRole::Support,
+                        r.text_second,
+                        bay_runtime::sidebar::tab_site(b, tab),
+                    ));
+                }
+                if b.split_of(id).is_some() {
+                    details = details.child(text(
+                        TextRole::Support,
+                        r.text_second,
+                        "← → Choose pane · Enter to open · Delete to close",
+                    ));
+                }
+                details.into_any_element()
+            }
             _ if let Some(player) = player => {
                 (width, pad) = (crate::media::HOVER_SIZE.0, 0.);
                 player
@@ -449,8 +503,19 @@ impl BrowserWindow {
             }
         };
         let r = theme.roles(Ground::Panel);
+        let viewport = window.viewport_size();
         let panel = div()
             .id("hover-card")
+            .when(
+                !surface && matches!(card.target, HoverTarget::Tab(_) | HoverTarget::Strip(_)),
+                |d| {
+                    // A long title can wrap beyond the window, especially at enlarged scale.
+                    // Leave room for the strip above it and keep the rest reachable on hover.
+                    d.max_w((viewport.width - px(16.)).max(px(64.)))
+                        .max_h((viewport.height - px(64.)).max(px(64.)))
+                        .overflow_y_scroll()
+                },
+            )
             .relative()
             .w(px(width))
             .p(px(pad))
@@ -504,7 +569,7 @@ impl BrowserWindow {
     }
 
     fn tab_card(&self, theme: &Theme, tab_id: &str, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let (tab, on_screen, asleep, profile, unread, namesake) = {
+        let (tab, on_screen, asleep, profile, unread, site) = {
             let shell = self.shell.read(cx);
             let b = &shell.store;
             let tab = b.tabs.get(tab_id)?.clone();
@@ -516,9 +581,9 @@ impl BrowserWindow {
                     .is_some_and(|s| s.tab_ids.iter().any(|t| t == tab_id));
             let profile = b.engine_profile(&tab.space_id);
             let unread = super::rows::unread_of(b, &tab);
-            let namesake = super::rows::has_namesake(b, &tab);
+            let site = bay_runtime::sidebar::tab_site(b, &tab);
             let asleep = shell.is_asleep(tab_id);
-            (tab, on_screen, asleep, profile, unread, namesake)
+            (tab, on_screen, asleep, profile, unread, site)
         };
         let away = !on_screen && bay_state::store::away_from_pin(&tab);
         let icon = self.shell.update(cx, |shell, _| {
@@ -526,13 +591,6 @@ impl BrowserWindow {
                 .engine
                 .favicon(&profile, &tab.url, tab.favicon.as_deref())
         });
-        let host = bay_core::input::url::host_of(&tab.url);
-        // Another tab with the same name differs by its page's address.
-        let site = if namesake || own_page(&tab.url).is_some() || host.is_empty() {
-            bay_core::input::suggest::display_url(&tab.url)
-        } else {
-            host
-        };
         let r = &theme.roles(Ground::Panel);
         let note = |words: String, symbol: Option<&'static str>| {
             typed(div(), TextRole::Support)
@@ -580,7 +638,7 @@ impl BrowserWindow {
                 .flex()
                 .flex_col()
                 .children(picture)
-                .child(text(TextRole::Label, r.text, tab_title(&tab)).line_clamp(2))
+                .child(text(TextRole::Label, r.text, tab_title(&tab)))
                 .when(!tab.url.is_empty(), |d| {
                     d.child(
                         div()
@@ -611,8 +669,7 @@ impl BrowserWindow {
                             .child(
                                 text(TextRole::Support, r.text_second, site)
                                     .flex_1()
-                                    .min_w_0()
-                                    .truncate(),
+                                    .min_w_0(),
                             ),
                     )
                 })
