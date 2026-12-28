@@ -117,23 +117,24 @@ impl Shell {
                 {
                     return;
                 }
-                let Some(note) = source
-                    .and_then(|s| bay_runtime::markdown::easel_note(self.store.new_id("item"), s))
-                else {
+                let notes = source.map_or_else(Vec::new, |s| {
+                    bay_runtime::markdown::easel_notes(|| self.store.new_id("item"), &s)
+                });
+                if notes.is_empty() {
                     crate::toast::show(
                         cx,
                         &window,
                         bay_host::Toast::plain("Couldn’t export this Markdown document."),
                     );
                     return;
-                };
+                }
                 let space = self.store.windows[&window].space_id.clone();
                 let id = self.store.new_id("easel");
                 let title = "Markdown";
                 let now = self.store.now();
                 if crate::library::change(cx, |data| {
                     data.create_easel(id.clone(), &space, title, now);
-                    data.easels.get_mut(&id).unwrap().items.push(note);
+                    data.easels.get_mut(&id).unwrap().items = notes;
                     true
                 }) {
                     bay_runtime::library::actions::open_easel_tab(

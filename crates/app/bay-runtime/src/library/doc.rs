@@ -135,11 +135,14 @@ fn valid_source(s: &CaptureSource) -> bool {
         && positive(s.viewport_height)
 }
 
+/// The furthest an item reaches on the canvas, and the largest one can be.
+pub const MAX_EXTENT: f64 = 1_000_000.;
+
 /// An item as this app writes it (validItem): a known kind, on the canvas, its links and paths sound.
 fn valid_item(item: &EaselItem) -> bool {
     let frame = [item.x, item.y, item.width, item.height];
     KINDS.contains(&item.kind.as_str())
-        && frame.iter().all(|n| finite(*n) && n.0.abs() <= 1_000_000.)
+        && frame.iter().all(|n| finite(*n) && n.0.abs() <= MAX_EXTENT)
         && item.width.0 >= 0.
         && item.height.0 >= 0.
         && item.url.as_deref().is_none_or(web_link)

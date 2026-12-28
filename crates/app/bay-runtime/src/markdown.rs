@@ -1,6 +1,7 @@
 //! File access belongs to the native editor. A web document never supplies a path or a save request.
 use crate::easel::{editor::new_item, geometry::Point};
 use crate::library::doc::EaselItem;
+use crate::library::doc::MAX_EXTENT;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
@@ -90,25 +91,50 @@ impl MarkdownFile {
     }
 }
 
-/// The source becomes plain editable text. Never infer live cards, links or attachments from it.
-pub fn easel_note(id: String, source: String) -> Option<EaselItem> {
+const NOTE_WIDTH: f64 = 640.;
+const ROW_HEIGHT: f64 = 26.;
+
+/// The source becomes plain editable text. Never infer live cards, links or attachments from it. Text too long for one
+/// item goes on in the next, to its right: an Easel with an item past the canvas's limit can't be opened again.
+pub fn easel_notes(mut new_id: impl FnMut() -> String, source: &str) -> Vec<EaselItem> {
+    const MAX_ROWS: usize = (MAX_EXTENT / ROW_HEIGHT) as usize;
     if source.len() > MAX_BYTES || source.trim().is_empty() {
-        return None;
+        return Vec::new();
     }
-    let rows: usize = source
-        .lines()
-        .map(|s| s.chars().count().div_ceil(56).max(1))
-        .sum();
-    let mut item = new_item(
-        id,
-        "text",
-        Point::new(40., 40.),
-        640.,
-        (rows as f64 * 26.).max(48.),
-    );
-    item.text = Some(source);
-    item.font_size = Some(18.0.into());
-    Some(item)
+    let mut parts = vec![(String::new(), 0)];
+    for line in source.split_inclusive('\n') {
+        let rows = line
+            .trim_end_matches(['\r', '\n'])
+            .chars()
+            .count()
+            .div_ceil(56)
+            .max(1);
+        if parts
+            .last()
+            .is_some_and(|(text, all)| !text.is_empty() && all + rows > MAX_ROWS)
+        {
+            parts.push((String::new(), 0));
+        }
+        let (text, all) = parts.last_mut().unwrap();
+        text.push_str(line);
+        *all += rows;
+    }
+    parts
+        .into_iter()
+        .enumerate()
+        .map(|(at, (text, rows))| {
+            let mut item = new_item(
+                new_id(),
+                "text",
+                Point::new(40. + at as f64 * (NOTE_WIDTH + 40.), 40.),
+                NOTE_WIDTH,
+                (rows as f64 * ROW_HEIGHT).max(48.),
+            );
+            item.text = Some(text);
+            item.font_size = Some(18.0.into());
+            item
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -159,11 +185,31 @@ mod tests {
     #[test]
     fn easel_carries_text_without_active_content_or_source_address() {
         let source = "# Hi\n<script>bad()</script>\n![pixel](//a)".to_owned();
-        let note = easel_note("note".into(), source.clone()).unwrap();
+        let notes = easel_notes(|| "note".into(), &source);
+        let [note] = &notes[..] else {
+            panic!("one note: {notes:?}")
+        };
         assert_eq!(note.kind, "text");
-        assert_eq!(note.text, Some(source));
+        assert_eq!(note.text.as_ref(), Some(&source));
         assert!(note.url.is_none() && note.path.is_none() && note.source.is_none());
         assert!(note.extra.is_empty());
-        assert!(easel_note("note".into(), " ".into()).is_none());
+        assert!(easel_notes(|| "note".into(), " ").is_empty());
+    }
+
+    #[test]
+    fn a_long_document_makes_an_easel_that_opens_again_with_all_its_text() {
+        // As many lines as a file may have, and one line as long as a file may be.
+        for source in ["\n".repeat(MAX_BYTES - 1) + "z", "é".repeat(MAX_BYTES / 2)] {
+            let mut ids = 0..;
+            let notes = easel_notes(|| format!("note-{}", ids.next().unwrap()), &source);
+            let text: String = notes.iter().flat_map(|n| n.text.as_deref()).collect();
+            assert!(text == source);
+            let mut data = crate::library::doc::LibraryData::default();
+            data.create_easel("easel".into(), "space", "Markdown", 1.);
+            let easel = data.easels.get_mut("easel").unwrap();
+            easel.items = notes;
+            let saved = serde_json::to_value(&*easel).unwrap();
+            assert!(crate::library::doc::parse_easel(&saved).as_ref() == Some(&*easel));
+        }
     }
 }
