@@ -152,6 +152,34 @@ impl Browser {
         self.has_clean_up_candidates(window_id, 0.0, self.now(), space_id)
     }
 
+    fn space_and_list_key<'a>(
+        &'a self,
+        window_id: &str,
+        space_id: Option<&'a str>,
+    ) -> Option<(&'a str, &'a str)> {
+        let w = self.windows.get(window_id)?;
+        if w.is_small() {
+            Some((&w.space_id, &w.id))
+        } else {
+            let space = space_id.unwrap_or(&w.space_id);
+            Some((space, space))
+        }
+    }
+
+    fn grouped_and_split_tabs(&self) -> (HashSet<&str>, HashSet<&str>) {
+        let grouped = self
+            .groups
+            .values()
+            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
+            .collect();
+        let in_splits = self
+            .splits
+            .values()
+            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
+            .collect();
+        (grouped, in_splits)
+    }
+
     fn visit_clean_up_iter(
         &self,
         window_id: &str,
@@ -160,15 +188,9 @@ impl Browser {
         space_id: Option<&str>,
         visit: &mut dyn FnMut(&str) -> bool,
     ) -> bool {
-        let Some(w) = self.windows.get(window_id) else {
+        let Some((space, key)) = self.space_and_list_key(window_id, space_id) else {
             return false;
         };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
         let ids = self.list_ids(key);
         if ids.is_empty() {
             return false;
@@ -185,6 +207,7 @@ impl Browser {
         )
     }
 
+    // `visit` returning true stops the scan.
     fn visit_clean_up_slice<'a>(
         &'a self,
         view: impl Iterator<Item = &'a str>,
@@ -202,16 +225,7 @@ impl Browser {
             .filter_map(|w| self.active_tab_id(w, Some(&space)))
             .collect();
         let selected: HashSet<_> = self.selection.values().flatten().collect();
-        let grouped: HashSet<&str> = self
-            .groups
-            .values()
-            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
-            .collect();
-        let in_splits: HashSet<&str> = self
-            .splits
-            .values()
-            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
-            .collect();
+        let (grouped, in_splits) = self.grouped_and_split_tabs();
         let keep = |t: &Tab| {
             shown.contains(&t.id)
                 || selected.contains(&t.id)
@@ -499,25 +513,10 @@ impl Browser {
 
     /// The tabs Tidy may sort in the window's space, in sidebar order: loose web pages.
     pub fn tidy_candidates(&self, window_id: &str, space_id: Option<&str>) -> Vec<String> {
-        let Some(w) = self.windows.get(window_id) else {
+        let Some((space, key)) = self.space_and_list_key(window_id, space_id) else {
             return Vec::new();
         };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
-        let grouped: HashSet<&str> = self
-            .groups
-            .values()
-            .flat_map(|g| g.tab_ids.iter().map(String::as_str))
-            .collect();
-        let in_splits: HashSet<&str> = self
-            .splits
-            .values()
-            .flat_map(|s| s.tab_ids.iter().map(String::as_str))
-            .collect();
+        let (grouped, in_splits) = self.grouped_and_split_tabs();
         self.list_ids(key)
             .iter()
             .filter(|id| {
@@ -541,15 +540,9 @@ impl Browser {
         min_tabs: usize,
         tidied: Option<&HashSet<String>>,
     ) -> bool {
-        let Some(w) = self.windows.get(window_id) else {
+        let Some((space, key)) = self.space_and_list_key(window_id, space_id) else {
             return false;
         };
-        let space = if w.is_small() {
-            w.space_id.as_str()
-        } else {
-            space_id.unwrap_or(&w.space_id)
-        };
-        let key = if w.is_small() { w.id.as_str() } else { space };
         let ids = self.list_ids(key);
         if ids.len() < min_tabs {
             return false;

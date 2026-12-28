@@ -65,34 +65,34 @@ impl Browser {
         self.ui.focused_window_id = Some(id.to_owned());
     }
 
-    /// Opens the command bar to navigate; one of it and the Downloads panel at a time.
-    pub fn open_panel(&mut self, window_id: &str, initial_text: &str) {
+    fn show_panel(
+        &mut self,
+        window_id: &str,
+        mode: &str,
+        initial_text: &str,
+        group_id: Option<&str>,
+    ) {
         let session = self.new_id("panel");
         if let Some(ui) = self.window_ui_mut(window_id) {
             ui.panel = Panel {
                 open: true,
                 initial_text: initial_text.to_owned(),
-                mode: Some("navigate".to_owned()),
+                mode: Some(mode.to_owned()),
                 session_id: Some(session),
-                group_id: None,
+                group_id: group_id.map(str::to_owned),
             };
             ui.downloads_open = false;
         }
     }
 
+    /// Opens the command bar to navigate; one of it and the Downloads panel at a time.
+    pub fn open_panel(&mut self, window_id: &str, initial_text: &str) {
+        self.show_panel(window_id, "navigate", initial_text, None);
+    }
+
     /// Search Tabs (⇧⌘A): the command bar listing the window's tabs to switch to.
     pub fn open_search_tabs(&mut self, window_id: &str) {
-        let session = self.new_id("panel");
-        if let Some(ui) = self.window_ui_mut(window_id) {
-            ui.panel = Panel {
-                open: true,
-                initial_text: String::new(),
-                mode: Some("searchTabs".to_owned()),
-                session_id: Some(session),
-                group_id: None,
-            };
-            ui.downloads_open = false;
-        }
+        self.show_panel(window_id, "searchTabs", "", None);
     }
 
     /// Opens the command bar for a new tab, in `group_id` if given (a group of the window's space).
@@ -105,17 +105,7 @@ impl Browser {
         {
             return;
         }
-        let session = self.new_id("panel");
-        if let Some(ui) = self.window_ui_mut(window_id) {
-            ui.panel = Panel {
-                open: true,
-                initial_text: String::new(),
-                mode: Some("newTab".to_owned()),
-                session_id: Some(session),
-                group_id: group_id.map(str::to_owned),
-            };
-            ui.downloads_open = false;
-        }
+        self.show_panel(window_id, "newTab", "", group_id);
     }
 
     /// The new tab command bar's address opens: in its group if it has one. The tab's id.

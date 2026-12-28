@@ -404,9 +404,6 @@ impl Browser {
         if !rules.can_use_webkit(address) {
             return CHROMIUM;
         }
-        if let Some(single) = self.settings.single_engine() {
-            return single;
-        }
         if self.settings.has_site_engines()
             && let Some(domain) = site_domain_of(address)
             && let Some(rule) = self.settings.site_engine(&domain)

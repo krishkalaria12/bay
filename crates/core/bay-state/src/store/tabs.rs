@@ -477,17 +477,23 @@ impl Browser {
         self.without_windows(&removed);
         // A tab a window now shows that hasn't loaded loads; it's that window's.
         for window_id in changed {
-            let Some(w) = self.windows.get(&window_id) else {
-                continue;
-            };
-            let Some(id) = w.active_tab_ids.get(&w.space_id).cloned() else {
-                continue;
-            };
-            if self.tabs.get(&id).is_some_and(|t| {
-                !t.url.is_empty() && t.navigation.is_none() && t.adopt_id.is_none()
-            }) {
-                self.activate_in(&id, Some(&window_id));
-            }
+            self.activate_replacement(&window_id);
+        }
+    }
+
+    pub(super) fn activate_replacement(&mut self, window_id: &str) {
+        let Some(w) = self.windows.get(window_id) else {
+            return;
+        };
+        let Some(id) = w.active_tab_ids.get(&w.space_id).cloned() else {
+            return;
+        };
+        if self
+            .tabs
+            .get(&id)
+            .is_some_and(|t| !t.url.is_empty() && t.navigation.is_none() && t.adopt_id.is_none())
+        {
+            self.activate_in(&id, Some(window_id));
         }
     }
 
