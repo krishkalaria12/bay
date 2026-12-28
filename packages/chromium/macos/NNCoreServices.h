@@ -38,8 +38,6 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
 + (void)watchDownloads:(NSString *)profile NS_SWIFT_NAME(watchDownloads(profile:));
 
 // Site settings (nn_site_settings_*, nn_site_data_clear).
-+ (void)siteSettings:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion
-    NS_SWIFT_NAME(siteSettings(profile:origin:completion:));
 + (void)clearSiteData:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion
     NS_SWIFT_NAME(clearSiteData(profile:origin:completion:));
 

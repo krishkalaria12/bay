@@ -510,8 +510,7 @@ NSMutableDictionary<NSString *, NSDictionary *> *gInstallPrompts = [NSMutableDic
 }
 
 + (void)deleteProfileData:(NSString *)profile completion:(void (^)(NSArray<NSString *> *))completion {
-  // The default profile can't go (it backs private windows): as packages/cefPatches, its data is cleared through Chrome's
-  // own stores instead; that sequence lives in packages/cefPatches's ProfileData for now.
+  // The default profile can't go (it backs private windows): its data is reported as left behind.
   if (nncore_host::IsIncognito(profile)) return completion(@[]);
   NNCoreEngine *engine = NNCoreEngine.sharedEngine;
   NNCoreProfile *p = nncore_host::LoadedProfile(profile);

@@ -717,7 +717,6 @@
     );
   };
 
-  // MARK: Password reveal — an eye button in a focused password field the user
   // Reveal only user-typed passwords; never expose saved passwords.
   // Installed after first paint so V8 lazy-parses it off the navigation commit critical path.
   const installPasswordReveal = () => {
@@ -869,7 +868,6 @@
     addEventListener("pagehide", conceal);
   };
 
-  // MARK: Notifications — shown by the app (macOS notifications that open the
   // Wait a microtask so Blink installs Notification before page scripts.
   let installServiceWorkerNotifications = () => {};
 
@@ -1622,7 +1620,6 @@
 
     if (!isTop) return;
 
-    // MARK: Theme color — <meta name="theme-color">, else the colour at the top of
     const parse = (css) => {
       const m = css && css.match(/[\d.]+/g);
 

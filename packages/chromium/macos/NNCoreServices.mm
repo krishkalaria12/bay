@@ -201,12 +201,6 @@ NSMutableDictionary<NSString *, NSString *> *DownloadProfiles() {
 
 // MARK: Site settings
 
-+ (void)siteSettings:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion {
-  [self call:@"nn_site_settings_get" profile:profile args:@{@"origin" : origin ?: @""} completion:^(NSDictionary *result) {
-    completion([result[@"settings"] isKindOfClass:NSDictionary.class] ? result[@"settings"] : @{});
-  }];
-}
-
 + (void)clearSiteData:(NSString *)profile origin:(NSString *)origin completion:(NNCoreResult)completion {
   [self call:@"nn_site_data_clear" profile:profile args:@{@"origin" : origin ?: @""} completion:^(NSDictionary *result) {
     completion(result[@"error"] ? @{@"cookies" : @NO, @"storage" : @NO} : result);
