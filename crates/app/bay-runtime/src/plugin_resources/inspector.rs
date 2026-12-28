@@ -35,7 +35,8 @@ pub fn status(manifest: &Manifest, error: &str) -> String {
 }
 
 /// Treat plugin output as plain text, even when it contains HTML. Discard
-/// entire credential-bearing lines rather than guessing the secret's length.
+/// entire credential-bearing lines rather than guessing the secret's length,
+/// and look at all of a line before cutting it short.
 pub fn plain(line: &str) -> String {
     static CREDENTIAL: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(concat!(
@@ -47,7 +48,6 @@ pub fn plain(line: &str) -> String {
     });
     let text: String = line
         .chars()
-        .take(LINE_BYTES + 1)
         .filter(|c| !matches!(
             c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{feff}'
         ))
@@ -192,6 +192,8 @@ mod tests {
         ] {
             assert_eq!(plain(line), HIDDEN);
         }
+        let late = format!("hunter2 {} is the password", " ".repeat(LINE_BYTES));
+        assert_eq!(plain(&late), HIDDEN);
         assert_eq!(plain("<b>hello</b>\n\x1b\u{202e}"), "<b>hello</b>  ");
         let line = plain(&"🌐".repeat(350));
         assert!(line.len() <= LINE_BYTES && line.ends_with('…'));
