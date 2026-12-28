@@ -187,11 +187,11 @@ impl Taken {
                         .filter(|entry| entry.space_id == space_id)
                         .map(|entry| entry.url.as_str()),
                 );
-                let (gone, _) = split(
-                    &mut data.history,
-                    |entry| &entry.url,
-                    |entry| entry.space_id == space_id && ids.contains(entry.url.as_str()),
-                );
+                let history = std::mem::take(&mut data.history);
+                let (gone, stays) = history
+                    .into_iter()
+                    .partition(|h| h.space_id == space_id && ids.contains(h.url.as_str()));
+                data.history = stays;
                 Self::History(space, gone, order, HashMap::new())
             }
             ListedKind::Downloads => {

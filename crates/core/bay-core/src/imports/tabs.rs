@@ -4,7 +4,6 @@ use std::collections::HashSet;
 use std::sync::LazyLock;
 
 use regex::Regex;
-use url::Url;
 
 use super::ImportedTab;
 use crate::js::{JS_SPACE, slice, trim};
@@ -74,12 +73,7 @@ fn web_address(value: &str) -> Option<String> {
             false
         }
     });
-    let url = Url::parse(trimmed).ok()?;
-    let web = matches!(url.scheme(), "http" | "https")
-        && url.host_str().is_some_and(|host| !host.is_empty())
-        && url.username().is_empty()
-        && url.password().is_none_or(str::is_empty);
-    web.then(|| url.into())
+    super::web_address(trimmed)
 }
 
 /// The text a line puts before its link, without bullets, numbering or markdown.

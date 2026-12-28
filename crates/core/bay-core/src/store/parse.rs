@@ -9,7 +9,7 @@ use super::bookmarks::{BOOKMARKS_ROOT, empty_bookmarks, parse_bookmarks};
 use super::model::{
     ARCHIVE_LIMIT, DOWNLOAD_LIMIT, FAVICON_LIMIT, INTERRUPTED_DOWNLOAD, PERSONAL_SPACE_ID,
     SPACE_ICON_LENGTH, START_PAGE_HOURS, SiteSettingInput, TEXT_SIZE_MAX, TEXT_SIZE_MIN,
-    TEXT_SIZE_STEP, cap_history, personal_space, with_space_emoji,
+    TEXT_SIZE_STEP, cap_history, personal_space, unique_by, with_space_emoji,
 };
 use super::types::*;
 use crate::js;
@@ -45,14 +45,6 @@ fn enum_value<T: serde::de::DeserializeOwned>(value: Option<&Value>) -> Option<T
     value
         .filter(|value| value.is_string())
         .and_then(|value| serde_json::from_value(value.clone()).ok())
-}
-
-fn unique_by<T, K: std::hash::Hash + Eq>(entries: Vec<T>, key: impl Fn(&T) -> K) -> Vec<T> {
-    let mut seen = HashSet::new();
-    entries
-        .into_iter()
-        .filter(|entry| seen.insert(key(entry)))
-        .collect()
 }
 
 fn is_plain_host(value: &str) -> bool {

@@ -410,14 +410,8 @@ fn clean_words(input: &str, title: bool) -> Vec<String> {
         words.pop();
     }
     // "final final" reads like a save dialog, not a title.
-    let original = words.clone();
-    let words: Vec<String> = original
-        .iter()
-        .enumerate()
-        .filter(|(i, w)| *i == 0 || w.to_lowercase() != original[i - 1].to_lowercase())
-        .map(|(_, w)| w.replace(VERSION_DOT, "."))
-        .collect();
-    words
+    words.dedup_by_key(|w| w.to_lowercase());
+    words.iter().map(|w| w.replace(VERSION_DOT, ".")).collect()
 }
 
 fn limit_stem(stem: &str, max: usize) -> String {
