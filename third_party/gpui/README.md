@@ -11,8 +11,8 @@ What the forks add: native views drawn under GPUI and hit-tested with it, hostin
 loop (the Chromium host on Windows and Linux, the attached NSApp on macOS), Liquid Glass and system materials (glass can
 fade as real glass with the element it's on, have a color behind it, and be light or dark whatever the window is),
 shadows kept outside the element that casts them, elements that fade with their children as one picture
-(`group_opacity`, in all three renderers), gestures, input latency and frame timing, and Bay's image atlas and text
-changes.
+(`group_opacity`, in all three renderers), a default font family for each window (`Window::set_font_family`), gestures,
+input latency and frame timing, and Bay's image atlas and text changes.
 
 On macOS, upstream's switch from CAMetalDisplayLink to CADisplayLink (#67486) and the display-link rebuild on show
 (#67878) are reverted: Bay presents its frames from CAMetalDisplayLink's drawables.

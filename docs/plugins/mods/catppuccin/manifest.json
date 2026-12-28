@@ -1,0 +1,24 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "catppuccin",
+  "name": "Catppuccin",
+  "version": "1.0.0",
+  "description": "Soft mauve and blue, with rounded text and corners.",
+  "author": "Bay",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "window": {
+        "font": "rounded",
+        "accent": "#CBA6F7",
+        "colors": ["#CBA6F7", "#89B4FA"],
+        "intensity": 45
+      },
+      "sidebar.tab": {
+        "radius": 12
+      }
+    }
+  }
+}

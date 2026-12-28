@@ -57,6 +57,7 @@
   "adaptiveDarkMode": false,
   "adaptiveDarkModeSites": {},
   "density": "comfortable",
+  "interfaceFont": "",
   "windowMaterial": "solid",
   "addressBar": "sidebar",
   "defaultSpaceId": "default",

@@ -232,6 +232,8 @@ impl Render for Editor {
             None,
             &look,
         ));
+        let fonts = bay_theme::window_fonts(bay_host::host(cx).store(cx), None);
+        bay_widgets::fonts::follow(&fonts, window, cx);
         let roles = theme.roles(Ground::Page);
         let height = f32::from(window.viewport_size().height) - 116.;
         self.input.update(cx, |field, cx| {

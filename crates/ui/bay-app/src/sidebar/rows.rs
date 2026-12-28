@@ -9,7 +9,8 @@ use bay_state::model::Tab;
 use bay_theme::Theme;
 use bay_theme::design::{Depth, Ground, Roles, TextRole, corner, space};
 use bay_widgets::ui::{
-    IconButton, IconButtonSize, Ring, Spinner, even_digits, ink, raised, shadow, shine, text, typed,
+    IconButton, IconButtonSize, Ring, Spinner, even_digits, ink, raised, shadow, shine, text,
+    typed_larger,
 };
 use bay_widgets::{Icon, color};
 use gpui::{
@@ -28,7 +29,7 @@ use bay_widgets::tokens::group_color;
 /// How large a mod makes the icon in a tile, comfortable and compact. A tile's badges keep their corners.
 const LARGE_ICON: [f32; 2] = [22., 18.];
 const SLEEPING_OPACITY: f32 = 0.45;
-/// A title's box. The fading label draws its text in the middle of it.
+/// A title's box at Bay's own text size. The fading label draws its text in the middle of it.
 const TITLE_HEIGHT: f32 = 18.;
 /// What a row shows at its end while it's loading.
 const LOADING: f32 = 12.;
@@ -181,6 +182,78 @@ impl RowContext {
         asked.map_or(corner::CONTROL, |radius| radius.min(most))
     }
 
+    /// `role`'s text at the size a mod asks of the sidebar's names.
+    fn typed<E: Styled>(&self, element: E, role: TextRole) -> E {
+        typed_larger(element, role, self.look.text.step())
+    }
+
+    /// A title's box, which a mod's larger text makes taller.
+    fn title_height(&self) -> f32 {
+        TITLE_HEIGHT + self.look.text.step().max(0.)
+    }
+
+    /// A row's title (FadeLabel), fading at its end rather than cut with "…".
+    fn label(&self, text: &str) -> Div {
+        div()
+            .flex_1()
+            .min_w_0()
+            .h(px(self.title_height()))
+            .ml(px(TITLE_GAP))
+            .child(crate::site::fade_text_over(text.to_owned(), 24.))
+    }
+
+    /// A group's or folder's name (GroupBlock.tsx, FolderBlock.tsx), as wide as its text with 8 more for its fade, then a
+    /// chevron that turns with the fold (∨ open, › closed). An empty folder has none.
+    fn named_chevron(
+        &self,
+        name: &str,
+        role: TextRole,
+        name_ink: gpui::Rgba,
+        chevron_ink: gpui::Rgba,
+        open: f64,
+        chevron: bool,
+    ) -> Div {
+        self.typed(div(), role)
+            .flex_1()
+            .min_w_0()
+            .h(px(self.title_height()))
+            .ml(px(TITLE_GAP))
+            .flex()
+            .items_center()
+            .child(
+                // As wide as its (hidden) text; the fading label draws over it and the 8 after.
+                div()
+                    .relative()
+                    .flex_shrink(1.)
+                    .min_w_0()
+                    .pr(px(space::SMALL))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_color(name_ink)
+                    .child(div().invisible().child(SharedString::from(name.to_owned())))
+                    .child(
+                        div()
+                            .absolute()
+                            .top_0()
+                            .bottom_0()
+                            .left_0()
+                            .right_0()
+                            .child(crate::site::fade_text_over(name.to_owned(), 24.)),
+                    ),
+            )
+            .when(chevron, |d| {
+                d.child(
+                    div()
+                        .size(px(10.))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .child(self::chevron(open, chevron_ink)),
+                )
+            })
+    }
+
     /// Whether a mod fades the tab's row: one whose site isn't in memory (Bay draws its own pages itself), that isn't
     /// shown, and only while text may be faint.
     fn is_muted(&self, tab_id: &str, selected: bool, cx: &App) -> bool {
@@ -251,7 +324,13 @@ impl RowContext {
                     window_id: self.window_id.clone(),
                 };
                 let keyboard = self.is_outlined(&r.key);
-                crate::desktop::files::render(place, file, &self.roles, keyboard)
+                crate::desktop::files::render(
+                    place,
+                    file,
+                    &self.roles,
+                    self.look.text.step(),
+                    keyboard,
+                )
             }
         };
         let hover = match &r.kind {
@@ -330,7 +409,7 @@ impl RowContext {
         self.row_frame(&format!("closing:{}", tab.id), active)
             .pointer_events_none()
             .child(icon)
-            .child(label(&tab_title(tab)))
+            .child(self.label(&tab_title(tab)))
             .into_any_element()
     }
 
@@ -377,6 +456,7 @@ impl RowContext {
             rename_field: (self.renaming.as_deref() == Some(r.key.as_str()))
                 .then(|| self.rename_field.clone()),
             strays,
+            text_step: self.look.text.step(),
         };
         crate::live::block::render(context, r.height as f32, folder_id, cx)
     }
@@ -791,7 +871,7 @@ impl RowContext {
                     .justify_center()
                     .child(space_glyph(icon.as_deref(), &name, size - 2., &self.theme)),
             )
-            .child(named_chevron(
+            .child(self.named_chevron(
                 &name,
                 TextRole::Section,
                 ink(r.text),
@@ -837,7 +917,7 @@ impl RowContext {
         let radius = self.corner();
         // "New Tab" is fainter than the tabs' names until it's pointed at.
         let bright = (key == "new-tab").then(|| ink(r.text));
-        typed(div(), TextRole::Body)
+        self.typed(div(), TextRole::Body)
             .id(SharedString::from(key.to_owned()))
             .group("row")
             .relative()
@@ -1029,7 +1109,7 @@ impl RowContext {
                 let ends = if loading || keyboard { 0. } else { CONTROL };
                 roomy_title(&title, "row", 24., ends)
                     .when(faded, |d| d.text_color(ink(roles.text_faint)))
-                    .h(px(TITLE_HEIGHT))
+                    .h(px(self.title_height()))
                     .ml(px(TITLE_GAP))
                     .into_any_element()
             })
@@ -1110,7 +1190,7 @@ impl RowContext {
                 .pl(px(LEAD - INSET))
                 .flex()
                 .items_center()
-                .text_size(px(TextRole::Support.size()))
+                .text_size(px(TextRole::Support.size() + self.look.text.step()))
                 .when(selected && !pane_active, |d| d.text_color(beside))
                 .when(faded, |d| d.text_color(ink(roles.text_faint)))
                 .when(!pane_active, |d| d.hover(move |d| d.bg(hovered)))
@@ -1299,7 +1379,7 @@ impl RowContext {
                         .copied()
                         .unwrap_or(if collapsed { 0. } else { 1. });
                 let chevron_ink = ink(self.roles.icon);
-                named_chevron(name, TextRole::Label, name_ink, chevron_ink, open, chevron)
+                self.named_chevron(name, TextRole::Label, name_ink, chevron_ink, open, chevron)
                     .into_any_element()
             })
             .on_click(move |event, window, cx| {
@@ -1343,7 +1423,7 @@ impl RowContext {
                     .justify_center()
                     .child(Icon::new("plus").size(13.).weight(500).color(ink(r.icon))),
             )
-            .child(label("New Tab"))
+            .child(self.label("New Tab"))
             .child(
                 // An IconButton but for its chevron, which is the size of the ones that fold.
                 div()
@@ -1452,16 +1532,6 @@ pub(super) fn tail_row(rows: &[Row], tail: &str) -> Option<String> {
             })
         }
     }
-}
-
-/// A row's title (FadeLabel), fading at its end rather than cut with "…".
-fn label(text: &str) -> Div {
-    div()
-        .flex_1()
-        .min_w_0()
-        .h(px(TITLE_HEIGHT))
-        .ml(px(TITLE_GAP))
-        .child(crate::site::fade_text_over(text.to_owned(), 24.))
 }
 
 /// `title`, out into the `room` after it until `group` is hovered, when the control there shows and the title fades out
@@ -1603,57 +1673,6 @@ fn custom_icon(icon: &str, size: f32, tint: Option<gpui::Rgba>, theme: &Theme) -
         .line_height(px(size))
         .child(SharedString::from(icon.to_owned()))
         .into_any_element()
-}
-
-/// A group's or folder's name (GroupBlock.tsx, FolderBlock.tsx), as wide as its text with 8 more for its fade, then a
-/// chevron that turns with the fold (∨ open, › closed). An empty folder has none.
-fn named_chevron(
-    name: &str,
-    role: TextRole,
-    name_ink: gpui::Rgba,
-    chevron_ink: gpui::Rgba,
-    open: f64,
-    chevron: bool,
-) -> Div {
-    typed(div(), role)
-        .flex_1()
-        .min_w_0()
-        .h(px(TITLE_HEIGHT))
-        .ml(px(TITLE_GAP))
-        .flex()
-        .items_center()
-        .child(
-            // As wide as its (hidden) text; the fading label draws over it and the 8 after.
-            div()
-                .relative()
-                .flex_shrink(1.)
-                .min_w_0()
-                .pr(px(space::SMALL))
-                .overflow_hidden()
-                .whitespace_nowrap()
-                .text_color(name_ink)
-                .child(div().invisible().child(SharedString::from(name.to_owned())))
-                .child(
-                    div()
-                        .absolute()
-                        .top_0()
-                        .bottom_0()
-                        .left_0()
-                        .right_0()
-                        .child(crate::site::fade_text_over(name.to_owned(), 24.)),
-                ),
-        )
-        .when(chevron, |d| {
-            d.child(
-                div()
-                    .size(px(10.))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(self::chevron(open, chevron_ink)),
-            )
-        })
 }
 
 /// The sidebar's one chevron, pointing down when `open` is 1.

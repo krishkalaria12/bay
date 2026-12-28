@@ -232,6 +232,8 @@ impl Render for ImportWindow {
     fn render(&mut self, window: &mut Window, cx: &mut Cx) -> impl IntoElement {
         let theme = self.theme(window, cx);
         bay_widgets::theme_tooltips(&theme, window, cx);
+        let fonts = bay_theme::window_fonts(self.flow.read(cx).host.store(cx), None);
+        bay_widgets::fonts::follow(&fonts, window, cx);
         let roles = theme.roles(Ground::Page);
         let step = self.flow.read(cx).step;
         style_field(&self.password, &roles, cx);

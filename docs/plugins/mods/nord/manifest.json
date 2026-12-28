@@ -1,0 +1,26 @@
+{
+  "manifestVersion": 2,
+  "apiVersion": 1,
+  "kind": "mod",
+  "id": "nord",
+  "name": "Nord",
+  "version": "1.0.0",
+  "description": "Cold blues with a frosty accent and tighter corners.",
+  "author": "Bay",
+  "capabilities": [],
+  "contributes": {
+    "styles": {
+      "window": {
+        "accent": "#88C0D0",
+        "colors": ["#5E81AC", "#4C566A"],
+        "intensity": 60
+      },
+      "sidebar.tab": {
+        "radius": 6
+      },
+      "sidebar.tab.active": {
+        "indicator": "stripe"
+      }
+    }
+  }
+}

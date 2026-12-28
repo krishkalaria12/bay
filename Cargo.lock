@@ -1337,6 +1337,7 @@ dependencies = [
  "bay-plugins",
  "bay-state",
  "bay-telemetry",
+ "bay-theme",
  "bay-url",
  "chrono",
  "ed25519-dalek",

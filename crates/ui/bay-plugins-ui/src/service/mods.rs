@@ -1,8 +1,9 @@
 //! Mods (bay_runtime::mods): which ones are on and in what order, the draft being previewed, and the finished look each
-//! window's sidebar reads. A mod has no process, page or bridge; everything here works on its checked manifest.
+//! window and its sidebar read. A mod has no process, page or bridge; everything here works on its checked manifest.
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
+use std::rc::Rc;
 
 use bay_plugins::manifest::Manifest;
 use bay_plugins::styles::{StyleProperty, StyleValue, Styles};
@@ -10,6 +11,7 @@ use bay_runtime::mods::{self as rules, Inactive, Layer, ModPrefs, Resolved, Side
 pub use bay_runtime::mods::{property_name, style_line, value_name};
 use bay_runtime::plugin_install::{self, Prepared, ReviewDecision};
 use bay_state::Browser;
+use bay_theme::WindowStyle;
 use gpui::App;
 use serde_json::{Value, json};
 
@@ -39,8 +41,8 @@ struct State {
     resolved: Resolved,
     undo: Option<Undo>,
     draft: Option<Draft>,
-    /// The look each window's rows last read, for the harness.
-    drawn: BTreeMap<String, SidebarLook>,
+    /// The look each window's rows last read, and the window's own style, for the harness.
+    drawn: BTreeMap<String, (SidebarLook, Rc<WindowStyle>)>,
 }
 
 thread_local! { static STATE: RefCell<State> = RefCell::default(); }
@@ -108,6 +110,22 @@ fn update() {
             draft.resolved = resolve(s, &manifests, Some(draft.prepared.manifest()));
             s.draft = Some(draft);
         }
+    });
+    dress_windows();
+}
+
+/// Gives the windows the font and colors the mods add up to, and the previewed one the draft's.
+fn dress_windows() {
+    if paused().is_some() {
+        return bay_theme::set_window_styles(Default::default(), None);
+    }
+    STATE.with_borrow(|s| {
+        let preview = s
+            .draft
+            .as_ref()
+            .filter(|draft| draft.shown)
+            .and_then(|draft| Some((draft.window.clone()?, draft.resolved.window.clone())));
+        bay_theme::set_window_styles(s.resolved.window.clone(), preview);
     });
 }
 
@@ -216,11 +234,25 @@ pub fn look(b: &Browser, window: &str) -> SidebarLook {
                 .filter(|draft| draft.shown && draft.window.as_deref() == Some(window))
                 .map_or(s.resolved.look, |draft| draft.resolved.look)
         };
-        if s.drawn.get(window) != Some(&look) {
-            s.drawn.insert(window.to_owned(), look);
+        let drawn = (look, bay_theme::window_style(b, Some(window)));
+        if s.drawn.get(window) != Some(&drawn) {
+            s.drawn.insert(window.to_owned(), drawn);
         }
         look
     })
+}
+
+/// Why a mod with these styles doesn't show all of them in the window.
+pub fn hidden_reason(
+    b: &Browser,
+    window: &str,
+    styles: &[(StyleProperty, StyleValue)],
+) -> Option<&'static str> {
+    let why = inactive(b, window)?;
+    let in_sidebar = styles
+        .iter()
+        .any(|(property, _)| !rules::is_window_style(*property));
+    (why.is_whole_window() || in_sidebar).then(|| why.reason())
 }
 
 // MARK: What Settings shows
@@ -273,6 +305,7 @@ pub fn styles(manifest: &Manifest) -> Vec<(StyleProperty, StyleValue)> {
         .styles
         .iter()
         .flat_map(Styles::iter)
+        .map(|(property, value)| (property, value.clone()))
         .collect()
 }
 
@@ -284,7 +317,7 @@ pub fn effective(property: StyleProperty) -> Option<(StyleValue, String)> {
     let names = names(&manifests());
     STATE.with_borrow(|s| {
         let choice = s.resolved.choices.get(&property)?;
-        Some((choice.value, named(&names, &choice.source)))
+        Some((choice.value.clone(), named(&names, &choice.source)))
     })
 }
 
@@ -408,7 +441,7 @@ pub fn preview(b: &Browser) -> Option<Preview> {
                 Some(window) if !b.windows.contains_key(window) => {
                     Some("The window it was shown in is closed.")
                 }
-                Some(window) => inactive(b, window).map(Inactive::reason),
+                Some(window) => hidden_reason(b, window, &styles(&manifest)),
             },
             manifest,
         })
@@ -484,11 +517,14 @@ pub fn show(candidate: bool, cx: &mut App) {
             draft.shown = candidate;
         }
     });
+    dress_windows();
     cx.refresh_windows();
 }
 
 fn cancel_quietly() -> bool {
-    STATE.with_borrow_mut(|s| s.draft.take()).is_some()
+    let had = STATE.with_borrow_mut(|s| s.draft.take()).is_some();
+    dress_windows();
+    had
 }
 
 /// Forgets the draft: its window goes back at once, and nothing was installed.
@@ -636,10 +672,6 @@ pub fn conflict_shown() {
 // MARK: Harness
 
 pub(super) fn describe() -> Value {
-    let value = |value: StyleValue| match value {
-        StyleValue::Word(word) => Value::from(word),
-        StyleValue::Whole(n) => Value::from(n),
-    };
     let choices = |resolved: &Resolved| -> Value {
         resolved
             .choices
@@ -647,7 +679,7 @@ pub(super) fn describe() -> Value {
             .map(|(property, choice)| {
                 (
                     property.path(),
-                    json!({"value":value(choice.value),"source":choice.source,"overridden":choice.overridden}),
+                    json!({"value":choice.value,"source":choice.source,"overridden":choice.overridden}),
                 )
             })
             .collect::<serde_json::Map<_, _>>()
@@ -663,11 +695,16 @@ pub(super) fn describe() -> Value {
             "halted": halted,
             "styles": choices(&s.resolved),
             "undo": undo,
-            "windows": s.drawn.iter().map(|(id, look)| (id.clone(), json!({
+            "windows": s.drawn.iter().map(|(id, (look, style))| (id.clone(), json!({
                 "radius": look.radius,
                 "stripe": look.stripe,
                 "muted": look.muted,
                 "largeEssentials": look.large_essentials,
+                "textStep": look.text.step(),
+                "font": style.font,
+                "accent": style.accent,
+                "colors": style.colors,
+                "intensity": style.intensity,
             }))).collect::<serde_json::Map<_, _>>(),
             "preview": s.draft.as_ref().map(|d| json!({
                 "id": d.prepared.manifest().id,

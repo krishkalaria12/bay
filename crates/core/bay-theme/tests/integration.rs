@@ -3,4 +3,5 @@ mod integration {
     mod frame;
     mod surface;
     mod themes;
+    mod window_styles;
 }

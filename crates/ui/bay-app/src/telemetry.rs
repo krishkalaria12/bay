@@ -70,6 +70,17 @@ fn glass_state(b: &bay_state::Browser, supported: bool) -> GlassState {
     GlassState::new(chosen, supported, accessibility)
 }
 
+/// The kind of font chosen for Bay's windows, never its name: a font of someone's own could say who they are.
+fn font_kind(b: &bay_state::Browser) -> &'static str {
+    match b.settings.str("interfaceFont").unwrap_or_default() {
+        "" => "system",
+        "rounded" => "rounded",
+        "serif" => "serif",
+        "mono" => "mono",
+        _ => "other",
+    }
+}
+
 fn now() -> f64 {
     chrono::Utc::now().timestamp_millis() as f64
 }
@@ -202,6 +213,7 @@ impl Telemetry {
                 "settings_snapshot",
                 json!({"setting_tabs":there.tabs,"setting_windows":there.windows,"setting_spaces":there.spaces,
                 "setting_glass":glass_state(b, glass.unwrap_or(false)).name(),
+                "setting_font":font_kind(b),
                 "setting_one_window_per_space":b.one_window_per_space(),
                 "setting_window_controls_hidden":b.settings.flag("hideWindowControls")==Some(true),
                 "setting_sidebar_reading_progress":b.settings.show_sidebar_reading_progress()}),

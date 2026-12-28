@@ -1,7 +1,9 @@
-//! Settings › Plugins › Mods: the mods that change Bay's own sidebar, in the order that decides between them, the ones
-//! Bay comes with, and the preview a mod is added from. The plugin service owns their state (bay_plugins_ui::mods).
+//! Settings › Plugins › Mods: the mods that change how Bay's own windows look, in the order that decides between them,
+//! the ones Bay comes with, and the preview a mod is added from. The plugin service owns their state
+//! (bay_plugins_ui::mods).
 
-use bay_plugins::styles::StyleProperty;
+use bay_plugins::manifest::Manifest;
+use bay_plugins::styles::{StyleProperty, StyleValue};
 use bay_plugins_ui::mods::{self, Listed, Offer, property_name, style_line, value_name};
 use bay_plugins_ui::{self as plugins, Entry, Status, recovery};
 use bay_runtime::plugin_host::front_public_window;
@@ -15,6 +17,8 @@ use crate::settings::controls::{empty_row, group, loading_row, next_group, row, 
 use crate::settings::kit;
 
 const SHEET: f32 = 460.;
+/// A color a mod names.
+const DOT: f32 = 12.;
 
 /// A sheet over Settings, called `name` by a screen reader.
 fn sheet(
@@ -209,7 +213,7 @@ pub fn pane(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> 
             roles,
             vec![row(
                 roles,
-                "Bay is using its own sidebar",
+                "Bay is using its own look",
                 Some(&format!("{error}. Reset Mods starts a new list.")),
                 None,
             )],
@@ -231,9 +235,7 @@ pub fn pane(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<AnyElement> 
             empty_row(
                 roles,
                 "No mods yet",
-                Some(
-                    "Preview one below. A mod only changes how Bay draws its sidebar, and runs no code.",
-                ),
+                Some("Preview one below. A mod only changes how Bay looks, and runs no code."),
             )
         } else {
             loading_row(roles)
@@ -301,11 +303,44 @@ fn heading(title: &'static str, roles: &Roles) -> AnyElement {
         .into_any_element()
 }
 
-/// Why the front regular window doesn't show mods.
-fn hidden_reason(view: &SettingsWindow, cx: &App) -> Option<&'static str> {
+/// Why the front regular window doesn't show all of the mod.
+fn hidden_reason(view: &SettingsWindow, manifest: &Manifest, cx: &App) -> Option<&'static str> {
     let b = view.host.store(cx);
     let window = front_public_window(b)?;
-    mods::inactive(b, &window).map(|why| why.reason())
+    mods::hidden_reason(b, &window, &mods::styles(manifest))
+}
+
+/// A property and what it's set to, with the colors shown beside their numbers and a font that isn't installed said so.
+fn described(property: StyleProperty, value: &StyleValue, cx: &App) -> String {
+    let line = style_line(property, value);
+    match value {
+        StyleValue::Font(font) if bay_widgets::fonts::family(font, cx).is_none() => {
+            format!("{line} (not on this computer, so Bay keeps its own)")
+        }
+        _ => line,
+    }
+}
+
+/// The colors a value names, as dots.
+fn dots(value: &StyleValue, roles: &Roles) -> Vec<AnyElement> {
+    let colors = match value {
+        StyleValue::Color(color) => std::slice::from_ref(color),
+        StyleValue::Colors(colors) => colors,
+        _ => &[],
+    };
+    colors
+        .iter()
+        .map(|color| {
+            div()
+                .flex_none()
+                .size(px(DOT))
+                .rounded_full()
+                .border_1()
+                .border_color(ui::ink(roles.field_edge))
+                .bg(bay_widgets::color(color))
+                .into_any_element()
+        })
+        .collect()
 }
 
 /// How a property a mod sets came out.
@@ -316,7 +351,7 @@ fn outcome(entry: &Entry, property: StyleProperty) -> String {
     match mods::effective(property) {
         None => "Not in effect".into(),
         Some((_, source)) if source == entry.manifest.name => "This".into(),
-        Some((value, source)) => format!("{} from {source}", value_name(property, value)),
+        Some((value, source)) => format!("{} from {source}", value_name(property, &value)),
     }
 }
 
@@ -369,8 +404,14 @@ pub fn details(
             status_row(
                 roles,
                 property_name(property),
-                &format!("Asks for: {}. Now: {result}", value_name(property, value)),
-                None,
+                &format!("Asks for: {}. Now: {result}", value_name(property, &value)),
+                Some(
+                    div()
+                        .flex()
+                        .gap(px(space::TIGHT))
+                        .children(dots(&value, roles))
+                        .into_any_element(),
+                ),
             )
         })
         .collect();
@@ -381,7 +422,7 @@ pub fn details(
             .child(group(roles, rows))
             .into_any_element(),
     );
-    if let Some(reason) = hidden_reason(view, cx).filter(|_| entry.error.is_none()) {
+    if let Some(reason) = hidden_reason(view, manifest, cx).filter(|_| entry.error.is_none()) {
         shown.push(line(reason, roles));
     }
     shown.push(line(
@@ -473,7 +514,16 @@ pub fn preview_sheet(
     }
     let mut changes = vec![heading("What it changes", roles)];
     for (property, value, winner) in &preview.styles {
-        changes.push(line(&format!("• {}", style_line(*property, *value)), roles));
+        let words = format!("• {}", described(*property, value, cx));
+        changes.push(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(space::LABEL))
+                .child(line(&words, roles))
+                .children(dots(value, roles))
+                .into_any_element(),
+        );
         if let Some(winner) = winner {
             changes.push(line(
                 &format!("   {winner} is higher in the list and decides this."),

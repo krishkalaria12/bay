@@ -40,10 +40,10 @@ fn a_mod_reads_as_typed_styles_and_writes_back_as_its_manifest_spells_them() {
     assert_eq!(
         styles.iter().collect::<Vec<_>>(),
         [
-            (StyleProperty::SidebarTabRadius, StyleValue::Whole(4)),
+            (StyleProperty::SidebarTabRadius, &StyleValue::Whole(4)),
             (
                 StyleProperty::SidebarTabActiveIndicator,
-                StyleValue::Word("stripe")
+                &StyleValue::Word("stripe")
             ),
         ]
     );
@@ -58,31 +58,69 @@ fn a_mod_reads_as_typed_styles_and_writes_back_as_its_manifest_spells_them() {
 }
 
 #[test]
+fn a_whole_look_names_a_font_and_colors_and_any_of_it_can_be_bays_own() {
+    let mut m = stripe();
+    m["contributes"]["styles"] = json!({
+        "window": {"font": "JetBrains Mono", "accent": "#88c0d0", "colors": ["#5e81ac", "#4C566A"], "intensity": 100},
+        "sidebar.text": {"size": "large"},
+    });
+    let checked = manifest::check(&m.to_string()).unwrap();
+    let styles = checked.contributes.styles.as_ref().unwrap();
+    let value = |property| styles.get(property).cloned();
+    assert_eq!(
+        value(StyleProperty::WindowFont),
+        Some(StyleValue::Font("JetBrains Mono".into()))
+    );
+    assert_eq!(
+        value(StyleProperty::WindowAccent),
+        Some(StyleValue::Color("#88C0D0".into()))
+    );
+    assert_eq!(
+        value(StyleProperty::WindowColors),
+        Some(StyleValue::Colors(vec!["#5E81AC".into(), "#4C566A".into()]))
+    );
+    let written = serde_json::to_value(&checked).unwrap();
+    assert_eq!(
+        written["contributes"]["styles"]["window"],
+        json!({"font": "JetBrains Mono", "accent": "#88C0D0", "colors": ["#5E81AC", "#4C566A"], "intensity": 100})
+    );
+
+    m["contributes"]["styles"] = json!({
+        "window": {"font": "default", "accent": "default", "colors": "default", "intensity": "default"},
+        "sidebar.tab": {"radius": "default"},
+    });
+    let checked = manifest::check(&m.to_string()).unwrap();
+    let styles = checked.contributes.styles.as_ref().unwrap();
+    assert_eq!(styles.iter().count(), 5);
+    assert!(styles.iter().all(|(_, value)| value.is_default()));
+}
+
+#[test]
 fn a_property_out_of_bounds_says_what_it_takes() {
     for (target, name, value, message) in [
         (
             "sidebar.tab",
             "radius",
             json!(13),
-            "sidebar.tab.radius must be a whole number from 0 to 12",
+            "sidebar.tab.radius must be a whole number from 0 to 12, or “default”",
         ),
         (
             "sidebar.tab",
             "radius",
             json!(-1),
-            "sidebar.tab.radius must be a whole number from 0 to 12",
+            "sidebar.tab.radius must be a whole number from 0 to 12, or “default”",
         ),
         (
             "sidebar.tab",
             "radius",
             json!(4.5),
-            "sidebar.tab.radius must be a whole number from 0 to 12",
+            "sidebar.tab.radius must be a whole number from 0 to 12, or “default”",
         ),
         (
             "sidebar.tab",
             "radius",
             json!("4"),
-            "sidebar.tab.radius must be a whole number from 0 to 12",
+            "sidebar.tab.radius must be a whole number from 0 to 12, or “default”",
         ),
         (
             "sidebar.tab.active",
@@ -101,6 +139,48 @@ fn a_property_out_of_bounds_says_what_it_takes() {
             "iconSize",
             Value::Null,
             "sidebar.essential.iconSize must be “large” or “default”",
+        ),
+        (
+            "window",
+            "accent",
+            json!("teal"),
+            "window.accent must be a color like “#4C8DF6”, or “default”",
+        ),
+        (
+            "window",
+            "accent",
+            json!("#12345"),
+            "window.accent must be a color like “#4C8DF6”, or “default”",
+        ),
+        (
+            "window",
+            "colors",
+            json!([]),
+            "window.colors must be one to 3 colors like “#4C8DF6”, or “default”",
+        ),
+        (
+            "window",
+            "colors",
+            json!(["#112233", "url(x)"]),
+            "window.colors must be one to 3 colors like “#4C8DF6”, or “default”",
+        ),
+        (
+            "window",
+            "intensity",
+            json!(101),
+            "window.intensity must be a whole number from 0 to 100, or “default”",
+        ),
+        (
+            "window",
+            "font",
+            json!(".SFNS"),
+            "window.font must be “rounded”, “serif”, “mono”, the name of a font, or “default”",
+        ),
+        (
+            "window",
+            "font",
+            json!("Inter; color: red"),
+            "window.font must be “rounded”, “serif”, “mono”, the name of a font, or “default”",
         ),
         (
             "sidebar.tab",
@@ -272,6 +352,10 @@ fn the_mods_bay_comes_with_check_out_and_the_invalid_one_does_not() {
         "ghost-tabs",
         "big-essentials",
         "square-tabs",
+        "nord",
+        "catppuccin",
+        "paper",
+        "terminal",
     ] {
         let package = files::check_package(&repository("docs/plugins/mods").join(folder)).unwrap();
         assert!(package.manifest.is_mod() && package.manifest.id == folder);
@@ -282,6 +366,6 @@ fn the_mods_bay_comes_with_check_out_and_the_invalid_one_does_not() {
         files::check_package(&fixtures.join("invalid-mod"))
             .unwrap_err()
             .0,
-        "sidebar.tab.radius must be a whole number from 0 to 12"
+        "sidebar.tab.radius must be a whole number from 0 to 12, or “default”"
     );
 }

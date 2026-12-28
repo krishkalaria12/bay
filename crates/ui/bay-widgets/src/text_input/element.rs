@@ -209,7 +209,8 @@ impl Element for TextElement {
         let origin = point(bounds.left() - scroll_x, bounds.top() - scroll_y);
 
         let (caret, selection) = input.ink.unwrap_or_else(|| {
-            let accent = bay_theme::design::accent(false);
+            let accent = crate::tooltip::own_accent(window)
+                .unwrap_or_else(|| bay_theme::design::accent(false));
             (crate::ui::ink(accent).into(), crate::ui::selection(accent))
         });
         let selected = &input.selected_range;

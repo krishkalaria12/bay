@@ -509,6 +509,7 @@ fn pane(
             tab_id,
             (rect.width, page_height),
             side,
+            window,
             cx,
         ));
         // The Boost editor over its page (TabPageCard's BoostEditor).

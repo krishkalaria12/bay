@@ -641,7 +641,18 @@ impl SpacePanel {
     }
 
     fn controls(&self, width: f32, r: &Roles, cx: &mut Context<Self>) -> Div {
+        let store = self.host.store(cx);
+        let styled = !bay_theme::window_style(store, Some(&self.window_id))
+            .colors
+            .is_empty();
         column(space::BLOCK)
+            .when(styled, |d| {
+                d.child(text(
+                    TextRole::Support,
+                    r.text_second,
+                    "A mod sets this window’s colors now. The space’s show when the mod is off.",
+                ))
+            })
             .child(self.wheel(width, r, cx))
             .child(self.swatches(width, r, cx))
             .child(self.look_controls(width, r, cx))
