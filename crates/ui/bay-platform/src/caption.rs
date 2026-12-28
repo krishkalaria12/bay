@@ -317,6 +317,19 @@ pub fn maximize_rect(layout: &WindowButtonLayout, width: f32, height: f32) -> Op
     None
 }
 
+/// Makes a title bar draggable, with double-click zoom and the system menu.
+pub fn titlebar<T: InteractiveElement>(element: T) -> T {
+    element
+        .on_mouse_down(MouseButton::Left, |event, window, _| {
+            if event.click_count == 2 {
+                window.zoom_window();
+            } else {
+                window.start_window_move();
+            }
+        })
+        .on_mouse_down(MouseButton::Right, on_titlebar_right_click)
+}
+
 /// Opens the native Windows/Linux system menu on titlebar right-click.
 pub fn on_titlebar_right_click(event: &MouseDownEvent, window: &mut Window, cx: &mut App) {
     #[cfg(not(target_os = "macos"))]
