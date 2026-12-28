@@ -2,19 +2,7 @@
 // Takes a picture of every shared control in every state (bay://design, light and dark) and compares each with the one
 // kept in scripts/gpui/fixtures/controls. Each system has its own set, since each draws text its own way; a new version
 // of a system may too, and then the set is taken again. GPUI can't take a window's picture on Linux yet.
-import {
-  copyFileSync,
-  lstatSync,
-  readFileSync,
-  renameSync,
-  writeFileSync,
-  existsSync,
-  mkdirSync,
-  mkdtempSync,
-  readdirSync,
-  realpathSync,
-  rmSync,
-} from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -39,10 +27,10 @@ if (opt.help) {
 /** The window the pictures are of. It fits a small laptop's screen, and a part that doesn't fit in it takes several. */
 const WINDOW = { width: 820, height: 780 };
 
-const baseline = resolve(opt.kept);
-const kept = existsSync(join(baseline, "pictures")) ? join(baseline, "pictures") : baseline;
+const kept = resolve(opt.kept);
 const out = resolve(opt.out);
-const pictures = (folder) => (existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".png")) : []);
+/** The pictures this script took into `folder`: the folder may hold other files, which aren't its to compare or delete. */
+const pictures = (folder) => (existsSync(folder) ? readdirSync(folder).filter((name) => /^(differs-)?[a-z]+-(dark|light)-\d+\.png$/.test(name)) : []);
 
 /** Takes every picture into `folder`, and says how many pixels of each differ from the one in `before`. */
 async function takeAll({ ask, run }, folder, before) {
@@ -88,33 +76,13 @@ try {
   const found = await withScratchApp({ build: opt.app }, (app) => takeAll(app, folder, before));
   const gone = pictures(kept).filter((name) => !(name in found));
   const changed = Object.entries(found).filter(([, differs]) => differs !== 0);
-  const parent = opt.update ? baseline : out;
-  mkdirSync(parent, { recursive: true });
-  const target = join(parent, "pictures");
-  const stage = mkdtempSync(join(parent, ".controls-"));
-  const previous = join(stage, "previous");
-  const next = join(stage, "next");
-  mkdirSync(next);
-  const names = pictures(folder).filter((name) => !opt.update || name in found);
-  try {
-    for (const name of names) copyFileSync(join(folder, name), join(next, name));
-    writeFileSync(join(next, ".controls"), JSON.stringify(names));
-    if (existsSync(target)) {
-      if (!lstatSync(target).isDirectory()) throw new Error(`Not a picture directory: ${target}`);
-      const owned = new Set(JSON.parse(readFileSync(join(target, ".controls"), "utf8")));
-      for (const entry of readdirSync(target, { withFileTypes: true })) {
-        if (!entry.isFile() || (entry.name !== ".controls" && !owned.has(entry.name))) throw new Error(`Unexpected file: ${entry.name}`);
-      }
-      renameSync(target, previous);
-    }
-    try {
-      renameSync(next, target);
-    } catch (error) {
-      if (existsSync(previous)) renameSync(previous, target);
-      throw error;
-    }
-  } finally {
-    if (!existsSync(previous) || !existsSync(next)) rmSync(stage, { recursive: true, force: true });
+  const target = opt.update ? kept : out;
+  mkdirSync(target, { recursive: true });
+
+  for (const name of pictures(target)) rmSync(join(target, name));
+
+  for (const name of pictures(folder)) {
+    if (!opt.update || name in found) copyFileSync(join(folder, name), join(target, name));
   }
 
   for (const [name, differs] of changed) console.log(differs === "new" ? `${name} is new` : `${name}: ${differs} pixels differ`);
