@@ -119,16 +119,6 @@ pub(crate) struct LinuxCommon {
 }
 
 impl LinuxCommon {
-    pub fn new(
-        signal: LoopSignal,
-    ) -> (
-        Self,
-        PriorityQueueCalloopReceiver<RunnableVariant>,
-        calloop::channel::Channel<SystemPowerEvent>,
-    ) {
-        Self::with_timer_sender(signal, None)
-    }
-
     fn with_timer_sender(
         signal: LoopSignal,
         timer_sender: Option<Sender<TimerAfter>>,
@@ -151,12 +141,10 @@ impl LinuxCommon {
 
         let callbacks = PlatformHandlers::default();
 
-        let dispatcher = Arc::new(match timer_sender {
-            Some(timer_sender) => {
-                LinuxDispatcher::with_timer_sender(main_sender, Some(timer_sender))
-            }
-            None => LinuxDispatcher::new(main_sender),
-        });
+        let dispatcher = Arc::new(LinuxDispatcher::with_timer_sender(
+            main_sender,
+            timer_sender,
+        ));
 
         let background_executor = BackgroundExecutor::new(dispatcher.clone());
 
@@ -387,12 +375,8 @@ impl LinuxPlatform {
         } else {
             (None, None)
         };
-        let (common, main_receiver, power_receiver) = match timer_sender {
-            Some(timer_sender) => {
-                LinuxCommon::with_timer_sender(event_loop.get_signal(), Some(timer_sender))
-            }
-            None => LinuxCommon::new(event_loop.get_signal()),
-        };
+        let (common, main_receiver, power_receiver) =
+            LinuxCommon::with_timer_sender(event_loop.get_signal(), timer_sender);
         let common = Rc::new(RefCell::new(common));
         let sources =
             LinuxCommon::register_sources(&common, &loop_handle, main_receiver, power_receiver)?;
