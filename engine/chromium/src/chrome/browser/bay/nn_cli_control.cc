@@ -1,6 +1,5 @@
 // Copyright 2026 Bay. Apache-2.0.
 
-#include "build/build_config.h"
 #include "chrome/browser/bay/nn_engine.h"
 
 #include <memory>
@@ -37,7 +36,6 @@
 #include "chrome/browser/bay/nn_cli_agents.h"
 #include "chrome/browser/bay/nn_cli_token_policy.h"
 #include "chrome/browser/bay/nn_cli_token_policy_internal.h"
-#include "chrome/browser/bay/nn_engine.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/lifetime/termination_notification.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -58,12 +56,6 @@
 #include "net/log/net_log_source.h"
 #include "net/socket/tcp_server_socket.h"
 #include "ui/base/base_window.h"
-
-#if BUILDFLAG(IS_WIN)
-#include <windows.h>
-#include "base/win/access_token.h"
-#include "base/win/security_descriptor.h"
-#endif
 
 namespace bay {
 namespace {
