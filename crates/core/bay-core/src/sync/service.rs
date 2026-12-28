@@ -633,6 +633,76 @@ mod tests {
     }
 
     #[test]
+    fn offline_handoff_rechecks_the_widget_key_and_removed_peer_before_dispatch() {
+        use crate::sync::{hlc::format_hlc, scope::SyncRecord};
+        use serde_json::json;
+
+        let sync = phone(
+            "handoff",
+            &Arc::new(StandInRelay::default()),
+            &Arc::new(Secrets::default()),
+        );
+        sync.join([3; 32]).unwrap();
+        let now = 1_794_830_400_000;
+        let url = "https://example.test/read?x=1#part";
+        let record = |value| SyncRecord {
+            h: format_hlc(now, 0, "mac"),
+            v: Some(value),
+            o: ("mac".into(), 1),
+        };
+        {
+            let mut inner = lock(&sync.inner);
+            inner.status = SyncStatus::Offline;
+            let doc = &mut inner.joined.as_mut().unwrap().doc;
+            doc.profile = Some("main".into());
+            doc.scopes
+                .entry("app".into())
+                .or_default()
+                .records
+                .insert("dev:mac".into(), record(json!({"n":"Laptop"})));
+            doc.scopes
+                .entry("p:main".into())
+                .or_default()
+                .records
+                .insert(
+                    "tabs:mac".into(),
+                    record(json!({"tabs":[{"u":url,"r":99}]})),
+                );
+        }
+        let rows = sync.tab_matches("personal", url, now);
+        assert!(rows[0].offline);
+        assert_eq!(rows[0].space_id, "personal");
+        assert!(sync.view_for_space("work").remote_tabs.is_empty());
+        let key = sync.widget_groups(now).unwrap()[0].rows[0].key.clone();
+        let offer = sync
+            .handoff("personal", "mac", url, Some(key.clone()), now)
+            .unwrap();
+        assert!(offer.offline && offer.widget);
+        assert_eq!(offer.source.percent, 0);
+        assert!(
+            sync.handoff("personal", "mac", url, Some("stale".into()), now)
+                .is_none()
+        );
+        assert!(
+            sync.handoff_action(offer.clone(), HandoffChoice::Resume, "new", now)
+                .is_none()
+        );
+        assert!(matches!(
+            sync.handoff_action(offer.clone(), HandoffChoice::FromStart, "new", now),
+            Some(Action::NewTab { .. })
+        ));
+        lock(&sync.inner).joined.as_mut().unwrap().doc.scopes["app"].records["dev:mac"].v = None;
+        assert!(sync.resolve_widget_tab(&key, now).is_none());
+        assert!(
+            sync.handoff_action(offer, HandoffChoice::FromStart, "new", now)
+                .is_none()
+        );
+        assert_eq!(sync.store.active_tab_id(), "tab");
+        assert_eq!(sync.store.tabs().len(), 1);
+        assert!(sync.store.tabs()[0].url.is_empty());
+    }
+
+    #[test]
     fn a_phone_joins_by_phrase_syncs_and_leaves() {
         pollster::block_on(async {
             let relay = Arc::new(StandInRelay::default());

@@ -479,6 +479,27 @@ mod tests {
     }
 
     #[test]
+    fn desktop_start_previews_one_page_and_exposes_the_rest_without_a_query() {
+        let mut tabs = space_tabs(&linked(), "home");
+        assert_eq!(start_preview(&[], NOW, true), (vec![], false));
+        assert!(!start_preview(&tabs[..1], NOW, true).1);
+        let mut tablet = tabs[0].clone();
+        tablet.device_id = "tablet".into();
+        tablet.tabs[0].url = "https://tablet.example/".into();
+        tablet.tabs[0].active_ms = NOW + 1;
+        tabs.push(tablet);
+        let (rows, more) = start_preview(&tabs, NOW + 1, true);
+        assert!(more);
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].sources[0].device_id, "tablet");
+        assert!(
+            start_preview(&tabs, NOW + 2 * 86_400_000, true)
+                .0
+                .is_empty()
+        );
+    }
+
+    #[test]
     fn an_exact_url_remains_openable_when_many_newer_paths_share_its_prefix() {
         let mut tabs = space_tabs(&linked(), "home");
         tabs[0].tabs.extend((1..=12).map(|n| RemoteTab {
