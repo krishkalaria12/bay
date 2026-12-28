@@ -146,6 +146,29 @@ fn interface_scale_converts_physical_input_but_keeps_pinch_zoom_and_wheel_notche
 }
 
 #[test]
+fn interface_scale_maps_pointer_and_drop_to_the_same_narrow_tab() {
+    for scale in [1., 1.1, 1.25] {
+        let target = point(px(160.), px(32.));
+        let position = target * scale;
+        let mut down = PlatformInput::MouseDown(MouseDownEvent {
+            position,
+            ..Default::default()
+        });
+        let mut drop = PlatformInput::FileDrop(FileDropEvent::Submit { position });
+        down.convert_to_interface_coordinates(scale);
+        drop.convert_to_interface_coordinates(scale);
+        let PlatformInput::MouseDown(down) = down else {
+            unreachable!()
+        };
+        let PlatformInput::FileDrop(FileDropEvent::Submit { position }) = drop else {
+            unreachable!()
+        };
+        assert_eq!(position, target);
+        assert_eq!(down.position, target);
+    }
+}
+
+#[test]
 fn native_pointer_observation_cannot_click_an_intervening_accepted_overlay() {
     let host = Host::new();
     let (window, handle) = backend(&host);

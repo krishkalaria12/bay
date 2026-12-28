@@ -110,13 +110,10 @@ fn present(
     cx: &mut App,
     done: impl FnOnce(MenuResult, &mut App) + 'static,
 ) {
-    #[cfg(target_os = "macos")]
-    if let Parent::AppKit(menu) = &parent {
-        menu.set_scale(cx.interface_scale());
-    }
+    let scale = cx.interface_scale();
     super::answer(
         cx,
-        |reply| parent.show(items, reply),
+        |reply| parent.show(items, scale, reply),
         move |answer, cx| {
             // A selection can already be queued when its originating GPUI window closes.
             let answer = result_for_origin(cx.windows().contains(&origin), answer);
@@ -198,12 +195,15 @@ impl Parent {
         Self::Chromium(parent, anchor)
     }
 
-    fn show(self, items: Vec<MenuItem>, done: Box<dyn FnOnce(MenuResult)>) {
+    fn show(self, items: Vec<MenuItem>, scale: f32, done: Box<dyn FnOnce(MenuResult)>) {
         match self {
             // App completion is still asynchronous through answer's oneshot task.
             Self::Closed => done(Ok(None)),
             #[cfg(target_os = "macos")]
-            Self::AppKit(parent) => parent.show(items, done),
+            Self::AppKit(parent) => {
+                parent.set_scale(scale);
+                parent.show(items, done);
+            }
             #[cfg(any(
                 target_os = "windows",
                 target_os = "linux",
@@ -227,7 +227,12 @@ impl Parent {
                     if !anchor.iter().all(|value| value.is_finite()) {
                         return done.finish(Err("invalid popup menu anchor".into()));
                     }
-                    let request = serde_json::json!([items, anchor]);
+                    // Preserve the original wire format at the default scale.
+                    let request = if scale == 1. {
+                        serde_json::json!([items, anchor])
+                    } else {
+                        serde_json::json!([items, anchor, scale])
+                    };
                     bay_engine::chromium::services::call_parented(
                         Some(parent),
                         "BayShell",

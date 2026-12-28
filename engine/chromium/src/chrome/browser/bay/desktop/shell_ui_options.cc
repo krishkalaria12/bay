@@ -147,8 +147,8 @@ bool MenuItems(const base::ListValue& items,
 }  // namespace
 std::optional<std::vector<ShellMenuItem>> ParseShellMenuArgs(
     const base::ListValue& args) {
-  if (args.empty() || args.size() > 2 || !args[0].is_list() ||
-      (args.size() == 2 && !ParseShellMenuAnchor(args)))
+  if (args.empty() || args.size() > 3 || !args[0].is_list() ||
+      (args.size() >= 2 && !ParseShellMenuAnchor(args)))
     return std::nullopt;
   std::vector<ShellMenuItem> items;
   size_t count = 0, bytes = 0;
@@ -170,7 +170,9 @@ std::optional<uint32_t> ParseShellSwatch(std::string_view hex) {
 }
 std::optional<ShellMenuAnchor> ParseShellMenuAnchor(
     const base::ListValue& args) {
-  const auto* anchor = args.size() == 2 ? args[1].GetIfList() : nullptr;
+  if (args.size() < 2 || args.size() > 3)
+    return std::nullopt;
+  const auto* anchor = args[1].GetIfList();
   if (!anchor || anchor->size() != 2)
     return std::nullopt;
   const auto x = (*anchor)[0].GetIfDouble();
@@ -181,8 +183,16 @@ std::optional<ShellMenuAnchor> ParseShellMenuAnchor(
       *y < std::numeric_limits<int>::min() ||
       *y > std::numeric_limits<int>::max())
     return std::nullopt;
+  double scale = 1.0;
+  if (args.size() == 3) {
+    const auto requested = args[2].GetIfDouble();
+    if (!requested || !std::isfinite(*requested) || *requested < 1.0 ||
+        *requested > 1.25)
+      return std::nullopt;
+    scale = *requested;
+  }
   return ShellMenuAnchor{static_cast<int>(std::round(*x)),
-                         static_cast<int>(std::round(*y))};
+                         static_cast<int>(std::round(*y)), scale};
 }
 std::optional<ShellPromptOptions> ParseShellPromptOptions(
     const base::DictValue& options) {

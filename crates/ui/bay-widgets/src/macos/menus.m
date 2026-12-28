@@ -219,6 +219,19 @@ static void ScaleMenu(NSMenu *menu, CGFloat scale) {
   NSFont *font = [NSFont menuFontOfSize:0];
   menu.font = [NSFont menuFontOfSize:font.pointSize * scale];
   for (NSMenuItem *item in menu.itemArray) {
+    if (item.image) {
+      NSImage *image = [item.image copy];
+      NSImageSymbolConfiguration *configuration =
+          [NSImageSymbolConfiguration configurationWithPointSize:menu.font.pointSize
+                                                          weight:NSFontWeightRegular];
+      NSImage *symbol = [image imageWithSymbolConfiguration:configuration];
+      if (symbol) {
+        item.image = symbol;
+      } else {
+        image.size = NSMakeSize(image.size.width * scale, image.size.height * scale);
+        item.image = image;
+      }
+    }
     if (item.submenu) ScaleMenu(item.submenu, scale);
   }
 }

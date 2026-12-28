@@ -1,6 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/shell_ui.h"
 
+#include <cmath>
 #include <utility>
 #include <vector>
 
@@ -39,6 +40,7 @@
 #include "ui/base/mojom/ui_base_types.mojom.h"
 #include "ui/display/screen.h"
 #include "ui/gfx/codec/png_codec.h"
+#include "ui/gfx/font_list.h"
 #include "ui/gfx/image/image.h"
 #include "ui/gfx/image/image_skia.h"
 #include "ui/gfx/image/image_skia_rep.h"
@@ -46,6 +48,7 @@
 #include "ui/shell_dialogs/select_file_policy.h"
 #include "ui/shell_dialogs/selected_file_info.h"
 #include "ui/views/accessibility/view_accessibility.h"
+#include "ui/views/controls/menu/menu_config.h"
 #include "ui/views/controls/menu/menu_item_view.h"
 #include "ui/views/controls/menu/menu_model_adapter.h"
 #include "ui/views/controls/menu/menu_runner.h"
@@ -106,6 +109,29 @@ std::optional<std::string> EncodeIcon(SkBitmap bitmap, int pixels) {
 }
 
 using Completion = base::OnceCallback<void(std::string)>;
+
+// Keep scaling local to this popup and its submenus. Views measures each
+// item with the delegate font, including its keyboard shortcut and hit area.
+class PopupMenuAdapter final : public views::MenuModelAdapter {
+ public:
+  PopupMenuAdapter(ui::MenuModel* model,
+                   base::RepeatingClosure closed,
+                   double scale)
+      : views::MenuModelAdapter(model, std::move(closed)) {
+    if (scale > 1.0) {
+      const auto& font = views::MenuConfig::instance().context_menu_font_list;
+      font_ = font.DeriveWithSizeDelta(
+          static_cast<int>(std::round(font.GetFontSize() * (scale - 1.0))));
+    }
+  }
+
+ private:
+  const gfx::FontList* GetLabelFontList(int id) const override {
+    return font_ ? &*font_ : views::MenuModelAdapter::GetLabelFontList(id);
+  }
+
+  std::optional<gfx::FontList> font_;
+};
 
 class PromptDialog final : public views::DialogDelegate {
  public:
@@ -479,9 +505,10 @@ class ShellUI::ContextMenu final : public views::WidgetObserver {
     }
     // The same adapter MenuRunner makes for a model, owned here so the keys
     // can reach the item views. Destroyed after the runner.
-    adapter_ = std::make_unique<views::MenuModelAdapter>(
+    adapter_ = std::make_unique<PopupMenuAdapter>(
         &model_.model(),
-        base::BindRepeating(&ContextMenu::Closed, base::Unretained(this)));
+        base::BindRepeating(&ContextMenu::Closed, base::Unretained(this)),
+        anchor ? anchor->interface_scale : 1.0);
     std::unique_ptr<views::MenuItemView> menu = adapter_->CreateMenu();
     views::MenuItemView& root = *menu;
     runner_ = std::make_unique<views::MenuRunner>(

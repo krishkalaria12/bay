@@ -387,6 +387,18 @@ TEST(ShellUIOptionsTest, AMenuMayBePlacedInTheWindow) {
   ASSERT_TRUE(anchor);
   EXPECT_EQ(anchor->x, 8);
   EXPECT_EQ(anchor->y, 10);
+  EXPECT_EQ(anchor->interface_scale, 1.0);
+  const auto enlarged = placed.Clone().Append(1.25);
+  ASSERT_TRUE(ParseShellMenuArgs(enlarged));
+  const auto scaled = ParseShellMenuAnchor(enlarged);
+  ASSERT_TRUE(scaled);
+  EXPECT_EQ(scaled->x, anchor->x);
+  EXPECT_EQ(scaled->y, anchor->y);
+  EXPECT_EQ(scaled->interface_scale, 1.25);
+  EXPECT_FALSE(ParseShellMenuArgs(placed.Clone().Append("large")));
+  EXPECT_FALSE(ParseShellMenuArgs(placed.Clone().Append(0.0)));
+  EXPECT_FALSE(ParseShellMenuArgs(placed.Clone().Append(1.5)));
+  EXPECT_FALSE(ParseShellMenuArgs(enlarged.Clone().Append(1.25)));
   const auto plain = base::ListValue().Append(item.Clone());
   EXPECT_TRUE(ParseShellMenuArgs(plain));
   EXPECT_FALSE(ParseShellMenuAnchor(plain));
