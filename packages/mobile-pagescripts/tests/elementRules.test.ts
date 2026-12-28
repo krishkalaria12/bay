@@ -42,6 +42,8 @@ test("ambiguous and foreign rules pause, preview and restore affect only the cho
   const capture = (el: Element) => JSON.stringify(f.elements.capture(el, "#" + el.id));
   const one = capture(ad);
   const two = capture(more);
+  assert.equal(f.install(["#ad"]), 0);
+  assert.equal(f.install([JSON.stringify({ ...JSON.parse(one), legacy: true, fingerprint: "0000000000000000" })]), 0);
   assert.equal(page(html, "other.com").install([one, two]), 0);
   assert.equal(f.install([one, two]), 2);
   assert.equal(f.elements.inspect(one), true);
