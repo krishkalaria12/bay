@@ -46,6 +46,8 @@ pub const RESET: &str = "This device is out of sync. Sync may have been reset fr
 const METADATA: &str =
     "Couldn’t read the saved sync metadata. Existing sync files have been preserved.";
 const SAVED_DATA: &str = "Invalid saved sync data. Existing sync files have been preserved.";
+const UNREADABLE_FOLDER: &str =
+    "Bay can’t read the sync folder. Check its permissions. Sync goes on once Bay can read it.";
 const NOT_SET_UP: &str = "Sync isn’t set up on this Mac.";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -936,11 +938,14 @@ impl Engine {
         if !Path::new(folder).is_dir() {
             return Ok("unavailable");
         }
-        Ok(if vault.chain_exists() {
-            "ok"
-        } else {
-            "missing"
-        })
+        match vault.chain_exists() {
+            Ok(true) => Ok("ok"),
+            Ok(false) => Ok("missing"),
+            Err(error) => {
+                eprintln!("[sync] the sync folder couldn't be read: {error}");
+                Err(UNREADABLE_FOLDER.into())
+            }
+        }
     }
 
     /// The folder, and with the relay on, the folder mirrored to the relay so phones read the same chain.
@@ -1286,7 +1291,10 @@ impl Engine {
             return PhraseOutcome::NoData;
         }
         let keys = Arc::new(SyncKeys::new(entropy));
-        if !Vault::new(&folder, keys.clone()).chain_exists() {
+        if !Vault::new(&folder, keys.clone())
+            .chain_exists()
+            .unwrap_or(false)
+        {
             return if has_sync_data(Path::new(&folder)) {
                 PhraseOutcome::Mismatch
             } else {

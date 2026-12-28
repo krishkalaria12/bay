@@ -420,6 +420,48 @@ fn leaving_and_deleting_the_data_resets_the_other_device() {
     assert!(!a.ui().enabled);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_folder_that_cant_be_searched_pauses_sync_and_resets_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let root = tempfile::tempdir().unwrap();
+    let (mut a, mut b, folder) = pair(root.path());
+    let mode = |mode| {
+        std::fs::set_permissions(&folder, std::fs::Permissions::from_mode(mode)).unwrap();
+    };
+    let kept = |device: &Device| {
+        (
+            device.keys.keys.lock().unwrap().clone(),
+            device.file(STATE_FILE),
+            device.file(JOURNAL_FILE),
+        )
+    };
+    let before = kept(&a);
+    mode(0o600);
+    let error = a.engine.cycle(false).unwrap_err();
+    mode(0o700);
+    assert_eq!(a.ui().status, SyncStatus::Stalled);
+    assert_eq!(a.ui().error, Some(error));
+    assert!(a.ui().enabled);
+    assert_eq!(kept(&a), before);
+
+    b.host.with(|b| {
+        b.add_bookmark(
+            "default",
+            "https://later.example/",
+            "Later",
+            None,
+            None,
+            None,
+        );
+    });
+    b.cycle();
+    a.cycle();
+    assert_eq!(a.ui().status, SyncStatus::Updated);
+    assert!(bookmarks(&a.host).contains(&("https://later.example/".into(), "Later".into())));
+}
+
 #[test]
 fn leaving_takes_this_devices_records_away() {
     let root = tempfile::tempdir().unwrap();
