@@ -31,6 +31,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
 
   private struct PendingExternal {
     let url: URL
+    let app: URL
     let allowance: String?
     let grant: ExternalGrant?
   }
@@ -398,15 +399,16 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     let trusted = origin.map(Self.isTrustworthy) ?? false
     let allowance = app != nil && trusted && !Self.isPrivate(profile) ? storeKey(profile) + "|" + origin! + "|" + scheme : nil
     let grant = allowance != nil ? ExternalGrant(origin: origin!, scheme: scheme, app: name!, appPath: app!.path) : nil
-    if let allowance, externalAllowances[allowance] != nil {
-      open(url)
+    // Allowed for the app the prompt named: with another set to open these links since, it's asked again.
+    if let app, let allowance, externalAllowances[allowance]?.appPath == app.path {
+      open(url, in: app)
       return nil
     }
     lastExternal += 1
     let id = "wk-external-\(lastExternal)"
-    if app != nil {
+    if let app {
       if pendingExternal.count >= 50 { pendingExternal.removeAll() }
-      pendingExternal[id] = PendingExternal(url: url, allowance: allowance, grant: grant)
+      pendingExternal[id] = PendingExternal(url: url, app: app, allowance: allowance, grant: grant)
     }
     let title = name.map { "Open “\($0)”?" } ?? "No application is set to open this link"
     let message = app == nil
@@ -423,7 +425,7 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
   func resolveExternalApp(_ id: String, open: Bool, remember: Bool) {
     guard let pending = pendingExternal.removeValue(forKey: id), open else { return }
     if remember, let allowance = pending.allowance, let grant = pending.grant { externalAllowances[allowance] = grant }
-    self.open(pending.url)
+    self.open(pending.url, in: pending.app)
   }
 
   static func isTrustworthy(_ origin: String) -> Bool {
@@ -444,9 +446,9 @@ final class WebKitHub: NSObject, WKScriptMessageHandler {
     externalAllowances.removeValue(forKey: storeKey(profile) + "|" + origin + "|" + scheme)
   }
 
-  private func open(_ url: URL) {
+  private func open(_ url: URL, in app: URL) {
     if Self.background { return NSLog("[webkit] external URL (background mode, not opened): %@", url.absoluteString) }
-    NSWorkspace.shared.open(url)
+    NSWorkspace.shared.open([url], withApplicationAt: app, configuration: NSWorkspace.OpenConfiguration())
   }
 
   static func iconURI(_ app: URL) -> String? {
