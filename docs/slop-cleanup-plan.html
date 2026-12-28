@@ -16361,8 +16361,8 @@
               <h4>How</h4>
               <ol>
                 <li>
-                  Trial, before any code: run the pinned driver by hand on Windows 11, X11, GNOME, KDE and Sway. Try each tool, time it, and write the result
-                  into this page. This decides between the driver and the libraries.
+                  Trial (done): the pinned driver ran on Windows Server 2025, X11, Sway and GNOME without a screen. It starts in about 20 ms. Windows and X11
+                  passed every tool. The limits of the other two are in the table above. KDE is untested.
                 </li>
                 <li>
                   <code>setup</code>: download, check, unpack and replace. <code>&#45;&#45;bundle</code> with <code>&#45;&#45;expected-sha256</code> installs
@@ -16382,11 +16382,11 @@
                   systems.
                 </li>
                 <li>
-                  On Linux in CI, under a virtual X11 display: open a test app, click, type, press a shortcut, scroll, and read each result back from the app.
+                  In CI on Windows, on X11 and on the isolated display: open a test app, click, type, press a shortcut, scroll, and read each result back from
+                  the app.
                 </li>
-                <li>By hand on Windows 11, GNOME and Sway: the same steps, plus a second monitor and 150% scaling.</li>
+                <li>By hand on Windows 11 and GNOME: the same steps, plus a second monitor and 150% scaling.</li>
                 <li>Tools never report success the driver didn’t report. An unconfirmed action says it’s unconfirmed.</li>
-                <li>No connection leaves the machine after <code>setup</code>.</li>
                 <li>Removing the driver’s folder brings back the “run setup” answer.</li>
               </ul>
               <h4>Watch</h4>
@@ -16420,8 +16420,7 @@
                 <b>Use Cua Driver</b> (recommended)<br /><a href="https://github.com/trycua/cua/tree/main/libs/cua-driver">trycua/cua</a>, MIT, Rust
               </td>
               <td data-l="What Bay gets">
-                All ten tools on Windows, X11, GNOME and Sway, tested by its makers against real apps. KDE and Hyprland are experimental. It refuses clearly
-                when it can’t act.
+                All ten tools on Windows and X11, most of them on GNOME and Sway. KDE and Hyprland are experimental. It refuses clearly when it can’t act.
               </td>
               <td data-l="What it costs">
                 A separate program, 15 MB to download on Linux and 18 MB on Windows. It’s before 1.0 and changes often, so Bay has to pin one version.
@@ -16447,8 +16446,8 @@
           </tbody>
         </table>
         <p>
-          Use Cua Driver on both systems, behind Bay’s own ten tools. Agents never see the driver’s names, so Bay can swap it later without breaking anyone. If
-          the trial in PR 11 fails on one system, build that system from the libraries and keep the driver for the other.
+          Use Cua Driver on both systems, behind Bay’s own ten tools. Agents never see the driver’s names, so Bay can swap it later without breaking anyone. The
+          trial on Windows, X11, Sway and GNOME settled it: the libraries aren’t needed.
         </p>
         <h3>How it fits together</h3>
         <ol>
@@ -16461,8 +16460,8 @@
             background service and no open port.
           </li>
           <li>
-            <b><code>bay computer call</code></b> does the same for one action. Element handles last only as long as that process, so work in several steps goes
-            through <code>mcp</code>.
+            <b><code>bay computer call</code></b> does the same for one action. Element handles name an element by its window, number and look, so they work
+            across commands. A changed window gives an error, not a wrong click.
           </li>
           <li>
             <b>One adapter</b> in <code>crates/tools/bay-cli/src/computer</code> translates calls and replies. It’s plain data in, data out, the same on both
@@ -16481,13 +16480,13 @@
           <tbody>
             <tr>
               <td data-l="Bay tool"><code>list_apps</code></td>
-              <td data-l="Driver calls"><code>list_apps</code></td>
-              <td data-l="What the adapter does">Keeps running apps only. The driver also lists installed ones.</td>
+              <td data-l="Driver calls"><code>list_windows</code></td>
+              <td data-l="What the adapter does">Names each app that has a window. The driver’s own list holds every process.</td>
             </tr>
             <tr>
               <td data-l="Bay tool"><code>list_windows</code></td>
               <td data-l="Driver calls"><code>list_windows</code></td>
-              <td data-l="What the adapter does">Adds the window and process IDs, so a later call can name a window.</td>
+              <td data-l="What the adapter does">Adds the window and process numbers, front window first, so a later call can name one.</td>
             </tr>
             <tr>
               <td data-l="Bay tool"><code>accessibility_tree</code></td>
@@ -16566,15 +16565,15 @@
             </tr>
             <tr>
               <td data-l="Desktop"><b>GNOME on Wayland</b></td>
-              <td data-l="State">Works, with the driver’s small Shell extension. Its makers tested GNOME 46.</td>
+              <td data-l="State">Reading works. Input starts once the person allows it. Needs the driver’s small Shell extension.</td>
               <td data-l="What the person has to do">
                 <code>setup &#45;&#45;desktop-helper</code>, sign out and in once, then allow Remote Interaction when GNOME asks.
               </td>
             </tr>
             <tr>
               <td data-l="Desktop"><b>Sway</b></td>
-              <td data-l="State">Works. Input goes to the focused window only.</td>
-              <td data-l="What the person has to do">The same as X11.</td>
+              <td data-l="State">Reading, clicks, scrolling and shortcuts work. Typing works only into a named element.</td>
+              <td data-l="What the person has to do">The same as X11. Pass an <code>element</code> when typing.</td>
             </tr>
             <tr>
               <td data-l="Desktop"><b>KDE on Wayland</b></td>
@@ -16609,7 +16608,7 @@
               </li>
               <li>
                 The driver sends its own usage data unless told not to. Bay always sets <code>DO_NOT_TRACK=1</code> and
-                <code>CUA_DRIVER_RS_TELEMETRY_ENABLED=false</code>, and a test watches for connections.
+                <code>CUA_DRIVER_RS_TELEMETRY_ENABLED=false</code>, and a test checks it.
               </li>
               <li>Add the download to <a href="https://github.com/krishkalaria12/bay/blob/93b0613c9/docs/privacy.md">privacy.md</a>.</li>
             </ul>
@@ -16633,9 +16632,10 @@
         </div>
         <h3>The isolated display on Linux</h3>
         <p>
-          <code>bay computer display on</code> starts a service that no Bay package installs, so it always fails. PR 11 starts Sway without a screen through
-          <code>systemd-run &#45;&#45;user</code>, using a small config Bay writes itself, and points the driver at it. Sway stays optional: without it, the
-          command names the package to install.
+          <code>bay computer display on</code> starts a service that no Bay package installs, so it always fails. PR 11 starts Xvfb with the small window
+          manager openbox through <code>systemd-run &#45;&#45;user</code>, gives it a D-Bus session of its own, and points the driver at it when a command says
+          <code>&#45;&#45;isolated</code>. Xvfb won over a hidden Sway because typing works there. Both programs stay optional: without them, the command names
+          the package to install.
         </p>
         <h3>macOS</h3>
         <p>
@@ -16702,8 +16702,8 @@
           </li>
           <li>Some checks need real hardware: Windows updates and pickers, voice search on an iPhone, background video on Android.</li>
           <li>
-            Cua Driver hasn’t been run for this plan. The facts about it come from its documentation, source and 0.87.0 release files. The trial in PR 11 comes
-            first for that reason.
+            Cua Driver 0.87.0 was tried on Windows Server 2025, X11, Sway and GNOME, all on test machines without a screen. KDE, second monitors and scaled
+            displays are untested.
           </li>
           <li>
             Bay’s first version of computer use has no second display, no Hyprland promise and no Snap or Flatpak support. On GNOME and KDE, each
