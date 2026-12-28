@@ -422,7 +422,7 @@ pub(super) fn pane(
         view.data.export_status.clone()
     };
     let mut out = vec![
-        kit::header(roles, "Saving and filling", Some(model::STORAGE), picker),
+        kit::header(roles, "Saving and filling", Some(&model::storage()), picker),
         group(roles, {
             let mut rows = vec![
                 manager,

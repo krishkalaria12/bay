@@ -173,8 +173,8 @@ pub(super) fn pane(
             roles,
             "Saving and filling",
             Some(&format!(
-                "Offered when you fill in a form, separately for each space. Card numbers are kept in {}.",
-                model::CARD_STORE
+                "Offered when you fill in a form. Card numbers are encrypted with a key protected by {}.",
+                bay_runtime::settings_panes::DATA_PROTECTION
             )),
             picker,
         ),
@@ -782,8 +782,12 @@ fn card_sheet(
             digits.is_none_or(|d| d >= 12),
             roles,
             |this, cx| {
-                let message = format!("Its number is removed from {} too.", model::CARD_STORE);
-                delete_entry(this, "Delete this card?", &message, cx)
+                delete_entry(
+                    this,
+                    "Delete this card?",
+                    "Its saved number will also be deleted.",
+                    cx,
+                )
             },
             save_card,
             cx,

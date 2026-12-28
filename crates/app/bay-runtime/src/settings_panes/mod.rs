@@ -14,6 +14,15 @@ pub mod sync;
 
 use serde_json::Value;
 
+/// What protects Chromium's local encryption key.
+pub const DATA_PROTECTION: &str = if cfg!(target_os = "macos") {
+    "your macOS Keychain"
+} else if cfg!(target_os = "windows") {
+    "Windows Data Protection (DPAPI)"
+} else {
+    "Secret Service"
+};
+
 static LOCAL_GROUPING: std::sync::OnceLock<fn(u64) -> Option<String>> = std::sync::OnceLock::new();
 
 /// Lets the host write numbers as the Mac's region does (`toLocaleString`, e.g. 2,47,445 in India); the first call wins.
