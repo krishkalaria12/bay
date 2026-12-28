@@ -31,13 +31,38 @@ pub fn fb_vector_to_slice<T>(vector: flatbuffers::Vector<'_, T>) -> &[T] {
     }
 }
 
-/// Bytes something else keeps: a mapped file, say. They must stay readable and unchanged for as long as this lives, and
-/// `as_ref` must return the same bytes every time.
+/// Bytes something else keeps: a mapped file, say. They must stay readable and unchanged for as long as this lives.
 pub type SharedBytes = std::sync::Arc<dyn AsRef<[u8]> + Send + Sync>;
+
+/// The slice [`SharedBytes`] gave when asked once, so what was checked is what's read: `as_ref` may return another slice
+/// each time.
+pub(crate) struct SharedSlice {
+    slice: *const [u8],
+    // What `slice` borrows from. Never lent out, so nothing can change or move it while this lives.
+    _bytes: SharedBytes,
+}
+
+// SAFETY: `slice` is a shared borrow of `_bytes`, which is Send and Sync.
+unsafe impl Send for SharedSlice {}
+unsafe impl Sync for SharedSlice {}
+
+impl SharedSlice {
+    pub(crate) fn new(bytes: SharedBytes) -> Self {
+        Self {
+            slice: (*bytes).as_ref(),
+            _bytes: bytes,
+        }
+    }
+
+    pub(crate) fn get(&self) -> &[u8] {
+        // SAFETY: the borrow `as_ref` returned lasts as long as `_bytes` does.
+        unsafe { &*self.slice }
+    }
+}
 
 enum Storage {
     Owned(Vec<u8>),
-    Shared(SharedBytes),
+    Shared(SharedSlice),
 }
 
 // A safe wrapper around the flatbuffer data.
@@ -113,8 +138,8 @@ impl VerifiedFlatbufferMemory {
 
     // Reads `range` of `bytes` in place, or from a copy when it isn't aligned (invariant 2).
     // `range` must be within `bytes`, and the caller must already know it satisfies invariant 1.
-    pub(crate) fn from_shared_unchecked(bytes: SharedBytes, range: std::ops::Range<usize>) -> Self {
-        let data = &(*bytes).as_ref()[range.clone()];
+    pub(crate) fn from_shared_unchecked(bytes: SharedSlice, range: std::ops::Range<usize>) -> Self {
+        let data = &bytes.get()[range.clone()];
         if !(data.as_ptr() as usize).is_multiple_of(MIN_ALIGNMENT) {
             return Self::from_raw_unchecked(data);
         }
@@ -132,7 +157,7 @@ impl VerifiedFlatbufferMemory {
     pub fn data(&self) -> &[u8] {
         let bytes: &[u8] = match &self.raw_data {
             Storage::Owned(bytes) => bytes,
-            Storage::Shared(bytes) => (**bytes).as_ref(),
+            Storage::Shared(bytes) => bytes.get(),
         };
         &bytes[self.start..self.end]
     }

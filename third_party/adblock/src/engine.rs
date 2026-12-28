@@ -11,7 +11,7 @@ use crate::filters::fb_network_builder::{NetworkFilterDebugData, NetworkRulesBui
 use crate::filters::filter_data_context::{FilterDataContext, FilterDataContextRef};
 use crate::filters::flatbuffer_generated::fb;
 use crate::flatbuffers::containers::flat_serialize::{FlatBuilder, FlatSerialize};
-use crate::flatbuffers::unsafe_tools::VerifiedFlatbufferMemory;
+use crate::flatbuffers::unsafe_tools::{SharedSlice, VerifiedFlatbufferMemory};
 use crate::lists::{FilterSet, ParseOptions, ParsedLine, parse_filter};
 use crate::regex_manager::RegexManagerDiscardPolicy;
 use crate::request::Request;
@@ -475,14 +475,15 @@ impl Engine {
         bytes: SharedBytes,
         range: std::ops::Range<usize>,
     ) -> Result<(), DeserializationError> {
-        let serialized = (*bytes)
-            .as_ref()
+        let bytes = SharedSlice::new(bytes);
+        let serialized = bytes
+            .get()
             .get(range.clone())
             .ok_or(DeserializationError::BadHeader)?;
-        let payload = deserialize_dat_file(serialized)?;
+        let crate_version_matches = deserialize_dat_file(serialized)?.crate_version_matches;
         let data = range.start + HEADER_PREFIX_LENGTH..range.end;
-        let memory = VerifiedFlatbufferMemory::from_shared_unchecked(bytes.clone(), data);
-        let memory = if payload.crate_version_matches {
+        let memory = VerifiedFlatbufferMemory::from_shared_unchecked(bytes, data);
+        let memory = if crate_version_matches {
             memory
         } else {
             memory
