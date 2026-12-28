@@ -3,6 +3,7 @@
 // site traffic. Site numbers count events, never inferred unique visitors.
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
+import { downloads } from "./lib/release-downloads.mjs";
 import { d1 } from "./telemetry-env.mjs";
 const REPO = "krishkalaria12/bay";
 
@@ -25,16 +26,15 @@ const attempt = async (name, fn) => {
 
 const github = attempt("github", async () => {
   const [repo, releases] = await Promise.all([gh(`repos/${REPO}`), gh(`repos/${REPO}/releases?per_page=100`)]);
-  const count = (release, ext) => release.assets.find((a) => a.name.endsWith(ext))?.download_count ?? 0;
-  const latest = releases.find((r) => !r.draft && !r.prerelease);
+  const latest = releases.find((r) => !r.draft && !r.prerelease && /^v\d+\.\d+\.\d+$/.test(r.tag_name));
 
   return {
     stars: repo.stargazers_count,
     forks: repo.forks_count,
     openIssues: repo.open_issues_count,
-    dmg: releases.reduce((sum, r) => sum + count(r, ".dmg"), 0),
-    zips: releases.reduce((sum, r) => sum + count(r, ".zip"), 0),
-    latest: latest && { version: latest.tag_name.replace(/^v/, ""), dmg: count(latest, ".dmg"), published: latest.published_at },
+    dmg: releases.reduce((sum, r) => sum + downloads(r, ".dmg"), 0),
+    zips: releases.reduce((sum, r) => sum + downloads(r, ".zip"), 0),
+    latest: latest && { version: latest.tag_name.replace(/^v/, ""), dmg: downloads(latest, ".dmg"), published: latest.published_at },
   };
 });
 
