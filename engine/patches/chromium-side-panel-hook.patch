@@ -28,12 +28,11 @@ index 10ca06c60..aa5b6f281 100644
    if (!browser_window) {
      return;
    }
-@@ -88,6 +100,13 @@ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
+@@ -88,6 +100,12 @@ void ToggleExtensionSidePanel(BrowserWindowInterface* browser_window,
  void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
                                    content::WebContents* web_contents,
                                    const ExtensionId& extension_id) {
 +#if BUILDFLAG(ENABLE_CEF)
-+  // The CEF client may draw extension side panels itself.
 +  if (cef::HandleExtensionSidePanel(&browser_window, web_contents, extension_id,
 +                                    /*open=*/true)) {
 +    return;
@@ -42,12 +41,11 @@ index 10ca06c60..aa5b6f281 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    auto* organizer_controller =
        organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-@@ -172,6 +191,13 @@ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
+@@ -172,6 +190,12 @@ void OpenGlobalExtensionSidePanel(BrowserWindowInterface& browser_window,
  void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
                                        content::WebContents& web_contents,
                                        const ExtensionId& extension_id) {
 +#if BUILDFLAG(ENABLE_CEF)
-+  // The CEF client may draw extension side panels itself.
 +  if (cef::HandleExtensionSidePanel(&browser_window, &web_contents, extension_id,
 +                                    /*open=*/true)) {
 +    return;
@@ -56,12 +54,11 @@ index 10ca06c60..aa5b6f281 100644
  #if BUILDFLAG(ENABLE_EXTENSIONS)
    auto* organizer_controller =
        organizer_panel::IsShowExtensionsSidePanelUiInOrganizerPanelEnabled()
-@@ -210,6 +236,13 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
+@@ -210,6 +234,12 @@ void OpenContextualExtensionSidePanel(BrowserWindowInterface& browser_window,
  // Declared in extension_side_panel_utils.h
  void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
                                     const ExtensionId& extension_id) {
 +#if BUILDFLAG(ENABLE_CEF)
-+  // The CEF client may draw extension side panels itself.
 +  if (cef::HandleExtensionSidePanel(browser_window, nullptr, extension_id,
 +                                    /*open=*/false)) {
 +    return;
@@ -70,12 +67,11 @@ index 10ca06c60..aa5b6f281 100644
    if (!browser_window) {
      return;
    }
-@@ -258,6 +291,13 @@ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
+@@ -258,6 +288,12 @@ void CloseGlobalExtensionSidePanel(BrowserWindowInterface* browser_window,
  void CloseContextualExtensionSidePanel(BrowserWindowInterface* browser_window,
                                         content::WebContents* web_contents,
                                         const ExtensionId& extension_id) {
 +#if BUILDFLAG(ENABLE_CEF)
-+  // The CEF client may draw extension side panels itself.
 +  if (cef::HandleExtensionSidePanel(browser_window, web_contents, extension_id,
 +                                    /*open=*/false)) {
 +    return;
