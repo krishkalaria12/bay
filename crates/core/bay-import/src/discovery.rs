@@ -26,10 +26,6 @@ pub struct DiscoveryOptions<'a> {
     pub arc_sidebar: Option<&'a Path>,
 }
 
-fn file(path: &Path) -> bool {
-    path.is_file()
-}
-
 /// `path` inside `root` (both canonical), and not `root` itself.
 fn inside(root: &Path, path: &Path) -> bool {
     path != root && path.starts_with(root)
@@ -56,7 +52,7 @@ fn string<'a>(value: &'a Value, key: &str) -> &'a str {
 
 /// What a profile has to import.
 pub fn available(profile: &Path, firefox: bool, chromium_cookies: bool) -> Value {
-    let has = |names: &[&str]| names.iter().any(|name| file(&profile.join(name)));
+    let has = |names: &[&str]| names.iter().any(|name| profile.join(name).is_file());
     let mut kinds = Vec::new();
     let mut add = |kind: &str, present: bool| {
         if present {
@@ -96,7 +92,7 @@ fn chromium_profile(path: &Path) -> bool {
         "Web Data",
     ]
     .iter()
-    .any(|name| file(&path.join(name)))
+    .any(|name| path.join(name).is_file())
 }
 
 /// An SkColor (ARGB) as `#RRGGBB`; opaque black is Chromium's "no colour".
