@@ -47,7 +47,8 @@ pub fn render_png(doc: &Easel, window: &Window) -> Option<(Vec<u8>, u32, u32)> {
 }
 
 fn downloads() -> Result<PathBuf, String> {
-    crate::library::downloads_dir().ok_or_else(|| "Bay couldn’t write to Downloads.".to_owned())
+    bay_platform::files::downloads_dir()
+        .ok_or_else(|| "Bay couldn’t write to Downloads.".to_owned())
 }
 
 /// Export PNG: the picture in Downloads, named for the Easel (writeEaselPNG); its path.

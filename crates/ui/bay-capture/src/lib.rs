@@ -13,7 +13,7 @@ mod probe;
 mod quote;
 
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 
 use bay_platform::capture as engine;
 use bay_runtime::capture::portrait::{PORTRAIT_SCALE, portrait_colors};
@@ -478,16 +478,14 @@ pub fn follow(pages: &dyn CapturePages, cx: &mut App) {
 
 // MARK: The picture
 
-/// Where copies saved to Downloads go: `BAY_DOWNLOADS_DIR`, else ~/Downloads.
-fn downloads_dir() -> Option<PathBuf> {
-    std::env::var_os("BAY_DOWNLOADS_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join("Downloads")))
-}
-
 /// A copy in Downloads named `name` (numbered when that's taken): its path (saveImage).
 fn save_to_downloads(path: &str, name: &str) -> Option<String> {
-    let target = available_path(&downloads_dir()?, name, "png", Path::exists);
+    let target = available_path(
+        &bay_platform::files::downloads_dir()?,
+        name,
+        "png",
+        Path::exists,
+    );
     std::fs::copy(path, &target).ok()?;
     Some(target.to_string_lossy().into_owned())
 }
@@ -881,14 +879,23 @@ fn framed(
         return failed_to_paint(cx, &window);
     };
     let name = document.name(CaptureKind::Portrait);
-    let clipboard = framed.clone();
-    copy_to_clipboard(&framed.path, None, move |_| {
-        drop(clipboard);
-    });
     let source = document.source(None);
     keep_in_library(pages, tab_id, &framed, &name, source, cx);
     let saved = save_to_downloads(&framed.path, &name);
-    saved_toast(cx, &window, saved, "Copied Portrait Capture");
+    let path = framed.path.clone();
+    bay_platform::answer(
+        cx,
+        |done| copy_to_clipboard(&path, None, done),
+        move |copied, cx| {
+            drop(framed);
+            let title = if copied {
+                "Copied Portrait Capture"
+            } else {
+                "Saved Portrait Capture"
+            };
+            saved_toast(cx, &window, saved, title);
+        },
+    );
 }
 
 /// Mark Up opened or left.

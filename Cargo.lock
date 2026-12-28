@@ -1250,6 +1250,7 @@ dependencies = [
  "bay-theme",
  "bay-widgets",
  "core-foundation-sys",
+ "dirs",
  "futures",
  "futures-channel",
  "futures-core",

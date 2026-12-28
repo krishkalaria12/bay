@@ -7,6 +7,15 @@ use bay_runtime::library::screenshots::Shot;
 
 pub use bay_engine::host::FileAction;
 
+/// The system Downloads folder, including redirected Windows folders and XDG user directories.
+pub fn downloads_dir() -> Option<std::path::PathBuf> {
+    std::env::var_os("BAY_DOWNLOADS_DIR")
+        .filter(|path| !path.is_empty())
+        .map(std::path::PathBuf::from)
+        .or_else(dirs::download_dir)
+        .or_else(|| dirs::home_dir().map(|home| home.join("Downloads")))
+}
+
 /// Accepts files from the captured window's trusted native drop record.
 #[cfg(target_os = "macos")]
 pub fn accept_drop(
