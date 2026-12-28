@@ -1276,3 +1276,16 @@ fn invalid_reports_leave_navigation_and_native_ids_intact() {
     assert_eq!(pages.facts(&tab).browser_id, 4);
     assert_eq!(pages.facts(&tab).chrome_tab, 47);
 }
+
+#[test]
+fn a_failed_mount_retries_creation_on_navigation() {
+    let mut b = browser();
+    let (w, tab) = window(&mut b, "https://a.com");
+    let mut pages = Pages::default();
+    assert_eq!(created(&pages.plan(&b, false, &|_| true)).len(), 1);
+    pages.mount_failed(&tab);
+    assert_eq!(pages.window_of(&tab), None);
+    b.navigate(&tab, "https://b.com", true);
+    let ops = pages.plan(&b, false, &|_| true);
+    assert_eq!(created(&ops), [(w, Some("https://b.com".into()))]);
+}

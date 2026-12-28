@@ -203,6 +203,12 @@ impl Pages {
         !self.battery_saver_active && self.swiping.contains(window_id)
     }
 
+    /// Roll back a planned creation when the host couldn't attach the view.
+    pub fn mount_failed(&mut self, tab: &str) {
+        self.mounted.remove(tab);
+        self.background.remove(tab);
+    }
+
     /// The window a tab's view is in.
     pub fn window_of(&self, tab_id: &str) -> Option<&str> {
         self.mounted.get(tab_id).map(|m| m.window_id.as_str())

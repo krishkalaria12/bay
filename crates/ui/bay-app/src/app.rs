@@ -1644,13 +1644,7 @@ impl Shell {
         }
     }
 
-    fn create_page_in_window(
-        &mut self,
-        spec: PageSpec,
-        window: &mut gpui::Window,
-        private_moves: &[host::adoption::PrivateMove],
-        cx: &mut Context<Self>,
-    ) {
+    fn prepare_page(&mut self, spec: &PageSpec, private_move: bool) -> Option<(u64, PageView)> {
         let token = self.next_token;
         self.next_token += 1;
         if host::capabilities::CURRENT.webkit_pages {
@@ -1665,61 +1659,70 @@ impl Shell {
             &spec.tab_id,
             spec.peek_links,
         );
-        let Some(page) = page else {
-            eprintln!("bay: the engine made no page for {}", spec.tab_id);
-            let tab = spec.tab_id;
-            let shell = cx.entity();
-            cx.defer(move |cx| {
-                shell.update(cx, |s, cx| {
-                    if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
-                        host::release_page_offer(&offer);
-                        s.changed(cx);
-                    }
-                });
-            });
-            return;
-        };
+        let page = page?;
         host::recover_failed_page_mount(
             &page,
-            private_moves.iter().any(|m| m.tab == spec.tab_id)
-                || self.pending_offers.contains(&spec.tab_id),
+            private_move || self.pending_offers.contains(&spec.tab_id),
         );
+        Some((token, page))
+    }
+
+    fn register_page(&mut self, spec: PageSpec, token: u64, page: PageView, native: NativeView) {
+        page.set_warm(spec.warm);
+        self.tokens.insert(token, spec.tab_id.clone());
+        self.live.insert(
+            spec.tab_id,
+            Live {
+                page,
+                native,
+                token,
+                sleep_epoch: 0,
+                sleep_reason: None,
+                observer_epoch: None,
+                interactions: Default::default(),
+                markdown_epoch: None,
+                recovery: Default::default(),
+                document: Default::default(),
+                warm: spec.warm,
+                last_visible: std::cell::Cell::new(None),
+                parked_preview: std::cell::Cell::new(false),
+                last_swipe: std::cell::Cell::new(None),
+            },
+        );
+    }
+
+    fn mount_failed(&mut self, tab: String, cx: &mut Context<Self>) {
+        self.pages.mount_failed(&tab);
+        let shell = cx.entity();
+        cx.defer(move |cx| {
+            shell.update(cx, |s, cx| {
+                if !s.live.contains_key(&tab)
+                    && let Some(offer) = s.pending_offers.reject(&mut s.store, &tab)
+                {
+                    host::release_page_offer(&offer);
+                    s.changed(cx);
+                }
+            });
+        });
+    }
+
+    fn create_page_in_window(
+        &mut self,
+        spec: PageSpec,
+        window: &mut gpui::Window,
+        private_moves: &[host::adoption::PrivateMove],
+        cx: &mut Context<Self>,
+    ) {
+        let private_move = private_moves.iter().any(|m| m.tab == spec.tab_id);
+        let Some((token, page)) = self.prepare_page(&spec, private_move) else {
+            eprintln!("bay: the engine made no page for {}", spec.tab_id);
+            return self.mount_failed(spec.tab_id, cx);
+        };
         match host::attach_page(&page, window, cx) {
-            Ok(native) => {
-                page.set_warm(spec.warm);
-                self.tokens.insert(token, spec.tab_id.clone());
-                self.live.insert(
-                    spec.tab_id,
-                    Live {
-                        page,
-                        native,
-                        token,
-                        sleep_epoch: 0,
-                        sleep_reason: None,
-                        observer_epoch: None,
-                        interactions: Default::default(),
-                        markdown_epoch: None,
-                        recovery: Default::default(),
-                        document: Default::default(),
-                        warm: spec.warm,
-                        last_visible: std::cell::Cell::new(None),
-                        parked_preview: std::cell::Cell::new(false),
-                        last_swipe: std::cell::Cell::new(None),
-                    },
-                );
-            }
+            Ok(native) => self.register_page(spec, token, page, native),
             Err(error) => {
                 eprintln!("bay: the page view can't be shown: {error:#}");
-                let tab = spec.tab_id;
-                let shell = cx.entity();
-                cx.defer(move |cx| {
-                    shell.update(cx, |s, cx| {
-                        if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
-                            host::release_page_offer(&offer);
-                            s.changed(cx);
-                        }
-                    });
-                });
+                self.mount_failed(spec.tab_id, cx);
             }
         }
     }
@@ -1789,90 +1792,20 @@ impl Shell {
                 "bay: no window {} for the page of {}",
                 spec.window_id, spec.tab_id
             );
-            return;
+            return self.mount_failed(spec.tab_id, cx);
         };
-        let token = self.next_token;
-        self.next_token += 1;
-        if host::capabilities::CURRENT.webkit_pages {
-            self.store.keep_engine(&spec.tab_id, &spec.engine);
-        }
-        let page = PageView::new(
-            token,
-            host::capabilities::CURRENT.webkit_pages && spec.engine == bay_state::store::WEBKIT,
-            &spec.profile,
-            spec.url.as_deref(),
-            spec.adopt_id.as_deref(),
-            &spec.tab_id,
-            spec.peek_links,
-        );
-        let Some(page) = page else {
+        let handle = open.handle;
+        let private_move = open.private_moves.iter().any(|m| m.tab == spec.tab_id);
+        let Some((token, page)) = self.prepare_page(&spec, private_move) else {
             eprintln!("bay: the engine made no page for {}", spec.tab_id);
-            let tab = spec.tab_id;
-            let shell = cx.entity();
-            cx.defer(move |cx| {
-                shell.update(cx, |s, cx| {
-                    if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
-                        host::release_page_offer(&offer);
-                        s.changed(cx);
-                    }
-                });
-            });
-            return;
+            return self.mount_failed(spec.tab_id, cx);
         };
-        host::recover_failed_page_mount(
-            &page,
-            open.private_moves.iter().any(|m| m.tab == spec.tab_id)
-                || self.pending_offers.contains(&spec.tab_id),
-        );
-        let native = open
-            .handle
-            .update(cx, |_, window, cx| host::attach_page(&page, window, cx));
-        let attached = match native {
-            Ok(Ok(native)) => {
-                page.set_warm(spec.warm);
-                self.tokens.insert(token, spec.tab_id.clone());
-                self.live.insert(
-                    spec.tab_id.clone(),
-                    Live {
-                        page,
-                        native,
-                        token,
-                        sleep_epoch: 0,
-                        sleep_reason: None,
-                        observer_epoch: None,
-                        interactions: Default::default(),
-                        markdown_epoch: None,
-                        recovery: Default::default(),
-                        document: Default::default(),
-                        warm: spec.warm,
-                        last_visible: std::cell::Cell::new(None),
-                        parked_preview: std::cell::Cell::new(false),
-                        last_swipe: std::cell::Cell::new(None),
-                    },
-                );
-                true
-            }
-            Ok(Err(error)) => {
-                eprintln!("bay: the page view can't be shown: {error:#}");
-                false
-            }
-            Err(error) => {
-                eprintln!("bay: the page's window is gone: {error:#}");
-                false
-            }
-        };
-        if !attached {
-            let tab = spec.tab_id;
-            let shell = cx.entity();
-            cx.defer(move |cx| {
-                shell.update(cx, |s, cx| {
-                    if let Some(offer) = s.pending_offers.reject(&mut s.store, &tab) {
-                        host::release_page_offer(&offer);
-                        s.changed(cx);
-                    }
-                });
-            });
+        match handle.update(cx, |_, window, cx| host::attach_page(&page, window, cx)) {
+            Ok(Ok(native)) => return self.register_page(spec, token, page, native),
+            Ok(Err(error)) => eprintln!("bay: the page view can't be shown: {error:#}"),
+            Err(error) => eprintln!("bay: the page's window is gone: {error:#}"),
         }
+        self.mount_failed(spec.tab_id, cx);
     }
 
     /// What the store asks of the app itself (store Effect): the new tab panel an address opens; the rest wait for
