@@ -44,18 +44,20 @@ mod chromium {
         });
     }
 
-    /// Clears Chromium's data of these kinds since `since` (ms; None: all time). There is no second engine here.
+    /// Clears Chromium's data of these kinds since `since` (ms; None: all time); `done` gets the kinds that couldn't
+    /// be cleared. There is no second engine here.
     pub fn clear_browsing_data(
         profile: &str,
         types: &[&str],
         since: Option<f64>,
-        done: impl FnOnce(bool) + 'static,
+        done: impl FnOnce(Vec<String>) + 'static,
     ) {
+        let all: Vec<String> = types.iter().map(|kind| (*kind).to_owned()).collect();
         host::call(
             "BayCEF",
             "clearBrowsingData",
             &json!([profile, types, since]),
-            move |answer| done(answer.is_ok()),
+            move |answer| done(if answer.is_ok() { Vec::new() } else { all }),
         );
     }
 

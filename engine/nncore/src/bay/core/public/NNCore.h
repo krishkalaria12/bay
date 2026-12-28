@@ -348,10 +348,10 @@ NNCORE_EXPORT
 - (nullable NSNumber*)boolPreference:(NSString*)name;
 - (void)setBoolPreference:(NSString*)name value:(BOOL)value;
 // Chrome's BrowsingDataRemover: types "history" | "siteData" | "cache" | "downloads", from
-// `since` (nil: all time) to now.
+// `since` (nil: all time) to now. `completion` gets the types that couldn't be cleared.
 - (void)clearBrowsingData:(NSArray<NSString*>*)types
                     since:(nullable NSDate*)since
-               completion:(nullable void (^)(void))completion;
+                 whenDone:(void (^)(NSArray<NSString*>* failed))completion;
 // Chrome's password store, for checks: [{origin, username, passwordLength, blocked (a site
 // set to never save), federation}]
 - (void)fetchSavedLogins:(void (^)(NSArray<NSDictionary<NSString*, id>*>* logins))completion;

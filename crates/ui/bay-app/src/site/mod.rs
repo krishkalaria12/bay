@@ -499,8 +499,8 @@ fn clear_cookies_and_cache(shell: &Entity<Shell>, tab_id: &str, confirmed: bool,
         return;
     }
     let (cleared, cache) = futures::channel::oneshot::channel::<bool>();
-    crate::platform::privacy::clear_browsing_data(&profile, &["cache"], None, move |done| {
-        let _ = cleared.send(done);
+    crate::platform::privacy::clear_browsing_data(&profile, &["cache"], None, move |failed| {
+        let _ = cleared.send(failed.is_empty());
     });
     let (shell2, id) = (shell.clone(), tab_id.to_owned());
     let args = json!({ "origin": origin });

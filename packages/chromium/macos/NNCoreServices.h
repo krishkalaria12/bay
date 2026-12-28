@@ -46,7 +46,7 @@ typedef void (^NNCoreResult)(NSDictionary<NSString *, id> *result);
 + (void)components:(void (^)(NSArray *components))completion NS_SWIFT_NAME(components(_:));
 
 // Browsing data (nn_browsing_data_clear and Chrome's remover).
-+ (void)clearBrowsingData:(NSString *)profile types:(NSArray<NSString *> *)types since:(double)sinceMs completion:(void (^)(void))completion
++ (void)clearBrowsingData:(NSString *)profile types:(NSArray<NSString *> *)types since:(double)sinceMs completion:(void (^)(NSArray<NSString *> *failed))completion
     NS_SWIFT_NAME(clearBrowsingData(profile:types:since:completion:));
 
 @end

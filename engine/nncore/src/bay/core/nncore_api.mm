@@ -333,22 +333,46 @@ bool IsHostPreference(const std::string& name) {
   return false;
 }
 
+// The categories of Chrome's "Delete browsing data" dialog (as CEF's ClearBrowsingData).
+uint64_t BrowsingDataMask(NSString* type) {
+  if ([type isEqualToString:@"history"]) {
+    return chrome_browsing_data_remover::DATA_TYPE_HISTORY;
+  }
+  if ([type isEqualToString:@"siteData"]) {
+    return chrome_browsing_data_remover::DATA_TYPE_SITE_DATA;
+  }
+  if ([type isEqualToString:@"cache"]) {
+    return content::BrowsingDataRemover::DATA_TYPE_CACHE;
+  }
+  if ([type isEqualToString:@"downloads"]) {
+    return content::BrowsingDataRemover::DATA_TYPE_DOWNLOADS;
+  }
+  return 0;
+}
+
 // One BrowsingDataRemover task; deletes itself when it reports.
 class BrowsingDataDone : public content::BrowsingDataRemover::Observer {
  public:
-  BrowsingDataDone(content::BrowsingDataRemover* remover, void (^completion)(void))
-      : completion_(completion) {
+  BrowsingDataDone(content::BrowsingDataRemover* remover,
+                   NSArray<NSString*>* types,
+                   void (^completion)(NSArray<NSString*>*))
+      : types_(types), completion_(completion) {
     observation_.Observe(remover);
   }
   void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
-    if (completion_) {
-      completion_();
+    NSMutableArray<NSString*>* failed = [NSMutableArray array];
+    for (NSString* type in types_) {
+      if (BrowsingDataMask(type) & failed_data_types) {
+        [failed addObject:type];
+      }
     }
+    completion_(failed);
     delete this;
   }
 
  private:
-  void (^completion_)(void);
+  NSArray<NSString*>* types_;
+  void (^completion_)(NSArray<NSString*>*);
   base::ScopedObservation<content::BrowsingDataRemover,
                           content::BrowsingDataRemover::Observer>
       observation_{this};
@@ -1362,24 +1386,13 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 
 - (void)clearBrowsingData:(NSArray<NSString*>*)types
                     since:(NSDate*)since
-               completion:(void (^)(void))completion {
-  // The categories of Chrome's "Delete browsing data" dialog (as CEF's ClearBrowsingData).
+                 whenDone:(void (^)(NSArray<NSString*>*))completion {
   uint64_t mask = 0;
   for (NSString* type in types) {
-    if ([type isEqualToString:@"history"]) {
-      mask |= chrome_browsing_data_remover::DATA_TYPE_HISTORY;
-    } else if ([type isEqualToString:@"siteData"]) {
-      mask |= chrome_browsing_data_remover::DATA_TYPE_SITE_DATA;
-    } else if ([type isEqualToString:@"cache"]) {
-      mask |= content::BrowsingDataRemover::DATA_TYPE_CACHE;
-    } else if ([type isEqualToString:@"downloads"]) {
-      mask |= content::BrowsingDataRemover::DATA_TYPE_DOWNLOADS;
-    }
+    mask |= BrowsingDataMask(type);
   }
   if (!_profile || !mask) {
-    if (completion) {
-      completion();
-    }
+    completion(_profile ? @[] : types);
     return;
   }
   content::BrowsingDataRemover* remover = _profile->GetBrowsingDataRemover();
@@ -1388,7 +1401,7 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
             : base::Time();
   remover->RemoveAndReply(begin, base::Time::Max(), mask,
                           content::BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB,
-                          new BrowsingDataDone(remover, completion));
+                          new BrowsingDataDone(remover, types, completion));
 }
 
 - (void)watchCastRoutes {

@@ -29,8 +29,8 @@ pub struct ClearData {
     history: bool,
     site_data: bool,
     busy: bool,
-    /// The engine couldn't clear its part.
-    failure: Option<&'static str>,
+    /// What to say when the engine couldn't clear all of its part.
+    failed: Option<String>,
 }
 
 impl EventEmitter<ClearDataDone> for ClearData {}
@@ -45,7 +45,7 @@ impl ClearData {
             history: true,
             site_data: true,
             busy: false,
-            failure: None,
+            failed: None,
         }
     }
 
@@ -69,21 +69,22 @@ impl ClearData {
             return self.close(cx);
         }
         self.busy = true;
-        self.failure = None;
-        let failure = clear_failed(self.history, self.site_data);
+        self.failed = None;
+        let history = self.history;
         let profile = self.host.store(cx).engine_profile(&space);
-        let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-        bay_platform::privacy::clear_browsing_data(&profile, &types, since, move |cleared| {
-            let _ = tx.send(cleared);
+        let (tx, rx) = futures::channel::oneshot::channel();
+        let all: Vec<String> = types.iter().map(|kind| (*kind).to_owned()).collect();
+        bay_platform::privacy::clear_browsing_data(&profile, &types, since, move |failed| {
+            let _ = tx.send(failed);
         });
         cx.spawn(async move |this, cx| {
-            let cleared = rx.await.unwrap_or(false);
+            let failed = rx.await.unwrap_or(all);
             let _ = this.update(cx, |this, cx| {
-                if cleared {
+                if failed.is_empty() {
                     return this.close(cx);
                 }
                 this.busy = false;
-                this.failure = Some(failure);
+                this.failed = Some(clear_failed(history, &failed));
                 cx.notify();
             });
         })
@@ -174,8 +175,8 @@ impl Render for ClearData {
             .detail(range)
             .detail(history)
             .detail(site_data);
-        if let Some(failure) = self.failure {
-            question = question.detail(text(TextRole::Support, r.problem, failure));
+        if let Some(failed) = &self.failed {
+            question = question.detail(text(TextRole::Support, r.problem, failed.clone()));
         }
         let question = question
             .answer(

@@ -1246,13 +1246,14 @@ pub fn clear_browsing_data(
     profile: &str,
     types: &[&str],
     since: Option<f64>,
-    done: impl FnOnce(bool) + 'static,
+    done: impl FnOnce(Vec<String>) + 'static,
 ) {
+    let all: Vec<String> = types.iter().map(|kind| (*kind).to_owned()).collect();
     services::call(
         "BayCEF",
         "clearBrowsingData",
         &json!([profile, types, since]),
-        move |v| done(v.is_ok()),
+        move |v| done(if v.is_ok() { Vec::new() } else { all }),
     );
 }
 pub fn haptic(pattern: &str) {

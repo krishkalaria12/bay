@@ -1438,7 +1438,8 @@ extern "C" void bay_shell_page_history(void *page, void *context, void (*done)(v
 // A GET with no cookies or cache kept (an engine's suggestions): the body as text to `done` on the main thread, or NULL
 // when the request failed or didn't answer 2xx.
 // Clears the profile's data of `types` ("history", "siteData", "cache"; a JSON array) since `since_ms` (0: all time).
-// `done` runs on the main thread once the engine says it's done, with NULL when it has no such profile to clear.
+// `done` runs on the main thread once the engine says it's done, with the types it couldn't clear (a JSON array), or
+// NULL when it has no such profile to clear.
 extern "C" void bay_shell_clear_browsing_data(const char *profile, const char *types, double since_ms, void *context,
                                               void (*done)(void *, const char *)) {
   NSData *data = [Text(types) dataUsingEncoding:NSUTF8StringEncoding];
@@ -1446,13 +1447,13 @@ extern "C" void bay_shell_clear_browsing_data(const char *profile, const char *t
   if (![list isKindOfClass:NSArray.class]) list = @[];
   NSString *name = Text(profile);
   nncore_host::WithProfile(name, ^(NNCoreProfile *loaded) {
-    if (![loaded respondsToSelector:@selector(clearBrowsingData:since:completion:)]) return done(context, nullptr);
+    if (![loaded respondsToSelector:@selector(clearBrowsingData:since:whenDone:)]) return done(context, nullptr);
     [NNCoreServices clearBrowsingData:name
                                 types:list
                                 since:since_ms
-                           completion:^{
+                           completion:^(NSArray<NSString *> *failed) {
                              dispatch_async(dispatch_get_main_queue(), ^{
-                               done(context, "");
+                               done(context, Json(failed).UTF8String);
                              });
                            }];
   });

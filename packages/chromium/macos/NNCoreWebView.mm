@@ -2525,9 +2525,9 @@ static NSString *const kCoverPlayer = @R"JS(
       return completion(answer);
     }
     // The tab's actual profile, including off-the-record, rather than the service bridge's regular-profile alias.
-    [profile clearBrowsingData:@[@"cache"] since:nil completion:^{
+    [profile clearBrowsingData:@[@"cache"] since:nil whenDone:^(NSArray<NSString *> *failed) {
       NSMutableDictionary *answer = [result mutableCopy];
-      answer[@"cache"] = @YES;
+      answer[@"cache"] = @(failed.count == 0);
       completion(answer);
     }];
   }];
