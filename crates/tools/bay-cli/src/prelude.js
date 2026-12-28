@@ -886,7 +886,13 @@ class Element {
   }
 
   async focus() {
-    await this.tab.evaluate(`(() => { const el = ${this.ref}; if (el) el.focus(); })()`);
+    const focused = await this.tab.evaluate(`(() => {
+      const el = ${this.ref};
+      if (!el?.isConnected || el.matches(":disabled")) return false;
+      el.focus();
+      return el.isConnected && !el.matches(":disabled") && el.getRootNode().activeElement === el;
+    })()`);
+    if (!focused) throw new ElementNotFound(`couldn't focus ${this.selector}`);
   }
 
   async typeText(text) {
@@ -1007,7 +1013,17 @@ function selectorFor(options) {
 }
 
 function cssEscape(value) {
-  return value.replace(/[^a-zA-Z0-9_-]/g, (char) => `\\${char}`);
+  // QuickJS has no CSS global. Follow CSSOM's identifier serialization.
+  const text = String(value);
+  return Array.from(text, (char, index) => {
+    const code = char.codePointAt(0);
+    if (code === 0) return "\uFFFD";
+    if (code < 32 || code === 127 || (/[0-9]/.test(char) && (index === 0 || (index === 1 && text[0] === "-")))) {
+      return `\\${code.toString(16)} `;
+    }
+    if (char === "-" && text.length === 1) return "\\-";
+    return code >= 128 || /[a-zA-Z0-9_-]/.test(char) ? char : `\\${char}`;
+  }).join("");
 }
 
 function xpathLiteral(value) {

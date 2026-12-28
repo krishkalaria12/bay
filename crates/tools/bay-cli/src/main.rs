@@ -417,7 +417,13 @@ fn parallel_count(text: &str) -> Result<usize, String> {
 
 fn seconds(text: &str) -> Result<f64, String> {
     match text.parse::<f64>() {
-        Ok(seconds) if seconds.is_finite() && seconds >= 0.0 => Ok(seconds),
+        Ok(seconds)
+            if std::time::Duration::try_from_secs_f64(seconds).is_ok_and(|duration| {
+                std::time::Instant::now().checked_add(duration).is_some()
+            }) =>
+        {
+            Ok(seconds)
+        }
         _ => Err("must be a finite, nonnegative number".to_owned()),
     }
 }
@@ -1001,6 +1007,7 @@ mod tests {
             &["exec", "1", "2"],
             &["scripts", "new", "--match"],
             &["scripts", "test", "file.ts", "--wait", "NaN"],
+            &["scripts", "test", "file.ts", "--wait", "1e30"],
             &["scripts", "install", "file.ts", "--data-dir"],
             &["scripts", "list", "--data-dir"],
             &["skills", "install", "--target"],

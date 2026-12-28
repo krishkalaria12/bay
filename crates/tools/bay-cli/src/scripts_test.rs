@@ -739,12 +739,15 @@ async fn listen_expect(
     expression: Option<&str>,
     wait: f64,
 ) -> Result<Option<ExpectResult>, CdpFailure> {
-    let wait = wait.max(0.0);
-    let deadline = Instant::now() + Duration::from_secs_f64(wait);
+    let wait = Duration::try_from_secs_f64(wait)
+        .map_err(|_| CdpFailure::Cdp("Invalid wait duration.".into()))?;
+    let deadline = Instant::now()
+        .checked_add(wait)
+        .ok_or_else(|| CdpFailure::Cdp("Wait duration is too long.".into()))?;
 
     let Some(expression) = expression else {
-        if wait > 0.0 {
-            tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+        if !wait.is_zero() {
+            tokio::time::sleep(wait).await;
         }
 
         return Ok(None);
