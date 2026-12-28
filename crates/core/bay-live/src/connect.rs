@@ -316,35 +316,14 @@ pub fn google_auth_url(ep: &Endpoints, client_id: &str, verifier: &str, state: &
     )
 }
 
-fn decode(text: &str) -> String {
-    let bytes = text.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let escaped = (bytes[i] == b'%' && i + 2 < bytes.len())
-            .then(|| std::str::from_utf8(&bytes[i + 1..i + 3]).ok())
-            .flatten()
-            .and_then(|hex| u8::from_str_radix(hex, 16).ok());
-        match escaped {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
 /// A redirect's query: what the provider sent back (query).
 pub fn query_param(url: &str, name: &str) -> Option<String> {
     let search = url.split('#').next()?.split_once('?')?.1;
     search.split('&').find_map(|pair| {
-        let (k, v) = pair.split_once('=').unwrap_or((pair, ""));
-        (decode(&k.replace('+', " ")) == name).then(|| decode(&v.replace('+', " ")))
+        let (key, value) = url::form_urlencoded::parse(pair.as_bytes())
+            .next()
+            .unwrap_or_default();
+        (key == name).then(|| value.into_owned())
     })
 }
 
@@ -584,6 +563,10 @@ mod tests {
             .message,
             "access_denied"
         );
+        let malformed = format!("{GOOGLE_REDIRECT}?code=c&state=%+1");
+        assert!(read_redirect(&malformed, "s1").unwrap().is_err());
+        assert_eq!(query_param(&malformed, "state").as_deref(), Some("% 1"));
+        assert_eq!(query_param("?&=x", "").as_deref(), Some(""));
         assert_eq!(random(24).len(), 24);
         assert_ne!(random(24), random(24));
     }
