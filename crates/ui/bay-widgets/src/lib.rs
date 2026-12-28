@@ -34,7 +34,7 @@ pub use color_field::ColorField;
 pub use fade::{fade_text, fade_text_over};
 pub use icon::{Icon, SymbolPixels, draw_symbol, prewarm_symbols};
 pub use lifted::{Lifted, lifted};
-pub use list_layout::{Align, ListItem, ListLayout, OVERSCAN};
+pub use list_layout::{ListItem, ListLayout, OVERSCAN};
 #[cfg(not(target_os = "macos"))]
 pub use menu::install_menu_backend;
 pub use menu::{
