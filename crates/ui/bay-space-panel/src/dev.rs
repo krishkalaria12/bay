@@ -7,7 +7,7 @@ pub fn describe(panel: &Entity<SpacePanel>, cx: &App) -> Value {
     let panel = panel.read(cx);
     let bounds = panel.bounds.get();
     json!({"step":format!("{:?}",panel.step),"name":panel.name.read(cx).text(),"icon":panel.icon,"lookOnly":panel.look_only,
-        "back":panel.back,"closing":panel.closing,"stepVersion":panel.step_version,"shared":panel.shared,"take":panel.take,
+        "back":panel.back,"closing":panel.closing,"stepVersion":panel.step_version,"shared":panel.shared,"take":panel.take.is_some(),
         "look":{"color":panel.look.color,"theme":panel.look.theme,"followSite":panel.look.follow_site},
         "controls":bay_widgets::motion_probe::frames(),
         "bounds":[f32::from(bounds.origin.x),f32::from(bounds.origin.y),f32::from(bounds.size.width),f32::from(bounds.size.height)]})
@@ -29,7 +29,9 @@ pub fn run(request: &Value, panel: &Entity<SpacePanel>, window: &mut Window, cx:
             panel.name.update(cx, |field, cx| field.set_text(name, cx));
         }
         if let Some(take) = request["take"].as_bool() {
-            panel.take = take;
+            panel.take = take
+                .then(|| panel.host.store(cx).active_tab_id(&panel.window_id, None))
+                .flatten();
         }
         if let Some(shared) = request["shared"].as_bool() {
             panel.shared = shared;

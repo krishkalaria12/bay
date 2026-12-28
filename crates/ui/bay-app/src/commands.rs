@@ -925,7 +925,7 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             }
         }
         "moveTabToSpace" => {
-            if let (Some(t), Some(space)) = (&tab, arg.filter(|a| *a != "new")) {
+            if let (Some(t), Some(space)) = (&tab, arg) {
                 crate::prompts::move_tab_to_space(&t.id, space, &window_id, cx);
             }
         }
