@@ -17,8 +17,8 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
-#include "chrome/browser/bay/desktop/cast_dialogs.h"
-#include "chrome/browser/bay/desktop/device_choosers.h"
+#include "bay/core/nn_cast_dialogs.h"
+#include "bay/core/nn_device_choosers.h"
 #include "chrome/browser/bay/desktop/host_session.h"
 #include "chrome/browser/bay/desktop/install_prompts.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
@@ -544,18 +544,18 @@ bool BrowserServices::DispatchDialogAnswer(const std::string& method,
       invalid();
       return true;
     }
-    DeviceChoosers::Select(id->GetInt(), index->GetInt());
+    nncore::choosers::Select(id->GetInt(), index->GetInt());
   } else if (method == "cancelDeviceChooser") {
-    DeviceChoosers::Cancel(id->GetInt());
+    nncore::choosers::Cancel(id->GetInt());
   } else if (method == "refreshDeviceChooser") {
-    DeviceChoosers::Refresh(id->GetInt());
+    nncore::choosers::Refresh(id->GetInt());
   } else if (method == "openBluetoothSettings") {
-    DeviceChoosers::OpenSettings(id->GetInt());
+    nncore::choosers::OpenSettings(id->GetInt());
   } else if (method == "startCasting") {
     const auto* sink = Text(args, 1);
     const auto* mode = At(args, 2);
     if (!sink || !mode || !mode->is_int() ||
-        !CastDialogs::StartCasting(id->GetInt(), *sink, mode->GetInt())) {
+        !nncore::cast::StartCasting(id->GetInt(), *sink, mode->GetInt())) {
       invalid();
       return true;
     }
@@ -565,9 +565,9 @@ bool BrowserServices::DispatchDialogAnswer(const std::string& method,
       invalid();
       return true;
     }
-    CastDialogs::StopCasting(id->GetInt(), *route);
+    nncore::cast::StopCasting(id->GetInt(), *route);
   } else {
-    CastDialogs::Close(id->GetInt());
+    nncore::cast::Close(id->GetInt());
   }
   std::move(response).Run(Success());
   return true;

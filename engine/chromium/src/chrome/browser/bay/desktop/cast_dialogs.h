@@ -2,16 +2,11 @@
 #ifndef CHROME_BROWSER_BAY_DESKTOP_CAST_DIALOGS_H_
 #define CHROME_BROWSER_BAY_DESKTOP_CAST_DIALOGS_H_
 
-#include <string>
-
 #include "base/functional/callback.h"
 #include "base/values.h"
 
 namespace content {
 class WebContents;
-}
-namespace media_router {
-struct UIMediaSink;
 }
 
 namespace bay {
@@ -30,15 +25,6 @@ class CastDialogs {
   // Installs Chrome's hooks (chromium-chrome-dialogs-webui.patch). Later calls
   // replace the sink.
   static void Start(Sink sink);
-
-  // A dialog that has gone is ignored. |cast_mode| is a MediaCastMode bit (JS
-  // CastMode); anything else is refused.
-  static bool StartCasting(int id, const std::string& sink, int cast_mode);
-  static void StopCasting(int id, const std::string& route);
-  static void Close(int id);
-
-  // A sink of the JS CastDialog.
-  static base::DictValue DescribeSink(const media_router::UIMediaSink& sink);
 };
 
 }  // namespace bay

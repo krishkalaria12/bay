@@ -46,25 +46,4 @@ void CastDialogs::Start(Sink sink) {
   g_bay_cast_dialog = &HandleDialog;
 }
 
-// static
-bool CastDialogs::StartCasting(int id, const std::string& sink, int cast_mode) {
-  return nncore::cast::StartCasting(id, sink, cast_mode);
-}
-
-// static
-void CastDialogs::StopCasting(int id, const std::string& route) {
-  nncore::cast::StopCasting(id, route);
-}
-
-// static
-void CastDialogs::Close(int id) {
-  nncore::cast::Close(id);
-}
-
-// static
-base::DictValue CastDialogs::DescribeSink(
-    const media_router::UIMediaSink& sink) {
-  return nncore::cast::DescribeSink(sink);
-}
-
 }  // namespace bay
