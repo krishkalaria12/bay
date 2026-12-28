@@ -38,7 +38,6 @@ enum Job {
     /// Always Open <site> in…: a rule for the site, and the tab moves there.
     AlwaysOpenIn(String, String),
     Offer(String, OfferAnswer),
-    WebKit(webkit::Event),
 }
 
 #[derive(Default)]
@@ -99,7 +98,17 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (to, mut jobs) = mpsc::unbounded::<Job>();
     JOBS.with_borrow_mut(|slot| *slot = Some(to));
     if shell.read(cx).store.webkit_on() {
-        webkit::start(|event| send(Job::WebKit(event)));
+        let (events, mut incoming) = mpsc::unbounded();
+        webkit::start(move |event| {
+            let _ = events.unbounded_send(event);
+        });
+        let shell = shell.clone();
+        cx.spawn(async move |cx| {
+            while let Some(event) = incoming.next().await {
+                shell.update(cx, |s, cx| webkit_event(s, event, cx));
+            }
+        })
+        .detach();
     }
     let shell = shell.clone();
     cx.spawn(async move |cx| {
@@ -161,7 +170,6 @@ async fn run(shell: &Entity<Shell>, job: Job, cx: &mut AsyncApp) {
                 _ => {}
             }
         }
-        Job::WebKit(event) => shell.update(cx, |s, cx| webkit_event(s, event, cx)),
     }
 }
 
