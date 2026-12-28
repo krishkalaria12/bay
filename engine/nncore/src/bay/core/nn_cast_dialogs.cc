@@ -61,10 +61,13 @@ class Dialog : public media_router::CastDialogController::Observer {
   int id() const { return id_; }
 
   void Start() {
-    // Reports the current model right away (OnModelUpdated).
-    if (ui_) {
-      ui_->AddObserver(this);
+    // Closed before the app heard of it.
+    if (!ui_) {
+      Detach();
+      return Forget();
     }
+    // Reports the current model right away (OnModelUpdated).
+    ui_->AddObserver(this);
     announced_ = true;
     Notify();
   }
