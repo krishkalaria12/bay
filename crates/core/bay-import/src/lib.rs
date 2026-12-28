@@ -25,8 +25,8 @@ pub use failure::Failure;
 pub use firefox_logins::{firefox_logins, firefox_logins_from_json, firefox_master_key};
 pub use icons::chromium_icons;
 pub use readers::{
-    Cancel, HistoryOptions, chromium_bookmarks, chromium_time, firefox_bookmarks, history,
-    parse_netscape_bookmarks, parse_passwords_csv,
+    Cancel, FOLDERS_FLATTENED, HistoryOptions, chromium_bookmarks, chromium_time,
+    firefox_bookmarks, history, parse_netscape_bookmarks, parse_passwords_csv,
 };
 pub use secrets::{
     Opener, Plain, Secrets, Sink, Unlock, chromium_autofill, chromium_cookies, chromium_logins,

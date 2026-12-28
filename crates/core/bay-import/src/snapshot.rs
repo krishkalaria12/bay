@@ -3,6 +3,7 @@
 //! beside the original), the copy is checked against the original, and SQLite reads the private copy directly with
 //! memory-mapped read pragmas instead of duplicating the whole database into `:memory:`.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime};
 
@@ -57,8 +58,26 @@ impl Drop for Scratch {
 
 const SIDECARS: [&str; 2] = ["-wal", "-journal"];
 
-/// Copies `path` and its sidecars to `copy`; whether nothing changed meanwhile.
-fn copy_stable(path: &Path, copy: &Path) -> Result<bool> {
+/// Why a file that stayed as it was couldn't be copied.
+fn copy_failure(error: &std::io::Error) -> Failure {
+    if matches!(
+        error.kind(),
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded
+    ) {
+        Failure::new(
+            "diskFull",
+            "There isn’t enough disk space to read the other browser’s data",
+        )
+    } else {
+        Failure::new(
+            "unreadable",
+            "Couldn’t copy the source database. Close the browser and try again",
+        )
+    }
+}
+
+/// Copies `path` and its sidecars to `copy`. It fails when they changed meanwhile, or couldn't be copied.
+fn copy_stable(path: &Path, copy: &Path) -> Result<()> {
     let before =
         stamp(path).ok_or_else(|| Failure::new("notFound", "Source database is unavailable"))?;
     let sidecars: Vec<_> = SIDECARS
@@ -89,33 +108,27 @@ fn copy_stable(path: &Path, copy: &Path) -> Result<bool> {
         }
         Ok(())
     })();
-    if copied.is_err() {
-        return Ok(false);
-    }
-    Ok(stamp(path) == Some(before)
+    let unchanged = stamp(path) == Some(before)
         && SIDECARS
             .iter()
             .zip(&sidecars)
-            .all(|(suffix, sidecar)| stamp(&with_suffix(path, suffix)) == *sidecar))
+            .all(|(suffix, sidecar)| stamp(&with_suffix(path, suffix)) == *sidecar);
+    if !unchanged {
+        return Err(Failure::new(
+            "unreadable",
+            "The source database changed while copying. Close the browser and try again",
+        ));
+    }
+    copied.map_err(|error| copy_failure(&error))
 }
 
 impl Snapshot {
     pub fn open(path: &Path) -> Result<Self> {
         let scratch = Scratch::new()?;
         let copy = scratch.0.join("snapshot.sqlite");
-        let mut stable = false;
-        for _ in 0..3 {
-            if copy_stable(path, &copy)? {
-                stable = true;
-                break;
-            }
-        }
-        if !stable {
-            return Err(Failure::new(
-                "unreadable",
-                "The source database changed while copying. Close the browser and try again",
-            ));
-        }
+        copy_stable(path, &copy)
+            .or_else(|_| copy_stable(path, &copy))
+            .or_else(|_| copy_stable(path, &copy))?;
         let db = Connection::open_with_flags(
             &copy,
             OpenFlags::SQLITE_OPEN_READ_WRITE | OpenFlags::SQLITE_OPEN_NO_MUTEX,
@@ -239,5 +252,26 @@ pub fn named_blob(row: &rusqlite::Row<'_>, name: &str) -> Vec<u8> {
         Some(rusqlite::types::ValueRef::Blob(bytes))
         | Some(rusqlite::types::ValueRef::Text(bytes)) => bytes.to_vec(),
         _ => Vec::new(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_copy_that_fails_doesnt_blame_the_browser() {
+        let dir = tempfile::tempdir().unwrap();
+        let source = dir.path().join("History");
+        std::fs::write(&source, "data").unwrap();
+        copy_stable(&source, &dir.path().join("copy")).unwrap();
+        let failure = copy_stable(&source, &dir.path().join("missing/copy")).unwrap_err();
+        assert!(!failure.message.contains("changed"), "{failure}");
+        assert_eq!(
+            copy_failure(&ErrorKind::StorageFull.into()).code,
+            "diskFull"
+        );
+        let missing = copy_stable(&dir.path().join("none"), &dir.path().join("copy"));
+        assert_eq!(missing.unwrap_err().code, "notFound");
     }
 }

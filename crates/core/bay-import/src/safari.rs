@@ -590,6 +590,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                     }
                     recognised = true;
                     let mut parsed = crate::parse_netscape_bookmarks(&html);
+                    let flattened = parsed["flattened"] == true;
                     match out["bookmarks"]["children"].as_array_mut() {
                         Some(children) => children.extend(
                             parsed["children"]
@@ -598,6 +599,9 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                                 .unwrap_or_default(),
                         ),
                         None => out["bookmarks"] = parsed,
+                    }
+                    if flattened {
+                        warn(&mut out, "flattened", crate::FOLDERS_FLATTENED);
                     }
                 }
                 "csv" => {
@@ -615,7 +619,7 @@ fn parse_export(files: Vec<ExportFile<'_>>, cancel: Cancel<'_>) -> Result<(Value
                     }
                     recognised = true;
                 }
-                _ if memchr::memmem::find(&data, b"\"payment_cards\"").is_some() => {
+                _ if has_payment_cards(&data) => {
                     recognised = true;
                     let cards = payment_cards(&data);
                     data.zeroize();
@@ -817,6 +821,17 @@ fn sorted_history(rows: impl Iterator<Item = Value>) -> Vec<Value> {
             .unwrap_or(std::cmp::Ordering::Equal)
     });
     entries
+}
+
+/// Whether a JSON file is Safari's saved cards: it has their list at its top, and not only the words somewhere in it.
+fn has_payment_cards(data: &[u8]) -> bool {
+    #[derive(Deserialize)]
+    struct Cards {
+        #[serde(rename = "payment_cards")]
+        _list: serde::de::IgnoredAny,
+    }
+    memchr::memmem::find(data, b"\"payment_cards\"").is_some()
+        && serde_json::from_slice::<Cards>(data).is_ok()
 }
 
 /// PaymentCards.json: `{"payment_cards": [{card_number, card_name (its nickname), cardholder_name,
@@ -1066,6 +1081,20 @@ mod tests {
             assert_eq!(out["warnings"][0]["code"], "unreadableFile");
             assert!(!out.to_string().contains("secret"));
         }
+    }
+
+    #[test]
+    fn a_page_titled_payment_cards_stays_in_the_history() {
+        let stop = AtomicBool::new(false);
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(
+            dir.path().join("History.json"),
+            r#"{"metadata":{"data_type":"history"},"history":[{"url":"https://a.test/","title":"payment_cards","time_usec":1700000000000000,"visit_count":1}]}"#,
+        )
+        .unwrap();
+        let (out, sensitive) = load_export(dir.path(), Cancel(&stop)).unwrap();
+        assert_eq!(out["profiles"][0]["history"][0]["title"], "payment_cards");
+        assert!(sensitive.cards.is_empty());
     }
 
     fn export_zip(path: &Path, files: &[(&str, &[u8])]) {
