@@ -806,6 +806,25 @@ fn dropped_read_preserves_cached_base_for_retry_with_local_edits() {
 }
 
 #[test]
+fn an_edit_waiting_on_a_failed_read_still_reaches_chrome() {
+    let (mut b, space) = browser();
+    let profile = b.engine_profile(&space);
+    let mut chrome = Chrome::new(&profile);
+    let mut sync = BookmarkSync::default();
+    sync.start(&mut b, None);
+    chrome.run(&mut sync, &mut b, &profile);
+
+    let added = b.add_bookmark(&space, "https://a.example/", "A", None, None, None);
+    sync.changed(&profile);
+    assert!(matches!(sync.jobs(&b).as_slice(), [Job::Read { .. }]));
+    assert!(sync.read_done(&mut b, &profile, None).is_none());
+
+    chrome.run(&mut sync, &mut b, &profile);
+    assert!(chrome.tree.nodes.contains_key(&added));
+    same(&chrome, &b, &profile);
+}
+
+#[test]
 fn conflicting_rebase_with_many_local_additions_preserves_all_survivors() {
     let (mut b, space) = browser();
     let profile = b.engine_profile(&space);

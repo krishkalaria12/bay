@@ -1013,6 +1013,8 @@ impl BookmarkSync {
         let state = self.engines.entry(profile.to_owned()).or_default();
         let Some(fetched) = tree.and_then(|t| flat_from_engine(t, profile)) else {
             state.busy = false;
+            // Asked again: Chrome's change and the edits waiting on this read still have to meet.
+            state.need_read = true;
             return None;
         };
         let roots = root_ids_for(profile);
