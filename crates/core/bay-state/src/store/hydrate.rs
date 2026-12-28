@@ -1,5 +1,6 @@
 //! The saved session into the store and back (store/browserStore.ts `hydrate`, lib/persist.ts `sessionJson`).
 
+use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
 
 use indexmap::IndexMap;
@@ -15,6 +16,33 @@ use super::{Browser, DEFAULT_SPACE_ID, NewTab, Settings, TabLive, Ui};
 use crate::model::{BrowserWindow, Space, SpaceTheme, Tab};
 use crate::number::JsNumber;
 use crate::session::{SESSION_VERSION, Session};
+
+/// What of the store is saved, borrowed. Fields are in `Session`'s order.
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SessionRef<'a> {
+    version: u32,
+    spaces: &'a IndexMap<String, Space>,
+    space_order: &'a [String],
+    orphaned_profile_data: &'a [String],
+    settings: &'a serde_json::Map<String, serde_json::Value>,
+    windows: Vec<&'a BrowserWindow>,
+    window_order: Vec<&'a str>,
+    focused_window_id: Option<&'a str>,
+    tabs: Vec<Cow<'a, Tab>>,
+    tab_lists: IndexMap<&'a str, Vec<&'a str>>,
+    groups: Vec<&'a crate::model::TabGroup>,
+    pinned_folders: Vec<&'a crate::model::PinnedFolder>,
+    local_files: Vec<crate::model::LocalFilePin>,
+    splits: Vec<&'a crate::model::SplitView>,
+    closed_tabs: Vec<&'a crate::model::ClosedTab>,
+    closed_windows: Vec<&'a crate::model::ClosedWindow>,
+    closed_groups: Vec<&'a crate::model::ClosedGroup>,
+    deleted_groups: Vec<&'a crate::model::ClosedGroup>,
+    cleaned_tabs: Vec<&'a crate::model::ClosedTab>,
+    #[serde(flatten)]
+    extra: &'a crate::model::Extra,
+}
 
 /// The space a first launch has: Personal, in Bay's own colours.
 pub fn default_space() -> Space {
@@ -403,34 +431,8 @@ impl Browser {
         }
     }
 
-    /// Streams the session JSON directly into `writer` without deep-cloning tabs, windows, spaces or settings.
-    fn write_session_json<W: std::io::Write>(&self, writer: W) -> Result<(), serde_json::Error> {
-        use std::borrow::Cow;
-        #[derive(serde::Serialize)]
-        #[serde(rename_all = "camelCase")]
-        struct SessionRef<'a> {
-            version: u32,
-            spaces: &'a IndexMap<String, Space>,
-            space_order: &'a [String],
-            orphaned_profile_data: &'a [String],
-            settings: &'a serde_json::Map<String, serde_json::Value>,
-            windows: Vec<&'a BrowserWindow>,
-            window_order: Vec<&'a str>,
-            focused_window_id: Option<&'a str>,
-            tabs: Vec<Cow<'a, Tab>>,
-            tab_lists: IndexMap<&'a str, Vec<&'a str>>,
-            groups: Vec<&'a crate::model::TabGroup>,
-            pinned_folders: Vec<&'a crate::model::PinnedFolder>,
-            local_files: Vec<crate::model::LocalFilePin>,
-            splits: Vec<&'a crate::model::SplitView>,
-            closed_tabs: Vec<&'a crate::model::ClosedTab>,
-            closed_windows: Vec<&'a crate::model::ClosedWindow>,
-            closed_groups: Vec<&'a crate::model::ClosedGroup>,
-            deleted_groups: Vec<&'a crate::model::ClosedGroup>,
-            cleaned_tabs: Vec<&'a crate::model::ClosedTab>,
-            #[serde(flatten)]
-            extra: &'a crate::model::Extra,
-        }
+    /// The session to save: no private window, Little Bay or peek, nothing of a private window's.
+    fn session_ref(&self) -> SessionRef<'_> {
         let windows: Vec<&BrowserWindow> = self
             .windows
             .values()
@@ -467,7 +469,7 @@ impl Browser {
                 .into_values()
                 .collect()
         };
-        let session = SessionRef {
+        SessionRef {
             version: SESSION_VERSION,
             spaces: &self.spaces,
             space_order: &self.space_order,
@@ -502,7 +504,11 @@ impl Browser {
                 .values()
                 .filter(|g| public(&g.space_id))
                 .collect(),
-            pinned_folders: self.pinned_folders.values().collect(),
+            pinned_folders: self
+                .pinned_folders
+                .values()
+                .filter(|f| public(&f.space_id))
+                .collect(),
             local_files,
             splits: self
                 .splits
@@ -537,8 +543,12 @@ impl Browser {
             windows,
             tabs,
             extra: &self.extra,
-        };
-        serde_json::to_writer(writer, &session)
+        }
+    }
+
+    /// Streams the session JSON directly into `writer` without deep-cloning tabs, windows, spaces or settings.
+    fn write_session_json<W: std::io::Write>(&self, writer: W) -> Result<(), serde_json::Error> {
+        serde_json::to_writer(writer, &self.session_ref())
     }
 
     /// Serializes the session directly to JSON without cloning into an intermediate `Session`.
@@ -568,120 +578,41 @@ impl Browser {
         Ok(w.0.finish())
     }
 
-    /// The session to save: no private window, Little Bay or peek, nothing of a private window's.
+    /// The session to save, as `session_ref` picks it.
     pub fn to_session(&self) -> Session {
-        let windows: Vec<BrowserWindow> = self
-            .windows
-            .values()
-            .filter(|w| !w.incognito && !w.is_small())
-            .cloned()
-            .collect();
-        let kept: HashSet<&String> = windows.iter().map(|w| &w.id).collect();
-        let tabs: Vec<Tab> = self
-            .tabs
-            .values()
-            .filter(|t| {
-                !is_incognito_space(&t.space_id)
-                    && !self
-                        .windows
-                        .get(&t.window_id)
-                        .is_some_and(BrowserWindow::is_small)
-                    && t.peek_of.is_none()
-            })
-            .map(|t| {
-                let mut t = t.clone();
-                if !kept.contains(&t.window_id) {
-                    t.window_id = String::new();
-                }
-                t
-            })
-            .collect();
-        let saved: HashSet<&String> = tabs.iter().map(|t| &t.id).collect();
-        let public = |space: &str| !is_incognito_space(space);
+        fn cloned<T: Clone>(kept: Vec<&T>) -> Vec<T> {
+            kept.into_iter().cloned().collect()
+        }
+        let session = self.session_ref();
         Session {
-            version: SESSION_VERSION,
-            spaces: self.spaces.clone(),
-            space_order: self.space_order.clone(),
-            orphaned_profile_data: self.orphaned_profile_data.clone(),
-            settings: self.settings.0.clone(),
-            window_order: self
+            version: session.version,
+            spaces: session.spaces.clone(),
+            space_order: session.space_order.to_vec(),
+            orphaned_profile_data: session.orphaned_profile_data.to_vec(),
+            settings: session.settings.clone(),
+            windows: cloned(session.windows),
+            window_order: session
                 .window_order
-                .iter()
-                .filter(|id| kept.contains(id))
-                .cloned()
+                .into_iter()
+                .map(str::to_owned)
                 .collect(),
-            focused_window_id: self
-                .ui
-                .focus_order
-                .iter()
-                .find(|id| kept.contains(id))
-                .cloned(),
-            tab_lists: self
+            focused_window_id: session.focused_window_id.map(str::to_owned),
+            tabs: session.tabs.into_iter().map(Cow::into_owned).collect(),
+            tab_lists: session
                 .tab_lists
-                .iter()
-                .map(|(key, ids)| {
-                    (
-                        key.clone(),
-                        ids.iter()
-                            .filter(|id| saved.contains(id))
-                            .cloned()
-                            .collect::<Vec<_>>(),
-                    )
-                })
-                .filter(|(_, ids)| !ids.is_empty())
+                .into_iter()
+                .map(|(key, ids)| (key.to_owned(), ids.into_iter().map(str::to_owned).collect()))
                 .collect(),
-            groups: self
-                .groups
-                .values()
-                .filter(|g| public(&g.space_id))
-                .cloned()
-                .collect(),
-            pinned_folders: self.pinned_folders.values().cloned().collect(),
-            local_files: super::normalize_local_files(
-                self.local_files.values(),
-                Some(&self.spaces),
-            )
-            .into_values()
-            .collect(),
-            splits: self
-                .splits
-                .values()
-                .filter(|v| v.tab_ids.iter().all(|id| saved.contains(id)))
-                .cloned()
-                .collect(),
-            closed_tabs: self
-                .closed_tabs
-                .iter()
-                .filter(|c| public(&c.tab.space_id))
-                .cloned()
-                .collect(),
-            closed_windows: self
-                .closed_windows
-                .iter()
-                .filter(|c| c.tabs.iter().all(|t| public(&t.tab.space_id)))
-                .cloned()
-                .collect(),
-            closed_groups: self
-                .closed_groups
-                .iter()
-                .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
-                .cloned()
-                .collect(),
-            deleted_groups: self
-                .deleted_groups
-                .iter()
-                .filter(|c| c.tabs.iter().all(|t| public(&t.space_id)))
-                .cloned()
-                .collect(),
-            cleaned_tabs: self
-                .cleaned_tabs
-                .iter()
-                .filter(|c| public(&c.tab.space_id))
-                .cloned()
-                .collect(),
-            windows,
-            tabs,
-            extra: self.extra.clone(),
+            groups: cloned(session.groups),
+            pinned_folders: cloned(session.pinned_folders),
+            local_files: session.local_files,
+            splits: cloned(session.splits),
+            closed_tabs: cloned(session.closed_tabs),
+            closed_windows: cloned(session.closed_windows),
+            closed_groups: cloned(session.closed_groups),
+            deleted_groups: cloned(session.deleted_groups),
+            cleaned_tabs: cloned(session.cleaned_tabs),
+            extra: session.extra.clone(),
         }
     }
 }
