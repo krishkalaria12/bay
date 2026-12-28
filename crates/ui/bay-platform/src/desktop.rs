@@ -25,6 +25,8 @@ mod macos {
 
     use bay_engine::macos::shell::{self, LoginItem};
 
+    // Serialize publication only. Launch Services can block, so read it outside this lock.
+    static DEFAULT_GENERATION: std::sync::Mutex<u64> = std::sync::Mutex::new(0);
     static DEFAULT_BROWSER: AtomicBool = AtomicBool::new(false);
     static DEFAULT_BROWSER_FRESH: AtomicBool = AtomicBool::new(false);
     static LOGIN_ITEM: AtomicU8 = AtomicU8::new(0);
@@ -58,14 +60,22 @@ mod macos {
     fn refresh_stale_with(read_default: fn() -> bool, read_login: fn() -> LoginItem) -> bool {
         let mut changed = false;
         loop {
-            let need_default = !DEFAULT_BROWSER_FRESH.swap(true, Ordering::AcqRel);
+            let generation = {
+                let generation = DEFAULT_GENERATION
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                (!DEFAULT_BROWSER_FRESH.swap(true, Ordering::AcqRel)).then_some(*generation)
+            };
             let need_login = !LOGIN_ITEM_FRESH.swap(true, Ordering::AcqRel);
-            if !need_default && !need_login {
+            if generation.is_none() && !need_login {
                 break;
             }
-            if need_default {
+            if let Some(generation) = generation {
                 let next = read_default();
-                if DEFAULT_BROWSER.swap(next, Ordering::AcqRel) != next {
+                let current = DEFAULT_GENERATION
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner);
+                if generation == *current && DEFAULT_BROWSER.swap(next, Ordering::AcqRel) != next {
                     changed = true;
                 }
             }
@@ -130,10 +140,18 @@ mod macos {
         DEFAULT_BROWSER.load(Ordering::Acquire)
     }
 
+    fn publish_default(now: bool) {
+        let mut current = DEFAULT_GENERATION
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *current += 1;
+        DEFAULT_BROWSER.store(now, Ordering::Release);
+        DEFAULT_BROWSER_FRESH.store(true, Ordering::Release);
+    }
+
     pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
         shell::set_default_browser(move |now| {
-            DEFAULT_BROWSER.store(now, Ordering::Release);
-            DEFAULT_BROWSER_FRESH.store(true, Ordering::Release);
+            publish_default(now);
             done(now);
         });
     }
@@ -184,6 +202,17 @@ mod macos {
 
             // A second pass when nothing is stale reports no change.
             assert!(!refresh_stale_with(|| false, || LoginItem::Off));
+
+            DEFAULT_BROWSER_FRESH.store(false, Ordering::Release);
+            refresh_stale_with(
+                || {
+                    // The setter completes between the stale OS read and its publication.
+                    publish_default(true);
+                    false
+                },
+                || LoginItem::Off,
+            );
+            assert!(DEFAULT_BROWSER.load(Ordering::Acquire));
         }
     }
 }
