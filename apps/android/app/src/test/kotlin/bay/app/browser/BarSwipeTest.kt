@@ -29,6 +29,11 @@ class BarSwipeTest {
     private fun commits(travel: Float, velocity: Float = 0f) = swipeCommits(travel, velocity, width = 1080f, density = 2.625f)
 
     @Test
+    fun cancellingPastTheThresholdReturnsToTheSamePage() {
+        assertFalse(swipeCommits(480f, 0f, 1080f, 2.625f, lifted = false))
+    }
+
+    @Test
     fun commitsPastAThirdOfTheWidthEitherWay() {
         for (side in listOf(1f, -1f)) {
             assertFalse(commits(350f * side))
