@@ -570,25 +570,25 @@ pub fn trial_patch(confirmed: bool, opted_in: bool, now: f64) -> Option<Value> {
 
 /// The postcard's lines for the system choices made.
 pub fn system_picked(
-    set_default: bool,
+    default_result: Option<bool>,
     check_in: bool,
-    is_default: bool,
-    dock: bool,
-    in_dock: bool,
+    added_to_dock: bool,
     login: bool,
 ) -> Vec<String> {
     let mut lines = Vec::new();
-    if set_default && !is_default {
+    if let Some(set) = default_result {
         lines.push(
-            if check_in {
-                "Check default in Settings · Check-in only if confirmed"
+            if !set {
+                "Bay wasn’t set as your default browser"
+            } else if check_in {
+                "Default browser with a 7-day check-in"
             } else {
-                "Check default browser in Settings"
+                "Bay is your default browser"
             }
             .to_owned(),
         );
     }
-    if dock && !in_dock {
+    if added_to_dock {
         lines.push("In your Dock".to_owned());
     }
     if login {

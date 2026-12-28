@@ -123,6 +123,25 @@ impl Handoff {
         }
     }
 
+    pub fn cancel_drop(&mut self) {
+        if self.dropping.take().is_some() || self.drag.is_some() || self.queued.is_some() {
+            self.drop_version += 1;
+            self.queued = None;
+            self.drag = None;
+            self.near = false;
+            self.motion = Default::default();
+        }
+    }
+
+    fn choose(&mut self, id: String, cx: &mut Cx) {
+        if self.leaving(cx).is_none_or(|browser| browser.id != id) {
+            self.cancel_drop();
+        }
+        self.chosen = Some(id);
+        self.notice = None;
+        cx.notify();
+    }
+
     fn scanned(&self, cx: &gpui::App) -> bool {
         self.flow.read(cx).step != FlowStep::Loading
     }
@@ -248,7 +267,6 @@ impl Handoff {
         self.dropping = Some((dx, dy, travel));
         self.drag = None;
         cx.notify();
-        let detail = self.detail(cx);
         cx.spawn(async move |this, cx| {
             cx.background_executor()
                 .timer(Duration::from_millis(delay))
@@ -258,13 +276,20 @@ impl Handoff {
                 if h.drop_version != version || h.dropping.is_none() {
                     return;
                 }
+                if view.state.step != Step::Import
+                    || !h.ready(cx)
+                    || h.leaving(cx).is_none_or(|current| current.id != leaving.id)
+                {
+                    h.cancel_drop();
+                    return cx.notify();
+                }
                 h.dropping = None;
                 h.near = false;
                 // The drop always moves on (importStep's begin or setQueued): fold now, so a refusal that comes back
                 // before the next frame still returns the icon to its side.
                 h.motion
                     .open(false, bay_widgets::clock::now(), cx.reduce_motion());
-                if detail {
+                if h.detail(cx) {
                     h.begin(cx);
                 } else {
                     h.queued = Some(leaving.id.clone());
@@ -299,8 +324,7 @@ impl Handoff {
         }
         let arg = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
         if let Some(id) = arg("choose") {
-            self.chosen = Some(id);
-            self.notice = None;
+            self.choose(id, cx);
         }
         if let Some(chip) = arg("chip") {
             let arc = self.flow.read(cx).is_arc();
@@ -552,6 +576,18 @@ pub fn render(
                         cx.reduce_motion(),
                     );
                     h.near = over;
+                    cx.notify();
+                }
+            }),
+        )
+        .on_mouse_up_out(
+            gpui::MouseButton::Left,
+            cx.listener(|this, _, _, cx| {
+                let h = &mut this.handoff;
+                if h.drag.take().is_some() {
+                    h.near = false;
+                    h.motion
+                        .settle(false, bay_widgets::clock::now(), cx.reduce_motion());
                     cx.notify();
                 }
             }),
@@ -1027,9 +1063,7 @@ fn switcher(offered: &[Leaving], selected: &str, roles: &Roles, cx: &mut Cx) -> 
                         corner::CONTROL,
                         &r,
                         cx.listener(move |this, _, _, cx| {
-                            this.handoff.chosen = Some(id.clone());
-                            this.handoff.notice = None;
-                            cx.notify();
+                            this.handoff.choose(id.clone(), cx);
                         }),
                     )
                     .role(gpui::Role::RadioButton)

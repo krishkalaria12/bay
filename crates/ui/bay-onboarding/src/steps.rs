@@ -77,7 +77,7 @@ impl StepState {
             check_in: false,
             login,
             login_was_on: login,
-            dock: true,
+            dock: bay_platform::capabilities::CURRENT.mac_integration,
             in_dock: system["inDock"] == true,
         }
     }
@@ -121,6 +121,9 @@ fn actions(
 
 /// The step's Continue: what it set, and the postcard's lines.
 pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
+    if view.default_request.is_some() {
+        return;
+    }
     let w = view.state.window_id.clone();
     let mut s = view.steps.clone();
     if view.state.step == Step::DefaultBrowser {
@@ -154,39 +157,43 @@ pub fn continue_step(view: &mut OnboardingView, cx: &mut Cx) {
                     check_in: s.set_default && !s.is_default && s.check_in,
                 },
             );
-            // A test instance never changes the Mac's default browser.
-            if s.set_default && !s.is_default && bay_platform::may_focus() {
-                let check_in = s.check_in;
+            let apply = bay_platform::may_focus();
+            if apply && s.login != s.login_was_on {
+                bay_platform::desktop::set_login_item(s.login);
+            }
+            let added_to_dock = apply
+                && bay_platform::capabilities::CURRENT.mac_integration
+                && s.dock
+                && !s.in_dock
+                && bay_platform::services::ask(
+                    "onboarding.system",
+                    &serde_json::json!({"addDock": true}),
+                )["inDock"]
+                    == true;
+            if apply && s.set_default && !s.is_default {
                 let period = host.sharing_period();
+                let (tx, rx) = futures::channel::oneshot::channel();
                 bay_platform::desktop::set_default_browser(move |set| {
+                    let _ = tx.send(set);
+                });
+                view.default_request = Some(cx.spawn(async move |this, cx| {
+                    let set = rx.await.unwrap_or(false);
                     host.finished(
                         period,
                         bay_host::FeatureOutcome::DefaultBrowserConfirmed(set),
                     );
-                    if let Some(patch) = logic::trial_patch(set, check_in, super::now()) {
+                    if let Some(patch) = logic::trial_patch(set, s.check_in, super::now()) {
                         super::save(host.data_dir(), patch);
                     }
-                });
+                    let _ = this.update(cx, |view, cx| {
+                        let picked =
+                            logic::system_picked(Some(set), s.check_in, added_to_dock, s.login);
+                        view.advance(Some(picked), cx);
+                    });
+                }));
+                return;
             }
-            if bay_platform::may_focus() {
-                if s.login != s.login_was_on {
-                    bay_platform::desktop::set_login_item(s.login);
-                }
-                if bay_platform::capabilities::CURRENT.mac_integration && s.dock && !s.in_dock {
-                    bay_platform::services::ask(
-                        "onboarding.system",
-                        &serde_json::json!({"addDock": true}),
-                    );
-                }
-            }
-            logic::system_picked(
-                s.set_default,
-                s.check_in,
-                s.is_default,
-                s.dock,
-                s.in_dock,
-                s.login,
-            )
+            logic::system_picked(None, false, added_to_dock, s.login)
         }
         Step::Outro => return view.finish(cx),
     };

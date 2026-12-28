@@ -1197,6 +1197,7 @@ dependencies = [
  "bay-state",
  "bay-theme",
  "bay-widgets",
+ "futures",
  "gpui",
  "serde_json",
 ]

@@ -97,13 +97,16 @@ fn check_in_only_applies_when_requesting_a_new_default() {
         AtLaunch::Nothing
     );
     assert_eq!(
-        system_picked(true, false, false, true, false, false),
-        ["Check default browser in Settings", "In your Dock"]
+        system_picked(Some(false), true, false, false),
+        ["Bay wasn’t set as your default browser"]
     );
     assert_eq!(
-        system_picked(true, true, false, false, false, false),
-        ["Check default in Settings · Check-in only if confirmed"]
+        system_picked(Some(true), false, true, false),
+        ["Bay is your default browser", "In your Dock"]
     );
-    assert!(system_picked(false, true, false, false, false, false).is_empty());
-    assert!(system_picked(true, true, true, true, true, false).is_empty());
+    assert_eq!(
+        system_picked(Some(true), true, false, false),
+        ["Default browser with a 7-day check-in"]
+    );
+    assert!(system_picked(None, true, false, false).is_empty());
 }
