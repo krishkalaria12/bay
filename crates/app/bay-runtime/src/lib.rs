@@ -17,6 +17,7 @@ pub mod bookmarks_page;
 pub mod boosts;
 pub mod boosts_doc;
 pub mod capture;
+pub mod cleanup;
 pub mod clear_specks;
 pub mod cli;
 pub mod clock;

@@ -185,8 +185,20 @@ const DEFS: &[Def] = &[
         .hint("⌃⌘R")
         .needs(Needs::Tab),
     def("searchTabs", "Search Tabs", "magnifyingglass").hint("⇧⌘A"),
-    def("cleanUpTabs", "Clean Up Tabs", "sparkles").hint("⌥⌘K"),
-    def("tidyTabs", "Tidy Tabs", "rectangle.stack").keywords(&[
+    def("cleanUpTabs", "Archive inactive tabs", "sparkles")
+        .titled(|b, w, _| crate::cleanup::inactive_label(b, w))
+        .hint("⌥⌘K")
+        .keywords(&["clean up tabs", "clean up", "archive inactive tabs"]),
+    def("cleanUpTabs", "Archive tabs", "archivebox")
+        .arg("clear")
+        .titled(|b, w, _| {
+            let count = b.clean_up_candidates(w, 0., b.now(), None).len();
+            format!("Archive {}", crate::settings_panes::plural(count, "tab"))
+        })
+        .keywords(&["clear", "clear tabs"]),
+    def("tidyTabs", "Group tabs", "rectangle.stack").keywords(&[
+        "tidy",
+        "tidy tabs",
         "group tabs",
         "organize tabs",
         "sort tabs",

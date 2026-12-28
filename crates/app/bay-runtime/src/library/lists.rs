@@ -392,6 +392,9 @@ pub fn space_columns(b: &Browser, query: &str) -> Vec<SpaceColumn> {
 /// A closed or cleaned-up tab, group or window in Archived Tabs (ArchiveSection's ArchiveEntry).
 #[derive(Clone, Debug, PartialEq)]
 pub struct ArchiveEntry {
+    /// Only the batch's header has a destination. Its id is the batch id.
+    pub batch_space: Option<String>,
+    pub batch_count: usize,
     pub id: String,
     pub title: String,
     pub detail: String,
@@ -455,6 +458,18 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
             .join(", ")
     };
     let mut entries: Vec<ArchiveEntry> = Vec::new();
+    let mut batches = std::collections::HashMap::new();
+    for e in &b.cleaned_tabs {
+        if let Some(batch) = &e.batch
+            && batch.version == 1
+            && public(&e.tab)
+            && !private_window(&e.window_id)
+        {
+            *batches
+                .entry((&e.tab.space_id, &batch.id))
+                .or_insert(0usize) += 1;
+        }
+    }
     let tabs = b
         .cleaned_tabs
         .iter()
@@ -466,7 +481,10 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
         }
         let small = !cleaned && entry.small == Some(true);
         let how = if cleaned {
-            "Cleaned up"
+            entry
+                .batch
+                .as_ref()
+                .map_or("Cleaned up", |b| b.source.label())
         } else if small {
             "Little Bay"
         } else {
@@ -484,7 +502,25 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
         if let Some(site) = site_beside(&title, &t.url) {
             detail = format!("{detail} · {site}");
         }
+        if let Some(batch) = &entry.batch
+            && let Some(count) = batches.remove(&(&t.space_id, &batch.id))
+        {
+            entries.push(ArchiveEntry {
+                batch_space: Some(t.space_id.clone()),
+                batch_count: count,
+                id: batch.id.clone(),
+                title: format!("{how} · {}", tab_count(count)),
+                detail: space_name(&t.space_id),
+                at: entry.closed_at.0,
+                icon: "archivebox",
+                cleaned: true,
+                small: false,
+                tab: None,
+            });
+        }
         entries.push(ArchiveEntry {
+            batch_space: None,
+            batch_count: 0,
             id: entry.id.clone(),
             title,
             detail,
@@ -504,6 +540,8 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
         }
         let tabs: Vec<&TabSnapshot> = entry.tabs.iter().collect();
         entries.push(ArchiveEntry {
+            batch_space: None,
+            batch_count: 0,
             id: entry.id.clone(),
             title: if entry.group.name.is_empty() {
                 "Tab group".into()
@@ -529,6 +567,8 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
             continue;
         }
         entries.push(ArchiveEntry {
+            batch_space: None,
+            batch_count: 0,
             id: entry.id.clone(),
             title: "Closed window".into(),
             detail: format!(
