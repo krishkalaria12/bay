@@ -192,12 +192,8 @@ struct Query {
 }
 
 impl Query {
-    fn new(item: Kind, account: &str) -> Result<Self, SecretError> {
-        let profile = match item {
-            Kind::ConnectedAccount => String::new(),
-            Kind::SyncKey => sync_key_namespace().ok_or(SecretError::Unavailable)?,
-        };
-        Self::with_profile(item, account, &profile)
+    fn for_connected_account(account: &str) -> Result<Self, SecretError> {
+        Self::with_profile(Kind::ConnectedAccount, account, "")
     }
 
     fn for_sync_key(account: &str, profile: &str) -> Result<Self, SecretError> {
@@ -529,7 +525,7 @@ pub fn get(item: Kind, account: &str) -> Result<Option<Vec<u8>>, SecretError> {
         return SESSION_SYNC_KEYS.get(namespace.as_deref(), account, &LibsecretSyncBackend);
     }
     let api = Api::get()?;
-    let query = Query::new(item, account)?;
+    let query = Query::for_connected_account(account)?;
     get_with_query(api, item, &query)
 }
 
@@ -538,7 +534,7 @@ pub fn set(item: Kind, account: &str, secret: &[u8]) -> bool {
         let namespace = sync_key_namespace();
         return SESSION_SYNC_KEYS.set(namespace.as_deref(), account, secret, &LibsecretSyncBackend);
     }
-    let (Ok(api), Ok(query)) = (Api::get(), Query::new(item, account)) else {
+    let (Ok(api), Ok(query)) = (Api::get(), Query::for_connected_account(account)) else {
         return false;
     };
     set_with_query(api, item, &query, secret).is_ok()
@@ -549,23 +545,8 @@ pub fn delete(item: Kind, account: &str) -> bool {
         let namespace = sync_key_namespace();
         return SESSION_SYNC_KEYS.delete(namespace.as_deref(), account, &LibsecretSyncBackend);
     }
-    let (Ok(api), Ok(query)) = (Api::get(), Query::new(item, account)) else {
+    let (Ok(api), Ok(query)) = (Api::get(), Query::for_connected_account(account)) else {
         return false;
     };
     delete_with_query(api, &query).is_ok()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn a_sync_key_without_the_hosts_namespace_is_unavailable_not_missing() {
-        crate::set_sync_key_namespace("");
-        assert_eq!(
-            Query::new(Kind::SyncKey, "device").err(),
-            Some(SecretError::Unavailable)
-        );
-        assert!(Query::new(Kind::ConnectedAccount, "github").is_ok());
-    }
 }
