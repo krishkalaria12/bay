@@ -15,7 +15,6 @@
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "bay/core/nn_installed_bubble.h"
-#include "bay/core/nn_navigation_hold.h"
 #include "bay/core/nn_page_channel.h"
 #include "bay/filter/nn_request_filter.h"
 #include "bay/core/nn_strings.h"
@@ -175,7 +174,6 @@ class NNDesktopContentBrowserClient : public ChromeContentBrowserClient {
       content::NavigationThrottleRegistry& registry) override {
     ChromeContentBrowserClient::CreateThrottlesForNavigation(registry);
     AddAppSchemeThrottle(registry);
-    MaybeAddNavigationHoldThrottle(registry);
     MaybeAddRequestFilterThrottle(registry);
   }
 

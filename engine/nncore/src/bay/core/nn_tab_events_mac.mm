@@ -75,8 +75,4 @@ content::WebContents* ShownHostPageForProfile(Profile* profile) {
       });
   return found;
 }
-
-void LogNavigationHoldInfo(const std::string& message) {
-  NSLog(@"%s", message.c_str());
-}
 }  // namespace nncore

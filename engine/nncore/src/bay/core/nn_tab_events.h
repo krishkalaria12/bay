@@ -25,6 +25,5 @@ void DeliverPageMessage(content::WebContents* contents,
                         const std::string& frame_id,
                         bool main_frame);
 content::WebContents* ShownHostPageForProfile(Profile* profile);
-void LogNavigationHoldInfo(const std::string& message);
 }  // namespace nncore
 #endif

@@ -473,8 +473,8 @@ PY2
 
 # declarativeNetRequest's RulesMonitorService loads a component extension's enabled static
 # rulesets with the extension, and tells NNCore when the rulesets an extension had as it loaded
-# are in force (read from disk on another sequence, a moment after the load): NNCore holds a
-# profile's navigations until its content blocker's are (nn_navigation_hold.mm). A component
+# are in force (read from disk on another sequence, a moment after the load), for a host that
+# waits for its content blocker's (none does now). A component
 # extension is never installed, so nothing indexed its rulesets and recorded their checksums:
 # Chrome skipped them all as "checksum not found" and the content blocker had no rules in a new
 # profile until its service worker turned its lists on again. Now they're indexed on that first
