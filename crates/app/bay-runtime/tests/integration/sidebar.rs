@@ -412,3 +412,25 @@ fn a_tab_is_called_what_its_row_shows() {
     };
     assert_eq!(marks.spoken(name(), None), "Inbox, playing audio, asleep");
 }
+
+#[test]
+fn compact_tiles_accept_drops_at_the_second_row() {
+    let (mut b, f) = fixture();
+    b.update_settings([("density".into(), serde_json::json!("compact"))]);
+    for _ in 0..8 {
+        let tab = b.new_tab(&f.w, NewTab::default()).unwrap();
+        b.pin_tabs(&[tab], true);
+    }
+    let layout = sidebar_layout(&b, &f.w, None, INNER, true);
+    let row = layout.row("tiles").unwrap();
+    let RowKind::Tiles { ids, columns, .. } = &row.kind else {
+        panic!()
+    };
+    let source = DragSource::Tabs {
+        ids: vec![f.c],
+        tile: false,
+        split: false,
+    };
+    let target = drop_at(&layout, &b, &source, 0., row.y + 43., INNER, false);
+    assert!(matches!(target.drop,Drop::Tabs(p) if p.before_id.as_ref()==ids.get(*columns)));
+}

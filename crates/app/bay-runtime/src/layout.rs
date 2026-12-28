@@ -52,8 +52,14 @@ fn cut(total: f64, sizes: &[f64], gap: f64) -> Vec<(f64, f64)> {
     let mut at = 0.;
     sizes
         .iter()
-        .map(|share| {
-            let size = (free * share).round();
+        .enumerate()
+        .map(|(i, share)| {
+            let remaining = (total - at).max(0.);
+            let size = if i + 1 == sizes.len() {
+                remaining
+            } else {
+                (free * share).round().min(remaining)
+            };
             let part = (at, size);
             at += size + gap;
             part
@@ -146,8 +152,9 @@ pub fn resize(sizes: &[f64], a: usize, delta: f64, total: f64) -> Vec<f64> {
         return sizes.to_vec();
     }
     let pair = px[a] + px[a + 1];
-    let min = MIN_PANE.min(px[a]).min(px[a + 1]);
-    let left = (px[a] + delta).max(min).min(pair - min);
+    let left = (px[a] + delta)
+        .max(MIN_PANE.min(px[a]))
+        .min(pair - MIN_PANE.min(px[a + 1]));
     px[a] = left;
     px[a + 1] = pair - left;
     px.iter().map(|p| p / free).collect()
@@ -226,6 +233,16 @@ pub fn divider_share(sizes: &[f64], at: usize, total: f64) -> Option<[f64; 3]> {
 mod tests {
     use super::*;
     use bay_state::store::{CreateWindow, OpenPane, SplitSide, resolve_typed};
+
+    #[test]
+    fn rounded_panes_fill_the_card_and_keep_independent_limits() {
+        for (width, n) in [(1008., 2), (1014., 3)] {
+            let parts = cut(width, &vec![1. / n as f64; n], PANE_GAP);
+            let (start, last) = parts[n - 1];
+            assert_eq!(start + last, width);
+        }
+        assert_eq!(resize(&[0.3, 0.7], 0, 500., 507.), [0.56, 0.44]);
+    }
 
     const TOTAL: f64 = 1007.;
 

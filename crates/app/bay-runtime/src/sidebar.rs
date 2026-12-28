@@ -786,7 +786,9 @@ pub fn drop_at(
         } = &tiles.kind
     {
         let cells: Vec<&String> = ids.iter().filter(|id| !dragged.contains(id)).collect();
-        let line = ((y - tiles.y) / (PINNED_HEIGHT + TILE_GAP)).floor().max(0.) as usize;
+        let line = ((y - tiles.y) / (metrics(b).tile + TILE_GAP))
+            .floor()
+            .max(0.) as usize;
         let column = ((x / (tile_width + TILE_GAP)).round() as usize).min(*columns);
         let at = (line * columns + column).min(cells.len());
         let before = cells.get(at).map(|id| (*id).clone());

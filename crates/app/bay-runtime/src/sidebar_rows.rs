@@ -491,6 +491,10 @@ impl Rows {
             self.tabs
                 .retain(|id, _| live_tab_keys.contains(id.as_str()));
         }
+        self.folds.retain(|key, _| {
+            key.strip_prefix("t:")
+                .is_none_or(|id| live_tab_keys.contains(id) || self.runs.contains_key(key))
+        });
         self.active = active.clone();
         let mut ghosts = self
             .runs
