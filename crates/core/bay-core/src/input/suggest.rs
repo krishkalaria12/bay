@@ -170,13 +170,13 @@ const DAY: f64 = 86_400_000.0;
 
 #[inline]
 fn http_origin(url: &str) -> Option<&str> {
-    let prefix_len = if url.len() >= 8 && url[..8].eq_ignore_ascii_case("https://") {
-        8
-    } else if url.len() >= 7 && url[..7].eq_ignore_ascii_case("http://") {
-        7
-    } else {
-        return None;
-    };
+    let prefix_len = ["https://", "http://"]
+        .into_iter()
+        .find(|scheme| {
+            url.get(..scheme.len())
+                .is_some_and(|start| start.eq_ignore_ascii_case(scheme))
+        })?
+        .len();
     let rest = &url[prefix_len..];
     let host_len = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     (host_len > 0).then(|| &url[..prefix_len + host_len])
@@ -332,6 +332,8 @@ struct TabsOver {
     tab_ids: HashMap<String, String>,
     /// The same tabs by `look_key`.
     tab_looks: HashMap<String, String>,
+    /// The tabs whose address has a fragment, by that whole address.
+    tab_fragments: HashMap<String, String>,
     cleaned_ids: HashMap<String, String>,
     extra: Vec<Candidate>,
 }
@@ -349,12 +351,18 @@ fn tabs_over(
     let mut over = TabsOver {
         tab_ids: HashMap::new(),
         tab_looks: HashMap::new(),
+        tab_fragments: HashMap::new(),
         cleaned_ids: HashMap::new(),
         extra: Vec::new(),
     };
     for tab in tabs {
         if tab.url.is_empty() || Some(tab.id.as_str()) == current_tab_id {
             continue;
+        }
+        if tab.url.contains('#') {
+            over.tab_fragments
+                .entry(tab.url.clone())
+                .or_insert_with(|| tab.id.clone());
         }
         let text = PageText::new(&tab.url, &tab.title, key);
         if over.tab_ids.contains_key(&text.key) {
@@ -953,12 +961,23 @@ impl SuggestionIndex {
                 over.tab_ids.get(&key).cloned(),
                 over.cleaned_ids.get(&key).cloned(),
             );
-            // An explicitly entered search URL keeps its exact parameters.
             if c.url != url
-                && search_key(url).is_some()
-                && let Suggestion::Page { url: target, .. } = &mut row
+                && let Suggestion::Page {
+                    url: target,
+                    tab_id,
+                    cleaned_id,
+                    ..
+                } = &mut row
             {
-                *target = url.to_owned();
+                // An explicitly entered search URL keeps its exact parameters, and a fragment its place in the page:
+                // only a tab at that very place answers for it.
+                if url.contains('#') {
+                    *target = url.to_owned();
+                    *tab_id = over.tab_fragments.get(url).cloned();
+                    *cleaned_id = None;
+                } else if search_key(url).is_some() {
+                    *target = url.to_owned();
+                }
             }
             Some(row)
         };
@@ -1460,5 +1479,34 @@ mod tests {
             found(&source),
             Some(Some("https://example.com/own.png".into()))
         );
+    }
+
+    #[test]
+    fn a_typed_fragment_opens_its_place_in_the_page() {
+        let tab = |id: &str, url: &str| SuggestTab {
+            id: id.into(),
+            url: url.into(),
+            title: "Docs".into(),
+            favicon: None,
+            custom_title: None,
+            pinned_url: None,
+            last_active_at: Some(1.),
+        };
+        let first = |tabs: Vec<SuggestTab>| {
+            let source = SuggestionSource {
+                tabs,
+                ..Default::default()
+            };
+            let typed = "https://docs.example.com/guide#install";
+            match build_suggestions(typed, &source, &options()).items.first() {
+                Some(Suggestion::Page { url, tab_id, .. }) => (url.clone(), tab_id.clone()),
+                other => panic!("{other:?}"),
+            }
+        };
+        let page = tab("page", "https://docs.example.com/guide");
+        let place = tab("place", "https://docs.example.com/guide#install");
+        let typed = "https://docs.example.com/guide#install".to_owned();
+        assert_eq!(first(vec![page.clone()]), (typed.clone(), None));
+        assert_eq!(first(vec![page, place]), (typed, Some("place".into())));
     }
 }

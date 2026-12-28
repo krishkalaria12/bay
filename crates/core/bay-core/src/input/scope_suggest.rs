@@ -90,7 +90,7 @@ fn imdb(body: &Value) -> Vec<Suggestion> {
         .filter_map(|item| {
             let id = text(item, "id")?;
             let title = text(item, "l")?;
-            let path = match &id[..2.min(id.len())] {
+            let path = match id.get(..2)? {
                 "tt" => "title",
                 "nm" => "name",
                 _ => return None,
@@ -309,5 +309,11 @@ mod tests {
         );
         assert!(parse_scope_suggestions(scope("imdb"), "<html>".into()).is_empty());
         assert!(parse_scope_suggestions(scope("gh"), "[]".into()).is_empty());
+    }
+
+    #[test]
+    fn an_imdb_id_cut_inside_a_character_is_passed_over() {
+        let body = r#"{"d":[{"id":"猫","l":"Cat"},{"id":"t猫","l":"Cat"},{"id":"tt1","l":"Dog"}]}"#;
+        assert_eq!(parse_scope_suggestions(scope("imdb"), body.into()).len(), 1);
     }
 }

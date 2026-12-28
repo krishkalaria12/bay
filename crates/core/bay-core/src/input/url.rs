@@ -248,10 +248,10 @@ fn replace_space(text: &str, with: &str) -> String {
         .collect()
 }
 
-static SCHEME_OR_PATH: Pattern = Pattern::new(|| pattern(r"(?i)^([a-z][a-z0-9+.-]*://|/[^\s/])"));
+static SCHEME_OR_PATH: Pattern = Pattern::new(|| pattern(r"^([A-Za-z][A-Za-z0-9+.-]*://|/[^\s/])"));
 static BARE_SCHEMES: Pattern =
     Pattern::new(|| pattern(r"(?i)^(about|data|mailto|tel|sms|facetime|view-source):"));
-static SCHEME: Pattern = Pattern::new(|| pattern(r"(?i)^([a-z][a-z0-9+.-]*):"));
+static SCHEME: Pattern = Pattern::new(|| pattern(r"^([A-Za-z][A-Za-z0-9+.-]*):"));
 static HOST: std::sync::LazyLock<fancy_regex::Regex> = std::sync::LazyLock::new(|| {
     fancy(
         r"(?i)^(localhost|\[[0-9a-f:.]+\]|([0-9]{1,3}\.){3}[0-9]{1,3}|([a-z0-9](?:[a-z0-9-]*[a-z0-9])?\.)+([a-z][a-z0-9-]*[a-z0-9]|xn--[a-z0-9-]+))\.?(:[0-9]{1,5})?(?=[/?#]|$)",
