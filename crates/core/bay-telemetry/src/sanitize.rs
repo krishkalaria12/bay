@@ -95,14 +95,9 @@ pub fn clean_properties(event: &str, props: &Value) -> Option<Value> {
                 };
                 Value::String(safe)
             }
-            (Value::String(kind), Value::String(text)) if kind == "string" => Value::String(scrub(
-                text,
-                if event == "$exception" && key == "value" {
-                    200
-                } else {
-                    64
-                },
-            )),
+            (Value::String(kind), Value::String(text)) if kind == "string" => {
+                Value::String(scrub(text, 64))
+            }
             _ => continue,
         };
         out.insert(key.clone(), clean);
