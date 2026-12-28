@@ -900,6 +900,9 @@ impl Browser {
         });
         let mut restored = None;
         let mut consumed = HashSet::new();
+        // Failed rows remain archived. Leave room for them only when they
+        // actually return, including across an intervening restart.
+        let mut failed = HashMap::new();
         for e in entries {
             let window_id = if let Some(w) = private {
                 if self.windows[w].space_id != e.tab.space_id || e.window_id != w {
@@ -919,17 +922,28 @@ impl Browser {
                 };
                 w
             };
+            let skipped = e.batch.as_ref().map(|info| {
+                failed
+                    .entry((e.tab.space_id.clone(), info.id.clone()))
+                    .or_insert(0usize)
+            });
             let show = entry_id.is_some();
             let options = NewTab {
                 url: (!e.tab.url.is_empty()).then(|| e.tab.url.clone()),
                 space_id: Some(e.tab.space_id.clone()),
                 snapshot: Some(e.tab.clone()),
-                index: Some(e.index.0.max(0.) as usize),
+                index: Some(
+                    (e.index.0.max(0.) as usize)
+                        .saturating_sub(skipped.as_deref().copied().unwrap_or(0)),
+                ),
                 background: true,
                 ..Default::default()
             };
             let original = e.tab_id.as_deref().filter(|_| e.batch.is_some());
             let Some(id) = self.insert_new_tab(&window_id, &options, original) else {
+                if let Some(count) = skipped {
+                    *count += 1;
+                }
                 continue;
             };
             if !show {
