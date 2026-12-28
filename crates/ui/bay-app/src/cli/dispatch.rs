@@ -1396,7 +1396,8 @@ fn media_target<'a>(
 fn dispatch_media(ctx: DispatchContext, shell: &Entity<Shell>, cx: &mut App) {
     match ctx.method.as_str() {
         "media.list" => {
-            let media = shell.read(cx).media.describe();
+            let sh = shell.read(cx);
+            let media = sh.media.state.describe_public(&sh.store);
             ctx.ok(json!({ "media": media }));
         }
         "media.control" => {
