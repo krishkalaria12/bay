@@ -852,6 +852,10 @@ class BuildTests(unittest.TestCase):
                 ])
                 stamp = root / "bay-engine-build.json"
                 self.assertEqual(json.loads(stamp.read_text())["lock"], engine.platform_lock(platform))
+                if platform == "linux":
+                    engine.build(root, env, ["chrome_sandbox"], None, platform)
+                    with self.assertRaisesRegex(RuntimeError, "run build before archiving"):
+                        engine.archive(root, root / "test.zip", platform)
                 run.side_effect = RuntimeError("build failed")
                 with self.assertRaisesRegex(RuntimeError, "build failed"):
                     engine.build(root, env, ["custom-target"], None, platform)

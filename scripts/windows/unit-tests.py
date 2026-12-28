@@ -65,6 +65,9 @@ def main(argv=None):
     wanted = TESTS[args.platform]
     tests = [test for test in wanted if test in known]
     failed = [f"{test} (not a target in this build)" for test in wanted if test not in known]
+    if not tests:
+        print("Failed: " + ", ".join(failed))
+        return 1
     try:
         # -k 0: every target that can build does, and every one that can't says why in one run.
         built = subprocess.run([str(ninja), "-C", str(out), "-k", "0", "-j", str(args.jobs), *tests], cwd=src,
