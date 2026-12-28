@@ -777,6 +777,11 @@ impl SettingsWindow {
         match moved(pane).map(Found::Setting) {
             Some(found) if self.offers(found, cx) => self.go_found(found, cx),
             _ => {
+                if space.is_some() && matches!(pane, "passwords" | "autofill") {
+                    self.data.space.remove(pane);
+                    self.data.sheet = None;
+                    self.rendered_pane.clear();
+                }
                 self.nav.go(pane, space);
                 self.pane_state.recording = None;
                 self.forget_mark();
