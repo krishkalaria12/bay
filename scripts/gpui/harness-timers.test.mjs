@@ -13,6 +13,13 @@ function childProcess() {
   return child;
 }
 
+test("cleanup after a signal does not wait for another exit", async () => {
+  const child = childProcess();
+  child.signalCode = "SIGABRT";
+  await stopScratchChild(child);
+  assert.deepEqual(child.signals, []);
+});
+
 test("normal exit cancels the forced kill", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const child = childProcess();

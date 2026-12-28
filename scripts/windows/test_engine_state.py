@@ -131,6 +131,9 @@ class EngineStateTests(unittest.TestCase):
             self.assertEqual((restored / "directory-link/hello ü.txt").read_bytes(), source.read_bytes())
             self.assertFalse((restored / "dangling-file").exists())
             self.assertFalse((restored / "dangling-directory").exists())
+            if os.name == "nt":
+                (restored / "missing-directory").mkdir()
+                self.assertTrue((restored / "dangling-directory").is_dir())
 
     @unittest.skipUnless(os.name == "nt", "junctions exist only on Windows")
     def test_junction_is_kept_as_a_link_and_not_entered(self):
