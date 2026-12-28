@@ -460,9 +460,7 @@ mod tests {
     }
 
     fn fixture(path: &str) -> PathBuf {
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
-            .join("../../../packages/import/fixtures")
-            .join(path)
+        crate::fixtures().join(path)
     }
 
     fn firefox(profile: &str) -> PathBuf {

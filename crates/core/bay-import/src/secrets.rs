@@ -883,8 +883,8 @@ mod fixture_tests {
     ];
 
     fn support(path: &str) -> PathBuf {
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
-            .join("../../../packages/import/fixtures/home/Library/Application Support")
+        crate::fixtures()
+            .join("home/Library/Application Support")
             .join(path)
     }
 

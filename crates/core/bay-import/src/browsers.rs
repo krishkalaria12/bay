@@ -455,8 +455,7 @@ mod tests {
     use super::*;
 
     fn fixtures() -> PathBuf {
-        Path::new(&std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
-            .join("../../../packages/import/fixtures/home/Library")
+        crate::fixtures().join("home/Library")
     }
 
     /// The fixtures' Application Support, with apps for Chrome, Arc and Firefox in a scratch Applications folder.

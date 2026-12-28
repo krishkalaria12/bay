@@ -473,6 +473,7 @@ pub fn profiles(root: &Path, options: &DiscoveryOptions<'_>) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::put;
 
     fn options(firefox: bool) -> DiscoveryOptions<'static> {
         DiscoveryOptions {
@@ -482,11 +483,6 @@ mod tests {
             chromium_cookies: false,
             arc_sidebar: None,
         }
-    }
-
-    fn put(path: &Path, text: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
     }
 
     fn ids(profiles: &Value) -> Vec<&str> {
