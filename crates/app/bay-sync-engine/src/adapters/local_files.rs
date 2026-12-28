@@ -82,6 +82,28 @@ fn pin_of(b: &Browser, space: &str, id: &str, value: &Value) -> Option<LocalFile
     normalize_local_files([&pin], Some(&b.spaces)).shift_remove(id)
 }
 
+fn records(pins: &[LocalFilePin], base: &dyn Fn(&str) -> Option<Value>) -> Extraction {
+    let known: Vec<Option<String>> = pins
+        .iter()
+        .map(|pin| text(&base(&format!("{PREFIX}{}", pin.id))?, "pos"))
+        .map(|position| position.filter(|p| valid_position(p)))
+        .collect();
+    let values = pins
+        .iter()
+        .zip(assign_positions(&known))
+        .map(|(pin, pos)| {
+            let record = json!({
+                "p": pin.path, "n": pin.name, "k": pin.kind, "a": pin.created_at, "pos": pos
+            });
+            (format!("{PREFIX}{}", pin.id), record)
+        })
+        .collect();
+    Extraction {
+        values,
+        ignore: None,
+    }
+}
+
 impl Adapter for LocalFilesAdapter {
     fn prefix(&self) -> &str {
         PREFIX
@@ -103,30 +125,10 @@ impl Adapter for LocalFilesAdapter {
                 return PublishPlan::Skip;
             }
         }
-        let known: Vec<Option<String>> = pins
-            .iter()
-            .map(|pin| {
-                let raw = base.get(&format!("{PREFIX}{}", pin.id))?;
-                let val: Value = serde_json::from_str(raw).ok()?;
-                text(&val, "pos").filter(|p| valid_position(p))
-            })
-            .collect();
-        let values = pins
-            .iter()
-            .zip(assign_positions(&known))
-            .map(|(pin, pos)| {
-                let record = json!({
-                    "p": pin.path, "n": pin.name, "k": pin.kind, "a": pin.created_at, "pos": pos
-                });
-                (format!("{PREFIX}{}", pin.id), record)
-            })
-            .collect();
+        let extracted = records(&pins, &|key| serde_json::from_str(base.get(key)?).ok());
         self.pending = Some(pins.clone());
         self.read = Some(pins);
-        PublishPlan::Full(Extraction {
-            values,
-            ignore: None,
-        })
+        PublishPlan::Full(extracted)
     }
 
     fn on_base_synced(&mut self, token: BaseToken) {
@@ -141,26 +143,7 @@ impl Adapter for LocalFilesAdapter {
     fn extract(&mut self, base: &dyn Fn(&str) -> Option<Value>) -> Option<Extraction> {
         let space = self.space.clone();
         self.read = on_store(&self.host, move |b| pins_of(b, &space))?;
-        let pins = self.read.as_ref()?;
-        let known: Vec<Option<String>> = pins
-            .iter()
-            .map(|pin| text(&base(&format!("{PREFIX}{}", pin.id))?, "pos"))
-            .map(|position| position.filter(|p| valid_position(p)))
-            .collect();
-        let values = pins
-            .iter()
-            .zip(assign_positions(&known))
-            .map(|(pin, pos)| {
-                let record = json!({
-                    "p": pin.path, "n": pin.name, "k": pin.kind, "a": pin.created_at, "pos": pos
-                });
-                (format!("{PREFIX}{}", pin.id), record)
-            })
-            .collect();
-        Some(Extraction {
-            values,
-            ignore: None,
-        })
+        Some(records(self.read.as_ref()?, base))
     }
 
     fn apply(
