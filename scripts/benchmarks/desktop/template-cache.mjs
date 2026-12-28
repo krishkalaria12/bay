@@ -1,8 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync, spawnSync } from "node:child_process";
 import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
-import { basename, dirname, join, resolve } from "node:path";
-import { templateProblems, templateSizes } from "./template-state.mjs";
+import { basename, dirname, join } from "node:path";
 
 const TEMPLATE_CACHE_REVISION = 2;
 export const TEMPLATE_MAX_AGE_HOURS = 12;
@@ -57,13 +56,6 @@ export function keyProblems(key) {
     .map(([k]) => `the key's ${k} is unknown`);
 }
 
-export function defaultCacheDir(src, out) {
-  const app = resolve(src);
-  const exportDir = dirname(app);
-  if (basename(exportDir) === "export" && basename(dirname(dirname(exportDir))) === "dist") return join(dirname(exportDir), "bench", "templates");
-  return join(out, ".templates");
-}
-
 const sameSizes = (a, b) => ["uboStoreMB", "uboBlobsMB", "uboLogMB"].every((k) => Number.isFinite(a?.[k]) && Math.abs(a[k] - b?.[k]) < 1e-9);
 
 export function cloneTree(from, to) {
@@ -71,18 +63,7 @@ export function cloneTree(from, to) {
   else cpSync(from, to, { recursive: true });
 }
 
-export function componentDrift(recorded, installed) {
-  if (!recorded || !installed) return [];
-  return Object.entries(recorded)
-    .filter(([name, c]) => installed[name]?.version !== c?.version)
-    .map(([name, c]) => `component ${name} is ${installed[name]?.version ?? "missing"}, recorded ${c?.version ?? "none"}`);
-}
-
-export function entryProblems(
-  entry,
-  key,
-  { now = Date.now(), maxAgeHours = TEMPLATE_MAX_AGE_HOURS, sizes = null, components = null, validate = templateProblems } = {},
-) {
+function entryProblems(entry, key, { now = Date.now(), maxAgeHours = TEMPLATE_MAX_AGE_HOURS, sizes = null, validate }) {
   if (!entry) return ["no cached template"];
   const problems = [];
   for (const k of new Set([...Object.keys(key), ...Object.keys(entry.key ?? {})]))
@@ -95,7 +76,6 @@ export function entryProblems(
   else {
     problems.push(...validate(entry.record));
     if (sizes && !sameSizes(sizes, entry.record.sizes)) problems.push("its files changed since it was stored");
-    problems.push(...componentDrift(entry.record.components, components));
   }
   return problems;
 }
@@ -110,12 +90,12 @@ const generations = (keyDir) => {
   }
 };
 
-function checkTemplate(dir, entry, key, { sizesOf = templateSizes, componentsOf = null, ...opts } = {}) {
+function checkTemplate(dir, entry, key, { sizesOf, ...opts }) {
   if (!existsSync(dir)) return ["no cached template"];
-  return entryProblems(entry, key, { ...opts, sizes: sizesOf(dir), components: componentsOf?.(dir) ?? null });
+  return entryProblems(entry, key, { ...opts, sizes: sizesOf(dir) });
 }
 
-export function lookupTemplate(cacheDir, key, opts = {}) {
+export function lookupTemplate(cacheDir, key, opts) {
   const keyDir = join(cacheDir, keyId(key));
   let problems = ["no cached template"];
   for (const g of generations(keyDir)) {
@@ -132,14 +112,14 @@ export function lookupTemplate(cacheDir, key, opts = {}) {
   return { hit: false, problems, dir: keyDir };
 }
 
-export function storeTemplate(cacheDir, key, templateDir, record, { now = Date.now(), pair = null } = {}) {
+export function storeTemplate(cacheDir, key, templateDir, record, { now = Date.now() } = {}) {
   const keyDir = join(cacheDir, keyId(key));
   const dir = join(keyDir, `${now}-${process.pid}-${randomBytes(4).toString("hex")}`);
   const staging = join(keyDir, `.staging-${basename(dir)}`);
   try {
     mkdirSync(staging, { recursive: true });
     cloneTree(templateDir, join(staging, "template"));
-    writeFileSync(join(staging, ENTRY), JSON.stringify({ key, made: new Date(now).toISOString(), pair, record }, null, 2));
+    writeFileSync(join(staging, ENTRY), JSON.stringify({ key, made: new Date(now).toISOString(), record }, null, 2));
     renameSync(staging, dir);
   } catch (error) {
     rmSync(staging, { recursive: true, force: true });
@@ -147,12 +127,6 @@ export function storeTemplate(cacheDir, key, templateDir, record, { now = Date.n
   }
   pruneCache(cacheDir, { now });
   return dir;
-}
-
-export function storePair(entries, problems, { now = Date.now() } = {}) {
-  if (problems.length) return [];
-  const pair = randomBytes(8).toString("hex");
-  return entries.map(({ cacheDir, key, templateDir, record }) => storeTemplate(cacheDir, key, templateDir, record, { now, pair }));
 }
 
 const madeAt = (name) => +name.replace(/^\.staging-/, "").split("-")[0];
@@ -194,7 +168,7 @@ export function pruneCache(cacheDir, { now = Date.now() } = {}) {
   return removed;
 }
 
-export function copyCachedTemplate(hit, templateDir, opts = {}) {
+export function copyCachedTemplate(hit, templateDir, opts) {
   rmSync(templateDir, { recursive: true, force: true });
   mkdirSync(dirname(templateDir), { recursive: true });
   let problems;
@@ -209,12 +183,3 @@ export function copyCachedTemplate(hit, templateDir, opts = {}) {
   if (problems.length) rmSync(templateDir, { recursive: true, force: true });
   return { ok: !problems.length, problems };
 }
-
-export function sourceChanged(recorded, current) {
-  if (!recorded) return [];
-  return ["version", "build", "cdhash"]
-    .filter((k) => recorded[k] !== current?.[k])
-    .map((k) => `its ${k} is ${current?.[k] ?? "unknown"}, the copy was made from ${recorded[k] ?? "unknown"}`);
-}
-
-export const cachedAgeHours = (entry, now = Date.now()) => (now - Date.parse(entry.made)) / 3600_000;
