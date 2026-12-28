@@ -43,3 +43,23 @@ Run `cargo run --locked -p bay-runtime --example perf_bench -- --developer-start
 On Apple silicon, the median of seven interleaved runs of 100,000 iterations each was 0.42 µs with the Phase 4 implementation and 0.29 µs with deferred initialization. Inline storage fell from 128 to 8 bytes. Both implementations ran in the same dev-profile executable against the same store. These are component measurements. They do not establish a measurable change in whole-app launch time or RSS.
 
 The inspector and JSON viewer stay bundled and execute on demand. Chromium retains its per-window docking controller, which Chrome consults before opening docked DevTools. No separate package or updater is needed for this saving. The offline script tests in `packages/mobile-pagescripts/tests/developer.test.ts` exercise repeated activation and teardown without downloading components.
+
+## Two-window browser workflows
+
+Use a development build from this branch on both sides of a change to the browser. The harness needs the benchmarkTab command. Run on the same machine with the same engine and display. Select power mode in the OS before each run. The label records that choice. Run once without a profiler, then repeat separately if investigating a stall.
+
+```sh
+node scripts/benchmarks/foreground/desktop.mjs --ux-power plugged --runs 5 > plugged.jsonl
+node scripts/benchmarks/foreground/desktop.mjs --ux-power saver --runs 5 > saver.jsonl
+node --test scripts/benchmarks/foreground/*.test.mjs
+```
+
+Each repeated pass creates a disposable profile with 10, 100 or 500 total tabs across two windows. Match records on machine, OS, power, count and scenario. Pool the raw samples across matching repetitions before taking percentiles. The first activation of a restored background tab is recorded separately from warm activation and wake after confirmed discard. Switch latency uses the first recorded page frame. Other latency includes harness round trips through the observed UI state. The stalled-action count uses 250 ms. Browser-process CPU includes the frame sampling interval. RSS excludes renderer processes. Compare each measure only against the same procedure. First-key and local suggestion checks use synthetic text with network suggestions off. This output is independent of the general frame report.
+
+## Invited browser study
+
+Invite newcomers, people who keep many tabs and keyboard-only participants. Include people who skip setup and decline diagnostic sharing. Obtain study consent independently. Use fresh profiles with the same synthetic folder, pages and Friday session in both variants. Randomly assign each person one build, balance cohorts and use the same facilitator prompts. Print them with `node scripts/benchmarks/foreground/ux-study.mjs`. Start the clock after each prompt and stop on completion or at five minutes. Record help, incorrect destinations and lost state even for finished tasks. A lost draft, changed document or overwritten reading position blocks rollout.
+
+Offer a separate voluntary follow-up after day seven. Include everyone enrolled who launched the assigned build, regardless of setup completion. Ask whether they used it again during days 1–7 after launch. Keep invitation contacts outside the data. Record a missing answer as null. No app identifiers or daily counts are needed. Store one anonymous JSON line per participant locally outside the repo. Use variant baseline or candidate, cohort new, heavy or keyboard, setup skip or import, boolean sharing, returned true, false or null, and a tasks object with import, retrieve, recover, compare and resume. Each task contains boolean complete, help and lost, numeric seconds and integer wrong.
+
+Run `node scripts/benchmarks/foreground/ux-study.mjs /path/to/study.jsonl`. Report the eligible count, missing answers, observed return with a Wilson 95% interval, bounds if everyone missing did or did not return, and independent import success. Use these small rounds to find failures. Any retention claim requires a separately powered comparison with a decision threshold set before enrollment.
