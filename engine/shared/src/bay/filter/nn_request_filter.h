@@ -25,6 +25,9 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include <optional>
+#include <string>
+
 #include "content/public/browser/content_browser_client.h"
 #include "bay/filter/nn_cookie_filter.h"
 #include "bay/filter/nn_filter_hooks.h"
@@ -32,6 +35,7 @@
 
 namespace content {
 class NavigationThrottleRegistry;
+class WebContents;
 struct GlobalRenderFrameHostId;
 }
 namespace net {
@@ -72,6 +76,13 @@ using RequestFilter = bool (*)(const char* url,
 void SetRequestFilter(RequestFilter filter);
 void SetFilterHooks(const NNFilterHooks* hooks);
 bool HasRequestFilter();
+
+// UI thread. Query (nullopt) or change a pause for the committed HTTP(S)
+// origin. No result for unsupported or stale targets.
+std::optional<bool> TabBlockingRepair(content::WebContents* contents,
+                                      const std::string& origin,
+                                      std::optional<bool> pause);
+bool BlockingPaused(content::WebContents* contents);
 
 // The Content-Security-Policy a document's response gets (type "document" or "subdocument"):
 // malloc-allocated, freed by the engine; null for none. On a background sequence, while the

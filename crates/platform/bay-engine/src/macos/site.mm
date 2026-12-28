@@ -12,6 +12,14 @@ NSString *Text(const char *text) {
 
 }  // namespace
 
+// -1 queries the tab or reports an unsupported page. No persistent fallback.
+extern "C" int bay_site_blocking_repair(void *page, const char *origin, int pause) {
+  id view = (__bridge id)page;
+  if (![view respondsToSelector:@selector(blockingRepairForOrigin:pause:)]) return -1;
+  NSNumber *result = [view blockingRepairForOrigin:Text(origin) pause:pause < 0 ? nil : @(pause != 0)];
+  return result ? (int)result.boolValue : -1;
+}
+
 // The share sheet for an address, at the top middle of the page's window. It opens once the event that asked is over.
 extern "C" void bay_site_share(void *page, const char *address, const char *title) {
   NSView *view = ((__bridge NSView *)page).window.contentView;

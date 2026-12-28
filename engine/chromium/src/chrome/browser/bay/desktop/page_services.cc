@@ -580,6 +580,20 @@ bool DispatchPageMethod(content::WebContents* contents,
     std::move(callback).Run(answered ? Success() : Failure("The autofill prompt is no longer available"));
     return true;
   }
+  if (command == "blockingRepair") {
+    if (params.size() != 2 || !params[0].is_string() ||
+        !(params[1].is_none() || params[1].is_bool())) {
+      std::move(callback).Run(Failure("Expected an origin and optional pause"));
+      return true;
+    }
+    const auto pause = params[1].is_bool()
+                           ? std::make_optional(params[1].GetBool())
+                           : std::nullopt;
+    const auto result = nncore::PageChannel::GetOrCreate(contents)->BlockingRepair(
+        params[0].GetString(), pause);
+    std::move(callback).Run(result ? Success(base::Value(*result)) : Success());
+    return true;
+  }
   if (command == "setBoostStyle") {
     if (params.empty() || !params[0].is_string()) {
       std::move(callback).Run(Failure("Boost style descriptor required"));

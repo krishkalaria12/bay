@@ -109,6 +109,10 @@ class PageChannel : public content::WebContentsObserver,
   void SetBoostStyle(const std::string& descriptor);
   bool BoostsPaused() const { return !paused_boost_host_.empty(); }
 
+  // A missing answer means that this page cannot be repaired.
+  std::optional<bool> BlockingRepair(const std::string& origin,
+                                     std::optional<bool> pause);
+
   // mojom::NNPageHost:
   void Post(const std::string& kind, const std::string& json) override;
 
@@ -128,6 +132,7 @@ class PageChannel : public content::WebContentsObserver,
   content::GlobalRenderFrameHostId main_page_frame_;
   std::string boost_style_;
   std::string paused_boost_host_;
+  bool used_blocking_repair_ = false;
   WEB_CONTENTS_USER_DATA_KEY_DECL();
 };
 

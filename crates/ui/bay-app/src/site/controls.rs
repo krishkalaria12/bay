@@ -487,6 +487,11 @@ fn this_site(
         Some(switch) => blocker.control(switch),
         None => blocker.words(),
     };
+    let blocker = if site.blocking_repair_action() == Some(true) {
+        super::repair::resume_row(shell, tab_id, r, cx).unwrap_or(blocker)
+    } else {
+        blocker
+    };
     let repair_tab = tab_id.to_owned();
     let developer = super::developer::enabled(shell.read(cx), tab_id);
     let (developer_shell, developer_tab) = (shell.clone(), tab_id.to_owned());

@@ -287,6 +287,9 @@ fn load(shell: &Entity<Shell>, tab_id: &str, cx: &mut App) {
     let Some((profile, origin)) = site else {
         return;
     };
+    if let Some(target) = repair::Target::capture(shell.read(cx), tab_id) {
+        target.blocking(shell, None, cx);
+    }
     read_settings(shell, tab_id, &profile, &origin, cx);
     let host = model::host_of(Some(&origin));
     let id = tab_id.to_owned();
@@ -767,6 +770,7 @@ fn describe(tab_id: &str, cx: &App) -> Value {
         "details": t.details_open,
         "repair": t.repair_open,
         "boostsPaused": t.paused_boost_host.is_some(),
+        "blockingRepair": t.blocking_repair_action(),
         "certificate": t.certificate_open,
         "cleared": t.cleared,
         "security": t.security.as_ref().map(|s| format!("{:?}", s.level)),

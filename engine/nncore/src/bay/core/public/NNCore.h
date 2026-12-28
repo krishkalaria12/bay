@@ -695,6 +695,9 @@ NNCORE_EXPORT
 // host's winning tint CSS. The renderer selects its document's host across navigation.
 // nil or empty clears the descriptor.
 - (void)setBoostStyle:(nullable NSString*)css;
+// nil pause queries this tab. An unsupported or stale target returns nil.
+- (nullable NSNumber*)blockingRepairForOrigin:(NSString*)origin pause:(nullable NSNumber*)pause;
+@property(readonly) BOOL blockingPaused;
 
 // Stage 2.
 // JS SecurityInfo (packages/cef/src/WebView.tsx): {level, url, origin, protocol?, certificate?,

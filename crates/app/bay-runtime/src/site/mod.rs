@@ -41,6 +41,8 @@ pub struct TabSite {
     /// Site Controls shows its details (Zoom and Site Settings).
     pub details_open: bool,
     pub repair_open: bool,
+    /// Engine response for this opening of Site Controls. None until supported.
+    pub blocking_repair: Option<bool>,
     /// A temporary Boost pause belongs to one tab and follows it only on the same site.
     pub paused_boost_host: Option<String>,
     pub certificate_open: bool,
@@ -63,6 +65,13 @@ pub struct TabSite {
 }
 
 impl TabSite {
+    /// A pause can always be ended. Starting one requires both the engine's
+    /// support and active site protection.
+    pub fn blocking_repair_action(&self) -> Option<bool> {
+        self.blocking_repair
+            .filter(|paused| *paused || self.blocker.is_some_and(|b| b.enabled && !b.allowed))
+    }
+
     /// The selection the popover shows now.
     pub fn shown_selection(&self) -> Option<&PageSelection> {
         self.shown_selection.as_ref()
@@ -125,6 +134,7 @@ impl SiteTabs {
         if open && popover == Popover::SiteControls {
             tab.details_open = false;
             tab.repair_open = false;
+            tab.blocking_repair = None;
             tab.certificate_open = false;
             tab.cleared = None;
         }
@@ -287,6 +297,62 @@ mod tests {
 
     fn selection(text: &str) -> Value {
         json!({"kind": "selection", "data": {"text": text, "rect": {"x": 10, "y": 100, "width": 50, "height": 14}}})
+    }
+
+    #[test]
+    fn blocking_repair_needs_engine_support_and_active_protection() {
+        let mut site = TabSite {
+            blocker: Some(Blocker {
+                enabled: true,
+                allowed: false,
+            }),
+            ..Default::default()
+        };
+        assert_eq!(site.blocking_repair_action(), None);
+        site.blocking_repair = Some(false);
+        assert_eq!(site.blocking_repair_action(), Some(false));
+        for blocker in [
+            None,
+            Some(Blocker {
+                enabled: false,
+                allowed: false,
+            }),
+            Some(Blocker {
+                enabled: true,
+                allowed: true,
+            }),
+        ] {
+            site.blocker = blocker;
+            assert_eq!(site.blocking_repair_action(), None);
+        }
+        site.blocking_repair = Some(true);
+        assert_eq!(site.blocking_repair_action(), Some(true));
+    }
+
+    #[test]
+    fn blocking_repair_status_is_read_again_for_each_tab_and_document() {
+        let mut tabs = SiteTabs::default();
+        let visit = |tabs: &mut SiteTabs, id: &str, url: &str| {
+            tabs.page_event(id, "navigation", &json!({"url": url}), 0.);
+        };
+        let url = "https://example.com/";
+        visit(&mut tabs, "one", url);
+        tabs.tab("one").blocking_repair = Some(true);
+        for id in ["two", "other-space", "private"] {
+            visit(&mut tabs, id, url);
+            assert_eq!(tabs.tab(id).blocking_repair, None);
+        }
+        assert_eq!(tabs.tab("one").blocking_repair, Some(true));
+        visit(&mut tabs, "one", "https://elsewhere.test/");
+        visit(&mut tabs, "one", url);
+        assert_eq!(tabs.tab("one").blocking_repair, None);
+        tabs.tab("one").blocking_repair = Some(true);
+        tabs.toggle("one", Popover::SiteControls);
+        assert_eq!(tabs.tab("one").blocking_repair, None);
+        tabs.tab("one").blocking_repair = Some(true);
+        tabs.retain(|id| id != "one");
+        assert_eq!(tabs.tab("one").blocking_repair, None);
+        assert_eq!(SiteTabs::default().tab("one").blocking_repair, None);
     }
 
     #[test]

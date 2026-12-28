@@ -7,6 +7,7 @@
 #include <vector>
 
 #include "bay/core/nn_page_channel.h"
+#include "bay/filter/nn_request_filter.h"
 #include "chrome/browser/bay/desktop/content_blocker.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
@@ -259,7 +260,9 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
     if (frame_url.empty())
       frame_url = top.spec();
     const std::string page_url = main ? frame_url : top.spec();
-    if (auto cosmetics = ContentBlocker::CosmeticsFor(frame_url, page_url)) {
+    if (auto cosmetics = nncore::BlockingPaused(web_contents())
+                             ? std::nullopt
+                             : ContentBlocker::CosmeticsFor(frame_url, page_url)) {
       if (cosmetics->css)
         channel->InsertUserStyle(id, *cosmetics->css, frame_url);
       if (cosmetics->generic)
@@ -271,6 +274,8 @@ void PageMessageEvents::Message(content::RenderFrameHost* frame,
     return;
   }
   if (kind == "cosmetic" && data) {
+    if (nncore::BlockingPaused(web_contents()))
+      return;
     const std::string frame_url = Text(data, "url", kMaxFrameUrl);
     const std::string page_url =
         main ? frame_url : web_contents()->GetLastCommittedURL().spec();
