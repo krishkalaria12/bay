@@ -82,11 +82,11 @@ impl SidePanels {
     }
 
     /// An extension removed: its panels close.
-    pub fn close_of(&mut self, extension_id: &str) -> bool {
+    pub fn close_of(&mut self, extension_id: &str, in_profile: impl Fn(&str) -> bool) -> bool {
         let windows: Vec<String> = self
             .wanted
             .iter()
-            .filter(|(_, e)| *e == extension_id)
+            .filter(|(w, e)| *e == extension_id && in_profile(w))
             .map(|(w, _)| w.clone())
             .collect();
         windows
@@ -147,4 +147,15 @@ impl SidePanels {
         self.wanted.remove(window_id);
         self.shown.remove(window_id);
     }
+}
+
+#[test]
+fn closing_an_extension_only_affects_its_profile() {
+    let mut panels = SidePanels::default();
+    for window in ["one", "two"] {
+        panels.open(window, "ext", true);
+    }
+    panels.close_of("ext", |w| w == "one");
+    assert_eq!(panels.wanted_in("one"), None);
+    assert_eq!(panels.wanted_in("two"), Some("ext"));
 }

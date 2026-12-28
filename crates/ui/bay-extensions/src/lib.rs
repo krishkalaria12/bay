@@ -242,6 +242,12 @@ pub fn icon(url: &str) -> Option<Arc<Image>> {
         return None;
     }
     IMAGES.with_borrow_mut(|cache| {
+        if cache.len() >= 64
+            && !cache.contains_key(url)
+            && let Some(old) = cache.keys().next().cloned()
+        {
+            cache.remove(&old);
+        }
         cache
             .entry(url.to_owned())
             .or_insert_with(|| {
@@ -798,7 +804,30 @@ pub fn set_pinned(profile: &str, id: &str, pinned: bool, cx: &mut App) {
     );
 }
 
+fn close_extension(profile: &str, id: &str, cx: &mut App) {
+    let Some(s) = state(cx) else { return };
+    let b = s.host.store(cx);
+    let windows: HashSet<_> = b
+        .windows
+        .keys()
+        .filter(|w| model::extension_profile(b, Some(w)) == profile)
+        .cloned()
+        .collect();
+    with(cx, |s| {
+        if s.popup
+            .as_ref()
+            .is_some_and(|p| p.extension_id == id && windows.contains(&p.window_id))
+        {
+            s.popup = None;
+        }
+        s.panels.close_of(id, |w| windows.contains(w));
+    });
+}
+
 pub fn set_enabled(profile: &str, id: &str, enabled: bool, cx: &mut App) {
+    if !enabled {
+        close_extension(profile, id, cx);
+    }
     patch(cx, profile, id, |x| x.enabled = enabled);
     send_change(
         "setEnabled",
@@ -824,12 +853,8 @@ pub fn remove(profile: &str, ext: &Extension, confirmed: bool, cx: &mut App) {
             Box::new(move |cx| remove(&profile, &ext, true, cx)),
         );
     }
-    with(cx, |s| {
-        if s.popup.as_ref().is_some_and(|p| p.extension_id == ext.id) {
-            s.popup = None;
-        }
-        s.panels.close_of(&ext.id);
-    });
+    close_extension(profile, &ext.id, cx);
+    IMAGES.with_borrow_mut(|cache| cache.clear());
     patch(cx, profile, &ext.id, |x| x.enabled = false);
     send_change("uninstall", profile, json!({ "id": ext.id }), cx);
     cx.refresh_windows();
@@ -935,14 +960,28 @@ pub fn refresh_actions(cx: &mut App) {
         .collect();
     let pages: HashSet<i64> = b.tabs.keys().map(|id| host.browser_id(id, cx)).collect();
     let changed = with(cx, |s| {
+        let before = s.actions.len();
         s.actions.retain(|id, _| pages.contains(id));
-        let mut changed = false;
+        let mut changed = s.actions.len() != before;
         for (browser_id, states) in answers {
             if s.actions.get(&browser_id) != Some(&states) {
                 s.actions.insert(browser_id, states);
                 s.action_revision += 1;
                 changed = true;
             }
+        }
+        if changed {
+            let current: HashSet<_> = s
+                .actions
+                .values()
+                .flat_map(|states| states.values().map(|a| a.icon.as_str()))
+                .chain(s.lists.values().flatten().flat_map(|e| {
+                    [Some(e.icon.as_str()), e.action_icon.as_deref()]
+                        .into_iter()
+                        .flatten()
+                }))
+                .collect();
+            IMAGES.with_borrow_mut(|cache| cache.retain(|url, _| current.contains(url.as_str())));
         }
         changed
     });
