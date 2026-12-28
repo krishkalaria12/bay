@@ -11,6 +11,7 @@ pub(crate) mod markdown;
 mod media_host;
 mod page_interactions;
 mod portal;
+mod recovery;
 mod resources;
 use resources::SleepRequest;
 
@@ -543,7 +544,8 @@ pub struct Shell {
     pending_offers: host::adoption::PendingOffers,
     renderer_recovery: host::adoption::RendererRecovery,
     saver: Option<Saver>,
-    /// Why launch couldn't load the saved session, until the person is told.
+    save_warnings: [bool; 2],
+    /// Keep the preserved path available for read-only review throughout this run.
     launch_problem: Option<LaunchProblem>,
     harness: harness::Harness,
     open: HashMap<String, Open>,
@@ -627,6 +629,7 @@ impl Shell {
             pending_offers: Default::default(),
             renderer_recovery: Default::default(),
             saver,
+            save_warnings: [false; 2],
             launch_problem,
             harness: harness::Harness::from_env(),
             open: HashMap::new(),
@@ -743,7 +746,7 @@ impl Shell {
 
     /// Says that the tabs open now aren't the ones last saved, and where those are.
     fn tell_launch_problem(&mut self, cx: &mut Context<Self>) {
-        let (Some(problem), Some(window)) = (self.launch_problem.take(), self.launch_window())
+        let (Some(problem), Some(window)) = (self.launch_problem.as_ref(), self.launch_window())
         else {
             return;
         };
@@ -753,20 +756,21 @@ impl Shell {
                 other_version,
             } => bay_host::Toast::new(
                 "exclamationmark.triangle",
-                if other_version {
-                    "Your saved tabs are from another version of Bay"
+                if *other_version {
+                    bay_runtime::desktop_text::label("desktop.version")
                 } else {
-                    "Bay couldn’t read your saved tabs"
+                    bay_runtime::desktop_text::label("desktop.read")
                 },
             )
-            .message("Bay started fresh and kept the old file.")
+            .message(bay_runtime::desktop_text::label("desktop.kept"))
             .reveal(kept.to_string_lossy().into_owned())
             .stays_ms(30_000),
-            LaunchProblem::NotSaving(_) => {
-                bay_host::Toast::new("exclamationmark.triangle", "Bay can’t open your saved tabs")
-                    .message("Tabs you open now won’t be saved. Check your disk, then restart Bay.")
-                    .stays_ms(30_000)
-            }
+            LaunchProblem::NotSaving(_) => bay_host::Toast::new(
+                "exclamationmark.triangle",
+                bay_runtime::desktop_text::label("desktop.open"),
+            )
+            .message(bay_runtime::desktop_text::label("desktop.disk"))
+            .stays_ms(30_000),
         };
         cx.defer(move |cx| crate::toast::show(cx, &window, toast));
     }
@@ -967,11 +971,11 @@ impl Shell {
         }
         let message = bay_runtime::window_questions::closing_message(b, window_id, &closing);
         let options = crate::prompts::ConfirmOptions::new(
-            &format!("Close {count} tabs?"),
+            &bay_runtime::desktop_text::close_tabs("desktop.closeQuestion", count),
             &message,
-            &format!("Close {count} Tabs"),
+            &bay_runtime::desktop_text::close_tabs("desktop.close", count),
         )
-        .always("Always Close Tabs")
+        .always(bay_runtime::desktop_text::label("desktop.always"))
         .within(window_id);
         crate::prompts::confirm(options, cx, move |confirmed, suppressed, cx| {
             crate::prompts::change_store(cx, move |b| {
@@ -1046,10 +1050,10 @@ impl Shell {
                 |done| {
                     host::dialogs::confirm(
                         parent,
-                        "Are you sure you want to quit Bay?",
-                        "Your windows and tabs will be restored the next time you open it.",
-                        "Quit",
-                        Some("Don’t ask again"),
+                        bay_runtime::desktop_text::label("desktop.quitQuestion"),
+                        bay_runtime::desktop_text::label("desktop.quitSaving"),
+                        bay_runtime::desktop_text::label("desktop.quit"),
+                        Some(bay_runtime::desktop_text::label("desktop.dontAsk")),
                         move |ok, suppressed| done((ok, suppressed)),
                     )
                 },
@@ -2815,6 +2819,32 @@ impl Shell {
             host::reply_terminate(false);
             return;
         }
+        if self
+            .saver
+            .as_mut()
+            .is_none_or(|s| s.prepare_quit(&self.store).is_err())
+        {
+            cx.refresh_windows();
+            let shell = cx.entity();
+            crate::prompts::confirm(
+                crate::prompts::ConfirmOptions::new(
+                    bay_runtime::desktop_text::label("desktop.quitUnsaved"),
+                    bay_runtime::desktop_text::label("desktop.quitDetail"),
+                    bay_runtime::desktop_text::label("desktop.quitAnyway"),
+                )
+                .destructive(),
+                cx,
+                move |ok, _, cx| {
+                    if ok {
+                        shell.update(cx, |s, cx| {
+                            s.save_and_stop(crate::sync::QUIT_DEADLINE, false, cx)
+                        });
+                    }
+                    host::reply_terminate(ok);
+                },
+            );
+            return;
+        }
         self.save_and_stop(crate::sync::QUIT_DEADLINE, false, cx);
         host::reply_terminate(true);
     }
@@ -2889,6 +2919,9 @@ impl Shell {
             .as_ref()
             .filter(|_| !self.quitting)
             .and_then(Saver::due_at);
+        if self.saver.as_ref().is_some_and(Saver::writing_or_retrying) {
+            wait = wait.min(1000.);
+        }
         let reopening = (!self.reopening.0.is_empty()).then_some(self.reopening.1);
         let loaded = self.loaded_tabs();
         let freeze_due = (!self.quitting)
@@ -3010,6 +3043,11 @@ impl Shell {
         {
             if let Err(error) = saver.tick(&self.store) {
                 eprintln!("bay: the session couldn't be saved: {error}");
+            }
+            let warnings = saver.health().map(|h| h.warning());
+            if self.save_warnings != warnings {
+                self.save_warnings = warnings;
+                cx.refresh_windows();
             }
             let report = saver.take_report();
             if report.failed > 0 {

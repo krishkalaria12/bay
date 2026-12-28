@@ -1,0 +1,198 @@
+//! Read-only recovery. Never hydrate a partial document or copy arbitrary session fields.
+use bay_state::{Browser, DataDir, session::SESSION_VERSION, store::is_incognito_space};
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    path::Path,
+};
+
+const LIMIT: u64 = 16 * 1024 * 1024;
+const COPIES: [&str; 2] = ["session-recovery.json", "session-recovery-previous.json"];
+
+#[derive(Default, Debug, PartialEq)]
+pub struct Preview(pub BTreeMap<String, Vec<String>>);
+
+impl Preview {
+    pub fn current(b: &Browser) -> Self {
+        let mut out = Self::default();
+        for tab in b.tabs.values() {
+            if tab.peek_of.is_none()
+                && !b
+                    .windows
+                    .get(&tab.window_id)
+                    .is_some_and(|w| w.incognito || w.is_small())
+                && let Some(space) = b.spaces.get(&tab.space_id)
+            {
+                out.add(&space.id, &space.name, &tab.url);
+            }
+        }
+        out
+    }
+
+    fn add(&mut self, id: &str, name: &str, url: &str) {
+        if !id.is_empty()
+            && !is_incognito_space(id)
+            && name.len() <= 1024
+            && !name.trim().is_empty()
+            && !name.contains(char::is_control)
+            && bay_core::portable_space::shareable(url)
+        {
+            self.0
+                .entry(name.to_owned())
+                .or_default()
+                .push(url.to_owned());
+        }
+    }
+
+    fn parse(text: &str) -> Option<Self> {
+        let doc: Value = serde_json::from_str(text).ok()?;
+        if doc["version"] != SESSION_VERSION {
+            return None;
+        }
+        let mut out = Self::default();
+        let excluded: HashSet<_> = doc["windows"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|w| w["incognito"] == true || w["kind"] == "small")
+            .filter_map(|w| w["id"].as_str())
+            .collect();
+        for tab in doc["tabs"].as_array()? {
+            let Some(id) = tab["spaceId"].as_str() else {
+                continue;
+            };
+            let space = &doc["spaces"][id];
+            if space["id"] == id
+                && tab["peekOf"].is_null()
+                && !tab["windowId"]
+                    .as_str()
+                    .is_some_and(|id| excluded.contains(id))
+                && let (Some(name), Some(url)) = (space["name"].as_str(), tab["url"].as_str())
+            {
+                out.add(id, name, url);
+            }
+        }
+        (!out.0.is_empty()).then_some(out)
+    }
+
+    pub fn read(path: &Path) -> Option<Self> {
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return None;
+        }
+        Self::parse(&std::fs::read_to_string(path).ok()?)
+    }
+
+    fn snapshot(dir: &DataDir, name: &str) -> Option<Self> {
+        let path = dir.root().join(name);
+        let meta = path.symlink_metadata().ok()?;
+        if !meta.is_file() || meta.len() > LIMIT {
+            return None;
+        }
+        let doc: Value = serde_json::from_str(&std::fs::read_to_string(path).ok()?).ok()?;
+        if doc["bayTabCopy"] != 1 {
+            return None;
+        }
+        let mut preview = Self::default();
+        for (name, urls) in doc["spaces"].as_object()? {
+            for url in urls.as_array()? {
+                preview.add("public", name, url.as_str()?);
+            }
+        }
+        (!preview.0.is_empty()).then_some(preview)
+    }
+
+    pub fn backup(dir: &DataDir) -> Option<Self> {
+        COPIES.iter().find_map(|name| Self::snapshot(dir, name))
+    }
+
+    /// Never replace an existing file, including the active session and preserved originals.
+    pub fn save_copy(&self, path: &Path) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut file = std::fs::File::create_new(path)?;
+        let result = file
+            .write_all(self.export().as_bytes())
+            .and_then(|_| file.sync_all());
+        if result.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(path);
+        }
+        result
+    }
+
+    pub fn export(&self) -> String {
+        json!({"bayTabCopy":1,"spaces":self.0}).to_string()
+    }
+
+    /// Only rotate distinct, validated public tab sets from successfully loaded sessions.
+    pub(crate) fn remember(&self, dir: &DataDir) {
+        if self.0.is_empty() {
+            return;
+        }
+        let text = self.export();
+        if text.len() > LIMIT as usize {
+            return;
+        }
+        if let Some(previous) = Self::snapshot(dir, COPIES[0])
+            && (previous == *self || dir.write(COPIES[1], &previous.export()).is_err())
+        {
+            return;
+        }
+        let _ = dir.write(COPIES[0], &text);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bay_state::session::SESSION;
+    fn sample(n: usize) -> String {
+        json!({"version":2,"spaces":{"a":{"id":"a","name":"Work"},"incognito:x":{"id":"incognito:x","name":"Secret"}},
+        "tabs":[{"spaceId":"a","url":format!("https://example.com/{n}")},{"spaceId":"incognito:x","url":"https://private.example/"},{"spaceId":"a","url":"javascript:alert(1)"},null]}).to_string()
+    }
+    #[test]
+    fn recovery_copy_does_not_replace_original_or_include_private_tabs() {
+        let source = tempfile::tempdir().unwrap();
+        let target = tempfile::tempdir().unwrap();
+        let original = source.path().join(SESSION);
+        std::fs::write(&original, sample(1)).unwrap();
+        let preview = Preview::read(&original).unwrap();
+        assert!(preview.save_copy(&original).is_err());
+        assert_eq!(std::fs::read_to_string(&original).unwrap(), sample(1));
+        let copy = target.path().join("tabs.json");
+        preview.save_copy(&copy).unwrap();
+        assert_eq!(
+            std::fs::read_to_string(copy).unwrap(),
+            r#"{"bayTabCopy":1,"spaces":{"Work":["https://example.com/1"]}}"#
+        );
+    }
+
+    #[test]
+    fn partial_preview_is_read_only_and_bounded() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = DataDir::new(tmp.path());
+        for n in 1..=3 {
+            dir.write(SESSION, &sample(n)).unwrap();
+            Preview::read(&dir.root().join(SESSION))
+                .unwrap()
+                .remember(&dir);
+        }
+        assert_eq!(
+            dir.read(COPIES[1]).unwrap().unwrap(),
+            Preview::parse(&sample(2)).unwrap().export()
+        );
+        assert_eq!(
+            Preview::backup(&dir).unwrap().export(),
+            r#"{"bayTabCopy":1,"spaces":{"Work":["https://example.com/3"]}}"#
+        );
+        let unknown = sample(4).replace("\"version\":2", "\"version\":99");
+        dir.write(SESSION, &unknown).unwrap();
+
+        assert!(Preview::read(&dir.root().join(SESSION)).is_none());
+        assert_eq!(dir.read(SESSION).unwrap().unwrap(), unknown);
+        assert_eq!(
+            dir.read(COPIES[0]).unwrap().unwrap(),
+            Preview::parse(&sample(3)).unwrap().export()
+        );
+    }
+}

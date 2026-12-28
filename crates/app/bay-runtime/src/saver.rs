@@ -5,7 +5,7 @@
 use std::hash::Hasher;
 use std::path::PathBuf;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use bay_state::downloads::DOWNLOADS;
 use bay_state::session::{SESSION, Session};
@@ -43,6 +43,28 @@ pub struct SaveReport {
     pub recovered: u64,
 }
 
+#[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
+pub struct Health {
+    pub failures: u32,
+    pub last_saved: Option<SystemTime>,
+    quit_failed: bool,
+}
+
+impl Health {
+    pub fn warning(self) -> bool {
+        self.quit_failed || self.failures >= 3
+    }
+    fn record(&mut self, success: bool) {
+        if success {
+            self.quit_failed = false;
+            self.last_saved = Some(SystemTime::now());
+            self.failures = 0;
+        } else {
+            self.failures = self.failures.saturating_add(1);
+        }
+    }
+}
+
 /// The session and the Downloads list, each saved on its own: one that can't be written never holds up the other.
 pub struct Saver {
     session: Document,
@@ -59,6 +81,7 @@ struct Document {
     /// A hash of the document last written (or handed to the writer).
     last: Option<u64>,
     writer: Option<Writer>,
+    health: Arc<Mutex<Health>>,
     /// Failed writes in a row on the caller's thread, and when the next try is due.
     failures: u32,
     retry_at: Option<f64>,
@@ -78,7 +101,12 @@ impl Saver {
             loaded = b.launch(&dir, false);
         }
         let error = match loaded {
-            Ok(_) => return (Some(Self::in_background(dir)), None),
+            Ok(loaded) => {
+                if loaded {
+                    crate::recovery::Preview::current(b).remember(&dir);
+                }
+                return (Some(Self::in_background(dir)), None);
+            }
             Err(error) => error,
         };
         let other_version = matches!(error, DocumentError::OtherVersion { .. });
@@ -116,9 +144,28 @@ impl Saver {
     pub fn in_background(dir: DataDir) -> Self {
         let mut saver = Self::new(dir);
         for document in saver.documents() {
-            document.writer = Writer::start(document.dir.clone(), document.name, retry_after);
+            document.writer = Writer::start_with_health(
+                document.dir.clone(),
+                document.name,
+                retry_after,
+                document.health.clone(),
+            );
         }
         saver
+    }
+
+    pub fn writing_or_retrying(&self) -> bool {
+        [&self.session, &self.downloads].iter().any(|doc| {
+            doc.writer.as_ref().is_some_and(|writer| {
+                let queue = writer.lock();
+                queue.writing || queue.next.is_some()
+            })
+        })
+    }
+
+    pub fn health(&self) -> [Health; 2] {
+        [&self.session, &self.downloads]
+            .map(|d| *d.health.lock().unwrap_or_else(PoisonError::into_inner))
     }
 
     fn documents(&mut self) -> [&mut Document; 2] {
@@ -151,6 +198,20 @@ impl Saver {
         Ok(session? | downloads?)
     }
 
+    /// A failed final flush needs an immediate escape route even on the first failure.
+    pub fn prepare_quit(&mut self, b: &Browser) -> Result<(), DocumentError> {
+        if let Err(error) = self.flush_session(b) {
+            self.session
+                .health
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .quit_failed = true;
+            return Err(error);
+        }
+        crate::recovery::Preview::current(b).remember(&self.session.dir);
+        Ok(())
+    }
+
     /// Commit only the staged session. A separate downloads write cannot
     /// turn a successful Space copy into a reported failure.
     pub fn flush_session(&mut self, b: &Browser) -> Result<bool, DocumentError> {
@@ -178,10 +239,21 @@ impl Document {
         Self {
             name,
             render,
-            dir,
+            dir: dir.clone(),
             changed: None,
             last: None,
             writer: None,
+            health: Arc::new(Mutex::new(Health {
+                quit_failed: false,
+                failures: 0,
+                last_saved: dir
+                    .root()
+                    .join(name)
+                    .metadata()
+                    .ok()
+                    .filter(|m| m.is_file())
+                    .and_then(|m| m.modified().ok()),
+            })),
             failures: 0,
             retry_at: None,
             report: SaveReport::default(),
@@ -230,6 +302,12 @@ impl Document {
 
     fn save(&mut self, b: &Browser, now: bool) -> Result<bool, DocumentError> {
         let saved = self.write(b, now);
+        if saved.is_err() || (matches!(saved, Ok(true)) && (now || self.writer.is_none())) {
+            self.health
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .record(saved.is_ok());
+        }
         match &saved {
             Ok(_) => {
                 if self.failures > 0 {
@@ -239,6 +317,7 @@ impl Document {
             }
             // The change still waits, for the next try.
             Err(_) => {
+                self.changed.get_or_insert((b.now(), b.now()));
                 self.report.failed += 1;
                 self.failures += 1;
                 self.retry_at = Some(b.now() + retry_after(self.failures).as_millis() as f64);
@@ -252,7 +331,7 @@ impl Document {
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         hasher.write(json.as_bytes());
         let hash = hasher.finish();
-        if self.last == Some(hash) {
+        if self.last == Some(hash) && self.failures == 0 {
             return Ok(false);
         }
         // A timed save goes to the writer; one on quit is written here, after the writer's.
@@ -294,6 +373,15 @@ impl Writer {
         name: &'static str,
         retry_after: fn(u32) -> Duration,
     ) -> Option<Self> {
+        Self::start_with_health(dir, name, retry_after, Arc::default())
+    }
+
+    fn start_with_health(
+        dir: DataDir,
+        name: &'static str,
+        retry_after: fn(u32) -> Duration,
+        health: Arc<Mutex<Health>>,
+    ) -> Option<Self> {
         let shared = Arc::new((Mutex::new(Queue::default()), Condvar::new()));
         let theirs = shared.clone();
         std::thread::Builder::new()
@@ -324,6 +412,10 @@ impl Writer {
                     queue.writing = true;
                     drop(queue);
                     let written = dir.write(name, &json);
+                    health
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .record(written.is_ok());
                     queue = locked(&theirs.0);
                     queue.writing = false;
                     match written {
@@ -394,6 +486,58 @@ mod tests {
         let path = scratch.path().join(SESSION);
         std::fs::create_dir_all(path.join("inside")).unwrap();
         (scratch, path)
+    }
+
+    #[test]
+    fn recovery_after_failed_quit_can_export_and_retry() {
+        let (scratch, path) = blocked();
+        let mut saver = Saver::new(DataDir::new(scratch.path()));
+        let mut b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        for (incognito, address) in [
+            (false, "https://example.com/public"),
+            (true, "https://example.com/secret"),
+        ] {
+            b.create_window(bay_state::store::CreateWindow {
+                incognito,
+                url: Some(address.into()),
+                ..Default::default()
+            });
+        }
+        let windows = b.windows.len();
+        assert!(saver.prepare_quit(&b).is_err());
+        assert!(saver.health()[0].warning());
+        assert_eq!(b.windows.len(), windows);
+        let target = tempfile::tempdir().unwrap();
+        let copy = target.path().join("export.json");
+        crate::recovery::Preview::current(&b)
+            .save_copy(&copy)
+            .unwrap();
+        let text = std::fs::read_to_string(copy).unwrap();
+        assert!(text.contains("/public"));
+        assert!(!text.contains("/secret"));
+        assert!(saver.health()[0].warning());
+        std::fs::remove_dir_all(path).unwrap();
+        saver.prepare_quit(&b).unwrap();
+        assert!(!saver.health()[0].warning());
+    }
+
+    #[test]
+    fn recovery_warning_waits_for_retries_and_requires_a_session_write() {
+        let (scratch, path) = blocked();
+        let mut saver = Saver::new(DataDir::new(scratch.path()));
+        let b = Browser::new(bay_state::store::resolve_typed, crate::clock::now_ms);
+        for attempt in 1..=3 {
+            assert!(saver.flush(&b).is_err());
+            let [tabs, downloads] = saver.health();
+            assert_eq!(tabs.warning(), attempt == 3);
+            assert!(!downloads.warning());
+            assert!(downloads.last_saved.is_some());
+            assert!(tabs.last_saved.is_none());
+        }
+        std::fs::remove_dir_all(path).unwrap();
+        assert!(saver.flush_session(&b).unwrap());
+        assert!(!saver.health()[0].warning());
+        assert!(saver.health()[0].last_saved.is_some());
     }
 
     #[test]

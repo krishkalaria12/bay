@@ -297,7 +297,10 @@ pub fn render(
     let resize = resize_handle(right, cx);
     let player = crate::media::sidebar_player(view, theme, cx);
     let player_room = player.as_ref().map_or(0., |(room, _)| *room);
+    let warning = view.shell.read(cx).save_warning();
+    let warning_height = if warning.is_some() { 54. } else { 0. };
     let footer_height = FOOTER
+        + warning_height
         + if update_row::shown(cx) {
             update_row::HEIGHT
         } else {
@@ -377,6 +380,59 @@ pub fn render(
                 .right_0()
                 .bottom_0()
                 .h(px(footer_height))
+                .children(warning.map(|(title, export)| {
+                    let shell = view.shell.clone();
+                    let id = view.id.clone();
+                    let action_shell = shell.clone();
+                    let action_window = id.clone();
+                    div()
+                        .absolute()
+                        .bottom(px(FOOTER))
+                        .left_0()
+                        .right_0()
+                        .h(px(warning_height))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .px(px(8.))
+                        .text_size(px(12.))
+                        .text_color(ink(roles.text))
+                        .child(
+                            div()
+                                .id("saving-status")
+                                .role(Role::Button)
+                                .aria_label(title)
+                                .cursor_pointer()
+                                .keyboard_stop(Ring::Around(corner::CONTROL), roles)
+                                .on_click(move |_, _, cx| {
+                                    crate::app::Shell::review_saving(
+                                        action_shell.clone(),
+                                        action_window.clone(),
+                                        cx,
+                                    )
+                                })
+                                .child(title),
+                        )
+                        .when(export, |d| {
+                            d.child(
+                                div()
+                                    .id("export-tabs")
+                                    .role(Role::Button)
+                                    .aria_label(bay_runtime::desktop_text::label("desktop.copy"))
+                                    .cursor_pointer()
+                                    .keyboard_stop(Ring::Around(corner::CONTROL), roles)
+                                    .text_color(ink(roles.accent))
+                                    .child(bay_runtime::desktop_text::label("desktop.copy"))
+                                    .on_click(move |_, _, cx| {
+                                        crate::app::Shell::export_tabs(
+                                            shell.clone(),
+                                            id.clone(),
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        })
+                }))
                 .children(update_row)
                 .child(
                     div()

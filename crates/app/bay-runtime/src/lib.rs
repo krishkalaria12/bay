@@ -85,6 +85,7 @@ pub mod preference_transfer;
 pub mod profile_cleanup;
 pub mod prompts;
 pub mod pull_request;
+pub mod recovery;
 pub mod renderer;
 pub mod saver;
 pub mod settings_nav;
