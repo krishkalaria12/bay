@@ -779,9 +779,9 @@ pub fn shown_actions(query: &str, actions: &[BarAction]) -> (Option<BarAction>, 
         .map(|m| m.action.clone());
     let after = matches
         .into_iter()
-        .take(2)
         .map(|m| m.action)
         .filter(|a| lead.as_ref() != Some(a))
+        .take(2)
         .collect();
     (lead, after)
 }
@@ -870,6 +870,24 @@ mod tests {
         assert_eq!(jumps(&b), ["tabBack"]);
         assert!(b.jump_tab(&w, false));
         assert_eq!(jumps(&b), ["tabForward"]);
+    }
+
+    #[test]
+    fn an_exact_action_leaves_room_for_two_followers() {
+        for query in ["pin", "profile"] {
+            let actions = (0..3)
+                .map(|i| BarAction {
+                    id: i.to_string(),
+                    title: format!("{query} {i}"),
+                    keywords: vec![query.into()],
+                    hint: None,
+                    icon: String::new(),
+                })
+                .collect::<Vec<_>>();
+            let (lead, after) = shown_actions(query, &actions);
+            assert_eq!(lead, Some(actions[0].clone()));
+            assert_eq!(after, actions[1..]);
+        }
     }
 
     #[test]

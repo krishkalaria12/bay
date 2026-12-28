@@ -24,10 +24,12 @@ static FILE_LINK: LazyLock<Regex> = LazyLock::new(|| {
 static TITLE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<title[^>]*>(.*?)</title>").unwrap());
 static DESCRIPTION: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<meta[^>]+name=["']description["'][^>]+content=["'](.*?)["']"#).unwrap()
+    Regex::new(r#"(?is)<meta[^>]+name=["']description["'][^>]+content=(?:"([^"]*)"|'([^']*)')"#)
+        .unwrap()
 });
 static DESCRIPTION_AFTER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r#"(?is)<meta[^>]+content=["'](.*?)["'][^>]+name=["']description["']"#).unwrap()
+    Regex::new(r#"(?is)<meta[^>]+content=(?:"([^"]*)"|'([^']*)')[^>]+name=["']description["']"#)
+        .unwrap()
 });
 static PARAGRAPH: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?is)<p[^>]*>(.*?)</p>").unwrap());
@@ -102,7 +104,8 @@ pub fn summarise(html: &str) -> Summary {
     let description = DESCRIPTION
         .captures(html)
         .or_else(|| DESCRIPTION_AFTER.captures(html))
-        .map(|c| tidied(&c[1], 300))
+        .and_then(|c| c.get(1).or_else(|| c.get(2)))
+        .map(|m| tidied(m.as_str(), 300))
         .filter(|text| !text.is_empty());
     let text = description
         .or_else(|| {
@@ -157,6 +160,15 @@ pub fn card_origin(rect: Rect, zoom: f64, area: (f64, f64)) -> (f64, f64) {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_description_can_contain_the_other_quote() {
+        for html in [
+            r#"<meta name="description" content="It's ready">"#,
+            r#"<meta content="It's ready" name="description">"#,
+        ] {
+            assert_eq!(super::summarise(html).text, "It's ready");
+        }
+    }
     use super::*;
 
     fn html(body: &str) -> Value {

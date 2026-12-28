@@ -135,6 +135,7 @@ fn labels_read_as_the_page_writes_them() {
         at(2026, 11, 29, 0, 0) as i64
     );
     assert_eq!(host_label("https://www.Example.com:8080/x"), "example.com");
+    assert_eq!(host_label("http://[::1]:3000/"), "[::1]");
     assert_eq!(host_label("not a url"), "not a url");
     assert!(!matches_query(
         "exa  zzz",
@@ -206,4 +207,12 @@ fn a_sites_letter_is_its_names_and_numeric_hosts_have_none() {
     ] {
         assert!(host_initial(url).is_empty(), "{url}");
     }
+}
+
+#[test]
+fn visits_share_a_day_even_when_santiago_skips_midnight() {
+    let morning = at(2024, 9, 8, 8, 0);
+    let evening = at(2024, 9, 8, 18, 0);
+    assert_eq!(day_start(morning), day_start(evening));
+    assert!(day_start(morning) < morning as i64);
 }
