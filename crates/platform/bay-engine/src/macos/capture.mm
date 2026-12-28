@@ -127,8 +127,7 @@ extern "C" double bay_capture_backing_scale(void *page) {
 }
 
 // The picture on the clipboard, as a copied image is: PNG and TIFF, for apps that read either (copyImage).
-extern "C" bool bay_capture_copy_image(const char *path) {
-  NSData *data = [NSData dataWithContentsOfFile:Text(path)];
+static bool CopyPng(NSData *data) {
   NSImage *image = data ? [[NSImage alloc] initWithData:data] : nil;
   if (!image) return false;
   NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
@@ -138,16 +137,14 @@ extern "C" bool bay_capture_copy_image(const char *path) {
   return true;
 }
 
+// A picture file on the clipboard.
+extern "C" bool bay_capture_copy_image(const char *path) {
+  return CopyPng([NSData dataWithContentsOfFile:Text(path)]);
+}
+
 // A PNG given as base64 on the clipboard (the developer's screenshot).
 extern "C" bool bay_capture_copy_png(const char *base64) {
-  NSData *data = [[NSData alloc] initWithBase64EncodedString:Text(base64) options:0];
-  NSImage *image = data ? [[NSImage alloc] initWithData:data] : nil;
-  if (!image) return false;
-  NSPasteboard *pasteboard = NSPasteboard.generalPasteboard;
-  [pasteboard clearContents];
-  if (![pasteboard writeObjects:@[ image ]]) return false;
-  [pasteboard setData:data forType:NSPasteboardTypePNG];
-  return true;
+  return CopyPng([[NSData alloc] initWithBase64EncodedString:Text(base64) options:0]);
 }
 
 // Capture in Portrait (CapturePortrait.render): the picture in a rounded frame with a soft shadow on a gradient of

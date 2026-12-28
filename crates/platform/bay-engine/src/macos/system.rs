@@ -1,8 +1,10 @@
 //! What the app reads from macOS beyond the windows (src/macos/system.mm): Calendar access, the calendars and their
 //! events (packages/desktop/macos/Calendar.swift), and the app's icon (settings/panes/app_icon.rs). Main thread only.
 
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CString, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
+
+use super::c;
 
 type Granted = unsafe extern "C" fn(*mut c_void, bool);
 
@@ -19,7 +21,6 @@ unsafe extern "C" {
     fn bay_system_set_default_string(key: *const c_char, value: *const c_char);
     fn bay_system_open_url(address: *const c_char) -> bool;
     fn bay_system_choose_folder(prompt: *const c_char, message: *const c_char) -> *mut c_char;
-    fn free(pointer: *mut c_void);
 }
 
 #[cfg(bay_engine_stub)]
@@ -68,7 +69,6 @@ mod stub {
     ) -> *mut c_char {
         ptr::null_mut()
     }
-    pub(super) unsafe fn free(_: *mut c_void) {}
 }
 
 pub use crate::host::CalendarAccess;
@@ -85,16 +85,8 @@ pub fn calendar_access() -> CalendarAccess {
 }
 
 fn owned_text(raw: *mut c_char) -> Option<String> {
-    if raw.is_null() {
-        return None;
-    }
-    // SAFETY: a strdup'd NUL-terminated string from system.mm, freed once here.
-    let text = unsafe { CStr::from_ptr(raw) }
-        .to_string_lossy()
-        .into_owned();
-    // SAFETY: as above.
-    unsafe { free(raw.cast()) };
-    Some(text)
+    // SAFETY: a strdup'd string from system.mm, or NULL, that nothing else frees.
+    unsafe { super::owned(raw) }
 }
 
 /// The calendars, each `{id, title, color, account, owned}`; none without full access.
@@ -139,10 +131,6 @@ pub fn set_app_icon(png: Option<&[u8]>) {
     let (pointer, length) = png.map_or((std::ptr::null(), 0), |b| (b.as_ptr(), b.len()));
     // SAFETY: main thread; the bytes are read during the call.
     unsafe { bay_system_set_app_icon(pointer, length) }
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
 }
 
 /// A string from this app's own defaults (its bundle id's domain).

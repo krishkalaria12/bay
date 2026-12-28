@@ -3,11 +3,13 @@
 
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::ffi::{CStr, CString, c_char, c_void};
+use std::ffi::{CStr, c_char, c_void};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::rc::Rc;
 
 use serde_json::Value;
+
+use super::c;
 
 type Reply = unsafe extern "C" fn(*mut c_void, *const c_char);
 type Event = unsafe extern "C" fn(*const c_char, *const c_char);
@@ -31,10 +33,6 @@ unsafe fn bay_swift_set_event_handler(_: Option<Event>) {}
 
 thread_local! {
     static SUBSCRIBERS: RefCell<HashMap<&'static str, Subscriber>> = RefCell::default();
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
 }
 
 unsafe fn parse(json: *const c_char) -> Value {

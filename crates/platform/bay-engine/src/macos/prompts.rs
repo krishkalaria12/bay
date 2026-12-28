@@ -3,12 +3,13 @@
 //! them. Main thread only.
 
 use std::cell::RefCell;
+use std::ffi::c_char;
 #[cfg(not(bay_engine_stub))]
 use std::ffi::c_void;
-use std::ffi::{CStr, CString, c_char};
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 use super::shell::PageView;
+use super::{c, text};
 
 type HostHandler = unsafe extern "C" fn(*const c_char, *const c_char);
 
@@ -93,20 +94,6 @@ type HostSink = Box<dyn Fn(&str, &str)>;
 
 thread_local! {
     static HOST_SINK: RefCell<Option<HostSink>> = const { RefCell::new(None) };
-}
-
-fn c(text: &str) -> CString {
-    CString::new(text.replace('\0', "")).unwrap_or_default()
-}
-
-fn text(ptr: *const c_char) -> String {
-    if ptr.is_null() {
-        return String::new();
-    }
-    // SAFETY: the glue passes NUL-terminated UTF-8 valid for the call.
-    unsafe { CStr::from_ptr(ptr) }
-        .to_string_lossy()
-        .into_owned()
 }
 
 unsafe extern "C" fn host_event(name: *const c_char, json: *const c_char) {

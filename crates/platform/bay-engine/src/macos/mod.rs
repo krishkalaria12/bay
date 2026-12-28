@@ -528,6 +528,24 @@ pub fn reply_terminate(quit: bool) {
 
 // MARK: Engine services
 
+fn c(text: &str) -> CString {
+    CString::new(text.replace('\0', "")).unwrap_or_default()
+}
+
+/// A string the bridge made with strdup, freed once read; None for NULL.
+///
+/// # Safety
+/// `raw` is NULL or a malloc'd NUL-terminated string that nothing else frees.
+unsafe fn owned(raw: *mut c_char) -> Option<String> {
+    if raw.is_null() {
+        return None;
+    }
+    let value = text(raw);
+    // SAFETY: the caller's string, not used after this.
+    unsafe { free(raw.cast()) };
+    Some(value)
+}
+
 fn text(ptr: *const c_char) -> String {
     if ptr.is_null() {
         return String::new();
