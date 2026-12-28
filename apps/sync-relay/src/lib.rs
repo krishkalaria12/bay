@@ -10,9 +10,6 @@ use worker::*;
 
 use crate::protocol as wire;
 
-pub use crate::chain::{MAX_CHAIN, MAX_FILE};
-pub use crate::pairing::{HITS, HITS_WINDOW};
-
 #[event(fetch)]
 pub async fn fetch(request: Request, env: Env, _ctx: Context) -> Result<Response> {
     if request.method() == Method::Options {
