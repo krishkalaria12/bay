@@ -1,5 +1,7 @@
 //! Services shared by desktop features. The app installs one host before opening any windows.
+mod documents;
 mod toast;
+pub use documents::{document_unreadable, not_saved, save_refused};
 pub use toast::{Toast, ToastAction};
 
 use bay_runtime::prompts::dialog::{ConfirmOptions, PromptOptions};
@@ -72,6 +74,10 @@ pub enum FeatureOutcome {
     LibrarySave {
         saved: bool,
     },
+    /// A document of Bay's that couldn't be read.
+    DocumentUnreadable,
+    /// A change that wasn't saved, so as not to write over a document that couldn't be read.
+    SaveRefused,
     /// Logins of an imported file the engine refused, already saved ones aside.
     PasswordsNotImported(usize),
     /// An edit or a delete of a saved password that didn't happen.

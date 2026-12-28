@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use crate::support;
 use bay_state::model::SpaceTheme;
-use bay_state::{DataDir, DocumentError, Downloads, JsNumber, Session};
+use bay_state::{DataDir, DocumentError, Downloads, JsNumber, SaveError, Session};
 use serde_json::{Value, json};
 
 fn fixtures(name: &str) -> DataDir {
@@ -198,4 +198,56 @@ fn only_plain_names_are_documents() {
         );
     }
     assert!(dir.path("session.json").is_ok());
+}
+
+#[test]
+fn a_change_is_never_saved_over_a_document_that_cant_be_read() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path().to_owned());
+    let path = scratch.path().join("live.json");
+    let add = |doc: Option<&str>| {
+        let mut map: serde_json::Map<String, Value> =
+            doc.map_or_else(Default::default, |doc| serde_json::from_str(doc).unwrap());
+        map.insert("new".into(), json!(true));
+        Value::Object(map).to_string()
+    };
+    for damaged in ["", "{\"folders\": [1, 2", "[]"] {
+        std::fs::write(&path, damaged).unwrap();
+        assert!(dir.read_object("live.json").is_err());
+        let refused = dir.change_object("live.json", add).unwrap_err();
+        assert!(matches!(refused, SaveError::Refused(_)), "{damaged:?}");
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), damaged);
+    }
+    std::fs::write(&path, r#"{"folders": [1, 2]}"#).unwrap();
+    dir.change_object("live.json", add).unwrap();
+    assert_eq!(
+        written(&dir, "live.json"),
+        json!({ "folders": [1, 2], "new": true })
+    );
+    std::fs::remove_file(&path).unwrap();
+    assert!(dir.read_object("live.json").unwrap().is_none());
+    dir.change_object("live.json", add).unwrap();
+    assert_eq!(written(&dir, "live.json"), json!({ "new": true }));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_change_waits_out_a_document_that_cant_be_opened_or_written() {
+    use std::os::unix::fs::PermissionsExt;
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path().to_owned());
+    let path = scratch.path().join("live.json");
+    std::fs::write(&path, r#"{"folders": [1, 2]}"#).unwrap();
+    let allow = |path: &std::path::Path, mode| {
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)).unwrap()
+    };
+    let change = || dir.change_object("live.json", |_| "{}".to_owned());
+
+    allow(&path, 0o000);
+    assert!(matches!(change(), Err(SaveError::Refused(_))));
+    allow(&path, 0o600);
+    allow(scratch.path(), 0o500);
+    assert!(matches!(change(), Err(SaveError::Failed(_))));
+    allow(scratch.path(), 0o700);
+    assert_eq!(written(&dir, "live.json"), json!({ "folders": [1, 2] }));
 }

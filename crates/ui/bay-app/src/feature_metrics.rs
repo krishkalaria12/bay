@@ -145,6 +145,8 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         }
         LibrarySave { saved: false } => hit("library_saves_failed"),
         LibrarySave { saved: true } => hit("library_saves_recovered"),
+        DocumentUnreadable => hit("document_reads_failed"),
+        SaveRefused => hit("document_saves_refused"),
         PasswordsNotImported(count) => diagnostics::add("passwords_not_imported", count as u64),
         PasswordChangeFailed => hit("password_changes_failed"),
     }

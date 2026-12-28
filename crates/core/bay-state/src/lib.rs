@@ -12,7 +12,7 @@ pub mod number;
 pub mod session;
 pub mod store;
 
-pub use documents::{DataDir, DocumentError};
+pub use documents::{DataDir, DocumentError, SaveError};
 pub use downloads::Downloads;
 pub use number::JsNumber;
 pub use session::Session;

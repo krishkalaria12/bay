@@ -54,6 +54,16 @@ impl DocumentError {
     }
 }
 
+/// Why a change to a document wasn't saved. Either way the file is as it was.
+#[derive(Debug, thiserror::Error)]
+pub enum SaveError {
+    /// What's there couldn't be read, so nothing is written over it.
+    #[error("nothing is saved over a document that can't be read: {0}")]
+    Refused(DocumentError),
+    #[error(transparent)]
+    Failed(DocumentError),
+}
+
 /// The document folder named by the host, or its scratch/test override.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DataDir {
@@ -115,6 +125,28 @@ impl DataDir {
         let path = self.path(name)?;
         bay_core::disk::replace_file(&path, contents.as_bytes())
             .map_err(|source| DocumentError::io(name, source))
+    }
+
+    /// The text of a document that's a JSON object, or `None` when there is none: only a missing one may start empty.
+    pub fn read_object(&self, name: &str) -> Result<Option<String>, DocumentError> {
+        let text = self.read(name)?;
+        if let Some(text) = &text {
+            serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(text)
+                .map_err(|source| DocumentError::unreadable(name, source))?;
+        }
+        Ok(text)
+    }
+
+    /// Writes what `edit` makes of a JSON object's text now, and returns it.
+    pub fn change_object(
+        &self,
+        name: &str,
+        edit: impl FnOnce(Option<&str>) -> String,
+    ) -> Result<String, SaveError> {
+        let text = self.read_object(name).map_err(SaveError::Refused)?;
+        let next = edit(text.as_deref());
+        self.write(name, &next).map_err(SaveError::Failed)?;
+        Ok(next)
     }
 
     /// Moves a document this build can't use out of the way, untouched, as `session.unreadable-2026-12-23.json`.
