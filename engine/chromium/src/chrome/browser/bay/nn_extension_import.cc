@@ -297,9 +297,7 @@ class ImportState : public ProfileState {
     const std::string& id = job.snapshot.id;
     auto* prefs = extensions::ExtensionPrefs::Get(profile());
     for (const auto& [other_key, other] : jobs_) {
-      if (other_key != key && (other->snapshot.id == id ||
-                               (other->source_id == job.source_id &&
-                                other->source_profile == job.source_profile))) {
+      if (other_key != key && other->snapshot.id == id) {
         return Fail(key, "This extension is already being imported");
       }
     }

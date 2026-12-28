@@ -173,9 +173,6 @@ std::set<std::string> ExceptionOrigins(HostContentSettingsMap* map,
 bool HasExceptionOrigin(HostContentSettingsMap* map,
                         ContentSettingsType type,
                         std::string_view origin) {
-  if (!Registered(type)) {
-    return false;
-  }
   for (const ContentSettingPatternSource& rule :
        map->GetSettingsForOneType(type)) {
     if (rule.source != content_settings::mojom::ProviderType::kPrefProvider ||
