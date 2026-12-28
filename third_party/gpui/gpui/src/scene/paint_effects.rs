@@ -762,8 +762,8 @@ impl FadeRamp {
         if high <= low {
             return 1;
         }
-        let cut_size =
-            TileSlicer::for_primitive(primitive).map_or(1., |sprite| sprite.texel_size(self));
+        let cut_size = TileSlicer::for_primitive(primitive)
+            .map_or(1., |sprite| sprite.texel_size_along(self.axis));
         let count = (high / cut_size).ceil() - (low / cut_size).floor() + 1.;
         count.max(1.) as usize
     }
@@ -836,9 +836,7 @@ impl FadeRamp {
             if mask.bounds.is_empty() {
                 continue;
             }
-            if let Some(piece) = piece.with_alpha(alpha) {
-                insert(piece);
-            }
+            insert(piece.with_alpha(alpha));
         }
     }
 }
@@ -912,10 +910,6 @@ impl TileSlicer {
         }
     }
 
-    fn texel_size(&self, ramp: &FadeRamp) -> f32 {
-        self.texel_size_along(ramp.axis)
-    }
-
     fn texel_size_along(&self, axis: Axis) -> f32 {
         let (low, high) = FadeRamp::range(&self.bounds, axis);
         (high - low) / self.texels(axis) as f32
@@ -967,7 +961,7 @@ impl TileSlicer {
     ) {
         let (low, high) = FadeRamp::range(&self.bounds, ramp.axis);
         let texels = self.texels(ramp.axis);
-        let texel_size = self.texel_size(ramp);
+        let texel_size = self.texel_size_along(ramp.axis);
         let boundary = |texel: i32| low + texel as f32 * texel_size;
         let texel_at = |position: f32| ((position - low) / texel_size).clamp(0., texels as f32);
         let (ramp_low, ramp_high) = (ramp.start.min(ramp.end), ramp.start.max(ramp.end));
@@ -1010,9 +1004,7 @@ impl TileSlicer {
                 }
                 _ => {}
             }
-            if let Some(piece) = piece.with_alpha(alpha) {
-                insert(piece);
-            }
+            insert(piece.with_alpha(alpha));
         }
     }
 }
@@ -1034,9 +1026,9 @@ impl Primitive {
 
     /// The primitive with its alpha multiplied by `alpha`. Surfaces can't
     /// fade, so they are kept whole wherever any of them shows.
-    fn with_alpha(mut self, alpha: f32) -> Option<Self> {
+    fn with_alpha(mut self, alpha: f32) -> Self {
         if alpha >= 1. {
-            return Some(self);
+            return self;
         }
         match &mut self {
             Primitive::Shadow(shadow) => shadow.color = shadow.color.opacity(alpha),
@@ -1051,7 +1043,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => sprite.opacity *= alpha,
             Primitive::Surface(_) | Primitive::NativeView(_) => {}
         }
-        Some(self)
+        self
     }
 }
 

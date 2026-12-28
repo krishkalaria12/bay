@@ -166,7 +166,7 @@ impl Scene {
 
 /// Rectangles that together cover a rounded rectangle from inside, so that
 /// erasing them leaves what was painted beyond its corners.
-fn rounded_cutouts(
+pub(super) fn rounded_cutouts(
     bounds: Bounds<ScaledPixels>,
     corner_radii: Corners<ScaledPixels>,
 ) -> SmallVec<[Bounds<ScaledPixels>; 32]> {

@@ -5295,7 +5295,7 @@ impl Window {
             .iter()
             .map(|hitbox| hitbox.id)
             .collect::<FxHashSet<_>>();
-        let hitbox_parent = self.hitbox_parent();
+        let hitbox_parent = self.hitbox_owners.parent();
         let reparent = |parent: Option<HitboxId>| {
             parent
                 .filter(|parent| reused_ids.contains(parent))
@@ -6056,7 +6056,7 @@ impl Window {
             element: Some(element),
             absolute_offset,
             paint_transform: self.next_frame.scene.paint_transform(),
-            hitbox_parent: self.hitbox_parent(),
+            hitbox_parent: self.hitbox_owners.parent(),
             pointer_events_enabled: self.pointer_events_enabled,
             prepaint_range: PrepaintStateIndex::default()..PrepaintStateIndex::default(),
             paint_range: PaintIndex::default()..PaintIndex::default(),
@@ -7138,16 +7138,12 @@ impl Window {
             bounds,
             content_mask,
             behavior,
-            parent: self.hitbox_parent(),
+            parent: self.hitbox_owners.parent(),
             pointer_events_enabled: self.pointer_events_enabled,
         };
         self.hitbox_owners.claim(id);
         self.next_frame.hitboxes.push(hitbox.clone());
         hitbox
-    }
-
-    fn hitbox_parent(&self) -> Option<HitboxId> {
-        self.hitbox_owners.parent()
     }
 
     fn hitbox_geometry(&self, bounds: Bounds<Pixels>) -> (Bounds<Pixels>, ContentMask<Pixels>) {
