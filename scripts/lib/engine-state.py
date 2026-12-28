@@ -14,7 +14,6 @@ import argparse
 import hashlib
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import tempfile
 
@@ -108,9 +107,10 @@ def describe(root: Path):
 def check(root: Path, archive: Path):
     """Round-trip the tree, so a problem costs minutes rather than a compile's worth."""
     root = root.resolve()
-    archive = archive.resolve()
-    restored = archive.with_name(f"{archive.name}.restored")
-    try:
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+        archive = Path(directory) / archive.name
+        restored = archive.with_name(f"{archive.name}.restored")
         create(root, archive)
         print(f"state archive: {archive.stat().st_size / 2**30:.1f} GB", flush=True)
         restore(restored, archive)
@@ -119,10 +119,6 @@ def check(root: Path, archive: Path):
         if different:
             raise ValueError(f"{len(different)} entries changed in a round trip, such as {different[:20]}")
         print(f"state archive: {len(original)} entries restored exactly", flush=True)
-    finally:
-        shutil.rmtree(restored, ignore_errors=True)
-        archive.unlink(missing_ok=True)
-        checksum_path(archive).unlink(missing_ok=True)
 
 
 def main():

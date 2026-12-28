@@ -146,11 +146,12 @@ def write(installer, version, output, release_date=None):
         raise ValueError(f"{installer.name} isn't Bay {version}'s installer")
     url = f'https://github.com/{GITHUB}/releases/download/{release_tag(version)}/{name}'
     release_date = release_date or datetime.date.today().isoformat()
-    output = pathlib.Path(output)
+    files = manifests(version, sha256(installer), url, release_date, product_code())
+    output = pathlib.Path(output) / version
     output.mkdir(parents=True, exist_ok=True)
-    for stale in output.glob('*.yaml'):
-        stale.unlink()
-    for filename, text in manifests(version, sha256(installer), url, release_date, product_code()).items():
+    if output.is_symlink() or any(p.name not in files or p.is_symlink() for p in output.iterdir()):
+        raise ValueError(f'unexpected files in {output}')
+    for filename, text in files.items():
         (output / filename).write_text(text, encoding='utf-8', newline='\n')
     return output
 
