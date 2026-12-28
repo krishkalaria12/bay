@@ -52,11 +52,6 @@ fn folder_items(host: &Host, folder_id: &str) -> Vec<MenuItem> {
         let Some(folder) = s.folders.get(folder_id) else {
             return Vec::new();
         };
-        let index = s
-            .folder_order
-            .iter()
-            .position(|f| f == folder_id)
-            .unwrap_or(0);
         let pr = folder.kind == FolderKind::PullRequests;
         let updating = s
             .status
@@ -163,8 +158,8 @@ fn folder_items(host: &Host, folder_id: &str) -> Vec<MenuItem> {
                     "chevron.up"
                 },
             ),
-            MenuItem::action("up", "Move Up").enabled(index > 0),
-            MenuItem::action("down", "Move Down").enabled(index + 1 < s.folder_order.len()),
+            MenuItem::action("up", "Move Up").enabled(s.folder_beside(folder_id, -1).is_some()),
+            MenuItem::action("down", "Move Down").enabled(s.folder_beside(folder_id, 1).is_some()),
             MenuItem::separator(),
             item("settings", "Live Folder Settings…", "gearshape"),
             item("delete", "Delete Live Folder", "trash"),

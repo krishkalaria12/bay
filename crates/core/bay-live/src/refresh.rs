@@ -6,8 +6,8 @@ use std::collections::{BTreeMap, HashSet};
 use crate::sources::source_info;
 use crate::store::LiveState;
 use crate::types::{
-    CompletionState, FolderKind, FolderState, LiveError, LiveErrorKind, LiveItem, Section,
-    StatusError,
+    CompletionState, FolderKind, FolderState, LiveError, LiveErrorKind, LiveFolder, LiveItem,
+    Section, StatusError,
 };
 
 /// How often a kind of folder refreshes (REFRESH_INTERVAL_MS).
@@ -150,14 +150,21 @@ pub fn collect(
     out
 }
 
-/// The items that left the folder from sources that answered: their sources say what became of them.
-pub fn missing(before: &Before, fetched: &Fetched) -> BTreeMap<String, Vec<LiveItem>> {
+/// The items that left the folder from sources that answered: their sources say what became of them. One the folder no
+/// longer asks for (its source or its section is off) says nothing by leaving.
+pub fn missing(
+    folder: &LiveFolder,
+    before: &Before,
+    fetched: &Fetched,
+) -> BTreeMap<String, Vec<LiveItem>> {
     let ids: HashSet<&str> = fetched.next.iter().map(|it| it.id.as_str()).collect();
     let mut out: BTreeMap<String, Vec<LiveItem>> = BTreeMap::new();
     for it in &before.items {
         if !ids.contains(it.id.as_str())
             && !before.animating.contains(&it.id)
             && !fetched.failed.iter().any(|(s, _)| *s == it.source)
+            && folder.sources.contains(&it.source)
+            && folder.filters.shows(it.section)
         {
             out.entry(it.source.clone()).or_default().push(it.clone());
         }
@@ -417,12 +424,23 @@ mod tests {
                 ("bitbucket".into(), Err(LiveError::other("x"))),
             ],
         );
-        let missing = missing(&before, &fetched);
+        let missing = missing(&s.folders[&id], &before, &fetched);
         assert_eq!(
             missing.keys().collect::<Vec<_>>(),
             ["github"],
             "a failed source's items aren't missing"
         );
+        for off in ["section", "source"] {
+            let mut folder = s.folders[&id].clone();
+            match off {
+                "section" => folder.filters.authored = false,
+                _ => folder.sources.retain(|source| source != "github"),
+            }
+            assert!(
+                super::missing(&folder, &before, &fetched).is_empty(),
+                "the {off} is off: its items weren't merged or closed"
+            );
+        }
         let gone: BTreeMap<String, CompletionState> =
             [("github:two".to_owned(), CompletionState::Merged)].into();
         let settled = settle(&mut s, &id, &before, fetched, &gone, None, 2).unwrap();
