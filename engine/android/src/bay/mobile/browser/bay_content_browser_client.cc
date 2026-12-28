@@ -95,8 +95,8 @@ std::string BayContentBrowserClient::GetAcceptLangs(content::BrowserContext* con
   return DefaultLocaleList();
 }
 
-// Sites see Chrome on Android (Chrome/<major>.0.0.0, reduced), "Mobile" included: BayEngine starts the browser with
-// --use-mobile-user-agent. A tab in desktop mode overrides it per navigation (BayTab.java).
+// Sites see Chrome on Android (Chrome/<major>.0.0.0, reduced): BayEngine picks the mobile agent on phones and the
+// desktop one on tablets. A tab in desktop mode overrides it per navigation (BayTab.java).
 std::string BayContentBrowserClient::GetProduct() {
   return embedder_support::GetProductAndVersion();
 }

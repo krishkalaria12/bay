@@ -474,18 +474,17 @@ bool BayTab::HandleContextMenu(content::RenderFrameHost& render_frame_host, cons
   return true;
 }
 
-int BayTab::AskPermission(PermissionKind kind, const url::Origin& origin, base::OnceCallback<void(bool)> callback) {
+void BayTab::AskPermission(PermissionKind kind, const url::Origin& origin, base::OnceCallback<void(bool)> callback) {
   JNIEnv* env = base::android::AttachCurrentThread();
   ScopedJavaLocalRef<jobject> java_tab = GetJavaDelegate(env);
   if (java_tab.is_null()) {
     std::move(callback).Run(false);
-    return 0;
+    return;
   }
   const int id = next_request_id_++;
   pending_permissions_[id] = std::move(callback);
   Java_BayTab_requestPermission(env, java_tab, id, static_cast<int>(kind),
                                 ConvertUTF8ToJavaString(env, origin.Serialize()));
-  return id;
 }
 
 void BayTab::AnswerPermission(int request_id, bool granted) {

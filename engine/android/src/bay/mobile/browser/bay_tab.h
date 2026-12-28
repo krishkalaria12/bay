@@ -156,7 +156,7 @@ class BayTab : public web_contents_delegate_android::WebContentsDelegateAndroid,
   void CancelDialogs(content::WebContents* web_contents, bool reset_state) override;
 
  private:
-  int AskPermission(PermissionKind kind, const url::Origin& origin, base::OnceCallback<void(bool)> callback);
+  void AskPermission(PermissionKind kind, const url::Origin& origin, base::OnceCallback<void(bool)> callback);
   void AnswerMediaRequest(const content::MediaStreamRequest& request,
                           content::MediaResponseCallback callback,
                           bool granted);
