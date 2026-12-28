@@ -1,0 +1,50 @@
+# `bay computer` on a real desktop: every tool against a small app, on X11, on Bay's isolated display and on Windows.
+name: Computer use
+
+on:
+  pull_request:
+    paths: &paths
+      - "crates/tools/bay-cli/src/computer/**"
+      - "scripts/computer/**"
+      - ".github/workflows/computer-use.yml"
+  push:
+    branches: [main]
+    paths: *paths
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: computer-use-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends xvfb openbox dbus-x11 dbus-user-session at-spi2-core \
+            python3-gi gir1.2-gtk-3.0 adwaita-icon-theme fonts-dejavu-core
+      - run: cargo build --locked -p bay-cli
+      - name: Your desktop, on X11
+        run: >-
+          xvfb-run -a -s "-screen 0 1280x800x24" dbus-run-session
+          sh -c 'openbox & sleep 1; python3 scripts/computer/check.py target/debug/bay'
+      - name: The isolated display
+        run: |
+          sudo loginctl enable-linger "$USER"
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          python3 scripts/computer/check.py target/debug/bay --isolated
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - run: cargo build --locked -p bay-cli
+      - run: python scripts/computer/check.py target/debug/bay.exe
+        env:
+          PYTHONIOENCODING: utf-8
