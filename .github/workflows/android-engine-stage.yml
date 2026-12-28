@@ -15,7 +15,7 @@ permissions:
 
 env:
   ENGINE_ARTIFACT: android-engine
-  # On the volume scripts/android/ci-disk.sh makes. The path must stay the same in every stage.
+  # On the volume scripts/linux/ci-disk.sh makes. The path must stay the same in every stage.
   ENGINE_ROOT: /engine/root
   STATE_DIR: /engine/state
   REPORT_DIR: ${{ github.workspace }}/capacity
@@ -93,7 +93,7 @@ jobs:
           echo "No recent run built ${{ steps.find.outputs.id }}; compiling it"
       - name: Make room for the engine
         if: env.DONE != 'true'
-        run: bash scripts/android/ci-disk.sh /engine
+        run: bash scripts/linux/ci-disk.sh /engine 8192
       - name: Start measuring
         if: env.DONE != 'true'
         run: |
