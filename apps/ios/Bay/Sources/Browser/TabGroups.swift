@@ -101,11 +101,6 @@ extension BrowserModel {
     let urls = app.store.shareTabUrls(ids: ids).compactMap { URL(string: cleanUrl(url: $0)) }
     guard !urls.isEmpty else { return }
     let sheet = UIActivityViewController(activityItems: urls, applicationActivities: nil)
-    if let popover = sheet.popoverPresentationController,
-       let window = UIApplication.shared.connectedScenes.compactMap({ $0 as? UIWindowScene }).flatMap(\.windows).first(where: \.isKeyWindow) {
-      popover.sourceView = window
-      popover.sourceRect = CGRect(x: window.bounds.midX, y: window.bounds.maxY - window.safeAreaInsets.bottom, width: 1, height: 1)
-    }
     present(sheet)
   }
 

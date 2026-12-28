@@ -11,7 +11,7 @@ struct DrawnBody: View {
 
   var body: some View {
     switch page {
-    case .wallpaper: WallpaperPicker(settings: settings)
+    case .wallpaper: WallpaperPicker()
     case .appIcon: AppIconPicker(settings: settings)
     case .siteShortcuts: SiteSearchSettings(settings: settings)
     case .syncJoin: SyncJoinBody(settings: settings)
@@ -25,7 +25,6 @@ struct DrawnBody: View {
 private struct WallpaperPicker: View {
   @EnvironmentObject private var strings: Strings
   @EnvironmentObject private var app: AppModel
-  @ObservedObject var settings: SettingsModel
 
   @State private var choosing = false
   @State private var processing = false

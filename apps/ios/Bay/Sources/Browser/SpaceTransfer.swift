@@ -3,21 +3,6 @@ import BayDesign
 import SwiftUI
 import UniformTypeIdentifiers
 
-private struct SpaceFile: FileDocument {
-  static let readableContentTypes: [UTType] = [.json]
-  let bytes: Data
-
-  init(_ document: String) { bytes = Data(document.utf8) }
-  init(configuration: ReadConfiguration) throws {
-    guard let data = configuration.file.regularFileContents else { throw CocoaError(.fileReadCorruptFile) }
-    bytes = data
-  }
-
-  func fileWrapper(configuration: WriteConfiguration) throws -> FileWrapper {
-    FileWrapper(regularFileWithContents: bytes)
-  }
-}
-
 private struct SpaceReview: Identifiable {
   let id = UUID()
   let preview: SpacePreview
@@ -34,7 +19,7 @@ struct SpaceTransfer: View {
   @State private var saving = false
   @State private var reading = false
   @State private var review: SpaceReview?
-  @State private var file: SpaceFile?
+  @State private var file: PreferencesFile?
   @State private var status: String?
 
   var body: some View {
@@ -121,7 +106,7 @@ struct SpaceTransfer: View {
         RowGroup {
           ActionRow(strings.t(item.exporting ? "save.done" : "spaceTransfer.add"), testID: "space-transfer-confirm") {
             if item.exporting {
-              file = SpaceFile(p.document)
+              file = PreferencesFile(bytes: Data(p.document.utf8))
             } else if app.store.importSpace(document: p.document, expectedName: p.name, now: AppModel.now()) {
               status = "spaceTransfer.done"
               app.telemetry.browserAction(action: .spaceImport, nowMs: AppModel.now())
