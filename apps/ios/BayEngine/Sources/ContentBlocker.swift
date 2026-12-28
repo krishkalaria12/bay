@@ -88,7 +88,6 @@ final class BayContentBlocker {
     var total = 0
 
     func next(_ index: Int) {
-      guard generation == self.generation else { return }
       guard index < names.count else {
         NSLog("BayContentBlocker: %d rules ready in %.0f ms", total, (CACurrentMediaTime() - started) * 1000)
         ruleLists = compiled
@@ -101,7 +100,10 @@ final class BayContentBlocker {
       let prefix = "\(versionPrefix)\(name)-"
       Self.applyGroup(read: groups[name]!, prefix: prefix, store: store) { [weak self] result in
         DispatchQueue.main.async {
-          guard let self, generation == self.generation else { return }
+          guard let self, generation == self.generation else {
+            completion(.failure(CancellationError()))
+            return
+          }
           switch result {
           case .success(let (lists, count)):
             compiled[name] = lists
@@ -188,6 +190,7 @@ final class BayContentBlocker {
         loadingGroupEngines = false
         guard generation == engineGeneration else {
           loaded.values.forEach { bay_blocker_free($0) }
+          loadGroupEnginesIfNeeded()
           return
         }
         replaceGroupEngines(loaded)

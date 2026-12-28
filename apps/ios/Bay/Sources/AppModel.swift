@@ -115,7 +115,7 @@ final class AppModel: ObservableObject {
     )
     sync.attachReading(reading: reading, telemetry: telemetry)
     sync.observe(observer: SyncChanges(model: self))
-    blocker = ContentBlocker(documentsDir: documents, http: http) { [weak self] status in self?.blockerStatus = status }
+    blocker = ContentBlocker(lists: FilterListStore(documentsDir: documents), http: http) { [weak self] status in self?.blockerStatus = status }
     refresh()
     if preferences.wallpaperPhoto != nil {
       Task { [weak self] in
