@@ -34,8 +34,8 @@ use gpui::{
     prelude::FluentBuilder, px,
 };
 
-use crate::Host;
 use crate::show;
+use crate::{Host, now_ms};
 use bay_host::HostExt;
 use bay_host::Toast;
 use bay_parts::drawing::{LINE_NAMES, choices, divider, line_width, tool};
@@ -139,12 +139,6 @@ pub(crate) fn fresh_id() -> String {
         out.push_str(&format!("{:016x}", h.finish()));
     }
     out
-}
-
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0., |d| d.as_secs_f64() * 1000.)
 }
 
 pub struct EaselPage {
@@ -1436,6 +1430,17 @@ fn run_dev(
             .unwrap_or_default()
             .to_owned()
     };
+    let list = |k: &str| -> Vec<String> {
+        command
+            .get(k)
+            .and_then(|v| v.as_array())
+            .map(|a| {
+                a.iter()
+                    .filter_map(|v| v.as_str().map(str::to_owned))
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
     match command
         .get("do")
         .and_then(|v| v.as_str())
@@ -1461,18 +1466,7 @@ fn run_dev(
         "menu" => page.run_more(&text("id"), window, cx),
         "canvasMenu" => page.run_canvas_menu(&text("id"), window, cx),
         "addLink" => page.add_link(&text("url"), window, cx),
-        "addImages" => {
-            let paths: Vec<String> = command
-                .get("paths")
-                .and_then(|v| v.as_array())
-                .map(|p| {
-                    p.iter()
-                        .filter_map(|v| v.as_str().map(str::to_owned))
-                        .collect()
-                })
-                .unwrap_or_default();
-            page.add_images(&paths, window, cx);
-        }
+        "addImages" => page.add_images(&list("paths"), window, cx),
         "paste" => {
             page.editor.paste_text(&text("text"), None);
             page.sync(window, cx);
@@ -1487,17 +1481,6 @@ fn run_dev(
         "exportHtml" => page.export_html(window, cx),
         "sharePng" => page.share_png(window, cx),
         "drop" => {
-            let list = |k: &str| -> Vec<String> {
-                command
-                    .get(k)
-                    .and_then(|v| v.as_array())
-                    .map(|a| {
-                        a.iter()
-                            .filter_map(|v| v.as_str().map(str::to_owned))
-                            .collect()
-                    })
-                    .unwrap_or_default()
-            };
             let items = ExternalItems {
                 paths: list("paths").into_iter().map(PathBuf::from).collect(),
                 urls: list("urls"),

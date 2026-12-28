@@ -15,16 +15,15 @@ use bay_runtime::sharing::folders::{
     BINDINGS, Binding, FolderStatus, LinkFormat, SyncPlan, bindings_json, folder_tabs,
     load_bindings, plan_sync, signature, status_title, valid_file_name,
 };
+use bay_state::SaveError;
 use bay_state::store::SharedLinkChanges;
-use bay_state::{DataDir, SaveError};
 use bay_widgets::MenuItem;
 use gpui::{App, Global};
 
 use crate::Host;
 use bay_host::HostExt;
 
-#[path = "folders_io.rs"]
-mod io;
+use bay_runtime::sharing::folders_io as io;
 
 /// How long a folder waits for its changes to settle before it syncs (SETTLE_MS).
 const SETTLE: Duration = Duration::from_millis(800);
@@ -56,10 +55,6 @@ struct SyncSnapshot {
     ticket: Rc<()>,
 }
 
-fn data_dir() -> Option<DataDir> {
-    bay_platform::data_dir()
-}
-
 /// Writes these bindings, less the stopped ones, then takes them on. What's in memory and in the document changes
 /// together or not at all.
 fn save(mut bindings: BTreeMap<String, Binding>, cx: &mut App) -> Result<(), NotSaved> {
@@ -68,7 +63,7 @@ fn save(mut bindings: BTreeMap<String, Binding>, cx: &mut App) -> Result<(), Not
         return Err(NotSaved::Refused);
     }
     bindings.retain(|id, _| !state.stopped.contains(id));
-    let dir = data_dir().ok_or(NotSaved::NoFolder)?;
+    let dir = bay_platform::data_dir().ok_or(NotSaved::NoFolder)?;
     dir.write(BINDINGS, &bindings_json(&bindings))
         .map_err(|error| NotSaved::Failed(SaveError::Failed(error)))?;
     state.bindings = bindings;
@@ -98,7 +93,8 @@ pub fn start(host: &Host, cx: &mut App) {
     if cx.try_global::<SharedFolders>().is_some_and(|s| s.started) {
         return;
     }
-    let loaded = data_dir().map_or_else(|| Ok(BTreeMap::new()), |dir| load_bindings(&dir));
+    let loaded =
+        bay_platform::data_dir().map_or_else(|| Ok(BTreeMap::new()), |dir| load_bindings(&dir));
     if let Err(error) = &loaded {
         eprintln!("bay: shared folders don't sync until restart: {error}");
         bay_host::document_unreadable(BINDINGS, cx);
