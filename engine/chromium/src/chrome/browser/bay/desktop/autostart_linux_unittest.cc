@@ -202,7 +202,7 @@ TEST_F(AutostartTest, QuotesExecutableAsOneLiteralArgumentWithTwoEscapeLayers) {
   // Expected bytes are independent of the production parser/encoder.
   const std::string expected =
       "Exec=\"" + root_.value() +
-      R"(/Bay space %%f %%U \"quote\" \\ \$HOME \`id\` 'café';" --bay-launch-at-login)";
+      R"(/Bay space %%f %%U \\"quote\\" \\\\ \\$HOME \\`id\\` 'café';" --bay-launch-at-login)";
   EXPECT_NE(Contents().find(expected + "\n"), std::string::npos);
   EXPECT_EQ(Status(), R"({"value":"enabled"})");
   OnlyEntryRemains();
