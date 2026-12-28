@@ -43,9 +43,9 @@ final class BayDownloads: NSObject, WKDownloadDelegate {
   /// Whether Bay has asked for notification permission (once per launch, on the first download).
   private var askedToNotify = false
 
-  /// Continued-processing task identifiers: Info.plist allows `<bundle id>.download.*` (app.plugin.js).
+  /// Continued-processing task identifiers: Info.plist allows `<bundle id>.download.*` (Project.swift).
   private static let taskPrefix = "\(Bundle.main.bundleIdentifier ?? "bay").download."
-  /// Registering an identifier Info.plist doesn't allow crashes, so a build without the plugin's entry skips the task.
+  /// Registering an identifier Info.plist doesn't allow crashes, so a build without the entry skips the task.
   private static let continuedProcessingAllowed: Bool = {
     let permitted = Bundle.main.object(forInfoDictionaryKey: "BGTaskSchedulerPermittedIdentifiers") as? [String] ?? []
     return permitted.contains(BayDownloads.taskPrefix + "*")
