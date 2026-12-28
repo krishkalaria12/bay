@@ -151,6 +151,32 @@ mod tests {
     }
 
     #[test]
+    fn diagnostics_contain_only_registered_aggregates() {
+        let mut a = Activation::default();
+        let mut p = Performance::default();
+        a.select("private-label", "old-tab", "", 0, &mut p);
+        a.select("private-label", "intermediate-tab", "", 1, &mut p);
+        a.select("private-label", "secret-tab", "", 2, &mut p);
+        let ticket = a.rendering("private-label").unwrap();
+        assert!(a.submitted(ticket, false, Some((500, 100)), 3, &mut p));
+        a.drawn(ticket, (500, 100), 6, &mut p);
+        let payload = p.take();
+        assert_eq!(
+            crate::sanitize::clean_properties("perf_summary", &payload),
+            Some(payload.clone())
+        );
+        assert!(!payload.to_string().contains("secret-tab"));
+        assert!(!payload.to_string().contains("private-label"));
+
+        // On consent reset the receiver is replaced. A late draw without
+        // an active destination cannot revive a measurement.
+        let mut next = Activation::default();
+        let mut perf = Performance::default();
+        next.drawn(ticket, (500, 100), 12, &mut perf);
+        assert_eq!(perf.take(), serde_json::json!({}));
+    }
+
+    #[test]
     fn new_tab_waits_for_focus_and_private_transitions_cancel() {
         let mut a = Activation::default();
         let mut p = Performance::default();
