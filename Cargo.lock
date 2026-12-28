@@ -937,6 +937,7 @@ dependencies = [
  "bay-telemetry",
  "bay-url",
  "fancy-regex",
+ "futures",
  "getrandom 0.4.3",
  "hex",
  "httparse",

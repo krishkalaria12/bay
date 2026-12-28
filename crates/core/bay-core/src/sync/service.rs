@@ -2,6 +2,7 @@
 //! (`sync/state.json`), joining by a code or the recovery phrase, and leaving. The apps call `sync_now` on their own
 //! schedule (every half minute while Bay is in front, a few seconds after a change) and show `view`.
 
+use futures::future::{AbortHandle, Abortable};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -121,7 +122,7 @@ struct Joined {
 
 struct Inner {
     joined: Option<Joined>,
-    running: bool,
+    running: Option<AbortHandle>,
     status: SyncStatus,
     pairing: Option<Pairing>,
 }
@@ -137,7 +138,8 @@ pub struct PhoneSync {
     relay_url: String,
     device_name: String,
     bar_title: String,
-    inner: Mutex<Inner>,
+    inner: Arc<Mutex<Inner>>,
+    cycle_lock: futures::lock::Mutex<()>,
     waiting: Mutex<Option<Arc<Waiting>>>,
     observers: Mutex<Vec<Arc<dyn SyncObserver>>>,
 }
@@ -260,12 +262,13 @@ impl PhoneSync {
             relay_url: relay_url.unwrap_or_else(|| DEFAULT_RELAY.into()),
             device_name,
             bar_title,
-            inner: Mutex::new(Inner {
+            cycle_lock: Default::default(),
+            inner: Arc::new(Mutex::new(Inner {
                 joined,
-                running: false,
+                running: None,
                 status,
                 pairing: None,
-            }),
+            })),
             waiting: Mutex::new(None),
             observers: Mutex::new(Vec::new()),
         })
@@ -496,19 +499,30 @@ impl PhoneSync {
 
     /// Takes this phone out of the chain and forgets the key; what it synced stays.
     pub async fn leave(&self) {
-        let joined = lock(&self.inner).joined.take();
-        // The phone's name and tabs leave the chain first, if the relay answers; the key goes either way.
-        if let Some(mut joined) = joined {
-            let deps = self.deps(&joined.keys, Arc::new(ReadOnly(self.store.clone())), false);
-            let _ = run_cycle(&mut joined.doc, &deps, true).await;
+        // Stop any suspended relay call and wait for its store and journal writes to finish.
+        if let Some(running) = &lock(&self.inner).running {
+            running.abort();
         }
+        let _turn = self.cycle_lock.lock().await;
+        let Some((keys, mut doc)) = lock(&self.inner)
+            .joined
+            .as_ref()
+            .map(|j| (j.keys.clone(), j.doc.clone()))
+        else {
+            return;
+        };
+        let deps = self.deps(&keys, Arc::new(ReadOnly(self.store.clone())), false);
+        let _ = run_cycle(&mut doc, &deps, true).await;
         if self.secrets.delete(KEY.into()).is_err() {
             lock(&self.inner).status = SyncStatus::Failed;
             self.notify();
             return;
         }
         let _ = fs::remove_file(&self.doc_file);
-        lock(&self.inner).status = SyncStatus::Off;
+        let mut inner = lock(&self.inner);
+        inner.joined = None;
+        inner.status = SyncStatus::Off;
+        drop(inner);
         self.notify();
     }
 }
@@ -561,26 +575,48 @@ impl PhoneSync {
 
     fn deps(&self, keys: &Arc<SyncKeys>, store: Arc<dyn StoreAccess>, save: bool) -> CycleDeps {
         let file = self.doc_file.clone();
+        let inner = self.inner.clone();
+        let generation = keys.clone();
         CycleDeps {
             transport: Arc::new(RelayTransport::new(keys.clone(), self.relay())),
             device_name: self.device_name.clone(),
             store,
             bar_title: self.bar_title.clone(),
             history_limit: HISTORY_LIMIT,
-            save: Arc::new(move |doc: &SyncDoc| if save { save_doc(&file, doc) } else { Ok(()) }),
+            save: Arc::new(move |doc: &SyncDoc| {
+                if !save {
+                    return Ok(());
+                }
+                let mut inner = lock(&inner);
+                let joined = inner
+                    .joined
+                    .as_mut()
+                    .filter(|j| Arc::ptr_eq(&j.keys, &generation))
+                    .ok_or("Sync has ended")?;
+                // Keep preference edits and the durable sequence journal on the same document,
+                // even if the host drops the future before the relay returns.
+                let types = joined.doc.types;
+                joined.doc.clone_from(doc);
+                joined.doc.types = types;
+                save_doc(&file, &joined.doc)
+            }),
             new_sync_id: Arc::new(new_device_id),
             now: Arc::new(now),
         }
     }
 
     async fn cycle(&self) {
+        let Some(_turn) = self.cycle_lock.try_lock() else {
+            return;
+        };
+        let (abort, registration) = AbortHandle::new_pair();
         let (keys, mut doc) = {
             let mut inner = lock(&self.inner);
-            let Some(joined) = inner.joined.as_ref().filter(|_| !inner.running) else {
+            let Some(joined) = inner.joined.as_ref() else {
                 return;
             };
             let taken = (joined.keys.clone(), joined.doc.clone());
-            inner.running = true;
+            inner.running = Some(abort);
             inner.status = SyncStatus::Syncing;
             taken
         };
@@ -597,11 +633,14 @@ impl PhoneSync {
             )),
             true,
         );
-        let result = run_cycle(&mut doc, &deps, false).await;
+        let Ok(result) = Abortable::new(run_cycle(&mut doc, &deps, false), registration).await
+        else {
+            return;
+        };
         std::mem::forget(guard);
         {
             let mut inner = lock(&self.inner);
-            inner.running = false;
+            inner.running = None;
             // Left while the cycle ran: what it learned goes with the key.
             if let Some(joined) = inner
                 .joined
@@ -627,14 +666,14 @@ impl PhoneSync {
     }
 }
 
-/// Releases a cycle that was dropped before it finished: what it learned is lost, and the next cycle starts over.
+/// Releases a cancelled cycle. Its journal is already part of the joined document.
 struct CycleGuard<'a>(&'a PhoneSync);
 
 impl Drop for CycleGuard<'_> {
     fn drop(&mut self) {
         {
             let mut inner = lock(&self.0.inner);
-            inner.running = false;
+            inner.running = None;
             if inner.status == SyncStatus::Syncing {
                 inner.status = SyncStatus::Waiting;
             }
@@ -690,6 +729,94 @@ mod tests {
             "Bar".into(),
             Some("https://relay.test".into()),
         )
+    }
+
+    struct Pause {
+        relay: Arc<StandInRelay>,
+        method: &'static str,
+        paused: std::sync::atomic::AtomicBool,
+    }
+
+    #[async_trait::async_trait]
+    impl HttpClient for Pause {
+        async fn send(
+            &self,
+            request: crate::sync::http::HttpRequest,
+        ) -> Result<crate::sync::http::HttpResponse, crate::sync::http::HttpError> {
+            let pause = request.method == self.method
+                && !self.paused.swap(true, std::sync::atomic::Ordering::SeqCst);
+            let response = self.relay.send(request).await;
+            if pause {
+                let mut first = true;
+                std::future::poll_fn(|_| {
+                    if std::mem::take(&mut first) {
+                        std::task::Poll::Pending
+                    } else {
+                        std::task::Poll::Ready(())
+                    }
+                })
+                .await;
+            }
+            response
+        }
+    }
+
+    fn paused(method: &'static str) -> Arc<PhoneSync> {
+        let relay = Arc::new(StandInRelay::default());
+        let mut sync = phone(method, &relay, &Arc::new(Secrets::default()));
+        Arc::get_mut(&mut sync).unwrap().http = Arc::new(Pause {
+            relay,
+            method,
+            paused: Default::default(),
+        });
+        sync.join([7; 32]).unwrap();
+        sync
+    }
+
+    #[test]
+    fn changing_preferences_preserves_an_accepted_batch() {
+        let sync = paused("PUT");
+        let mut cycle = Box::pin(sync.sync_now());
+        assert!(
+            cycle
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        let disk =
+            || serde_json::from_slice::<SyncDoc>(&fs::read(&sync.doc_file).unwrap()).unwrap();
+        let pending = disk();
+        assert!(pending.scopes["app"].journal.is_some());
+        sync.set_type(SyncType::History, false);
+        drop(cycle);
+        let saved = disk();
+        assert!(!saved.types.history);
+        assert_eq!(saved.scopes, pending.scopes);
+    }
+
+    #[test]
+    fn leaving_during_a_read_retires_the_cycle() {
+        let sync = paused("GET");
+        let mut cycle = Box::pin(sync.sync_now());
+        assert!(
+            cycle
+                .as_mut()
+                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+                .is_pending()
+        );
+        let mut leave = Box::pin(sync.leave());
+        if leave
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()))
+            .is_pending()
+        {
+            pollster::block_on(cycle);
+            pollster::block_on(leave);
+        } else {
+            pollster::block_on(cycle);
+        }
+        assert!(!sync.doc_file.exists());
+        assert!(!sync.is_joined());
     }
 
     #[test]
@@ -828,11 +955,11 @@ mod tests {
         pollster::block_on(sync.join_with_phrase(phrase_words(&[6; 32]).join(" "))).unwrap();
         {
             let mut inner = lock(&sync.inner);
-            inner.running = true;
+            inner.running = Some(AbortHandle::new_pair().0);
             inner.status = SyncStatus::Syncing;
         }
         drop(CycleGuard(&sync));
-        assert!(!lock(&sync.inner).running);
+        assert!(lock(&sync.inner).running.is_none());
         assert_eq!(sync.view().status, SyncStatus::Waiting);
         pollster::block_on(sync.sync_now());
         assert_ne!(sync.view().status, SyncStatus::Syncing);
