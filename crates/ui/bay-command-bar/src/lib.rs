@@ -372,9 +372,7 @@ impl CommandBar {
         self.selected = (self.new_tab || !on_page).then_some(0);
         self.keyboard_selection = false;
         let text = self.typed.clone();
-        let end = text.len();
-        self.field
-            .update(cx, |field, cx| field.set_text_selected(text, 0..end, cx));
+        self.field.update(cx, |field, cx| field.set_text(text, cx));
         window.focus(&self.field.focus_handle(cx), cx);
         self.refresh_typed(cx);
     }
@@ -1199,6 +1197,9 @@ impl CommandBar {
     }
 
     fn tab_scope(&self, cx: &App) -> Option<SearchScope> {
+        if self.search_tabs {
+            return None;
+        }
         let b = self.host.store(cx);
         if let Some(site) = self
             .host

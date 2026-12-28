@@ -100,8 +100,8 @@ pub struct TextInput {
     goal_x: Option<Pixels>,
     /// The caret's and the selection's colours, when the field takes the theme's (`set_ink`).
     ink: Option<(gpui::Hsla, gpui::Hsla)>,
-    undo_stack: Vec<(SharedString, Range<usize>)>,
-    redo_stack: Vec<(SharedString, Range<usize>)>,
+    undo_stack: Vec<(SharedString, Range<usize>, bool)>,
+    redo_stack: Vec<(SharedString, Range<usize>, bool)>,
     restoring_history: bool,
 }
 
@@ -655,7 +655,11 @@ impl TextInput {
             return;
         }
         const MAX_UNDO: usize = 128;
-        let state = (self.content.clone(), self.selected_range.clone());
+        let state = (
+            self.content.clone(),
+            self.selected_range.clone(),
+            self.selection_reversed,
+        );
         if self.undo_stack.last() == Some(&state) {
             return;
         }
@@ -670,6 +674,7 @@ impl TextInput {
         &mut self,
         content: SharedString,
         selection: Range<usize>,
+        reversed: bool,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -677,7 +682,7 @@ impl TextInput {
         let end = content.len();
         self.content = content;
         self.selected_range = selection.start.min(end)..selection.end.min(end);
-        self.selection_reversed = false;
+        self.selection_reversed = reversed;
         self.marked_range = None;
         self.reveal_cursor = true;
         self.goal_x = None;
@@ -688,21 +693,27 @@ impl TextInput {
     }
 
     fn undo(&mut self, _: &Undo, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((content, selection)) = self.undo_stack.pop() else {
+        let Some((content, selection, reversed)) = self.undo_stack.pop() else {
             return;
         };
-        self.redo_stack
-            .push((self.content.clone(), self.selected_range.clone()));
-        self.restore_snapshot(content, selection, window, cx);
+        self.redo_stack.push((
+            self.content.clone(),
+            self.selected_range.clone(),
+            self.selection_reversed,
+        ));
+        self.restore_snapshot(content, selection, reversed, window, cx);
     }
 
     fn redo(&mut self, _: &Redo, window: &mut Window, cx: &mut Context<Self>) {
-        let Some((content, selection)) = self.redo_stack.pop() else {
+        let Some((content, selection, reversed)) = self.redo_stack.pop() else {
             return;
         };
-        self.undo_stack
-            .push((self.content.clone(), self.selected_range.clone()));
-        self.restore_snapshot(content, selection, window, cx);
+        self.undo_stack.push((
+            self.content.clone(),
+            self.selected_range.clone(),
+            self.selection_reversed,
+        ));
+        self.restore_snapshot(content, selection, reversed, window, cx);
     }
 
     fn move_to(&mut self, offset: usize, window: &Window, cx: &mut Context<Self>) {
@@ -924,6 +935,9 @@ impl EntityInputHandler for TextInput {
             .unwrap_or(self.selected_range.clone());
 
         if self.marked_range.is_none() {
+            if range.is_empty() && new_text.is_empty() {
+                return;
+            }
             self.record_undo();
         }
         self.content =
