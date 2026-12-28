@@ -45,6 +45,12 @@ def walk(root):
                     pending.append(entry.path)
 
 
+def directory_link(entry):
+    if os.name == "nt":
+        return bool(os.lstat(entry.path).st_file_attributes & stat.FILE_ATTRIBUTE_DIRECTORY)
+    return entry.is_dir()
+
+
 def add_entry(tar, entry, name):
     info = tar.gettarinfo(entry.path, name)
     if info is None:
@@ -52,7 +58,7 @@ def add_entry(tar, entry, name):
     if is_link(entry):
         info.type = tarfile.SYMTYPE
         info.linkname = os.readlink(entry.path)
-        if os.path.isdir(entry.path):
+        if directory_link(entry):
             info.pax_headers[DIRECTORY_LINK] = "1"
         tar.addfile(info)
         return
@@ -231,7 +237,7 @@ def describe(root):
     tree = {}
     for entry, name in walk(root):
         if is_link(entry):
-            tree[name] = ("link", os.readlink(entry.path).replace("/", os.sep))
+            tree[name] = ("link", os.readlink(entry.path).replace("/", os.sep), directory_link(entry))
         elif entry.is_dir(follow_symlinks=False):
             tree[name] = ("directory",)
         else:
@@ -248,9 +254,10 @@ def clear_read_only_and_retry(function, path, _error):
 def check(root: Path, archive: Path):
     """Round-trip the tree, so a problem costs minutes rather than a compile's worth."""
     root = root.resolve()
-    archive = archive.resolve()
-    restored = archive.with_name(f"{archive.name}.restored")
-    try:
+    archive.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=archive.parent) as directory:
+        archive = Path(directory) / archive.name
+        restored = archive.with_name(f"{archive.name}.restored")
         create(root, archive)
         print(f"state archive: {archive.stat().st_size / 2**30:.1f} GB", flush=True)
         restore(restored, archive)
@@ -260,11 +267,6 @@ def check(root: Path, archive: Path):
         if different:
             raise ValueError(f"{len(different)} entries changed in a round trip, such as {different[:20]}")
         print(f"state archive: {len(original)} entries restored exactly, removing the copy", flush=True)
-    finally:
-        if restored.exists():
-            shutil.rmtree(restored, onexc=clear_read_only_and_retry)
-        archive.unlink(missing_ok=True)
-        size_record(archive).unlink(missing_ok=True)
 
 
 def main():

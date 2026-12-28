@@ -70,6 +70,7 @@ function windowScreens({ ask, run, menu, keys }) {
   const space = (open) => () => ask({ app: "spacePanel", open });
   const still = (reduceMotion) => ask({ app: "a11y", do: "preferences", reduceMotion });
   const closeSpace = () => ask({ app: "spacePanel", do: "close" });
+  const split = () => run("createSplit", { tabs: ["tab-0", "tab-1"] }).then(start);
   const strip = { tabLayout: "top" };
   const bar = { addressBar: "toolbar", bookmarksBar: "always" };
   const usual = { tabLayout: "sidebar", addressBar: "sidebar", bookmarksBar: "never", sidebarPosition: "left", density: "comfortable" };
@@ -80,11 +81,11 @@ function windowScreens({ ask, run, menu, keys }) {
     ["sidebar-right", () => set({ sidebarPosition: "right" }), "Address", () => set(usual)],
     ["sidebar-compact", () => set({ density: "compact" }), "Address", () => set(usual)],
     ["toolbar", () => set(bar), "Import Bookmarks"],
-    ["toolbar-narrow", () => size(560), "Import Bookmarks", () => size(1280).then(() => set(usual))],
+    ["toolbar-narrow", () => set(bar).then(() => size(560)), "Import Bookmarks", () => size(1280).then(() => set(usual))],
     ["top-tabs", () => set(strip), "Tab Strip"],
-    ["top-tabs-narrow", () => size(560), "Tab Strip", () => size(1280).then(() => set(usual))],
-    ["split", () => run("createSplit", { tabs: ["tab-0", "tab-1"] }).then(start), "Resize panes"],
-    ["split-narrow", () => size(640), "Resize panes", () => size(1280).then(() => menu("removeFromSplit"))],
+    ["top-tabs-narrow", () => set(strip).then(() => size(560)), "Tab Strip", () => size(1280).then(() => set(usual))],
+    ["split", split, "Resize panes", () => menu("removeFromSplit")],
+    ["split-narrow", () => split().then(() => size(640)), "Resize panes", () => size(1280).then(() => menu("removeFromSplit"))],
     ["command-bar", () => menu("focusCommandBar"), "Search or enter address", escape],
     ["new-tab-bar", () => menu("newTab"), "Recent Tabs", escape],
     ["search-tabs", () => menu("searchTabs"), "Search Tabs", escape],
@@ -129,12 +130,14 @@ function settingsScreens({ ask, menu }) {
   };
 
   const mod = (step) => ask({ app: "plugins", do: "mod", step, id: "ghost-tabs" });
+  // The preview before it adds the mod, when that screen is walked too.
+  const previewed = !wanted.length || wanted.includes("settings-mod-preview");
 
   return [
     ...PANES.map((pane) => [`settings-${pane}`, () => open(pane), "Search Settings"]),
     // Previewing a mod shows the plugins page's Mods, which stay up once it's added.
     ["settings-mod-preview", () => open("plugins").then(() => mod("choose")), "What it changes", () => mod("apply")],
-    ["settings-mods", () => open("plugins"), "Mods you added"],
+    ["settings-mods", () => (previewed ? open("plugins") : addMod(ask, "ghost-tabs").then(() => open("plugins"))), "Mods you added"],
   ];
 }
 
@@ -167,7 +170,6 @@ const shows = (windows, words) =>
   );
 
 async function walk(app, screens) {
-  const wanted = opt.only.split(",").filter(Boolean);
   const report = {};
 
   for (const [name, open, words, close] of screens.filter(([name]) => !wanted.length || wanted.includes(name))) {
@@ -202,22 +204,32 @@ if (opt.help) {
   process.exit(0);
 }
 
-/** Walks the screens in another font, or in one of the looks Bay comes with. */
-async function dress({ ask, run }) {
-  if (opt.font) await run("updateSettings", { interfaceFont: opt.font });
-  if (!opt.mod) return;
-
-  const mod = (step) => ask({ app: "plugins", do: "mod", step, id: opt.mod });
+/** Adds one of the mods Bay comes with. */
+async function addMod(ask, id) {
+  const mod = (step) => ask({ app: "plugins", do: "mod", step, id });
   await mod("choose");
 
   for (const end = Date.now() + 10000; !(await ask({ app: "plugins" })).mods.preview; await sleep(50)) {
-    if (Date.now() > end) throw new Error(`No mod ${opt.mod}`);
+    if (Date.now() > end) throw new Error(`No mod ${id}`);
   }
 
   await mod("apply");
 }
 
-const walks = [windowScreens, settingsScreens].map((screens) =>
+/** Walks the screens in another font, or in one of the looks Bay comes with. */
+async function dress({ ask, run }) {
+  if (opt.font) await run("updateSettings", { interfaceFont: opt.font });
+  if (opt.mod) await addMod(ask, opt.mod);
+}
+
+const wanted = opt.only.split(",").filter(Boolean);
+const groups = [windowScreens, settingsScreens];
+const names = new Set(groups.flatMap((screens) => screens({}).map(([name]) => name)));
+for (const name of wanted) {
+  if (!names.has(name)) throw new Error(`Unknown screen: ${name}`);
+}
+
+const walks = groups.map((screens) =>
   withScratchApp({ build: opt.app, tabs: TITLES }, async (app) => {
     await dress(app);
 

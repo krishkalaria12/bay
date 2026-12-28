@@ -348,8 +348,10 @@ fn main() {
     // 7a. Command bar typing: search_engine + bar_actions + match_actions
     bench("7a. Command bar keystroke (actions+engine)", 200, || {
         let _e = black_box(b.settings.search_engine());
-        let acts = bar_actions(&b, &w, false, |_: &str| false);
-        black_box(match_actions("split tab", &acts, 20));
+        let acts = bar_actions(&b, &w, false, |_| true);
+        let matches = match_actions("split tab", &acts, 20);
+        assert!(!matches.is_empty());
+        black_box(matches);
     });
 
     // 7b. palette_start (500 tabs + 5000 history)

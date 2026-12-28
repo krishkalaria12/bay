@@ -16,12 +16,19 @@ try {
 const G = "(?:^|[;&|(`\\n]\\s*|\\$\\(\\s*)(?:\\w+=\\S*\\s+)*git\\s+(?:-C\\s+\\S+\\s+)?";
 const rules = [
   [G + "checkout\\b(?!\\s+-b\\b)", "git checkout"],
-  [G + "restore\\b(?![^;&|\\n]*--staged)", "git restore (without --staged)"],
   [G + "stash\\b", "git stash"],
   [G + "reset\\b[^;&|\\n]*--hard", "git reset --hard"],
   [G + "clean\\b", "git clean"],
   [G + "switch\\b", "git switch"],
 ];
+for (const match of command.matchAll(new RegExp(G + "restore\\b([^;&|\\n]*)", "g"))) {
+  const options = match[1].trim().split(/\s+/);
+  const end = options.indexOf("--");
+  if (end >= 0) options.length = end;
+  if (!options.includes("--staged") || options.some((arg) => arg.startsWith("--w") || arg === "--no-staged" || /^-[^-]*W/.test(arg))) {
+    rules.push([G + "restore\\b", "git restore (worktree)"]);
+  }
+}
 for (const [pattern, name] of rules) {
   if (new RegExp(pattern).test(command)) {
     console.error(

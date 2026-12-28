@@ -37,8 +37,18 @@ done
 delays=(0.05 0.1 0.2 0.5 1 2)
 at=0
 start=$(date +%s)
-# Each probe gets what's left of the deadline (at least 1 s), so a probe that hangs can't outlast it.
-probe() { timeout -k 2 "$((timeout - ($(date +%s) - start) > 0 ? timeout - ($(date +%s) - start) : 1))" "$@" >/dev/null 2>&1; }
+remaining() {
+  left=$((timeout - ($(date +%s) - start)))
+  if ((left <= 0)); then
+    echo "await: timed out after ${timeout}s waiting for: $*" >&2
+    exit 124
+  fi
+}
+probe() {
+  remaining "$@"
+  timeout -s KILL "$left" "$@" >/dev/null 2>&1 || return 1
+  remaining "$@"
+}
 while true; do
   if probe "$@"; then
     [[ -n "$quiet" ]] || echo "await: ok after $(($(date +%s) - start))s" >&2
@@ -51,10 +61,9 @@ while true; do
       exit 3
     fi
   done
-  if [[ $(($(date +%s) - start)) -ge $timeout ]]; then
-    echo "await: timed out after ${timeout}s waiting for: $*" >&2
-    exit 124
-  fi
-  sleep "${every:-${delays[at]}}" || exit 64
+  remaining "$@"
+  delay=${every:-${delays[at]}}
+  [[ "$delay" =~ ^[0-9]*[.]?[0-9]+$ ]] || exit 64
+  sleep "$(awk -v d="$delay" -v left="$left" 'BEGIN { print (d < left ? d : left) }')" || exit 64
   if ((at + 1 < ${#delays[@]})); then ((at += 1)); fi
 done

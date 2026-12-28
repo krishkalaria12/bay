@@ -37,17 +37,33 @@ for devices in json.load(sys.stdin)["devices"].values():
 
 # Starts the emulator if none is running, waits for boot, forwards the pages' port, and prints its serial.
 boot_android() {
-  if ! "$adb" devices | grep -q '^emulator-'; then
-    # With audio, so pages' media can play (with -no-audio it never starts); the media stream is muted below.
-    "$ANDROID_HOME/emulator/emulator" -avd "$android_avd" >/dev/null 2>&1 &
+  if [[ -z ${ANDROID_SERIAL:-} ]]; then
+    local devices
+    devices=$("$adb" devices | awk 'NR > 1 && NF { print $1 }') || return 1
+    if [[ "$devices" == *$'\n'* ]]; then
+      echo "Multiple Android devices. Set ANDROID_SERIAL." >&2
+      return 1
+    fi
+    if [[ "$devices" == emulator-* ]]; then
+      ANDROID_SERIAL=$devices
+    else
+      ANDROID_SERIAL=emulator-5554
+      # With audio, so pages' media can play. The media stream is muted below.
+      "$ANDROID_HOME/emulator/emulator" -avd "$android_avd" -port 5554 >/dev/null 2>&1 &
+    fi
   fi
-  "$adb" wait-for-device
-  until [[ $("$adb" shell getprop sys.boot_completed 2>/dev/null | tr -d '\r') == 1 ]]; do sleep 2; done
+  export ANDROID_SERIAL
+  timeout 180 "$adb" wait-for-device || return 1
+  local deadline=$((SECONDS + 180))
+  until [[ $("$adb" shell getprop sys.boot_completed | tr -d '\r') == 1 ]]; do
+    ((SECONDS < deadline)) || { echo "Timed out booting $ANDROID_SERIAL" >&2; return 1; }
+    sleep 2
+  done
   # A cold boot can leave a "System UI isn't responding" dialog over the app; close system dialogs.
   "$adb" shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS >/dev/null 2>&1 || true
   "$adb" shell cmd audio set-volume 3 0 >/dev/null 2>&1 || true
   "$adb" reverse tcp:$port tcp:$port >/dev/null
-  "$adb" devices | awk '/^emulator-/ { print $1; exit }'
+  echo "$ANDROID_SERIAL"
 }
 
 python3 -I -m http.server $port --bind 127.0.0.1 --directory . >/dev/null 2>&1 &
@@ -56,7 +72,7 @@ trap 'kill $server' EXIT
 
 failed=0
 for platform in "${platforms[@]}"; do
-  if [[ $platform == ios ]]; then device=$(boot_ios); else device=$(boot_android); fi
+  if [[ $platform == ios ]]; then device=$(boot_ios); else device=$(boot_android); export ANDROID_SERIAL="$device"; fi
   echo "e2e: $platform ($device)"
   argent e2e run .argent/e2e --recursive --platform "$platform" --device "$device" || failed=1
 done

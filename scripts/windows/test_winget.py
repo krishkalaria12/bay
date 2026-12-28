@@ -92,13 +92,14 @@ class ManifestTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "isn't Bay 1.8.0's installer"):
                 winget.write(path, '1.8.0', Path(directory) / 'out')
 
-    def test_replaces_an_earlier_versions_files(self):
+    def test_keeps_other_manifests_outside_the_version_directory(self):
         with tempfile.TemporaryDirectory() as directory:
             output = Path(directory) / 'winget'
             output.mkdir()
             (output / 'BayBrowser.Bay.stale.yaml').write_text('old')
-            winget.write(installer(directory), '1.7.0', output)
-            self.assertNotIn('BayBrowser.Bay.stale.yaml', [path.name for path in output.iterdir()])
+            current = winget.write(installer(directory), '1.7.0', output)
+            self.assertEqual((output / 'BayBrowser.Bay.stale.yaml').read_text(), 'old')
+            self.assertEqual(len(list(current.glob('*.yaml'))), 3)
 
 
 class PublishTests(unittest.TestCase):
@@ -115,7 +116,7 @@ class PublishTests(unittest.TestCase):
             with contextlib.redirect_stdout(output):
                 publish.publish(release, '1.7.0', dry_run=True)
             self.assertIn('Dry run: nothing uploaded', output.getvalue())
-            self.assertEqual(len(list((release / 'winget').glob('*.yaml'))), 3)
+            self.assertEqual(len(list((release / 'winget' / '1.7.0').glob('*.yaml'))), 3)
 
     def test_refuses_a_checksum_for_another_file(self):
         with tempfile.TemporaryDirectory() as directory:

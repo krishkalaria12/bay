@@ -4,6 +4,7 @@ import { spawn } from "node:child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
+import { stopScratchChild } from "./scratch.mjs";
 import { gpuiRequest } from "./desktop-platform.mjs";
 import { session } from "../lib/instance.mjs";
 
@@ -18,7 +19,7 @@ const server = createServer((req, res) => {
 async function checkLayout(layout) {
   const data = mkdtempSync(join(root, "target/tab-split-"));
   let child;
-  const ask = (command, timeout) => gpuiRequest(data, command, { timeout, alive: () => child.exitCode === null });
+  const ask = (command, timeout) => gpuiRequest(data, command, { timeout, alive: () => child.exitCode === null && child.signalCode === null });
 
   try {
     const tabs = ["First", "Second", "Third", "Fourth"].map((id) => ({ id, url: `http://127.0.0.1:${server.address().port}/${id}` }));
@@ -41,9 +42,7 @@ async function checkLayout(layout) {
       }
     }
     async function stop() {
-      if (!child || child.exitCode !== null) return;
-      child.kill();
-      await new Promise((resolve) => child.once("exit", resolve));
+      if (child) await stopScratchChild(child);
     }
     await start();
 
@@ -136,10 +135,7 @@ async function checkLayout(layout) {
     await drag("Third", "First", 0.25, ["Third", "First", "Second"]);
     console.log(`Passed dragging tabs from the ${layout} to both sides of a Chromium pane`);
   } finally {
-    if (child && child.exitCode === null) {
-      child.kill();
-      await new Promise((resolve) => child.once("exit", resolve));
-    }
+    if (child) await stopScratchChild(child);
     rmSync(data, { recursive: true, force: true });
   }
 }

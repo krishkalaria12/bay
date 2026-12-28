@@ -116,7 +116,11 @@ const withPage = async (html, run) => {
       pending.set(n, (m) => (m.error ? reject(new Error(`${method}: ${m.error.message}`)) : resolve(m.result)));
       ws.send(JSON.stringify({ id: n, method, params }));
     });
-  const evaluate = async (expression) => (await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true })).result.value;
+  const evaluate = async (expression) => {
+    const { result, exceptionDetails } = await send("Runtime.evaluate", { expression, awaitPromise: true, returnByValue: true });
+    if (exceptionDetails) throw new Error(exceptionDetails.exception?.description ?? exceptionDetails.text);
+    return result.value;
+  };
 
   try {
     await send("Page.enable");
@@ -152,8 +156,10 @@ const chat = (inside, { meta = "", shell = "height:100%" } = {}) =>
   `${meta}<style>html,body{margin:0;height:100%;overflow:hidden;background:#000;color:#fff}#t{height:100%;overflow:auto}p{height:200px;margin:0}</style>
   </head><body><div style="${shell}"><div id="t">${inside}</div></div></body></html>`;
 // Puts the top of the fifth blue message just above the viewport's top edge.
-const underEdge = `const t = document.getElementById("t"); const m = t.querySelectorAll(".msg")[4]; t.scrollTop += m.getBoundingClientRect().top + 10;
-  if (t.scrollTop < 100 || scrollY || document.elementFromPoint(innerWidth / 2, 1) !== m) throw new Error("the transcript didn't scroll");`;
+const underEdge = (
+  y = 1,
+) => `const t = document.getElementById("t"); const m = t.querySelectorAll(".msg")[4]; t.scrollTop += m.getBoundingClientRect().top + 10;
+  if (t.scrollTop < 100 || scrollY || document.elementFromPoint(innerWidth / 2, ${y}) !== m) throw new Error("the transcript didn't scroll");`;
 const optional = { skip: chromePath ? false : "no Chrome found (set CHROME_PATH)" };
 
 test("late activity detection compares color edits with the browser's reset value", optional, async () => {
@@ -191,18 +197,18 @@ test("the tint follows a header leaving the viewport during continuous scrolling
 });
 
 test("a message scrolling under the top of a chat transcript is not the header", optional, async () => {
-  const theme = await themeAfter(chat(messages(12)), underEdge);
+  const theme = await themeAfter(chat(messages(12)), underEdge());
   assert.deepEqual(theme, { color: "#000000", source: "background" });
 });
 
 test("a transcript inside a fixed shell still scrolls its messages past the edge", optional, async () => {
-  const theme = await themeAfter(chat(messages(12), { shell: "position:fixed;inset:0" }), underEdge);
+  const theme = await themeAfter(chat(messages(12), { shell: "position:fixed;inset:0" }), underEdge());
   assert.deepEqual(theme, { color: "#000000", source: "background" });
 });
 
 test("a sticky header inside the transcript is the header", optional, async () => {
   const header = `<div style="position:sticky;top:0;height:56px;background:#222222"></div>`;
-  const theme = await themeAfter(chat(header + messages(12)), underEdge);
+  const theme = await themeAfter(chat(header + messages(12)), underEdge(57));
   assert.deepEqual(theme, { color: "#222222", source: "header" });
 });
 
@@ -213,7 +219,7 @@ test("a banner at the top of an unscrolled transcript is the header", optional, 
 });
 
 test("a page's theme-color wins over whatever scrolls under the edge", optional, async () => {
-  const theme = await themeAfter(chat(messages(12), { meta: `<meta name="theme-color" content="#ff0000">` }), underEdge);
+  const theme = await themeAfter(chat(messages(12), { meta: `<meta name="theme-color" content="#ff0000">` }), underEdge());
   assert.deepEqual(theme, { color: "#FF0000", source: "meta" });
 });
 

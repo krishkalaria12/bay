@@ -15,6 +15,15 @@ strict=""
 [ "${1:-}" = --strict ] && strict=1
 mkdir -p "$dest"
 
+catalogue=$(mktemp)
+trap 'rm -f "$catalogue"' EXIT
+python3 -I -c '
+import json, sys
+for l in json.load(open(sys.argv[1]))["lists"]:
+    if l.get("defaultOn") and not l.get("lang"):
+        print(l["id"] + "\t" + " ".join(l["urls"]))
+' "$nncore/macos/filter_lists.json" >"$catalogue"
+
 missing=0
 while IFS=$'\t' read -r id urls; do
   urls=${urls%$'\r'}  # Python on Windows ends its lines with CRLF.
@@ -33,12 +42,7 @@ while IFS=$'\t' read -r id urls; do
     if [ -s "$file" ]; then echo "warning: $id didn't download; bundling the copy from $(date -r "$file" +%F)" >&2
     else echo "warning: $id didn't download; the app downloads it at first launch" >&2; missing=$((missing + 1)); fi
   fi
-done < <(python3 -I -c '
-import json, sys
-for l in json.load(open(sys.argv[1]))["lists"]:
-    if l.get("defaultOn") and not l.get("lang"):
-        print(l["id"] + "\t" + " ".join(l["urls"]))
-' "$nncore/macos/filter_lists.json")
+done <"$catalogue"
 
 if [ -n "$strict" ] && [ "$missing" -gt 0 ]; then
   echo "error: $missing default filter lists are missing from $dest" >&2

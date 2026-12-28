@@ -280,16 +280,20 @@ fn fetch_all(net: &Network, m: &Manifest, url: &str) -> Result<Vec<u8>, String> 
 fn persistent_broker_reuses_http_keep_alive_connections() {
     use std::sync::{
         Arc,
-        atomic::{AtomicUsize, Ordering},
+        atomic::{AtomicBool, Ordering},
     };
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", server.local_addr().unwrap());
-    let accepts = Arc::new(AtomicUsize::new(0));
-    let accepts_bg = accepts.clone();
-    thread::spawn(move || {
+    let stopped = Arc::new(AtomicBool::new(false));
+    let stopped_bg = stopped.clone();
+    let address = server.local_addr().unwrap();
+    let listener = thread::spawn(move || {
+        let mut workers = Vec::new();
         for stream in server.incoming().flatten() {
-            accepts_bg.fetch_add(1, Ordering::Relaxed);
-            thread::spawn(move || {
+            if stopped_bg.load(Ordering::Acquire) {
+                break;
+            }
+            workers.push(thread::spawn(move || {
                 let mut stream = stream;
                 let mut buf = [0u8; 4096];
                 loop {
@@ -312,8 +316,13 @@ fn persistent_broker_reuses_http_keep_alive_connections() {
                         return;
                     }
                 }
-            });
+            }));
         }
+        let count = workers.len();
+        for worker in workers {
+            worker.join().unwrap();
+        }
+        count
     });
 
     let (net, m) = broker("network", &url);
@@ -322,7 +331,10 @@ fn persistent_broker_reuses_http_keep_alive_connections() {
     }
     assert_eq!(net.count(), 0);
     // Persistent helper + reqwest::Client connection pool reuses a single TCP socket.
-    assert_eq!(accepts.load(Ordering::Relaxed), 1);
+    drop(net);
+    stopped.store(true, Ordering::Release);
+    std::net::TcpStream::connect(address).unwrap();
+    assert_eq!(listener.join().unwrap(), 1);
 }
 
 #[test]

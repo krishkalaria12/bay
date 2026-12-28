@@ -1,10 +1,10 @@
 // Hidden test instances of Bay, for every script that drives the app (acceptance runs, *-test.mjs, e2e, smoke):
-// launch, find our own pid, evaluate in the app's JS (the dev harness) and in its pages (DevTools), quit. One copy of
-// what eleven scripts each did their own way.
+// launch, find our own pid, ask its dev harness, evaluate in its pages (DevTools), quit. One copy of what eleven
+// scripts each did their own way.
 //
 //   import { launch, attach, session, reporter } from "<repo>/scripts/lib/instance.mjs";
 //   const app = await launch("target/gpui/Bay GPUI.app", { data: "/tmp/…/data" });
-//   await app.eval("return nn.store.getState().windowOrder");            // the dev harness (lib/devHarness.ts)
+//   await app.eval('{"get":"windows"}');                                // the GPUI dev harness
 //   const page = await app.page("127.0.0.1:8080/a");                       // DevTools, one socket per page
 //   await page.eval("document.title"); await page.send("Page.reload"); page.on("Page.loadEventFired", fn);
 //   await app.quit();
@@ -15,11 +15,6 @@
 //   another run's instance of the same binary and killed it (smoke.sh, 2026-09).
 // - `<data>/instance.json` records the instance, so another script (or `scripts/agent/nn`) can attach to it.
 // - `eval` fails at once when the app dies, and runs one script at a time (the harness has one dev-eval.js).
-// - `js: "pinned"` (default) serves Metro through a proxy that refuses its websockets, so other agents' edits and
-//   reload broadcasts can't restart the app's JS mid-run; the proxy runs detached and exits once the app has gone.
-// - On Linux and Windows the instance is the binary itself (`app` is it or its folder), started with the same
-//   environment and hidden as far as the desktop allows. JS runs from its packed bundle, and `eval` goes over DevTools
-//   into the coordinator document, or `{ window }`'s; the launch asks for the harness with a "dev-harness" document.
 //
 // `node scripts/lib/instance.mjs --self-test` checks the ownership rules.
 import assert from "node:assert/strict";
@@ -88,6 +83,16 @@ export function parseProcessLine(line) {
 }
 
 export function processInfo(pid) {
+  if (process.platform === "win32") {
+    if (!isPid(pid)) return null;
+    const query = `$p = Get-Process -Id ${pid} -ErrorAction Stop; [Console]::OutputEncoding = [Text.Encoding]::UTF8; $p.StartTime.ToUniversalTime().Ticks; $p.Path`;
+    const result = spawnSync("powershell.exe", ["-NoProfile", "-NonInteractive", "-Command", query], { encoding: "utf8", timeout: 5000 });
+    if (result.status !== 0) return null;
+    const [started, command] = result.stdout.trim().split(/\r?\n/);
+
+    return command && /^\d+$/.test(started) ? { started, command } : null;
+  }
+
   const r = spawnSync("ps", ["-ww", "-p", String(pid), "-o", "lstart=", "-o", "command="], { encoding: "utf8", timeout: 5000 });
 
   return r.status === 0 ? parseProcessLine(r.stdout) : null;
@@ -381,9 +386,35 @@ export async function devtools(target, { name = target.url } = {}) {
 
 // MARK: Instances
 
-/** An async function body, as the dev harness runs one, as one expression for Runtime.evaluate. */
-export const harnessExpression = (body) => `(async (nn) => {\n${body}\n})(globalThis.nn)`;
-const HARNESS_URL = "chrome://bay/";
+export async function gpuiRequest(data, command, { timeout = 15000, alive = () => true } = {}) {
+  const id = `desktop-${process.pid}-${Date.now()}-${Math.random()}`;
+  const next = join(data, "dev-eval.next");
+  writeFileSync(next, `// ${id}\n${JSON.stringify(command)}\n`);
+  renameSync(next, join(data, "dev-eval.js"));
+
+  // A local reply often arrives in a few milliseconds. Check twice before
+  // the first 50 ms tick, then keep the original cadence for slow commands.
+  const end = Date.now() + timeout;
+  const delays = [3, 10, 37];
+
+  for (let poll = 0; Date.now() < end; await sleep(delays[poll++] ?? 50)) {
+    if (!alive()) throw new Error("GPUI exited while waiting for its harness");
+
+    try {
+      const answer = JSON.parse(readFileSync(join(data, "dev-eval-result.json"), "utf8"));
+
+      if (answer.id !== id) continue;
+
+      if (answer.error || answer.result?.error) throw new Error(answer.error ?? answer.result.error);
+
+      return answer.result;
+    } catch (error) {
+      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
+    }
+  }
+
+  throw new Error("GPUI harness timed out");
+}
 
 const devToolsAnswers = async (port) => {
   try {
@@ -447,8 +478,6 @@ function readInstance(file) {
 }
 
 class Instance {
-  // DevTools sessions on the host's documents, by "coordinator" or window id.
-  #documents = new Map();
   /** @param {InstanceRecord} record */
   constructor(record) {
     this.app = record.app;
@@ -462,17 +491,17 @@ class Instance {
     this.started = record.started;
     this.meta = record.meta;
     this.evalQueue = Promise.resolve();
-    this.evalSeq = 0;
   }
   get alive() {
     return isAlive(this.pid) && this.stillOwned();
   }
   /** The same start time and binary: the same process (a reused pid has another start time). */
   stillOwned() {
-    if (desktopHost) return isAlive(this.pid) && (process.platform === "win32" || processInfo(this.pid)?.started === this.started);
+    if (desktopHost && process.platform !== "win32") return isAlive(this.pid) && processInfo(this.pid)?.started === this.started;
     const info = processInfo(this.pid);
 
-    return !!info && info.started === this.started && commandIsBinary(info.command, this.binary);
+    if (!info || info.started !== this.started) return false;
+    return process.platform === "win32" ? info.command.toLowerCase() === this.binary.toLowerCase() : commandIsBinary(info.command, this.binary);
   }
   get exited() {
     return !isAlive(this.pid);
@@ -480,88 +509,21 @@ class Instance {
   save(meta) {
     if (meta) this.meta = { ...this.meta, ...meta };
     // The instance's own fields, less its eval bookkeeping.
-    const record = Object.fromEntries(Object.entries(this).filter(([key]) => key !== "evalQueue" && key !== "evalSeq"));
+    const record = Object.fromEntries(Object.entries(this).filter(([key]) => key !== "evalQueue"));
     writeFileSync(join(this.data, "instance.json"), JSON.stringify(record, null, 2));
 
     return this;
   }
 
-  /**
-   * Runs `body` (a function body: `return …`, may return a promise) in the app's JS through the dev harness. On Linux
-   * and Windows that is the coordinator document, which holds the store, or `window`'s, which holds its views.
-   * @param {string} body
-   * @param {{timeout?: number, window?: string}} [options]
-   */
-  eval(body, { timeout = 20000, window } = {}) {
-    const run = this.evalQueue.then(() => (desktopHost ? this.#evalDocument(body, timeout, window) : this.#eval(body, timeout)));
+  /** Send one JSON command at a time through the GPUI harness files. */
+  eval(body, { timeout = 20000 } = {}) {
+    const run = this.evalQueue.then(() => gpuiRequest(this.data, JSON.parse(body), { timeout, alive: () => isAlive(this.pid) }));
     this.evalQueue = run.catch(() => {});
 
     return run;
   }
-  async #eval(body, timeout) {
-    const id = `e${Date.now()}-${process.pid}-${++this.evalSeq}`;
-    const result = join(this.data, "dev-eval-result.json");
-    // Publish a whole command even when the app wakes on the very first write.
-    const temp = join(this.data, `.dev-eval.${id}`);
-    writeFileSync(temp, `// ${id}\n${body}`);
-    renameSync(temp, join(this.data, "dev-eval.js"));
-    const deadline = Date.now() + timeout;
-
-    for (let polls = 0; Date.now() < deadline; polls++) {
-      if (polls % 4 === 0 && !isAlive(this.pid)) throw Object.assign(new Error(`the app (pid ${this.pid}) exited`), { appDied: true });
-
-      try {
-        const out = JSON.parse(readFileSync(result, "utf8"));
-
-        if (out.id === id) {
-          if (out.error) throw Object.assign(new Error(out.error), { fromApp: true });
-
-          return out.result;
-        }
-      } catch (e) {
-        if (e.fromApp) throw e;
-
-        if (!(e instanceof SyntaxError) && e.code !== "ENOENT") throw e;
-      }
-
-      await sleep(25);
-    }
-
-    throw new Error(`eval timed out after ${timeout} ms: ${body.slice(0, 80)}`);
-  }
-  async #evalDocument(body, timeout, window) {
-    if (!isAlive(this.pid)) throw Object.assign(new Error(`the app (pid ${this.pid}) exited`), { appDied: true });
-    const document = await this.#document(window ?? "coordinator");
-
-    try {
-      return (await document.eval(harnessExpression(body), { timeout })) ?? null;
-    } catch (e) {
-      throw Object.assign(new Error(e.message.replace(/^page: /, "")), { fromApp: true });
-    }
-  }
-  async #document(key) {
-    const known = this.#documents.get(key);
-
-    if (known && !known.closed) return known;
-
-    for (const target of await this.targets()) {
-      if (!target.url.startsWith(HARNESS_URL) || !target.webSocketDebuggerUrl) continue;
-      const document = await devtools(target).catch(() => null);
-      const host = await document?.eval("globalThis.nn?.host ?? null", { timeout: 3000 }).catch(() => null);
-
-      if (host && (key === "coordinator" ? host.role === "coordinator" : host.windowId === key)) {
-        this.#documents.set(key, document);
-
-        return document;
-      }
-
-      document?.close();
-    }
-
-    throw new Error(`no document with the dev harness for ${key}`);
-  }
-  /** Waits until the dev harness answers (and `test`, a body returning truthy, holds). */
-  async ready({ timeout = 90000, test = "return true" } = {}) {
+  /** Waits until the dev harness answers `test`, a JSON command, with something truthy. */
+  async ready({ timeout = 90000, test = '{"get":"windows"}' } = {}) {
     const deadline = Date.now() + timeout;
     let last;
 
@@ -569,14 +531,14 @@ class Instance {
       try {
         if ((last = await this.eval(test, { timeout: 3000 }))) return last;
       } catch (e) {
-        if (e.appDied) throw e;
+        if (!isAlive(this.pid)) throw e;
         last = e.message;
       }
 
       await sleep(100);
     }
 
-    throw new Error(`the app's dev harness never answered (is Metro running on :${this.js?.metroPort ?? 8081}?); last: ${last}`);
+    throw new Error(`the app's dev harness never answered; last: ${last}`);
   }
 
   async targets() {
@@ -690,10 +652,10 @@ class Instance {
  *             `switches` Chromium switches (string or array)
  *   args      arguments after --args (they reach Chrome's command line)
  *   urls      URLs the launch opens (`open -a <app> <url>…`): a cold launch from a link in another app
- *   js        "pinned" (default: Metro through a proxy that refuses reloads), "live" (Metro itself), "host:port",
+ *   js        "pinned" (Metro through a proxy that refuses reloads), "live" (Metro itself), "host:port",
  *             or "none" (a Release build's own bundle); `metroPort` (default METRO_PORT or 8081)
  *   port      the DevTools port (default a free one); `log` the app's stdout and stderr (default <data>/app.out.log)
- *   ready     wait for the dev harness (default true; a body returning truthy to wait for more, or { test, timeout });
+ *   ready     wait for the dev harness (default true; a JSON command returning truthy to wait for more, or { test, timeout });
  *             an app that never gets ready is quit before the error is thrown
  */
 export async function launch(app, opts = {}) {
@@ -728,7 +690,7 @@ export async function launch(app, opts = {}) {
 
   if (desktopHost ? await devToolsAnswers(port) : listenerPids(port).length) throw new Error(`DevTools port ${port} is already in use`);
   const metroPort = Number(opts.metroPort ?? process.env.METRO_PORT ?? 8081);
-  const jsMode = opts.js ?? (desktopHost ? "none" : "pinned");
+  const jsMode = opts.js ?? "none";
   let js = { mode: jsMode, metroPort };
 
   if (jsMode === "pinned") {
@@ -824,7 +786,10 @@ async function startDesktop(binary, { env, log, port, args = [], urls = [], swit
 
     if (child.exitCode !== null) throw new Error(`the app exited with ${child.exitCode} before listening (log: ${log})`);
 
-    if (await devToolsAnswers(port)) return { pid: child.pid, started: processInfo(child.pid)?.started ?? null };
+    if (await devToolsAnswers(port)) {
+      const info = processInfo(child.pid);
+      if (info) return { pid: child.pid, started: info.started };
+    }
   }
 
   child.kill("SIGKILL");
@@ -1011,8 +976,6 @@ if (process.argv[1] === here) {
       desktopBinary("/b", "win32", () => false),
       join("/b", "Bay.exe"),
     );
-    // A body's top-level return and its `nn`, as new Function("nn", body) gives them on macOS.
-    assert.equal(harnessExpression("return nn;"), "(async (nn) => {\nreturn nn;\n})(globalThis.nn)");
     assert.ok(commandIsBinary(bin, bin));
     assert.ok(commandIsBinary(`${bin} --flag`, bin));
     assert.ok(!commandIsBinary(`${bin}2`, bin));

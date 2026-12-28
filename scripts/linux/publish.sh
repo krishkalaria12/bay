@@ -21,8 +21,8 @@
 # pacman don't downgrade a newer installed copy, so this only changes what new installs get.
 #
 # BAY_GPG_KEY names the signing key in gpg's keyring. AUR_SSH_KEY is the file holding the AUR account's private key.
-# Everything goes in <packages>/publish first; --dry-run stops there, uploads nothing and needs neither gh nor the AUR
-# key. A repository lists only the newest release, as Chrome's does.
+# Everything goes in a new <packages>/publish.* folder first; --dry-run stops there, uploads nothing and needs neither
+# gh nor the AUR key. A repository lists only the newest release, as Chrome's does.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -74,8 +74,7 @@ else
   grep -qxF $'\tpkgver = '"$version" "$packages/aur/.SRCINFO" || die "aur/.SRCINFO isn't for $version"
 fi
 
-out="$packages/publish"
-rm -rf "$out"
+out=$(mktemp -d "$packages/publish.XXXXXX")
 mkdir -p "$out/release" "$out/repo"
 if [[ $republish == true ]]; then
   # Already signed and published: only the repositories need them.
@@ -83,8 +82,15 @@ if [[ $republish == true ]]; then
 else
   # What release.sh checksummed: the packages, the AppImage's own zsync file and any NixOS closure with its README.
   artifacts=()
-  while read -r _ name; do artifacts+=("$name"); done <"$packages/SHA256SUMS"
-  for name in "${artifacts[@]}"; do cp "$packages/$name" "$out/release/"; done
+  while read -r digest name; do
+    [[ $digest =~ ^[a-f0-9]{64}$ && $name != */* && $name != -* && -n $name ]] || die "invalid SHA256SUMS entry"
+    artifacts+=("$name")
+    cp "$packages/$name" "$out/release/"
+  done <"$packages/SHA256SUMS"
+  for file in "$deb" "$rpm" "bay-$version-linux-x64.tar.xz" "$image" "$image.zsync"; do
+    [[ -f "$out/release/$file" ]] || die "no checksum for $file"
+  done
+  (cd "$out/release" && sha256sum -c "$packages/SHA256SUMS") || die "package checksum mismatch"
 
   # dnf and zypper check each package's own signature (gpgcheck) as well as the repository's.
   # Ubuntu's rpm looks for gpg2.
@@ -147,7 +153,9 @@ gpgkey=$site/bay.asc
 EOF
 
 # The AppImage's update file: release.sh's, made for the image beside it, pointed at this release's image instead.
-python3 - "$packages/$image.zsync" "$out/repo/Bay-x86_64.AppImage.zsync" \
+zsync="$out/release/$image.zsync"
+if [[ $republish == true ]]; then zsync="$packages/$image.zsync"; fi
+python3 - "$zsync" "$out/repo/Bay-x86_64.AppImage.zsync" \
   "https://github.com/$github/releases/download/$tag/$image" <<'EOF'
 import sys
 source, target, url = sys.argv[1:]

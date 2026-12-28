@@ -34,6 +34,12 @@ class ResultTests(unittest.TestCase):
     def listing(self):
         return SimpleNamespace(stdout="first: phony\nsecond: phony\n", returncode=0)
 
+    def test_no_targets_never_builds_the_default(self):
+        code, output, calls = self.invoke([0], [SimpleNamespace(stdout="other: phony\n")])
+        self.assertEqual(code, 1)
+        self.assertIn("first", output)
+        self.assertEqual(len(calls), 1)
+
     def test_build_timeout_is_incomplete_and_lists_every_unrun_target(self):
         code, output, calls = self.invoke(
             [0, 0], [self.listing(), subprocess.TimeoutExpired("ninja", 60)]

@@ -2,11 +2,19 @@
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-static ENABLED: AtomicBool = AtomicBool::new(false);
-static COUNTS: Mutex<Counts> = Mutex::new(Counts {
-    checks: 0,
-    matches: 0,
-});
+#[derive(Default)]
+struct Metrics {
+    enabled: AtomicBool,
+    counts: Mutex<Counts>,
+}
+
+static METRICS: Metrics = Metrics {
+    enabled: AtomicBool::new(false),
+    counts: Mutex::new(Counts {
+        checks: 0,
+        matches: 0,
+    }),
+};
 
 #[derive(Default)]
 pub struct Counts {
@@ -15,21 +23,35 @@ pub struct Counts {
 }
 
 pub fn set_enabled(enabled: bool) {
-    let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
-    ENABLED.store(enabled, Ordering::Relaxed);
-    *counts = Counts::default();
+    METRICS.set_enabled(enabled);
 }
 
 pub fn take() -> Counts {
-    std::mem::take(&mut *COUNTS.lock().unwrap_or_else(|e| e.into_inner()))
+    METRICS.take()
 }
 
 pub(crate) fn record(matched: bool) {
-    if ENABLED.load(Ordering::Relaxed) {
-        let mut counts = COUNTS.lock().unwrap_or_else(|e| e.into_inner());
-        if ENABLED.load(Ordering::Relaxed) {
-            counts.checks += 1;
-            counts.matches += u64::from(matched);
+    METRICS.record(matched);
+}
+
+impl Metrics {
+    fn set_enabled(&self, enabled: bool) {
+        let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+        self.enabled.store(enabled, Ordering::Relaxed);
+        *counts = Counts::default();
+    }
+
+    fn take(&self) -> Counts {
+        std::mem::take(&mut *self.counts.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    fn record(&self, matched: bool) {
+        if self.enabled.load(Ordering::Relaxed) {
+            let mut counts = self.counts.lock().unwrap_or_else(|e| e.into_inner());
+            if self.enabled.load(Ordering::Relaxed) {
+                counts.checks += 1;
+                counts.matches += u64::from(matched);
+            }
         }
     }
 }
@@ -40,17 +62,18 @@ mod tests {
 
     #[test]
     fn counts_only_within_a_consent_period() {
-        set_enabled(false);
-        record(true);
-        assert_eq!(take().checks, 0);
-        set_enabled(true);
-        record(false);
-        record(true);
-        let counts = take();
+        let metrics = Metrics::default();
+        metrics.set_enabled(false);
+        metrics.record(true);
+        assert_eq!(metrics.take().checks, 0);
+        metrics.set_enabled(true);
+        metrics.record(false);
+        metrics.record(true);
+        let counts = metrics.take();
         assert_eq!((counts.checks, counts.matches), (2, 1));
-        assert_eq!(take().checks, 0);
-        record(true);
-        set_enabled(false);
-        assert_eq!(take().checks, 0);
+        assert_eq!(metrics.take().checks, 0);
+        metrics.record(true);
+        metrics.set_enabled(false);
+        assert_eq!(metrics.take().checks, 0);
     }
 }

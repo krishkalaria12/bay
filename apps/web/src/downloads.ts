@@ -12,9 +12,12 @@ export type Commands = readonly string[];
 /** A terminal install for Apple silicon Macs: the same DMG as the button, copied into /Applications. */
 export const macCommands: Commands = [
   "# Download Bay, copy it into Applications and open it",
-  `curl -fsSL -o /tmp/Bay.dmg ${site.url}${site.downloadUrl}`,
-  'mnt=$(mktemp -d) && hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" /tmp/Bay.dmg',
-  'ditto "$mnt/Bay.app" /Applications/Bay.app && hdiutil detach -quiet "$mnt"',
+  "dmg=$(mktemp) &&",
+  `curl -fsSL -o "$dmg" ${site.url}${site.downloadUrl} &&`,
+  "mnt=$(mktemp -d) &&",
+  'hdiutil attach -quiet -nobrowse -readonly -mountpoint "$mnt" "$dmg" &&',
+  'ditto "$mnt/Bay.app" /Applications/Bay.app &&',
+  'hdiutil detach -quiet "$mnt" && rm -f "$dmg" &&',
   "open -a Bay",
 ];
 

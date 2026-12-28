@@ -302,7 +302,7 @@ request when winget-pkgs already has the version. People install with
 
 To see the manifests a release would submit without uploading anything, put an X.Y.Z installer and its `.sha256` from
 `package.ps1` in a folder and run `python scripts/windows/publish.py --release <folder> --version <version> --dry-run`;
-they're written to `<folder>/winget`.
+they're written to `<folder>/winget/<version>`.
 
 ### One-time setup
 

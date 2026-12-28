@@ -158,11 +158,14 @@ launch_check() {
   launch_failed "$failure"
 }
 
+owns_check() {
+  local command
+  command="$(ps -E -ww -o command= -p "$1" 2>/dev/null)" || return 1
+  [[ " $command " == *" BAY_DATA_DIR=$check_data "* ]]
+}
+
 launch_attempt() {
   check_data="$(mktemp -d "${TMPDIR:-/tmp}/nn-release.XXXXXX")"
-  # pgrep matches the command line as a regex, and a path can be a symlink (macOS's /tmp is /private/tmp) or carry a
-  # metacharacter: match the app's path anywhere in it instead of anchoring at the start.
-  before="$(pgrep -f "$app/Contents/MacOS/Bay" | sort || true)"
   check_port="$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
   # The app's output and any crash report it leaves are printed when the check fails (a runner keeps nothing else).
   check_log="$check_data.log"
@@ -179,13 +182,12 @@ launch_attempt() {
   # must never be the one quit or killed here).
   pid=""
   for p in $(pgrep -f "$app/Contents/MacOS/Bay" || true); do
-    ps -E -ww -o command= -p "$p" 2>/dev/null | grep -qF "BAY_DATA_DIR=$check_data" && { pid="$p"; break; }
+    if owns_check "$p"; then pid="$p"; break; fi
   done
-  [ -n "$pid" ] || pid="$(comm -13 <(echo "$before") <(pgrep -f "$app/Contents/MacOS/Bay" | sort || true) | head -1)"
   [ -n "$pid" ] || { failure="the app didn't start (or quit)"; return 1; }
   kill -TERM "$pid"
   for _ in $(seq 1 30); do kill -0 "$pid" 2>/dev/null || break; sleep 1; done
-  kill -KILL "$pid" 2>/dev/null || true
+  if owns_check "$pid"; then kill -KILL "$pid" 2>/dev/null || true; fi
   codesign --verify --deep --strict "$app" || die "running the app changed its bundle"
   [ "$blocker_ok" = 1 ] || { failure="the content blocker wasn't blocking in the exported app (90 s)"; return 1; }
   rm -rf "$check_data" "$check_data.start" "$check_log"
@@ -575,8 +577,7 @@ EOF
 echo "==> Appcast"
 # generate_appcast updates the published feed with this release's item (keeping 3 per channel); a nightly's is on
 # Sparkle's nightly channel, which stable copies skip.
-updates="$dist/updates"
-mkdir -p "$updates"
+updates="$(mktemp -d "$dist/updates.XXXXXX")"
 cp "$zip" "$updates/"
 # Next to the archive, generate_appcast embeds it in the item: Sparkle's update dialog shows it (Markdown).
 { printf '**%s**\n\n' "$headline"; notes_body; } >"$updates/Bay-$version.md"
@@ -601,6 +602,7 @@ channel_args=()
 mv "$updates/appcast.xml" "$dist/appcast.xml"
 grep -q "<sparkle:shortVersionString>$version<" "$dist/appcast.xml" || die "appcast.xml has no item for $version"
 rm -rf "$updates"
+(cd "$dist" && shasum -a 256 "Bay-$version.dmg" "Bay-$version.zip" >>provenance.txt)
 
 echo
 [ "$notarize" = 1 ] && echo "Notarized and stapled." || echo "NOT notarized."

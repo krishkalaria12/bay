@@ -79,8 +79,9 @@ else
   (cd "$workspace" && cargo build -p bay-plugin-network --bin bay-plugin-network --profile "$profile" --locked)
   (cd "$workspace" && cargo "${cargo_args[@]}")
 fi
+cargo_target=$(cd "$workspace" && cargo metadata --locked --no-deps --format-version 1 | python3 -c 'import json,sys; print(json.load(sys.stdin)["target_directory"])')
 target_dir=$([[ $profile == dev ]] && echo debug || echo "$profile")
-binary="$workspace/target/$target_dir/bay-gpui"
+binary="$cargo_target/$target_dir/bay-gpui"
 
 app_name="Bay GPUI"
 executable=bay
@@ -109,7 +110,7 @@ elif [ "$distribution" = 0 ] && [ "$harness" = 0 ]; then
   echo "build-app: the copied executable has no dev harness (dev-eval.js); another cargo build may have replaced it, run this again" >&2
   exit 1
 fi
-cp "$workspace/target/$target_dir/bay-plugin-network" "$contents/MacOS/"
+cp "$cargo_target/$target_dir/bay-plugin-network" "$contents/MacOS/"
 cp -cR "$framework" "$contents/Frameworks/" 2>/dev/null || cp -R "$framework" "$contents/Frameworks/"
 
 version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$workspace/crates/ui/bay-app/Cargo.toml" | head -1)
@@ -121,7 +122,7 @@ if [ "$distribution" = 1 ]; then
   cp -cR "$sparkle" "$contents/Frameworks/" 2>/dev/null || cp -R "$sparkle" "$contents/Frameworks/"
   # The installed app loads its own Sparkle, never the build checkout's copy.
   install_name_tool -delete_rpath "$(dirname "$sparkle")" "$contents/MacOS/$executable"
-  symbols="$workspace/target/$target_dir/bay-gpui.dSYM"
+  symbols="$cargo_target/$target_dir/bay-gpui.dSYM"
   [[ -d "$symbols" ]] || { echo "build-app: distribution has no packed dSYM" >&2; exit 1; }
   mkdir -p "$out/dSYMs"
   rm -rf "$out/dSYMs/Bay.app.dSYM"

@@ -35,6 +35,19 @@ def make_tree(root: Path):
 
 
 class EngineStateTests(unittest.TestCase):
+    def test_check_keeps_existing_files_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "state.tar.zst"
+            restored = Path(directory) / "state.tar.zst.restored"
+            restored.mkdir()
+            files = [archive, state.checksum_path(archive), restored / "other"]
+            for path in files:
+                path.write_bytes(b"keep")
+            with self.assertRaises(ValueError):
+                state.check(Path(directory) / "missing", archive)
+            for path in files:
+                self.assertEqual(path.read_bytes(), b"keep")
+
     def setUp(self):
         self.base = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.base)

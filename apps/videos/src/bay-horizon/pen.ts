@@ -58,10 +58,11 @@ export function circle(x: number, y: number, r: number) {
 export type Fill = string | CanvasGradient;
 
 export function fill(path: Path2D, style: Fill, a = 1) {
-  c.globalAlpha = unit(a);
+  const alpha = c.globalAlpha;
+  c.globalAlpha = alpha * unit(a);
   c.fillStyle = style;
   c.fill(path);
-  c.globalAlpha = 1;
+  c.globalAlpha = alpha;
 }
 
 export function stroke(path: Path2D, color: Color, width: number, a = 1) {

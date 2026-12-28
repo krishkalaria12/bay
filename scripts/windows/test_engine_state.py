@@ -46,6 +46,19 @@ def gnu_tar():
 
 
 class EngineStateTests(unittest.TestCase):
+    def test_check_keeps_existing_files_on_failure(self):
+        with tempfile.TemporaryDirectory() as directory:
+            archive = Path(directory) / "state.tar.zst"
+            restored = Path(directory) / "state.tar.zst.restored"
+            restored.mkdir()
+            files = [archive, state.size_record(archive), restored / "other"]
+            for path in files:
+                path.write_bytes(b"keep")
+            with self.assertRaises(ValueError):
+                state.check(Path(directory) / "missing", archive)
+            for path in files:
+                self.assertEqual(path.read_bytes(), b"keep")
+
     @unittest.skipUnless(shutil.which("zstd"), "Windows engine state requires zstd")
     def test_python_restore_drains_tar_padding_and_checks_zstd(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -118,6 +131,9 @@ class EngineStateTests(unittest.TestCase):
             self.assertEqual((restored / "directory-link/hello ü.txt").read_bytes(), source.read_bytes())
             self.assertFalse((restored / "dangling-file").exists())
             self.assertFalse((restored / "dangling-directory").exists())
+            if os.name == "nt":
+                (restored / "missing-directory").mkdir()
+                self.assertTrue((restored / "dangling-directory").is_dir())
 
     @unittest.skipUnless(os.name == "nt", "junctions exist only on Windows")
     def test_junction_is_kept_as_a_link_and_not_entered(self):

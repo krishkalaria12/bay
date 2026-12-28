@@ -92,6 +92,7 @@ abstract class UniffiKotlin @Inject constructor(private val exec: ExecOperations
 val cargoNdk = tasks.register<CargoNdk>("cargoNdk") {
     sources.from(
         repo.resolve("crates/core/bay-core"),
+        repo.resolve("crates/core/bay-live"),
         repo.resolve("crates/core/bay-url"),
         repo.resolve("crates/core/bay-telemetry"),
         repo.resolve("crates/core/bay-sync"),

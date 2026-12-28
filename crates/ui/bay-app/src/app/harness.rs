@@ -64,7 +64,6 @@ impl Shell {
         let mut swipe: Option<(f64, f64, String)> = None;
         let mut mouse: Option<String> = None;
         let mut native_keys: Option<String> = None;
-        let mut mouse_in_settings = false;
         let mut mouse_window = None;
         let mut keys_in_settings = false;
         let mut edit_bookmark: Option<(Option<String>, bool)> = None;
@@ -215,10 +214,23 @@ impl Shell {
                         Some(Ok(serde_json::Value::Null))
                     }
                     "mouse" => {
-                        mouse_in_settings =
-                            command.get("window").and_then(|v| v.as_str()) == Some("settings");
-                        mouse_window=command.get("window").and_then(|v|v.as_str()).filter(|id|*id!="settings").map(str::to_owned);
-                        mouse = command.get("steps").map(|s| s.to_string());
+                        mouse_window = command["window"].as_str().map(str::to_owned);
+                        if mouse_window.as_deref() == Some("settings") {
+                            let Some(handle) = crate::settings::window(cx) else {
+                                return Some(Err("Settings is not open".into()));
+                            };
+                            if let Some(steps) = command.get("steps").map(|s| s.to_string()) {
+                                cx.defer(move |cx| {
+                                    let _ = cx.update_window(handle.into(), |_, window, _| {
+                                        host::simulate_mouse(window, &steps);
+                                    });
+                                });
+                            }
+                        } else if mouse_window.as_ref().is_some_and(|id| !live_windows.contains_key(id)) {
+                            return Some(Err("Window is not open".into()));
+                        } else {
+                            mouse = command.get("steps").map(|s| s.to_string());
+                        }
                         Some(Ok(serde_json::Value::Null))
                     }
                     // Capture's sessions and toasts: `{"app": "capture"}`; with `"dev": {…}` a step of capture's first
@@ -401,6 +413,9 @@ impl Shell {
                         cx.defer(move |cx| crate::plugins::dev(&request, cx));
                         Some(Ok(crate::plugins::describe()))
                     }
+                    "sync" if command["do"] == "menu" => {
+                        Some(crate::sync::dev(command, &cx.entity(), cx))
+                    }
                     "sync" => {
                         let request = command.clone();
                         let entity = cx.entity();
@@ -539,18 +554,6 @@ impl Shell {
                 .and_then(|id| self.open.get(id))
         {
             open.chrome.simulate_swipe(x, y, &steps);
-        }
-        if let Some(steps) = mouse.as_ref().filter(|_| mouse_in_settings)
-            && let Some(handle) = crate::settings::window(cx)
-        {
-            let steps = steps.clone();
-            let handle: gpui::AnyWindowHandle = handle.into();
-            cx.defer(move |cx| {
-                let _ = cx.update_window(handle, |_, window, _| {
-                    host::simulate_mouse(window, &steps);
-                });
-            });
-            mouse = None;
         }
         if let Some(steps) = native_keys
             && let Some(open) = self

@@ -131,7 +131,7 @@ const schema: JsonLd[] = [
           <li aria-hidden="true">/</li>
           <li aria-current="page" class="text-muted">Privacy</li>
           <li aria-hidden="true" class="ml-2">·</li>
-          <li>Updated <time datetime={updated}>12 December 2026</time></li>
+          <li>Updated <time datetime={updated}>{new Date(updated).toLocaleDateString("en-GB", { dateStyle: "long", timeZone: "UTC" })}</time></li>
         </ol>
       </nav>
     </PageHero>

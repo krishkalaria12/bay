@@ -698,7 +698,8 @@ def build(root, env, targets, jobs, platform="win", ci_minutes=None):
         minutes = ci_minutes - (time.monotonic() - started) / 60
         if minutes <= 0 or not run_until(args, src, env, minutes):
             return False
-    (root / "bay-engine-build.json").write_text(json.dumps(build_identity(platform), indent=2) + "\n")
+    if "chrome" in targets:
+        (root / "bay-engine-build.json").write_text(json.dumps(build_identity(platform), indent=2) + "\n")
     return True
 
 

@@ -9,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createInterface } from "node:readline";
 import { setTimeout as delay } from "node:timers/promises";
+import { stopScratchChild } from "./scratch.mjs";
 import { gpuiRequest } from "./desktop-platform.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -55,7 +56,7 @@ const server = createServer((req, res) => {
 let child, watcher;
 async function until(name, condition, timeout = 10000) {
   for (const end = Date.now() + timeout; Date.now() < end; await delay(40)) {
-    assert.equal(child.exitCode, null, "Bay exited");
+    assert.equal(child.exitCode ?? child.signalCode, null, "Bay exited");
     if (await condition()) return;
   }
   throw Error("Timed out waiting for " + name);
@@ -217,10 +218,7 @@ try {
   console.log("Passed fullscreen return from video PiP, document PiP and an incoming link");
 } finally {
   watcher?.kill();
-  if (child && child.exitCode === null) {
-    child.kill();
-    await new Promise((resolve) => child.once("exit", resolve));
-  }
+  if (child) await stopScratchChild(child);
   server.close();
   rmSync(data, { recursive: true, force: true });
 }

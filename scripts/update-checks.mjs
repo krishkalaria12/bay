@@ -2,6 +2,7 @@
 // GitHub release downloads and daily_active counts. Bay counts first launches
 // without tracking an install across days or assuming a particular update cadence.
 // usage: node scripts/update-checks.mjs [days=14]
+import { downloads } from "./lib/release-downloads.mjs";
 import { d1 } from "./telemetry-env.mjs";
 const REPO = "krishkalaria12/bay";
 const days = Math.min(366, Math.max(1, Math.floor(Number(process.argv[2]) || 14)));
@@ -16,7 +17,7 @@ async function github() {
 
   for (const release of await res.json()) {
     const version = release.tag_name.replace(/^v/, "");
-    const count = (ext) => release.assets.find((a) => a.name.endsWith(ext))?.download_count ?? 0;
+    const count = (ext) => downloads(release, ext);
     byVersion.set(version, { dmg: count(".dmg"), zip: count(".zip"), feed: count("appcast.xml"), published: release.published_at ?? "" });
   }
 

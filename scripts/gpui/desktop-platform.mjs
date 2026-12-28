@@ -1,9 +1,9 @@
 // Windows/Linux launch of a staged GPUI build for scratch checks. No AppKit probes or installed profiles.
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { tmpdir } from "node:os";
-import { launch, sleep } from "../lib/instance.mjs";
+import { gpuiRequest, launch } from "../lib/instance.mjs";
 
 export function inside(parent, child) {
   const rel = relative(parent, child);
@@ -38,35 +38,7 @@ export function checkedBuild(app, root) {
   return app;
 }
 
-export async function gpuiRequest(data, command, { timeout = 15000, alive = () => true } = {}) {
-  const id = `desktop-${process.pid}-${Date.now()}-${Math.random()}`;
-  const next = join(data, "dev-eval.next");
-  writeFileSync(next, `// ${id}\n${JSON.stringify(command)}\n`);
-  renameSync(next, join(data, "dev-eval.js"));
-
-  // A local reply often arrives in a few milliseconds. Check twice before
-  // the first 50 ms tick, then keep the original cadence for slow commands.
-  const end = Date.now() + timeout;
-  const delays = [3, 10, 37];
-
-  for (let poll = 0; Date.now() < end; await sleep(delays[poll++] ?? 50)) {
-    if (!alive()) throw new Error("GPUI exited while waiting for its harness");
-
-    try {
-      const answer = JSON.parse(readFileSync(join(data, "dev-eval-result.json"), "utf8"));
-
-      if (answer.id !== id) continue;
-
-      if (answer.error || answer.result?.error) throw new Error(answer.error ?? answer.result.error);
-
-      return answer.result;
-    } catch (error) {
-      if (error.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error;
-    }
-  }
-
-  throw new Error("GPUI harness timed out");
-}
+export { gpuiRequest };
 
 export function prepareDesktopDocuments(data, fixture) {
   // DocumentStore::DefaultDirectory appends BayDocuments to Chromium's user-data root.

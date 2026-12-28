@@ -2,7 +2,7 @@
 // Takes a picture of every shared control in every state (bay://design, light and dark) and compares each with the one
 // kept in scripts/gpui/fixtures/controls. Each system has its own set, since each draws text its own way; a new version
 // of a system may too, and then the set is taken again. GPUI can't take a window's picture on Linux yet.
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
+import { copyFileSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { parseArgs } from "node:util";
@@ -29,7 +29,8 @@ const WINDOW = { width: 820, height: 780 };
 
 const kept = resolve(opt.kept);
 const out = resolve(opt.out);
-const pictures = (folder) => (existsSync(folder) ? readdirSync(folder).filter((name) => name.endsWith(".png")) : []);
+/** The pictures this script took into `folder`: the folder may hold other files, which aren't its to compare or delete. */
+const pictures = (folder) => (existsSync(folder) ? readdirSync(folder).filter((name) => /^(differs-)?[a-z]+-(dark|light)-\d+\.png$/.test(name)) : []);
 
 /** Takes every picture into `folder`, and says how many pixels of each differ from the one in `before`. */
 async function takeAll({ ask, run }, folder, before) {
@@ -71,13 +72,14 @@ try {
   const before = join(folder, "before");
   mkdirSync(before);
 
-  if (existsSync(kept)) cpSync(kept, before, { recursive: true });
+  for (const name of pictures(kept)) copyFileSync(join(kept, name), join(before, name));
   const found = await withScratchApp({ build: opt.app }, (app) => takeAll(app, folder, before));
   const gone = pictures(kept).filter((name) => !(name in found));
   const changed = Object.entries(found).filter(([, differs]) => differs !== 0);
   const target = opt.update ? kept : out;
-  rmSync(target, { recursive: true, force: true });
   mkdirSync(target, { recursive: true });
+
+  for (const name of pictures(target)) rmSync(join(target, name));
 
   for (const name of pictures(folder)) {
     if (!opt.update || name in found) copyFileSync(join(folder, name), join(target, name));
