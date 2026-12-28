@@ -675,16 +675,18 @@ fn private_batches_are_memory_only_and_a_large_manual_clear_is_one_undo() {
 #[test]
 fn retrying_a_failed_predecessor_restores_the_original_order() {
     let (mut b, space, _, w) = setup(0.);
+    b.update_settings([("launchTab".to_owned(), json!("lastTab"))]);
+    behind(&mut b, &w, "https://second.test/");
     let keeper = behind(&mut b, &w, "https://keeper.test/");
     b.set_selection(&w, std::slice::from_ref(&keeper));
     let before = b.view_tab_ids(&w, None);
-    let first = b.tabs[&before[0]].clone();
+    let first = b.tabs[&before[1]].clone();
     assert_eq!(b.clean_up_tabs(&w, Some(0.), None), 2);
     let batch = b.cleaned_tabs[0].batch.as_ref().unwrap().id.clone();
     // An existing ID blocks reinsertion without consuming the archive entry.
     b.tabs.insert(first.id.clone(), first);
     assert_eq!(b.restore_batch(&w, &space, &batch), 1);
-    b.tabs.shift_remove(&before[0]);
+    b.tabs.shift_remove(&before[1]);
     let mut restarted = browser();
     restarted.hydrate(b.to_session(), true);
     assert_eq!(restarted.restore_batch(&w, &space, &batch), 1);
@@ -695,6 +697,7 @@ fn retrying_a_failed_predecessor_restores_the_original_order() {
 #[test]
 fn individual_restore_then_restart_and_retry_preserves_order_and_focus() {
     let (mut b, space, _, w) = setup(0.);
+    b.update_settings([("launchTab".to_owned(), json!("lastTab"))]);
     let middle = behind(&mut b, &w, "https://middle.test/");
     let keeper = behind(&mut b, &w, "https://keeper.test/");
     behind(&mut b, &w, "https://last.test/");
@@ -707,8 +710,10 @@ fn individual_restore_then_restart_and_retry_preserves_order_and_focus() {
         b.restore_cleaned(Some(&entry.id), Some(&w)),
         Some(middle.clone())
     );
+    assert_eq!(b.active_tab_id(&w, None), Some(middle.clone()));
     let mut restarted = browser();
     restarted.hydrate(b.to_session(), true);
+    assert_eq!(restarted.active_tab_id(&w, None), Some(middle.clone()));
     assert_eq!(restarted.restore_batch(&w, &space, &batch), 2);
     assert_eq!(restarted.restore_batch(&w, &space, &batch), 0);
     assert_eq!(restarted.active_tab_id(&w, None), Some(middle));

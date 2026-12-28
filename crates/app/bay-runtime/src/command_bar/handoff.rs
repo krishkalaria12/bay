@@ -174,10 +174,14 @@ mod tests {
         assert!(Handoff::new(&b, &private, &space, "profile", &source).is_none());
         let little = b.create_window(CreateWindow {
             small: true,
+            url: Some(source.url.clone()),
             space_id: Some(space.clone()),
             ..Default::default()
         });
-        add(&mut b, &little, &source.url);
+        assert_eq!(
+            b.tabs[&b.active_tab_id(&little, None).unwrap()].url,
+            source.url
+        );
         let initial = Handoff::new(&b, &window, &space, "profile", &source).unwrap();
         assert!(initial.local_id.is_none());
         let initial_start = initial.id("start");
