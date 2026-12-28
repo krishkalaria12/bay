@@ -1,5 +1,3 @@
-import { withArgs } from "./args.ts";
-
 /**
  * Shows the page in one of Bay's fonts (`args.family`, a CSS font-family; empty puts the site's own back). The font's
  * files come in `args.faces` as base64 woff2 with their style and weight, and go in through the FontFace API, which
@@ -39,10 +37,6 @@ style.textContent = ":where(html, body, body *:not(" + keep + ")) { font-family:
 const loaded = await Promise.all(faces.map((font) => font.load().then(() => true, () => false)));
 return loaded.every(Boolean) ? "ok" : "blocked";
 `;
-
-export function pageFontScript({ family, faces }: { family: string; faces: readonly { data: string; italic: boolean; weight: string }[] }): string {
-  return withArgs(PAGE_FONT_SCRIPT, { family, faces });
-}
 
 /**
  * Forced dark for an engine without its own (WebKit): with `args.on`, a page that isn't dark already (the app asks it
@@ -84,7 +78,3 @@ style.textContent =
   ":is(" + back + ") :is(" + back + ") { filter: none !important; }";
 return "inverted";
 `;
-
-export function forceDarkScript({ on }: { on: boolean }): string {
-  return withArgs(FORCE_DARK_SCRIPT, { on });
-}

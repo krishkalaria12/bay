@@ -1,10 +1,6 @@
 // Image long-press (B13): a bare image's menu. WebKit exposes link elements in its context-menu hook but nothing
 // for images, so on iOS the page reports long presses itself; Android's hit test covers images natively and ignores
 // the report. State lives under Symbol.for("bay.images").
-import * as v from "valibot";
-
-/** One image press, as the page reported it. Structurally a `LinkPress` with `image: true`. */
-export type ImagePress = { url: string; title: string; x: null; y: null; image: true };
 
 /**
  * Starts reporting long presses on images (outside links); running it again on the same document does nothing.
@@ -54,37 +50,3 @@ const leave = () => {
 for (const type of ["touchend", "touchmove", "touchcancel"]) document.addEventListener(type, leave, true);
 return true;
 `;
-
-const imageMessageSchema = v.object({
-  type: v.literal("image"),
-  src: v.string(),
-  title: v.string(),
-});
-
-/** Parses a page message as an image press; null for anything else (including the arming ping). Messages come from the page, so check them. */
-export function parseImagePress(message: string): ImagePress | null {
-  let value: unknown;
-
-  try {
-    value = JSON.parse(message);
-  } catch {
-    // Not JSON: not an image press.
-    return null;
-  }
-
-  const parsed = v.safeParse(imageMessageSchema, value);
-
-  if (!parsed.success) return null;
-
-  const src = parsed.output.src;
-
-  try {
-    const address = new URL(src);
-
-    if (!["http:", "https:"].includes(address.protocol) || !address.hostname) return null;
-
-    return { url: address.toString(), title: parsed.output.title.trim() || address.toString(), x: null, y: null, image: true };
-  } catch {
-    return null;
-  }
-}

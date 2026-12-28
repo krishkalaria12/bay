@@ -1,28 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import vm from "node:vm";
-import { JSDOM } from "jsdom";
 import { withArgs } from "../src/args.ts";
 import { PAGE_OUTLINE_SCRIPT } from "../src/outline.ts";
-import { CLOSE_READER_SCRIPT, DEFAULT_READER, openReaderScript } from "../src/reader.ts";
+import { CLOSE_READER_SCRIPT } from "../src/reader.ts";
+import { openReaderScript, page } from "./readerFixture.ts";
 
 function fixture(html: string) {
-  const dom = new JSDOM(html, { url: "https://example.com/story", runScripts: "outside-only" });
-  const { window } = dom;
-  const jumps: Element[] = [];
-  Object.defineProperties(window.Element.prototype, {
-    getClientRects: {
-      value() {
-        return this.style.display === "none" ? [] : [{}];
-      },
-    },
-    scrollIntoView: {
-      value() {
-        jumps.push(this);
-      },
-    },
-  });
-  const run = (script: string) => JSON.parse(vm.runInContext(`JSON.stringify((() => { ${script} })())`, dom.getInternalVMContext()));
+  const { window, jumps, run } = page(html, "https://example.com/story", true);
   const collect = () => run(PAGE_OUTLINE_SCRIPT);
   const jump = (token: string, index: number) => run(withArgs(PAGE_OUTLINE_SCRIPT, { token, index }));
   return { window, jumps, run, collect, jump };
@@ -75,7 +59,7 @@ test("a nested section remains reachable between the article and Reader's closed
     },
   });
   assert.equal(f.jump(f.collect().token, 2), true);
-  assert.equal(f.run(openReaderScript(DEFAULT_READER)).ok, true);
+  assert.equal(f.run(openReaderScript()).ok, true);
   assert.equal(f.jumps.at(-1)?.textContent, "Second");
   assert.notEqual(f.jumps.at(-1)?.getRootNode(), f.window.document);
   assert.equal(f.jump(f.collect().token, 1), true);

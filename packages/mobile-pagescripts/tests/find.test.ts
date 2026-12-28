@@ -3,7 +3,8 @@ import test from "node:test";
 import vm from "node:vm";
 import { JSDOM } from "jsdom";
 
-import { FIND_SCRIPT, FIND_STEP_SCRIPT, FIND_CLEAR_SCRIPT, findScript, findStepScript, MAX_MATCHES } from "../src/find.ts";
+import { withArgs } from "../src/args.ts";
+import { FIND_SCRIPT, FIND_STEP_SCRIPT, FIND_CLEAR_SCRIPT, MAX_MATCHES } from "../src/find.ts";
 
 function fixture(html: string) {
   const dom = new JSDOM(html, { runScripts: "outside-only" });
@@ -34,8 +35,8 @@ function fixture(html: string) {
     document,
     marks,
     run,
-    find: (query: string, options = {}) => run(findScript(query, options)),
-    step: (step: 1 | -1) => run(findStepScript(step)),
+    find: (query: string, options = {}) => run(withArgs(FIND_SCRIPT, { query, ...options })),
+    step: (step: 1 | -1) => run(withArgs(FIND_STEP_SCRIPT, { step })),
     clear: () => run(FIND_CLEAR_SCRIPT),
     current: () => marks.get("bay-find-current")?.values().next().value?.toString(),
   };

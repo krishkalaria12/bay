@@ -3,48 +3,7 @@ import { ELEMENT_INFO } from "./elementInfo.ts";
 // Inspect: the picker (picker.ts) selects an element; this reads what it is with the code desktop's Developer Mode
 // inspector uses, and which font renders its text.
 
-export interface InspectedRule {
-  selector: string;
-  source: string;
-  decls: [string, string][];
-}
-
-export interface InspectedFont {
-  /** The font-family stack as written. */
-  stack: string[];
-  /** The family that draws the text: a web font, an installed font, or the generic fallback. */
-  rendered: string;
-  web: boolean;
-  /** Where the web font is loaded from, when the page's style sheets say. */
-  source: string | null;
-  size: string;
-  weight: string;
-  style: string;
-  lineHeight: string;
-  letterSpacing: string;
-  color: string;
-}
-
-export interface InspectedElement {
-  name: string;
-  selector: string;
-  width: number;
-  height: number;
-  x: number;
-  y: number;
-  color: string;
-  background: string;
-  /** The two colours above in sRGB for the app to draw: pages can write any CSS colour, such as oklch(). */
-  swatches: { color: string; background: string };
-  rules: InspectedRule[];
-  font: InspectedFont;
-  /** The element's text, shortened; "" when it has none. */
-  text: string;
-  /** Everything above as Markdown for a coding agent. */
-  agent: string;
-}
-
-/** Describes the element the picker selected; resolves `InspectedElement`, or null when nothing is selected. */
+/** Reads the selected element’s geometry, colours, rules, font and text, or returns null without a selection. */
 export const INSPECT_SCRIPT = `
 ${ELEMENT_INFO}
 const picker = window[Symbol.for("bay.picker")];

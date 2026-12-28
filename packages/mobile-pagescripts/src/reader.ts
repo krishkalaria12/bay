@@ -1,64 +1,9 @@
 import { ARTICLE_HELPERS } from "./article.ts";
-import { withArgs } from "./args.ts";
 import { READABILITY } from "./vendor.generated.ts";
 
 // Reader: the page's article (Mozilla's Readability) typeset in a full-page layer of the page itself, in a closed
 // shadow root the page's CSS and scripts can't reach. Settings are CSS variables, so changing them doesn't rebuild it.
 // Runs on both engines through runPageScript; state lives under Symbol.for("bay.reader").
-
-export type ReaderThemeId = "light" | "paper" | "sepia" | "mint" | "gray" | "dark" | "black";
-
-export type ReaderFont = "serif" | "sans" | "mono";
-
-/**
- * A JSON-shaped settings record: a type alias rather than an interface so it stays assignable to `JsonValue` (only
- * aliases get TypeScript's implicit index signature).
- */
-export type ReaderSettings = {
-  theme: ReaderThemeId;
-  font: ReaderFont;
-  /** Body text size in CSS pixels. */
-  size: number;
-};
-
-export const READER_THEMES: readonly { id: ReaderThemeId; name: string; background: string; text: string; muted: string; link: string }[] = [
-  { id: "light", name: "Light", background: "#FFFFFF", text: "#1C1C1E", muted: "#6B6B70", link: "#0A66C2" },
-  { id: "paper", name: "Paper", background: "#F7F4EC", text: "#26231E", muted: "#7A7466", link: "#8A4B12" },
-  { id: "sepia", name: "Sepia", background: "#F1E3C6", text: "#3B2F20", muted: "#7D6A4E", link: "#8C4A16" },
-  { id: "mint", name: "Mint", background: "#E7F2EA", text: "#1E2B23", muted: "#5E7366", link: "#1D6B4A" },
-  { id: "gray", name: "Gray", background: "#4A4C50", text: "#F1F1F2", muted: "#C2C3C6", link: "#9CC8FF" },
-  { id: "dark", name: "Dark", background: "#1C1C1E", text: "#E8E8EA", muted: "#9A9AA0", link: "#7FB7FF" },
-  { id: "black", name: "Black", background: "#000000", text: "#D9D9DB", muted: "#8E8E93", link: "#7FB7FF" },
-];
-
-export const READER_FONTS: readonly { id: ReaderFont; name: string; family: string }[] = [
-  { id: "serif", name: "Serif", family: '"New York", ui-serif, Georgia, "Noto Serif", serif' },
-  { id: "sans", name: "Sans", family: 'ui-sans-serif, -apple-system, system-ui, Roboto, "Helvetica Neue", sans-serif' },
-  { id: "mono", name: "Mono", family: 'ui-monospace, "SF Mono", Menlo, "Roboto Mono", monospace' },
-];
-
-export const DEFAULT_READER: ReaderSettings = { theme: "paper", font: "serif", size: 19 };
-export const READER_SIZES = { min: 14, max: 28, step: 1 } as const;
-
-interface ReaderVariables {
-  [variable: string]: string;
-}
-
-/** Reader's CSS variables for `settings`: the arguments of its open and update scripts. */
-export function readerVariables(settings: ReaderSettings): ReaderVariables {
-  const theme = READER_THEMES.find((entry) => entry.id === settings.theme) ?? READER_THEMES[0]!;
-  const font = READER_FONTS.find((entry) => entry.id === settings.font) ?? READER_FONTS[0]!;
-  const size = Number.isFinite(settings.size) ? Math.min(READER_SIZES.max, Math.max(READER_SIZES.min, Math.round(settings.size))) : DEFAULT_READER.size;
-
-  return {
-    "--bay-bg": theme.background,
-    "--bay-text": theme.text,
-    "--bay-muted": theme.muted,
-    "--bay-link": theme.link,
-    "--bay-font": font.family,
-    "--bay-size": `${size}px`,
-  };
-}
 
 const STYLE = [
   ":host{all:initial;position:fixed;inset:0;z-index:2147483647;display:block;overflow-y:auto;-webkit-overflow-scrolling:touch;background:var(--bay-bg);}",
@@ -77,7 +22,7 @@ const STYLE = [
 ].join("");
 
 /**
- * Opens Reader with `args.variables` (its CSS variables, from `readerVariables`); resolves `{ ok: true, title }`, or
+ * Opens Reader with `args.variables` (CSS variables from the app); resolves `{ ok: true, title }`, or
  * `{ ok: false }` when the page has no article.
  */
 export const OPEN_READER_SCRIPT = `
@@ -138,10 +83,6 @@ state.close = () => {
 return { ok: true, title: title.textContent };
 `;
 
-export function openReaderScript(settings: ReaderSettings): string {
-  return withArgs(OPEN_READER_SCRIPT, { variables: readerVariables(settings) });
-}
-
 /** Restyles open Reader with `args.variables`. */
 export const UPDATE_READER_SCRIPT = `
 const state = window[Symbol.for("bay.reader")];
@@ -149,10 +90,6 @@ if (!state || !state.host || !state.host.isConnected) return false;
 for (const [name, value] of Object.entries(args.variables)) state.host.style.setProperty(name, value);
 return true;
 `;
-
-export function updateReaderScript(settings: ReaderSettings): string {
-  return withArgs(UPDATE_READER_SCRIPT, { variables: readerVariables(settings) });
-}
 
 export const CLOSE_READER_SCRIPT = `
 const state = window[Symbol.for("bay.reader")];

@@ -6,17 +6,6 @@ import { withArgs } from "./args.ts";
 // app gets `{ type: "picked", selector, label }` through post(). "Parent" widens the pick. The matcher verifies each
 // user edit separately from the built-in cleanup sheet. State lives under Symbol.for("bay.picker").
 
-export interface PickedElement {
-  type: "picked";
-  selector: string;
-  /** What it is, in words: its kind and its text (Link “Pricing”). */
-  label: string;
-  /** Its tag, as <a>. */
-  tag: string;
-  width: number;
-  height: number;
-}
-
 const PICKER = `
 ${ELEMENT_RULES}
 const state = (window[Symbol.for("bay.picker")] ??= {});

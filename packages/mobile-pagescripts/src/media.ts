@@ -1,18 +1,6 @@
 // The mini player: each page reports its audio and video to the app ({ type: "media", playing, title, video })
 // whenever one plays, pauses or ends, so a tab playing in the background can be shown and controlled. Media events
 // don't bubble, so they're caught on the way down at the document. State lives under Symbol.for("bay.media").
-import * as v from "valibot";
-
-import { withArgs } from "./args.ts";
-
-export interface MediaMessage {
-  type: "media";
-  playing: boolean;
-  /** The page's title, else the media's own, else its file name (a media file opened on its own has no title). */
-  title: string;
-  /** Video (shown) rather than audio only. */
-  video: boolean;
-}
 
 /** Starts reporting the page's media; running it again on the same document does nothing. */
 export const WATCH_MEDIA_SCRIPT = `
@@ -80,10 +68,6 @@ media.currentTime = Math.max(0, media.currentTime + args.seconds);
 return true;
 `;
 
-export function seekMediaScript(seconds: number): string {
-  return withArgs(SEEK_MEDIA_SCRIPT, { seconds });
-}
-
 /** Asks the page's own video element for picture in picture; false where it can't (audio, or the engine won't). */
 export const PIP_MEDIA_SCRIPT = `
 const state = window[Symbol.for("bay.media")];
@@ -97,28 +81,3 @@ try {
   return false;
 }
 `;
-
-const mediaMessageSchema = v.object({
-  type: v.literal("media"),
-  playing: v.boolean(),
-  title: v.string(),
-  video: v.boolean(),
-});
-
-/** Parses a page message as a media report; null for anything else. Messages come from the page, so check them. */
-export function parseMediaMessage(message: string): MediaMessage | null {
-  let value: unknown;
-
-  try {
-    value = JSON.parse(message);
-  } catch {
-    // Not JSON: not a media report.
-    return null;
-  }
-
-  const parsed = v.safeParse(mediaMessageSchema, value);
-
-  if (!parsed.success) return null;
-
-  return { type: "media", playing: parsed.output.playing, title: parsed.output.title.slice(0, 200), video: parsed.output.video };
-}
