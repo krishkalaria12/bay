@@ -732,11 +732,16 @@ impl FadeRamp {
             return None;
         }
         let (low, high) = Self::range(&Self::extent(primitive), self.axis);
-        let opaque_side = |position: f32| (self.start - position) * self.direction >= 0.;
         let clear_side = |position: f32| (position - self.end) * self.direction >= 0.;
-        let untouched = opaque_side(low) && opaque_side(high);
+        let untouched = self.leaves_opaque(low, high);
         let dropped = clear_side(low) && clear_side(high);
         (!untouched && !dropped).then_some((low, high))
+    }
+
+    /// Whether `[low, high]` lies wholly before the fade begins.
+    fn leaves_opaque(&self, low: f32, high: f32) -> bool {
+        let opaque_side = |position: f32| (self.start - position) * self.direction >= 0.;
+        opaque_side(low) && opaque_side(high)
     }
 
     fn extent(primitive: &Primitive) -> Bounds<ScaledPixels> {
@@ -803,8 +808,8 @@ impl FadeRamp {
             return;
         }
         let Some((low, high)) = self.crosses(&primitive) else {
-            let (low, _) = Self::range(&Self::extent(&primitive), self.axis);
-            if (self.start - low) * self.direction >= 0. {
+            let (low, high) = Self::range(&Self::extent(&primitive), self.axis);
+            if self.leaves_opaque(low, high) {
                 insert(primitive);
             }
             return;
@@ -1047,5 +1052,53 @@ impl Primitive {
             Primitive::Surface(_) | Primitive::NativeView(_) => {}
         }
         Some(self)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{BorderStyle, Hsla, hsla};
+
+    fn kept(edge: FadeEdge, left: f32) -> usize {
+        let device = |value: f32| ScaledPixels(value);
+        let bounds = |x: f32, width: f32| Bounds {
+            origin: point(device(x), device(0.)),
+            size: size(device(width), device(10.)),
+        };
+        let quad = Quad {
+            order: 0,
+            border_style: BorderStyle::Solid,
+            bounds: bounds(left, 10.),
+            content_mask: ContentMask {
+                bounds: bounds(0., 100.),
+            },
+            background: hsla(0., 0., 0., 1.).into(),
+            border_color: Hsla::default(),
+            corner_radii: Corners::default(),
+            border_widths: Edges::default(),
+        };
+        let mask = FadeMask {
+            bounds: Bounds {
+                origin: point(px(20.), px(0.)),
+                size: size(px(40.), px(10.)),
+            },
+            edge,
+            length: px(0.),
+        };
+        let mut kept = 0;
+        FadeRamp::new(mask, 1., None)
+            .unwrap()
+            .apply(Primitive::Quad(quad), 1, &mut |_| kept += 1);
+        kept
+    }
+
+    #[test]
+    fn what_starts_at_the_end_of_a_fade_with_no_length_is_dropped() {
+        // Touching the edge from the clear side, then from the opaque side.
+        assert_eq!(kept(FadeEdge::Trailing, 60.), 0);
+        assert_eq!(kept(FadeEdge::Trailing, 50.), 1);
+        assert_eq!(kept(FadeEdge::Leading, 10.), 0);
+        assert_eq!(kept(FadeEdge::Leading, 20.), 1);
     }
 }
