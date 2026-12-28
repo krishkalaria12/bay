@@ -5,6 +5,8 @@ import { JSDOM } from "jsdom";
 import { SCRIPT } from "../../../crates/ui/bay-app/scripts/inspectorScript.ts";
 import { JSON_VIEWER_SCRIPT } from "../../../crates/ui/bay-app/scripts/jsonViewerScript.ts";
 
+import { JUMP_TO_SELECTION, REPLACE } from "../../../crates/ui/bay-app/scripts/selection.ts";
+
 // The installed desktop scripts must work in a document without a network or a package service.
 function fixture() {
   const dom = new JSDOM('<pre>{"answer":42}</pre>', { runScripts: "outside-only" });
@@ -12,6 +14,7 @@ function fixture() {
   const { document } = window;
   Object.defineProperty(document, "contentType", { value: "application/json" });
   Object.assign(window, {
+    TextEncoder,
     requestAnimationFrame: () => 1,
     matchMedia: () => ({ matches: false }),
     fetch: () => assert.fail("unexpected request"),
@@ -49,4 +52,43 @@ test("the bundled JSON viewer preserves its offline source across repeated reque
   run(JSON_VIEWER_SCRIPT);
   assert.equal(document.querySelectorAll("bay-json").length, 1);
   assert.equal(document.querySelector("pre")?.textContent, '{"answer":42}');
+});
+
+test("the JSON viewer folds deep data and reports UTF-8 sizes and null", () => {
+  for (const [raw, info] of [
+    ["[".repeat(50000) + "]".repeat(50000), "1 items"],
+    ['"é"', "string · 4 bytes"],
+    ["null", "null · 4 bytes"],
+  ]) {
+    const { document, run } = fixture();
+    document.querySelector("pre")!.textContent = raw;
+    run(JSON_VIEWER_SCRIPT.replace('mode: "closed"', 'mode: "open"'));
+    const shadow = document.querySelector("bay-json")!.shadowRoot!;
+    assert.ok(shadow.querySelector(".info")!.textContent.startsWith(info));
+    if (raw.startsWith("[")) {
+      assert.equal(shadow.querySelectorAll(".row").length, 4);
+      shadow.querySelector<HTMLElement>(".closed > .fold")!.click();
+      assert.equal(shadow.querySelectorAll(".row").length, 5);
+    }
+  }
+});
+
+test("desktop replace handles expanding case folds and fields without a caret", () => {
+  const dom = new JSDOM('<textarea>İxy</textarea><input type="email" value="x@example.org">', { runScripts: "outside-only" });
+  const { document, HTMLElement } = dom.window;
+  HTMLElement.prototype.scrollIntoView = () => {};
+  Object.assign(document, { execCommand: () => false });
+  Object.assign(dom.window, { post: () => {} });
+  const run = (s: string) => vm.runInContext(s, dom.getInternalVMContext());
+  const area = document.querySelector("textarea")!;
+  area.focus();
+  run("(" + REPLACE + ')("x","Z",true)');
+  assert.equal(area.value, "İZy");
+  run("(" + REPLACE + ')("y","!",false)');
+  assert.equal(area.value, "İZ!");
+  const email = document.querySelector("input")!;
+  email.focus();
+  run(JUMP_TO_SELECTION);
+  run("(" + REPLACE + ')("x","z",false)');
+  assert.equal(email.value, "z@example.org");
 });

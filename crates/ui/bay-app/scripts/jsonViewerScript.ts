@@ -26,7 +26,6 @@ try {
   post("result", "false");
   return;
 }
-document[KEY] = true;
 const send = (message) => post("devMode", JSON.stringify(message));
 const dark = matchMedia("(prefers-color-scheme: dark)").matches;
 
@@ -87,6 +86,7 @@ const value = (v) => {
 
 // A node: its key (clicking it copies its path), and its value; objects and arrays fold. Deep trees start folded past
 // the third level, so a big response opens fast and readable.
+const branches = [];
 const node = (key, v, path, depth, last) => {
   const row = el("div", "row");
   if (key !== null) {
@@ -109,15 +109,17 @@ const node = (key, v, path, depth, last) => {
     row.appendChild(el("span", "punct", isArray ? "[" : "{"));
     row.appendChild(el("span", "summary", " " + entries.length + (isArray ? (entries.length === 1 ? " item " : " items ") : entries.length === 1 ? " key " : " keys ")));
     const kids = el("div", "kids");
-    entries.forEach(([k, x], i) => kids.appendChild(node(k, x, pathOf(path, k), depth + 1, i === entries.length - 1)));
+    const show = (closed) => {
+      row.classList.toggle("closed", closed);
+      fold.textContent = closed ? "▸" : "▾";
+      if (closed || kids.firstChild) return;
+      entries.forEach(([k, x], i) => kids.appendChild(node(k, x, pathOf(path, k), depth + 1, i === entries.length - 1)));
+    };
+    branches.push({ show, depth });
     row.appendChild(kids);
     row.appendChild(el("span", "punct", (isArray ? "]" : "}") + comma));
-    const toggle = () => {
-      row.classList.toggle("closed");
-      fold.textContent = row.classList.contains("closed") ? "▸" : "▾";
-    };
-    fold.addEventListener("click", toggle);
-    if (depth >= 3) toggle();
+    fold.addEventListener("click", () => show(!row.classList.contains("closed")));
+    show(true);
     return row;
   }
   row.appendChild(value(v));
@@ -126,24 +128,16 @@ const node = (key, v, path, depth, last) => {
 };
 
 tree.appendChild(node(null, data, "$", 0, true));
-$(".info").textContent = (Array.isArray(data) ? data.length + " items" : data && typeof data === "object" ? Object.keys(data).length + " keys" : typeof data) + " · " + (raw.length > 1024 ? Math.round(raw.length / 1024) + " KB" : raw.length + " bytes");
-const setAll = (closed) => {
-  for (const row of shadow.querySelectorAll(".row")) {
-    const fold = row.querySelector(":scope > .fold");
-    if (!fold) continue;
-    row.classList.toggle("closed", closed);
-    fold.textContent = closed ? "▸" : "▾";
-  }
-  // The top stays open: folding everything shows its keys.
-  const top = tree.firstElementChild;
-  if (closed && top) {
-    top.classList.remove("closed");
-    const fold = top.querySelector(":scope > .fold");
-    if (fold) fold.textContent = "▾";
-  }
+const bytes = new TextEncoder().encode(raw).length;
+const kind = Array.isArray(data) ? data.length + " items" : data === null ? "null" : typeof data === "object" ? Object.keys(data).length + " keys" : typeof data;
+$(".info").textContent = kind + " · " + (bytes > 1024 ? Math.round(bytes / 1024) + " KB" : bytes + " bytes");
+// Opening a branch appends its children to the work list, without recursing.
+const setAll = (levels) => {
+  for (const { show, depth } of branches) show(depth >= levels);
 };
-$(".collapse").addEventListener("click", () => setAll(true));
-$(".expand").addEventListener("click", () => setAll(false));
+setAll(3);
+$(".collapse").addEventListener("click", () => setAll(1));
+$(".expand").addEventListener("click", () => setAll(Infinity));
 const rawButton = $(".raw");
 rawButton.addEventListener("click", () => {
   const showRaw = !rawButton.classList.contains("on");
@@ -157,5 +151,6 @@ document.body.style.margin = "0";
 document.body.insertBefore(host, document.body.firstChild);
 // Raw shows below the bar, as Chrome draws it.
 host.after(pre);
+document[KEY] = true;
 post("result", "true");
 `;

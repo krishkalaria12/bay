@@ -17,6 +17,7 @@ export const JUMP_TO_SELECTION = `(() => {
   if (isTextField(el)) {
     const [start, end] = [el.selectionStart, el.selectionEnd];
     el.scrollIntoView({ block: "center", inline: "nearest" });
+    if (start === null || end === null) return post("result", "true");
     // Re-applying the selection scrolls a focused field to it; a textarea gets there by its line.
     el.setSelectionRange(end, end);
     el.setSelectionRange(start, end);
@@ -46,36 +47,55 @@ export const REPLACE = `(query, replacement, all) => {
   const q = query.toLowerCase();
   if (!el || !q) return done(false, 0);
   const doc = el.ownerDocument, win = doc.defaultView;
+  // Lowercasing can expand one character to several UTF-16 units.
+  function* ranges(value, from = 0) {
+    const lower = value.toLowerCase();
+    let source = 0, folded = 0;
+    const original = (offset) => {
+      if (lower.length === value.length) return offset;
+      while (folded < offset && source < value.length) {
+        const ch = String.fromCodePoint(value.codePointAt(source));
+        folded += ch.toLowerCase().length;
+        source += ch.length;
+      }
+      return source;
+    };
+    for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, i + q.length)) {
+      const start = original(i), end = original(i + q.length);
+      if (start >= from && end > start) yield [start, end];
+    }
+  }
   if (isTextField(el)) {
+    const caret = el.selectionStart !== null && el.selectionEnd !== null;
     // Through the editing commands, so the page sees input events and ⌘Z undoes it.
     const insert = (start, end, text) => {
       el.focus();
-      el.setSelectionRange(start, end);
-      if (!doc.execCommand("insertText", false, text)) {
-        el.setRangeText(text, start, end, "end");
+      if (caret) el.setSelectionRange(start, end);
+      if (!caret || !doc.execCommand("insertText", false, text)) {
+        if (caret) el.setRangeText(text, start, end, "end");
+        else el.value = el.value.slice(0, start) + text + el.value.slice(end);
         el.dispatchEvent(new win.InputEvent("input", { bubbles: true, inputType: "insertReplacementText", data: text }));
       }
     };
-    const value = el.value, lower = value.toLowerCase();
+    const value = el.value;
     if (all) {
       let out = "", last = 0, count = 0;
-      for (let i = lower.indexOf(q); i !== -1; i = lower.indexOf(q, i + q.length), count++) {
-        out += value.slice(last, i) + replacement;
-        last = i + q.length;
+      for (const [start, end] of ranges(value)) {
+        out += value.slice(last, start) + replacement;
+        last = end;
+        count++;
       }
       if (count) insert(0, value.length, out + value.slice(last));
       return done(true, count);
     }
     // The selected match, else the next one after the caret (wrapping).
-    const selected = lower.slice(el.selectionStart, el.selectionEnd) === q;
-    let at = selected ? el.selectionStart : lower.indexOf(q, el.selectionEnd);
-    if (at === -1) at = lower.indexOf(q);
-    if (at === -1) return done(true, 0);
-    insert(at, at + q.length, replacement);
-    const after = el.value.toLowerCase();
-    let next = after.indexOf(q, at + replacement.length);
-    if (next === -1) next = after.indexOf(q);
-    if (next !== -1) el.setSelectionRange(next, next + q.length);
+    const first = (text, from) => ranges(text, from).next().value || ranges(text).next().value;
+    const selected = caret && value.slice(el.selectionStart, el.selectionEnd).toLowerCase() === q;
+    const match = selected ? [el.selectionStart, el.selectionEnd] : first(value, el.selectionEnd ?? 0);
+    if (!match) return done(true, 0);
+    insert(match[0], match[1], replacement);
+    const next = caret && first(el.value, match[0] + replacement.length);
+    if (next) el.setSelectionRange(...next);
     return done(true, 1);
   }
   if (!el.isContentEditable) return done(false, 0);
@@ -83,11 +103,10 @@ export const REPLACE = `(query, replacement, all) => {
     const found = [];
     const walker = doc.createTreeWalker(el, NodeFilter.SHOW_TEXT);
     for (let n; (n = walker.nextNode()); ) {
-      const t = n.data.toLowerCase();
-      for (let i = t.indexOf(q); i !== -1; i = t.indexOf(q, i + q.length)) {
+      for (const [start, end] of ranges(n.data)) {
         const r = doc.createRange();
-        r.setStart(n, i);
-        r.setEnd(n, i + q.length);
+        r.setStart(n, start);
+        r.setEnd(n, end);
         found.push(r);
       }
     }
