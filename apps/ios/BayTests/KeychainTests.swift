@@ -1,9 +1,22 @@
+import BayCore
 import Security
 import XCTest
 
 @testable import Bay
 
 final class KeychainTests: XCTestCase {
+  func testReadFailureSurvivesTheCoreBoundary() {
+    final class LockedStore: SecretStore {
+      func read(key: String) throws -> String? { throw SecretError.Unavailable }
+      func write(key: String, value: String) throws { XCTFail("Unexpected write") }
+      func delete(key: String) throws { XCTFail("Unexpected delete") }
+    }
+
+    let logins = SavedLogins(secrets: LockedStore())
+    XCTAssertFalse(logins.save(url: "https://example.org/", username: "ann", password: "test", now: 1))
+    XCTAssertFalse(logins.forget(origin: "https://example.org", username: "ann"))
+  }
+
   func testOnlyAMissingItemCanBeAdded() {
     for status in [errSecSuccess, errSecItemNotFound, errSecInteractionNotAllowed] {
       var additions = 0

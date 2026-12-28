@@ -249,8 +249,9 @@ final class SettingsModel: ObservableObject {
       review(app.store.preferenceExport(), importing: false)
     case .exportTabs: exportTabs()
     case .forgetLogin(let login):
-      app.logins.forget(origin: login.origin, username: login.username)
-      logins = app.logins.summaries()
+      if app.logins.forget(origin: login.origin, username: login.username) {
+        logins = app.logins.summaries()
+      }
     case .copyUsername(let login): copy(login.username, secret: false)
     case .copyPassword(let login):
       vault.unlock { [weak self] in
