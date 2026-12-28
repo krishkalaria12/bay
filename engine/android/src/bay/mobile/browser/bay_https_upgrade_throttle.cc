@@ -5,16 +5,17 @@
 
 #include <functional>
 #include <map>
-#include <set>
+#include <memory>
 #include <string>
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/no_destructor.h"
 #include "base/strings/string_util.h"
+#include "base/supports_user_data.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/time/time.h"
 #include "bay/mobile/browser/bay_tab.h"
+#include "content/public/browser/browser_context.h"
 #include "content/public/browser/navigation_controller.h"
 #include "content/public/browser/navigation_handle.h"
 #include "content/public/browser/navigation_throttle_registry.h"
@@ -29,20 +30,51 @@ namespace bay {
 
 namespace {
 
-// How long after an upgrade a redirect back to HTTP counts as the site refusing HTTPS.
+// How long after an upgrade a page sending its own tab back to HTTP counts as the site refusing HTTPS.
 constexpr base::TimeDelta kRedirectBackWindow = base::Seconds(5);
 
-// Hosts that failed over HTTPS this session; they load over HTTP from then on.
-// Keyed by GURL::host(), a string_view: the comparators are transparent, so lookups take it as it is.
-std::set<std::string, std::less<>>& HttpOnlyHosts() {
-  static base::NoDestructor<std::set<std::string, std::less<>>> hosts;
-  return *hosts;
-}
+// How long a host that failed over HTTPS loads over HTTP before HTTPS is tried again.
+constexpr base::TimeDelta kHttpOnlyFor = base::Hours(1);
 
-// Hosts this session moved from HTTP to HTTPS, with when.
-std::map<std::string, base::TimeTicks, std::less<>>& UpgradedHosts() {
-  static base::NoDestructor<std::map<std::string, base::TimeTicks, std::less<>>> hosts;
-  return *hosts;
+const void* const kHttpOnlyKey = &kHttpOnlyKey;
+const void* const kUpgradeKey = &kUpgradeKey;
+
+// A profile's hosts that failed over HTTPS, with when: in memory only, so a private profile's end with it.
+// Keyed by GURL::host(), a string_view: the comparator is transparent, so lookups take it as it is.
+class HttpOnlyHosts : public base::SupportsUserData::Data {
+ public:
+  static HttpOnlyHosts& Of(content::NavigationHandle& navigation) {
+    content::BrowserContext* context = navigation.GetWebContents()->GetBrowserContext();
+    if (!context->GetUserData(kHttpOnlyKey)) {
+      context->SetUserData(kHttpOnlyKey, std::make_unique<HttpOnlyHosts>());
+    }
+    return *static_cast<HttpOnlyHosts*>(context->GetUserData(kHttpOnlyKey));
+  }
+
+  void Add(const GURL& url) { hosts_.insert_or_assign(std::string(url.host()), base::TimeTicks::Now()); }
+
+  bool Contains(const GURL& url) {
+    std::erase_if(hosts_, [](const auto& host) { return base::TimeTicks::Now() - host.second > kHttpOnlyFor; });
+    return hosts_.contains(url.host());
+  }
+
+ private:
+  std::map<std::string, base::TimeTicks, std::less<>> hosts_;
+};
+
+// The last navigation in this tab that was moved from HTTP to HTTPS.
+struct Upgrade : public base::SupportsUserData::Data {
+  static Upgrade* Of(content::WebContents* tab) { return static_cast<Upgrade*>(tab->GetUserData(kUpgradeKey)); }
+
+  GURL url;
+  int64_t navigation_id = 0;
+  base::TimeTicks at;
+};
+
+// The upgrade `navigation` is, if it's one: not a later visit to the same address.
+Upgrade* UpgradeFor(content::NavigationHandle& navigation) {
+  Upgrade* upgrade = Upgrade::Of(navigation.GetWebContents());
+  return upgrade && upgrade->navigation_id == navigation.GetNavigationId() ? upgrade : nullptr;
 }
 
 bool IsLocal(const GURL& url) {
@@ -58,9 +90,12 @@ bool IsLocal(const GURL& url) {
   return false;
 }
 
-bool UpgradedRecently(const GURL& url) {
-  auto it = UpgradedHosts().find(url.host());
-  return it != UpgradedHosts().end() && base::TimeTicks::Now() - it->second < kRedirectBackWindow;
+// Whether the page this tab was just upgraded to is sending it back to HTTP by itself, which would go round forever.
+bool SentBackToHttp(content::NavigationHandle& navigation) {
+  const Upgrade* upgrade = Upgrade::Of(navigation.GetWebContents());
+  return upgrade && navigation.IsRendererInitiated() && !navigation.HasUserGesture() &&
+         navigation.GetURL().host() == upgrade->url.host() &&
+         base::TimeTicks::Now() - upgrade->at < kRedirectBackWindow;
 }
 
 // The errors after which an upgraded address falls back to HTTP: the site doesn't serve HTTPS, or not properly.
@@ -109,43 +144,44 @@ content::NavigationThrottle::ThrottleCheckResult BayHttpsUpgradeThrottle::WillSt
   content::NavigationHandle* navigation = navigation_handle();
   const GURL& url = navigation->GetURL();
   const bool history = navigation->GetPageTransition() & ui::PAGE_TRANSITION_FORWARD_BACK;
-  if (!url.SchemeIs(url::kHttpScheme) || navigation->IsPost() || history || IsLocal(url) ||
-      HttpOnlyHosts().contains(url.host())) {
+  HttpOnlyHosts& http_only = HttpOnlyHosts::Of(*navigation);
+  if (!url.SchemeIs(url::kHttpScheme) || navigation->IsPost() || history || IsLocal(url) || http_only.Contains(url)) {
     return PROCEED;
   }
-  if (UpgradedRecently(url)) {
-    // The HTTPS page sent the tab straight back to HTTP: the site doesn't serve HTTPS properly, so keep HTTP.
-    HttpOnlyHosts().emplace(url.host());
+  if (SentBackToHttp(*navigation)) {
+    // The site doesn't serve HTTPS properly, so keep HTTP.
+    http_only.Add(url);
     return PROCEED;
   }
-  UpgradedHosts().insert_or_assign(std::string(url.host()), base::TimeTicks::Now());
-  return Restart(WithScheme(url, url::kHttpsScheme));
+  return Restart(WithScheme(url, url::kHttpsScheme), /*upgrade=*/true);
 }
 
 content::NavigationThrottle::ThrottleCheckResult BayHttpsUpgradeThrottle::WillRedirectRequest() {
   const GURL& url = navigation_handle()->GetURL();
   // An upgraded page redirecting to its own HTTP address would loop; it keeps HTTP instead.
-  if (url.SchemeIs(url::kHttpScheme) && UpgradedRecently(url)) {
-    HttpOnlyHosts().emplace(url.host());
+  const Upgrade* upgrade = UpgradeFor(*navigation_handle());
+  if (upgrade && url.SchemeIs(url::kHttpScheme) && url.host() == upgrade->url.host()) {
+    HttpOnlyHosts::Of(*navigation_handle()).Add(url);
   }
   return PROCEED;
 }
 
 content::NavigationThrottle::ThrottleCheckResult BayHttpsUpgradeThrottle::WillFailRequest() {
+  // Only the address Bay itself upgraded falls back: one asked for over HTTPS, by a link or a redirect, never does.
   const GURL& url = navigation_handle()->GetURL();
-  if (!url.SchemeIs(url::kHttpsScheme) || !UpgradedHosts().contains(url.host()) ||
-      HttpOnlyHosts().contains(url.host()) || !IsHttpsFailure(navigation_handle()->GetNetErrorCode())) {
+  const Upgrade* upgrade = UpgradeFor(*navigation_handle());
+  if (!upgrade || url != upgrade->url || !IsHttpsFailure(navigation_handle()->GetNetErrorCode())) {
     return PROCEED;
   }
-  HttpOnlyHosts().emplace(url.host());
-  return Restart(WithScheme(url, url::kHttpScheme));
+  HttpOnlyHosts::Of(*navigation_handle()).Add(url);
+  return Restart(WithScheme(url, url::kHttpScheme), /*upgrade=*/false);
 }
 
 const char* BayHttpsUpgradeThrottle::GetNameForLogging() {
   return "BayHttpsUpgradeThrottle";
 }
 
-content::NavigationThrottle::ThrottleCheckResult BayHttpsUpgradeThrottle::Restart(const GURL& url) {
+content::NavigationThrottle::ThrottleCheckResult BayHttpsUpgradeThrottle::Restart(const GURL& url, bool upgrade) {
   content::NavigationHandle* navigation = navigation_handle();
   content::NavigationController::LoadURLParams params(url);
   params.transition_type = navigation->GetPageTransition();
@@ -161,12 +197,22 @@ content::NavigationThrottle::ThrottleCheckResult BayHttpsUpgradeThrottle::Restar
   base::SequencedTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](base::WeakPtr<content::WebContents> web_contents,
-                        content::NavigationController::LoadURLParams params) {
-                       if (web_contents) {
-                         web_contents->GetController().LoadURLWithParams(params);
+                        content::NavigationController::LoadURLParams params, bool upgrade) {
+                       if (!web_contents) {
+                         return;
+                       }
+                       const GURL url = params.url;
+                       base::WeakPtr<content::NavigationHandle> started =
+                           web_contents->GetController().LoadURLWithParams(params);
+                       if (started && upgrade) {
+                         auto record = std::make_unique<Upgrade>();
+                         record->url = url;
+                         record->navigation_id = started->GetNavigationId();
+                         record->at = base::TimeTicks::Now();
+                         web_contents->SetUserData(kUpgradeKey, std::move(record));
                        }
                      },
-                     navigation->GetWebContents()->GetWeakPtr(), std::move(params)));
+                     navigation->GetWebContents()->GetWeakPtr(), std::move(params), upgrade));
   return CANCEL_AND_IGNORE;
 }
 
