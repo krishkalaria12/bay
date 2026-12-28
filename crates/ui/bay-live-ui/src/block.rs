@@ -3,7 +3,8 @@
 //! pip, stack position and badge, stacks, Show More, the note when it has nothing, its stray tabs, and the completed
 //! footer. Each row stands at its place in bay_live::rows' layout.
 
-use std::cell::Cell;
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::time::Duration;
 
 use bay_live::github::pr_badge;
@@ -160,29 +161,26 @@ struct Look<'a> {
 }
 
 thread_local! {
-    /// The completed footer's hover: the count that ends a pending close.
-    static FOOTER_TICKET: Cell<u64> = const { Cell::new(0) };
+    static CLOSING: RefCell<HashMap<String, gpui::Task<()>>> = RefCell::default();
 }
 
 fn footer_hover(folder_id: &str, hovered: bool, cx: &mut App) {
-    let ticket = FOOTER_TICKET.get() + 1;
-    FOOTER_TICKET.set(ticket);
+    CLOSING.with_borrow_mut(|tasks| tasks.remove(folder_id));
     if hovered {
         with(|m| m.completed_open.insert(folder_id.to_owned()));
         cx.refresh_windows();
         return;
     }
     let folder = folder_id.to_owned();
-    cx.spawn(async move |cx| {
+    let task = cx.spawn(async move |cx| {
         cx.background_executor()
             .timer(Duration::from_millis(250))
             .await;
-        if FOOTER_TICKET.get() == ticket {
-            with(|m| m.completed_open.remove(&folder));
-            cx.update(|cx| cx.refresh_windows());
-        }
-    })
-    .detach();
+        with(|m| m.completed_open.remove(&folder));
+        CLOSING.with_borrow_mut(|tasks| tasks.remove(&folder));
+        cx.update(|cx| cx.refresh_windows());
+    });
+    CLOSING.with_borrow_mut(|tasks| tasks.insert(folder_id.into(), task));
 }
 
 /// A site's icon or a folder's own (TabIcon): a symbol, an emoji, a picture's address, else the site's favicon.
