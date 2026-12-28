@@ -190,6 +190,99 @@ fn a_locally_deleted_password_is_not_restored_by_an_incoming_update() {
     assert!(adapter.extract(&|_| None).unwrap().values.is_empty());
 }
 
+/// Chrome's saved passwords, which refuse to save the ones in `refused`.
+struct PasswordsHost {
+    store: Mutex<Browser>,
+    saved: Mutex<IndexMap<(String, String), String>>,
+    refused: &'static str,
+}
+
+impl Host for PasswordsHost {
+    fn on_store(&self, work: StoreWork) {
+        work(&mut self.store.lock().unwrap());
+    }
+
+    fn change_boosts(&self, _work: BoostsWork) -> bool {
+        false
+    }
+
+    fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
+        let text = |key: &str| args[key].as_str().unwrap_or_default().to_owned();
+        let login = (text("origin"), text("username"));
+        let mut saved = self.saved.lock().unwrap();
+        if name == "nn_passwords_remove" {
+            saved.shift_remove(&login);
+            return json!({});
+        }
+        let password = text("password");
+        if password.is_empty() || password == self.refused || saved.contains_key(&login) {
+            return json!({ "error": "refused" });
+        }
+        saved.insert(login, password);
+        json!({})
+    }
+
+    fn logins(&self, _profile: &str) -> Option<Vec<SavedLogin>> {
+        let saved = self.saved.lock().unwrap();
+        Some(
+            saved
+                .iter()
+                .map(|((origin, username), password)| SavedLogin {
+                    origin: origin.clone(),
+                    username: username.clone(),
+                    password: password.clone(),
+                    created: 1,
+                })
+                .collect(),
+        )
+    }
+
+    fn device_name(&self) -> String {
+        "fixture".into()
+    }
+
+    fn changed(&self) {}
+
+    fn pause(&self, _ms: u64) {}
+}
+
+#[test]
+fn a_login_stays_until_the_one_replacing_it_is_saved() {
+    let key = "pw:https://example.com\nalice".to_owned();
+    let record = |password: Value| json!({"o":"https://example.com", "u":"alice", "p":password});
+    let old = record(json!("old"));
+    for (incoming, applied, left) in [
+        (json!({"o":"https://example.com", "u":"alice"}), true, "old"),
+        (record(json!("")), true, "old"),
+        (record(json!("refused")), false, "old"),
+        (record(json!("new")), true, "new"),
+    ] {
+        let host = Arc::new(PasswordsHost {
+            store: Mutex::new(Browser::new(bay_state::store::resolve_typed, || 1.0)),
+            saved: Mutex::new(IndexMap::from([(
+                ("https://example.com".into(), "alice".into()),
+                "old".into(),
+            )])),
+            refused: "refused",
+        });
+        let mut adapter = PasswordsAdapter {
+            host: host.clone(),
+            space: "default".into(),
+            forced: true,
+            state: Arc::new(Mutex::new(PasswordsState::default())),
+        };
+        let visible = IndexMap::from([(key.clone(), incoming.clone())]);
+        let changed = IndexSet::from([key.clone()]);
+        assert_eq!(
+            adapter.apply(&visible, &changed, &|_| Some(old.clone())),
+            applied,
+            "{incoming}"
+        );
+        let saved = host.saved.lock().unwrap();
+        assert_eq!(saved.values().collect::<Vec<_>>(), [left], "{incoming}");
+    }
+}
+
 #[test]
 fn malformed_visible_bookmarks_leave_the_existing_tree_untouched() {
     let root = tempfile::tempdir().unwrap();

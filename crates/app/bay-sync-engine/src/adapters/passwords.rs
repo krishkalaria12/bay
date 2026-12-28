@@ -163,16 +163,34 @@ impl Adapter for PasswordsAdapter {
             if have.is_some() && password(wanted) == password(have) {
                 continue;
             }
+            let login = |password: &str| json!({ "origin": origin, "username": username, "password": password });
+            let replacement = match (wanted, password(wanted)) {
+                (None, _) => None,
+                (Some(_), Some(password)) if !password.is_empty() => Some(login(password)),
+                // Not a whole login, which Chrome would refuse: the one saved here stays.
+                (Some(_), _) => continue,
+            };
             applying.insert(key);
-            let login = json!({ "origin": origin, "username": username });
-            if have.is_some() {
-                ok &= change("nn_passwords_remove", login);
+            // Chrome refuses a second password for a login it has, so the old one goes first, and comes back when the
+            // new one isn't taken.
+            if have.is_some()
+                && !change(
+                    "nn_passwords_remove",
+                    json!({ "origin": origin, "username": username }),
+                )
+            {
+                ok = false;
+                continue;
             }
-            if let Some(wanted) = wanted {
-                let saved = json!({
-                    "origin": wanted.get("o"), "username": wanted.get("u"), "password": wanted.get("p")
-                });
-                ok &= change("nn_passwords_add", saved);
+            if let Some(replacement) = replacement
+                && !change("nn_passwords_add", replacement)
+            {
+                ok = false;
+                if let Some(old) = password(have)
+                    && !change("nn_passwords_add", login(old))
+                {
+                    eprintln!("[sync] a saved password couldn't be put back");
+                }
             }
         }
         for _ in 0..WRITE_CHECKS {
