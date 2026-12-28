@@ -496,25 +496,25 @@ pub async fn call_composite_tool(
     name: &str,
     args: &Map<String, Value>,
 ) -> Option<Result<Vec<Value>, String>> {
+    let options = || BrowseClientOptions {
+        session: args
+            .get("session")
+            .and_then(Value::as_str)
+            .map(str::to_owned)
+            .or_else(|| ctx.session.clone())
+            .or_else(|| Some("mcp".to_owned())),
+        data_dir: ctx.data_dir.clone(),
+        ws: ctx.ws.clone(),
+        port: ctx.port,
+        idle_cdp_drop_secs: None,
+        idle_exit_secs: None,
+    };
     match name {
         "browser_act" => Some(
             async move {
                 let cmd = string_arg(args, "cmd")?;
                 let params = args.get("params").cloned().unwrap_or_else(|| json!({}));
-                let session = args
-                    .get("session")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| ctx.session.clone())
-                    .unwrap_or_else(|| "mcp".to_owned());
-                let opts = BrowseClientOptions {
-                    session: Some(session),
-                    data_dir: ctx.data_dir.clone(),
-                    ws: ctx.ws.clone(),
-                    port: ctx.port,
-                    idle_cdp_drop_secs: None,
-                    idle_exit_secs: None,
-                };
+                let opts = options();
                 let reply = send_browse_command(&opts, cmd, params, Duration::from_secs(30), true)
                     .await
                     .map_err(|e| e.to_string())?;
@@ -538,20 +538,7 @@ pub async fn call_composite_tool(
         "browser_repl" => Some(
             async move {
                 let code = string_arg(args, "code")?.to_owned();
-                let session = args
-                    .get("session")
-                    .and_then(Value::as_str)
-                    .map(str::to_owned)
-                    .or_else(|| ctx.session.clone())
-                    .unwrap_or_else(|| "mcp".to_owned());
-                let opts = BrowseClientOptions {
-                    session: Some(session),
-                    data_dir: ctx.data_dir.clone(),
-                    ws: ctx.ws.clone(),
-                    port: ctx.port,
-                    idle_cdp_drop_secs: None,
-                    idle_exit_secs: None,
-                };
+                let opts = options();
                 let outcome = tokio::task::spawn_blocking(move || {
                     run_script_capture(&code, &opts, Duration::from_secs(30))
                 })

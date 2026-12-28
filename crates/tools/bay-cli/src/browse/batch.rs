@@ -66,6 +66,7 @@ pub async fn execute_batch(
     let mut held_form_lines = 0usize;
     let mut healed_refs = 0usize;
     let mut parallel_used = false;
+    let mut bailed = false;
     let mut i = 0usize;
 
     while i < steps.len() {
@@ -121,23 +122,15 @@ pub async fn execute_batch(
             // Steps that follow see what these started; only the last ones have to wait for it.
             let starts_work =
                 j == steps.len() && steps[i..j].iter().any(|step| step["cmd"] != "fill");
-            let report =
-                build_change_report(cdp, state, &tid, &pre, starts_work, &[], data_dir).await;
+            let report = build_change_report(cdp, state, &tid, &pre, starts_work, data_dir).await;
             if let Some(last) = results.last_mut()
                 && let Some(obj) = last.as_object_mut()
             {
                 obj.insert("coalescedReport".into(), report);
             }
             if had_error && bail {
-                return Ok(json!({
-                    "completed": results.len(),
-                    "total": steps.len(),
-                    "bailed": true,
-                    "coalescedFormLines": held_form_lines,
-                    "parallel": parallel_used,
-                    "healedRefs": healed_refs,
-                    "results": results,
-                }));
+                bailed = true;
+                break;
             }
             i = j;
             continue;
@@ -198,15 +191,8 @@ pub async fn execute_batch(
                     .any(|r| r.get("ok").and_then(Value::as_bool) != Some(true));
                 results.extend(batch_out);
                 if had_err && bail {
-                    return Ok(json!({
-                        "completed": results.len(),
-                        "total": steps.len(),
-                        "bailed": true,
-                        "coalescedFormLines": held_form_lines,
-                        "parallel": parallel_used,
-                        "healedRefs": healed_refs,
-                        "results": results,
-                    }));
+                    bailed = true;
+                    break;
                 }
                 i = j;
                 continue;
@@ -237,15 +223,8 @@ pub async fn execute_batch(
                     "error": { "code": err.code, "message": err.message }
                 }));
                 if bail {
-                    return Ok(json!({
-                        "completed": results.len(),
-                        "total": steps.len(),
-                        "bailed": true,
-                        "coalescedFormLines": held_form_lines,
-                        "parallel": parallel_used,
-                        "healedRefs": healed_refs,
-                        "results": results,
-                    }));
+                    bailed = true;
+                    break;
                 }
             }
         }
@@ -255,7 +234,7 @@ pub async fn execute_batch(
     Ok(json!({
         "completed": results.len(),
         "total": steps.len(),
-        "bailed": false,
+        "bailed": bailed,
         "coalescedFormLines": held_form_lines,
         "parallel": parallel_used,
         "healedRefs": healed_refs,

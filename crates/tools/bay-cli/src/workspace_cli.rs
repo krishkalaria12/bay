@@ -37,6 +37,27 @@ fn print_json(value: &Value) {
     say(&text);
 }
 
+/// Calls `method` and prints its answer; the exit status.
+async fn send(
+    cmd_label: &str,
+    data_dir: Option<&str>,
+    method: &str,
+    params: Value,
+    json: bool,
+) -> i32 {
+    match invoke(cmd_label, data_dir, method, params).await {
+        Ok(val) => {
+            if json {
+                print_json(&val);
+            } else {
+                say(&format_outline(&val, 0));
+            }
+            0
+        }
+        Err(code) => code,
+    }
+}
+
 // ============================================================================
 // bay tabs
 // ============================================================================
@@ -347,17 +368,7 @@ pub async fn run_tabs(args: TabsArgs) -> i32 {
         }
     };
 
-    match invoke("tabs", dd, method, params).await {
-        Ok(val) => {
-            if args.json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("tabs", dd, method, params, args.json).await
 }
 
 fn format_tabs_table(res: &Value) {
@@ -531,17 +542,7 @@ pub async fn run_groups(args: GroupsArgs) -> i32 {
         }
         Some(GroupsCommand::Close { group_id }) => ("groups.close", json!({ "groupId": group_id })),
     };
-    match invoke("groups", dd, method, params).await {
-        Ok(val) => {
-            if args.json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("groups", dd, method, params, args.json).await
 }
 
 // ============================================================================
@@ -654,17 +655,7 @@ pub async fn run_spaces(args: SpacesArgs) -> i32 {
             ("spaces.delete", json!({ "spaceId": space_id }))
         }
     };
-    match invoke("spaces", dd, method, params).await {
-        Ok(val) => {
-            if args.json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("spaces", dd, method, params, args.json).await
 }
 
 // ============================================================================
@@ -785,17 +776,7 @@ pub async fn run_windows(args: WindowsArgs) -> i32 {
             ("windows.mergeAll", Value::Object(p))
         }
     };
-    match invoke("windows", dd, method, params).await {
-        Ok(val) => {
-            if args.json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("windows", dd, method, params, args.json).await
 }
 
 // ============================================================================
@@ -1064,17 +1045,7 @@ pub async fn run_history(args: HistoryArgs) -> i32 {
         Ok(request) => request,
         Err(message) => return fail(2, message).status,
     };
-    match invoke("history", dd.as_deref(), method, params).await {
-        Ok(val) => {
-            if json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("history", dd.as_deref(), method, params, json).await
 }
 
 #[derive(Args)]
@@ -1210,17 +1181,7 @@ pub async fn run_bookmarks(args: BookmarksArgs) -> i32 {
         Ok(request) => request,
         Err(message) => return fail(2, message).status,
     };
-    match invoke("bookmarks", dd.as_deref(), method, params).await {
-        Ok(val) => {
-            if json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("bookmarks", dd.as_deref(), method, params, json).await
 }
 
 #[derive(Args)]
@@ -1279,17 +1240,7 @@ pub async fn run_downloads(args: DownloadsArgs) -> i32 {
         }
         Some(DownloadsCommand::Reveal { id }) => ("downloads.reveal", json!({ "id": id })),
     };
-    match invoke("downloads", dd, method, params).await {
-        Ok(val) => {
-            if args.json {
-                print_json(&val);
-            } else {
-                say(&format_outline(&val, 0));
-            }
-            0
-        }
-        Err(code) => code,
-    }
+    send("downloads", dd, method, params, args.json).await
 }
 
 #[test]

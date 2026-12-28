@@ -180,6 +180,13 @@ pub enum ComputerCommand {
 }
 
 pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
+    let show = |value: &Value| {
+        if args.json {
+            say(&serde_json::to_string_pretty(value).unwrap_or_else(|_| "{}".into()));
+        } else {
+            say(&format_outline(value, 0));
+        }
+    };
     match args.command {
         ComputerCommand::ListTools => {
             let payload = tools_json();
@@ -210,11 +217,7 @@ pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
                 "route": platform::route(),
                 "inputSchema": schema,
             });
-            if args.json {
-                say(&serde_json::to_string_pretty(&payload).unwrap_or_else(|_| "{}".into()));
-            } else {
-                say(&format_outline(&payload, 0));
-            }
+            show(&payload);
             0
         }
         ComputerCommand::Call {
@@ -237,11 +240,7 @@ pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
             };
             match call_tool(&tool, &parsed, args.data_dir.as_deref(), measure).await {
                 Ok(result) => {
-                    if args.json {
-                        say(&serde_json::to_string_pretty(&result).unwrap_or_else(|_| "{}".into()));
-                    } else {
-                        say(&format_outline(&result, 0));
-                    }
+                    show(&result);
                     0
                 }
                 Err(err) => fail(1, &format!("bay computer call {tool}: {err}")).status,
@@ -249,21 +248,13 @@ pub async fn run_computer(args: ComputerArgs, measure: MeasureAction) -> i32 {
         }
         ComputerCommand::Permissions => {
             let report = platform::check_permissions();
-            if args.json {
-                say(&serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
-            } else {
-                say(&format_outline(&report, 0));
-            }
+            show(&report);
             0
         }
         ComputerCommand::Doctor => {
             let report = platform::doctor_report();
             let ok = report.get("ok").and_then(Value::as_bool).unwrap_or(false);
-            if args.json {
-                say(&serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
-            } else {
-                say(&format_outline(&report, 0));
-            }
+            show(&report);
             i32::from(!ok)
         }
         ComputerCommand::Setup => {

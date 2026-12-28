@@ -767,44 +767,14 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
                 }
             }
             FlowSubcommand::Run { name, vars } => {
-                base.insert("name".into(), json!(name));
-                if let Some(v) = vars {
-                    match serde_json::from_str::<Value>(&v) {
-                        Ok(parsed) => {
-                            base.insert("vars".into(), parsed);
-                        }
-                        Err(err) => {
-                            return (
-                                fail(
-                                    2,
-                                    &format!("bay browse flow run: invalid --vars JSON: {err}"),
-                                )
-                                .status,
-                                false,
-                            );
-                        }
-                    }
+                if let Err(status) = flow_params(&mut base, "run", name, vars) {
+                    return (status, false);
                 }
                 ("flow.run", Value::Object(base), true, None)
             }
             FlowSubcommand::Heal { name, vars } => {
-                base.insert("name".into(), json!(name));
-                if let Some(v) = vars {
-                    match serde_json::from_str::<Value>(&v) {
-                        Ok(parsed) => {
-                            base.insert("vars".into(), parsed);
-                        }
-                        Err(err) => {
-                            return (
-                                fail(
-                                    2,
-                                    &format!("bay browse flow heal: invalid --vars JSON: {err}"),
-                                )
-                                .status,
-                                false,
-                            );
-                        }
-                    }
+                if let Err(status) = flow_params(&mut base, "heal", name, vars) {
+                    return (status, false);
                 }
                 ("flow.heal", Value::Object(base), true, None)
             }
@@ -1038,6 +1008,24 @@ pub async fn run_browse(args: BrowseArgs) -> (i32, bool) {
         0
     };
     (status, reply.cold_start)
+}
+
+/// Adds a flow command's name and `--vars` to its request, or gives the exit status of what's wrong with them.
+fn flow_params(
+    base: &mut Map<String, Value>,
+    action: &str,
+    name: String,
+    vars: Option<String>,
+) -> Result<(), i32> {
+    base.insert("name".into(), json!(name));
+    if let Some(vars) = vars {
+        let parsed = serde_json::from_str(&vars).map_err(|err| {
+            let message = format!("bay browse flow {action}: invalid --vars JSON: {err}");
+            fail(2, &message).status
+        })?;
+        base.insert("vars".into(), parsed);
+    }
+    Ok(())
 }
 
 /// Preserve the distinct status of a write whose outcome is unknown.

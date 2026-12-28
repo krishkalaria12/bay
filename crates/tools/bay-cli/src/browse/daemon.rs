@@ -132,7 +132,7 @@ pub async fn serve_daemon(config: DaemonConfig) -> Result<(), String> {
             let idle = guard.last_activity.elapsed();
             if idle >= idle_drop && guard.cdp.is_connected() {
                 let DaemonCore { cdp, state, .. } = &mut *guard;
-                cdp.disconnect_for_idle(state).await;
+                cdp.close(state).await;
             }
             if idle >= idle_exit {
                 let DaemonCore { cdp, state, .. } = &mut *guard;
@@ -442,10 +442,7 @@ async fn run_command(
         }
         "goto" => {
             let url = req_str(params, "url")?;
-            let tid = cdp
-                .resolve_target(state, str_opt(params, "targetId"))
-                .await?;
-            let session = cdp.ensure_attached(state, &tid, true).await?;
+            let (tid, session) = attach_target(cdp, state, params).await?;
             apply_optional_tab_flags(cdp, state, &tid, params).await?;
             let nav = cdp
                 .cdp_call(
@@ -803,10 +800,7 @@ async fn run_command(
         "back" => cmd_history_step(cdp, state, params, -1).await,
         "forward" => cmd_history_step(cdp, state, params, 1).await,
         "reload" => {
-            let tid = cdp
-                .resolve_target(state, str_opt(params, "targetId"))
-                .await?;
-            let session = cdp.ensure_attached(state, &tid, true).await?;
+            let (tid, session) = attach_target(cdp, state, params).await?;
             let ignore_cache = params
                 .get("ignoreCache")
                 .and_then(Value::as_bool)
@@ -853,10 +847,7 @@ async fn run_command(
             Ok(json!({ "targetId": tid, "format": format, "data": data }))
         }
         "viewport" => {
-            let tid = cdp
-                .resolve_target(state, str_opt(params, "targetId"))
-                .await?;
-            let session = cdp.ensure_attached(state, &tid, true).await?;
+            let (tid, session) = attach_target(cdp, state, params).await?;
             if params
                 .get("clear")
                 .and_then(Value::as_bool)
@@ -894,6 +885,19 @@ async fn run_command(
             "Unknown browse command '{other}'."
         ))),
     }
+}
+
+/// The tab a command that changes the page names, and its session.
+async fn attach_target(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    params: &Value,
+) -> Result<(String, String), BrowseError> {
+    let tid = cdp
+        .resolve_target(state, str_opt(params, "targetId"))
+        .await?;
+    let session = cdp.ensure_attached(state, &tid, true).await?;
+    Ok((tid, session))
 }
 
 async fn apply_optional_tab_flags(
@@ -967,10 +971,7 @@ async fn cmd_hover(
     state: &mut SessionState,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
+    let (tid, session) = attach_target(cdp, state, params).await?;
     let (x, y) = hover_point(cdp, state, &tid, params).await?;
     state.mouse = (x, y);
     let _ = cdp
@@ -991,10 +992,7 @@ async fn cmd_type(
     state: &mut SessionState,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
+    let (tid, session) = attach_target(cdp, state, params).await?;
     let text = req_str(params, "text")?;
     let _ = cdp
         .cdp_call(
@@ -1014,10 +1012,7 @@ async fn cmd_press(
     state: &mut SessionState,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
+    let (tid, session) = attach_target(cdp, state, params).await?;
     let key = req_str(params, "key")?;
     let hold_ms = params.get("holdMs").and_then(Value::as_u64).unwrap_or(0);
 
@@ -1030,10 +1025,7 @@ async fn cmd_scroll(
     state: &mut SessionState,
     params: &Value,
 ) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
+    let (tid, session) = attach_target(cdp, state, params).await?;
     let dx = params.get("dx").and_then(Value::as_f64).unwrap_or(0.0);
     let dy = params.get("dy").and_then(Value::as_f64).unwrap_or(500.0);
     let x = params
@@ -1108,10 +1100,7 @@ async fn cmd_history_step(
     params: &Value,
     delta: isize,
 ) -> Result<Value, BrowseError> {
-    let tid = cdp
-        .resolve_target(state, str_opt(params, "targetId"))
-        .await?;
-    let session = cdp.ensure_attached(state, &tid, true).await?;
+    let (tid, session) = attach_target(cdp, state, params).await?;
     let hist = cdp
         .cdp_call(
             state,

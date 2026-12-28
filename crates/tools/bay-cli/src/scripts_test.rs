@@ -331,10 +331,15 @@ impl RunState {
             .into_owned()
     }
 
-    fn ours<'a>(&self, frames: &'a [Value]) -> Option<&'a Value> {
-        frames.iter().find(|frame| {
-            frame.get("url").and_then(Value::as_str) == Some(self.source_url.as_str())
-        })
+    /// The first frame of the event's stack that is in the script.
+    fn ours<'a>(&self, event: &'a Value) -> Option<&'a Value> {
+        event
+            .pointer("/stackTrace/callFrames")?
+            .as_array()?
+            .iter()
+            .find(|frame| {
+                frame.get("url").and_then(Value::as_str) == Some(self.source_url.as_str())
+            })
     }
 
     fn on_console(&mut self, params: &Value, session: Option<&str>) {
@@ -375,21 +380,7 @@ impl RunState {
             return;
         }
 
-        let frames: Vec<Value> = params
-            .get("stackTrace")
-            .and_then(|stack| stack.get("callFrames"))
-            .and_then(Value::as_array)
-            .map(|frames| {
-                frames
-                    .iter()
-                    .filter(|frame| frame.is_object())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let ours = self.ours(&frames).cloned();
-
-        let Some(frame) = ours else {
+        let Some(frame) = self.ours(params) else {
             self.report.page_console += 1;
 
             return;
@@ -441,19 +432,7 @@ impl RunState {
             Some(description) => description.clone(),
             None => text.to_owned(),
         };
-        let frames: Vec<Value> = details
-            .get("stackTrace")
-            .and_then(|stack| stack.get("callFrames"))
-            .and_then(Value::as_array)
-            .map(|frames| {
-                frames
-                    .iter()
-                    .filter(|frame| frame.is_object())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
-        let frame = self.ours(&frames).cloned();
+        let frame = self.ours(details);
         let url = details
             .get("url")
             .and_then(Value::as_str)
@@ -470,7 +449,7 @@ impl RunState {
             },
         };
 
-        if let Some(frame) = &frame {
+        if let Some(frame) = frame {
             let line = frame.get("lineNumber").and_then(Value::as_i64).unwrap_or(0);
             let column = frame
                 .get("columnNumber")

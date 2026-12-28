@@ -6,7 +6,7 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 
 use super::cdp::{BrowseError, WarmCdp};
-use super::changes::{build_change_report, capture_pre_action};
+use super::changes::{PreActionState, build_change_report, capture_pre_action};
 use super::keys::{modifiers_of, parse_chord};
 use super::locators::{
     JS_RESOLVE_LOCATOR_HELPER, element_expression, parse_locator, probe_locator, resolve_ref,
@@ -208,9 +208,54 @@ pub async fn confirmed_click(
     }
     if let Some(pre_state) = pre {
         out["report"] =
-            build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
+            build_change_report(cdp, state, target_id, &pre_state, true, data_dir).await;
     }
     Ok(out)
+}
+
+/// The page as it is before an action, when its changes are asked for, and the locator's steps for the page's script.
+async fn prepare_action(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    target_id: &str,
+    locator: &str,
+    include_changes: bool,
+    data_dir: Option<&str>,
+) -> Result<(Option<PreActionState>, String), BrowseError> {
+    let pre = if include_changes {
+        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
+    } else {
+        None
+    };
+
+    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
+    let steps = parse_locator(locator, ref_entry.as_ref(), true);
+    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    Ok((pre, steps_json))
+}
+
+/// What an action's script answers in the tab's isolated world; null when it answers nothing.
+async fn act_in_world(
+    cdp: &mut WarmCdp,
+    state: &mut SessionState,
+    session: &str,
+    world_id: i64,
+    script: &str,
+) -> Result<Value, BrowseError> {
+    let reply = cdp
+        .cdp_call(
+            state,
+            "Runtime.evaluate",
+            &json!({ "contextId": world_id, "expression": script, "returnByValue": true }),
+            Some(session),
+            true,
+            10_000,
+        )
+        .await?;
+    Ok(reply
+        .pointer("/result/value")
+        .cloned()
+        .unwrap_or(Value::Null))
 }
 
 fn prepare_fill(steps_json: &str, value: &str) -> String {
@@ -271,34 +316,13 @@ pub async fn confirmed_fill(
     include_changes: bool,
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
-    let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
-    } else {
-        None
-    };
-
-    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
-    let steps = parse_locator(locator, ref_entry.as_ref(), true);
-    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    let (pre, steps_json) =
+        prepare_action(cdp, state, target_id, locator, include_changes, data_dir).await?;
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
 
     let prep_expr = prepare_fill(&steps_json, value);
 
-    let eval_params =
-        json!({ "contextId": world_id, "expression": prep_expr, "returnByValue": true });
-    let prep = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &eval_params,
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or_else(|| json!({ "found": false }));
+    let prep = act_in_world(cdp, state, &session, world_id, &prep_expr).await?;
 
     if let Some(reason) = prep.get("error").and_then(Value::as_str) {
         let code = match reason {
@@ -343,7 +367,7 @@ pub async fn confirmed_fill(
     });
     if let Some(pre_state) = pre {
         out["report"] =
-            build_change_report(cdp, state, target_id, &pre_state, false, &[], data_dir).await;
+            build_change_report(cdp, state, target_id, &pre_state, false, data_dir).await;
     }
     Ok(out)
 }
@@ -358,15 +382,8 @@ pub async fn confirmed_select(
     include_changes: bool,
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
-    let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
-    } else {
-        None
-    };
-
-    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
-    let steps = parse_locator(locator, ref_entry.as_ref(), true);
-    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    let (pre, steps_json) =
+        prepare_action(cdp, state, target_id, locator, include_changes, data_dir).await?;
     let opt_json = serde_json::to_string(option_value).unwrap_or_else(|_| "\"\"".into());
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
 
@@ -398,20 +415,7 @@ return {{ ok: false, error: 'option_not_found' }};
 }})()"#
     );
 
-    let eval_params = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
-    let res = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &eval_params,
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or_else(|| json!({ "ok": false }));
+    let res = act_in_world(cdp, state, &session, world_id, &expr).await?;
 
     if res.get("ok").and_then(Value::as_bool) != Some(true) {
         let code = res.get("error").and_then(Value::as_str).unwrap_or("failed");
@@ -431,7 +435,7 @@ return {{ ok: false, error: 'option_not_found' }};
     });
     if let Some(pre_state) = pre {
         out["report"] =
-            build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
+            build_change_report(cdp, state, target_id, &pre_state, true, data_dir).await;
     }
     Ok(out)
 }
@@ -446,15 +450,8 @@ pub async fn confirmed_check(
     include_changes: bool,
     data_dir: Option<&str>,
 ) -> Result<Value, BrowseError> {
-    let pre = if include_changes {
-        Some(capture_pre_action(cdp, state, target_id, data_dir).await)
-    } else {
-        None
-    };
-
-    let ref_entry = resolve_ref(cdp, state, target_id, locator).await?;
-    let steps = parse_locator(locator, ref_entry.as_ref(), true);
-    let steps_json = serde_json::to_string(&steps_to_json(&steps)).unwrap_or_else(|_| "[]".into());
+    let (pre, steps_json) =
+        prepare_action(cdp, state, target_id, locator, include_changes, data_dir).await?;
     let (session, world_id) = cdp.ensure_isolated_world(state, target_id).await?;
 
     let expr = format!(
@@ -470,20 +467,7 @@ return {{ ok: true, checked: after }};
 }})()"#
     );
 
-    let eval_params = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
-    let res = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &eval_params,
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or_else(|| json!({ "ok": false }));
+    let res = act_in_world(cdp, state, &session, world_id, &expr).await?;
 
     if res.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(BrowseError::new(
@@ -503,7 +487,7 @@ return {{ ok: true, checked: after }};
     });
     if let Some(pre_state) = pre {
         out["report"] =
-            build_change_report(cdp, state, target_id, &pre_state, true, &[], data_dir).await;
+            build_change_report(cdp, state, target_id, &pre_state, true, data_dir).await;
     }
     Ok(out)
 }
@@ -552,20 +536,7 @@ if (single) {{
 return {{ ok: false, filled: 0 }};
 }})()"#
     );
-    let eval_params = json!({ "contextId": world_id, "expression": expr, "returnByValue": true });
-    let res = cdp
-        .cdp_call(
-            state,
-            "Runtime.evaluate",
-            &eval_params,
-            Some(&session),
-            true,
-            10_000,
-        )
-        .await?
-        .pointer("/result/value")
-        .cloned()
-        .unwrap_or_else(|| json!({ "ok": false }));
+    let res = act_in_world(cdp, state, &session, world_id, &expr).await?;
     if res.get("ok").and_then(Value::as_bool) != Some(true) {
         return Err(BrowseError::new("not_found", "No OTP input field found."));
     }

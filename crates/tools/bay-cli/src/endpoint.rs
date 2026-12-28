@@ -102,15 +102,7 @@ pub fn chromium_root(root: &Path) -> PathBuf {
 
 /// The data root a command uses: `--data-dir`, else `$BAY_DATA_DIR`, else the installed Bay's.
 pub fn data_root(data_dir: Option<&str>) -> PathBuf {
-    if let Some(root) = data_dir {
-        return PathBuf::from(expand_home(root));
-    }
-
-    if let Some(root) = std::env::var_os("BAY_DATA_DIR").filter(|value| !value.is_empty()) {
-        return PathBuf::from(expand_home(&root.to_string_lossy()));
-    }
-
-    installed_data_dir()
+    explicit_data_root(data_dir).unwrap_or_else(installed_data_dir)
 }
 
 /// The data root only when the command named one; a run with neither `--data-dir` nor `$BAY_DATA_DIR` gets `None`.
