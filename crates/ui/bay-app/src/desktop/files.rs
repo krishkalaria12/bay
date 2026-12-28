@@ -3,9 +3,9 @@
 //! bay_runtime::local_files; the access this Mac was given stays in the Swift library (bay-engine/swift/LocalFiles.swift).
 
 use std::cell::{Cell, RefCell};
-use std::future::Future;
 
 use crate::platform::services;
+pub(super) use crate::platform::services::answer as ask;
 use bay_runtime::local_files::{
     self as files, Access, Ask, FileRow, FileRowKind, FileTree, Listing, NoteAction, Peeked, Status,
 };
@@ -37,11 +37,6 @@ thread_local! {
 
 /// How far a press moves before it drags the file out.
 const DRAG_DISTANCE: f32 = 4.;
-
-/// Asks a service; null when it can't answer.
-pub(super) fn ask(name: &str, args: Value) -> impl Future<Output = Value> + 'static {
-    services::answer(name, args)
-}
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     let (to, mut changes) = mpsc::unbounded::<()>();

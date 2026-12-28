@@ -5,7 +5,6 @@
 //! A test instance (BAY_DATA_DIR) keeps its key in its data folder, can't use iCloud Drive, and reaches no relay but
 //! one on this Mac named by BAY_SYNC_RELAY.
 
-mod dispatch;
 pub mod kit;
 pub mod menu;
 
@@ -19,9 +18,10 @@ use std::time::Duration;
 use bay_core::sync::http::{
     DEFAULT_RELAY, HttpClient, HttpError, HttpRequest, HttpResponse, Relay,
 };
+use bay_runtime::dispatch;
 use bay_state::Browser;
 use bay_sync_engine::{
-    BoostsWork, Folders, Host, PhraseOutcome, SavedLogin, Setup, StoreWork, SyncHandle, SyncUi,
+    BoostsWork, Folders, Host, SavedLogin, Setup, StoreWork, SyncHandle, SyncUi,
 };
 use futures::StreamExt;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
@@ -154,7 +154,7 @@ impl Host for AppHost {
             shell
                 .read(cx)
                 .engine
-                .call(&name, &profile, args, move |value| {
+                .send(&name, &profile, args, move |value| {
                     let _ = answer.send(value);
                 });
         });
@@ -611,22 +611,14 @@ pub fn describe() -> Value {
     })
 }
 
-/// The harness's steps (`{"app": "sync", "do": …}`); without `do`, what sync shows, the folder and the last step's
-/// answer. Steps answer at once; what they lead to shows in a later read (`last`).
+/// The harness reads the current state with describe before deferring a step. A later read shows its answer.
 #[cfg(feature = "harness")]
 pub fn dev(command: &Value, shell: &Entity<Shell>, cx: &mut App) -> Result<Value, String> {
     let handle = handle().ok_or("sync is off")?;
     let s = |k: &str| command.get(k).and_then(Value::as_str).map(str::to_owned);
     let on = command.get("on").and_then(Value::as_bool).unwrap_or(true);
     match s("do").as_deref() {
-        None => {
-            let info = folder_info();
-            return Ok(json!({
-                "ui": ui_json(&handle.ui()),
-                "folder": {"path": info.path, "isDefault": info.is_default, "exists": info.exists, "hasSyncData": info.has_sync_data},
-                "last": LAST.with_borrow(Clone::clone),
-            }));
-        }
+        None => {}
         Some("turnOn") => {
             let folder = s("folder").unwrap_or_else(|| folder_info().path);
             remember(Value::Null);
@@ -731,9 +723,4 @@ fn menu_json(line: &bay_widgets::MenuItem) -> Value {
         "enabled": line.enabled,
         "children": line.children.iter().flatten().map(menu_json).collect::<Vec<_>>(),
     })
-}
-
-/// The phrase outcome as Settings says it.
-pub fn phrase_message(outcome: &PhraseOutcome) -> Option<String> {
-    bay_sync_engine::ui::phrase_error(outcome)
 }

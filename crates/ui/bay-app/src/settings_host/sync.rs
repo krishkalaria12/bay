@@ -735,35 +735,37 @@ pub(super) fn contents(
             let link = ui.profiles.get(id);
             let synced = link.is_some_and(|l| l.enabled);
             let space = id.clone();
-            row_with_icon(
+            icon_row(
                 roles,
                 kit::space_badge(name, colour, theme_colour.as_deref(), icon.as_deref(), 24.),
                 name,
                 None,
-                Switch::new(
-                    SharedString::from(format!("sync-space-{id}")),
-                    name.clone(),
-                    synced,
-                    roles,
-                )
-                .disabled(link.is_none())
-                .on_click(move |_, _, _| {
-                    if let Some(handle) = crate::sync::handle() {
-                        handle.set_profile(&space, !synced);
-                    }
-                })
-                .into_any_element(),
+                Some(
+                    Switch::new(
+                        SharedString::from(format!("sync-space-{id}")),
+                        name.clone(),
+                        synced,
+                        roles,
+                    )
+                    .disabled(link.is_none())
+                    .on_click(move |_, _, _| {
+                        if let Some(handle) = crate::sync::handle() {
+                            handle.set_profile(&space, !synced);
+                        }
+                    })
+                    .into_any_element(),
+                ),
             )
         })
         .collect();
     for p in &ui.remote_profiles {
         let sync_id = p.sync_id.clone();
-        space_rows.push(row_with_icon(
+        space_rows.push(icon_row(
             roles,
             kit::space_badge(&p.name, &p.color, None, p.icon.as_deref(), 24.),
             &p.name,
             Some("On your other devices"),
-            kit::action(
+            Some(kit::action(
                 SharedString::from(format!("sync-add-{}", p.sync_id)),
                 if cfg!(target_os = "macos") {
                     "Add to This Mac"
@@ -778,7 +780,7 @@ pub(super) fn contents(
                         drop(handle.add_remote_profile(&sync_id));
                     }
                 },
-            ),
+            )),
         ));
     }
     out.push(group(roles, space_rows));
@@ -912,16 +914,6 @@ pub(super) fn devices(roles: &Roles, cx: &mut Context<SettingsWindow>) -> Vec<An
         ],
     ));
     out
-}
-
-fn row_with_icon(
-    roles: &Roles,
-    icon: AnyElement,
-    title: &str,
-    description: Option<&str>,
-    control: AnyElement,
-) -> AnyElement {
-    icon_row(roles, icon, title, description, Some(control))
 }
 
 // MARK: Sheets

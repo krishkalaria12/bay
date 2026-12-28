@@ -36,7 +36,7 @@ impl AppHost for ShellHost {
         cx: &App,
         reply: Box<dyn FnOnce(Value)>,
     ) {
-        self.0.read(cx).engine.call(name, profile, args, reply);
+        self.0.read(cx).engine.send(name, profile, args, reply);
     }
 
     fn tab_command(&self, tab: &str, command: &str, cx: &App) {

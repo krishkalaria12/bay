@@ -283,7 +283,7 @@ fn ask_for_popups(
     };
     let profile = shell.store.engine_profile(&space);
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    shell.engine.call(
+    shell.engine.send(
         "nn_site_settings_get",
         &profile,
         json!({ "origin": origin }),
@@ -600,7 +600,7 @@ pub fn answer_popups(tab_id: &str, choice: &str, cx: &mut App) {
         if choice == "deny" {
             if let Some(tab) = shell.store.tabs.get(tab_id) {
                 let profile = shell.store.engine_profile(&tab.space_id);
-                shell.engine.call(
+                shell.engine.send(
                     "nn_site_settings_set",
                     &profile,
                     json!({ "origin": first.origin, "type": "popups", "value": "block" }),

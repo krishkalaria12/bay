@@ -214,7 +214,7 @@ pub fn pointer_move(
         crate::motion::now(),
         cx.reduce_motion(),
     ) {
-        crate::motion::haptic("alignment");
+        crate::platform::desktop::haptic("alignment");
     }
     if view.sidebar.spaces.dragging() {
         cx.stop_propagation();

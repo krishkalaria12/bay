@@ -1,5 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="152 231 720 720" role="img" aria-label="Bay">
-  <!-- The app icon's sun (app-icon-small.svg) in one colour, simplified to hold at 16pt: the New Tab mark. -->
+  <!-- The app icon's sun (apps/web/public/favicon.svg) in one colour, simplified to hold at 16pt: the New Tab mark. -->
   <path d="M222 590 A290 290 0 0 1 802 590 Z" fill="#000"/>
   <g stroke="#000" stroke-width="84" stroke-linecap="round">
     <path d="M202 712 H822"/>

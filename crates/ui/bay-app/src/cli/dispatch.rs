@@ -628,7 +628,7 @@ fn dispatch_history_search(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut 
         shell
             .read(cx)
             .engine
-            .call("nn_history_query", &profile, args.clone(), move |answer| {
+            .send("nn_history_query", &profile, args.clone(), move |answer| {
                 let _ = tx.unbounded_send((space_name, answer));
             });
     }
@@ -1044,10 +1044,10 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             let (tx, rx) = futures::channel::oneshot::channel();
             let (tx_never, rx_never) = futures::channel::oneshot::channel();
             let engine = &shell.read(cx).engine;
-            engine.call("nn_passwords_list", &profile, json!({}), move |answer| {
+            engine.send("nn_passwords_list", &profile, json!({}), move |answer| {
                 let _ = tx.send(answer);
             });
-            engine.call(
+            engine.send(
                 "nn_passwords_exceptions",
                 &profile,
                 json!({}),
@@ -1075,11 +1075,11 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             {
                 let sh = shell.read(cx);
                 sh.engine
-                    .call("nn_autofill_addresses", &profile, json!({}), move |a| {
+                    .send("nn_autofill_addresses", &profile, json!({}), move |a| {
                         let _ = tx_a.send(a);
                     });
                 sh.engine
-                    .call("nn_autofill_cards", &profile, json!({}), move |c| {
+                    .send("nn_autofill_cards", &profile, json!({}), move |c| {
                         let _ = tx_c.send(c);
                     });
             }
@@ -2023,7 +2023,7 @@ fn engine_call_reply(
     shell
         .read(cx)
         .engine
-        .call(service, profile, args, move |answer| {
+        .send(service, profile, args, move |answer| {
             let _ = tx.send(answer);
         });
     cx.spawn(async move |cx| {

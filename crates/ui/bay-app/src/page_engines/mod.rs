@@ -584,7 +584,7 @@ async fn shell_settings(profile: &str, origin: &str, cx: &mut AsyncApp) -> Value
             return;
         };
         shell.update(cx, |s, _| {
-            s.engine.call(
+            s.engine.send(
                 "nn_site_settings_get",
                 profile,
                 json!({ "origin": origin }),

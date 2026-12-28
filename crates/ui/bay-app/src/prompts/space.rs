@@ -21,7 +21,7 @@ pub fn delete_space(shell: &Entity<Shell>, window: &str, space: &str, cx: &mut A
     shell
         .read(cx)
         .engine
-        .call("nn_extensions_list", "", json!({}), move |value| {
+        .send("nn_extensions_list", "", json!({}), move |value| {
             let _ = sent.send(value);
         });
     let (shell, window, space) = (shell.clone(), window.to_owned(), space.to_owned());

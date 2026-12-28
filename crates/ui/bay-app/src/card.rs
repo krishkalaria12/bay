@@ -679,7 +679,7 @@ fn address_field(
             .min_w_0()
             .h_full()
             .font_family(bay_widgets::tokens::mono_font())
-            .child(crate::site::developer::label(tab.url.clone()))
+            .child(crate::site::fade_text(tab.url.clone()))
             .into_any_element()
     } else {
         crate::site::label(view, theme, tab, cx)

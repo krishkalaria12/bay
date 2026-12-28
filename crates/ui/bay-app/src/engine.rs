@@ -147,17 +147,6 @@ impl EngineLink {
         }
     }
 
-    /// An engine call the app's views make (a setting read or written); `reply` gets the answer.
-    pub fn call(
-        &self,
-        name: &str,
-        profile: &str,
-        args: Value,
-        reply: impl FnOnce(Value) + 'static,
-    ) {
-        self.send(name, profile, args, reply);
-    }
-
     /// One engine call, its answer to `reply`.
     pub fn send(
         &self,
@@ -224,8 +213,6 @@ impl EngineLink {
         }
     }
 
-    /// Starts the bookmarks at launch (the cache shows until Chrome's trees arrive), then asks Chrome for what the
-    /// store's changes need: a tree read, or its edits as ops. The cache is written when the trees changed.
     /// Starts the bookmarks at launch (the cache shows until Chrome's trees arrive), then asks Chrome for what the
     /// store's changes need: a tree read, or its edits as ops. True when the cache should be written in a moment
     /// (BOOKMARKS_CACHE_SAVE_MS: changes close together are written once).

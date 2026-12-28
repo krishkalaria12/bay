@@ -247,11 +247,6 @@ impl MenuBar {
         self.sender.clone()
     }
 
-    /// Builds the bar, or each open window's.
-    pub fn install(&mut self, b: &Browser, app: &commands::AppFacts, handles: WindowHandles) {
-        self.refresh(b, app, handles);
-    }
-
     /// Follows the store: a bar is built again when its spaces or windows changed, and its commands' states change
     /// in place otherwise.
     pub fn refresh(&mut self, b: &Browser, app: &commands::AppFacts, handles: WindowHandles) {

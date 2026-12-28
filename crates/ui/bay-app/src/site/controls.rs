@@ -1102,13 +1102,8 @@ pub fn run_more(shell: &Entity<Shell>, tab_id: &str, id: &str, cx: &mut App) {
         }
         "clear" => super::clear_data(shell, tab_id, false, cx),
         "markdown" => {
-            let title = tab
-                .custom_title
-                .clone()
-                .filter(|t| !t.is_empty())
-                .unwrap_or_else(|| tab.title.clone());
             copy_text(
-                &bay_runtime::command_bar::markdown_link(&title, &tab.url),
+                &bay_runtime::command_bar::markdown_link(super::page_title(&tab), &tab.url),
                 cx,
             );
             show(

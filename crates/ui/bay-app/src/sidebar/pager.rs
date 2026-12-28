@@ -12,7 +12,6 @@ use crate::window::BrowserWindow;
 /// `list` (the shown space's rows) in its page, with the pages either side while the pager is off its space.
 pub fn paged(
     view: &BrowserWindow,
-    _theme: &Theme,
     width: f32,
     list: AnyElement,
     window: &mut Window,

@@ -338,7 +338,7 @@ impl Shell {
                             .cloned()
                             .unwrap_or_else(|| serde_json::json!({}));
                         self.engine
-                            .call(&name.clone(), profile, args, move |answer| {
+                            .send(&name.clone(), profile, args, move |answer| {
                                 eprintln!("bay-dev engine {name}: {answer}")
                             });
                         Some(Ok(serde_json::Value::Null))

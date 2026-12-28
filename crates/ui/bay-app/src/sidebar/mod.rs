@@ -279,7 +279,7 @@ pub fn render(
     view.sync_pager(cx);
     tiles::follow(view, cx);
     let list = list(view, theme, width, &layout_rows, window, cx);
-    let list = pager::paged(view, theme, width, list, window, cx);
+    let list = pager::paged(view, width, list, window, cx);
     let header_el = header_tools(view, roles, width, right, cx);
     let field_el = field.then(|| {
         let site = crate::site::sidebar_field_accessories(view, theme, cx);
