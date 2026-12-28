@@ -25,13 +25,9 @@ async fn navigation_waits_for_its_own_document_in_rust_and_exec() {
             explicit: true,
             active: None,
         };
-        let (waiting, started) = oneshot::channel();
-        let (finish, current_load) = oneshot::channel();
         let server = tokio::spawn(async move {
             let (socket, _) = listener.accept().await.unwrap();
             let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
-            let mut waiting = Some(waiting);
-            let mut current_load = Some(current_load);
             while let Some(Ok(message)) = socket.next().await {
                 if matches!(message, Message::Close(_)) {
                     break;
@@ -83,8 +79,13 @@ async fn navigation_waits_for_its_own_document_in_rust_and_exec() {
                             .unwrap();
                     }
                     // Keep the new main document loading while a prior-page load and complete readyState are available.
-                    waiting.take().unwrap().send(()).unwrap();
-                    current_load.take().unwrap().await.unwrap();
+                    // A navigation that ends too early asks for the next page here.
+                    assert!(
+                        tokio::time::timeout(Duration::from_millis(250), socket.next())
+                            .await
+                            .is_err(),
+                        "old main-frame or unrelated-frame loads must not finish navigation, javascript={javascript}"
+                    );
                     socket
                         .send(Message::Text(
                             json!({
@@ -99,7 +100,7 @@ async fn navigation_waits_for_its_own_document_in_rust_and_exec() {
                 }
             }
         });
-        let mut navigation = tokio::task::spawn_local(async move {
+        let navigation = tokio::task::spawn_local(async move {
             if javascript {
                 engine::run(
                     "const target = await newTab(); await target.goto('https://next.example/'); await target.goto('https://next.example/#fragment'); let blocked = false; try { await target.goto('https://blocked.example/'); } catch (error) { blocked = error.message.includes('ERR_BLOCKED_BY_CLIENT'); } if (!blocked) throw new Error('navigation error was lost'); 'loaded'",
@@ -121,17 +122,6 @@ async fn navigation_waits_for_its_own_document_in_rust_and_exec() {
                 result.map_err(|error| error.to_string())
             }
         });
-        tokio::time::timeout(Duration::from_secs(2), started)
-            .await
-            .unwrap()
-            .unwrap();
-        assert!(
-            tokio::time::timeout(Duration::from_millis(100), &mut navigation)
-                .await
-                .is_err(),
-            "old main-frame or unrelated-frame loads must not finish navigation, javascript={javascript}"
-        );
-        finish.send(()).unwrap();
         tokio::time::timeout(Duration::from_secs(3), navigation)
             .await
             .unwrap()
@@ -195,13 +185,9 @@ async fn expect_navigation_ignores_prior_document_and_subframe_loads() {
         explicit: true,
         active: None,
     };
-    let (waiting, started) = oneshot::channel();
-    let (finish, next_document) = oneshot::channel();
     let server = tokio::spawn(async move {
         let (socket, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(socket).await.unwrap();
-        let mut waiting = Some(waiting);
-        let mut next_document = Some(next_document);
         let mut loader = "previous";
         while let Some(Ok(message)) = socket.next().await {
             if matches!(message, Message::Close(_)) { break; }
@@ -227,8 +213,9 @@ async fn expect_navigation_ignores_prior_document_and_subframe_loads() {
                     event["sessionId"] = json!("page");
                     socket.send(Message::Text(event.to_string().into())).await.unwrap();
                 }
-                waiting.take().unwrap().send(()).unwrap();
-                next_document.take().unwrap().await.unwrap();
+                // An action that ends too early asks for the next navigation here.
+                assert!(tokio::time::timeout(Duration::from_millis(250), socket.next()).await.is_err(),
+                    "an old main-frame load or a child's navigation must not satisfy the action's navigation");
                 loader = "next";
                 for event in [
                     json!({"method":"Page.frameNavigated", "params":{"frame":{"id":"main", "loaderId":"next"}}}),
@@ -245,16 +232,12 @@ async fn expect_navigation_ignores_prior_document_and_subframe_loads() {
             }
         }
     });
-    let mut navigation = tokio::task::spawn_local(async move {
+    let navigation = tokio::task::spawn_local(async move {
         engine::run(
             "const target = await newTab(); await target.expectNavigation(() => target.send('Page.navigate', {url:'https://next.example/'}), 1000); await target.expectNavigation(() => target.send('Page.navigate', {url:'https://next.example/#same'}), 1000); 'loaded'",
             ExecOptions { endpoint, filename:"expect-navigation.ts".into(), root:None, timeout_seconds:Some(5.0) },
         ).await
     });
-    tokio::time::timeout(Duration::from_secs(2), started).await.unwrap().unwrap();
-    assert!(tokio::time::timeout(Duration::from_millis(100), &mut navigation).await.is_err(),
-        "an old main-frame load or a child's navigation must not satisfy the action's navigation");
-    finish.send(()).unwrap();
     tokio::time::timeout(Duration::from_secs(3), navigation).await.unwrap().unwrap().unwrap();
     tokio::time::timeout(Duration::from_secs(2), server).await.unwrap().unwrap();
     }).await;

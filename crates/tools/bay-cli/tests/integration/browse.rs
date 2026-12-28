@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 use bay_cli::browse::client::{BrowseClientError, BrowseClientOptions, build_config, send_command};
 use bay_cli::browse::daemon::serve_daemon;
 use bay_cli::browse::flows::{ActionFlowStep, SavedFlow, load_flow, save_flow};
-use bay_cli::browse::locators::parse_locator;
+use bay_cli::browse::locators::{parse_locator, steps_to_json};
 use bay_cli::browse::notes::{load_note_for_url, normalize_host, write_note};
 use bay_cli::browse::read::{is_safe_public_ip, verify_ssrf_safe_url};
 use bay_cli::browse::render::{
@@ -358,7 +358,32 @@ struct TestDaemon {
     _dir: tempfile::TempDir,
 }
 
+/// Runs a daemon with `opts` and waits until it answers.
+async fn serve(opts: &BrowseClientOptions) -> tokio::task::JoinHandle<()> {
+    let config = build_config(opts);
+    let task = tokio::spawn(async move {
+        let _ = serve_daemon(config).await;
+    });
+    for _ in 0..80 {
+        if send_command(opts, "status", json!({}), Duration::from_secs(2), false)
+            .await
+            .is_ok()
+        {
+            return task;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!("browse daemon did not start in time");
+}
+
 impl TestDaemon {
+    /// On a new mock browser, returned with it.
+    async fn on_mock(session: &str) -> (Arc<MockCdpState>, Self) {
+        let browser = MockCdpState::new();
+        let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
+        (browser, Self::start(session, ws_url).await)
+    }
+
     async fn start(session: &str, ws_url: String) -> Self {
         Self::start_in(tempfile::tempdir().unwrap(), session, ws_url).await
     }
@@ -377,16 +402,8 @@ impl TestDaemon {
             idle_cdp_drop_secs: Some(30),
             idle_exit_secs: Some(60),
         };
-        let config = build_config(&opts);
-        tokio::spawn(async move { serve_daemon(config).await });
-        let daemon = Self { opts, _dir: dir };
-        for _ in 0..80 {
-            if daemon.send("status", json!({})).await.is_ok() {
-                return daemon;
-            }
-            tokio::time::sleep(Duration::from_millis(25)).await;
-        }
-        panic!("browse daemon did not start in time");
+        serve(&opts).await;
+        Self { opts, _dir: dir }
     }
 
     async fn send(&self, cmd: &str, params: Value) -> Result<Value, BrowseClientError> {
@@ -419,9 +436,7 @@ async fn isolated_reads_never_fall_back_to_the_page_context() {
 
 #[tokio::test]
 async fn commands_follow_the_tab_to_the_page_a_click_opened() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("navigates", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("navigates").await;
     let title = json!({ "what": "title" });
     let parallel = json!({
         "parallel": true,
@@ -440,9 +455,7 @@ async fn commands_follow_the_tab_to_the_page_a_click_opened() {
 
 #[tokio::test]
 async fn get_hover_and_wait_take_refs_and_semantic_locators() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("locators", ws_url).await;
+    let (_, daemon) = TestDaemon::on_mock("locators").await;
     daemon
         .send("snapshot", json!({ "interactive": true }))
         .await
@@ -467,9 +480,7 @@ async fn get_hover_and_wait_take_refs_and_semantic_locators() {
 
 #[tokio::test]
 async fn a_batch_runs_any_command_and_reports_the_one_that_failed() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("batches", ws_url).await;
+    let (_, daemon) = TestDaemon::on_mock("batches").await;
     let steps = json!([
         { "cmd": "goto", "params": { "url": "https://bay.example" } },
         { "cmd": "wait", "params": { "selector": "#next" } },
@@ -524,8 +535,7 @@ async fn a_failed_batch_step_fails_the_command() {
 
 #[tokio::test]
 async fn content_boundaries_can_be_turned_off() {
-    let (ws_url, _mock) = start_mock_cdp(MockCdpState::new()).await;
-    let daemon = TestDaemon::start("boundaries", ws_url).await;
+    let (_, daemon) = TestDaemon::on_mock("boundaries").await;
 
     for cmd in ["read", "snapshot"] {
         let marked = daemon.send(cmd, json!({})).await.unwrap();
@@ -547,8 +557,7 @@ async fn content_boundaries_can_be_turned_off() {
 
 #[tokio::test]
 async fn goto_fails_when_the_page_cannot_be_reached() {
-    let (ws_url, _server) = start_mock_cdp(MockCdpState::new()).await;
-    let daemon = TestDaemon::start("gone-host", ws_url).await;
+    let (_, daemon) = TestDaemon::on_mock("gone-host").await;
 
     let failed = daemon
         .send("goto", json!({ "url": "https://gone.example" }))
@@ -560,9 +569,7 @@ async fn goto_fails_when_the_page_cannot_be_reached() {
 
 #[tokio::test]
 async fn a_closed_tab_is_reported_once_and_then_left() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("closed-tab", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("closed-tab").await;
     let title = json!({ "what": "title" });
     daemon.send("get", title.clone()).await.unwrap();
 
@@ -576,9 +583,7 @@ async fn a_closed_tab_is_reported_once_and_then_left() {
 
 #[tokio::test]
 async fn a_snapshot_of_a_closed_tab_is_an_error() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("no-snapshot", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("no-snapshot").await;
     daemon.send("snapshot", json!({})).await.unwrap();
 
     browser.close_tabs();
@@ -589,9 +594,7 @@ async fn a_snapshot_of_a_closed_tab_is_an_error() {
 
 #[tokio::test]
 async fn console_turns_its_domains_off_again() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("console", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("console").await;
 
     for cmd in ["console", "errors"] {
         daemon.send(cmd, json!({ "waitMs": 10 })).await.unwrap();
@@ -618,9 +621,7 @@ fn an_action_flow_needs_no_expected_keys() {
 
 #[tokio::test]
 async fn open_and_clone_leave_the_front_tab_in_front() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("background", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("background").await;
 
     daemon
         .send("open", json!({ "url": "https://bay.example" }))
@@ -635,9 +636,7 @@ async fn open_and_clone_leave_the_front_tab_in_front() {
 
 #[tokio::test]
 async fn a_drag_moves_the_mouse_and_drops_with_the_page_s_data() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("drag", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("drag").await;
 
     let pointer = daemon
         .send("drag", json!({ "from": "#knob", "to": "#spot" }))
@@ -667,9 +666,7 @@ async fn a_drag_moves_the_mouse_and_drops_with_the_page_s_data() {
 
 #[tokio::test]
 async fn a_change_report_waits_for_the_page_and_has_a_baseline() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("changes", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("changes").await;
 
     let clicked = daemon
         .send("click", json!({ "selector": "text=Next", "changes": true }))
@@ -690,9 +687,7 @@ async fn a_change_report_waits_for_the_page_and_has_a_baseline() {
 
 #[tokio::test]
 async fn a_change_report_reads_the_page_again_when_it_changed_meanwhile() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("changes-twice", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("changes-twice").await;
     daemon
         .send("snapshot", json!({ "interactive": true }))
         .await
@@ -720,9 +715,7 @@ async fn a_change_report_reads_the_page_again_when_it_changed_meanwhile() {
 
 #[tokio::test]
 async fn a_batch_waits_for_its_form_steps_only_at_the_end() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("form-batch", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("form-batch").await;
     let check = json!({ "cmd": "check", "params": { "selector": "#terms" } });
     let title = json!({ "cmd": "get", "params": { "what": "title" } });
     let asked = async |steps: Value| {
@@ -741,9 +734,7 @@ async fn a_batch_waits_for_its_form_steps_only_at_the_end() {
 
 #[tokio::test]
 async fn reading_a_missing_element_is_an_error() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("missing-element", ws_url).await;
+    let (_, daemon) = TestDaemon::on_mock("missing-element").await;
     let text = |selector| json!({ "what": "text", "selector": selector });
 
     let error = daemon.send("get", text("#missing")).await.unwrap_err();
@@ -817,9 +808,7 @@ async fn a_long_data_folder_path_works() {
 
 #[tokio::test]
 async fn a_command_that_times_out_is_not_sent_again() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("times-out", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("times-out").await;
 
     let error = send_command(
         &daemon.opts,
@@ -840,9 +829,7 @@ async fn a_command_that_times_out_is_not_sent_again() {
 
 #[tokio::test]
 async fn a_command_right_after_stop_gets_a_new_daemon() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("restarts", ws_url).await;
+    let (_, daemon) = TestDaemon::on_mock("restarts").await;
 
     daemon
         .send("get", json!({ "what": "title" }))
@@ -865,9 +852,7 @@ async fn a_command_right_after_stop_gets_a_new_daemon() {
 
 #[tokio::test]
 async fn a_ref_from_the_page_before_is_refused() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("old-refs", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("old-refs").await;
     let next = json!({ "selector": "@e1" });
 
     daemon
@@ -896,25 +881,7 @@ async fn browse_daemon_warm_session_fast_click_lean_idle_drop_and_outcome_unknow
         idle_cdp_drop_secs: Some(1),
         idle_exit_secs: Some(60),
     };
-    let config = build_config(&opts);
-    let daemon_config = config.clone();
-    let daemon_task = tokio::spawn(async move {
-        let _ = serve_daemon(daemon_config).await;
-    });
-
-    // Wait briefly for daemon socket to come online.
-    let mut ready = false;
-    for _ in 0..40 {
-        if send_command(&opts, "status", json!({}), Duration::from_secs(2), false)
-            .await
-            .is_ok()
-        {
-            ready = true;
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
-    assert!(ready, "browse daemon did not start in time");
+    let daemon_task = serve(&opts).await;
 
     // 1. First `get title` connects CDP + attaches flat session + creates isolated world.
     let first = send_command(
@@ -988,7 +955,7 @@ async fn browse_daemon_warm_session_fast_click_lean_idle_drop_and_outcome_unknow
                 .any(|m| m == "Emulation.setDeviceMetricsOverride")
         );
     }
-    let ledger = SessionTabsLedger::load(&config.browse_dir);
+    let ledger = SessionTabsLedger::load(&build_config(&opts).browse_dir);
     assert!(
         ledger
             .sessions
@@ -1058,9 +1025,7 @@ async fn browse_daemon_warm_session_fast_click_lean_idle_drop_and_outcome_unknow
 
 #[tokio::test]
 async fn a_failed_close_keeps_the_tab_owned_for_cleanup() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("failed-close", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("failed-close").await;
     daemon.send("open", json!({})).await.unwrap();
     browser.reject_close.store(true, Ordering::SeqCst);
     let close = json!({ "allOwned": true });
@@ -1082,9 +1047,7 @@ async fn a_failed_close_keeps_the_tab_owned_for_cleanup() {
 
 #[tokio::test]
 async fn a_failed_chord_releases_held_modifiers_before_the_next_command() {
-    let browser = MockCdpState::new();
-    let (ws_url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("failed-chord", ws_url).await;
+    let (browser, daemon) = TestDaemon::on_mock("failed-chord").await;
     browser.reject_enter.store(true, Ordering::SeqCst);
     let err = daemon
         .send("press", json!({ "key": "Shift+Enter" }))
@@ -1149,23 +1112,10 @@ async fn browse_daemon_cancels_on_client_disconnect_and_releases_held_keys() {
         idle_cdp_drop_secs: Some(30),
         idle_exit_secs: Some(60),
     };
-    let config = build_config(&opts);
-    let daemon_config = config.clone();
-    let daemon_task = tokio::spawn(async move {
-        let _ = serve_daemon(daemon_config).await;
-    });
-
-    for _ in 0..40 {
-        if send_command(&opts, "status", json!({}), Duration::from_secs(2), false)
-            .await
-            .is_ok()
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    let daemon_task = serve(&opts).await;
 
     // Open a raw socket, send a 5s held key press, then drop the socket immediately (Ctrl-C)!
+    let config = build_config(&opts);
     let sock_path = config.browse_dir.join(format!("{}.sock", config.key));
     let mut stream = UnixStream::connect(&sock_path).await.unwrap();
     let req = json!({
@@ -1413,21 +1363,40 @@ fn phase3_untrusted_boundaries_budget_collapsing_diff_and_locators() {
     );
 
     // 4. Unified locator parsing across all syntaxes.
-    assert_eq!(
-        parse_locator("role=button[name=\"Save\"]", None, false).len(),
-        1
-    );
-    assert_eq!(parse_locator("text=Continue", None, false).len(), 1);
+    for (locator, prefer_label, step) in [
+        (
+            "role=button[name=\"Save\"]",
+            false,
+            json!({ "kind": "role", "role": "button", "name": "Save" }),
+        ),
+        (
+            "text=Continue",
+            false,
+            json!({ "kind": "text", "value": "Continue" }),
+        ),
+        (
+            "xpath=//button[@id='ok']",
+            false,
+            json!({ "kind": "xpath", "value": "//button[@id='ok']" }),
+        ),
+        (
+            "testid=submit-order",
+            false,
+            json!({ "kind": "testid", "value": "submit-order" }),
+        ),
+        (
+            "Email Address",
+            true,
+            json!({ "kind": "label", "value": "Email Address", "fallbackCss": true }),
+        ),
+    ] {
+        let steps = parse_locator(locator, None, prefer_label);
+        assert_eq!(steps_to_json(&steps), json!([step]), "{locator}");
+    }
     assert_eq!(
         parse_locator("div.card >> button:has-text(\"Buy\") >> nth=2", None, false).len(),
         3
     );
-    assert_eq!(
-        parse_locator("xpath=//button[@id='ok']", None, false).len(),
-        1
-    );
-    assert_eq!(parse_locator("testid=submit-order", None, false).len(), 1);
-    assert_eq!(parse_locator("Email Address", None, true).len(), 1);
 
     // 5. Pure snapshot builder adds disambiguators for duplicate `(role, name)`.
     let probe = json!({
@@ -1655,14 +1624,6 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
                                     { "tag": "input", "type": "email", "name": "email", "value": "user@bay.example" },
                                     { "tag": "input", "type": "password", "name": "pass", "value": "***" }
                                 ])
-                            } else if expr.contains("navigationTiming")
-                                || expr.contains("first-contentful-paint")
-                            {
-                                json!({ "ttfbMs": 42, "fcpMs": 120, "domContentLoadedMs": 180 })
-                            } else if expr.contains("missingAlt") {
-                                json!({ "missingAlt": 0, "unlabeledInputs": 0, "headingCount": 3 })
-                            } else if expr.contains("getEntriesByType('resource')") {
-                                json!([{ "name": "https://bay.example/app.js", "initiatorType": "script", "durationMs": 14, "transferSize": 2048, "status": 200 }])
                             } else if expr.contains("navigator.modelContext") {
                                 json!({ "tools": [{ "name": "search_docs", "description": "Search docs" }] })
                             } else if expr.contains("scrollX") {
@@ -1703,19 +1664,7 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
         idle_cdp_drop_secs: Some(30),
         idle_exit_secs: Some(60),
     };
-    let config = build_config(&opts);
-    let daemon_task = tokio::spawn(async move {
-        let _ = serve_daemon(config).await;
-    });
-    for _ in 0..40 {
-        if send_command(&opts, "status", json!({}), Duration::from_secs(2), false)
-            .await
-            .is_ok()
-        {
-            break;
-        }
-        tokio::time::sleep(Duration::from_millis(25)).await;
-    }
+    let daemon_task = serve(&opts).await;
 
     // 1. First `snapshot -i` with `--with-screenshot`: populates @e1..@e25, injects site note, saves PNG, keeps Runtime.enable OFF!
     let shot_path = dir.path().join("snap.png");
@@ -1794,7 +1743,7 @@ async fn phase3_and_phase4_daemon_end_to_end_snapshot_batch_flows_diagnostics_sc
     assert_eq!(mock.fill_count.load(Ordering::SeqCst), 9);
     assert!(batch_ms < 400, "9-field batch form fill took {batch_ms}ms");
 
-    // 5. `form` masks passwords, `vitals`/`perf`/`a11y`/`network`/`pdf`/`tools` all work with Runtime.enable STILL 0!
+    // 5. `form` masks passwords, `perf`/`pdf`/`tools` all work with Runtime.enable STILL 0!
     let form_res = send_command(&opts, "form", json!({}), Duration::from_secs(5), false)
         .await
         .unwrap();
@@ -2036,9 +1985,7 @@ async fn batch_can_open_with_no_existing_page() {
 
 #[tokio::test]
 async fn rejected_page_actions_and_evaluations_are_visible() {
-    let browser = MockCdpState::new();
-    let (url, _server) = start_mock_cdp(browser.clone()).await;
-    let daemon = TestDaemon::start("refusals", url).await;
+    let (browser, daemon) = TestDaemon::on_mock("refusals").await;
     for (cmd, params) in [
         ("query", json!({"selector":"bad-query["})),
         ("tool", json!({"name":"bad-tool"})),
