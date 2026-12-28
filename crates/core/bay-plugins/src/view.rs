@@ -53,7 +53,7 @@ fn identifier(value: &Value) -> Result<&str, &'static str> {
         .ok_or("Invalid view identifier")
 }
 
-fn valid_input(text: &str) -> bool {
+pub fn valid_input(text: &str) -> bool {
     text.len() <= MAX_INPUT && !text.chars().any(char::is_control)
 }
 
@@ -386,6 +386,7 @@ mod tests {
             ["add", "find", "pins", "tab:1"].map(String::from).into()
         );
         assert!(validate_event(&tree, "find", &json!("文書")));
+        assert!(validate_event(&tree, "find", &json!("🦀".repeat(1024))));
         assert!(validate_event(&tree, "find", &json!("")));
         assert!(validate_event(&tree, "pins", &json!(true)));
         assert!(validate_event(&tree, "add", &Value::Null));
@@ -395,6 +396,7 @@ mod tests {
             ("add", json!({"args":true})),
             ("find", json!("a\nb")),
             ("find", json!("a".repeat(MAX_INPUT + 1))),
+            ("find", json!("🦀".repeat(1025))),
             ("absent", Value::Null),
         ] {
             assert!(!validate_event(&tree, action, &value));
