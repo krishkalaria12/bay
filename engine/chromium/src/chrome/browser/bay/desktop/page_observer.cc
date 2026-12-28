@@ -13,10 +13,10 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/time/time.h"
 #include "bay/core/nn_page_channel.h"
+#include "bay/core/nn_page_security.h"
 #include "bay/core/nn_telemetry.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/content_blocker.h"
-#include "chrome/browser/bay/desktop/page_services.h"
 #include "chrome/browser/bay/desktop/page_media_events.h"
 #include "chrome/browser/bay/desktop/page_lifecycle_events.h"
 #include "chrome/browser/bay/desktop/page_message_events.h"
@@ -265,7 +265,7 @@ void TabObserver::DidChangeVisibleSecurityState() {
 void TabObserver::Security() {
   if (!CanEmit())
     return;
-  auto info = GetPageSecurityInfo(web_contents());
+  auto info = nncore::PageSecurityInfo(web_contents());
   if (last_security_ && *last_security_ == info)
     return;
   last_security_ = info.Clone();

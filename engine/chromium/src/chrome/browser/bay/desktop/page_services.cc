@@ -398,13 +398,6 @@ const char* ExecuteExtensionAction(content::WebContents* contents,
   }
   return "none";
 }
-}  // namespace
-
-base::DictValue GetPageSecurityInfo(content::WebContents* contents) {
-  return nncore::PageSecurityInfo(contents);
-}
-
-namespace {
 bool Boolean(const base::ListValue& params, size_t index, bool fallback = false) {
   return index < params.size() && params[index].is_bool() ? params[index].GetBool() : fallback;
 }
@@ -604,7 +597,7 @@ bool DispatchPageMethod(content::WebContents* contents,
     std::move(callback).Run(Success());
   } else if (command == "getSecurityInfo") {
     std::move(callback).Run(
-        Success(base::Value(GetPageSecurityInfo(contents))));
+        Success(base::Value(nncore::PageSecurityInfo(contents))));
   } else if (command == "captureScreenshot") {
     CaptureScreenshot(contents, std::move(callback));
   } else if (command == "captureImage") {
