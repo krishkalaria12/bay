@@ -158,6 +158,10 @@ impl StoreAccess for CycleStore {
         self.inner.dispatch(action);
     }
 
+    fn skipped(&self, kind: &'static str, count: usize) {
+        self.inner.skipped(kind, count);
+    }
+
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.inner.reading_percent(tab, url)
     }
@@ -615,21 +619,18 @@ pub fn synced_devices(doc: &SyncDoc) -> Vec<SyncedDevice> {
     let Some(app) = doc.scopes.get(APP_SCOPE) else {
         return Vec::new();
     };
-    let mut seen = app.seen.clone();
-    if let Some(profile) = doc
-        .profile
-        .as_ref()
-        .and_then(|profile| doc.scopes.get(&format!("p:{profile}")))
-    {
-        seen.extend(profile.seen.clone());
-    }
     let mut devices: Vec<SyncedDevice> = visible(app, "dev:")
         .iter()
         .filter_map(|(key, value)| {
             let id = key[4..].to_owned();
             let name = value.get("n")?.as_str()?.to_owned();
             Some(SyncedDevice {
-                last_seen: seen.get(&id).copied(),
+                last_seen: doc
+                    .scopes
+                    .values()
+                    .filter_map(|scope| scope.seen.get(&id))
+                    .copied()
+                    .max(),
                 current: id == doc.device_id,
                 id,
                 name,

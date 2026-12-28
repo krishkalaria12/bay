@@ -300,6 +300,14 @@ pub trait Adapter: Send {
         changed: &IndexSet<String>,
         base: &dyn Fn(&str) -> Option<Value>,
     ) -> bool;
+    /// Visible records the local store could not keep. They stay on the chain, outside the deletion baseline.
+    fn not_stored(
+        &self,
+        _view: &IndexMap<String, Value>,
+        _changed: &IndexSet<String>,
+    ) -> std::collections::HashSet<String> {
+        Default::default()
+    }
     /// When a value was made, for a record published for the first time.
     fn edited_at(&self, _value: &Value) -> Option<i64> {
         None
@@ -971,8 +979,11 @@ pub fn apply_adapter(
     if !adapter.apply(&view, &mine, &|key| parse_base(state.base.get(key))) {
         return false;
     }
-    let mut remove_keys: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut remove_keys = adapter.not_stored(&view, &mine);
     for key in mine {
+        if remove_keys.contains(&key) {
+            continue;
+        }
         match view.get(&key) {
             Some(value) => {
                 state.base_insert(key, canonical(value));

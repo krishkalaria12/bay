@@ -159,6 +159,19 @@ fn replace(path: &Path, text: &str) -> std::io::Result<()> {
 }
 
 impl PhoneTelemetry {
+    pub(crate) fn sync_records_skipped(&self, kind: &'static str, count: usize, now_ms: i64) {
+        let mut state = self.lock();
+        if count > 0 && state.client.saved.sharing {
+            let now = now_ms as f64;
+            state.client.record(
+                "sync_records_skipped",
+                json!({"kind":kind,"count":count}),
+                random_id(now),
+                now,
+            );
+        }
+    }
+
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(|p| p.into_inner())
     }
@@ -645,6 +658,18 @@ mod tests {
             let name = serde_json::to_value(action).unwrap();
             assert!(registered.contains(&name), "{name}");
         }
+    }
+
+    #[test]
+    fn skipped_records_require_consent() {
+        let dir = tempfile::tempdir().unwrap();
+        let phone = open(dir.path(), SettingsPlatform::Android, true);
+        phone.sync_records_skipped("history", 1, START + 1);
+        assert_eq!(phone.lock().client.queued(), 0);
+        assert!(phone.set_sharing(true, START + 2));
+        let before = phone.lock().client.queued();
+        phone.sync_records_skipped("bookmarks", 2, START + 3);
+        assert_eq!(phone.lock().client.queued(), before + 1);
     }
 
     #[test]

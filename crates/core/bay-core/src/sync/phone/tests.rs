@@ -668,3 +668,67 @@ fn join_waits_for_a_default_and_conflicting_links_are_preserved() {
     assert_eq!(doc, saved);
     assert!(super::engine::space_profile(&doc, "work").is_none());
 }
+
+#[test]
+fn phone_preserves_desktop_records_it_cannot_store() {
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    let store = phone(mac.now);
+    let deps = deps(&chain, &store, mac.now);
+    let mut doc = SyncDoc::new("phone");
+    let desktop = &mut mac.scopes["p:personal"];
+    desktop.clear();
+    for i in 0..5001 {
+        desktop.insert(
+            format!("bm:{i}"),
+            json!({
+                "k":"u", "p":"other", "t":"Page", "a":1, "pos":format!("V{i:04}V"),
+                "u":format!("https://example.com/{i}")
+            }),
+        );
+    }
+    desktop.insert(
+        "h:file:///tmp/report.pdf".into(),
+        json!({"t":"Report","n":1,"vt":[mac.now]}),
+    );
+    let expected = desktop.clone();
+    mac.sync(&chain);
+    for _ in 0..3 {
+        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+        doc = serde_json::from_slice(&serde_json::to_vec(&doc).unwrap()).unwrap();
+    }
+    assert_eq!(store.data().bookmarks["personal"].len(), 5000); // Includes root.
+    mac.sync(&chain);
+    let actual = mac.sees();
+    let changed: Vec<_> = expected
+        .iter()
+        .filter(|(k, v)| actual["p:personal"][*k] != **v)
+        .map(|(k, _)| k)
+        .collect();
+    assert!(changed.is_empty(), "{changed:?}");
+}
+
+#[test]
+fn device_activity_uses_the_latest_scope() {
+    let chain = Arc::new(Chain::default());
+    let mut mac = Computer::new();
+    mac.sync(&chain);
+    let mut doc = SyncDoc::new("phone");
+    pollster::block_on(run_cycle(
+        &mut doc,
+        &deps(&chain, &phone(mac.now), mac.now),
+        false,
+    ))
+    .unwrap();
+    for (scope, time) in [("app", 200), ("p:personal", 100), ("p:work", 300)] {
+        doc.scopes[scope].seen.insert("mac".into(), time);
+    }
+    assert_eq!(
+        synced_devices(&doc)
+            .iter()
+            .find(|d| d.id == "mac")
+            .unwrap()
+            .last_seen,
+        Some(300)
+    );
+}

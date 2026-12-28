@@ -59,7 +59,9 @@ pub fn parse_hlc(h: &str) -> HlcParts {
 
 /// The wall time a stamp was made at, in milliseconds.
 pub fn hlc_wall(h: &str) -> i64 {
-    parse36(&h[..h.len().min(WALL_DIGITS)]) as i64
+    h.get(..WALL_DIGITS)
+        .filter(|s| s.bytes().all(|b| b.is_ascii_alphanumeric()))
+        .map_or(0, |s| parse36(s) as i64)
 }
 
 pub struct Clock {
@@ -146,4 +148,9 @@ mod tests {
         assert_eq!(parse_hlc(&clock.at(50)).wall, 50);
         assert_eq!(parse_hlc(&clock.at(5000)).wall, 100);
     }
+}
+
+#[test]
+fn a_malformed_wall_is_oldest() {
+    assert_eq!(hlc_wall("12345678é.0000.peer"), 0);
 }

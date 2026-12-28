@@ -112,7 +112,7 @@ final class AppModel: ObservableObject {
       },
       media: { [weak self] control in self?.mediaControl?(control) }
     )
-    sync.attachReading(reading: reading)
+    sync.attachReading(reading: reading, telemetry: telemetry)
     sync.observe(observer: SyncChanges(model: self))
     blocker = ContentBlocker(documentsDir: documents, http: http) { [weak self] status in self?.blockerStatus = status }
     refresh()

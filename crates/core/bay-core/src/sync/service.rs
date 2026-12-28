@@ -109,6 +109,7 @@ struct Inner {
 #[derive(uniffi::Object)]
 pub struct PhoneSync {
     store: Arc<BrowserStore>,
+    telemetry: std::sync::OnceLock<Arc<crate::telemetry::PhoneTelemetry>>,
     reading: std::sync::OnceLock<Arc<crate::reading::ReadingProgress>>,
     http: Arc<dyn HttpClient>,
     secrets: Arc<dyn SecretStore>,
@@ -147,9 +148,16 @@ fn save_doc(file: &Path, doc: &SyncDoc) -> Result<(), String> {
 struct StoreForSync(
     Arc<BrowserStore>,
     Option<Arc<crate::reading::ReadingProgress>>,
+    Option<Arc<crate::telemetry::PhoneTelemetry>>,
 );
 
 impl StoreAccess for StoreForSync {
+    fn skipped(&self, kind: &'static str, count: usize) {
+        if let Some(telemetry) = &self.2 {
+            telemetry.sync_records_skipped(kind, count, now());
+        }
+    }
+
     fn reading_percent(&self, tab: &str, url: &str) -> i32 {
         self.1
             .as_ref()
@@ -161,7 +169,10 @@ impl StoreAccess for StoreForSync {
     }
 
     fn ready(&self) -> bool {
-        true
+        !matches!(
+            self.0.load_outcome(),
+            crate::store::handle::LoadOutcome::Unreadable { .. }
+        )
     }
 
     fn dispatch(&self, action: Action) {
@@ -219,6 +230,7 @@ impl PhoneSync {
         };
         Arc::new(Self {
             store,
+            telemetry: Default::default(),
             reading: Default::default(),
             http,
             secrets,
@@ -237,7 +249,12 @@ impl PhoneSync {
         })
     }
 
-    pub fn attach_reading(&self, reading: Arc<crate::reading::ReadingProgress>) {
+    pub fn attach_reading(
+        &self,
+        reading: Arc<crate::reading::ReadingProgress>,
+        telemetry: Arc<crate::telemetry::PhoneTelemetry>,
+    ) {
+        let _ = self.telemetry.set(telemetry);
         let _ = self.reading.set(reading);
     }
 
@@ -539,6 +556,7 @@ impl PhoneSync {
             Arc::new(StoreForSync(
                 self.store.clone(),
                 self.reading.get().cloned(),
+                self.telemetry.get().cloned(),
             )),
             true,
         );
