@@ -32,21 +32,38 @@ impl SpacePanelHost for ShellHost {
 
 /// Change Icon… opens the existing space editor with its icon chooser already showing.
 pub fn open_icon(shell: &Entity<Shell>, window_id: &str, space_id: &str, cx: &mut App) {
+    open_panel(shell, window_id, Some(space_id.to_owned()), None, cx);
+}
+
+pub fn open_for_tab(shell: &Entity<Shell>, window_id: &str, tab: String, cx: &mut App) {
+    open_panel(shell, window_id, None, Some(tab), cx);
+}
+
+fn open_panel(
+    shell: &Entity<Shell>,
+    window_id: &str,
+    space: Option<String>,
+    tab: Option<String>,
+    cx: &mut App,
+) {
     let Some((handle, view)) = shell.read(cx).window_view(window_id, cx) else {
         return;
     };
-    let (window, space) = (window_id.to_owned(), space_id.to_owned());
+    let window = window_id.to_owned();
     shell.update(cx, |s, cx| {
-        s.edit_space = Some((window.clone(), space.clone(), false));
+        s.edit_space = Some((window.clone(), space.clone().unwrap_or_default(), false));
         s.changed(cx);
     });
     cx.defer(move |cx| {
         let _ = handle.update(cx, |_, native, cx| {
             let _ = view.update(cx, |view, cx| {
-                let panel = cx.new(|cx| {
-                    SpacePanel::new(view.host.clone(), window, Some(space), false, native, cx)
-                });
-                panel.update(cx, SpacePanel::pick_icon);
+                let panel = cx
+                    .new(|cx| SpacePanel::new(view.host.clone(), window, space, false, native, cx));
+                if let Some(tab) = tab {
+                    panel.update(cx, |panel, cx| panel.take_tab(tab, native, cx));
+                } else {
+                    panel.update(cx, SpacePanel::pick_icon);
+                }
                 view.space_panel = Some(panel);
                 cx.notify();
             });

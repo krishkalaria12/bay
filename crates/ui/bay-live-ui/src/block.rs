@@ -821,7 +821,7 @@ fn item_row(
             })
         })
         .on_click(move |event, _, cx| {
-            let background = event.modifiers().platform;
+            let background = event.modifiers().secondary(cx);
             super::open_item(
                 &open_host,
                 &open_window,

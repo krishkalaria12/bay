@@ -15,6 +15,23 @@ pub struct ServiceParent {
 }
 
 impl ServiceParent {
+    /// Asks a UI service through the window that requested it.
+    pub fn answer(
+        self,
+        name: &str,
+        args: serde_json::Value,
+    ) -> impl Future<Output = serde_json::Value> + 'static {
+        let (sender, answer) = futures::channel::oneshot::channel();
+        let done = move |value| {
+            let _ = sender.send(value);
+        };
+        #[cfg(target_os = "macos")]
+        call(name, &args, done);
+        #[cfg(any(target_os = "windows", target_os = "linux"))]
+        chromium::dispatch(Some(self), name, &args, done);
+        async move { answer.await.unwrap_or_default() }
+    }
+
     pub fn from_window(window: &gpui::Window) -> Self {
         Self::from_handle(Some(window.window_handle()))
     }
@@ -83,6 +100,10 @@ impl ServiceParent {
         args: &serde_json::Value,
         done: impl FnOnce(Result<serde_json::Value, String>) + 'static,
     ) {
+        if self.window.is_none() && bay_engine::chromium::services::requires_window(module, method)
+        {
+            (crate::hooks::hooks().picker_without_window)();
+        }
         bay_engine::chromium::services::call_parented(self.window, module, method, args, done);
     }
 }

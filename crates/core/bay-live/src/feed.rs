@@ -390,6 +390,9 @@ mod tests {
         );
         for (time, xml) in [(0, RSS), (INTERVAL_MS, ATOM), (2 * INTERVAL_MS, ATOM)] {
             assert_eq!(s.begin_feed(&id, time, false).as_deref(), Some(URL));
+            assert!(s.accounts.is_empty());
+            assert!(!crate::sources::requires_account("feed"));
+            assert!(crate::sources::requires_account("gdrive"));
             assert!(s.finish_feed(&id, time, parse(URL, xml), time + 5));
             assert_eq!(s.folders[&id].name, "A & B");
             if time == 0 {

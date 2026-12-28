@@ -280,9 +280,15 @@ async fn answer_of(
     rx.await.unwrap_or_else(|_| json!({ "error": "no answer" }))
 }
 
-fn export_csv(profile: &str, to_passwords: bool, cx: &mut Context<SettingsWindow>) {
+fn export_csv(
+    profile: &str,
+    to_passwords: bool,
+    window: &gpui::Window,
+    cx: &mut Context<SettingsWindow>,
+) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
-    bay_platform::privacy::export_passwords(profile, move |a| {
+    let parent = bay_platform::services::ServiceParent::from_window(window);
+    bay_platform::privacy::export_passwords(parent, profile, move |a| {
         let _ = tx.send(a);
     });
     data::answer_with(rx, cx, move |this, a, _| {
@@ -391,7 +397,7 @@ pub(super) fn pane(
             Kind::Normal,
             true,
             roles,
-            cx.listener(move |_, _, _, cx| export_csv(&p, false, cx)),
+            cx.listener(move |_, _, window, cx| export_csv(&p, false, window, cx)),
         )
     };
     let export_to_passwords = {
@@ -402,7 +408,7 @@ pub(super) fn pane(
             Kind::Normal,
             true,
             roles,
-            cx.listener(move |_, _, _, cx| export_csv(&profile, true, cx)),
+            cx.listener(move |_, _, window, cx| export_csv(&profile, true, window, cx)),
         )
     };
     let import_line = if view.data.import_status.is_empty() {
@@ -416,7 +422,7 @@ pub(super) fn pane(
         view.data.export_status.clone()
     };
     let mut out = vec![
-        kit::header(roles, "Saving and filling", Some(model::STORAGE), picker),
+        kit::header(roles, "Saving and filling", Some(&model::storage()), picker),
         group(roles, {
             let mut rows = vec![
                 manager,

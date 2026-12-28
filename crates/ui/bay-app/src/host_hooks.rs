@@ -9,6 +9,7 @@ pub(crate) fn install_hooks() {
         #[cfg(target_os = "macos")]
         run_loop_busy: crate::diagnostics::activity,
         refresh_later: crate::app::refresh_later,
+        picker_without_window: || crate::diagnostics::hit("picker_without_window"),
         toast: |cx, window, title, message| {
             crate::toast::show(
                 cx,

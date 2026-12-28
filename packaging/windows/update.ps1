@@ -182,6 +182,15 @@ function Wait-ApplyParent($Parent, [string]$StatePath, [bool]$ApplyDeferred) {
     }
     return -not (Test-ApplyCancelled $StatePath)
 }
+function Get-ApplyFeed($Feed, [string]$Directory) {
+    # Keep only the fields Apply verifies in the authenticated command. Release notes are display data.
+    $apply = @{ channel = $Feed.channel; signed = $Feed.signed; version = $Feed.version; url = $Feed.url; sha256 = $Feed.sha256 }
+    if ($Feed.PSObject.Properties['releaseNotes']) {
+        $apply.releaseNotesPath = Join-Path $Directory 'release-notes.md'
+        [IO.File]::WriteAllText($apply.releaseNotesPath, [string]$Feed.releaseNotes)
+    }
+    return $apply
+}
 function New-ApplyCommand([string]$Source, [string]$StatePath, [int]$ParentId, [bool]$ApplyDeferred, [string]$ApplyStateJson = '') {
     # Carry the already authenticated script in the worker command. A writable
     # .ps1 copy in the cache would be executable code outside the signed policy.
@@ -308,7 +317,8 @@ try {
     } finally { $parent.Dispose() }
     $worker = Join-Path $cache ('apply-' + [guid]::NewGuid())
     New-Item $worker -ItemType Directory | Out-Null
-    $workerStateJson = @{ appPath = $appPath; installer = $installer; feed = $feed; policy = $config;
+    $applyFeed = Get-ApplyFeed $feed $worker
+    $workerStateJson = @{ appPath = $appPath; installer = $installer; feed = $applyFeed; policy = $config;
         parentCreationTime = $parentCreationTime } | ConvertTo-Json -Depth 12
     $workerStateJson | Set-Content (Join-Path $worker 'state.json') -Encoding utf8
     $start = New-Object Diagnostics.ProcessStartInfo

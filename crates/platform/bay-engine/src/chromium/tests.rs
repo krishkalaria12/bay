@@ -386,6 +386,17 @@ fn detach_service_window(window: &shell::ChromeWindow) {
     unsafe { delegate.detached.unwrap()(delegate.context) };
 }
 #[test]
+#[should_panic(expected = "requires a window")]
+fn a_picker_cannot_be_called_through_the_coordinator() {
+    services::call(
+        "BayCEF",
+        "exportPasswords",
+        &serde_json::json!([""]),
+        |_| {},
+    );
+}
+
+#[test]
 fn ui_services_pass_the_originating_window_while_global_services_use_coordinator() {
     setup_service_parents();
     let origin = shell::ChromeWindow::make("origin", "", false, false).unwrap();
@@ -406,6 +417,10 @@ fn ui_services_pass_the_originating_window_while_global_services_use_coordinator
         ("BaySharedFolders", "pick", serde_json::json!([])),
         ("BayExtensions", "chooseFolder", serde_json::json!([])),
         ("BayShell", "openTextFile", serde_json::json!([["csv"]])),
+        ("BayShell", "saveTextFile", serde_json::json!(["x", "text"])),
+        ("BayCEF", "exportPasswords", serde_json::json!([""])),
+        ("BayApp", "checkForUpdates", serde_json::json!([])),
+        ("BayApp", "installPendingUpdate", serde_json::json!([])),
     ] {
         let count = count.clone();
         services::call_parented(Some(origin.clone()), module, method, &args, move |answer| {
@@ -420,10 +435,10 @@ fn ui_services_pass_the_originating_window_while_global_services_use_coordinator
     }
     services::call("BaySync", "readPasswords", &serde_json::json!([""]), |_| {});
     services::ask("BayCEF", "systemState", &serde_json::json!([])).unwrap();
-    SERVICE_CALLS.with_borrow(|calls| assert!(calls[6..].iter().all(|call| call.0.is_null())));
+    SERVICE_CALLS.with_borrow(|calls| assert!(calls[10..].iter().all(|call| call.0.is_null())));
     assert_eq!(count.get(), 0);
     drain(true);
-    assert_eq!(count.get(), 6);
+    assert_eq!(count.get(), 10);
     detach_service_window(&origin);
     detach_service_window(&other);
     drop((origin, other));

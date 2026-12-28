@@ -90,7 +90,7 @@ pub(crate) fn wait<T>(
     }
 }
 
-/// This device's name, as the others show it (Host.current().localizedName); "This Mac" when there's none.
+/// This device's name, as the others show it.
 pub fn computer_name() -> String {
     // NSHost's localized name, the one earlier versions gave, so a device keeps its name.
     #[cfg(target_os = "macos")]
@@ -103,8 +103,20 @@ pub fn computer_name() -> String {
                 return name;
             }
         }
+        "This Mac".into()
     }
-    "This Mac".into()
+    #[cfg(not(target_os = "macos"))]
+    sysinfo::System::host_name()
+        .filter(|name| !name.is_empty())
+        .unwrap_or_else(|| "This computer".into())
+}
+
+#[cfg(all(test, any(target_os = "windows", target_os = "linux")))]
+#[test]
+fn sync_uses_the_host_name() {
+    if let Some(name) = sysinfo::System::host_name().filter(|name| !name.is_empty()) {
+        assert_eq!(computer_name(), name);
+    }
 }
 
 /// Test instances may use only an HTTP relay on loopback, never a production relay.

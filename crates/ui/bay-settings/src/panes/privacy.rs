@@ -545,28 +545,28 @@ fn host_section(
 }
 
 fn apply_dns(view: &SettingsWindow, mode: &str, templates: &str, cx: &mut Context<SettingsWindow>) {
-    let (mode, templates) = (mode.to_owned(), templates.to_owned());
-    let templates = if mode == "secure" {
-        templates
-    } else {
-        String::new()
+    let secure = mode == "secure";
+    let mode = mode.to_owned();
+    let set_mode = move |view: &SettingsWindow, cx: &mut Context<SettingsWindow>| {
+        ask(
+            view,
+            "nn_prefs_set",
+            "",
+            json!({ "name": "dns_over_https.mode", "value": mode }),
+            cx,
+            |this, _, _| this.data.dns.reset(),
+        );
     };
+    if !secure {
+        return set_mode(view, cx);
+    }
     ask(
         view,
         "nn_prefs_set",
         "",
         json!({ "name": "dns_over_https.templates", "value": templates }),
         cx,
-        move |this, _, cx| {
-            ask(
-                this,
-                "nn_prefs_set",
-                "",
-                json!({ "name": "dns_over_https.mode", "value": mode }),
-                cx,
-                |this, _, _| this.data.dns.reset(),
-            );
-        },
+        move |this, _, cx| set_mode(this, cx),
     );
 }
 
@@ -604,7 +604,9 @@ fn secure_dns(
             bay_platform::menus::show(window, items, cx, move |answer, cx| {
                 let Ok(selection) = answer else { return };
                 let _ = origin.update(cx, |_, window, cx| {
-                    let Some(next) = selection.filter(|c| *c != choice) else {
+                    let Some(next) = selection
+                        .filter(|c| *c != choice || matches!(c.as_str(), "nextdns" | "custom"))
+                    else {
                         return;
                     };
                     let _ = this.update(cx, |this, cx| match next.as_str() {

@@ -21,19 +21,40 @@ thread_local! {
     static WATCHED_FOLDERS: RefCell<Vec<String>> = const { RefCell::new(Vec::new()) };
 }
 
-fn send(call: HostCall, done: impl FnOnce(Option<Value>) + 'static) {
+fn send(
+    parent: Option<super::ServiceParent>,
+    call: HostCall,
+    done: impl FnOnce(Option<Value>) + 'static,
+) {
     let (module, method) = (call.module, call.method);
-    host::call(module, method, &call.args, move |answer| {
+    let reply = move |answer: Result<Value, String>| {
         done(
             answer
                 .map_err(|error| eprintln!("bay: {module}.{method} failed: {error}"))
                 .ok(),
         )
-    });
+    };
+    if let Some(parent) = parent {
+        parent.call(module, method, &call.args, reply);
+    } else {
+        if host::requires_window(module, method) {
+            (crate::hooks::hooks().picker_without_window)();
+        }
+        host::call(module, method, &call.args, reply);
+    }
 }
 
 /// Asks `verb`; `done` hears the answer on the main thread, null when it failed or has no host service.
 pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
+    dispatch(None, verb, args, done);
+}
+
+pub(super) fn dispatch(
+    parent: Option<super::ServiceParent>,
+    verb: &str,
+    args: &Value,
+    done: impl FnOnce(Value) + 'static,
+) {
     match routes::route(verb, args) {
         Route::Import => (crate::hooks::hooks().call)(verb, args, Box::new(done)),
         Route::Unsupported => {
@@ -44,12 +65,12 @@ pub fn call(verb: &str, args: &Value, done: impl FnOnce(Value) + 'static) {
             WATCH_QUEUE.with_borrow_mut(|queue| queue.push_back((next, Box::new(done))));
             next_watch();
         }
-        Route::Host { call, reply } => send(call, move |answer| match (answer, reply) {
+        Route::Host { call, reply } => send(parent, call, move |answer| match (answer, reply) {
             (None, _) => done(Value::Null),
             (Some(value), Reply::Answer) => done(value),
             (Some(_), Reply::Fixed(value)) => done(value),
             (Some(_), Reply::Then(next)) => {
-                send(next, move |answer| done(answer.unwrap_or_default()))
+                send(None, next, move |answer| done(answer.unwrap_or_default()))
             }
         }),
     }
@@ -72,7 +93,7 @@ fn next_watch() {
     let pending = Rc::new(RefCell::new((calls.len(), true, Some(done), next)));
     for call in calls {
         let pending = pending.clone();
-        send(call, move |answer| {
+        send(None, call, move |answer| {
             let completed = {
                 let mut state = pending.borrow_mut();
                 state.0 -= 1;
@@ -129,7 +150,7 @@ pub fn subscribe(area: &'static str, handler: impl Fn(&str, Value) + 'static) {
         host::subscribe(module, move |event, payload| {
             match routes::host_event(module, event, payload) {
                 Some(HostEvent::Deliver(name, payload)) => deliver(name, payload),
-                Some(HostEvent::Refresh(call, name)) => send(call, move |answer| {
+                Some(HostEvent::Refresh(call, name)) => send(None, call, move |answer| {
                     if let Some(payload) = answer {
                         deliver(name, payload);
                     }

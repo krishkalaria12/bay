@@ -82,9 +82,10 @@ pub fn render(
                     .aria_label(title)
                     .tooltip(bay_widgets::tooltip(format!("Bay {}", pending.version)))
                     .on_mouse_down(gpui::MouseButton::Left, |_, _, cx| cx.stop_propagation())
-                    .on_click(move |_, _, cx| {
+                    .on_click(move |_, window, cx| {
                         if !downloading {
-                            updates::action(Action::InstallPending, cx);
+                            let parent = bay_platform::services::ServiceParent::from_window(window);
+                            updates::action(Action::InstallPending, parent, cx);
                         }
                     })
                     .child(glyph)

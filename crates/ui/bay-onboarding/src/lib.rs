@@ -329,6 +329,7 @@ struct OnboardingView {
     handoff: handoff::Handoff,
     /// The steps' own choices while they show.
     steps: steps::StepState,
+    default_request: Option<gpui::Task<()>>,
     intro: Option<intro::Intro>,
     card_progress: std::rc::Rc<std::cell::Cell<f32>>,
     presence_progress: std::rc::Rc<std::cell::Cell<f32>>,
@@ -359,6 +360,7 @@ impl OnboardingView {
             refocus: false,
             handoff,
             steps,
+            default_request: None,
             intro,
             card_progress: Default::default(),
             presence_progress: Default::default(),
@@ -387,6 +389,8 @@ impl OnboardingView {
 
     fn go(&mut self, step: Step, cx: &mut Context<Self>) {
         self.finish_intro(cx);
+        self.default_request = None;
+        self.handoff.cancel_drop();
         self.state.step = step;
         self.refocus = true;
         self.steps = steps::StepState::new(self.host.store(cx), &self.state, self.host.sharing());
@@ -439,6 +443,8 @@ impl OnboardingView {
         if self.state.leaving {
             return;
         }
+        self.default_request = None;
+        self.handoff.cancel_drop();
         save(
             self.host.data_dir(),
             serde_json::json!({"completedAt": now()}),

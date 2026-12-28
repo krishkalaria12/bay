@@ -5,9 +5,6 @@ use serde_json::{Map, Value, json};
 
 use super::{optional_text, text};
 
-/// Where card numbers are kept (CARD_STORE, macOS).
-pub const CARD_STORE: &str = "your macOS Keychain";
-
 /// A saved address (SavedAddress).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Address {

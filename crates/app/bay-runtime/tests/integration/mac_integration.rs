@@ -63,6 +63,33 @@ fn script_state_uses_visible_order_and_custom_titles() {
 }
 
 #[test]
+fn scripted_indices_match_the_list_with_another_spaces_essential() {
+    let mut b = browser();
+    let home = b.settings.default_space_id().to_owned();
+    let work = b.create_space("Work", None, None, None, Some(&home));
+    let wid = b.create_window(CreateWindow {
+        url: Some("https://mail.example/".into()),
+        ..Default::default()
+    });
+    let mail = b.active_tab_id(&wid, None).unwrap();
+    b.pin_tabs(std::slice::from_ref(&mail), true);
+    b.switch_space(&wid, &work);
+    b.new_tab(&wid, NewTab::default()).unwrap();
+    let state = mac::script_state(&b);
+    let first = state["windows"][0]["tabs"][0]["id"].as_str().unwrap();
+    assert_ne!(first, mail);
+    mac::run(
+        &mut b,
+        Command::SetActiveTabIndex {
+            window_id: wid.clone(),
+            index: 1,
+        },
+    )
+    .unwrap();
+    assert_eq!(b.active_tab_id_ref(&wid, None), Some(first));
+}
+
+#[test]
 fn scripting_rejects_missing_targets_and_invalid_one_based_indices() {
     let mut b = browser();
     let wid = b.create_window(CreateWindow::default());

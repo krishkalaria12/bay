@@ -152,7 +152,7 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
         let above = at.is_some_and(|i| i > 0) && !t.pinned_page();
         let below = at.is_some_and(|i| i + 1 < list.len()) && !t.pinned_page();
         let others = list.iter().any(|id| **id != t.id);
-        let spaces: Vec<MenuItem> = b
+        let mut spaces: Vec<MenuItem> = b
             .space_order
             .iter()
             .filter_map(|id| b.spaces.get(id))
@@ -162,6 +162,8 @@ pub fn tab_menu(shell: &Entity<Shell>, window_id: &str, tab_id: &str, cx: &mut A
                     .enabled(s.id != t.space_id)
             })
             .collect();
+        spaces.push(MenuItem::separator());
+        spaces.push(item("space:new", "New Space…", "plus"));
         let groups: Vec<MenuItem> = b
             .groups
             .values()
@@ -648,7 +650,6 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         item("pinRows", &format!("Pin {count} Tabs"), "pin"),
         item("split", "Open in Split View", "rectangle.split.2x1")
             .enabled((2..=bay_state::store::MAX_SPLIT_PANES).contains(&count)),
-        item("window", "Move to New Window", "macwindow.on.rectangle"),
         item("copy", "Copy URLs", "link"),
         MenuItem::separator(),
         item(
@@ -658,6 +659,10 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         ),
     ];
     if !private {
+        items.insert(
+            3,
+            item("window", "Move to New Window", "macwindow.on.rectangle"),
+        );
         items.insert(5, item("share", "Share Items…", "square.and.arrow.up"));
     }
     let spaces: Vec<Option<String>> = ids.iter().map(|id| tab_space(shell, id, cx)).collect();

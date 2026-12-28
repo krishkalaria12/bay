@@ -20,6 +20,7 @@ bay-runtime.workspace = true
 bay-state.workspace = true
 bay-theme.workspace = true
 bay-widgets.workspace = true
+dirs = "6"
 futures = "0.3"
 # Pin `default` on futures-channel/core/util (pure aliases for `std`+`async-await` already enabled by `futures`) so
 # single-crate `-p bay-app` builds match `--workspace` feature unification and never recompile `gpui` + all UI crates.

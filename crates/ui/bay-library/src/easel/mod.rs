@@ -722,6 +722,9 @@ impl EaselPage {
 
     /// Share PNG…: the picture in the share sheet, under the Easel's name (writeEaselPNG with share).
     fn share_png(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        if !bay_platform::capabilities::CURRENT.share_sheet {
+            return self.export_png(window, cx);
+        }
         self.editor.commit_text();
         self.sync(window, cx);
         match files::share_png(&self.editor.document, window) {
@@ -1100,15 +1103,16 @@ impl EaselPage {
         let item = self.single_selected()?;
         let source = item.source.as_ref()?;
         let url = source.url.clone();
-        let live = source.clip.is_some().then(|| {
-            let title = if is_live(item) {
-                "Pause Live Clip"
-            } else {
-                "Make Live"
-            };
-            Button::new("easel-live", title, r)
-                .on_click(cx.listener(|this, _, _, cx| this.toggle_live(cx)))
-        });
+        let live = (bay_platform::capabilities::CURRENT.capture_rendering && source.clip.is_some())
+            .then(|| {
+                let title = if is_live(item) {
+                    "Pause Live Clip"
+                } else {
+                    "Make Live"
+                };
+                Button::new("easel-live", title, r)
+                    .on_click(cx.listener(|this, _, _, cx| this.toggle_live(cx)))
+            });
         let buttons = div()
             .p(px(space::TIGHT))
             .flex()

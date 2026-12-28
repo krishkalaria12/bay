@@ -18,9 +18,12 @@ pub fn move_tab_to_space(tab: &str, space: &str, window: &str, cx: &mut App) {
         let b = &shell.read(cx).store;
         let Some(source) = b.tabs.get(&tab).map(|t| t.space_id.clone()) else { return };
         if source == space || bay_state::store::is_incognito_space(&source)
-            || !b.spaces.contains_key(&space)
             || b.windows.get(&window).is_none_or(|w| w.incognito)
         { return; }
+        if space == "new" {
+            return crate::space_panel_host::open_for_tab(&shell, &window, tab, cx);
+        }
+        if !b.spaces.contains_key(&space) { return; }
         let warn = warn_before_space_move(b);
         let target_window = window.clone();
         let run = move |confirmed, suppressed, cx: &mut App| {

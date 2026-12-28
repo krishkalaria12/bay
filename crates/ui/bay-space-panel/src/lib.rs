@@ -80,7 +80,7 @@ pub struct SpacePanel {
     /// The space edited, or None for a new one.
     space: Option<String>,
     step: Step,
-    take: bool,
+    take: Option<String>,
     name: Entity<TextInput>,
     icon: String,
     picking_icon: bool,
@@ -175,7 +175,7 @@ impl SpacePanel {
             window_id,
             space,
             step,
-            take: false,
+            take: None,
             name,
             icon,
             picking_icon: false,
@@ -191,6 +191,12 @@ impl SpacePanel {
             closing: false,
             bounds: Default::default(),
         }
+    }
+
+    /// Move to Space starts with the chosen tab, which may not be the active one.
+    pub fn take_tab(&mut self, tab: String, window: &mut Window, cx: &mut Context<Self>) {
+        self.take = Some(tab);
+        self.go(Step::Name, window, cx);
     }
 
     pub fn pick_icon(&mut self, cx: &mut Context<Self>) {
@@ -274,21 +280,18 @@ impl SpacePanel {
             self.typed_name(cx),
             self.icon.clone(),
             self.look.clone(),
-            self.take,
+            self.take.clone(),
             self.shared,
             self.window_id.clone(),
         );
         let mut transfer = None;
         self.host.edit(cx, |b| {
             let from = b.windows.get(&w).map(|win| win.space_id.clone());
-            let tab = take
-                .then(|| b.active_tab_id(&w, None))
-                .flatten()
-                .filter(|t| {
-                    b.tabs
-                        .get(t)
-                        .is_some_and(|t| !t.url.is_empty() && !t.pinned && !t.pinned_page())
-                });
+            let tab = take.filter(|id| {
+                b.tabs
+                    .get(id)
+                    .is_some_and(|t| t.window_id == w && from.as_ref() == Some(&t.space_id))
+            });
             let id = b.create_space(
                 &name,
                 Some(&look.color),
@@ -501,9 +504,12 @@ impl SpacePanel {
                 cx.notify();
             }),
         );
-        let count = self.space.as_ref().map_or(usize::from(self.take), |space| {
-            self.host.store(cx).space_tab_ids(space).len()
-        });
+        let count = self
+            .space
+            .as_ref()
+            .map_or(usize::from(self.take.is_some()), |space| {
+                self.host.store(cx).space_tab_ids(space).len()
+            });
         let tabs = tab_count(count);
         well(r)
             .p(px(space::ROW))
@@ -795,13 +801,13 @@ impl SpacePanel {
             b.active_tab_id(&self.window_id, None)
                 .and_then(|id| b.tabs.get(&id))
                 .filter(|t| !t.url.is_empty() && !t.pinned && !t.pinned_page())
-                .map(bay_runtime::library::lists::tab_title)
+                .map(|t| (t.id.clone(), bay_runtime::library::lists::tab_title(t)))
         };
         let choice = |id: &'static str,
                       symbol: &'static str,
                       title: &'static str,
                       detail: String,
-                      take: bool| {
+                      take: Option<String>| {
             let detail = div().line_clamp(2).child(SharedString::from(detail));
             let row = Row::new(title, r)
                 .icon(icon_tile(r, symbol))
@@ -810,7 +816,7 @@ impl SpacePanel {
                 .on_click(
                     id,
                     cx.listener(move |this, _, window, cx| {
-                        this.take = take;
+                        this.take = take.clone();
                         this.go(Step::Name, window, cx);
                     }),
                 );
@@ -821,10 +827,17 @@ impl SpacePanel {
             "plus",
             "Empty space",
             "With no tabs".to_owned(),
-            false,
+            None,
         );
-        let take =
-            tab.map(|title| choice("space-take", "arrow.up.right", "Take this tab", title, true));
+        let take = tab.map(|(id, title)| {
+            choice(
+                "space-take",
+                "arrow.up.right",
+                "Take this tab",
+                title,
+                Some(id),
+            )
+        });
         group(r, [empty].into_iter().chain(take)).into_any_element()
     }
 

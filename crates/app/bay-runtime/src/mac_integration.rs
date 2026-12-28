@@ -230,10 +230,12 @@ pub fn run(b: &mut Browser, command: Command) -> Result<Action, &'static str> {
         }
         C::SetActiveTabIndex { window_id, index } => {
             window(b, &window_id)?;
-            if index == 0 || index > b.view_tab_ids(&window_id, None).len() {
-                return Err("There’s no tab at that index.");
-            }
-            b.activate_index(&window_id, (index - 1) as isize);
+            let tabs = b.view_tab_ids(&window_id, None);
+            let id = index
+                .checked_sub(1)
+                .and_then(|i| tabs.get(i))
+                .ok_or("There’s no tab at that index.")?;
+            b.activate(id, Some(&window_id));
             Done(json!({}))
         }
         C::FocusProfile { profile_id } => {

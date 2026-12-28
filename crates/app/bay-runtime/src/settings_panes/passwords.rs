@@ -238,9 +238,13 @@ impl<P: From<String> + Deref<Target = String>> Secret<P> {
     }
 }
 
-/// Where saved passwords live and what holds their key (PASSWORD_STORAGE, macOS).
-pub const STORAGE: &str =
-    "Saved on this Mac, separately for each space, and encrypted with a key in your Keychain.";
+/// Where saved passwords live and what protects their key.
+pub fn storage() -> String {
+    format!(
+        "Saved on this computer and encrypted with a key protected by {}.",
+        super::DATA_PROTECTION
+    )
+}
 
 /// A saved login, by site and username (SavedPassword).
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -309,8 +313,7 @@ pub fn shared_note(names: &[String]) -> Option<String> {
         [first, rest @ ..] => format!("{first} and {} others", rest.len()),
     };
     Some(format!(
-        "Also applies to {others}, which {} this space’s website data.",
-        if names.len() == 1 { "shares" } else { "share" }
+        "This space shares saved passwords and website data with {others}."
     ))
 }
 
@@ -418,10 +421,15 @@ pub fn apps_note(in_applications: bool) -> String {
 
 /// What an export says (exportCsv): saved, or why not; nothing when cancelled.
 pub fn export_status(answer: &Value, path: Option<&str>) -> String {
-    let folder = path.and_then(|p| p.rsplit('/').nth(1)).unwrap_or_default();
+    let folder = path
+        .and_then(|p| std::path::Path::new(p).parent())
+        .and_then(std::path::Path::file_name)
+        .and_then(std::ffi::OsStr::to_str);
     match answer.get("status").and_then(Value::as_str) {
         Some("succeeded") => {
-            format!("Saved to “{folder}”. Delete the file once you’re done with it.")
+            let saved =
+                folder.map_or_else(|| "Saved".to_owned(), |name| format!("Saved to “{name}”"));
+            format!("{saved}. Delete the file once you’re done with it.")
         }
         Some("writeFailed") => "Couldn’t write the file. Try another folder.".to_owned(),
         Some("inProgress") => "An export is already running.".to_owned(),
@@ -614,6 +622,20 @@ mod tests {
 
     #[test]
     fn export_and_import() {
+        #[cfg(windows)]
+        assert!(
+            export_status(
+                &json!({"status": "succeeded"}),
+                Some(r"C:\Users\Ada\Downloads\Bay Passwords.csv")
+            )
+            .contains("“Downloads”")
+        );
+        assert!(!export_status(&json!({"status": "succeeded"}), None).contains("“”"));
+        assert!(
+            shared_note(&["Work".into()])
+                .unwrap()
+                .contains("saved passwords")
+        );
         assert_eq!(
             export_status(
                 &json!({"status": "succeeded"}),

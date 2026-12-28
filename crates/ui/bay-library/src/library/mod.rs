@@ -303,13 +303,6 @@ pub(crate) fn remove_easel(host: &Host, window_id: &str, id: &str, cx: &mut App)
     );
 }
 
-/// Where a copy saved to Downloads goes: `BAY_DOWNLOADS_DIR`, else ~/Downloads.
-pub(crate) fn downloads_dir() -> Option<PathBuf> {
-    std::env::var_os("BAY_DOWNLOADS_DIR")
-        .map(PathBuf::from)
-        .or_else(|| std::env::var_os("HOME").map(|h| Path::new(&h).join("Downloads")))
-}
-
 /// A name in the folder no file has yet: "Name.png", else "Name 2.png", …
 pub fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
     bay_runtime::library::actions::available_path(dir, name, ext, Path::exists)
@@ -317,7 +310,8 @@ pub fn free_path(dir: &Path, name: &str, ext: &str) -> PathBuf {
 
 /// A copy of the image in Downloads (saveCaptureImage).
 fn save_to_downloads(media: &LibraryMedia) -> Result<(), String> {
-    let dir = downloads_dir().ok_or("The image couldn’t be saved to Downloads.")?;
+    let dir =
+        bay_platform::files::downloads_dir().ok_or("The image couldn’t be saved to Downloads.")?;
     let ext = Path::new(&media.path)
         .extension()
         .and_then(|e| e.to_str())
@@ -901,7 +895,7 @@ pub fn export_pinned(host: &Host, window: &str, space: &str, choice: &str, cx: &
             if json { "json" } else { "html" },
         )
     };
-    let answer = bay_platform::services::answer(
+    let answer = bay_platform::services::ServiceParent::capture(cx, Some(window)).answer(
         "sharing.saveText",
         serde_json::json!({"name":format!("{}.{}", name.replace(['/', ':'], "-"), ext), "text":text}),
     );

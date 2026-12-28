@@ -117,19 +117,24 @@ pub fn source_info(id: &str) -> SourceInfo {
         })
 }
 
+/// Public feeds never use credentials, even when an account exists for another source.
+pub fn requires_account(source: &str) -> bool {
+    source != "feed"
+}
+
 /// What a fetch reaches: the network, the account and its secret.
 pub struct SourceEnv<'a> {
     pub http: &'a dyn Http,
     pub endpoints: &'a Endpoints,
     /// The account's secret (Google Drive's: its access token, refreshed), None when it has none.
-    pub secret: Option<String>,
+    pub secret: Result<Option<String>, LiveError>,
     pub accounts: &'a BTreeMap<String, LiveAccount>,
     pub config: &'a LiveConfig,
 }
 
 impl SourceEnv<'_> {
     fn secret(&self, source: &str) -> Result<String, LiveError> {
-        self.secret.clone().ok_or_else(|| {
+        self.secret.clone()?.ok_or_else(|| {
             let kind = if self.accounts.contains_key(source) {
                 LiveErrorKind::SignedOut
             } else {
@@ -684,7 +689,7 @@ pub(crate) mod tests {
         let env = SourceEnv {
             http: mock,
             endpoints: &endpoints,
-            secret: Some(secret.into()),
+            secret: Ok(Some(secret.into())),
             accounts: &accounts,
             config: &config,
         };
@@ -740,6 +745,26 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn drive_renewal_failure_keeps_the_network_error() {
+        let mock = Mock::new();
+        let env = SourceEnv {
+            http: &mock,
+            endpoints: &Endpoints::default(),
+            secret: Err(LiveError::new(LiveErrorKind::Network, "Offline")),
+            accounts: &[("gdrive".into(), account("ada"))].into(),
+            config: &LiveConfig::default(),
+        };
+        let err = block_on(fetch(
+            "gdrive",
+            &folder(FolderKind::Documents, &["gdrive"]),
+            &env,
+        ))
+        .unwrap_err();
+        assert_eq!(err.kind, LiveErrorKind::Network);
+        assert!(mock.asked.borrow().is_empty());
+    }
+
+    #[test]
     fn a_source_without_a_secret_says_how_to_connect() {
         let endpoints = Endpoints::default();
         let accounts = BTreeMap::new();
@@ -748,7 +773,7 @@ pub(crate) mod tests {
         let env = SourceEnv {
             http: &mock,
             endpoints: &endpoints,
-            secret: None,
+            secret: Ok(None),
             accounts: &accounts,
             config: &config,
         };
@@ -772,7 +797,7 @@ pub(crate) mod tests {
         let env = SourceEnv {
             http: &mock,
             endpoints: &endpoints,
-            secret: Some("mock-token".into()),
+            secret: Ok(Some("mock-token".into())),
             accounts: &accounts,
             config: &config,
         };

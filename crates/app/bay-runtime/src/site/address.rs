@@ -2,6 +2,7 @@
 //! address under the pointer or with Show Full URL, else a file's title; Bay's own pages go by their names. And how
 //! many of the field's buttons leave the address room to read.
 
+use bay_core::input::app_urls::app_url_origin;
 use bay_core::input::idn::display_host;
 use bay_core::input::url::{parse_url, url_for_display};
 use bay_core::js::decode_uri_component;
@@ -52,11 +53,10 @@ pub fn buttons_that_fit(width: f32, taken: f32, button: f32, count: usize) -> us
     ((room / button) as usize).min(count)
 }
 
-/// The site's name in `full`, the address as shown: a Chromium page's keeps its scheme ("bay://version").
-fn site_name(url: &str, full: &str) -> String {
-    if let Some((scheme, rest)) = full.split_once("://") {
-        let page = rest.split(['/', '?', '#']).next().unwrap_or(rest);
-        return format!("{scheme}://{page}");
+/// A Chromium page keeps its scheme ("bay://version").
+fn site_name(url: &str) -> String {
+    if let Some(origin) = app_url_origin(url) {
+        return origin;
     }
     let Some(parsed) = parse_url(url) else {
         return url.to_owned();
@@ -95,7 +95,7 @@ pub fn address(url: &str, title: &str, show_full: bool) -> Address {
         };
     }
     let full = url_for_display(url);
-    let host = site_name(url, &full);
+    let host = site_name(url);
     let path = full.strip_prefix(&host).unwrap_or(&full).to_owned();
     let web = matches!(
         parse_url(url).map(|u| u.scheme).as_deref(),
@@ -150,6 +150,14 @@ mod tests {
 
     #[test]
     fn a_web_page_is_its_site_until_the_pointer_or_the_setting_asks() {
+        assert_eq!(
+            parts(
+                "https://example.com/?next=https://other.test/path",
+                "",
+                false
+            ),
+            owned("example.com", "", "/?next=https://other.test/path")
+        );
         let url = "https://www.example.com/a/b?c=1";
         assert_eq!(
             parts(url, "Title", false),
