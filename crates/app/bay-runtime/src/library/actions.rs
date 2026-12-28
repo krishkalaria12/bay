@@ -128,11 +128,8 @@ pub fn show_tab(b: &mut Browser, window_id: &str, tab_id: &str) {
 
 #[cfg(test)]
 mod tests {
-    use std::cell::Cell;
-
-    use bay_state::store::{Clock, CreateWindow};
-
     use super::*;
+    use crate::media::state::tests::browser;
 
     #[test]
     fn exported_names_stay_in_the_directory_and_skip_taken_numbers() {
@@ -146,18 +143,6 @@ mod tests {
                 || p == dir.join("Image 2.html")),
             dir.join("Image 3.html")
         );
-    }
-
-    fn browser() -> (Browser, String) {
-        let mut b = Browser::with_clock(
-            bay_state::store::resolve_typed,
-            Clock::Manual(Cell::new(1_764_000_000_000.0)),
-        );
-        let w = b.create_window(CreateWindow {
-            url: Some("https://keep.example/".into()),
-            ..Default::default()
-        });
-        (b, w)
     }
 
     fn shown(b: &Browser, w: &str) -> String {

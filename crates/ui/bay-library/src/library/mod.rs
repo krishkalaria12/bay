@@ -14,6 +14,7 @@ mod sidebar;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
+use bay_platform::data_dir;
 use bay_runtime::library::boosts::BoostsDoc;
 use bay_runtime::library::doc::{CaptureSource, LibraryMedia};
 use bay_runtime::library::import::{add_or_discard, copy_images, media_of};
@@ -56,10 +57,6 @@ pub struct LibraryState {
 }
 
 impl Global for LibraryState {}
-
-fn data_dir() -> Option<DataDir> {
-    bay_platform::data_dir()
-}
 
 /// Reads the documents the first time the Library shows (startLibrary).
 pub fn start(cx: &mut App) {

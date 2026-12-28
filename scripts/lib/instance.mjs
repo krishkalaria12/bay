@@ -2,7 +2,7 @@
 // launch, find our own pid, ask its dev harness, evaluate in its pages (DevTools), quit. One copy of what eleven
 // scripts each did their own way.
 //
-//   import { launch, attach, session, reporter } from "<repo>/scripts/lib/instance.mjs";
+//   import { launch, attach, session } from "<repo>/scripts/lib/instance.mjs";
 //   const app = await launch("target/gpui/Bay GPUI.app", { data: "/tmp/…/data" });
 //   await app.eval('{"get":"windows"}');                                // the GPUI dev harness
 //   const page = await app.page("127.0.0.1:8080/a");                       // DevTools, one socket per page
@@ -19,7 +19,7 @@
 // `node scripts/lib/instance.mjs --self-test` checks the ownership rules.
 import assert from "node:assert/strict";
 import { execFileSync, spawn, spawnSync } from "node:child_process";
-import { appendFileSync, closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer, request as httpRequest } from "node:http";
 import { createServer as createNetServer } from "node:net";
 import { dirname, isAbsolute, join, resolve } from "node:path";
@@ -807,115 +807,6 @@ export function attach(dir) {
   if (!instance.stillOwned()) throw Object.assign(new Error(`the instance in ${dirname(file)} (pid ${instance.pid}) has gone`), { gone: true, instance });
 
   return instance;
-}
-
-// MARK: Output
-
-/**
- * Quiet output: one line per check (`PASS name 120ms`), everything else to a log file. A failure prints its error and
- * the first lines it logged, then the log's path; summary() ends the run with the counts and the path. VERBOSE=1
- * echoes the log too.
- */
-export function reporter(logFile, { name = "run" } = {}) {
-  mkdirSync(dirname(resolve(logFile)), { recursive: true });
-  writeFileSync(logFile, `# ${name} ${new Date().toISOString()}\n`);
-  const results = [];
-  const started = Date.now();
-  let section = [];
-
-  const write = (line) => {
-    appendFileSync(logFile, `${line}\n`);
-    section.push(line);
-
-    if (process.env.VERBOSE) console.log(line);
-  };
-
-  const text = (a) => (isString(a) ? a : a instanceof Error ? (a.stack ?? a.message) : JSON.stringify(a));
-
-  const r = {
-    results,
-    logFile,
-    /** Lines for the log file only. */
-    log: (...a) => write(a.map(text).join(" ")),
-    /** A line for the terminal too (and the log). */
-    say: (...a) => {
-      const line = a.map(text).join(" ");
-      appendFileSync(logFile, `${line}\n`);
-      console.log(line);
-    },
-    /**
-     * Records a check's outcome: `error` null for a pass, `skip` a reason it didn't run, `ms` its time (left out of
-     * the line when not given). The lines logged since the last record go under a failure.
-     * @param {string} checkName
-     * @param {{ms?: number, error?: unknown, evidence?: unknown, skip?: string}} [options]
-     */
-    record(checkName, { ms, error = null, evidence, skip } = {}) {
-      const failure = isRecord(error) ? (error.message ?? error) : error;
-      const status = skip ? "SKIP" : error ? "FAIL" : "PASS";
-      const time = skip ? ` (${skip})` : ms !== undefined ? ` ${ms}ms` : "";
-      const logged = section;
-      section = [];
-      results.push({ name: checkName, ok: !error, skipped: !!skip, ms, error: error ? String(failure) : undefined, evidence });
-      appendFileSync(logFile, `${status} ${checkName}${time}${evidence !== undefined ? ` ${text(evidence)}` : ""}${error ? `: ${text(error)}` : ""}\n`);
-
-      if (!error) {
-        console.log(`${status} ${checkName}${time}`);
-
-        return;
-      }
-
-      const message = String(failure).split("\n");
-      const detail = [...message.slice(1), ...logged].filter((l) => l.trim()).slice(0, 19);
-      console.log(`FAIL ${checkName}${time}: ${message[0].slice(0, 400)}`);
-
-      for (const l of detail) console.log(`  ${l.slice(0, 300)}`);
-      console.log(`  (log: ${logFile})`);
-    },
-    /** Runs one check: fn's return value is its evidence (logged), a throw its failure.
-     * @param {string} checkName
-     * @param {() => unknown} fn
-     * @param {{onFail?: (error: unknown) => unknown}} [options]
-     */
-    async check(checkName, fn, { onFail } = {}) {
-      section = [];
-      appendFileSync(logFile, `\n## ${checkName}\n`);
-      const t0 = Date.now();
-
-      try {
-        const evidence = await fn();
-        r.record(checkName, { ms: Date.now() - t0, evidence });
-
-        return true;
-      } catch (error) {
-        if (onFail)
-          try {
-            await onFail(error);
-          } catch {}
-
-        r.record(checkName, { ms: Date.now() - t0, error });
-
-        return false;
-      }
-    },
-    get failed() {
-      return results.filter((x) => !x.ok);
-    },
-    summary() {
-      const ran = results.filter((x) => !x.skipped);
-      const failed = ran.filter((x) => !x.ok);
-
-      const line =
-        `${ran.length - failed.length}/${ran.length} passed in ${((Date.now() - started) / 1000).toFixed(1)} s` +
-        `${failed.length ? `; failed: ${failed.map((x) => x.name).join(", ")}` : ""}. Log: ${logFile}`;
-
-      appendFileSync(logFile, `\n${line}\n`);
-      console.log(line);
-
-      return !failed.length;
-    },
-  };
-
-  return r;
 }
 
 // MARK: Self-test and the proxy

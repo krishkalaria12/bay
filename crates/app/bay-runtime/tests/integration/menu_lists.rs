@@ -1,23 +1,9 @@
 //! The menu bar's lists (lib/shellBridge.ts, components/sidebar/sidebarCommands.ts).
 
-use std::cell::Cell;
-
 use bay_runtime::menu_lists::{bookmark_menus, recently_closed};
-use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow, NewTab};
+use bay_state::store::NewTab;
 
-fn browser() -> (Browser, String, String) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
-    let w = b.create_window(CreateWindow {
-        url: Some("https://keep.example/".into()),
-        ..Default::default()
-    });
-    let space = b.windows[&w].space_id.clone();
-    (b, w, space)
-}
+use super::library::browser;
 
 #[test]
 fn recently_closed_lists_tabs_newest_first() {

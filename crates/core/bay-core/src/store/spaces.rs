@@ -132,13 +132,7 @@ mod tests {
     use crate::store::Action;
     use crate::store::PinKind;
     use crate::store::model::{PERSONAL_SPACE_ID as HOME, create_tab, space_emoji};
-    use std::sync::Arc;
-
-    fn open() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
-        (dir, store)
-    }
+    use crate::store::test_store as open;
 
     fn create(store: &BrowserStore, id: &str) -> bool {
         store.dispatch(Action::CreateSpace {

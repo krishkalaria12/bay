@@ -266,21 +266,7 @@ impl Session {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bay_state::store::{CreateWindow, NewTab, resolve_typed};
-
-    fn browser(url: &str) -> (Browser, String, String) {
-        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
-        let w = b.create_window(CreateWindow::default());
-        b.new_tab(
-            &w,
-            NewTab {
-                url: Some(url.into()),
-                ..Default::default()
-            },
-        );
-        let tab = b.active_tab_id(&w, None).expect("a tab");
-        (b, w, tab)
-    }
+    use crate::bookmarks_bar::tests::browser;
 
     fn turn(b: &mut Browser, site: &str, on: bool) {
         let patch = sites_patch(&b.settings, site, on);

@@ -3,8 +3,8 @@
 use crate::support;
 
 use bay_state::Browser;
-use bay_state::store::{CreateWindow, NewTab, Tally};
-use support::browser;
+use bay_state::store::{CreateWindow, Tally};
+use support::{browser, open};
 
 fn tally(tabs: usize, windows: usize, spaces: usize) -> Tally {
     Tally {
@@ -12,17 +12,6 @@ fn tally(tabs: usize, windows: usize, spaces: usize) -> Tally {
         windows,
         spaces,
     }
-}
-
-fn open(b: &mut Browser, window: &str, url: &str) -> String {
-    b.new_tab(
-        window,
-        NewTab {
-            url: Some(url.into()),
-            ..Default::default()
-        },
-    )
-    .unwrap()
 }
 
 /// A window on one page.

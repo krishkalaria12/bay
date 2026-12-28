@@ -245,7 +245,7 @@ fn ask(
 ) {
     let (tx, rx) = futures::channel::oneshot::channel::<Value>();
     shell.update(cx, |shell, _| {
-        shell.engine.call(name, profile, args, move |answer| {
+        shell.engine.send(name, profile, args, move |answer| {
             let _ = tx.send(answer);
         })
     });

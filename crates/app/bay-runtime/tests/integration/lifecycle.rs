@@ -1,20 +1,15 @@
 //! lib/tabLifecycle.ts's policy: which tabs sleep, and which reopen at launch.
 
-use std::cell::Cell;
-
 use bay_runtime::lifecycle::{Lifecycle, Pressure, System, keep_alive_reason, sleep_allowed};
 use bay_runtime::media::{MediaAccess, MediaState, PipKind};
 use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow, NewTab};
+use bay_state::store::{CreateWindow, NewTab};
 
 const GB: u64 = 1 << 30;
 const HOUR: f64 = 60. * 60_000.;
 
 fn setup() -> (Browser, String, Vec<String>) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+    let mut b = super::browser();
     let w = b.create_window(CreateWindow {
         url: Some("https://shown.com".into()),
         ..Default::default()

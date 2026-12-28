@@ -163,7 +163,6 @@ function page({ native = true, releaseByDefault = false, webkit = false } = {}) 
     messages,
     leave,
     location,
-    target,
     outcomes: () => messages.map((m) => m.outcome),
     phases: () => messages.map((m) => m.phase),
     deferred: () => defer,
@@ -281,7 +280,8 @@ test("a rejected request cannot loop or re-arm for the same source", async () =>
   assert.deepEqual(p.outcomes(), ["denied", "denied"]);
 });
 
-test("stopping a pending observer returns its own late window and disconnects", async () => {
+// A page whose video asked for picture in picture and still waits for the answer.
+async function pendingRequest() {
   const p = page();
   let resolve;
   p.video.requestPictureInPicture = () =>
@@ -291,6 +291,11 @@ test("stopping a pending observer returns its own late window and disconnects", 
   p.ratio(1);
   p.ratio(0);
   await p.tick(300);
+  return { p, resolve };
+}
+
+test("stopping a pending observer returns its own late window and disconnects", async () => {
+  const { p, resolve } = await pendingRequest();
   p.install(false, false);
   p.document.pictureInPictureElement = p.video;
   resolve();
@@ -425,15 +430,7 @@ test("a cached page is inert until the host supplies a new document epoch", asyn
 });
 
 test("a manual replacement while the request is settling is not claimed", async () => {
-  const p = page();
-  let resolve;
-  p.video.requestPictureInPicture = () =>
-    new Promise((done) => {
-      resolve = done;
-    });
-  p.ratio(1);
-  p.ratio(0);
-  await p.tick(300);
+  const { p, resolve } = await pendingRequest();
   p.leave();
   p.document.pictureInPictureElement = p.video;
   resolve();

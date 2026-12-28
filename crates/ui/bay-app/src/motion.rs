@@ -1,4 +1,4 @@
-//! The app's motion: the trackpad's taps, tab tear-off, and what each window animates on its own.
+//! The app's motion: tab tear-off, and what each window animates on its own.
 
 use bay_runtime::library::lists::{fits_sidebar, public_window};
 use bay_runtime::space_switcher::Swipe;
@@ -9,11 +9,6 @@ pub use tear_off::{describe, dev};
 pub use tear_off::{end_drag, grow_window, prepare_drag};
 
 pub use bay_widgets::clock::now;
-
-/// A trackpad tap: "alignment" (a detent), "levelChange" (a threshold) or "generic".
-pub fn haptic(pattern: &str) {
-    crate::platform::desktop::haptic(pattern);
-}
 
 /// What a browser window animates on its own: the spaces' pager and a download's flight to the Library button.
 pub struct WindowMotion {

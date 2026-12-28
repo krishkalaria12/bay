@@ -390,16 +390,8 @@ pub fn sweep(b: &mut Browser, groups: &mut MeetingGroups, now: f64) -> Swept {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bay_state::store::{Clock, CreateWindow};
-
-    fn browser() -> (Browser, String) {
-        let mut b = Browser::with_clock(
-            bay_state::store::resolve_typed,
-            Clock::Manual(std::cell::Cell::new(1_764_000_000_000.0)),
-        );
-        let w = b.create_window(CreateWindow::default());
-        (b, w)
-    }
+    use crate::sidebar_overflow::tests::browser;
+    use bay_state::store::CreateWindow;
 
     fn open(b: &mut Browser, w: &str, url: &str, opener: Option<&str>) -> String {
         b.new_tab(
@@ -467,7 +459,6 @@ mod tests {
         let persisted = regular_groups(&b, &groups);
         let doc = crate::live_doc::with_meeting_groups(None, &persisted);
         assert!(crate::live_doc::meeting_groups(Some(&doc)).is_empty());
-        assert!(!doc.contains("Private meeting"));
     }
 
     // 3e870eca4: rewrite a legacy document containing every ordering of

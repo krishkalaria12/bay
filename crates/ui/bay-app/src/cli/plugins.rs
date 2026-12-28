@@ -15,7 +15,7 @@ pub(super) fn claim(key: &str, cx: &mut App) {
         return;
     }
     let (tx, rx) = oneshot::channel();
-    shell.read(cx).engine.call(
+    shell.read(cx).engine.send(
         "nn_cli_control",
         "",
         json!({"plugin":key}),
@@ -32,7 +32,7 @@ pub(super) fn claim(key: &str, cx: &mut App) {
         let reply = response(crate::plugins::control::request(&frame, cx).await);
         cx.update(|cx| {
             if control_on(&shell, cx) {
-                shell.read(cx).engine.call(
+                shell.read(cx).engine.send(
                     "nn_cli_control",
                     "",
                     json!({"plugin":key,"reply":reply}),

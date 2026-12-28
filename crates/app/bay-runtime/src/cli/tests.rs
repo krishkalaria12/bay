@@ -1,4 +1,4 @@
-//! The bay command's side against the store and a stand-in engine (components/cli's tests).
+//! The bay command's side against the store and a stand-in engine.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -45,8 +45,6 @@ fn run<T>(future: impl Future<Output = T>) -> T {
         Poll::Pending => panic!("the stand-in always answers at once"),
     }
 }
-
-// MARK: driverControl.test.mjs
 
 #[test]
 fn the_active_target_is_chromes_tab_id_once_its_chromium_page_exists() {
@@ -224,8 +222,6 @@ fn a_policy_that_stops_the_server_switches_the_setting_off() {
     assert_eq!(describe_control(control.server.as_ref()), "no engine");
 }
 
-// MARK: agentApprovals.test.mjs
-
 fn two_spaces(b: &mut Browser) -> String {
     b.create_space("Work", None, None, None, None)
 }
@@ -357,8 +353,6 @@ fn an_answer_without_its_fields_isnt_the_agents() {
     );
     assert_eq!(Agents::parse(&json!({ "error": "x" })), None);
 }
-
-// MARK: automationService.test.mjs
 
 struct StandIn {
     enabled: Cell<bool>,

@@ -37,8 +37,6 @@ fn lists(list: Vec<Extension>) -> Lists {
     Lists::from([(String::new(), list)])
 }
 
-// MARK: geometry.test.mjs
-
 // MARK: privateWindows.test.mjs
 
 #[test]

@@ -14,10 +14,10 @@ repository = "https://github.com/zed-industries/gpui"
 resolver = "2"
 
 [features]
-bench-support = ["gpui/bench-support", "dep:image"]
+bench-support = ["gpui/bench-support"]
 default = []
 font-kit = ["dep:font-kit"]
-test-support = ["gpui/test-support", "dep:image"]
+test-support = ["gpui/test-support"]
 
 [lib]
 name = "gpui_renderer_wgpu"
@@ -50,12 +50,6 @@ package = "gpui"
 [dependencies.gpui_util]
 version = "=0.3.0"
 package = "gpui_util"
-
-[dependencies.image]
-version = "0.25.1"
-features = ["bmp", "dds", "exr", "ff", "gif", "hdr", "ico", "jpeg", "png", "pnm", "qoi", "rayon", "tga", "tiff", "webp"]
-optional = true
-default-features = false
 
 [dependencies.itertools]
 version = "0.14.0"

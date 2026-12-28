@@ -171,10 +171,6 @@ impl EventBus {
         self.subs.clear();
     }
 
-    pub fn subscriber_count(&self) -> usize {
-        self.subs.len()
-    }
-
     pub fn is_empty(&self) -> bool {
         self.subs.is_empty()
     }

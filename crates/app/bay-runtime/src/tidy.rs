@@ -98,7 +98,6 @@ fn cleaned_name(b: &Browser, d: &Download) -> Option<TidyName> {
         page_url: url
             .or_else(|| d.tab_url.clone())
             .or_else(|| d.referrer.clone()),
-        mime_type: d.mime_type.clone(),
     })
 }
 

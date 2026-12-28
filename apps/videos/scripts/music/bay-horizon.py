@@ -515,7 +515,6 @@ def reverb(x, seconds=2.2, seed=3, bright=5200):
     return out
 
 # Everything but the drums breathes with the kick.
-duck = np.ones(len(drums.x))
 low = np.abs(lp(drums.x.mean(1), 110))
 follow = sosfilt(butter(1, 9, fs=SR, output="sos"), low)
 duck = 1 - 0.55 * np.clip(follow / (np.percentile(follow, 99.5) + 1e-9), 0, 1)

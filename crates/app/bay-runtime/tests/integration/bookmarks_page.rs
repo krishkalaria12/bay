@@ -1,6 +1,5 @@
 //! The Bookmarks page's logic (components/pages/BookmarksPage.tsx, bookmarks/FolderTree.tsx, bookmarks/actions.ts).
 
-use std::cell::Cell;
 use std::collections::HashSet;
 
 use bay_runtime::bookmarks_page::{
@@ -9,13 +8,10 @@ use bay_runtime::bookmarks_page::{
 };
 use bay_runtime::open::{FolderMode, open_folder};
 use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow};
+use bay_state::store::CreateWindow;
 
 fn browser() -> (Browser, String, String) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+    let mut b = super::browser();
     let w = b.create_window(CreateWindow::default());
     let space = b.windows[&w].space_id.clone();
     (b, w, space)
@@ -164,6 +160,16 @@ fn rows_dropped_lower_down_keep_their_order() {
         })
         .collect();
     let bar = b.bookmarks.roots[&space].bar.clone();
+    let titles = |b: &Browser| -> Vec<String> {
+        b.bookmarks
+            .folder_children(&bar)
+            .iter()
+            .map(|n| match n {
+                bay_state::store::BookmarkNode::Url { title, .. } => title.clone(),
+                _ => String::new(),
+            })
+            .collect()
+    };
     let moving = vec![list[0].clone(), list[1].clone()];
     apply_drop(
         &mut b,
@@ -174,16 +180,7 @@ fn rows_dropped_lower_down_keep_their_order() {
         &moving,
         &list,
     );
-    let titles: Vec<String> = b
-        .bookmarks
-        .folder_children(&bar)
-        .iter()
-        .map(|n| match n {
-            bay_state::store::BookmarkNode::Url { title, .. } => title.clone(),
-            _ => String::new(),
-        })
-        .collect();
-    assert_eq!(titles, ["C", "A", "B", "D"]);
+    assert_eq!(titles(&b), ["C", "A", "B", "D"]);
     // Up to the top, and to the end.
     let now: Vec<String> = b.bookmarks.nodes[&bar].children().to_vec();
     apply_drop(
@@ -205,16 +202,7 @@ fn rows_dropped_lower_down_keep_their_order() {
         &[now[0].clone()],
         &now,
     );
-    let titles: Vec<String> = b
-        .bookmarks
-        .folder_children(&bar)
-        .iter()
-        .map(|n| match n {
-            bay_state::store::BookmarkNode::Url { title, .. } => title.clone(),
-            _ => String::new(),
-        })
-        .collect();
-    assert_eq!(titles, ["D", "C", "A", "B"]);
+    assert_eq!(titles(&b), ["D", "C", "A", "B"]);
 }
 
 #[test]

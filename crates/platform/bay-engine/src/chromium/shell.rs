@@ -1,8 +1,6 @@
 //! Window handles, page leases and events for the Chromium GPUI host.
 use super::{defer, ffi, host, services};
-pub use crate::host::{
-    FileAction, LoginItem, WindowEvent, WindowEventKind, WindowFrame, WindowSize,
-};
+pub use crate::host::{FileAction, WindowEvent, WindowEventKind, WindowFrame, WindowSize};
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -1100,39 +1098,6 @@ fn ask(module: &str, method: &str, args: Value) -> Option<Value> {
         }
     }
 }
-pub fn confirm(
-    title: &str,
-    message: &str,
-    confirm: &str,
-    suppression: Option<&str>,
-) -> (bool, bool) {
-    let v = ask(
-        "BayShell",
-        "confirm",
-        json!([{ "title":title,"message":message,"confirm":confirm,"suppression":suppression}]),
-    )
-    .unwrap_or_default();
-    (
-        v.as_bool()
-            .unwrap_or_else(|| v["confirmed"].as_bool().unwrap_or(false)),
-        v["suppressed"].as_bool().unwrap_or(false),
-    )
-}
-pub fn confirm_destructive(title: &str, message: &str, confirm_text: &str) -> bool {
-    confirm(title, message, confirm_text, None).0
-}
-pub fn prompt(title: &str, message: &str, placeholder: &str, confirm: &str) -> Option<String> {
-    ask(
-        "BayShell",
-        "prompt",
-        json!([{ "title":title,"message":message,"placeholder":placeholder,"confirm":confirm}]),
-    )?
-    .as_str()
-    .map(str::to_owned)
-}
-pub fn about_panel() {
-    services::call("BayApp", "showAbout", &json!([]), report);
-}
 /// Native key presses are a macOS development probe.
 pub fn simulated_keys() -> String {
     "null".to_owned()
@@ -1143,64 +1108,6 @@ pub fn menu_keys() -> String {
     "null".to_owned()
 }
 
-pub fn info_string(key: &str) -> Option<String> {
-    ask("BayApp", "infoString", json!([key]))?
-        .as_str()
-        .map(str::to_owned)
-}
-pub fn engine_info() -> Option<Value> {
-    ask("BayCEF", "engineInfo", json!([]))
-}
-pub fn components(done: impl FnOnce(Option<Value>) + 'static) {
-    services::call("BayCEF", "components", &json!([]), move |v| done(v.ok()));
-}
-pub fn content_blocker(command: &str, args: Value, done: impl FnOnce(Value) + 'static) {
-    services::call(
-        "BayCEF",
-        "contentBlocker",
-        &json!([command, args]),
-        move |v| done(v.unwrap_or_else(|e| json!({"error":e}))),
-    );
-}
-pub fn is_default_browser() -> bool {
-    ask("BaySystem", "isDefaultBrowser", json!([]))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-pub fn set_default_browser(done: impl FnOnce(bool) + 'static) {
-    services::call("BaySystem", "setAsDefaultBrowser", &json!([]), move |v| {
-        done(v.ok().and_then(|v| v.as_bool()).unwrap_or(false))
-    });
-}
-pub fn login_item() -> LoginItem {
-    match ask("BaySystem", "launchAtLoginStatus", json!([]))
-        .as_ref()
-        .and_then(Value::as_str)
-    {
-        Some("on") => LoginItem::On,
-        Some("needsApproval") => LoginItem::NeedsApproval,
-        Some("notFound") => LoginItem::NotFound,
-        _ => LoginItem::Off,
-    }
-}
-pub fn set_login_item(enabled: bool) -> bool {
-    ask("BaySystem", "setLaunchAtLogin", json!([enabled]))
-        .and_then(|v| v.as_bool())
-        .unwrap_or(false)
-}
-pub fn choose_folder() -> Option<String> {
-    ask("BaySystem", "chooseFolder", json!([]))?
-        .as_str()
-        .map(str::to_owned)
-}
-pub fn choose_files() -> Vec<String> {
-    ask("BayShell", "pickFiles", json!([]))
-        .and_then(|v| v.as_array().cloned())
-        .unwrap_or_default()
-        .iter()
-        .filter_map(|v| v.as_str().map(str::to_owned))
-        .collect()
-}
 pub fn file_action(action: FileAction, path: &str) -> bool {
     let method = match action {
         FileAction::Exists => "fileExists",
@@ -1212,63 +1119,6 @@ pub fn file_action(action: FileAction, path: &str) -> bool {
     ask("BaySystem", method, json!([path]))
         .and_then(|v| v.as_bool())
         .unwrap_or(false)
-}
-pub fn file_icon(_path: &str, _size: f64) -> Option<Vec<u8>> {
-    None
-}
-pub fn fetch(url: &str, done: impl FnOnce(Option<String>) + 'static) {
-    services::call(
-        "BayPlugins",
-        "fetch",
-        &json!([url, "GET", {}, null]),
-        move |v| done(v.ok().and_then(|v| v["body"].as_str().map(str::to_owned))),
-    );
-}
-pub fn request(json: &str, done: impl FnOnce(Option<String>) + 'static) {
-    let args: Value = serde_json::from_str(json).unwrap_or_default();
-    services::call("BayApp", "request", &json!([args]), move |v| {
-        done(v.ok().map(|v| v.to_string()))
-    });
-}
-#[derive(Clone, Copy)]
-pub struct RequestToken(u64);
-pub fn request_cancellable(
-    json: &str,
-    done: impl FnOnce(Option<String>) + 'static,
-) -> RequestToken {
-    request(json, done);
-    RequestToken(0)
-}
-pub fn cancel_request(token: RequestToken) {
-    services::call("BayApp", "cancelRequest", &json!([token.0]), report);
-}
-pub fn clear_browsing_data(
-    profile: &str,
-    types: &[&str],
-    since: Option<f64>,
-    done: impl FnOnce(Vec<String>) + 'static,
-) {
-    let all: Vec<String> = types.iter().map(|kind| (*kind).to_owned()).collect();
-    services::call(
-        "BayCEF",
-        "clearBrowsingData",
-        &json!([profile, types, since]),
-        move |v| done(if v.is_ok() { Vec::new() } else { all }),
-    );
-}
-pub fn haptic(pattern: &str) {
-    services::call("BaySwipe", "haptic", &json!([pattern]), report);
-}
-pub fn set_appearance(mode: &str) {
-    services::call("BayShell", "setAppearance", &json!([mode]), report);
-}
-pub fn allow_blocked_page(host: &str, remember: bool, done: impl FnOnce(Option<String>) + 'static) {
-    services::call(
-        "BayCEF",
-        "contentBlocker",
-        &json!(["setPageAllowed",{"host":host,"allowed":true,"remember":remember}]),
-        move |v| done(v.err()),
-    );
 }
 
 #[cfg(test)]

@@ -35,7 +35,6 @@ use crate::platform as host;
 use crate::platform::shell::{self, ChromeWindow, PageView};
 use crate::window::BrowserWindow;
 
-/// What reaches the app from outside GPUI: queued, then handled one at a time.
 /// Where a window's traffic lights are: their mode, their centre from the window's top-left (none: AppKit's place), and
 /// the colour behind them in the hover mode.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -735,7 +734,7 @@ impl Shell {
             on_top: &|id| open.get(id).is_some_and(|o| o.chrome.is_on_top()),
             app_dark: crate::adaptive_dark::app_dark(&self.store, cx),
         };
-        self.menu.install(&self.store, &app, &|id| {
+        self.menu.refresh(&self.store, &app, &|id| {
             open.get(id).map(|o| o.handle.into())
         });
         self.menu_installed = true;
@@ -871,8 +870,6 @@ impl Shell {
             })
     }
 
-    /// The page view of the tab, if it has one.
-    /// A browser window's engine window.
     /// Where a menu for browser window `window_id` attaches: its GPUI window and native window.
     pub(crate) fn menu_parent(&self, window_id: &str) -> Option<host::menus::MenuParent> {
         host::menus::MenuParent::for_browser(self.window_handle(window_id)?, self.chrome(window_id))
@@ -1994,7 +1991,7 @@ impl Shell {
                     *picked = bay_runtime::history::list_selection(dy - *from, items.len());
                     let nudge = bay_runtime::motion::list_nudge(dy - *from, items.len());
                     if swipe.capsule.select(*picked, nudge, now) {
-                        crate::motion::haptic("alignment");
+                        crate::platform::desktop::haptic("alignment");
                     }
                     swipe.capsule.x = bay_runtime::motion::capsule_offset(
                         progress,
@@ -2003,7 +2000,7 @@ impl Shell {
                     return;
                 }
                 if swipe.capsule.follow(progress, now) {
-                    crate::motion::haptic("levelChange");
+                    crate::platform::desktop::haptic("levelChange");
                 }
                 swipe.confirmed = progress >= 1.;
                 if swipe.confirmed {
@@ -2042,7 +2039,7 @@ impl Shell {
             "swipe" => {
                 let mut swipe = NavSwipe::new(back, dy);
                 swipe.capsule.flick(crate::motion::now());
-                crate::motion::haptic("levelChange");
+                crate::platform::desktop::haptic("levelChange");
                 self.nav_swipes.insert(tab_id.to_owned(), swipe);
                 self.dismiss_swipe(tab_id, 0.12, cx);
                 self.go(tab_id, back);
@@ -2122,7 +2119,7 @@ impl Shell {
             return;
         }
         swipe.capsule.show_list(items.len(), crate::motion::now());
-        crate::motion::haptic("generic");
+        crate::platform::desktop::haptic("generic");
         swipe.list = Some((items, 0, swipe.dy));
         swipe.entries = entries;
     }

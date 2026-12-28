@@ -748,7 +748,7 @@ pub fn decode(token: &str) -> Result<SharedCollection> {
     validate(&value)
 }
 
-/// The website's link for the collection (sharedCollectionUrl).
+/// The website's link for the collection.
 pub fn web_url(collection: &SharedCollection) -> Result<String> {
     Ok(format!("{WEBSITE_ORIGIN}/share/#{}", encode(collection)?))
 }
@@ -759,8 +759,8 @@ pub fn app_url(token: &str) -> Result<String> {
     Ok(format!("bay://share/#{token}"))
 }
 
-/// The token in a share link, website's or app's, unchecked: decode validates it (sharedCollectionToken). Scheme and
-/// host are matched without case; the path and token exactly.
+/// The token in a share link, website's or app's, unchecked: decode validates it. Scheme and host are matched without
+/// case; the path and token exactly.
 pub fn token_of(url: &str) -> Option<&str> {
     let longest = WEBSITE_ORIGINS.iter().map(|o| o.len()).max().unwrap_or(0);
     if url.len() > longest + 8 + MAX_TOKEN_LENGTH {

@@ -1,7 +1,7 @@
 //! Userscripts: their `// ==UserScript==` block, their build, and their place in Chrome's content script rules.
 //!
-//! Mirrors apps/cli/src/userscript.ts. A script is bundled by `bundle`, its metadata decides where and when the
-//! extension runs it, and a source map (when the build made one) maps the test's reports back to the source.
+//! A script is bundled by `bundle`, its metadata decides where and when the extension runs it, and a source map (when
+//! the build made one) maps the test's reports back to the source.
 
 use std::path::{Path, PathBuf};
 
@@ -44,7 +44,6 @@ pub struct Build {
     pub path: PathBuf,
     pub js: String,
     pub sourcemap: Option<Value>,
-    pub warnings: Vec<String>,
 }
 
 /// A userscript that can't be built or read, as the person should see it.
@@ -431,7 +430,6 @@ pub fn build(path: &str, sourcemap: bool, data_dirs: Vec<PathBuf>) -> Result<Bui
         path: resolved,
         js,
         sourcemap,
-        warnings: Vec::new(),
     })
 }
 

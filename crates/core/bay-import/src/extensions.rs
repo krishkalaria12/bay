@@ -1361,10 +1361,7 @@ fn background_dependencies(
 mod tests {
     use super::*;
 
-    fn put(path: &Path, text: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
+    use crate::{fixtures, put};
 
     #[test]
     fn chromium_extensions_list_store_and_unpacked_and_copy_with_their_identity() {
@@ -1490,10 +1487,6 @@ mod tests {
         let page = std::fs::read_to_string(copied.join("p.html")).unwrap();
         assert!(page.contains(&format!("<head><script src=\"{SHIM}\"></script>")));
         assert!(prepare(&profile, true, "bad@x", &dir.path().join("out")).is_err());
-    }
-
-    fn fixtures() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/import/fixtures")
     }
 
     #[test]

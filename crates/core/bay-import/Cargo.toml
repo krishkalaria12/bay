@@ -20,7 +20,7 @@ getrandom = "0.4"
 hmac = "0.13"
 regex.workspace = true
 # Bundled: the readers carry their own SQLite (decision 1), with no symbols shared with Chromium's renamed copy.
-rusqlite = { version = "0.43", features = ["bundled", "backup"] }
+rusqlite = { version = "0.43", features = ["bundled"] }
 serde.workspace = true
 serde_json.workspace = true
 sha1 = "0.11"

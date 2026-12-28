@@ -327,12 +327,11 @@ pub(crate) fn bar(
         .child(buttons);
 
     let replace = find.replace.unwrap_or(false).then(|| {
-        let words = find.replacement.clone();
         let words = field(
             &REPLACEMENT,
             &view.replace_field,
             live,
-            words,
+            find.replacement,
             tab_id,
             &r,
             cx,

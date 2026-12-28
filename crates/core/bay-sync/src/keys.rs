@@ -174,6 +174,13 @@ pub(crate) mod tests {
     use super::*;
     use serde_json::Value;
 
+    pub(crate) fn next_byte(state: &mut u64) -> u8 {
+        *state ^= *state << 13;
+        *state ^= *state >> 7;
+        *state ^= *state << 17;
+        *state as u8
+    }
+
     pub(crate) fn golden() -> Value {
         serde_json::from_str(include_str!(
             "../../../../packages/sync/fixtures/golden.json"
@@ -260,12 +267,7 @@ pub(crate) mod tests {
     fn seeded_sealed_files_roundtrip_and_bind_their_payload_scope_and_name() {
         const SEED: u64 = 0x5ea1_2026_1208;
         let mut state = SEED;
-        let mut byte = || {
-            state ^= state << 13;
-            state ^= state >> 7;
-            state ^= state << 17;
-            state as u8
-        };
+        let mut byte = || next_byte(&mut state);
         for case in 0..32 {
             let entropy = std::array::from_fn(|_| byte());
             let nonce = std::array::from_fn(|_| byte());

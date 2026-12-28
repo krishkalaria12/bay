@@ -4141,13 +4141,6 @@ impl Window {
             .set_backdrop_gradients(gradients.sanitized());
     }
 
-    /// Keeps the window's key appearance (active traffic lights and vibrancy)
-    /// while the application is inactive, if it was the key or main window.
-    /// Only macOS honors this.
-    pub fn set_keeps_key_appearance(&self, keeps: bool) {
-        self.platform_window.set_keeps_key_appearance(keeps);
-    }
-
     #[allow(missing_docs)]
     pub fn set_traffic_light_origin(&self, origin: Point<Pixels>) {
         self.platform_window.set_traffic_light_origin(origin);
@@ -5548,30 +5541,6 @@ impl Window {
         self.with_transform(origin, scale, Radians(0.), f)
     }
 
-    /// Like [`Self::with_scale`], scaling by `scale_x` horizontally and
-    /// `scale_y` vertically. See [`Self::with_transform_xy`] for how each
-    /// kind of primitive stretches.
-    pub fn with_scale_xy<R>(
-        &mut self,
-        origin: Point<Pixels>,
-        scale_x: f32,
-        scale_y: f32,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.with_transform_xy(origin, scale_x, scale_y, Radians(0.), f)
-    }
-
-    /// Like [`Self::with_scale`], turning what `f` paints clockwise by
-    /// `angle` about `origin` instead. See [`Self::with_transform`].
-    pub fn with_rotation<R>(
-        &mut self,
-        origin: Point<Pixels>,
-        angle: impl Into<Radians>,
-        f: impl FnOnce(&mut Self) -> R,
-    ) -> R {
-        self.with_transform(origin, 1., angle, f)
-    }
-
     /// Draws what `f` paints, and the hitboxes it inserts, scaled by `scale`
     /// and then turned clockwise by `angle` about `origin`, during both
     /// prepaint and paint. Transforms nest like [`Self::with_scale`].
@@ -5668,26 +5637,6 @@ impl Window {
             self.content_mask_stack.pop();
             self.next_frame.scene.set_paint_transform(previous);
         }
-    }
-
-    /// The scale of [`Self::with_scale`] in effect, relative to the window:
-    /// the larger of its horizontal and vertical scales, which
-    /// [`Self::paint_scale_xy`] gives apart.
-    pub fn paint_scale(&self) -> f32 {
-        let (scale_x, scale_y) = self.paint_scale_xy();
-        scale_x.max(scale_y)
-    }
-
-    /// The horizontal and vertical scales of [`Self::with_scale_xy`] in
-    /// effect, relative to the window.
-    pub fn paint_scale_xy(&self) -> (f32, f32) {
-        self.next_frame
-            .scene
-            .paint_transform()
-            .map_or((1., 1.), |transform| {
-                let scale = transform.scale();
-                (scale.x, scale.y)
-            })
     }
 
     /// Fades what `f` paints out toward an edge of `mask.bounds`, smoothly

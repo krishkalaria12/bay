@@ -4,8 +4,3 @@ export const median = (xs) => {
   const m = s.length >> 1;
   return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
 };
-
-export const medianOrNull = (xs) => {
-  const m = median(xs);
-  return Number.isNaN(m) ? null : m;
-};

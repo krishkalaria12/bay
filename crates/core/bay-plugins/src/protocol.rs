@@ -839,8 +839,10 @@ mod tests {
             message(r#"{"t":"call","n":0,"m":"settings.get","a":[]}"#),
             None
         );
-        assert_eq!(message(&" ".repeat(MAX_MESSAGE + 1)), None);
-        assert_eq!(message(r#"{"t":"ready"}"#), Some(Message::Ready));
+        let mut ready = r#"{"t":"ready"}"#.to_owned();
+        assert_eq!(message(&ready), Some(Message::Ready));
+        ready.extend(std::iter::repeat_n(' ', MAX_MESSAGE + 1 - ready.len()));
+        assert_eq!(message(&ready), None);
         assert_eq!(
             message(r#"{"t":"done","n":2,"ok":false}"#),
             Some(Message::Done {

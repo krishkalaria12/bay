@@ -41,11 +41,6 @@ pub fn shell() -> Option<Entity<Shell>> {
     STATE.with_borrow(|s| s.shell.clone())
 }
 
-/// A service's answer.
-pub async fn ask(name: &str, args: Value) -> Value {
-    services::answer(name, args).await
-}
-
 /// Tidy Tabs, from the divider, the menus and the command bar (runTidyTabs): sorts the loose tabs of the window's space,
 /// once the current update is over.
 pub fn tidy_tabs(window_id: &str, cx: &mut App) {
@@ -93,7 +88,7 @@ fn run(shell: Entity<Shell>, window_id: &str, cx: &mut App) {
             && model_status() == ModelStatus::Available
         {
             let started = Instant::now();
-            answer = Some(ask("tidyTabs.group", json!({ "prompt": prompt })).await);
+            answer = Some(services::answer("tidyTabs.group", json!({ "prompt": prompt })).await);
             let left =
                 Duration::from_millis(MINIMUM_RUN_MS as u64).saturating_sub(started.elapsed());
             cx.background_executor().timer(left).await;

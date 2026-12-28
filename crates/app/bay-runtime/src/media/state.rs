@@ -133,7 +133,6 @@ impl MediaState {
         let played_at = match before {
             _ if started => now,
             Some(b) => b.played_at,
-            None if playing => now,
             None => 0.,
         };
         if started {

@@ -23,15 +23,6 @@ impl ListItem {
     }
 }
 
-/// Where a row lands when scrolled to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Align {
-    /// Only as far as it takes to show it whole.
-    Nearest,
-    Top,
-    Center,
-}
-
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ListLayout {
     keys: Vec<String>,

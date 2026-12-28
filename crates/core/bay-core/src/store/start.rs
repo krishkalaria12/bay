@@ -221,16 +221,11 @@ mod tests {
     use super::*;
     use crate::input::engines::built_in_engines;
     use crate::store::model::create_tab;
+    use crate::store::start_store as open;
     use crate::sync::phone::engine::SyncTypes;
 
     const SPACE: &str = "personal";
     const HOUR: i64 = 60 * 60 * 1000;
-
-    fn open() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_str().unwrap().into(), "start".into(), 1);
-        (dir, store)
-    }
 
     fn visit(store: &BrowserStore, url: &str, title: &str, now: i64) {
         store.dispatch(Action::Visit {

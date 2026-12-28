@@ -215,7 +215,7 @@ pub fn emit_control_event(event: &str, payload: Value, cx: &mut App) {
 fn call(cx: &App, name: &str, args: Value, reply: impl FnOnce(Value) -> Msg + 'static) {
     let Some(s) = state(cx) else { return };
     let sender = s.sender.clone();
-    s.shell.read(cx).engine.call(name, "", args, move |answer| {
+    s.shell.read(cx).engine.send(name, "", args, move |answer| {
         let _ = sender.unbounded_send(reply(answer));
     });
 }

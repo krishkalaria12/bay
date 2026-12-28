@@ -138,7 +138,6 @@ impl BackdropLayerSpec {
 pub const MAX_BACKDROP_GRADIENT_STOPS: usize = 17;
 pub const ARC_GRADIENT_SAMPLES: usize = 16;
 pub const ARC_GRADIENT_REACH: f32 = 0.75;
-pub const ARC_GRADIENT_DEFAULT_ANGLE: f32 = 135.;
 
 /// A linear gradient drawn across the backdrop, in the unit space of its
 /// bounds with the origin at the bottom left.

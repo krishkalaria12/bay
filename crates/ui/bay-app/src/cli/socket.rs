@@ -57,10 +57,6 @@ impl SocketRuntime {
         self.pill.display(now_secs())
     }
 
-    pub(super) fn dismiss_pill(&mut self) {
-        self.pill.dismiss();
-    }
-
     pub(super) fn note_devtools_connections(&mut self, connections: u64) -> Option<f64> {
         let now = now_secs();
         self.pill.note_devtools_connections(connections, now);
@@ -177,7 +173,7 @@ pub(super) fn dismiss_pill(public: bool, cx: &mut App) {
     if public {
         record_pill_action("dismiss", cx);
     }
-    with(cx, |s| s.socket.dismiss_pill());
+    with(cx, |s| s.socket.pill.dismiss());
     cx.refresh_windows();
 }
 

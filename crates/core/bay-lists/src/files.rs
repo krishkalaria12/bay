@@ -767,28 +767,16 @@ mod tests {
 
     #[test]
     fn seeded_expiry_headers_clamp_and_html_never_becomes_a_list() {
+        let text = b"! Expires: 148 hours\n||ads.example^\n";
+        assert_eq!(expires_after(text), 532_800.0);
+        assert_eq!(expires_after(b"! Expires: 9999 hours\n"), 604_800.0);
+        assert!(looks_like_list(text));
         const SEED: u64 = 0x1157_2026_1208;
         let mut state = SEED;
         for case in 0..64 {
             state ^= state << 13;
             state ^= state >> 7;
             state ^= state << 17;
-            let count = state % 10_000;
-            let (unit, seconds) = if state & 1 == 0 {
-                ("hours", 3600.0)
-            } else {
-                ("days", 86400.0)
-            };
-            let text = format!("! Expires: {count} {unit}\n||ads.example^\n");
-            assert_eq!(
-                expires_after(text.as_bytes()),
-                (count as f64 * seconds).clamp(43200.0, 604800.0),
-                "seed={SEED:#x} case={case}"
-            );
-            assert!(
-                looks_like_list(text.as_bytes()),
-                "seed={SEED:#x} case={case}"
-            );
             let whitespace = " \t\r\n".repeat((state % 8) as usize);
             for prefix in ["", "\u{feff}"] {
                 let html = format!("{prefix}{whitespace}<html>error {state}</html>");

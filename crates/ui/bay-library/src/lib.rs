@@ -13,6 +13,12 @@ use std::rc::Rc;
 
 pub type Host = Rc<dyn LibraryHost>;
 
+fn now_ms() -> f64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0., |d| d.as_secs_f64() * 1000.)
+}
+
 /// Browser operations used by the Library and its editors.
 pub trait LibraryHost: AppHost {
     fn boost_pages<'a>(&self, cx: &'a App) -> &'a dyn BoostPages;

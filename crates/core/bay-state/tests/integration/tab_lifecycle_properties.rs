@@ -1,32 +1,7 @@
 //! Exhaustive small cases for desktop tab moves, ownership and restoration.
 
-use bay_state::Browser;
-use bay_state::store::{CreateWindow, MAX_SPLIT_PANES, NewTab};
-
-use crate::support::browser;
-
-fn background_tab(b: &mut Browser, window: &str, index: usize) -> String {
-    b.new_tab(
-        window,
-        NewTab {
-            url: Some(format!("https://page.test/{index}")),
-            background: true,
-            ..Default::default()
-        },
-    )
-    .unwrap()
-}
-
-fn window_with_tabs(count: usize) -> (Browser, String, Vec<String>) {
-    let mut b = browser();
-    let window = b.create_window(CreateWindow {
-        url: Some("https://page.test/0".into()),
-        ..Default::default()
-    });
-    let mut ids = vec![b.active_tab_id(&window, None).unwrap()];
-    ids.extend((1..count).map(|i| background_tab(&mut b, &window, i)));
-    (b, window, ids)
-}
+use crate::support::{background_tab, window_with_tabs};
+use bay_state::store::{CreateWindow, MAX_SPLIT_PANES};
 
 // RN 2f1686820. A whole split travels together. Pulling out any proper subset
 // leaves only the remaining panes in the split, in their original proportions.

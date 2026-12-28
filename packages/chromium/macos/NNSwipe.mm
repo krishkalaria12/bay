@@ -140,7 +140,6 @@ struct Gesture {
   NSTimeInterval times[6] = {};
   CGFloat deltas[6] = {};
   int samples = 0;
-  BOOL ignoreSystemPreference = NO;
   int seq = 0;
   int emitted = 0;
   NSTimeInterval time = 0;
@@ -444,7 +443,6 @@ void Begin(NSWindow *window, NSPoint location, BOOL ignoreSystemPreference, NSTi
   if (gGesture.state == State::Tracking && HasNativePager(gGesture.target))
     [gGesture.target pagerInput:@"abandon" distance:0 direction:0 timestamp:timestamp];
   gGesture = Gesture();
-  gGesture.ignoreSystemPreference = ignoreSystemPreference;
   gGesture.seq = ++gGestureSeq;
   NSView<NNSwipeTarget> *target = nil;
   BOOL fallback = NO;

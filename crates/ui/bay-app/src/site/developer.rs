@@ -22,10 +22,6 @@ const INSPECTOR: &str = include_str!(concat!(env!("OUT_DIR"), "/inspector.js"));
 const JSON_VIEWER: &str = include_str!(concat!(env!("OUT_DIR"), "/json_viewer.js"));
 pub const HEIGHT: f32 = 38.;
 
-pub fn label(url: String) -> impl IntoElement {
-    super::fade_text(url)
-}
-
 pub fn enabled(shell: &Shell, tab: &str) -> bool {
     shell
         .store

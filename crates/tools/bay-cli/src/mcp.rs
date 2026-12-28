@@ -702,14 +702,6 @@ where
 }
 
 /// Serves MCP on stdin and stdout until stdin closes. Bay is reached on the first tool call, and again if it goes.
-pub async fn serve_mcp<F, Fut>(connect_session: F, version: &str) -> i32
-where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = Result<Arc<Session>, String>>,
-{
-    serve_mcp_with_context(connect_session, McpRuntimeContext::default(), version).await
-}
-
 pub async fn serve_mcp_with_context<F, Fut>(
     mut connect_session: F,
     ctx: McpRuntimeContext,

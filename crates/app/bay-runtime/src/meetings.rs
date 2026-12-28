@@ -97,7 +97,6 @@ static MEET: LazyLock<Regex> =
     LazyLock::new(|| regex(r"(?i)^/([a-z]{3,4}-[a-z]{3,4}-[a-z]{3,4})(?:[^A-Za-z0-9_]|$)"));
 static ZOOM: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^/(?:j|s|w|wc(?:/join)?|my)/([A-Za-z0-9_.-]+)"));
-static ZOOM_WC: LazyLock<Regex> = LazyLock::new(|| regex(r"^/wc/([0-9]+)/join"));
 static WEBEX: LazyLock<Regex> = LazyLock::new(|| regex(r"^/(meet|join|[A-Za-z0-9_-]+/j\.php)"));
 static OUTLOOK: LazyLock<Regex> =
     LazyLock::new(|| regex(r"^outlook\.(live|office|office365)\.com$"));
@@ -143,12 +142,7 @@ pub fn meeting_of(url: &str) -> Option<Call> {
         });
     }
     if h == "zoom.us" || h.ends_with(".zoom.us") || h == "zoom.com" || h.ends_with(".zoom.com") {
-        let id = ZOOM
-            .captures(&p)
-            .or_else(|| ZOOM_WC.captures(&p))?
-            .get(1)?
-            .as_str()
-            .to_lowercase();
+        let id = ZOOM.captures(&p)?.get(1)?.as_str().to_lowercase();
         return Some(Call {
             provider: Provider::Zoom,
             key: format!("zoom:{id}"),

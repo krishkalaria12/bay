@@ -14,7 +14,7 @@ use gpui::{
 use serde_json::{Value, json};
 
 use crate::BoostPages;
-use crate::Host;
+use crate::{Host, now_ms};
 
 mod elements;
 mod view;
@@ -45,12 +45,6 @@ struct Editor {
     wheel_bounds: Rc<Cell<Option<gpui::Bounds<gpui::Pixels>>>>,
     /// Writes what was typed when a window closes, which may take this editor with it.
     _window_closed: Subscription,
-}
-
-fn now_ms() -> f64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0., |d| d.as_secs_f64() * 1000.)
 }
 
 fn boost(id: &str, cx: &App) -> Option<Boost> {

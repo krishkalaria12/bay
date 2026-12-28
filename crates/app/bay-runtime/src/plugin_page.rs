@@ -164,7 +164,7 @@ pub fn attach(plugin: &str, generation: u64, target: Target, time_origin: f64) -
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bay_state::store::{CreateWindow, resolve_typed};
+    use bay_state::store::CreateWindow;
     use serde_json::json;
 
     #[test]
@@ -188,12 +188,7 @@ mod tests {
 
     #[test]
     fn navigation_private_windows_hidden_tabs_and_profile_changes_invalidate_targets() {
-        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
-        let window = b.create_window(CreateWindow {
-            url: Some("https://example.test/".into()),
-            ..Default::default()
-        });
-        let tab = b.active_tab_id(&window, None).unwrap();
+        let (mut b, _, tab) = crate::plugin_browser::tests::setup();
         let target = Target::resolve(&b, &tab, (1, 2)).expect(STALE);
         assert_ne!(Target::resolve(&b, &tab, (1, 3)).as_ref(), Some(&target));
         assert_ne!(Target::resolve(&b, &tab, (2, 2)).as_ref(), Some(&target));

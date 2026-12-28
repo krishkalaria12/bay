@@ -904,8 +904,7 @@ class LinuxArchiveTests(unittest.TestCase):
              mock.patch.object(engine, "run", side_effect=self.fake_run), \
              mock.patch.object(engine.subprocess, "check_output", return_value=".debug_info"):
             root = Path(directory)
-            binaries = self.make_build(root)
-            (root / "bay-engine-build.json").write_text(json.dumps(engine.build_identity("linux")))
+            self.make_build(root)
             output = root / "archive"
             engine.archive(root, output, "linux")
             identifier = engine.artifact_id("linux")

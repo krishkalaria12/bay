@@ -433,13 +433,6 @@ pub(super) fn remove_bookmarks_of_in_place(bookmarks: &mut Bookmarks, url: &str)
     }
 }
 
-/// Removes every bookmark of a page.
-pub fn remove_bookmarks_of(bookmarks: &Bookmarks, url: &str) -> Bookmarks {
-    let mut next = bookmarks.clone();
-    remove_bookmarks_of_in_place(&mut next, url);
-    next
-}
-
 fn timestamp(value: Option<&Value>) -> Option<i64> {
     value
         .and_then(Value::as_f64)
@@ -1032,15 +1025,18 @@ pub fn bookmark_tree_rows(bookmarks: &Bookmarks, open: &[String]) -> Vec<Bookmar
 mod tree_rows_tests {
     use super::*;
 
-    #[test]
-    fn a_dragged_bookmark_lands_beside_its_target() {
-        let link = |id: &str, parent: &str| BookmarkNode::Url {
+    fn link(id: &str, parent: &str) -> BookmarkNode {
+        BookmarkNode::Url {
             id: id.into(),
             parent_id: parent.into(),
             title: id.into(),
             url: format!("https://{id}.example/"),
             added_at: 1,
-        };
+        }
+    }
+
+    #[test]
+    fn a_dragged_bookmark_lands_beside_its_target() {
         let tree = add_bookmarks(
             &empty_bookmarks(),
             &[
@@ -1086,13 +1082,6 @@ mod tree_rows_tests {
             parent_id: Some(parent.into()),
             title: id.into(),
             children: children.iter().map(|c| (*c).to_owned()).collect(),
-            added_at: 1,
-        };
-        let link = |id: &str, parent: &str| BookmarkNode::Url {
-            id: id.into(),
-            parent_id: parent.into(),
-            title: id.into(),
-            url: format!("https://{id}.example/"),
             added_at: 1,
         };
         let tree = add_bookmarks(

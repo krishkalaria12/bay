@@ -61,8 +61,6 @@ struct NextRow {
 #[durable_object]
 pub struct Pairing {
     state: State,
-    #[allow(dead_code)]
-    env: Env,
 }
 
 impl Pairing {
@@ -144,8 +142,8 @@ impl Pairing {
 }
 
 impl DurableObject for Pairing {
-    fn new(state: State, env: Env) -> Self {
-        let pairing = Self { state, env };
+    fn new(state: State, _env: Env) -> Self {
+        let pairing = Self { state };
 
         let _ = pairing.create_tables();
 

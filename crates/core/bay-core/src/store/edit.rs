@@ -446,8 +446,7 @@ mod tests {
     use std::sync::Arc;
 
     fn setup() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
+        let (dir, store) = crate::store::test_store();
         for id in ["one", "two", "three"] {
             store.dispatch(Action::NewTab {
                 tab: create_tab(id, 1, &format!("https://{id}.example/"), false, HOME),

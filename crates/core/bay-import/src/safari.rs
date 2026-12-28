@@ -894,22 +894,16 @@ fn card_digits(number: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::fixtures;
     use std::sync::atomic::AtomicBool;
 
     /// The time the tests read at, in milliseconds since 1970.
     const NOW: f64 = 1_764_000_000_000.0;
 
-    fn fixtures() -> std::path::PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/import/fixtures")
-    }
-
     #[test]
     fn safari_reads_in_place_with_access() {
         let stop = AtomicBool::new(false);
         let home = fixtures().join("home");
-        if !library(&home).exists() {
-            return;
-        }
         assert!(has_access(&home));
         let (out, _) = load(&home, NOW, Cancel(&stop)).unwrap();
         assert_eq!(out["bookmarks"]["type"], "folder");

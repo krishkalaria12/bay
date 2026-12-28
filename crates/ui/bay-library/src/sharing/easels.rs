@@ -27,10 +27,6 @@ struct Host {
     main: UnboundedSender<Request>,
 }
 
-fn data() -> Option<DataDir> {
-    bay_platform::data_dir()
-}
-
 /// Background tests require a loopback server, even when web sharing is explicitly enabled.
 fn origin() -> Option<String> {
     let chosen = std::env::var("BAY_EASEL_SHARING_ORIGIN").ok();
@@ -123,7 +119,7 @@ fn run(
     cx: &mut App,
     done: impl FnOnce(bool, &mut App) + 'static,
 ) {
-    let Some(data) = data() else {
+    let Some(data) = bay_platform::data_dir() else {
         return done(false, cx);
     };
     let publishing = snapshot.is_some();
@@ -206,7 +202,9 @@ pub fn before_delete(
         .0
         .before_delete()
         .and_then(|()| {
-            let saved = data().map(|d| d.read(model::RECORDS)).transpose();
+            let saved = bay_platform::data_dir()
+                .map(|d| d.read(model::RECORDS))
+                .transpose();
             model::parse_records(saved.map_err(|e| e.to_string())?.flatten().as_deref())
         });
     match records {

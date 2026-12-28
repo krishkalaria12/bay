@@ -338,8 +338,7 @@ pub fn route_ns_window(ns_window: NonNull<c_void>, routes: impl HostedRoutes + '
     unsafe { bay_engine_route_window(ns_window.as_ptr(), &hooks) }
 }
 
-/// Runs `route` with the routes, or `fallback` when there are none, a route is already running (a nested event), or
-/// the route panics.
+/// Runs `route` with the routes, or `fallback` when there are none, they are being set, or the route panics.
 fn with_routes<T>(route: impl FnOnce(&dyn HostedRoutes) -> T, fallback: impl FnOnce() -> T) -> T {
     let answer = ROUTES.with(|slot| {
         let routes = slot.try_borrow().ok()?;

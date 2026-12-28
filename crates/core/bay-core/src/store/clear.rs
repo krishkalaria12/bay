@@ -324,8 +324,7 @@ mod tests {
 
     /// One old and one new thing of every kind, in two spaces.
     fn filled() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
+        let (dir, store) = crate::store::test_store();
         store.dispatch(Action::CreateSpace {
             space: store.new_space("work".into(), "Work".into()),
             blank_tab: create_tab("work-start", OLD, "", false, "work"),

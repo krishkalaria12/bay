@@ -1075,15 +1075,11 @@ pub fn read(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::put;
     use std::sync::atomic::AtomicBool;
 
     /// The time the tests read at, in milliseconds since 1970.
     const NOW: f64 = 1_764_000_000_000.0;
-
-    fn put(path: &Path, text: &str) {
-        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-        std::fs::write(path, text).unwrap();
-    }
 
     #[test]
     fn linux_sources_find_xdg_snap_and_flatpak_folders_once() {

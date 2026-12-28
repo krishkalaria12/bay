@@ -26,7 +26,7 @@ fn setup(settings: Value) -> Setup {
 }
 
 impl Setup {
-    /// A tab as the React tests make one: an address, no navigation, and what `patch` sets.
+    /// A test tab with an address, no navigation, and what `patch` sets.
     fn tab(&mut self, url: &str, patch: impl FnOnce(&mut Tab)) -> String {
         let id = self.b.new_tab(&self.w, NewTab::default()).unwrap();
         let t = self.b.tabs.get_mut(&id).unwrap();

@@ -20,7 +20,8 @@ use crate::output::{complain, fail, say};
 use crate::transform::prepare;
 
 use super::client::{BrowseClientOptions, send_command};
-use super::sandbox::DEFAULT_SCRIPT_MEMORY_CAP_BYTES;
+
+const SCRIPT_MEMORY_CAP_BYTES: usize = 1024 * 1024 * 1024; // 1 GiB
 
 const SCRIPT_PRELUDE: &str = r#"
 const __bayTrace = [];
@@ -117,7 +118,7 @@ pub fn run_script_capture(
     let deadline = Instant::now() + timeout;
     let prepared = prepare(code, "script.ts").map_err(|e| format!("syntax error: {}", e.0))?;
     let rt = Runtime::new().map_err(|e| format!("QuickJS init failed: {e}"))?;
-    rt.set_memory_limit(DEFAULT_SCRIPT_MEMORY_CAP_BYTES as usize);
+    rt.set_memory_limit(SCRIPT_MEMORY_CAP_BYTES);
     rt.set_interrupt_handler(Some(Box::new(move || Instant::now() >= deadline)));
     let ctx = Context::full(&rt).map_err(|e| format!("QuickJS context failed: {e}"))?;
     let bridge_opts = opts.clone();
@@ -188,7 +189,7 @@ pub fn run_repl(args: ReplArgs) -> i32 {
 
     let rt = match Runtime::new() {
         Ok(r) => {
-            r.set_memory_limit(DEFAULT_SCRIPT_MEMORY_CAP_BYTES as usize);
+            r.set_memory_limit(SCRIPT_MEMORY_CAP_BYTES);
             r
         }
         Err(err) => return fail(1, &format!("bay repl: QuickJS init failed: {err}")).status,

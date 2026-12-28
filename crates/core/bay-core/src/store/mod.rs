@@ -32,3 +32,17 @@ pub use space_copy::SpaceCopyUndo;
 pub use spaces::{SpaceSummary, space_letter};
 pub use start::{DevicePages, PageOffer, device_pages};
 pub use types::*;
+
+#[cfg(test)]
+fn test_store() -> (tempfile::TempDir, std::sync::Arc<handle::BrowserStore>) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = handle::BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
+    (dir, store)
+}
+
+#[cfg(test)]
+fn start_store() -> (tempfile::TempDir, std::sync::Arc<handle::BrowserStore>) {
+    let dir = tempfile::tempdir().unwrap();
+    let store = handle::BrowserStore::open(dir.path().to_str().unwrap().into(), "start".into(), 1);
+    (dir, store)
+}

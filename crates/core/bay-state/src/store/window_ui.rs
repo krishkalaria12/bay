@@ -1,4 +1,4 @@
-//! What each window shows besides its tabs (store/windowUi.ts): the command bar, the Downloads panel, Find in a tab,
+//! What each window shows besides its tabs: the command bar, the Downloads panel, Find in a tab,
 //! focus, and the downloads list.
 
 use super::downloads::{START_TIME, start_time};

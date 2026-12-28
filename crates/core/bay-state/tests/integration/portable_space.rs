@@ -288,11 +288,11 @@ fn invalid_input_cannot_partially_apply() {
         assert!(desktop.import_space(&document, "Research").is_none());
         assert!(!phone.import_space(document, "Research".into(), 42));
     }
-    assert!(
-        desktop
-            .import_space_preview(&" ".repeat(2_097_153))
-            .is_none()
-    );
+    let mut padded = nested().to_string();
+    padded.extend(std::iter::repeat_n(' ', 2_097_152 - padded.len()));
+    assert!(desktop.import_space_preview(&padded).is_some());
+    padded.push(' ');
+    assert!(desktop.import_space_preview(&padded).is_none());
     assert_eq!(before, desktop.to_session());
     assert_eq!(phone.revision(), rev);
     assert_eq!(desktop.space_order, [DEFAULT_SPACE_ID]);

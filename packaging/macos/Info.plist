@@ -79,8 +79,6 @@
 	<string>$(MACOSX_DEPLOYMENT_TARGET)</string>
 	<key>NNReleaseNotesURL</key>
 	<string>https://baybrowser.in/mac/release-notes/</string>
-	<key>NNVideoTourURL</key>
-	<string></string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsArbitraryLoadsInWebContent</key>
@@ -116,8 +114,6 @@
 	</array>
 	<key>OSAScriptingDefinition</key>
 	<string>Bay.sdef</string>
-	<key>RCTNewArchEnabled</key>
-	<false/>
 	<key>SUAutomaticallyUpdate</key>
 	<true/>
 	<key>SUEnableAutomaticChecks</key>

@@ -1,8 +1,6 @@
 //! Chrome match patterns and URL globs, matching the rules Chrome's content scripts use: `*` in a pattern's path is
 //! any run of characters, `?` is literal (before unescaping), hosts compare IDNA-canonicalised, and `%XX` is compared
 //! both as written and as decoded UTF-8 where Chrome would decode it.
-//!
-//! Mirrors apps/cli/src/urlmatch.ts.
 
 use serde::Serialize;
 

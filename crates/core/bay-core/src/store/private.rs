@@ -245,15 +245,9 @@ mod tests {
     use super::*;
     use crate::input::mobile_commands::AddressScope;
     use crate::store::model::{PERSONAL_SPACE_ID as HOME, create_tab, persisted_browser_data};
+    use crate::store::test_store as open;
     use crate::store::{PinKind, SpaceColor, TabUpdate};
     use std::collections::HashSet;
-    use std::sync::Arc;
-
-    fn open() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
-        (dir, store)
-    }
 
     fn add(store: &BrowserStore, id: &str, private: bool, background: bool) -> bool {
         let url = format!(

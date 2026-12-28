@@ -68,10 +68,7 @@ fn a_running_download_is_never_cut() {
     assert_eq!(ids(&b).last(), Some(&"old"));
 }
 
-#[test]
-fn cleared_downloads_stay_gone_after_a_restart() {
-    let scratch = tempfile::tempdir().unwrap();
-    let dir = DataDir::new(scratch.path());
+fn download_history() -> (Browser, String, Vec<Download>) {
     let mut b = browser();
     let window = b.create_window(CreateWindow::default());
     let history: Vec<Download> = (0..150)
@@ -81,6 +78,14 @@ fn cleared_downloads_stay_gone_after_a_restart() {
     for d in &history {
         b.upsert_download(d.clone());
     }
+    (b, window, history)
+}
+
+#[test]
+fn cleared_downloads_stay_gone_after_a_restart() {
+    let scratch = tempfile::tempdir().unwrap();
+    let dir = DataDir::new(scratch.path());
+    let (mut b, window, history) = download_history();
     b.clear_downloads(&window, |_| true);
     assert!(b.downloads.is_empty());
 
@@ -135,15 +140,7 @@ fn a_download_put_back_in_time_keeps_its_record() {
 fn undoing_a_clear_keeps_every_record() {
     let scratch = tempfile::tempdir().unwrap();
     let dir = DataDir::new(scratch.path());
-    let mut b = browser();
-    let window = b.create_window(CreateWindow::default());
-    let history: Vec<Download> = (0..150)
-        .rev()
-        .map(|n| report(&format!("d{n}"), n, "finished"))
-        .collect();
-    for d in &history {
-        b.upsert_download(d.clone());
-    }
+    let (mut b, window, history) = download_history();
     let listed_before = b.downloads.clone();
     let cleared = b.clear_downloads(&window, |_| true);
     assert_eq!(cleared.count(), MAX_DOWNLOADS, "only those that were shown");

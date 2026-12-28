@@ -1,5 +1,4 @@
-//! The settings as the app loads them (store/settings.ts restoreSettings, featureSettings.test.mjs) and the search
-//! engine an extension controls (tabs.test.mjs).
+//! The settings as the app loads them and the search engine an extension controls.
 
 use crate::support;
 

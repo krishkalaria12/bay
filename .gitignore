@@ -38,8 +38,6 @@ DerivedData/
 *.dSYM
 *.dSYM.zip
 xcuserdata/
-*.xcworkspace/xcuserdata/
-*.xcodeproj/xcuserdata/
 
 # CocoaPods / SwiftPM
 Pods/
@@ -81,7 +79,6 @@ __pycache__/
 
 # Rust build output
 target/
-__pycache__/
 
 # Wrangler's local state (apps/sync-relay).
 .wrangler/

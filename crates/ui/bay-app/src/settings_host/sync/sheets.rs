@@ -303,7 +303,7 @@ fn phrase_sheet(
                     if *current != input {
                         return;
                     }
-                    match crate::sync::phrase_message(&outcome) {
+                    match bay_sync_engine::ui::phrase_error(&outcome) {
                         None if outcome == PhraseOutcome::Ok => *sheet = None,
                         message => {
                             *busy = false;

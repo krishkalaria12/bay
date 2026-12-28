@@ -250,8 +250,7 @@ mod tests {
     }
 
     fn setup() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_string_lossy().into(), "first".into(), 0);
+        let (dir, store) = crate::store::test_store();
         for id in ["left", "middle", "right"] {
             store.dispatch(Action::NewTab {
                 tab: tab(id),

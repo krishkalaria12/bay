@@ -52,8 +52,6 @@ using bay_blocker::RequestHeadersBlocked;
 using bay_blocker::Response;
 using bay_blocker::Scriptlets;
 
-std::shared_ptr<const Live> CurrentLive() { return bay_blocker::Current(); }
-
 // The engine runs scriptlets itself, before a document's own scripts (setScriptletSource:); an older one gets them
 // with the frame's cosmetic filters, once its page script says hello.
 BOOL gEngineRunsScriptlets = NO;
@@ -370,7 +368,7 @@ BOOL IsWeb(NSString *url) { return [url hasPrefix:@"http://"] || [url hasPrefix:
 // blocker is off or paused on the page.
 std::shared_ptr<Engine> CosmeticEngine(NSString *frameURL, NSString *pageURL, NSDictionary *_Nullable *resources) {
   if (!IsWeb(frameURL)) return nullptr;
-  std::shared_ptr<const Live> live = CurrentLive();
+  std::shared_ptr<const Live> live = bay_blocker::Current();
   if (!live->enabled || !live->engine || PausedOn(*live, HostOf(pageURL.UTF8String))) return nullptr;
   NSDictionary *found = JSONFrom(bay_blocker_cosmetic(live->engine->blocker(), frameURL.UTF8String));
   if (![found isKindOfClass:NSDictionary.class]) return nullptr;

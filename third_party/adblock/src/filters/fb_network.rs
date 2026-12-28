@@ -2,10 +2,9 @@
 
 use crate::blocker::RegexManagerProvider;
 use crate::filters::filter_data_context::FilterDataContext;
-use crate::filters::network::{NetworkFilterMask, NetworkFilterMaskHelper, NetworkMatchable};
+use crate::filters::network::{NetworkFilterMask, NetworkFilterMaskHelper};
 use crate::flatbuffers::unsafe_tools::fb_vector_to_slice;
 
-use crate::regex_manager::RegexManager;
 use crate::request::Request;
 
 use crate::filters::flatbuffer_generated::fb;
@@ -285,11 +284,5 @@ impl FlatNetworkFilter<'_> {
             request,
             regex_manager,
         )
-    }
-}
-
-impl NetworkMatchable for FlatNetworkFilter<'_> {
-    fn matches(&self, request: &Request, regex_manager: &mut RegexManager) -> bool {
-        self.matches_lazy(request, regex_manager)
     }
 }

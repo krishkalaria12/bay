@@ -291,19 +291,19 @@ pub fn run_folder_choice(
 }
 
 /// An item's menu items (openLiveItemMenu); `tab`: the window's tab for it.
-pub fn item_items(folder_id: &str, item: &LiveItem, tab: Option<&str>) -> Vec<MenuItem> {
-    let unread = read(|s| s.is_unread(folder_id, &item.id));
+pub fn item_items(folder_id: &str, entry: &LiveItem, tab: Option<&str>) -> Vec<MenuItem> {
+    let unread = read(|s| s.is_unread(folder_id, &entry.id));
     let mut items = vec![
-        item_entry(
+        item(
             "open",
             if tab.is_some() { "Show Tab" } else { "Open" },
             "arrow.up.forward.square",
         ),
         MenuItem::action("background", "Open in Background").enabled(tab.is_none()),
         MenuItem::separator(),
-        item_entry("copy", "Copy Link", "link").shortcut("c", &["shift", "command"]),
-        item_entry("copyMd", "Copy Link as Markdown", "text.badge.checkmark"),
-        item_entry(
+        item("copy", "Copy Link", "link").shortcut("c", &["shift", "command"]),
+        item("copyMd", "Copy Link as Markdown", "text.badge.checkmark"),
+        item(
             "unread",
             if unread {
                 "Mark as Read"
@@ -313,20 +313,16 @@ pub fn item_items(folder_id: &str, item: &LiveItem, tab: Option<&str>) -> Vec<Me
             if unread { "circle" } else { "circle.fill" },
         ),
     ];
-    if item.source == "feed" {
-        items.push(item_entry("save", "Save to Pinned", "pin"));
+    if entry.source == "feed" {
+        items.push(item("save", "Save to Pinned", "pin"));
     }
     if tab.is_some() {
         items.extend([
             MenuItem::separator(),
-            item_entry("close", "Close Tab", "xmark").shortcut("w", &["command"]),
+            item("close", "Close Tab", "xmark").shortcut("w", &["command"]),
         ]);
     }
     items
-}
-
-fn item_entry(id: &str, title: &str, symbol: &str) -> MenuItem {
-    item(id, title, symbol)
 }
 
 pub fn item_menu(

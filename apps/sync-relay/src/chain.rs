@@ -369,8 +369,6 @@ fn remove_scope(sql: &impl ChainSql, scope: &str, ids: &[String]) -> Result<()> 
 #[durable_object]
 pub struct Chain {
     state: State,
-    #[allow(dead_code)]
-    env: Env,
 }
 
 impl Chain {
@@ -466,8 +464,8 @@ impl Chain {
 }
 
 impl DurableObject for Chain {
-    fn new(state: State, env: Env) -> Self {
-        let chain = Self { state, env };
+    fn new(state: State, _env: Env) -> Self {
+        let chain = Self { state };
 
         let _ = chain.create_tables();
 

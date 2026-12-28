@@ -1,19 +1,14 @@
 //! The bookmark dialogs (components/bookmarks/EditBookmarkDialog.tsx, BookmarkDialog.tsx, actions.ts).
 
-use std::cell::Cell;
-
 use bay_runtime::bookmark_dialog::{
     Dialog, add_to_folder, bookmark_all_tabs, bookmark_tab, edit_bookmark, editor_heading,
     finish_panel, save_editor, space_of_node,
 };
 use bay_state::Browser;
-use bay_state::store::{BookmarkNode, Clock, CreateWindow, NewTab};
+use bay_state::store::{BookmarkNode, CreateWindow, NewTab};
 
 fn browser(url: &str) -> (Browser, String, String) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+    let mut b = super::browser();
     let w = b.create_window(CreateWindow {
         url: Some(url.into()),
         ..Default::default()

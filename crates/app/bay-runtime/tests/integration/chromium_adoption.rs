@@ -9,7 +9,7 @@ use bay_state::{
     store::{CreateWindow, Effect},
 };
 
-fn browser() -> Browser {
+pub(super) fn browser() -> Browser {
     Browser::new(bay_state::store::resolve_typed, bay_runtime::clock::now_ms)
 }
 fn offer(id: &str) -> Offer<'_> {
@@ -312,7 +312,6 @@ fn private_tearoff_hands_off_the_same_page_and_failed_creation_restores_source()
         source: source.clone(),
         has_page: true,
     };
-    assert!(moved.has_page);
     adoption::restore(&mut b, &target, &[moved]);
     assert_eq!(b.tabs[&tab].window_id, source);
     assert!(!b.windows.contains_key(&target));

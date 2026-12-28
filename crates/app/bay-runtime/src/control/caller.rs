@@ -57,15 +57,6 @@ pub const KNOWN_AGENTS: &[(&str, &str)] = &[
     ("vscode", "VS Code"),
 ];
 
-/// Matches a lowercase executable or script stem against known coding agents.
-pub fn known_agent_display_name(stem: &str) -> Option<&'static str> {
-    let normalized = stem.trim().to_ascii_lowercase();
-    KNOWN_AGENTS
-        .iter()
-        .find(|(id, _)| *id == normalized)
-        .map(|(_, label)| *label)
-}
-
 /// Sanitizes a `caller` object from `hello` or `caller` RPC params.
 pub fn sanitize_caller(value: &Value) -> Option<CallerInfo> {
     let obj = value.as_object()?;

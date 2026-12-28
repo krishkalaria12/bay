@@ -158,7 +158,8 @@ pub fn wrapper(manifest: &Manifest, address: &str) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use bay_state::store::{CreateWindow, NewTab, resolve_typed};
+    use crate::plugin_browser::tests::setup;
+    use bay_state::store::{CreateWindow, NewTab};
     use serde_json::json;
 
     fn manifest() -> Manifest {
@@ -166,16 +167,6 @@ mod tests {
             "capabilities":[{"kind":"viewport","scope":{"type":"browser","window":"current","profile":"current","private":false}},
                 {"kind":"embed","scope":{"type":"origin","origin":"https://*.example.org"}}]
         }).to_string()).unwrap()
-    }
-
-    fn setup() -> (Browser, String, String) {
-        let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
-        let window = b.create_window(CreateWindow {
-            url: Some("https://example.com".into()),
-            ..Default::default()
-        });
-        let tab = b.active_tab_id(&window, None).unwrap();
-        (b, window, tab)
     }
 
     #[test]

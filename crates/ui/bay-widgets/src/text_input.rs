@@ -102,7 +102,6 @@ pub struct TextInput {
     ink: Option<(gpui::Hsla, gpui::Hsla)>,
     undo_stack: Vec<(SharedString, Range<usize>, bool)>,
     redo_stack: Vec<(SharedString, Range<usize>, bool)>,
-    restoring_history: bool,
 }
 
 impl TextInput {
@@ -135,7 +134,6 @@ impl TextInput {
             ink: None,
             undo_stack: Vec::new(),
             redo_stack: Vec::new(),
-            restoring_history: false,
         }
     }
 
@@ -651,9 +649,6 @@ impl TextInput {
     }
 
     fn record_undo(&mut self) {
-        if self.restoring_history {
-            return;
-        }
         const MAX_UNDO: usize = 128;
         let state = (
             self.content.clone(),
@@ -678,7 +673,6 @@ impl TextInput {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.restoring_history = true;
         let end = content.len();
         self.content = content;
         self.selected_range = selection.start.min(end)..selection.end.min(end);
@@ -686,7 +680,6 @@ impl TextInput {
         self.marked_range = None;
         self.reveal_cursor = true;
         self.goal_x = None;
-        self.restoring_history = false;
         window.notify_text_input_changed(&self.focus_handle);
         cx.emit(TextChanged);
         cx.notify();

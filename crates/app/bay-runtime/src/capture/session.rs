@@ -426,6 +426,14 @@ mod tests {
         }
     }
 
+    /// Takes an area, giving back the generation its picture belongs to.
+    fn shoot(c: &mut Captures) -> u64 {
+        let Message::Shoot { generation, .. } = c.message(TAB, &area()) else {
+            panic!("an area to take");
+        };
+        generation
+    }
+
     fn selecting(c: &mut Captures) -> u64 {
         assert_eq!(c.begin(TAB, false), Begin::Start);
         let g = c.start_selecting(TAB, URL);
@@ -475,9 +483,7 @@ mod tests {
     fn a_capture_put_away_while_it_was_taken_never_comes_back() {
         let mut c = Captures::default();
         selecting(&mut c);
-        let Message::Shoot { generation, .. } = c.message(TAB, &area()) else {
-            panic!("an area to take");
-        };
+        let generation = shoot(&mut c);
         assert_eq!(c.begin(TAB, false), Begin::Busy);
         c.cancel(TAB);
         assert_eq!(
@@ -501,9 +507,7 @@ mod tests {
         );
         assert!(c.cancel(TAB), "the selection is taken out once");
         selecting(&mut c);
-        let Message::Shoot { generation, .. } = c.message(TAB, &area()) else {
-            panic!("an area to take");
-        };
+        let generation = shoot(&mut c);
         assert_eq!(c.page_changed(TAB, None), PageChange::Closed);
         assert_eq!(
             c.shot(TAB, generation, Some(image()), None, "n".into()),
@@ -531,9 +535,7 @@ mod tests {
     fn a_page_that_did_not_paint_ends_the_capture() {
         let mut c = Captures::default();
         selecting(&mut c);
-        let Message::Shoot { generation, .. } = c.message(TAB, &area()) else {
-            panic!("an area to take");
-        };
+        let generation = shoot(&mut c);
         assert_eq!(
             c.shot(TAB, generation, None, None, "n".into()),
             Taken::Failed
@@ -586,9 +588,7 @@ mod tests {
             !c.closes_on_escape(TAB),
             "the selection handles its own Esc"
         );
-        let Message::Shoot { generation, .. } = c.message(TAB, &area()) else {
-            panic!("an area to take");
-        };
+        let generation = shoot(&mut c);
         c.shot(TAB, generation, Some(image()), None, "n".into());
         c.set_markup(TAB, true);
         assert_eq!(c.phase(TAB), Some(Phase::Markup));

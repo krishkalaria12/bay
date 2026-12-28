@@ -136,11 +136,12 @@ fn entries(b: &Bookmarks, ids: &[String], parent: Option<&str>, depth: usize) ->
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bay_state::store::{CreateWindow, NewTab, resolve_typed};
 
-    fn browser(url: &str) -> (Browser, String, String) {
+    /// A window whose active tab, the last one returned, shows `url`.
+    pub(crate) fn browser(url: &str) -> (Browser, String, String) {
         let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let w = b.create_window(CreateWindow::default());
         let tab = b.new_tab(
@@ -150,6 +151,7 @@ mod tests {
                 ..Default::default()
             },
         );
+        assert_eq!(b.active_tab_id(&w, None), tab);
         (b, w, tab.expect("a tab"))
     }
 

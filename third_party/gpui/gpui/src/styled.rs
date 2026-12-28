@@ -780,8 +780,8 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Scales how this element and its children are drawn and hit-tested
-    /// about the element's center by `x` horizontally and `y` vertically,
+    /// Scales drawing and hit-testing by `x` horizontally and `y` vertically
+    /// about the transform origin (center by default) for this subtree,
     /// without changing layout. Composes with [`Self::scale`], which scales
     /// both axes on top. See [`crate::Window::with_transform_xy`] for how
     /// each kind of primitive stretches.
@@ -790,8 +790,8 @@ pub trait Styled: Sized {
         self
     }
 
-    /// Turns how this element and its children are drawn clockwise by
-    /// `angle` about the element's center, after any [`Self::scale`] and
+    /// Turns this element and its children clockwise by `angle` about the
+    /// transform origin (center by default), after any [`Self::scale`] and
     /// [`Self::scale_xy`], without changing layout. Images, emoji, shadows,
     /// surfaces and native views don't turn: they stay upright, scaled about
     /// where their center moves to. See [`crate::Window::with_transform`].

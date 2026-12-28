@@ -41,7 +41,7 @@ use objc2_foundation::{
     NSArray, NSInteger, NSNotFound, NSOperatingSystemVersion, NSPoint, NSProcessInfo, NSRect,
     NSRunLoop, NSRunLoopCommonModes, NSSize, NSString, NSUInteger, NSURL,
 };
-use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder, UTTypePlainText};
+use objc2_uniform_type_identifiers::{UTType, UTTypeData, UTTypeFolder};
 use parking_lot::Mutex;
 use raw_window_handle as rwh;
 use std::{
@@ -1638,7 +1638,7 @@ impl Drop for MacWindow {
             }
             foreground_executor
                 .spawn(async move {
-                    detached.finish(native_views.into_iter().chain(blurred_view), host_closed);
+                    detached.finish(native_views.into_iter().chain(blurred_view));
                     if let Some(glass) = glass {
                         glass.remove();
                     }
@@ -2754,11 +2754,8 @@ impl PlatformWindow for MacWindow {
     }
 
     fn start_external_drag(&self, payload: &ExternalDragPayload) -> bool {
-        let is_empty = match payload {
-            ExternalDragPayload::Files(paths) => paths.entries().is_empty(),
-            ExternalDragPayload::Text(text) => text.is_empty(),
-        };
-        if is_empty {
+        let ExternalDragPayload::Files(paths) = payload;
+        if paths.entries().is_empty() {
             log::warn!("start_external_drag declined: empty payload");
             return false;
         }
@@ -2793,60 +2790,51 @@ impl PlatformWindow for MacWindow {
                 NSSize::new(32., 32.),
             );
 
-            match payload {
-                ExternalDragPayload::Files(paths) => {
-                    for (path, is_directory) in paths.entries() {
-                        // Preserve non-UTF-8 paths
-                        let Ok(path_bytes) = CString::new(path.as_os_str().as_bytes()) else {
-                            log::warn!(
-                                "start_external_drag skipped path containing an interior nul byte"
-                            );
-                            continue;
-                        };
+            for (path, is_directory) in paths.entries() {
+                // Preserve non-UTF-8 paths
+                let Ok(path_bytes) = CString::new(path.as_os_str().as_bytes()) else {
+                    log::warn!(
+                        "start_external_drag skipped path containing an interior nul byte"
+                    );
+                    continue;
+                };
 
-                        let path_bytes = NonNull::new_unchecked(path_bytes.as_ptr().cast_mut());
-                        let url =
-                            NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
-                                path_bytes,
-                                *is_directory,
-                                None,
-                            );
+                let path_bytes = NonNull::new_unchecked(path_bytes.as_ptr().cast_mut());
+                let url =
+                    NSURL::fileURLWithFileSystemRepresentation_isDirectory_relativeToURL(
+                        path_bytes,
+                        *is_directory,
+                        None,
+                    );
 
-                        // Resolve drag images lazily via `imageComponentsProvider` (Apple's
-                        // recommendation for large item counts), and by file *type* rather than
-                        // `iconForFile:`, which can synchronously hit LaunchServices, network
-                        // mounts, or iCloud for every selected path and beachball drag startup.
-                        let is_directory = *is_directory;
-                        let extension = path
-                            .extension()
-                            .and_then(|extension| extension.to_str())
-                            .map(String::from);
-                        add_dragging_item(
-                            dragging_items,
-                            ProtocolObject::from_ref(&*url),
-                            frame,
-                            move || {
-                                if is_directory {
-                                    UTTypeFolder.retain()
-                                } else {
-                                    extension
-                                        .as_ref()
-                                        .and_then(|extension| {
-                                            UTType::typeWithFilenameExtension(&NSString::from_str(
-                                                extension,
-                                            ))
-                                        })
-                                        .unwrap_or_else(|| UTTypeData.retain())
-                                }
-                            },
-                        );
-                    }
-                }
-                ExternalDragPayload::Text(text) => {
-                    add_dragging_item(dragging_items, &text_drag_writer(text), frame, || {
-                        UTTypePlainText.retain()
-                    });
-                }
+                // Resolve drag images lazily via `imageComponentsProvider` (Apple's
+                // recommendation for large item counts), and by file *type* rather than
+                // `iconForFile:`, which can synchronously hit LaunchServices, network
+                // mounts, or iCloud for every selected path and beachball drag startup.
+                let is_directory = *is_directory;
+                let extension = path
+                    .extension()
+                    .and_then(|extension| extension.to_str())
+                    .map(String::from);
+                add_dragging_item(
+                    dragging_items,
+                    ProtocolObject::from_ref(&*url),
+                    frame,
+                    move || {
+                        if is_directory {
+                            UTTypeFolder.retain()
+                        } else {
+                            extension
+                                .as_ref()
+                                .and_then(|extension| {
+                                    UTType::typeWithFilenameExtension(&NSString::from_str(
+                                        extension,
+                                    ))
+                                })
+                                .unwrap_or_else(|| UTTypeData.retain())
+                        }
+                    },
+                );
             }
 
             let count: NSUInteger = msg_send![dragging_items, count];
@@ -4750,10 +4738,6 @@ extern "C" fn dragging_session_ended(
         lock.last_left_mouse_down_event = None;
     }
     send_file_drop_event(window_state, FileDropEvent::Ended);
-}
-
-fn text_drag_writer(text: &str) -> Retained<ProtocolObject<dyn NSPasteboardWriting>> {
-    ProtocolObject::from_retained(NSString::from_str(text))
 }
 
 unsafe fn add_dragging_item(

@@ -16,7 +16,7 @@ use futures::channel::oneshot;
 use gpui::{App, AsyncApp, Entity};
 use serde_json::{Value, json};
 
-use crate::app::{Shell, update_store};
+use crate::app::{Shell, data_dir, update_store};
 
 thread_local! {
     static STATE: RefCell<KillSwitches> = RefCell::default();
@@ -57,10 +57,6 @@ fn checked<R>(f: impl FnOnce(&switches::Context) -> R) -> R {
         version: &version,
         now: crate::live::now() / 1000,
     })
-}
-
-fn data_dir() -> Option<bay_state::DataDir> {
-    crate::app::data_dir()
 }
 
 /// Whether Bay turned `feature` off for this release (switchedOff).

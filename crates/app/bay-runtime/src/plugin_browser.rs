@@ -394,11 +394,11 @@ pub fn mutate(b: &mut Browser, mut args: Value) -> Result<Mutation, String> {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use bay_state::store::{CreateWindow, resolve_typed};
 
-    fn setup() -> (Browser, String, String) {
+    pub(crate) fn setup() -> (Browser, String, String) {
         let mut b = Browser::new(resolve_typed, crate::clock::now_ms);
         let window = b.create_window(CreateWindow {
             url: Some("https://example.com/start".into()),

@@ -3,7 +3,6 @@ from pathlib import Path
 import contextlib
 import hashlib
 import io
-import re
 import sys
 import tempfile
 import unittest
@@ -12,9 +11,6 @@ from unittest import mock
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import publish
 import winget
-
-REPO = Path(__file__).resolve().parents[2]
-WORKFLOW = REPO / '.github/workflows/windows-build.yml'
 
 try:
     import yaml
@@ -26,14 +22,6 @@ def installer(directory, version='1.7.0', data=b'fixture installer'):
     path = Path(directory) / f'Bay-{version}-windows-x64-setup.exe'
     path.write_bytes(data)
     return path
-
-
-def job(name):
-    source = WORKFLOW.read_text()
-    match = re.search(r'^  ' + re.escape(name) + r':\n(.*?)(?=^  [a-z]+:\n|\Z)', source, re.M | re.S)
-    if not match:
-        raise AssertionError(f'Missing workflow job: {name}')
-    return match.group(1)
 
 
 class ManifestTests(unittest.TestCase):

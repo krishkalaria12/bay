@@ -149,17 +149,6 @@ pub fn initial_browser_data(tab: BrowserTab, preferences: BrowserPreferences) ->
     }
 }
 
-/// A space's history, newest first.
-pub fn space_history<'a>(
-    data: &'a BrowserData,
-    space_id: &str,
-) -> impl Iterator<Item = &'a HistoryEntry> {
-    let space_id = space_id.to_owned();
-    data.history
-        .iter()
-        .filter(move |entry| entry.space_id == space_id)
-}
-
 /// Newest first (a stable sort, as JavaScript's), one entry per page in each space, at most HISTORY_LIMIT a space.
 pub(crate) fn cap_history(mut entries: Vec<HistoryEntry>) -> Vec<HistoryEntry> {
     entries.sort_by_key(|entry| std::cmp::Reverse(entry.last_visit));

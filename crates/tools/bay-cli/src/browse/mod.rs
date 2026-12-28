@@ -18,7 +18,6 @@ pub mod locators;
 pub mod notes;
 pub mod read;
 pub mod render;
-pub mod sandbox;
 pub mod script_runner;
 pub mod snapshot;
 pub mod state;

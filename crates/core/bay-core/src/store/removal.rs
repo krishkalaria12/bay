@@ -492,14 +492,9 @@ mod tests {
     use super::*;
     use crate::store::Action;
     use crate::store::model::{DownloadEvent, DownloadEventState, create_tab};
+    use crate::store::start_store as open;
 
     const SPACE: &str = "personal";
-
-    fn open() -> (tempfile::TempDir, Arc<BrowserStore>) {
-        let dir = tempfile::tempdir().unwrap();
-        let store = BrowserStore::open(dir.path().to_str().unwrap().into(), "start".into(), 1);
-        (dir, store)
-    }
 
     fn names(names: &[&str]) -> Vec<String> {
         names.iter().map(|name| (*name).to_owned()).collect()

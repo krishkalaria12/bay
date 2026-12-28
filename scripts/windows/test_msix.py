@@ -1,25 +1,17 @@
 """The Microsoft Store package: its manifest, logos and place in the Windows build."""
 from pathlib import Path
 import importlib.util
-import re
 import sys
 import tempfile
 import unittest
 import xml.etree.ElementTree as ElementTree
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'engine/patches'))
 import msix
-import series
 
 REPO = Path(__file__).resolve().parents[2]
-WORKFLOW = REPO / '.github/workflows/windows-build.yml'
 NAMESPACES = {
     'm': 'http://schemas.microsoft.com/appx/manifest/foundation/windows10',
-    'uap': 'http://schemas.microsoft.com/appx/manifest/uap/windows10',
-    'uap3': 'http://schemas.microsoft.com/appx/manifest/uap/windows10/3',
-    'desktop': 'http://schemas.microsoft.com/appx/manifest/desktop/windows10',
-    'com': 'http://schemas.microsoft.com/appx/manifest/com/windows10',
     'rescap': 'http://schemas.microsoft.com/appx/manifest/foundation/windows10/restrictedcapabilities',
 }
 

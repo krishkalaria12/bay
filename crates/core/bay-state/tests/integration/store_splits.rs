@@ -3,12 +3,10 @@
 use crate::support;
 
 use bay_state::model::SplitView;
-use bay_state::store::{
-    CreateWindow, MAX_SPLIT_PANES, NewTab, OpenPane, PaneRefused, SplitSide, slots_of,
-};
+use bay_state::store::{MAX_SPLIT_PANES, OpenPane, PaneRefused, SplitSide, slots_of};
 use bay_state::{Browser, Session};
 use serde_json::{Value, json};
-use support::browser;
+use support::{browser, window_with_tabs as setup};
 
 const SIDES: [SplitSide; 4] = [
     SplitSide::Left,
@@ -16,26 +14,6 @@ const SIDES: [SplitSide; 4] = [
     SplitSide::Top,
     SplitSide::Bottom,
 ];
-
-/// A window and its tabs, "0" the shown one.
-fn setup(tabs: usize) -> (Browser, String, Vec<String>) {
-    let mut b = browser();
-    let url = |i: usize| Some(format!("https://{i}.example/"));
-    let w = b.create_window(CreateWindow {
-        url: url(0),
-        ..Default::default()
-    });
-    let mut ids = vec![b.active_tab_id(&w, None).unwrap()];
-    for i in 1..tabs {
-        let tab = NewTab {
-            url: url(i),
-            background: true,
-            ..Default::default()
-        };
-        ids.push(b.new_tab(&w, tab).unwrap());
-    }
-    (b, w, ids)
-}
 
 fn add(
     b: &mut Browser,

@@ -634,11 +634,6 @@ pub fn password_import(credentials: &Value) -> PasswordImport {
     out
 }
 
-/// Supported passwords as site, name, password; entries without an address or password are left out.
-pub fn password_rows(credentials: &Value) -> Vec<(String, String, String)> {
-    password_import(credentials).rows
-}
-
 /// The space a profile's or space's data would share a name with, if the import hasn't used it: "Import as new Space?"
 /// asks which it becomes.
 pub fn clash(b: &Browser, name: &str, used: &[String]) -> Option<String> {

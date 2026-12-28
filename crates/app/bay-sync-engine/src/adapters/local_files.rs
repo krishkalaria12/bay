@@ -31,14 +31,6 @@ pub struct LocalFilesAdapter {
 }
 
 impl LocalFilesAdapter {
-    pub fn new(host: Arc<dyn Host>, space: &str) -> Self {
-        Self::with_state(
-            host,
-            space,
-            Arc::new(Mutex::new(LocalFilesSyncState::default())),
-        )
-    }
-
     pub fn with_state(
         host: Arc<dyn Host>,
         space: &str,

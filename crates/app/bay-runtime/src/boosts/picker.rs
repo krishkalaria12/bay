@@ -65,7 +65,7 @@ mod tests {
         assert!(script.contains("selectorFor"));
         assert!(script.contains("const elements ="));
         assert!(install("example.com", &["#ad".into()]).contains("elements.install"));
-        assert!(script.contains("PICKER_ID"));
+        assert!(script.contains("const PICKER_ID = \"picker-1\";"));
         assert!(script.contains("bay-boost-picker"));
         assert!(preview(Some("#a\"b"), "x").contains("#a\\\"b"));
     }

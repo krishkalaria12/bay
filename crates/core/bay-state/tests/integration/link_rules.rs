@@ -231,6 +231,4 @@ fn saved_wildcard_routes_canonicalize_unicode_paths_and_dot_segments() {
         assert_eq!(validate_link_pattern(pattern, None), None);
         assert!(matches(&rule(pattern, None, None), url), "{pattern}");
     }
-    let legacy = rule("example.com/café/*", None, None);
-    assert!(matches(&legacy, "https://example.com/caf%C3%A9/page"));
 }

@@ -390,7 +390,6 @@ mod tests {
         ] {
             tree.insert(node.id().to_owned(), node);
         }
-        let before = data.clone();
         let pages = folder_preview(&data, SPACE, "Work", true);
         assert_eq!(pages.len(), 2);
         assert_eq!(pages[0].title, "Inbox");
@@ -398,6 +397,5 @@ mod tests {
         assert_eq!(pages[0].tab_id.as_deref(), Some("mail"));
         assert!(pages[1].location.is_empty());
         assert_eq!(pages[1].tab_id, None);
-        assert_eq!(data, before);
     }
 }

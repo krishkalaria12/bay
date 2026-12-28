@@ -42,10 +42,6 @@ impl Pasteboard {
         pasteboard.map(Self::new)
     }
 
-    pub fn with_name(name: &str) -> Self {
-        Self::new(NSPasteboard::pasteboardWithName(&NSString::from_str(name)))
-    }
-
     fn new(inner: Retained<NSPasteboard>) -> Self {
         // These constructors return autoreleased objects, but a Pasteboard can
         // outlive the autorelease pool in which it was created.

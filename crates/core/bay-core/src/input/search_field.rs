@@ -84,7 +84,6 @@ pub(crate) struct CachedSearch {
 
 pub(crate) struct CachedScopedSearch {
     revision: u64,
-    active_space_id: String,
     active_tab_id: String,
     privately: bool,
     host: String,
@@ -388,7 +387,6 @@ fn build_cached_scoped_search(
     );
     CachedScopedSearch {
         revision,
-        active_space_id: data.active_space_id.clone(),
         active_tab_id: active_tab_id.to_owned(),
         privately,
         host: host.to_owned(),
@@ -739,7 +737,6 @@ impl BrowserStore {
             suggested: false,
         }];
         if let Some(cached) = &cached_scoped {
-            let _ = &cached.active_space_id;
             let options = SuggestOptions {
                 limit: LIMIT as u32,
                 remote_limit: 0,
@@ -815,18 +812,21 @@ mod tests {
     use crate::store::model::{PERSONAL_SPACE_ID, create_tab};
     use crate::store::types::PinKind;
 
-    #[test]
-    fn the_search_field_ranks_the_space_showing() {
-        let dir = std::env::temp_dir().join(format!("bay-search-field-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 1);
-        let visit = |url: &str, title: &str, now: i64| Action::Visit {
+    fn visit(url: &str, title: &str, now: i64) -> Action {
+        Action::Visit {
             space_id: PERSONAL_SPACE_ID.into(),
             url: url.into(),
             title: title.into(),
             favicon: None,
             now,
-        };
+        }
+    }
+
+    #[test]
+    fn the_search_field_ranks_the_space_showing() {
+        let dir = std::env::temp_dir().join(format!("bay-search-field-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 1);
         store.dispatch(visit("https://github.com/", "GitHub", 1_000));
         store.dispatch(visit("https://docs.rs/serde", "serde - Rust", 2_000));
         store.dispatch(Action::NewTab {
@@ -948,13 +948,6 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("bay-search-scope-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         let store = BrowserStore::open(dir.to_string_lossy().into(), "first".into(), 1);
-        let visit = |url: &str, title: &str, now: i64| Action::Visit {
-            space_id: PERSONAL_SPACE_ID.into(),
-            url: url.into(),
-            title: title.into(),
-            favicon: None,
-            now,
-        };
         store.dispatch(visit(
             "https://www.imdb.com/title/tt1/",
             "Past Lives (2023) - IMDb",

@@ -844,11 +844,14 @@ fn auxiliary_creation_preserves_native_options_and_waits_for_first_frame() {
 }
 
 #[derive(Default)]
-struct CloseListener(Cell<usize>);
-impl shell::WindowListener for CloseListener {
+struct TestListener {
+    closes: Cell<usize>,
+    a11y_actions: RefCell<Vec<(u64, String)>>,
+}
+impl shell::WindowListener for TestListener {
     fn state(&self, _: ffi::WindowState) {}
     fn close_requested(&self) {
-        self.0.set(self.0.get() + 1);
+        self.closes.set(self.closes.get() + 1);
     }
     fn frame(&self) {}
     fn frame_ready(&self) {}
@@ -865,6 +868,9 @@ impl shell::WindowListener for CloseListener {
     fn commit(&self, _: String) {}
     fn detached(&self) {}
     fn ime_edit(&self, _: shell::ImeEdit) {}
+    fn a11y_action(&self, node_id: u64, action_json: String) {
+        self.a11y_actions.borrow_mut().push((node_id, action_json));
+    }
 }
 #[test]
 fn utility_events_bypass_browser_store_but_browser_close_keeps_its_route() {
@@ -891,7 +897,7 @@ fn utility_events_bypass_browser_store_but_browser_close_keeps_its_route() {
         } else {
             shell::ChromeWindow::make("browser", "", true, false).unwrap()
         };
-        let listener = Rc::new(CloseListener::default());
+        let listener = Rc::new(TestListener::default());
         window.set_listener(listener.clone());
         let delegate = WINDOW_DELEGATE.with_borrow_mut(Option::take).unwrap();
         let state = window.state();
@@ -906,7 +912,7 @@ fn utility_events_bypass_browser_store_but_browser_close_keeps_its_route() {
             );
         }
         drain(true);
-        assert_eq!(listener.0.get(), usize::from(auxiliary));
+        assert_eq!(listener.closes.get(), usize::from(auxiliary));
         if auxiliary {
             assert!(events.borrow().is_empty());
         } else {
@@ -931,29 +937,6 @@ thread_local! {
 unsafe extern "C" fn record_a11y_tree(_: *mut c_void, _: *mut ffi::Window, json: ffi::Str) {
     A11Y_TREE_SNAPSHOTS.with_borrow_mut(|all| all.push(unsafe { json.to_string() }));
 }
-#[derive(Default)]
-struct A11yListener(RefCell<Vec<(u64, String)>>);
-impl shell::WindowListener for A11yListener {
-    fn state(&self, _: ffi::WindowState) {}
-    fn frame(&self) {}
-    fn frame_ready(&self) {}
-    fn hit_test(&self, _: f32, _: f32) -> Option<u64> {
-        None
-    }
-    fn focused(&self, _: u64) {}
-    fn pointer(&self, _: ffi::PointerEvent) {}
-    fn page_pointer(&self, _: ffi::PointerEvent, _: u64) {}
-    fn wheel(&self, _: ffi::WheelEvent) {}
-    fn key(&self, _: shell::KeyEvent, _: Option<u64>) {}
-    fn dispatch_key(&self, _: shell::KeyEvent, _: u64) {}
-    fn composition(&self, _: String, _: Option<std::ops::Range<usize>>) {}
-    fn commit(&self, _: String) {}
-    fn detached(&self) {}
-    fn ime_edit(&self, _: shell::ImeEdit) {}
-    fn a11y_action(&self, node_id: u64, action_json: String) {
-        self.0.borrow_mut().push((node_id, action_json));
-    }
-}
 #[test]
 fn a11y_abi_forwards_tree_updates_and_actions() {
     setup();
@@ -966,7 +949,7 @@ fn a11y_abi_forwards_tree_updates_and_actions() {
         api.window_set_a11y_tree = Some(record_a11y_tree);
     });
     let window = shell::ChromeWindow::make("a11y", "", false, false).unwrap();
-    let listener = Rc::new(A11yListener::default());
+    let listener = Rc::new(TestListener::default());
     window.set_listener(listener.clone());
     window.set_a11y_tree(r#"{"root":"0","focus":"1","nodes":[]}"#);
     assert_eq!(
@@ -978,7 +961,7 @@ fn a11y_abi_forwards_tree_updates_and_actions() {
         delegate.a11y_action.unwrap()(delegate.context, 42, ffi::Str::new(r#"{"action":"click"}"#));
     }
     assert_eq!(
-        *listener.0.borrow(),
+        *listener.a11y_actions.borrow(),
         vec![(42, r#"{"action":"click"}"#.to_owned())]
     );
     unsafe { delegate.detached.unwrap()(delegate.context) };

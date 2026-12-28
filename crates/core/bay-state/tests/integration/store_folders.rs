@@ -9,7 +9,7 @@ use bay_state::store::{
     CreateWindow, FileDescriptor, NewTab, TabPatch, TabPlacement, folder_depth,
 };
 use serde_json::json;
-use support::browser;
+use support::{browser, open};
 
 struct Setup {
     b: Browser,
@@ -28,18 +28,8 @@ fn setup() -> Setup {
         ..Default::default()
     });
     let a = b.active_tab_id(&w, None).unwrap();
-    let open = |b: &mut Browser, url: &str| {
-        b.new_tab(
-            &w,
-            NewTab {
-                url: Some(url.into()),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    };
-    let tb = open(&mut b, "https://second.example");
-    let c = open(&mut b, "https://third.example");
+    let tb = open(&mut b, &w, "https://second.example");
+    let c = open(&mut b, &w, "https://third.example");
     let space = b.windows[&w].space_id.clone();
     Setup {
         b,
@@ -80,7 +70,7 @@ fn nested_folders_cap_the_subtree_at_five_levels_and_reject_cycles_and_cross_spa
     }
     let last = chain.last().unwrap().clone();
     assert_eq!(folder_depth(&b.pinned_folders, &last), 5);
-    assert_eq!(b.folder_root_id(&last).as_ref(), Some(&chain[0]));
+    assert_eq!(b.folder_root_ref(&last), Some(chain[0].as_str()));
     assert_eq!(
         b.new_pinned_folder(&w, &[], "", Some(&last), None, None),
         None

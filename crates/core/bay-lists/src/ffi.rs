@@ -1209,14 +1209,7 @@ mod tests {
     #[test]
     fn the_persons_own_lists_and_filters_build_with_the_rest() {
         let directory = tempfile::tempdir().unwrap();
-        let catalogue = directory.path().join("filter_lists.json");
-        std::fs::write(
-            &catalogue,
-            r#"{"lists":[{"id":"a","urls":["https://a.test/a.txt"],"defaultOn":true}]}"#,
-        )
-        .unwrap();
-        let dir = text(directory.path().to_str().unwrap());
-        let catalogue = text(catalogue.to_str().unwrap());
+        let (dir, catalogue) = one_list(directory.path());
         // SAFETY: every pointer below is a live CString or a handle this test owns.
         unsafe {
             let lists = bay_lists_open(dir.as_ptr(), catalogue.as_ptr(), std::ptr::null());
@@ -1336,18 +1329,24 @@ mod tests {
         assert!(!fell_back(), "{name} answers again");
     }
 
-    /// Lists in `directory`: one, `a`, on and with its file.
-    fn open(directory: &Path) -> (CString, *mut BayLists) {
+    fn one_list(directory: &Path) -> (CString, CString) {
         let catalogue = directory.join("filter_lists.json");
         std::fs::write(
             &catalogue,
             r#"{"lists":[{"id":"a","urls":["https://a.test/a.txt"],"defaultOn":true}]}"#,
         )
         .unwrap();
+        (
+            text(directory.to_str().unwrap()),
+            text(catalogue.to_str().unwrap()),
+        )
+    }
+
+    /// Lists in `directory`: one, `a`, on and with its file.
+    fn open(directory: &Path) -> (CString, *mut BayLists) {
+        let (dir, catalogue) = one_list(directory);
         std::fs::create_dir_all(directory.join("lists")).unwrap();
         std::fs::write(files::list_path(directory, "a"), "||ads.example^\n").unwrap();
-        let dir = text(directory.to_str().unwrap());
-        let catalogue = text(catalogue.to_str().unwrap());
         // SAFETY: live strings.
         let lists = unsafe { bay_lists_open(dir.as_ptr(), catalogue.as_ptr(), NONE) };
         (dir, lists)

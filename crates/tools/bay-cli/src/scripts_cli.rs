@@ -263,7 +263,7 @@ pub async fn install(file: Option<String>, data_dir: Option<String>) -> i32 {
         Err(error) => return fail(1, &format!("bay scripts: {}", error.0)).status,
     };
 
-    for warning in built.meta.warnings.iter().chain(built.warnings.iter()) {
+    for warning in &built.meta.warnings {
         say(&format!("warning: {warning}"));
     }
 

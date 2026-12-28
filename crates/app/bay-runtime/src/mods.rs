@@ -472,7 +472,6 @@ mod tests {
     #[test]
     fn no_mods_is_bays_own_look() {
         assert_eq!(look(&[]), Resolved::default());
-        assert_eq!(look(&[]).look, SidebarLook::default());
     }
 
     #[test]

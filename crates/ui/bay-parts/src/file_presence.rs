@@ -6,11 +6,9 @@ use std::path::Path;
 use std::time::Instant;
 
 use bay_runtime::downloads::is_finished;
+use bay_runtime::file_presence::Answers;
 use bay_state::model::Download;
 use gpui::{App, AsyncApp};
-
-mod answers;
-use answers::Answers;
 
 thread_local! {
     static ANSWERS: RefCell<Answers> = RefCell::default();

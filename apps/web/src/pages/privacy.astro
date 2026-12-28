@@ -9,7 +9,7 @@ const description =
   "What Bay keeps on your computer, what it sends and when: update checks, crash reports only if you turn them on, and pages only when you share them.";
 const updated = "2026-12-24";
 
-// The app's own list (crates/ui/bay-app/src/settings/panes/privacy.rs, WHATS_SENT) says the same in
+// The app's own list (disclosure::groups() in bay-telemetry, shown by bay-settings' privacy pane) says the same in
 // Settings › Privacy & Security.
 const shared = [
   "A random install ID that stays the same until you reset it, and a new session ID on each launch",

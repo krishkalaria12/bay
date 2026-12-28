@@ -1,6 +1,5 @@
 //! Reproducible generated inputs for desktop regressions. No wall-clock timing assertions.
 
-use std::cell::Cell;
 use std::path::Path;
 
 use bay_runtime::history_page::{CompiledQuery, matches_query};
@@ -8,8 +7,9 @@ use bay_runtime::lifecycle::{Lifecycle, Pressure, policy_for};
 use bay_runtime::shortcuts::{Combo, combo_id};
 use bay_runtime::tidy::rename_target;
 use bay_runtime::windows::{WindowOp, Windows};
-use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow, NewTab, TabLive};
+use bay_state::store::{CreateWindow, NewTab, TabLive};
+
+use super::browser;
 
 const SEED: u64 = 0x72a1_2026;
 
@@ -22,13 +22,6 @@ impl Rng {
             .wrapping_add(1);
         (self.0 >> 32) as usize % bound
     }
-}
-
-fn browser() -> Browser {
-    Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    )
 }
 
 #[test]

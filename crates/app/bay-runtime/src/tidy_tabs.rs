@@ -581,11 +581,6 @@ impl Wave {
         self.from + (to - self.from) * t
     }
 
-    /// Whether it's drawn instead of the line: while it runs, and on its way back to flat.
-    pub fn shown(&self, now: f64) -> bool {
-        self.running || self.height(now) > 0.
-    }
-
     /// The line's points over `width` points, as (x, offset from the middle).
     pub fn points(&self, width: f64, now: f64) -> Vec<(f64, f64)> {
         let height = self.height(now) * WAVE_AMPLITUDE;

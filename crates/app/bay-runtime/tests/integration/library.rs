@@ -1,19 +1,14 @@
 //! The Library's lists from the store (components/library/LibraryPage.tsx, LibrarySpaces.tsx, actions.ts).
 
-use std::cell::Cell;
-
 use bay_runtime::library::lists::{
     archive_entries, fits_sidebar, public_window, space_columns, space_entries,
 };
 use bay_state::Browser;
-use bay_state::store::{Clock, CreateWindow, NewTab};
+use bay_state::store::{CreateWindow, NewTab};
 use serde_json::json;
 
-fn browser() -> (Browser, String, String) {
-    let mut b = Browser::with_clock(
-        bay_state::store::resolve_typed,
-        Clock::Manual(Cell::new(1_764_000_000_000.0)),
-    );
+pub(super) fn browser() -> (Browser, String, String) {
+    let mut b = super::browser();
     let w = b.create_window(CreateWindow {
         url: Some("https://keep.example/".into()),
         ..Default::default()

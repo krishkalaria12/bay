@@ -45,3 +45,14 @@ pub fn wipe(value: &mut serde_json::Value) {
         _ => {}
     }
 }
+
+#[cfg(test)]
+fn put(path: &std::path::Path, text: &str) {
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(path, text).unwrap();
+}
+
+#[cfg(test)]
+fn fixtures() -> std::path::PathBuf {
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../packages/import/fixtures")
+}

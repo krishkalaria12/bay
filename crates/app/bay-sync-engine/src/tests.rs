@@ -22,7 +22,6 @@ use bay_secrets::SecretError;
 struct TestHost {
     store: Mutex<Browser>,
     name: String,
-    engine_calls: Mutex<Vec<(String, Value)>>,
 }
 
 impl TestHost {
@@ -35,7 +34,6 @@ impl TestHost {
         Arc::new(Self {
             store: Mutex::new(store),
             name: name.into(),
-            engine_calls: Mutex::new(Vec::new()),
         })
     }
 
@@ -53,11 +51,7 @@ impl Host for TestHost {
         false
     }
 
-    fn engine(&self, name: &str, _profile: &str, args: Value) -> Value {
-        self.engine_calls
-            .lock()
-            .unwrap()
-            .push((name.to_owned(), args));
+    fn engine(&self, _name: &str, _profile: &str, _args: Value) -> Value {
         json!({})
     }
 
@@ -73,7 +67,7 @@ impl Host for TestHost {
 }
 
 #[derive(Default)]
-struct MemoryKeys {
+pub(crate) struct MemoryKeys {
     keys: Mutex<HashMap<String, Vec<u8>>>,
     load_error: Mutex<Option<SecretError>>,
     deletes: Mutex<Vec<String>>,
@@ -595,71 +589,42 @@ fn a_phone_joins_by_comparing_digits_and_receives_the_same_chain_key() {
 }
 
 #[test]
-fn a_locked_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut a, _, _) = pair(root.path());
-    let saved_doc = a.file(SYNC_DOC);
-    let saved_state = a.file(STATE_FILE);
-    let saved_journal = a.file(JOURNAL_FILE);
-    let saved_keys = a.keys.keys.lock().unwrap().clone();
-    assert!(!saved_keys.is_empty());
+fn keyring_errors_preserve_state_and_are_distinct_from_a_missing_key() {
+    for (error, message) in [
+        (SecretError::Locked, KEYRING_LOCKED),
+        (SecretError::Unavailable, KEYRING_UNAVAILABLE),
+    ] {
+        let root = tempfile::tempdir().unwrap();
+        let (mut a, _, _) = pair(root.path());
+        let saved_doc = a.file(SYNC_DOC);
+        let saved_state = a.file(STATE_FILE);
+        let saved_journal = a.file(JOURNAL_FILE);
+        let saved_keys = a.keys.keys.lock().unwrap().clone();
+        assert!(!saved_keys.is_empty());
 
-    *a.keys.load_error.lock().unwrap() = Some(SecretError::Locked);
-    assert!(!a.restart(root.path()));
-    assert_eq!(a.ui().status, SyncStatus::Locked);
-    assert_eq!(a.ui().error.as_deref(), Some(KEYRING_LOCKED));
-    assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
+        *a.keys.load_error.lock().unwrap() = Some(error);
+        assert!(!a.restart(root.path()));
+        assert_eq!(a.ui().status, SyncStatus::Locked);
+        assert_eq!(a.ui().error.as_deref(), Some(message));
+        assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
 
-    // A transient locked keyring must never overwrite sync files or delete the key.
-    a.engine.save();
-    a.cycle();
-    a.engine.prepare_quit().unwrap();
-    assert_eq!(a.file(SYNC_DOC), saved_doc);
-    assert_eq!(a.file(STATE_FILE), saved_state);
-    assert_eq!(a.file(JOURNAL_FILE), saved_journal);
-    assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
-    assert!(a.keys.deletes.lock().unwrap().is_empty());
+        a.engine.save();
+        a.cycle();
+        a.engine.prepare_quit().unwrap();
+        assert_eq!(a.file(SYNC_DOC), saved_doc);
+        assert_eq!(a.file(STATE_FILE), saved_state);
+        assert_eq!(a.file(JOURNAL_FILE), saved_journal);
+        assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
+        assert!(a.keys.deletes.lock().unwrap().is_empty());
 
-    // Once the keyring is unlocked, sync resumes with the preserved state.
-    *a.keys.load_error.lock().unwrap() = None;
-    assert!(a.restart(root.path()));
-    assert_eq!(a.ui().status, SyncStatus::Starting);
-    a.cycle();
-    assert_eq!(a.ui().status, SyncStatus::Updated);
-    assert_eq!(a.ui().devices.len(), 2);
-}
-
-#[test]
-fn an_unavailable_secret_store_is_distinguished_from_a_missing_key_and_preserves_state() {
-    let root = tempfile::tempdir().unwrap();
-    let (mut a, _, _) = pair(root.path());
-    let saved_doc = a.file(SYNC_DOC);
-    let saved_state = a.file(STATE_FILE);
-    let saved_journal = a.file(JOURNAL_FILE);
-    let saved_keys = a.keys.keys.lock().unwrap().clone();
-
-    *a.keys.load_error.lock().unwrap() = Some(SecretError::Unavailable);
-    assert!(!a.restart(root.path()));
-    assert_eq!(a.ui().status, SyncStatus::Locked);
-    assert_eq!(a.ui().error.as_deref(), Some(KEYRING_UNAVAILABLE));
-    assert_ne!(a.ui().error.as_deref(), Some(LOCKED));
-
-    a.engine.save();
-    a.cycle();
-    a.engine.prepare_quit().unwrap();
-    assert_eq!(a.file(SYNC_DOC), saved_doc);
-    assert_eq!(a.file(STATE_FILE), saved_state);
-    assert_eq!(a.file(JOURNAL_FILE), saved_journal);
-    assert_eq!(*a.keys.keys.lock().unwrap(), saved_keys);
-    assert!(a.keys.deletes.lock().unwrap().is_empty());
-
-    // Once the store becomes available again, sync resumes cleanly.
-    *a.keys.load_error.lock().unwrap() = None;
-    assert!(a.restart(root.path()));
-    assert_eq!(a.ui().status, SyncStatus::Starting);
-    a.cycle();
-    assert_eq!(a.ui().status, SyncStatus::Updated);
-    assert_eq!(a.ui().devices.len(), 2);
+        // Once the store becomes available again, sync resumes cleanly.
+        *a.keys.load_error.lock().unwrap() = None;
+        assert!(a.restart(root.path()));
+        assert_eq!(a.ui().status, SyncStatus::Starting);
+        a.cycle();
+        assert_eq!(a.ui().status, SyncStatus::Updated);
+        assert_eq!(a.ui().devices.len(), 2);
+    }
 }
 
 #[test]

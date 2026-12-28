@@ -229,13 +229,6 @@ mod tests {
         let spec = request("https://example.com/").unwrap();
         assert_eq!(spec["headers"], json!([["Accept", "text/html"]]));
         assert!(spec.get("credentials").is_none());
-        assert!(
-            spec["headers"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .all(|h| h[0] != "Cookie")
-        );
     }
 
     #[test]

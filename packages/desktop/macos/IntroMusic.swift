@@ -148,35 +148,6 @@ final class IntroMusic {
     return out
   }
 
-  // MARK: DEV
-
-  static func render(cues: [String: Double], to path: String) -> Double? {
-    guard let buffer = synthesize(Cues(cues)) else { return nil }
-    let engine = AVAudioEngine()
-    let player = AVAudioPlayerNode()
-    connect(engine, player, reverb(), format: buffer.format)
-    engine.mainMixerNode.outputVolume = volume
-    do {
-      try engine.enableManualRenderingMode(.offline, format: buffer.format, maximumFrameCount: 4096)
-      try engine.start()
-      player.scheduleBuffer(buffer, at: nil)
-      player.play()
-      let file = try AVAudioFile(forWriting: URL(fileURLWithPath: path), settings: buffer.format.settings)
-      let chunk = AVAudioPCMBuffer(pcmFormat: engine.manualRenderingFormat, frameCapacity: 4096)!
-      let total = AVAudioFramePosition(buffer.frameLength) + AVAudioFramePosition(2.5 * sampleRate)
-      while engine.manualRenderingSampleTime < total {
-        let frames = AVAudioFrameCount(min(4096, total - engine.manualRenderingSampleTime))
-        guard try engine.renderOffline(frames, to: chunk) == .success else { break }
-        try file.write(from: chunk)
-      }
-      engine.stop()
-      return Double(total) / sampleRate
-    } catch {
-      NSLog("[IntroMusic] render failed: \(error)")
-      return nil
-    }
-  }
-
   // MARK: Synthesis
 
   private static func synthesize(_ c: Cues) -> AVAudioPCMBuffer? {

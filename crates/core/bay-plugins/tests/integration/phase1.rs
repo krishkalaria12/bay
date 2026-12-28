@@ -281,15 +281,20 @@ fn staging_flushes_read_only_files_and_preserves_their_permissions() {
     assert_eq!(copied_bytes, b"// read-only plugin script");
 }
 
-#[test]
-fn native_reads_refuse_modified_and_added_scripts_after_package_approval() {
-    use std::ffi::CString;
+fn checked_hello() -> (tempfile::TempDir, std::path::PathBuf, files::Package) {
     let root = tempfile::tempdir().unwrap();
     let folder = root.path().join("hello");
     std::fs::create_dir(&folder).unwrap();
     std::fs::write(folder.join("manifest.json"), v1().to_string()).unwrap();
     std::fs::write(folder.join("main.js"), "// approved").unwrap();
     let package = files::check_package(&folder).unwrap();
+    (root, folder, package)
+}
+
+#[test]
+fn native_reads_refuse_modified_and_added_scripts_after_package_approval() {
+    use std::ffi::CString;
+    let (root, folder, package) = checked_hello();
     files::approve_files(root.path(), &package).unwrap();
     assert_eq!(
         files::read(root.path(), "hello", "main.js").unwrap().0,
@@ -318,12 +323,7 @@ fn native_reads_refuse_modified_and_added_scripts_after_package_approval() {
 
 #[test]
 fn stopped_native_loaders_cannot_fall_back_to_unmanaged_file_access() {
-    let root = tempfile::tempdir().unwrap();
-    let folder = root.path().join("hello");
-    std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join("manifest.json"), v1().to_string()).unwrap();
-    std::fs::write(folder.join("main.js"), "// approved").unwrap();
-    let package = files::check_package(&folder).unwrap();
+    let (root, _, package) = checked_hello();
     files::approve_files(root.path(), &package).unwrap();
     files::stop_files(root.path(), "hello");
     for path in ["main.js", "__bay/host.html", "__bay/runtime.js"] {
@@ -335,12 +335,7 @@ fn stopped_native_loaders_cannot_fall_back_to_unmanaged_file_access() {
 
 #[test]
 fn native_file_approval_rechecks_the_previously_verified_package() {
-    let root = tempfile::tempdir().unwrap();
-    let folder = root.path().join("hello");
-    std::fs::create_dir(&folder).unwrap();
-    std::fs::write(folder.join("manifest.json"), v1().to_string()).unwrap();
-    std::fs::write(folder.join("main.js"), "// approved").unwrap();
-    let package = files::check_package(&folder).unwrap();
+    let (root, folder, package) = checked_hello();
     std::fs::write(folder.join("main.js"), "// changed before binding").unwrap();
     assert!(files::approve_files(root.path(), &package).is_err());
 }

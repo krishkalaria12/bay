@@ -12,12 +12,13 @@ use std::time::SystemTime;
 
 use bay_host::{AppHost, HostExt};
 use bay_platform::calendar::{self as system_calendar, CalendarAccess};
+use bay_platform::data_dir;
 use bay_runtime::live_doc::{self, CalendarSettings, MeetingGroups};
 use bay_runtime::meeting_groups::{self, Seen};
 use bay_runtime::meetings::{self, CalendarEvent, SystemCalendar};
+use bay_state::SaveError;
 use bay_state::model::Tab;
 use bay_state::store::{Browser, CreateWindow};
-use bay_state::{DataDir, SaveError};
 use gpui::{App, Context};
 
 /// The calendar needs the sidebar's row position to anchor alerts and can close a hover card.
@@ -90,10 +91,6 @@ pub fn with<R>(read: impl FnOnce(&Calendar) -> R) -> R {
 
 fn fixture_mode() -> bool {
     std::env::var("BAY_CALENDAR_FIXTURE").as_deref() == Ok("1")
-}
-
-fn data_dir() -> Option<DataDir> {
-    bay_platform::data_dir()
 }
 
 /// live.json's modification time and length: what says it changed.
