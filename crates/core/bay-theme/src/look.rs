@@ -1,9 +1,8 @@
-//! A space's look as the theme editor makes it (lib/spaceTheme.ts, spaces/ThemeEditor.tsx): the colour wheel (hue round
-//! its centre, lightness out from it), colour harmonies, and the swatches the editor offers.
+//! The theme editor's colour wheel (hue round its centre, lightness out from it), harmonies and swatches.
 
 use crate::tint::{from_hsl, hex, hsl, rgb};
 
-/// The wheel's saturation and the lightness at its centre and edge (lib/constants.ts).
+/// The wheel's saturation and the lightness at its centre and edge.
 pub const SATURATION: f64 = 0.72;
 pub const TOP_LIGHTNESS: f64 = 0.82;
 pub const BOTTOM_LIGHTNESS: f64 = 0.34;
@@ -11,7 +10,7 @@ pub const DEFAULT_INTENSITY: f64 = 0.5;
 pub const DEFAULT_GRAIN: f64 = 0.3;
 pub const MAX_THEME_COLORS: usize = 3;
 
-/// The preset colours, in the editor's order (lib/spaceSwatches.ts).
+/// The preset colours, in the editor's order.
 pub const SPACE_COLORS: [(&str, &str, &str); 9] = [
     ("blue", "Blue", "#4691C3"),
     ("purple", "Purple", "#7873AF"),
