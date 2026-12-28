@@ -140,8 +140,15 @@ impl Vault {
             else {
                 continue;
             };
-            let path = directory.join(format!("{id}{SUFFIX}"));
+            let file = format!("{id}{SUFFIX}");
+            let path = directory.join(&file);
             if placeholder.is_some() {
+                // The file itself is here too, and answers for both.
+                if names.binary_search(&file).is_ok()
+                    && path.symlink_metadata().is_ok_and(|m| m.is_file())
+                {
+                    continue;
+                }
                 if seen_present.insert(id) {
                     listing.present.push(id.to_owned());
                     if !known.contains(id) {
@@ -534,5 +541,6 @@ mod tests {
         let listing = vault.read("app", &[]).unwrap();
         assert_eq!(listing.present, vec![id.clone()]);
         assert_eq!(listing.files, vec![(id, "both-exist".to_owned())]);
+        assert_eq!(listing.pending, Vec::<String>::new());
     }
 }
