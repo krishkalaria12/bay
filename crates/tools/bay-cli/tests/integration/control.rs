@@ -186,12 +186,12 @@ async fn phase1_end_to_end_workspace_apply_and_offline_config_theme() {
     let parsed: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert!(parsed["methods"].as_array().unwrap().len() >= 15);
 
-    // 2. `bay apply` with $0/$1 backrefs creates a space, 3 tabs, and a group atomically!
+    // 2. `bay apply` with $0.id/$1.id backrefs creates a space, 3 tabs, and a group atomically!
     let ops = json!([
         { "op": "spaces.create", "name": "Research", "color": "green" },
-        { "op": "tabs.open", "url": "https://one.example", "spaceId": "$0", "background": true },
-        { "op": "tabs.open", "url": "https://two.example", "spaceId": "$0", "background": true },
-        { "op": "groups.create", "name": "Papers", "tabIds": ["$1", "$2"] }
+        { "op": "tabs.open", "url": "https://one.example", "spaceId": "$0.id", "background": true },
+        { "op": "tabs.open", "url": "https://two.example", "spaceId": "$0.id", "background": true },
+        { "op": "groups.create", "name": "Papers", "tabIds": ["$1.id", "$2.id"] }
     ]);
     let out = Command::new(bay_bin)
         .args(["apply", &ops.to_string(), "--json", "--data-dir", &data_arg])

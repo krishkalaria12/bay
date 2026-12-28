@@ -640,7 +640,7 @@ fn apply_runs_50_tab_layout_with_backrefs_under_40ms_and_rolls_back_on_error() {
     let mut b = test_browser();
     let facts = std::collections::HashMap::new();
 
-    // Build a 50-tab + space + group + folder + split atomic layout using $N backrefs.
+    // Build a 50-tab + space + group + folder + split atomic layout using $N.id backrefs.
     let mut ops: Vec<Value> = vec![json!({
         "op": "spaces.create",
         "name": "Sprint",
@@ -650,18 +650,18 @@ fn apply_runs_50_tab_layout_with_backrefs_under_40ms_and_rolls_back_on_error() {
         ops.push(json!({
             "op": "tabs.open",
             "url": format!("https://example.com/page/{i}"),
-            "spaceId": "$0",
+            "spaceId": "$0.id",
             "background": true
         }));
     }
     ops.push(json!({
         "op": "groups.create",
         "name": "Top 3",
-        "tabIds": ["$1", "$2", "$3"]
+        "tabIds": ["$1.id", "$2.id", "$3.id"]
     }));
     ops.push(json!({
         "op": "splits.create",
-        "tabIds": ["$4", "$5"],
+        "tabIds": ["$4.id", "$5.id"],
         "orientation": "horizontal"
     }));
 
@@ -685,7 +685,7 @@ fn apply_runs_50_tab_layout_with_backrefs_under_40ms_and_rolls_back_on_error() {
         &json!({
             "ops": [
                 { "op": "spaces.create", "name": "Temp" },
-                { "op": "tabs.open", "url": "https://temp.example", "spaceId": "$0" },
+                { "op": "tabs.open", "url": "https://temp.example", "spaceId": "$0.id" },
                 { "op": "tabs.close", "tabId": "nonexistent-tab-id" }
             ]
         }),
@@ -853,7 +853,7 @@ fn apply_requires_boolean_preview_and_suppresses_all_preview_effects() {
         let count = b.tabs.len();
         let mut params = json!({"ops":[
             {"op":"tabs.open","url":"https://example.org"},
-            {"op":"tabs.sleep","tabId":"$0"}
+            {"op":"tabs.sleep","tabId":"$0.id"}
         ]});
         if let Some(value) = &flag {
             params["dryRun"] = value.clone();
@@ -1044,4 +1044,52 @@ fn session_targets_follow_resolved_tabs_and_effects_only() {
         );
         assert!(out.controlled_tabs.is_empty());
     }
+}
+
+#[test]
+fn rejected_changes_keep_the_store_intact() {
+    let mut b = test_browser();
+    let sid = b.settings.default_space_id().to_owned();
+    let order = b.space_order.clone();
+    let folder = b.add_bookmark_folder(&sid, "folder", None, None);
+    let child = b.add_bookmark_folder(&sid, "child", Some(&folder), None);
+    let link = b.add_bookmark(&sid, "https://example.org", "url", None, None, None);
+    let builtin = b
+        .settings
+        .search_engines()
+        .into_iter()
+        .find(|e| e.id != "google")
+        .unwrap()
+        .id;
+    b.set_search_engine(&builtin);
+    for (method, params) in [
+        ("bookmarks.move", json!({"id":folder,"parentId":link})),
+        ("bookmarks.move", json!({"id":folder,"parentId":child})),
+        ("search.remove", json!({"id":builtin})),
+        ("spaces.reorder", json!({"spaceIds":[sid,sid]})),
+        ("closed.restore", json!({"id":"stale"})),
+        ("closed.restore", json!({"kind":"window"})),
+        ("closed.restore", json!({"kind":"cleaned"})),
+        ("closed.restore", json!({})),
+    ] {
+        assert!(
+            super::dispatch_store_method(&mut b, method, &params, &Default::default()).is_err(),
+            "{method}"
+        );
+    }
+    assert_eq!(b.settings.str("searchEngine"), Some(builtin.as_str()));
+    assert!(super::execute_apply(&mut b,&json!({"ops":[{"op":"spaces.create","name":"Temp"},{"op":"bookmarks.move","id":folder,"parentId":child}]}),&Default::default()).is_err());
+    assert_eq!(b.space_order, order);
+}
+
+#[test]
+fn inactive_caller_cannot_replace_the_current_controller() {
+    let mut pill = ControlPillState::default();
+    let caller = |name| sanitize_caller(&json!({"name":name})).unwrap();
+    pill.note_native_activity(1, Some(caller("One")), 1.);
+    pill.set_caller(2, caller("Two"), false, 2.);
+    pill.note_native_disconnect(2, 3.);
+    assert_eq!(pill.display(3.).unwrap().caller.unwrap().name, "One");
+    pill.note_native_disconnect(1, 4.);
+    assert!(pill.display(4.).unwrap().caller.is_none());
 }

@@ -34,7 +34,8 @@ pub struct ControlPillState {
     native_active: BTreeMap<u64, NativeSession>,
     /// Active Chromium DevTools control connections reported by `nn_cli_control`.
     devtools_connections: u64,
-    /// Most recent attributed caller while active or lingering.
+    current_native: Option<u64>,
+    /// Most recent attributed caller.
     last_caller: Option<CallerInfo>,
     /// Epoch seconds until which the pill lingers after activity ends.
     linger_until: Option<f64>,
@@ -53,12 +54,12 @@ impl ControlPillState {
         let session = self.native_active.entry(connection_id).or_default();
         session.caller.clone_from(&caller);
         self.linger_until = Some(now + PILL_LINGER_SECS);
+        self.current_native = Some(connection_id);
         self.last_caller = caller;
     }
 
     /// Updates the caller label without forcing the pill visible unless `active` is true.
     pub fn set_caller(&mut self, connection_id: u64, caller: CallerInfo, active: bool, now: f64) {
-        self.last_caller = Some(caller.clone());
         if active || self.native_active.contains_key(&connection_id) {
             self.note_native_activity(connection_id, Some(caller), now);
         }
@@ -69,11 +70,12 @@ impl ControlPillState {
         if self.native_active.remove(&connection_id).is_none() {
             return;
         }
-        if let Some(session) = self.native_active.values().next_back() {
-            self.last_caller.clone_from(&session.caller);
-        } else if self.devtools_connections > 0 {
-            self.last_caller = None;
-        } else {
+        if self.current_native == Some(connection_id) {
+            let next = self.native_active.last_key_value();
+            self.current_native = next.map(|(&id, _)| id);
+            self.last_caller = next.and_then(|(_, session)| session.caller.clone());
+        }
+        if self.active_count() == 0 {
             self.linger_until = Some(now + PILL_LINGER_SECS);
         }
     }
@@ -114,6 +116,7 @@ impl ControlPillState {
 
     /// Names the program behind a DevTools connection, which may say so before the count of them arrives.
     pub fn note_devtools_caller(&mut self, caller: CallerInfo, now: f64) {
+        self.current_native = None;
         self.last_caller = Some(caller);
         self.linger_until = Some(now + PILL_LINGER_SECS);
     }

@@ -560,21 +560,15 @@ pub fn dispatch_store_method(
         "bookmarks.move" => {
             let id = req_str(params, "id")?;
             let parent_id = req_str(params, "parentId")?;
-            if !b.bookmarks.nodes.contains_key(id) {
-                return Err(ControlError::bad_request(format!(
-                    "No bookmark '{id}' exists."
-                )));
-            }
-            if !b.bookmarks.nodes.contains_key(parent_id) {
-                return Err(ControlError::bad_request(format!(
-                    "No bookmark folder '{parent_id}' exists."
-                )));
-            }
             let index = params
                 .get("index")
                 .and_then(Value::as_u64)
                 .map(|n| n as usize);
-            b.move_bookmark(id, parent_id, index);
+            if !b.move_bookmark(id, parent_id, index) {
+                return Err(ControlError::bad_request(
+                    "Cannot move this bookmark into that folder.",
+                ));
+            }
             Some(OpOutcome::ok(json!({ "ok": true, "id": id })))
         }
         "bookmarks.remove" => {
@@ -656,6 +650,14 @@ pub fn dispatch_store_method(
         }
         "search.remove" => {
             let id = req_str(params, "id")?;
+            if !b
+                .settings
+                .value("customSearchEngines")
+                .and_then(Value::as_array)
+                .is_some_and(|list| list.iter().any(|engine| engine["id"] == id))
+            {
+                return Err(ControlError::bad_request("No such custom search engine."));
+            }
             b.remove_custom_engine(id);
             Some(OpOutcome::ok(json!({ "removed": true, "id": id })))
         }
@@ -874,7 +876,11 @@ fn op_spaces_update(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contro
 
 fn op_spaces_reorder(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {
     let ids = req_string_array(params, "spaceIds")?;
+    let mut seen = std::collections::HashSet::new();
     for id in &ids {
+        if !seen.insert(id) {
+            return Err(ControlError::bad_request("Repeated space ID."));
+        }
         if is_private_space_id(id) || !b.spaces.contains_key(id) {
             return Err(ControlError::bad_request(format!(
                 "No space '{id}' exists."
@@ -1282,34 +1288,29 @@ fn op_closed_restore(b: &mut Browser, params: &Value) -> Result<OpOutcome, Contr
         None => None,
     };
     let kind = str_opt(params, "kind").unwrap_or("tab");
-    if let Some(id) = str_opt(params, "id") {
-        if kind == "cleaned" {
-            let tab_id = b.restore_cleaned(Some(id), wid.as_deref());
-            return Ok(
-                OpOutcome::ok(json!({ "restored": tab_id.is_some(), "tabId": tab_id }))
-                    .with_tabs(tab_id),
-            );
-        }
-        b.restore_closed(id, wid.as_deref());
-        return Ok(OpOutcome::ok(json!({ "restored": true, "id": id })));
+    let id = str_opt(params, "id");
+    let missing = || ControlError::bad_request("Nothing to restore.");
+    if kind == "cleaned" {
+        let tab = b.restore_cleaned(id, wid.as_deref()).ok_or_else(missing)?;
+        return Ok(OpOutcome::ok(json!({"restored":true,"tabId":tab})).with_tabs([tab]));
     }
-    match kind {
-        "window" => {
-            b.reopen_closed_window();
-            Ok(OpOutcome::ok(json!({ "restored": true, "kind": "window" })))
-        }
-        "cleaned" => {
-            let tab_id = b.restore_cleaned(None, wid.as_deref());
-            Ok(
-                OpOutcome::ok(json!({ "restored": tab_id.is_some(), "tabId": tab_id }))
-                    .with_tabs(tab_id),
-            )
-        }
-        _ => {
-            b.reopen_closed(wid.as_deref());
-            Ok(OpOutcome::ok(json!({ "restored": true, "kind": "tab" })))
-        }
-    }
+    let (restored, reply) = if let Some(id) = id {
+        (
+            b.restore_closed(id, wid.as_deref()),
+            json!({"restored":true,"id":id}),
+        )
+    } else if kind == "window" {
+        (
+            b.reopen_closed_window(),
+            json!({"restored":true,"kind":"window"}),
+        )
+    } else {
+        (
+            b.reopen_closed(wid.as_deref()),
+            json!({"restored":true,"kind":"tab"}),
+        )
+    };
+    restored.then(|| OpOutcome::ok(reply)).ok_or_else(missing)
 }
 
 fn op_settings_set(b: &mut Browser, params: &Value) -> Result<OpOutcome, ControlError> {

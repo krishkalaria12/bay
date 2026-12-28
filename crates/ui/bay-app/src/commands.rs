@@ -381,7 +381,10 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             });
             return;
         }
-        "reopenClosedWindow" => return b.reopen_closed_window(),
+        "reopenClosedWindow" => {
+            b.reopen_closed_window();
+            return;
+        }
         "newLittleBay" => {
             bay_runtime::little_bay::open_new(b);
             return;
@@ -452,7 +455,9 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
                     b.show_space(space);
                 }
             }
-            "reopenClosedTab" => b.reopen_closed(None),
+            "reopenClosedTab" => {
+                b.reopen_closed(None);
+            }
             "restoreClosed" => {
                 if let Some(entry) = arg {
                     b.restore_closed(entry, None);

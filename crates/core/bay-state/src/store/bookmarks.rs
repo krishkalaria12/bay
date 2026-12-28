@@ -465,20 +465,20 @@ impl Browser {
         self.bookmarks.mark_changed();
     }
 
-    pub fn move_bookmark(&mut self, id: &str, parent_id: &str, index: Option<usize>) {
+    pub fn move_bookmark(&mut self, id: &str, parent_id: &str, index: Option<usize>) -> bool {
         if !self
             .bookmarks
             .nodes
             .get(parent_id)
             .is_some_and(BookmarkNode::is_folder)
         {
-            return;
+            return false;
         }
         let Some(node) = self.bookmarks.nodes.get(id).cloned() else {
-            return;
+            return false;
         };
         let Some(old_parent) = node.parent_id().map(str::to_owned) else {
-            return;
+            return false;
         };
         if self
             .bookmarks
@@ -486,7 +486,7 @@ impl Browser {
             .iter()
             .any(|n| n == parent_id)
         {
-            return;
+            return false;
         }
         if let Some(BookmarkNode::Folder { children, .. }) =
             self.bookmarks.nodes.get_mut(&old_parent)
@@ -494,6 +494,7 @@ impl Browser {
             children.retain(|c| c != id);
         }
         self.bookmarks.insert_child(node, parent_id, index);
+        true
     }
 
     pub fn remove_bookmark(&mut self, id: &str) {

@@ -333,6 +333,20 @@ fn serve_stream(
     active_count.fetch_sub(1, Ordering::AcqRel);
 }
 
+fn finish_spawn(
+    result: io::Result<JoinHandle<()>>,
+    id: u64,
+    open: &OpenStreams,
+    active: &AtomicUsize,
+) {
+    if result.is_err() {
+        if let Ok(mut streams) = open.lock() {
+            streams.remove(&id);
+        }
+        active.fetch_sub(1, Ordering::AcqRel);
+    }
+}
+
 fn read_bounded_line<R: BufRead>(
     reader: &mut R,
     buf: &mut Vec<u8>,
@@ -353,20 +367,10 @@ fn read_bounded_line<R: BufRead>(
             return Ok(total);
         }
         let len = available.len();
-        if total + len > max_bytes {
-            // Drain until newline or EOF, then let `parse_request` reject the oversized line.
-            let space = max_bytes.saturating_sub(total);
-            buf.extend_from_slice(&available[..space]);
-            reader.consume(len);
-            total += len;
-            if buf.len() >= max_bytes {
-                return Ok(total);
-            }
-        } else {
-            buf.extend_from_slice(available);
-            reader.consume(len);
-            total += len;
-        }
+        let copy = len.min(max_bytes.saturating_sub(total));
+        buf.extend_from_slice(&available[..copy]);
+        reader.consume(len);
+        total += len;
     }
 }
 
@@ -611,9 +615,9 @@ mod unix_impl {
                         active_count.fetch_add(1, Ordering::AcqRel);
                         let tx = tx.clone();
                         let stop = Arc::clone(&stop);
-                        let open = Arc::clone(&open);
+                        let worker_open = Arc::clone(&open);
                         let active = Arc::clone(&active_count);
-                        let _ = std::thread::Builder::new()
+                        let worker = std::thread::Builder::new()
                             .name(format!("bay-ctrl-{conn_id}"))
                             .spawn(move || {
                                 serve_stream(
@@ -621,10 +625,11 @@ mod unix_impl {
                                     BufReader::new(stream),
                                     tx,
                                     stop,
-                                    open,
+                                    worker_open,
                                     active,
                                 );
                             });
+                        finish_spawn(worker, conn_id, &open, &active_count);
                     }
                     Err(err) if err.kind() == io::ErrorKind::WouldBlock => break,
                     Err(_) => break,
@@ -751,14 +756,15 @@ mod tcp_impl {
             active_count.fetch_add(1, Ordering::AcqRel);
             let tx = tx.clone();
             let stop = Arc::clone(&stop);
-            let open = Arc::clone(&open);
+            let worker_open = Arc::clone(&open);
             let active = Arc::clone(&active_count);
             let token = expected_token.clone();
-            let _ = std::thread::Builder::new()
+            let worker = std::thread::Builder::new()
                 .name(format!("bay-ctrl-{conn_id}"))
                 .spawn(move || {
-                    serve_authenticated_tcp(conn_id, stream, &token, tx, stop, open, active);
+                    serve_authenticated_tcp(conn_id, stream, &token, tx, stop, worker_open, active);
                 });
+            finish_spawn(worker, conn_id, &open, &active_count);
         }
     }
 
@@ -812,6 +818,42 @@ mod tests {
     use super::*;
     use crate::control::reply_ok;
     use serde_json::json;
+
+    #[test]
+    fn oversized_frame_does_not_dispatch_its_suffix() {
+        let mut reader = BufReader::with_capacity(4, &b"abcdefghijklping\nnext\n"[..]);
+        let mut buf = Vec::new();
+        assert_eq!(read_bounded_line(&mut reader, &mut buf, 8).unwrap(), 17);
+        assert_eq!(buf.len(), 8);
+        buf.clear();
+        read_bounded_line(&mut reader, &mut buf, 8).unwrap();
+        assert_eq!(buf, b"next\n");
+    }
+
+    #[test]
+    fn failed_spawn_releases_socket_and_slot() {
+        let open = OpenStreams::default();
+        let active = AtomicUsize::new(1);
+        let (stream, mut peer) = Stream::pair().unwrap();
+        open.lock().unwrap().insert(
+            1,
+            Connection {
+                stream,
+                subscription: None,
+                pending: None,
+            },
+        );
+        finish_spawn(
+            Err(io::Error::other("thread unavailable")),
+            1,
+            &open,
+            &active,
+        );
+        assert_eq!(active.load(Ordering::Acquire), 0);
+        assert!(open.lock().unwrap().is_empty());
+        peer.set_nonblocking(true).unwrap();
+        assert_eq!(std::io::Read::read(&mut peer, &mut [0]).unwrap(), 0);
+    }
 
     fn pending_subscription() -> (
         tempfile::TempDir,

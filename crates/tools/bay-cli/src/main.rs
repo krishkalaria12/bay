@@ -108,7 +108,7 @@ enum Command {
     Spaces(SpacesArgs),
     /// list and manage Bay windows and Little Bay
     Windows(WindowsArgs),
-    /// atomically apply up to 500 workspace operations with $0/$1 backreferences
+    /// atomically apply up to 500 workspace operations with $0.id/$1.id backreferences
     Apply(ApplyArgs),
     /// list safe Bay app commands callable via `bay run`
     Commands(CommandsArgs),
