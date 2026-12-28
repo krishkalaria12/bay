@@ -435,7 +435,7 @@ class PublishTests(unittest.TestCase):
                 sums.write(f"{engine.sha256(path)}  {path.name}\n")
         cls.result = subprocess.run([HERE / "publish.sh", "--packages", cls.packages, "--version", "1.3.0", "--dry-run"],
                                     capture_output=True, text=True, env=cls.env)
-        cls.out = cls.packages / "publish"
+        cls.out = next(cls.packages.glob("publish.*"))
 
     @classmethod
     def tearDownClass(cls):
@@ -447,6 +447,16 @@ class PublishTests(unittest.TestCase):
     def test_dry_run_succeeds_without_gh_or_the_aur(self):
         self.assertEqual(self.result.returncode, 0, self.result.stderr)
         self.assertIn("nothing uploaded", self.result.stdout)
+
+    def test_refuses_a_package_changed_since_it_was_packaged(self):
+        packages = self.root / "changed"
+        shutil.copytree(self.packages, packages, ignore=shutil.ignore_patterns("publish.*"))
+        with open(packages / "bay-1.3.0-linux-x64.tar.xz", "ab") as tarball:
+            tarball.write(b"x")
+        result = subprocess.run([HERE / "publish.sh", "--packages", packages, "--version", "1.3.0", "--dry-run"],
+                                capture_output=True, text=True, env=self.env)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("package checksum mismatch", result.stderr)
 
     def test_release_assets_are_signed_and_checksummed_after_the_rpm_is_signed(self):
         release = self.out / "release"

@@ -21,8 +21,8 @@
 # pacman don't downgrade a newer installed copy, so this only changes what new installs get.
 #
 # BAY_GPG_KEY names the signing key in gpg's keyring. AUR_SSH_KEY is the file holding the AUR account's private key.
-# Everything goes in <packages>/publish first; --dry-run stops there, uploads nothing and needs neither gh nor the AUR
-# key. A repository lists only the newest release, as Chrome's does.
+# Everything goes in a new <packages>/publish.* folder first; --dry-run stops there, uploads nothing and needs neither
+# gh nor the AUR key. A repository lists only the newest release, as Chrome's does.
 set -euo pipefail
 
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -74,8 +74,7 @@ else
   grep -qxF $'\tpkgver = '"$version" "$packages/aur/.SRCINFO" || die "aur/.SRCINFO isn't for $version"
 fi
 
-out="$packages/publish"
-mkdir "$out" || die "use a fresh publish folder: $out"
+out=$(mktemp -d "$packages/publish.XXXXXX")
 mkdir -p "$out/release" "$out/repo"
 if [[ $republish == true ]]; then
   # Already signed and published: only the repositories need them.
@@ -238,7 +237,7 @@ else
   git -c user.name="Krish Kalaria" -c user.email="krishkalaria12@users.noreply.github.com" commit -q -m "bay-browser-bin $version"
   git push -q origin HEAD:master
 fi
-cd "$out/release"
+cd "$packages"
 snap="bay-browser_${version}_amd64.snap"
 if [[ $republish == true ]]; then
   echo "Republished Bay $version for Linux: the repositories, AppImage update file and AUR point at $tag"
