@@ -21,7 +21,7 @@ struct SpaceOverview: View {
           moveOptions(moving)
         } else {
           SpaceList(browser: browser, open: $open) { moving = $0 }
-            .panelPosition(browser, panel: "overview")
+            .panelPosition(browser)
           if let toast = browser.toast, toast.editor == .spaceOverview {
             ToastView(toast: toast, onDone: browser.dismissToast).id(toast.id).padding(.top, Space.md)
           }
