@@ -369,7 +369,7 @@ impl LiveState {
         );
         completed.truncate(MAX_COMPLETED_ITEMS);
         let still_there: HashSet<&str> = merged.iter().map(|it| it.id.as_str()).collect();
-        let mut known_next = known_list.clone();
+        let mut known_next = known_list;
         known_next.extend(fresh.iter().cloned());
         if known_next.len() > MAX_KNOWN_ITEMS {
             known_next.drain(..known_next.len() - MAX_KNOWN_ITEMS);
