@@ -71,6 +71,12 @@ class ChromiumLayerTests(unittest.TestCase):
             self.assertIn(logos[0].encode(), result.stdout)
             subprocess.run(command, env=environment, check=True, capture_output=True)
             subprocess.run([*command, "--check"], env=environment, check=True, capture_output=True)
+            if sys.platform != "win32":
+                # The shell entry point installs the same layer, generated headers included.
+                script = str(here / "apply.sh")
+                subprocess.run([script, "--check"], env=environment, check=True, capture_output=True)
+                subprocess.run([script], env=environment, check=True, capture_output=True)
+                self.assertTrue(embedded.is_file() and header.is_file())
             header.write_text("drift\n")
             result = subprocess.run([*command, "--check"], env=environment, capture_output=True)
             self.assertEqual(result.returncode, 1)
