@@ -425,14 +425,8 @@ pub fn webkit_rules_key(directory: &Path, ids: &[String], extra: &str) -> String
     key
 }
 
-/// WebKit content rules (WKContentRuleList's JSON, one array) for the lists in `directory` that have a file, in order,
-/// then the person's own `extra` rules. Network and element-hiding rules convert; scriptlets and other rules WebKit
-/// can't express are left out. Blocks on the disk and the CPU (seconds for the default lists).
-pub fn webkit_rules(directory: &Path, lists: &[ListSource], extra: &str) -> String {
-    bay_adblock::content_blocking_rules(&webkit_source(directory, lists, extra))
-}
-
-/// Arrays sized for WKContentRuleListStore, separated by newlines.
+/// WebKit network and element-hiding rules from the chosen files, then the person's own rules.
+/// Returns newline-separated arrays sized for WKContentRuleListStore.
 pub fn webkit_rule_chunks(directory: &Path, lists: &[ListSource], extra: &str) -> String {
     bay_adblock::content_blocking_rule_chunks(&webkit_source(directory, lists, extra), 50_000)
 }
@@ -745,7 +739,8 @@ mod tests {
             hosts: false,
         }];
         let rules: serde_json::Value =
-            serde_json::from_str(&webkit_rules(dir.path(), &lists, "||own.example^\n")).unwrap();
+            serde_json::from_str(&webkit_rule_chunks(dir.path(), &lists, "||own.example^\n"))
+                .unwrap();
         let text = rules.to_string();
         assert!(
             text.contains("ads\\\\.example") || text.contains("ads\\.example"),

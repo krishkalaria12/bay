@@ -102,11 +102,9 @@ void bay_lists_built_free(BayListsBuilt *built);
 
 // WebKit content rules (macOS's WebKit pages): `lists` as for bay_lists_build, `extra` the person's own rules in
 // adblock syntax, or null. The key changes with the list files and `extra`; a host keeps its compiled rule lists while
-// it's the same. The rules are WKContentRuleList JSON (one array; network and element-hiding rules, no scriptlets).
-// The rules block on the disk and the CPU.
+// it's the same. Building the network and element-hiding rules blocks on disk and CPU.
 char *bay_lists_webkit_key(const char *directory, const char *lists, const char *extra);
-char *bay_lists_webkit_rules(const char *directory, const char *lists, const char *extra);
-// Same rules, split into newline-separated JSON arrays of up to 50,000 rules. Empty string for no rules.
+// Newline-separated WKContentRuleList JSON arrays of up to 50,000 rules. Empty string for no rules.
 char *bay_lists_webkit_rule_chunks(const char *directory, const char *lists, const char *extra);
 
 #ifdef __cplusplus

@@ -801,20 +801,6 @@ pub unsafe extern "C" fn bay_lists_webkit_key(
     })
 }
 
-/// The chosen lists' WebKit content rules (`files::webkit_rules`), a JSON array. Blocks on the disk and the CPU.
-///
-/// # Safety
-/// Each argument must be null or a valid NUL-terminated string.
-#[unsafe(no_mangle)]
-pub unsafe extern "C" fn bay_lists_webkit_rules(
-    directory: *const c_char,
-    lists: *const c_char,
-    extra: *const c_char,
-) -> *mut c_char {
-    // SAFETY: as the caller's.
-    unsafe { webkit_json(directory, lists, extra, files::webkit_rules) }
-}
-
 /// WebKit rules in newline-separated arrays of up to 50,000 rules each.
 ///
 /// # Safety
@@ -825,16 +811,6 @@ pub unsafe extern "C" fn bay_lists_webkit_rule_chunks(
     lists: *const c_char,
     extra: *const c_char,
 ) -> *mut c_char {
-    // SAFETY: as the caller's.
-    unsafe { webkit_json(directory, lists, extra, files::webkit_rule_chunks) }
-}
-
-unsafe fn webkit_json(
-    directory: *const c_char,
-    lists: *const c_char,
-    extra: *const c_char,
-    encode: fn(&Path, &[ListSource], &str) -> String,
-) -> *mut c_char {
     guard(std::ptr::null_mut(), || {
         // SAFETY: as the caller's.
         let (Some(directory), Some(sources), extra) = (
@@ -844,7 +820,7 @@ unsafe fn webkit_json(
         ) else {
             return std::ptr::null_mut();
         };
-        give(encode(
+        give(files::webkit_rule_chunks(
             Path::new(&directory),
             &sources,
             &extra.unwrap_or_default(),
@@ -1387,9 +1363,6 @@ mod tests {
             survives_a_panic("webkit_key", || {
                 no_text(bay_lists_webkit_key(dir, selected, NONE))
             });
-            survives_a_panic("webkit_rules", || {
-                no_text(bay_lists_webkit_rules(dir, selected, NONE))
-            });
             survives_a_panic("webkit_rule_chunks", || {
                 no_text(bay_lists_webkit_rule_chunks(dir, selected, NONE))
             });
@@ -1506,10 +1479,6 @@ mod tests {
                 (
                     "webkit_key",
                     no_text(bay_lists_webkit_key(NONE, NONE, NONE)),
-                ),
-                (
-                    "webkit_rules",
-                    no_text(bay_lists_webkit_rules(NONE, NONE, NONE)),
                 ),
                 (
                     "webkit_rule_chunks",
