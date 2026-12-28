@@ -110,7 +110,7 @@
   "desktop.quit": "Salir",
   "desktop.quitAnyway": "Salir de todos modos",
   "desktop.quitApp": "Salir de {app}",
-  "desktop.quitDetail": "Se pueden perder los cambios recientes. Cancela para mantener Bay abierto y guardar una copia desde la barra lateral.",
+  "desktop.quitDetail": "Se pueden perder los cambios recientes. Cancela para mantener Bay abierto y guardar una copia.",
   "desktop.quitQuestion": "¿Seguro que quieres salir de Bay?",
   "desktop.quitSaving": "Bay intentará guardar tus ventanas y pestañas antes de salir.",
   "desktop.quitUnsaved": "¿Salir sin guardar las pestañas?",

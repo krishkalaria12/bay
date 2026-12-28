@@ -110,7 +110,7 @@
   "desktop.quit": "बाहर निकलें",
   "desktop.quitAnyway": "फिर भी बाहर निकलें",
   "desktop.quitApp": "{app} से बाहर निकलें",
-  "desktop.quitDetail": "हाल के बदलाव खो सकते हैं। Bay खुला रखने और साइडबार से कॉपी सहेजने के लिए रद्द करें।",
+  "desktop.quitDetail": "हाल के बदलाव खो सकते हैं। Bay खुला रखने और कॉपी सहेजने के लिए रद्द करें।",
   "desktop.quitQuestion": "क्या आप वाकई Bay से बाहर निकलना चाहते हैं?",
   "desktop.quitSaving": "बाहर निकलने से पहले Bay आपकी विंडो और टैब सहेजने की कोशिश करेगा।",
   "desktop.quitUnsaved": "टैब सहेजे बिना बाहर निकलें?",

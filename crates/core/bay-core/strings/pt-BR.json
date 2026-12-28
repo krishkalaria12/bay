@@ -110,7 +110,7 @@
   "desktop.quit": "Sair",
   "desktop.quitAnyway": "Sair mesmo assim",
   "desktop.quitApp": "Sair do {app}",
-  "desktop.quitDetail": "Alterações recentes podem ser perdidas. Cancele para manter o Bay aberto e salvar uma cópia pela barra lateral.",
+  "desktop.quitDetail": "Alterações recentes podem ser perdidas. Cancele para manter o Bay aberto e salvar uma cópia.",
   "desktop.quitQuestion": "Tem certeza de que deseja sair do Bay?",
   "desktop.quitSaving": "O Bay tentará salvar suas janelas e abas antes de sair.",
   "desktop.quitUnsaved": "Sair sem salvar as abas?",

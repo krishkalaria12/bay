@@ -110,7 +110,7 @@
   "desktop.quit": "Quitter",
   "desktop.quitAnyway": "Quitter quand même",
   "desktop.quitApp": "Quitter {app}",
-  "desktop.quitDetail": "Les dernières modifications risquent d’être perdues. Annulez pour garder Bay ouvert et enregistrer une copie depuis la barre latérale.",
+  "desktop.quitDetail": "Les dernières modifications risquent d’être perdues. Annulez pour garder Bay ouvert et enregistrer une copie.",
   "desktop.quitQuestion": "Voulez-vous vraiment quitter Bay ?",
   "desktop.quitSaving": "Bay tentera d’enregistrer vos fenêtres et onglets avant de quitter.",
   "desktop.quitUnsaved": "Quitter sans enregistrer les onglets ?",

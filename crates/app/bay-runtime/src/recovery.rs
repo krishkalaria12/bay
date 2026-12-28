@@ -108,16 +108,27 @@ impl Preview {
 
     /// Never replace an existing file, including the active session and preserved originals.
     pub fn save_copy(&self, path: &Path) -> std::io::Result<()> {
+        Self::write_private(path, &self.export(), false)
+    }
+
+    // A same-directory temporary file keeps partial addresses out of the destination.
+    // NamedTempFile starts owner-only on Unix, even in a shared export directory.
+    fn write_private(path: &Path, text: &str, replace: bool) -> std::io::Result<()> {
         use std::io::Write;
-        let mut file = std::fs::File::create_new(path)?;
-        let result = file
-            .write_all(self.export().as_bytes())
-            .and_then(|_| file.sync_all());
-        if result.is_err() {
-            drop(file);
-            let _ = std::fs::remove_file(path);
+        let parent = path
+            .parent()
+            .filter(|p| !p.as_os_str().is_empty())
+            .unwrap_or(Path::new("."));
+        let mut draft = tempfile::NamedTempFile::new_in(parent)?;
+        draft.write_all(text.as_bytes())?;
+        draft.as_file().sync_all()?;
+        if replace {
+            draft.persist(path)
+        } else {
+            draft.persist_noclobber(path)
         }
-        result
+        .map(|_| ())
+        .map_err(|error| error.error)
     }
 
     pub fn export(&self) -> String {
@@ -134,11 +145,13 @@ impl Preview {
             return;
         }
         if let Some(previous) = Self::snapshot(dir, COPIES[0])
-            && (previous == *self || dir.write(COPIES[1], &previous.export()).is_err())
+            && (previous == *self
+                || Self::write_private(&dir.root().join(COPIES[1]), &previous.export(), true)
+                    .is_err())
         {
             return;
         }
-        let _ = dir.write(COPIES[0], &text);
+        let _ = Self::write_private(&dir.root().join(COPIES[0]), &text, true);
     }
 }
 
@@ -165,6 +178,32 @@ mod tests {
             std::fs::read_to_string(copy).unwrap(),
             r#"{"bayTabCopy":1,"spaces":{"Work":["https://example.com/1"]}}"#
         );
+    }
+
+    #[test]
+    fn recovery_excludes_private_window_and_signed_addresses_from_both_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = DataDir::new(dir.path());
+        let mut doc: Value = serde_json::from_str(&sample(1)).unwrap();
+        doc["windows"] = json!([{"id":"hidden","incognito":true}]);
+        let tabs = doc["tabs"].as_array_mut().unwrap();
+        tabs.push(json!({"spaceId":"a","windowId":"hidden","url":"https://example.com/hidden"}));
+        tabs.push(json!({"spaceId":"a","url":"https://example.com/?access_token=sensitive"}));
+        let preview = Preview::parse(&doc.to_string()).unwrap();
+        preview.remember(&root);
+        let export = root.root().join("export.json");
+        preview.save_copy(&export).unwrap();
+        for path in [export, root.root().join(COPIES[0])] {
+            assert_eq!(
+                std::fs::read_to_string(&path).unwrap(),
+                r#"{"bayTabCopy":1,"spaces":{"Work":["https://example.com/1"]}}"#
+            );
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                assert_eq!(path.metadata().unwrap().permissions().mode() & 0o077, 0);
+            }
+        }
     }
 
     #[test]

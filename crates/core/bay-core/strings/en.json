@@ -110,7 +110,7 @@
   "desktop.quit": "Quit",
   "desktop.quitAnyway": "Quit Anyway",
   "desktop.quitApp": "Quit {app}",
-  "desktop.quitDetail": "Recent changes may be lost. Cancel to keep Bay open and save a copy from the sidebar.",
+  "desktop.quitDetail": "Recent changes may be lost. Cancel to keep Bay open and save a copy.",
   "desktop.quitQuestion": "Are you sure you want to quit Bay?",
   "desktop.quitSaving": "Bay will try to save your windows and tabs before quitting.",
   "desktop.quitUnsaved": "Quit without saving tabs?",

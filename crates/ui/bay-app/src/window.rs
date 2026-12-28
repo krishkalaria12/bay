@@ -1761,6 +1761,12 @@ impl Render for BrowserWindow {
                     }
                 },
             ))
+            .when(
+                !small
+                    && !fullscreen_page
+                    && (tab_layout_top || library.open || (!sidebar_open && !peeking)),
+                |root| root.children(sidebar::floating_warning(self, &theme, cx)),
+            )
             .children(extension_overlays)
             .children(self.download_flight(viewport, shown_width, right, tab_layout_top, &theme))
             .child(self.downloads_panel.clone())

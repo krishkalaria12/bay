@@ -110,7 +110,7 @@
   "desktop.quit": "終了",
   "desktop.quitAnyway": "このまま終了",
   "desktop.quitApp": "{app}を終了",
-  "desktop.quitDetail": "最近の変更が失われる可能性があります。キャンセルするとBayを開いたままサイドバーからコピーを保存できます。",
+  "desktop.quitDetail": "最近の変更が失われる可能性があります。キャンセルするとBayを開いたままコピーを保存できます。",
   "desktop.quitQuestion": "Bayを終了しますか？",
   "desktop.quitSaving": "終了前にウィンドウとタブの保存を試みます。",
   "desktop.quitUnsaved": "タブを保存せずに終了しますか？",

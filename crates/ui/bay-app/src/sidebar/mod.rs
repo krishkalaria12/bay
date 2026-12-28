@@ -298,7 +298,11 @@ pub fn render(
     let player = crate::media::sidebar_player(view, theme, cx);
     let player_room = player.as_ref().map_or(0., |(room, _)| *room);
     let warning = view.shell.read(cx).save_warning();
-    let warning_height = if warning.is_some() { 54. } else { 0. };
+    let warning_height = if warning.is_some() {
+        WARNING_HEIGHT
+    } else {
+        0.
+    };
     let footer_height = FOOTER
         + warning_height
         + if update_row::shown(cx) {
@@ -380,58 +384,12 @@ pub fn render(
                 .right_0()
                 .bottom_0()
                 .h(px(footer_height))
-                .children(warning.map(|(title, export)| {
-                    let shell = view.shell.clone();
-                    let id = view.id.clone();
-                    let action_shell = shell.clone();
-                    let action_window = id.clone();
-                    div()
+                .children(warning.map(|status| {
+                    saving_controls(view, roles, status)
                         .absolute()
                         .bottom(px(FOOTER))
                         .left_0()
                         .right_0()
-                        .h(px(warning_height))
-                        .flex()
-                        .flex_col()
-                        .justify_center()
-                        .px(px(8.))
-                        .text_size(px(12.))
-                        .text_color(ink(roles.text))
-                        .child(
-                            div()
-                                .id("saving-status")
-                                .role(Role::Button)
-                                .aria_label(title)
-                                .cursor_pointer()
-                                .keyboard_stop(Ring::Around(corner::CONTROL), roles)
-                                .on_click(move |_, _, cx| {
-                                    crate::app::Shell::review_saving(
-                                        action_shell.clone(),
-                                        action_window.clone(),
-                                        cx,
-                                    )
-                                })
-                                .child(title),
-                        )
-                        .when(export, |d| {
-                            d.child(
-                                div()
-                                    .id("export-tabs")
-                                    .role(Role::Button)
-                                    .aria_label(bay_runtime::desktop_text::label("desktop.copy"))
-                                    .cursor_pointer()
-                                    .keyboard_stop(Ring::Around(corner::CONTROL), roles)
-                                    .text_color(ink(roles.accent))
-                                    .child(bay_runtime::desktop_text::label("desktop.copy"))
-                                    .on_click(move |_, _, cx| {
-                                        crate::app::Shell::export_tabs(
-                                            shell.clone(),
-                                            id.clone(),
-                                            cx,
-                                        )
-                                    }),
-                            )
-                        })
                 }))
                 .children(update_row)
                 .child(
@@ -773,6 +731,82 @@ fn list(
             },
         ))
         .into_any_element()
+}
+
+const WARNING_HEIGHT: f32 = 54.;
+
+fn saving_controls(
+    view: &BrowserWindow,
+    roles: &Roles,
+    (title, export): (&'static str, bool),
+) -> gpui::Div {
+    let shell = view.shell.clone();
+    let id = view.id.clone();
+    let action_shell = shell.clone();
+    let action_window = id.clone();
+    div()
+        .h(px(WARNING_HEIGHT))
+        .flex()
+        .flex_col()
+        .justify_center()
+        .px(px(8.))
+        .text_size(px(12.))
+        .text_color(ink(roles.text))
+        .child(
+            div()
+                .id("saving-status")
+                .role(Role::Button)
+                .aria_label(title)
+                .cursor_pointer()
+                .keyboard_stop(Ring::Around(corner::CONTROL), roles)
+                .on_click(move |_, _, cx| {
+                    crate::app::Shell::review_saving(
+                        action_shell.clone(),
+                        action_window.clone(),
+                        cx,
+                    )
+                })
+                .child(title),
+        )
+        .when(export, |d| {
+            d.child(
+                div()
+                    .id("export-tabs")
+                    .role(Role::Button)
+                    .aria_label(bay_runtime::desktop_text::label("desktop.copy"))
+                    .cursor_pointer()
+                    .keyboard_stop(Ring::Around(corner::CONTROL), roles)
+                    .text_color(ink(roles.link))
+                    .child(bay_runtime::desktop_text::label("desktop.copy"))
+                    .on_click(move |_, _, cx| {
+                        crate::app::Shell::export_tabs(shell.clone(), id.clone(), cx)
+                    }),
+            )
+        })
+}
+
+/// Top tabs and a hidden sidebar have no visible footer for the recovery controls.
+pub(crate) fn floating_warning(
+    view: &BrowserWindow,
+    theme: &Theme,
+    cx: &App,
+) -> Option<AnyElement> {
+    let status = view.shell.read(cx).save_warning()?;
+    let roles = &theme.roles(Ground::Window);
+    Some(
+        saving_controls(view, roles, status)
+            .id("floating-save-warning")
+            .absolute()
+            .right(px(16.))
+            .bottom(px(16.))
+            .w(px(264.))
+            .occlude()
+            .rounded(px(corner::CONTROL))
+            .bg(ink(roles.panel))
+            .border_1()
+            .border_color(ink(roles.panel_edge))
+            .into_any_element(),
+    )
 }
 
 /// The footer (Sidebar.tsx): the Library button, the spaces' icons (dots past those that fit) and + for a new space.

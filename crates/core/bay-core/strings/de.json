@@ -110,7 +110,7 @@
   "desktop.quit": "Beenden",
   "desktop.quitAnyway": "Trotzdem beenden",
   "desktop.quitApp": "{app} beenden",
-  "desktop.quitDetail": "Letzte Änderungen können verloren gehen. Brich ab, um Bay geöffnet zu lassen und über die Seitenleiste eine Kopie zu speichern.",
+  "desktop.quitDetail": "Letzte Änderungen können verloren gehen. Brich ab, um Bay geöffnet zu lassen und eine Kopie zu speichern.",
   "desktop.quitQuestion": "Möchtest du Bay wirklich beenden?",
   "desktop.quitSaving": "Bay versucht vor dem Beenden, deine Fenster und Tabs zu speichern.",
   "desktop.quitUnsaved": "Beenden, ohne Tabs zu speichern?",

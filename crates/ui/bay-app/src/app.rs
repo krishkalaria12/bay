@@ -2570,12 +2570,7 @@ impl Shell {
                 }
             }
             Inbound::Answer(answer) => self.engine.answered(&mut self.store, &self.pages, answer),
-            Inbound::App(AppEvent::Quit) => {
-                cx.defer(|cx| {
-                    crate::cli::emit_control_event("app.quitting", serde_json::json!({}), cx)
-                });
-                self.quit(cx);
-            }
+            Inbound::App(AppEvent::Quit) => self.quit(cx),
             #[cfg(unix)]
             Inbound::Terminated(saving) => {
                 self.terminated(cx);
@@ -2862,6 +2857,11 @@ impl Shell {
 
     fn save_and_stop(&mut self, sync_deadline: Duration, terminated: bool, cx: &mut Context<Self>) {
         self.quitting = true;
+        if !terminated {
+            cx.defer(|cx| {
+                crate::cli::emit_control_event("app.quitting", serde_json::json!({}), cx)
+            });
+        }
         crate::easel::flush(cx);
         crate::library::flush(cx);
         crate::live::flush();
