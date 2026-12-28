@@ -312,15 +312,15 @@ def cmd_apply(args):
 def cmd_capture_base(args):
     steps = [s for s in read_series(args.platform) if not args.phase or phase_of(s) == args.phase]
     created = set().union(*(s.created() for s in steps))
-    count = 0
-    for path, is_dir in touched(steps):
-        if is_dir or path in created:
-            continue  # A layer's own directory, or a file a patch adds: absent before the series.
-        if os.path.exists(os.path.join(BASE, path)) and not args.force:
-            continue
+    # Not a layer's own directory, or a file a patch adds: absent before the series.
+    paths = [path for path, is_dir in touched(steps) if not is_dir and path not in created and
+             (args.force or not os.path.exists(os.path.join(BASE, path)))]
+    missing = [path for path in paths if not os.path.exists(os.path.join(SRC, path))]
+    if missing:
+        sys.exit(f"nothing captured, missing from {SRC}:\n" + "\n".join(missing))
+    for path in paths:
         copy_path(SRC, BASE, path, False)
-        count += 1
-    print(f"captured {count} files into {BASE}")
+    print(f"captured {len(paths)} files into {BASE}")
 
 
 def materialize(steps, out, until=None, report=None):
@@ -353,6 +353,7 @@ def cmd_materialize(args):
     os.makedirs(args.dir, exist_ok=True)
     errors = materialize(steps, args.dir, until=args.until)
     print("\n".join(errors) or f"{args.dir}: the touched files after {args.until}")
+    return 1 if errors else 0
 
 
 def cmd_check(args):
