@@ -173,7 +173,9 @@ pub fn parse_bookmarks_html(html: &str) -> ImportedBookmark {
         }
     }
     fn close(stack: &mut Vec<ImportedBookmark>) {
-        if let Some(folder) = stack.pop() {
+        if let Some(folder) = stack.pop()
+            && !folder.children().is_empty()
+        {
             place(stack, folder);
         }
     }
@@ -187,13 +189,11 @@ pub fn parse_bookmarks_html(html: &str) -> ImportedBookmark {
 
         if name == "dl" {
             if closing {
-                if let Some(folder) = pending.take() {
-                    place(&mut stack, folder);
-                }
+                pending = None;
                 if lists.pop().unwrap_or(false) && stack.len() > 1 {
                     close(&mut stack);
                 }
-            } else if let Some(folder) = pending.take() {
+            } else if let Some(folder) = pending.take().filter(|_| stack.len() <= 512) {
                 // The heading's list: the folder's entries go in it until the list closes.
                 stack.push(folder);
                 lists.push(true);
@@ -219,10 +219,8 @@ pub fn parse_bookmarks_html(html: &str) -> ImportedBookmark {
             at = end;
         }
 
-        // A heading that never opened a list is an empty folder; the prune below drops it.
-        if let Some(folder) = pending.take() {
-            place(&mut stack, folder);
-        }
+        // A heading without a list is an empty folder.
+        pending = None;
 
         let date = added_at(attrs.get("add_date"));
 
@@ -252,40 +250,14 @@ pub fn parse_bookmarks_html(html: &str) -> ImportedBookmark {
         );
     }
 
-    if let Some(folder) = pending.take() {
-        place(&mut stack, folder);
-    }
     // Lists the file never closed close here, each folder into the one around it.
     while stack.len() > 1 {
         close(&mut stack);
     }
 
-    prune(
-        stack
-            .pop()
-            .unwrap_or_else(|| ImportedBookmark::folder(String::new())),
-    )
-}
-
-/// Drops the folders that hold no bookmarks, however deep.
-fn prune(node: ImportedBookmark) -> ImportedBookmark {
-    if node.url.as_deref().is_some_and(|url| !url.is_empty()) {
-        return node;
-    }
-    let children = node
-        .children
-        .clone()
-        .unwrap_or_default()
-        .into_iter()
-        .map(prune)
-        .filter(|child| {
-            child.url.as_deref().is_some_and(|url| !url.is_empty()) || !child.children().is_empty()
-        })
-        .collect();
-    ImportedBookmark {
-        children: Some(children),
-        ..node
-    }
+    stack
+        .pop()
+        .unwrap_or_else(|| ImportedBookmark::folder(String::new()))
 }
 
 /// A row of a history file as Bay reads it, or none when Bay can't.
@@ -463,42 +435,62 @@ static JSON_START: LazyLock<Regex> = LazyLock::new(|| pattern(r"^[{S}]*\{"));
 /// Reads every file an export held. Bookmark files merge into one tree, history files into one list; files in no
 /// format Bay knows are skipped. An error when not one file could be read.
 pub fn read_export(files: &[ExportFile]) -> Result<ExportContents, ImportError> {
-    let mut bookmarks = ImportedBookmark::folder(String::new());
-    let mut history = IndexMap::new();
-    let mut recognised = false;
-
+    let mut export = Export::default();
     for file in files {
-        if is_bookmarks_html(&file.text) {
-            recognised = true;
-            if let Some(children) = bookmarks.children.as_mut() {
-                children.extend(
-                    parse_bookmarks_html(&file.text)
-                        .children
-                        .unwrap_or_default(),
-                );
+        export.add(&file.text);
+    }
+    export.finish()
+}
+
+#[derive(Default)]
+pub(super) struct Export {
+    bookmarks: Vec<ImportedBookmark>,
+    history: IndexMap<String, ImportedVisit>,
+    recognised: bool,
+}
+
+impl Export {
+    pub(super) fn add(&mut self, text: &str) {
+        if is_bookmarks_html(text) {
+            self.recognised = true;
+            self.bookmarks
+                .extend(parse_bookmarks_html(text).children.unwrap_or_default());
+        } else if JSON_START.is_match(text)
+            && let Some(visits) = parse_history_json(text)
+        {
+            self.recognised = true;
+            for visit in visits {
+                count_visits(&mut self.history, visit);
             }
-            continue;
-        }
-        let visits = if JSON_START.is_match(&file.text) {
-            parse_history_json(&file.text)
-        } else {
-            None
-        };
-        let Some(visits) = visits else {
-            continue;
-        };
-        recognised = true;
-        for visit in visits {
-            count_visits(&mut history, visit);
         }
     }
 
-    if !recognised {
-        return Err(ImportError::UnknownExport);
+    pub(super) fn finish(self) -> Result<ExportContents, ImportError> {
+        let mut bookmarks = ImportedBookmark::folder(String::new());
+        bookmarks.children = Some(self.bookmarks);
+        if !self.recognised {
+            return Err(ImportError::UnknownExport);
+        }
+        Ok(ExportContents {
+            favorites: favorites_of(&bookmarks),
+            bookmarks,
+            history: newest_first(self.history),
+        })
     }
-    Ok(ExportContents {
-        favorites: favorites_of(&bookmarks),
-        bookmarks,
-        history: newest_first(history),
-    })
+}
+
+#[test]
+fn deep_folders_keep_their_links_within_the_depth_limit() {
+    let tree = parse_bookmarks_html(&format!(
+        "{}<A HREF=\"https://example.org/\">one</A>",
+        "<H3>x</H3><DL>".repeat(10000)
+    ));
+    let mut node = &tree;
+    let mut depth = 0;
+    while let Some(child) = node.children().first() {
+        depth += 1;
+        node = child;
+    }
+    assert_eq!(node.url.as_deref(), Some("https://example.org/"));
+    assert!(depth <= 513);
 }

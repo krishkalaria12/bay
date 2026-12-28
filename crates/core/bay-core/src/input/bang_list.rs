@@ -158,7 +158,9 @@ pub fn checked_bang_table(slim: String) -> Option<BangTable> {
                 .split(' ')
                 .all(|t| !t.is_empty() && !t.chars().any(|c| c.is_whitespace() || c == '!'));
         let full = if stored.len() >= 7
-            && (stored[..7].eq_ignore_ascii_case("http://")
+            && (stored
+                .get(..7)
+                .is_some_and(|s| s.eq_ignore_ascii_case("http://"))
                 || stored
                     .get(..8)
                     .is_some_and(|s| s.eq_ignore_ascii_case("https://")))
@@ -344,6 +346,12 @@ mod tests {
             "// Generated\n[\n{},\n{extra}\n/* the end */\n]\n",
             entries.join(",\n")
         )
+    }
+
+    #[test]
+    fn a_template_may_start_with_a_short_host_and_unicode_path() {
+        let extra = entry("Cat", r#""cat""#, "https://a.com/猫?q={searchTerms}");
+        assert!(checked_bang_table(slim_bangs(&list(&extra)).unwrap()).is_some());
     }
 
     #[test]
