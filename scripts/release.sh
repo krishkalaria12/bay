@@ -32,7 +32,6 @@
 # NNCORE_FRAMEWORK      another Chromium Framework.framework than out/Release_GN_arm64's (a prebuilt engine:
 #                       packages/chromium/scripts/fetch-engine.sh), with NNCORE_FRAMEWORK_ENGINE the engine/ tree it was built from
 # RELEASE_BUILD_DIR     the build folder (default target/release-build)
-# RELEASE_BUILD_SETTINGS more xcodebuild settings (CI's compilation cache)
 # RELEASE_PROVISIONING_PROFILE  the Developer ID profile: export by hand (scripts/lib/export-developer-id.sh) instead of Xcode
 # APPCAST_BASE          the published feed this one builds on (URL, file, or none for the very first)
 set -euo pipefail
@@ -107,7 +106,6 @@ chromium_src="${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}"
 framework_src="${NNCORE_FRAMEWORK:-$chromium_src/out/Release_GN_arm64/Chromium Framework.framework}"
 framework_engine="${NNCORE_FRAMEWORK_ENGINE:-}"
 provisioning_profile="${RELEASE_PROVISIONING_PROFILE:-}"
-read -r -a extra_build_settings <<<"${RELEASE_BUILD_SETTINGS:-}"
 build_input="${RELEASE_BUILD_INPUT:-}"
 if [ "$phase" = sign ] && [ -n "$build_input" ]; then
   archive="$build_input/Bay.xcarchive"
