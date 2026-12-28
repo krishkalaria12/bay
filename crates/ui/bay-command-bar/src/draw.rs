@@ -356,7 +356,7 @@ impl CommandBar {
             })
             .on_click(move |event, window, cx| {
                 let modifiers = event.modifiers();
-                let disposition = if modifiers.platform || modifiers.alt {
+                let disposition = if modifiers.secondary(cx) || modifiers.alt {
                     Disposition::NewTab
                 } else if modifiers.shift {
                     Disposition::NewWindow
