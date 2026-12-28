@@ -9,13 +9,14 @@ const label = (text, foreground, fontSize = 13, bold = false) => ({ type: "text"
 const button = (label, action, background, foreground) => ({ type: "button", label, action, style: { background, foreground } });
 const state = new Map();
 const pending = new Map();
-function workspace(id) {
-  if (!state.has(id)) state.set(id, { mode: "open", clock: null, day: false });
-  return state.get(id);
+async function forget(id) {
+  const w = state.get(id);
+  state.delete(id);
+  if (w && w.clock !== null) await bay.timers.cancel({ name: "focus", id: w.clock }).catch(() => {});
 }
 const unmount = (windowId, slot) => bay.ui.unmount({ windowId, slot });
 async function restore(id) {
-  workspace(id).mounted = false;
+  await forget(id);
   await unmount(id, "root");
   await unmount(id, "right");
 }
@@ -23,7 +24,7 @@ async function render(mode, expected) {
   const { window, profile, tabs, spaces, splits } = await bay.browser.snapshot();
   const id = window.id;
   if (expected && id !== expected) return;
-  const w = workspace(id);
+  const w = state.get(id) ?? { mode: "open", clock: null, day: false };
   const title = (t) =>
     Array.from((t.title || t.url.split("/")[2] || "Web page").replace(/\p{Cc}/gu, " "))
       .slice(0, 30)
@@ -36,9 +37,12 @@ async function render(mode, expected) {
   const redraw = () => show(w.mode);
   const [base, panel, chip, ink, muted, accent, mint] = w.day ? colors.day : colors.dusk;
   const action = (title, fn, on = false) => button(title, fn, on ? accent : chip, on ? base : ink);
-  const mount = (slot, view) => bay.ui.mount({ slot, windowId: id, mode: slot === "root" ? "replace" : "append", view });
+  const mount = async (slot, view) => {
+    await bay.ui.mount({ slot, windowId: id, mode: slot === "root" ? "replace" : "append", view });
+    state.set(id, w);
+  };
   const store = { scope: "profile", key: "notebook" };
-  const notes = (await bay.storage.get(store)) ?? [];
+  const notes = mode === "notes" || mode === "overview" ? ((await bay.storage.get(store).catch(() => [])) ?? []) : [];
   const save = async (value) => {
     await bay.storage.set({ ...store, value });
     await redraw();
@@ -272,8 +276,7 @@ async function render(mode, expected) {
 bay.ui.onDisposed(async ({ windowId, slot }) => {
   const w = state.get(windowId);
   if (w && (slot === "root" || w.mode === "notes")) {
-    state.delete(windowId);
-    if (w.clock !== null) await bay.timers.cancel({ name: "focus", id: w.clock }).catch(() => {});
+    await forget(windowId);
   }
 });
 bay.events.on("browser.changed", async () => {
