@@ -592,26 +592,11 @@ fn sheet_buttons(
     )
 }
 
-pub(super) fn sheet(
-    view: &mut SettingsWindow,
-    roles: &Roles,
-    cx: &mut Context<SettingsWindow>,
-) -> Option<AnyElement> {
-    match view.data.sheet.as_ref()? {
-        Sheet::Address(_) => Some(address_sheet(view, roles, cx)),
-        Sheet::Card(_) => Some(card_sheet(view, roles, cx)),
-        _ => None,
-    }
-}
-
-fn address_sheet(
-    view: &SettingsWindow,
+pub(super) fn address_sheet(
+    sheet: &AddressSheet,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let Some(Sheet::Address(sheet)) = view.data.sheet.as_ref() else {
-        return div().into_any_element();
-    };
     let rows = model::ADDRESS_FIELDS
         .iter()
         .zip(&sheet.fields)
@@ -660,14 +645,11 @@ fn address_sheet(
     kit::sheet_frame("address", 460., roles, body, cx)
 }
 
-fn card_sheet(
-    view: &SettingsWindow,
+pub(super) fn card_sheet(
+    sheet: &CardSheet,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> AnyElement {
-    let Some(Sheet::Card(sheet)) = view.data.sheet.as_ref() else {
-        return div().into_any_element();
-    };
     let number_control = match (&sheet.number, &sheet.saved) {
         (None, saved) => {
             let last4 = saved.as_ref().map(|c| c.last4.clone()).unwrap_or_default();

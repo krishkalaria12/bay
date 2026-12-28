@@ -255,9 +255,7 @@ pub fn dev(request: &serde_json::Value, host: &Host, cx: &mut App) {
     }
     if request.get("sheet").and_then(serde_json::Value::as_str) == Some("whatsSent") {
         open_then(host, Some("privacy"), None, cx, |view, _, cx| {
-            view.data.follow("privacy");
-            view.data.sheet = Some(panes::data::Sheet::WhatsSent);
-            cx.notify();
+            view.whats_sent(cx);
         });
         return;
     }
@@ -1175,17 +1173,7 @@ impl Render for SettingsWindow {
                             .flex()
                             .items_center()
                             .gap(px(12.))
-                            .on_mouse_down(gpui::MouseButton::Left, |event, window, _| {
-                                if event.click_count == 2 {
-                                    window.zoom_window();
-                                } else {
-                                    window.start_window_move();
-                                }
-                            })
-                            .on_mouse_down(
-                                gpui::MouseButton::Right,
-                                bay_platform::caption::on_titlebar_right_click,
-                            )
+                            .map(bay_platform::caption::titlebar)
                             .child(self.back_forward(&roles, cx))
                             .child(self.trail(&roles, cx)),
                     )
