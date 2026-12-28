@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Hidden test instances from the shell (scripts/lib/instance.mjs): launch one, ask GPUI or run JS in a page, quit it.
 //
-//   scripts/agent/nn launch <app> [--data DIR] [--port N] [--js pinned|live|none|host:port] [--env K=V]…
+//   scripts/agent/nn launch <app> [--data DIR] [--port N] [--env K=V]…
 //                               [--switch S]… [--session FILE.json] [--onboarded] [--no-wait]
 //   scripts/agent/nn eval   <data dir> '<body>' [--timeout MS]   a JSON command, e.g. '{"get":"windows"}'
 //   scripts/agent/nn page   <data dir> <url part> '<expression>'  a page's DevTools Runtime.evaluate (awaited, by value)
@@ -55,7 +55,7 @@ try {
     if (!positional[0]) throw new Error("usage: nn launch <app> [--data DIR] …");
     const env = Object.fromEntries((flags.env ?? []).map((kv) => [kv.slice(0, kv.indexOf("=")), kv.slice(kv.indexOf("=") + 1)]));
     const app = await launch(positional[0], {
-      data: flags.data, port: flags.port, js: flags.js, env, switches: flags.switch, onboarded: flags.onboarded,
+      data: flags.data, port: flags.port, env, switches: flags.switch, onboarded: flags.onboarded,
       session: flags.session ? JSON.parse(readFileSync(flags.session, "utf8")) : undefined, ready: !flags["no-wait"],
     });
     console.log(`pid ${app.pid} port ${app.port} data ${app.data} log ${app.log}`);

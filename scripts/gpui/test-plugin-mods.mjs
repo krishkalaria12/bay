@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { isDeepStrictEqual } from "node:util";
-import { binaryOf } from "../lib/instance.mjs";
+import { binaryOf, session } from "../lib/instance.mjs";
 import { gpuiRequest } from "./desktop-platform.mjs";
 
 const bundle = resolve(process.argv[2] ?? "target/gpui/Bay GPUI.app");
@@ -23,22 +23,14 @@ const read = (name) => JSON.parse(readFileSync(file(name), "utf8"));
 const fixture = (name) => resolve("packages/plugin-sdk/mod-fixtures", name);
 
 save("onboarding.json", { version: 1, completedAt: 1 });
-save("session.json", {
-  version: 2,
-  settings: { warnBeforeQuitting: false },
-  spaces: { default: { id: "default", name: "Personal", color: "plum", createdAt: 0 } },
-  spaceOrder: ["default"],
-  windowOrder: ["w1"],
-  focusedWindowId: "w1",
-  windows: [{ id: "w1", incognito: false, sidebarOpen: true, frame: [80, 80, 1200, 800], createdAt: 1, spaceId: "default", tabIds: [], activeTabIds: {} }],
-  tabs: [],
-  groups: [],
-  splits: [],
-  closedTabs: [],
-  closedWindows: [],
-  closedGroups: [],
-  cleanedTabs: [],
-});
+save(
+  "session.json",
+  session({
+    spaces: [{ name: "Personal", icon: undefined }],
+    windows: [{ frame: [80, 80, 1200, 800] }],
+    settings: { warnBeforeQuitting: false },
+  }),
+);
 
 let child;
 const alive = () => child.exitCode === null && child.signalCode === null;

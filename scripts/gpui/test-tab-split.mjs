@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "no
 import { createServer } from "node:http";
 import { join, resolve } from "node:path";
 import { stopScratchChild } from "./scratch.mjs";
-import { gpuiRequest } from "./desktop-platform.mjs";
+import { enableAccessibility, gpuiRequest } from "./desktop-platform.mjs";
 import { session } from "../lib/instance.mjs";
 
 const root = resolve(import.meta.dirname, "../..");
@@ -32,14 +32,7 @@ async function checkLayout(layout) {
         env: { ...process.env, BAY_DATA_DIR: data, BAY_BACKGROUND: "1", BAY_DEV_RENDER_HIDDEN: "1" },
         stdio: "ignore",
       });
-      for (const end = Date.now() + 30000; ;) {
-        try {
-          await ask({ app: "a11y", enabled: true }, 1500);
-          return;
-        } catch (error) {
-          if (error.message !== "GPUI harness timed out" || Date.now() >= end) throw error;
-        }
-      }
+      await enableAccessibility(ask);
     }
     async function stop() {
       if (child) await stopScratchChild(child);

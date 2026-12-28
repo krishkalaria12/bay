@@ -7,7 +7,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { createServer } from "node:http";
 import { createServer as createSocketServer } from "node:net";
 import { join, resolve } from "node:path";
-import { launch, sleep } from "../lib/instance.mjs";
+import { launch, session, sleep } from "../lib/instance.mjs";
 
 const bundle = process.argv[2] ?? "target/gpui/Bay GPUI.app";
 const cli = process.argv[3] ?? "target/debug/bay";
@@ -278,23 +278,12 @@ try {
   const origin = "http://127.0.0.1:" + http.address().port;
   const address = "127.0.0.1:" + tcp.address().port;
   const websocket = origin.replace("http:", "ws:");
-  const session = {
-    version: 2,
+  const fixture = session({
+    spaces: [{ name: "Sandbox", icon: undefined }],
+    windows: [{ frame: [80, 80, 1200, 800] }],
     settings: { warnBeforeQuitting: false },
-    spaces: { default: { id: "default", name: "Sandbox", color: "plum", createdAt: 0 } },
-    spaceOrder: ["default"],
-    windowOrder: ["w1"],
-    focusedWindowId: "w1",
-    windows: [{ id: "w1", incognito: false, sidebarOpen: true, frame: [80, 80, 1200, 800], createdAt: 1, spaceId: "default", tabIds: [], activeTabIds: {} }],
-    tabs: [],
-    groups: [],
-    splits: [],
-    closedTabs: [],
-    closedWindows: [],
-    closedGroups: [],
-    cleanedTabs: [],
-  };
-  app = await launch(bundle, { data, session, js: "none", ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" } });
+  });
+  app = await launch(bundle, { data, session: fixture, ready: false, onboarded: true, env: { BAY_DEV_RENDER_HIDDEN: "1" } });
   await until("plugin service", async () => (await plugins()).loaded);
   await secrets();
   await install(

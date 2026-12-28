@@ -173,7 +173,6 @@ async function pass(appPath, origin, mode, run, device, checkBatch, count) {
     app = await launch(appPath, {
       data,
       session: fixture,
-      js: "none",
       onboarded: true,
       ready: false,
       env: {
