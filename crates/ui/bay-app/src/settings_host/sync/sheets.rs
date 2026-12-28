@@ -16,10 +16,14 @@ pub(in crate::settings_host) fn sync_sheet(
     cx: &mut Context<SettingsWindow>,
 ) -> Option<AnyElement> {
     let (id, width, body) = match view.slot::<SyncPane>().sheet.as_ref()? {
-        SyncSheet::Kit { preview, saved } => (
+        SyncSheet::Kit {
+            preview,
+            saved,
+            failed,
+        } => (
             "sync-kit",
             460.,
-            kit_sheet(preview.clone(), saved.clone(), roles, cx),
+            kit_sheet(preview.clone(), saved.clone(), *failed, roles, cx),
         ),
         SyncSheet::Phrase { input, busy, error } => {
             let (input, busy, error) = (input.clone(), *busy, error.clone());
@@ -72,6 +76,7 @@ pub(in crate::settings_host) fn sync_sheet(
 fn kit_sheet(
     preview: Option<Arc<Image>>,
     saved: Option<String>,
+    failed: bool,
     roles: &Roles,
     cx: &mut Context<SettingsWindow>,
 ) -> Vec<AnyElement> {
@@ -127,6 +132,15 @@ fn kit_sheet(
                 kit::note(
                     &format!("Saved to {}.", model::folder_label(&path)),
                     roles.text_second,
+                )
+                .mt(px(space::ITEM)),
+            )
+        })
+        .when(failed, |d| {
+            d.child(
+                kit::note(
+                    "Couldn’t save the Recovery Kit. Try again, or choose another folder.",
+                    roles.problem,
                 )
                 .mt(px(space::ITEM)),
             )
@@ -227,8 +241,11 @@ fn save_kit(_view: &mut SettingsWindow, text: bool, cx: &mut Context<SettingsWin
     let window = cx.entity().downgrade();
     crate::sync::kit::save(text, cx, move |path, cx| {
         let _ = window.update(cx, |view, cx| {
-            if let Some(SyncSheet::Kit { saved, .. }) = view.slot::<SyncPane>().sheet.as_mut() {
-                *saved = Some(path);
+            if let Some(SyncSheet::Kit { saved, failed, .. }) =
+                view.slot::<SyncPane>().sheet.as_mut()
+            {
+                *failed = path.is_none();
+                *saved = path;
             }
             cx.notify();
         });

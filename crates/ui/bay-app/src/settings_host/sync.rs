@@ -65,6 +65,8 @@ pub enum SyncSheet {
     Kit {
         preview: Option<Arc<Image>>,
         saved: Option<String>,
+        /// The last save didn't go through.
+        failed: bool,
     },
     Phrase {
         input: Entity<TextInput>,
@@ -134,6 +136,7 @@ pub fn show(view: &mut SettingsWindow, name: &str, cx: &mut Context<SettingsWind
         "kit" => SyncSheet::Kit {
             preview: None,
             saved: None,
+            failed: false,
         },
         "phrase" => SyncSheet::Phrase {
             input: {
