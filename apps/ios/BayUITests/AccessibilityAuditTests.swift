@@ -254,11 +254,7 @@ final class AccessibilityAuditTests: XCTestCase {
   func testSiteSettings() throws {
     let fixture = try PreviewFixture()
     defer { fixture.listener.cancel() }
-    let ready = expectation(description: "loopback fixture")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
     app.launchArguments += ["-AppleLanguages", "(en)"]
     try startPage()
     app.buttons["bar-search"].tap()
@@ -340,11 +336,7 @@ final class AccessibilityAuditTests: XCTestCase {
     // Audit the cards and their spoken titles without OCR picking up unrelated text inside a web page snapshot.
     let fixture = try PreviewFixture(customPage: "<title>Test gallery</title><body style='background:linear-gradient(skyblue,indigo)'>")
     defer { fixture.listener.cancel() }
-    let ready = expectation(description: "loopback fixture")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
     try openGrid(2, page: "http://127.0.0.1:\(port.rawValue)/")
     XCTAssertTrue(app.buttons["tab-view-menu"].waitForExistence(timeout: 5))
     for index in 0..<2 {
@@ -358,11 +350,7 @@ final class AccessibilityAuditTests: XCTestCase {
   func testLiveLinkPreview() throws {
     let fixture = try PreviewFixture()
     defer { fixture.listener.cancel() }
-    let ready = expectation(description: "loopback fixture")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
     try startPage()
     app.buttons["bar-search"].tap()
     let field = app.textFields["address-input"]
@@ -798,9 +786,6 @@ final class AccessibilityAuditTests: XCTestCase {
       if issue.compactDescription.localizedCaseInsensitiveContains("partially") { return true }
       // A site's monogram or a space's emoji, drawn to its tile's size, which VoiceOver skips.
       return label.count <= 2
-    case .textClipped:
-      // A one-line field scrolls its text; a monogram fits its tile.
-      return element.elementType == .textField || label.count <= 2
     case .hitRegion:
       // Only what can be tapped needs a finger's room; the audit also measures lines of text.
       return element.elementType != .button
@@ -869,6 +854,16 @@ private struct ScreenPixels {
   private static func linear(_ channel: UInt8) -> Double {
     let value = Double(channel) / 255
     return value <= 0.03928 ? value / 12.92 : pow((value + 0.055) / 1.055, 2.4)
+  }
+}
+
+extension XCTestCase {
+  func start(_ fixture: PreviewFixture) throws -> NWEndpoint.Port {
+    let ready = expectation(description: "loopback fixture")
+    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
+    fixture.listener.start(queue: fixture.queue)
+    wait(for: [ready], timeout: 5)
+    return try XCTUnwrap(fixture.listener.port)
   }
 }
 

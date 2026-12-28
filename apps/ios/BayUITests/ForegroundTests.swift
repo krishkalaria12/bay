@@ -8,11 +8,7 @@ final class ForegroundTests: XCTestCase {
     let file = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "fixture", withExtension: "html"))
     let fixture = try PreviewFixture(customPage: String(contentsOf: file, encoding: .utf8))
     defer { fixture.listener.cancel() }
-    let ready = expectation(description: "local page ready")
-    fixture.listener.stateUpdateHandler = { if case .ready = $0 { ready.fulfill() } }
-    fixture.listener.start(queue: fixture.queue)
-    wait(for: [ready], timeout: 5)
-    let port = try XCTUnwrap(fixture.listener.port)
+    let port = try start(fixture)
     for run in 1...2 {
       for mode in run == 1 ? ["minimal", "full"] : ["full", "minimal"] {
         let app = XCUIApplication()

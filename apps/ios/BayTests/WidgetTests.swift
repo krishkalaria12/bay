@@ -20,14 +20,11 @@ final class WidgetTests: XCTestCase {
 
   func testWidgetEntitlementMatchesOnlyItsOwnBuild() {
     let ids = ["", ".native", ".native.lab"].map { "in.krishkalaria.bay.mobile" + $0 }
-    var groups = Set<String>()
     for id in ids {
       let expected = "group.\(id).widgets"
       XCTAssertEqual(TabSnapshot.groupIdentifier(for: id), expected)
       XCTAssertEqual(TabSnapshot.groupIdentifier(for: id + ".widgets"), expected)
-      groups.insert(expected)
     }
-    XCTAssertEqual(groups.count, ids.count)
   }
 
   func testConfiguredSourceDoesNotFollowAnotherDevice() throws {
