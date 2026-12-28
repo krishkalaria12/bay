@@ -33,13 +33,19 @@ impl Activation {
         if self.window == window && self.tab == tab && self.panel == panel {
             return;
         }
-        let changed = self.window == window && self.tab != tab && !tab.is_empty();
+        // A search result can activate a tab in another regular window.
+        // The first selection after launch or Private establishes a baseline.
+        let changed = !self.window.is_empty() && self.tab != tab && !tab.is_empty();
         let opened = !panel.is_empty() && (self.panel != panel || self.window != window);
-        let same_window = self.window == window;
         window.clone_into(&mut self.window);
         tab.clone_into(&mut self.tab);
         panel.clone_into(&mut self.panel);
-        if same_window && self.pending == Some(Journey::Switch) {
+        if self.pending == Some(Journey::Switch)
+            && perf
+                .pending
+                .get(&Journey::Switch)
+                .is_some_and(|start| at.saturating_sub(*start) <= Journey::Switch.timeout())
+        {
             perf.superseded += 1;
         }
         self.sequence += 1;
@@ -148,6 +154,27 @@ mod tests {
         assert_eq!(out["journey_switch_n"], 1);
         assert_eq!(out["journey_switch_max_ms"], 20);
         assert_eq!(p.take(), serde_json::json!({}));
+    }
+
+    #[test]
+    fn a_cross_window_switch_rejects_the_old_frame_and_expires() {
+        let mut a = Activation::default();
+        let mut p = Performance::default();
+        a.select("work", "a", "", 0, &mut p);
+        a.select("work", "b", "", 1, &mut p);
+        let old = a.rendering("work").unwrap();
+        a.select("home", "c", "", 7, &mut p);
+        assert!(a.rendering("work").is_none());
+        let new = a.rendering("home").unwrap();
+        assert!(!a.submitted(old, false, Some((42, 3)), 9, &mut p));
+        assert!(a.submitted(new, false, Some((45, 1)), 12, &mut p));
+        a.drawn(new, (45, 1), 14, &mut p);
+        a.select("work", "d", "", 15, &mut p);
+        a.select("work", "e", "", 25_000, &mut p);
+        let out = p.take();
+        assert_eq!(out["switch_superseded"], 1);
+        assert_eq!(out["journey_selection_max_ms"], 5);
+        assert_eq!(out["journey_switch_max_ms"], 7);
     }
 
     #[test]
