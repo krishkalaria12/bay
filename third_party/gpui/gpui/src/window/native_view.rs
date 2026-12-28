@@ -113,6 +113,7 @@ pub(super) struct NativeViewHitSnapshot {
     hitboxes: Vec<Hitbox>,
     views: Vec<(PaintNativeView, Option<HitboxId>)>,
     scale_factor: f32,
+    interface_scale: f32,
 }
 
 impl NativeViewHitSnapshot {
@@ -140,10 +141,12 @@ impl NativeViewHitSnapshot {
             hitboxes,
             views,
             scale_factor: window.scale_factor(),
+            interface_scale: window.interface_scale(),
         }
     }
 
     pub(super) fn hit_test(&self, position: Point<Pixels>) -> Option<NativeViewId> {
+        let position = position / self.interface_scale;
         let mut see_through = None;
         for hitbox in self.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);
@@ -518,6 +521,7 @@ impl Window {
         if let Some(snapshot) = &self.accepted_native_hit_test {
             return snapshot.hit_test(position);
         }
+        let position = position / self.interface_scale;
         let mut see_through: Option<HitboxId> = None;
         for hitbox in self.rendered_frame.hitboxes.iter().rev() {
             let bounds = hitbox.bounds.intersect(&hitbox.content_mask.bounds);

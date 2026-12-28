@@ -162,7 +162,23 @@ pub(super) fn appearance(
             Some("The size of sidebar rows, pinned tiles and the address field."),
         ),
         choice_cards(densities.into_iter().collect()),
-        next_group(roles, vec![font_row(view, roles, cx)]),
+        next_group(
+            roles,
+            vec![
+                crate::controls::setting_pop_up(
+                    &host,
+                    roles,
+                    "interfaceScale",
+                    Setting::InterfaceScale,
+                    Some(
+                        "Enlarges Bay’s text and controls on this device. Website zoom stays the same.",
+                    ),
+                    &[("100", "100%"), ("110", "110%"), ("125", "125%")],
+                    cx,
+                ),
+                font_row(view, roles, cx),
+            ],
+        ),
         section_header(
             roles,
             Setting::WindowMaterial,

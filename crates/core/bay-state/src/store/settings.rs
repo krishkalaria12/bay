@@ -154,6 +154,7 @@ impl SettingDescriptor {
                         .as_f64()
                         .is_some_and(|h| super::PositiveHours::try_from(h).is_ok())
             }
+            "interfaceScale" => matches!(value.as_str(), Some("100" | "110" | "125")),
             "density" => matches!(value.as_str(), Some("comfortable" | "compact")),
             "searchShortcutMode" => matches!(value.as_str(), Some("arc" | "duckduckgo")),
             "appearance" => matches!(value.as_str(), Some("auto" | "light" | "dark")),
@@ -192,6 +193,15 @@ const LEGACY_SHORTCUTS: [(&str, &str); 9] = [
 ];
 
 impl Settings {
+    /// The interface uses its own scale, local to this device and independent of website zoom.
+    pub fn interface_scale(&self) -> f32 {
+        match self.str("interfaceScale") {
+            Some("110") => 1.1,
+            Some("125") => 1.25,
+            _ => 1.,
+        }
+    }
+
     /// The saved settings as the app loads them.
     pub fn restore(saved: Map<String, Value>) -> Self {
         let mut current = saved;

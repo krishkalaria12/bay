@@ -1334,7 +1334,10 @@ impl Render for BrowserWindow {
             };
             crate::app::Lights {
                 mode,
-                center,
+                center: center.map(|(x, y)| {
+                    let scale = f64::from(window.interface_scale());
+                    (x * scale, y * scale)
+                }),
                 opacity,
                 color: {
                     let c = color(&theme.window_tint[0]);

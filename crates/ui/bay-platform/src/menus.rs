@@ -110,6 +110,10 @@ fn present(
     cx: &mut App,
     done: impl FnOnce(MenuResult, &mut App) + 'static,
 ) {
+    #[cfg(target_os = "macos")]
+    if let Parent::AppKit(menu) = &parent {
+        menu.set_scale(cx.interface_scale());
+    }
     super::answer(
         cx,
         |reply| parent.show(items, reply),

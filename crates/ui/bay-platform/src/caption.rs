@@ -345,11 +345,11 @@ pub fn sync_caption(
         let maximize = shown
             .then(|| maximize_rect(&buttons, width, height))
             .flatten()
-            .map(|r| r.map(|v| v.round() as i32));
+            .map(|r| r.map(|v| (v * window.interface_scale()).round() as i32));
         let next = SentCaption {
             maximize,
             dark,
-            reveal: reveal.round().max(0.) as i32,
+            reveal: (reveal * window.interface_scale()).round().max(0.) as i32,
         };
         let unchanged = SENT.with_borrow_mut(|map| {
             if map.get(window_id) == Some(&next) {

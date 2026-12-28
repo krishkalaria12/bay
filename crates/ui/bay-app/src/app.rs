@@ -1346,6 +1346,20 @@ impl Shell {
         let _sync = crate::diagnostics::span("sync");
         self.harness.saw(None, !self.store.peeks.is_empty());
         self.sync_due = false;
+        let scale = self.store.settings.interface_scale();
+        if scale != cx.interface_scale() {
+            if !self.open.is_empty()
+                && self
+                    .store
+                    .ui
+                    .focused_window_id
+                    .as_ref()
+                    .is_some_and(|id| crate::feature_metrics::counted(&self.store, id))
+            {
+                crate::diagnostics::hit("interface_scale_changes");
+            }
+            cx.set_interface_scale(scale);
+        }
         // The Mac follows the appearance setting, wherever it changed (Settings, View › Appearance).
         let appearance = self.store.settings.str("appearance").unwrap_or("auto");
         if appearance != self.appearance {

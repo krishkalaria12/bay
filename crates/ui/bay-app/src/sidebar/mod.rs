@@ -1514,22 +1514,26 @@ impl BrowserWindow {
         };
         let (shell, w) = (self.shell.clone(), self.id.clone());
         let below = self.under_row(&key, cx);
-        bay_platform::menus::open_at(below, || match key.split_once(':') {
-            Some(("t" | "s", _)) => {
-                if let Some(tab) = self.row_tab(&key, cx) {
-                    menus::tab_menu(&shell, &w, &tab, cx);
+        bay_platform::menus::open_at(below.map(|point| point * window.interface_scale()), || {
+            match key.split_once(':') {
+                Some(("t" | "s", _)) => {
+                    if let Some(tab) = self.row_tab(&key, cx) {
+                        menus::tab_menu(&shell, &w, &tab, cx);
+                    }
                 }
-            }
-            Some(("g", id)) => menus::group_menu(&shell, &w, id, cx),
-            Some(("f", id)) => menus::folder_menu(&shell, &w, id, cx),
-            Some(("l", id)) => crate::live::menus::folder_menu(&crate::live::host(cx), &w, id, cx),
-            None if key == "space-title" => {
-                let space = shell.read(cx).store.windows.get(&w);
-                if let Some(space) = space.map(|w| w.space_id.clone()) {
-                    menus::space_menu(&shell, &w, &space, cx);
+                Some(("g", id)) => menus::group_menu(&shell, &w, id, cx),
+                Some(("f", id)) => menus::folder_menu(&shell, &w, id, cx),
+                Some(("l", id)) => {
+                    crate::live::menus::folder_menu(&crate::live::host(cx), &w, id, cx)
                 }
+                None if key == "space-title" => {
+                    let space = shell.read(cx).store.windows.get(&w);
+                    if let Some(space) = space.map(|w| w.space_id.clone()) {
+                        menus::space_menu(&shell, &w, &space, cx);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
         });
     }
 

@@ -37,6 +37,17 @@ fn defaults_fill_what_wasnt_saved_and_older_names_move_to_todays() {
 }
 
 #[test]
+fn interface_scale_is_local_validated_and_independent_of_density() {
+    for (saved, scale) in [("100", 1.), ("110", 1.1), ("125", 1.25), ("500", 1.)] {
+        let s = restore(json!({"interfaceScale": saved, "density": "compact"}));
+        assert_eq!(s.interface_scale(), scale);
+        assert_eq!(s.str("density"), Some("compact"));
+    }
+    assert_eq!(restore(json!({"interfaceScale": 0})).interface_scale(), 1.);
+    assert!(!Settings::descriptor("interfaceScale").unwrap().synced);
+}
+
+#[test]
 fn sidebar_reading_progress_is_off_unless_enabled() {
     assert!(!Settings::default().show_sidebar_reading_progress());
     assert!(!restore(json!({})).show_sidebar_reading_progress());

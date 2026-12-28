@@ -106,6 +106,46 @@ fn pointer_down() -> PlatformInput {
     })
 }
 #[test]
+fn interface_scale_converts_physical_input_but_keeps_pinch_zoom_and_wheel_notches() {
+    let at = point(px(125.), px(250.));
+    let logical = point(px(100.), px(200.));
+    for (delta, expected) in [
+        (ScrollDelta::Pixels(at), ScrollDelta::Pixels(logical)),
+        (
+            ScrollDelta::Lines(point(0., 3.)),
+            ScrollDelta::Lines(point(0., 3.)),
+        ),
+    ] {
+        let mut event = PlatformInput::Scroll(ScrollEvent {
+            position: at,
+            delta,
+            ..Default::default()
+        });
+        event.convert_to_interface_coordinates(1.25);
+        let PlatformInput::Scroll(event) = event else {
+            unreachable!()
+        };
+        assert_eq!(event.position, logical);
+        match (event.delta, expected) {
+            (ScrollDelta::Pixels(actual), ScrollDelta::Pixels(want)) => assert_eq!(actual, want),
+            (ScrollDelta::Lines(actual), ScrollDelta::Lines(want)) => assert_eq!(actual, want),
+            _ => panic!("scroll units changed"),
+        }
+    }
+    let mut event = PlatformInput::Pinch(PinchEvent {
+        position: at,
+        delta: 0.25,
+        ..Default::default()
+    });
+    event.convert_to_interface_coordinates(1.25);
+    let PlatformInput::Pinch(event) = event else {
+        unreachable!()
+    };
+    assert_eq!(event.position, logical);
+    assert_eq!(event.delta, 0.25);
+}
+
+#[test]
 fn native_pointer_observation_cannot_click_an_intervening_accepted_overlay() {
     let host = Host::new();
     let (window, handle) = backend(&host);
