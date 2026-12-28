@@ -234,7 +234,7 @@ def is_applied(step, tree, later=()):
         return False
     with tempfile.TemporaryDirectory(prefix="nn-applied-") as scratch:
         for path in paths:
-            copy_path(tree, scratch, path, False)
+            copy_path(tree, scratch, path)
         for other in reversed(overlapping):
             # A later step that isn't in the tree doesn't reverse; it leaves the copy as it is.
             run(["git", "apply", "-R", "--whitespace=nowarn", other.patch], os.path.join(scratch, other.root))
@@ -253,12 +253,8 @@ def touched(steps):
     return dedupe(out)
 
 
-def copy_path(src_root, dst_root, path, is_dir, missing_ok=True):
+def copy_path(src_root, dst_root, path, missing_ok=True):
     src, dst = os.path.join(src_root, path), os.path.join(dst_root, path)
-    if is_dir:
-        if os.path.isdir(src):
-            shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
-        return
     if not os.path.exists(src):
         if missing_ok:
             return
@@ -314,7 +310,7 @@ def cmd_capture_base(args):
     if missing:
         sys.exit(f"nothing captured, missing from {SRC}:\n" + "\n".join(missing))
     for path in paths:
-        copy_path(SRC, BASE, path, False)
+        copy_path(SRC, BASE, path)
     print(f"captured {len(paths)} files into {BASE}")
 
 
@@ -325,7 +321,7 @@ def materialize(steps, out, until=None, report=None):
         if is_dir:
             continue
         if os.path.exists(os.path.join(BASE, path)):
-            copy_path(BASE, out, path, False)
+            copy_path(BASE, out, path)
         elif base_from_git(path, out):
             print(f"note: {path} isn't in the base; using the checkout's git HEAD (capture-base it before hooking it)")
     errors = []
@@ -430,7 +426,7 @@ def newer(path, than):
 
 
 def write_now(root, path):
-    copy_path(root, SRC, path, False)
+    copy_path(root, SRC, path)
     os.utime(os.path.join(SRC, path))
 
 
