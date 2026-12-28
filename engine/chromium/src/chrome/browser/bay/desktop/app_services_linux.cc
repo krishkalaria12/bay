@@ -6,27 +6,18 @@
 #include "base/dcheck_is_on.h"
 #include "base/environment.h"
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/strings/string_util.h"
 #include "base/system/sys_info.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/platform_util.h"
 #include "components/version_info/version_info.h"
 #include "url/gurl.h"
 
 namespace bay {
 namespace {
-std::string Success(base::Value value) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 base::DictValue UpdaterState() {
   return base::DictValue()
       .Set("available", false)

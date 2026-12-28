@@ -14,7 +14,6 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/rand_util.h"
@@ -22,6 +21,7 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/shell_integration_linux.h"
 
 namespace bay {
@@ -37,17 +37,8 @@ constexpr char kDisabled[] =
 constexpr char kCommandSuffix[] = "\" --bay-launch-at-login";
 constexpr size_t kMaxEntrySize = 16384;
 
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 scoped_refptr<base::SequencedTaskRunner> DiskRunner() {
   // One queue across documents/profiles, including replacements of a closed
   // host. A write accepted before teardown must precede a later status query.

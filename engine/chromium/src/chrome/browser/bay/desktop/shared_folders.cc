@@ -19,6 +19,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "chrome/browser/bay/desktop/grants_file.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/common/chrome_paths.h"
 
 namespace bay {
@@ -27,17 +28,8 @@ namespace {
 constexpr char kGrantsFile[] = "BaySharedFolders.json";
 constexpr size_t kMaxGrants = 64;
 
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 
 base::FilePath GrantsPath() {
   base::FilePath dir;

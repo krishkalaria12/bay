@@ -5,7 +5,6 @@
 
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -13,6 +12,7 @@
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/shell_clipboard.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/platform_util.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -27,17 +27,8 @@
 
 namespace bay {
 namespace {
-std::string Success(base::Value value) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 scoped_refptr<base::SequencedTaskRunner> DiskRunner() {
   static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
       base::ThreadPool::CreateSequencedTaskRunner(

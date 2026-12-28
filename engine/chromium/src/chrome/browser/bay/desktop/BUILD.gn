@@ -3,6 +3,11 @@ import("//build/config/features.gni")
 import("//build/config/ui.gni")
 import("//testing/test.gni")
 
+source_set("wire") {
+  sources = [ "wire.h" ]
+  public_deps = [ "//base" ]
+}
+
 source_set("headers") {
   sources = [
     "browser_window.h",
@@ -17,6 +22,7 @@ source_set("headers") {
     ]
   }
   public_deps = [
+    ":wire",
     "//base",
     "//bay/core:shell_menu_types",
     "//chrome/browser/ui/webui_browser",
@@ -408,6 +414,7 @@ if (is_win || is_linux) {
       "shell_accessibility.h",
     ]
     deps = [
+      ":wire",
       "//ui/color:color_provider_key",
       "//ui/gfx/animation",
     ]
@@ -460,6 +467,7 @@ if (is_win || is_linux) {
       "shell_clipboard.h",
     ]
     deps = [
+      ":wire",
       "//base",
       "//skia",
       "//ui/base/clipboard",

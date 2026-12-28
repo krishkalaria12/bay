@@ -2,7 +2,6 @@
 #include "chrome/browser/bay/desktop/browser_services.h"
 
 #include <optional>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -10,7 +9,6 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/path_service.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
@@ -25,6 +23,7 @@
 #include "chrome/browser/bay/desktop/install_prompts.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/media/router/media_router_feature.h"
@@ -90,23 +89,10 @@ bool Contains(const char* const (&methods)[N], const std::string& method) {
       return true;
   return false;
 }
-std::string JSON(const base::DictValue& value) {
-  return base::WriteJson(value).value_or("{}");
-}
-std::string Success(base::Value value = base::Value()) {
-  return JSON(base::DictValue().Set("value", std::move(value)));
-}
-std::string Failure(std::string_view code, std::string_view message) {
-  return JSON(base::DictValue().Set(
-      "error", base::DictValue().Set("code", code).Set("message", message)));
-}
-const base::Value* At(const base::ListValue& args, size_t index) {
-  return index < args.size() ? &args[index] : nullptr;
-}
-const std::string* Text(const base::ListValue& args, size_t index) {
-  const auto* value = At(args, index);
-  return value ? value->GetIfString() : nullptr;
-}
+using wire::At;
+using wire::Failure;
+using wire::Success;
+using wire::Text;
 bool ValidPath(const std::string& text) {
   return text.find('\0') == std::string::npos &&
          base::FilePath::FromUTF8Unsafe(text).IsAbsolute();

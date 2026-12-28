@@ -3,19 +3,17 @@
 #include "chrome/browser/bay/desktop/notifications.h"
 #include "chrome/browser/bay/desktop/shell_appearance.h"
 #include "chrome/browser/bay/desktop/shell_clipboard.h"
+#include "chrome/browser/bay/desktop/wire.h"
 
 #include <windows.h>
 
-#include <map>
 #include <optional>
-#include <string_view>
 #include <utility>
 
 #include "base/environment.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/notreached.h"
 #include "base/path_service.h"
@@ -41,29 +39,10 @@ constexpr wchar_t kRunKey[] =
     L"Software\\Microsoft\\Windows\\CurrentVersion\\Run";
 constexpr wchar_t kLoginName[] = L"Bay";
 
-std::string JSON(const base::DictValue& value) {
-  return base::WriteJson(value).value_or("{}");
-}
-std::string Success(base::Value value = base::Value()) {
-  return JSON(base::DictValue().Set("value", std::move(value)));
-}
-std::string Failure(std::string_view code, std::string_view message) {
-  return JSON(base::DictValue().Set(
-      "error", base::DictValue().Set("code", code).Set("message", message)));
-}
-const base::Value* At(const base::ListValue& args, size_t index) {
-  return index < args.size() ? &args[index] : nullptr;
-}
-const std::string* Text(const base::ListValue& args, size_t index) {
-  const auto* value = At(args, index);
-  return value && value->is_string() ? &value->GetString() : nullptr;
-}
-std::map<PlatformServices*, base::WeakPtr<PlatformServices>>& Services() {
-  static base::NoDestructor<
-      std::map<PlatformServices*, base::WeakPtr<PlatformServices>>>
-      services;
-  return *services;
-}
+using wire::At;
+using wire::Failure;
+using wire::Success;
+using wire::Text;
 scoped_refptr<base::SequencedTaskRunner> DiskRunner() {
   static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
       base::ThreadPool::CreateSequencedTaskRunner(
@@ -147,12 +126,8 @@ PlatformServices::PlatformServices(HostContext context)
     : context_(std::move(context)),
       disk_runner_(DiskRunner()),
       default_browser_(context_),
-      files_(context_) {
-  Services()[this] = weak_factory_.GetWeakPtr();
-}
-PlatformServices::~PlatformServices() {
-  Services().erase(this);
-}
+      files_(context_) {}
+PlatformServices::~PlatformServices() = default;
 void PlatformServices::Prepare(base::OnceClosure ready) {
   if (ready_) {
     std::move(ready).Run();
