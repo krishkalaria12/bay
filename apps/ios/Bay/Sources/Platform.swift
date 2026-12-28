@@ -60,6 +60,13 @@ private final class StopRedirects: NSObject, URLSessionTaskDelegate, Sendable {
 /// unlock so syncing in the background works.
 final class KeychainSecrets: SecretStore, @unchecked Sendable {
   private let service = "bay"
+  @MainActor var onFailure: ((OSStatus) -> Void)?
+
+  init() {}
+
+  private func failed(_ status: OSStatus) {
+    Task { @MainActor in self.onFailure?(status) }
+  }
 
   private func query(_ key: String) -> [String: Any] {
     [
@@ -69,24 +76,43 @@ final class KeychainSecrets: SecretStore, @unchecked Sendable {
     ]
   }
 
-  func read(key: String) -> String? {
+  func read(key: String) throws -> String? {
     var search = query(key)
     search[kSecReturnData as String] = true
     search[kSecMatchLimit as String] = kSecMatchLimitOne
     var result: AnyObject?
-    guard SecItemCopyMatching(search as CFDictionary, &result) == errSecSuccess, let data = result as? Data else { return nil }
-    return String(data: data, encoding: .utf8)
+    let status = SecItemCopyMatching(search as CFDictionary, &result)
+    if status == errSecItemNotFound { return nil }
+    guard status == errSecSuccess, let data = result as? Data, let text = String(data: data, encoding: .utf8) else {
+      failed(status == errSecSuccess ? errSecDecode : status)
+      throw SecretError.Unavailable
+    }
+    return text
   }
 
-  func write(key: String, value: String) {
-    delete(key: key)
-    var item = query(key)
-    item[kSecValueData as String] = Data(value.utf8)
+  func write(key: String, value: String) throws {
+    let status = Self.replace(query(key), data: Data(value.utf8), update: SecItemUpdate, add: { SecItemAdd($0, nil) })
+    if status != errSecSuccess {
+      failed(status)
+      throw SecretError.Unavailable
+    }
+  }
+
+  static func replace(_ query: [String: Any], data: Data, update: (CFDictionary, CFDictionary) -> OSStatus,
+                      add: (CFDictionary) -> OSStatus) -> OSStatus {
+    let status = update(query as CFDictionary, [kSecValueData as String: data] as CFDictionary)
+    guard status == errSecItemNotFound else { return status }
+    var item = query
+    item[kSecValueData as String] = data
     item[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlock
-    SecItemAdd(item as CFDictionary, nil)
+    return add(item as CFDictionary)
   }
 
-  func delete(key: String) {
-    SecItemDelete(query(key) as CFDictionary)
+  func delete(key: String) throws {
+    let status = SecItemDelete(query(key) as CFDictionary)
+    if status != errSecSuccess, status != errSecItemNotFound {
+      failed(status)
+      throw SecretError.Unavailable
+    }
   }
 }

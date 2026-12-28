@@ -370,6 +370,7 @@
   "pageMenu.unpin": "ピン留めを解除",
   "pageRequest.allow": "許可",
   "pageRequest.answer": "回答",
+  "passwords.unavailable": "保存したパスワードを更新できませんでした。もう一度お試しください。",
   "pageRequest.auth.realm": "「{realm}」のユーザ名とパスワードを入力してください。",
   "pageRequest.auth.site": "このサイトのユーザ名とパスワードを入力してください。",
   "pageRequest.cancel": "キャンセル",

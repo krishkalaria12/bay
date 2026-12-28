@@ -370,6 +370,7 @@
   "pageMenu.unpin": "Desafixar",
   "pageRequest.allow": "Permitir",
   "pageRequest.answer": "Sua resposta",
+  "passwords.unavailable": "Não foi possível atualizar as senhas salvas. Tente novamente.",
   "pageRequest.auth.realm": "Digite o nome de usuário e a senha de “{realm}”.",
   "pageRequest.auth.site": "Digite o nome de usuário e a senha deste site.",
   "pageRequest.cancel": "Cancelar",

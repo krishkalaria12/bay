@@ -287,8 +287,9 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
             is SettingsAction.CopyUsername -> copySecret(action.login.username, row)
             is SettingsAction.CopyPassword -> password(action.login)?.let { copySecret(it, row) }
             is SettingsAction.ForgetLogin -> {
-                app.logins.forget(action.login.origin, action.login.username)
-                logins = app.logins.summaries()
+                if (app.logins.forget(action.login.origin, action.login.username)) {
+                    logins = app.logins.summaries()
+                } else report(row, RowStatus.FAILED, strings.t("passwords.unavailable"))
             }
             is SettingsAction.SetClearRange -> clearing = clearChoice(clearing, action.range, null, false)
             is SettingsAction.SetClearKind -> clearing = clearChoice(clearing, null, action.kind, action.on)

@@ -32,7 +32,9 @@ internal fun BrowserModel.answerPageRequest(accepted: Boolean, value: String? = 
     val (tabId, request) = requests.take() ?: return
     views[tabId]?.answerPageRequest(request.id, accepted, value, username, password)
     if (save && accepted && request.kind == "auth" && username != null && password != null && !isPrivate(tabId)) {
-        app.logins.save(request.url, username, password, AppModel.now())
+        if (!app.logins.save(request.url, username, password, AppModel.now())) {
+            showToast(strings.t("passwords.unavailable"))
+        }
     }
     if (panel == Panel.REQUEST && !requests.show(app.activeTabId)) panel = null
 }

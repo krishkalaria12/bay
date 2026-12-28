@@ -370,6 +370,7 @@
   "pageMenu.unpin": "Lösen",
   "pageRequest.allow": "Erlauben",
   "pageRequest.answer": "Deine Antwort",
+  "passwords.unavailable": "Gespeicherte Passwörter konnten nicht aktualisiert werden. Versuche es erneut.",
   "pageRequest.auth.realm": "Gib Benutzername und Passwort für „{realm}“ ein.",
   "pageRequest.auth.site": "Gib Benutzername und Passwort für diese Seite ein.",
   "pageRequest.cancel": "Abbrechen",

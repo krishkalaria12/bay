@@ -9,6 +9,7 @@ import bay.core.HttpClient
 import bay.core.HttpException
 import bay.core.HttpRequest
 import bay.core.HttpResponse
+import bay.core.SecretException
 import bay.core.SecretStore
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -119,25 +120,25 @@ class KeystoreSecrets(context: Context) : SecretStore {
 
     override fun read(key: String): String? = runCatching {
         val item = JSONObject(prefs.getString(key, null) ?: return null)
-        val secret = secretKey(create = false) ?: return null
+        val secret = checkNotNull(secretKey(create = false))
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.DECRYPT_MODE, secret, GCMParameterSpec(TAG_BITS, Base64.decode(item.getString("iv"), Base64.NO_WRAP)))
         String(cipher.doFinal(Base64.decode(item.getString("ct"), Base64.NO_WRAP)), Charsets.UTF_8)
-    }.getOrNull()
+    }.getOrElse { throw SecretException.Unavailable() }
 
-    override fun write(key: String, value: String) {
-        val secret = secretKey(create = true) ?: return
+    override fun write(key: String, value: String) = runCatching {
+        val secret = checkNotNull(secretKey(create = true))
         val cipher = Cipher.getInstance(CIPHER)
         cipher.init(Cipher.ENCRYPT_MODE, secret)
         val item = JSONObject()
             .put("ct", Base64.encodeToString(cipher.doFinal(value.toByteArray(Charsets.UTF_8)), Base64.NO_WRAP))
             .put("iv", Base64.encodeToString(cipher.iv, Base64.NO_WRAP))
-        prefs.edit().putString(key, item.toString()).apply()
-    }
+        check(prefs.edit().putString(key, item.toString()).commit())
+    }.getOrElse { throw SecretException.Unavailable() }
 
-    override fun delete(key: String) {
-        prefs.edit().remove(key).apply()
-    }
+    override fun delete(key: String) = runCatching {
+        check(prefs.edit().remove(key).commit())
+    }.getOrElse { throw SecretException.Unavailable() }
 
     private companion object {
         const val CIPHER = "AES/GCM/NoPadding"

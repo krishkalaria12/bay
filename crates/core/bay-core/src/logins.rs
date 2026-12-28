@@ -4,9 +4,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::browser::{SavedLogin, format_saved_logins, origin_of, parse_saved_logins};
+use crate::browser::{SavedLogin, format_saved_logins, origin_of};
 use crate::settings::LoginSummary;
-use crate::sync::service::SecretStore;
+use crate::sync::service::{SecretError, SecretStore};
 
 const KEY: &str = "bay-saved-logins";
 
@@ -19,21 +19,24 @@ pub struct SavedLogins {
 }
 
 impl SavedLogins {
-    fn read(&self) -> Vec<SavedLogin> {
-        parse_saved_logins(self.secrets.read(KEY.into()))
+    fn read(&self) -> Result<Vec<SavedLogin>, SecretError> {
+        let Some(raw) = self.secrets.read(KEY.into())? else {
+            return Ok(Vec::new());
+        };
+        crate::browser::read_saved_logins(&raw).ok_or(SecretError::Unavailable)
     }
 
-    fn change(&self, edit: impl FnOnce(&mut Vec<SavedLogin>)) {
+    fn change(&self, edit: impl FnOnce(&mut Vec<SavedLogin>)) -> Result<(), SecretError> {
         let _turn = self
             .writing
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let mut logins = self.read();
+        let mut logins = self.read()?;
         edit(&mut logins);
         if logins.is_empty() {
-            self.secrets.delete(KEY.into());
+            self.secrets.delete(KEY.into())
         } else {
-            self.secrets.write(KEY.into(), format_saved_logins(logins));
+            self.secrets.write(KEY.into(), format_saved_logins(logins))
         }
     }
 }
@@ -50,12 +53,13 @@ impl SavedLogins {
 
     /// Every saved login, oldest first.
     pub fn list(&self) -> Vec<SavedLogin> {
-        self.read()
+        self.read().unwrap_or_default()
     }
 
     /// What Settings › Passwords lists: each login's site and username, never its password.
     pub fn summaries(&self) -> Vec<LoginSummary> {
         self.read()
+            .unwrap_or_default()
             .into_iter()
             .map(|login| LoginSummary {
                 origin: login.origin,
@@ -68,6 +72,7 @@ impl SavedLogins {
     pub fn find(&self, url: String) -> Option<SavedLogin> {
         let origin = origin_of(url.trim())?;
         self.read()
+            .unwrap_or_default()
             .into_iter()
             .rev()
             .find(|login| login.origin == origin)
@@ -90,15 +95,16 @@ impl SavedLogins {
                 password,
                 saved_at: now as f64,
             });
-        });
-        true
+        })
+        .is_ok()
     }
 
     /// Forgets one saved login.
-    pub fn forget(&self, origin: String, username: String) {
+    pub fn forget(&self, origin: String, username: String) -> bool {
         self.change(|logins| {
             logins.retain(|login| !(login.origin == origin && login.username == username));
-        });
+        })
+        .is_ok()
     }
 }
 
@@ -108,18 +114,53 @@ mod tests {
     use std::collections::HashMap;
 
     #[derive(Default)]
-    struct Secrets(Mutex<HashMap<String, String>>);
+    struct Secrets(
+        Mutex<HashMap<String, String>>,
+        std::sync::atomic::AtomicBool,
+    );
 
     impl SecretStore for Secrets {
-        fn read(&self, key: String) -> Option<String> {
-            self.0.lock().unwrap().get(&key).cloned()
+        fn read(&self, key: String) -> Result<Option<String>, SecretError> {
+            if self.1.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err(SecretError::Unavailable);
+            }
+            Ok(self.0.lock().unwrap().get(&key).cloned())
         }
-        fn write(&self, key: String, value: String) {
+        fn write(&self, key: String, value: String) -> Result<(), SecretError> {
             self.0.lock().unwrap().insert(key, value);
+            Ok(())
         }
-        fn delete(&self, key: String) {
+        fn delete(&self, key: String) -> Result<(), SecretError> {
             self.0.lock().unwrap().remove(&key);
+            Ok(())
         }
+    }
+
+    #[test]
+    fn a_temporary_vault_failure_preserves_every_login() {
+        use std::sync::atomic::Ordering;
+        let secrets = Arc::new(Secrets::default());
+        let logins = SavedLogins::new(secrets.clone());
+        for user in ["ann", "bob"] {
+            assert!(logins.save("https://a.example/".into(), user.into(), "pass".into(), 1));
+        }
+        let before = logins.list();
+        secrets.1.store(true, Ordering::SeqCst);
+        assert!(!logins.save("https://b.example/".into(), "c".into(), "pass".into(), 2));
+        assert!(!logins.forget("https://a.example".into(), "ann".into()));
+        secrets.1.store(false, Ordering::SeqCst);
+        assert_eq!(logins.list(), before);
+    }
+
+    #[test]
+    fn unreadable_logins_are_never_replaced() {
+        let secrets = Arc::new(Secrets::default());
+        let logins = SavedLogins::new(secrets.clone());
+        secrets.0.lock().unwrap().insert(KEY.into(), "[".into());
+        logins.forget("https://a.example".into(), "ann".into());
+        assert_eq!(secrets.0.lock().unwrap()[KEY], "[");
+        assert!(!logins.save("https://a.example/".into(), "ann".into(), "pass".into(), 2));
+        assert_eq!(secrets.0.lock().unwrap()[KEY], "[");
     }
 
     #[test]
@@ -143,6 +184,6 @@ mod tests {
         logins.forget("https://a.example".into(), "ann".into());
         logins.forget("https://a.example".into(), "bob".into());
         assert!(logins.summaries().is_empty());
-        assert!(secrets.read(KEY.into()).is_none());
+        assert!(secrets.read(KEY.into()).unwrap().is_none());
     }
 }

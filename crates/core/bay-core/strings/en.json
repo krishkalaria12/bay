@@ -370,6 +370,7 @@
   "pageMenu.unpin": "Unpin",
   "pageRequest.allow": "Allow",
   "pageRequest.answer": "Your answer",
+  "passwords.unavailable": "Couldn’t update saved passwords. Try again.",
   "pageRequest.auth.realm": "Enter the username and password for “{realm}”.",
   "pageRequest.auth.site": "Enter the username and password for this site.",
   "pageRequest.cancel": "Cancel",

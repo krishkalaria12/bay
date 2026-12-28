@@ -370,6 +370,7 @@
   "pageMenu.unpin": "Détacher",
   "pageRequest.allow": "Autoriser",
   "pageRequest.answer": "Votre réponse",
+  "passwords.unavailable": "Impossible de mettre à jour les mots de passe enregistrés. Réessayez.",
   "pageRequest.auth.realm": "Saisissez le nom d’utilisateur et le mot de passe pour « {realm} ».",
   "pageRequest.auth.site": "Saisissez le nom d’utilisateur et le mot de passe pour ce site.",
   "pageRequest.cancel": "Annuler",

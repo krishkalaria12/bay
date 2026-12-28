@@ -30,18 +30,38 @@ pub enum PhraseProblem {
     Checksum,
 }
 
+#[derive(Debug, PartialEq, Eq, thiserror::Error, uniffi::Error)]
+pub enum JoinError {
+    #[error(transparent)]
+    Phrase(#[from] PhraseProblem),
+    #[error("Couldn’t save sync settings")]
+    Storage,
+}
+
 /// The chain's key, base64, in the secure store.
 pub const KEY: &str = "bay.sync.key";
 
 /// The cycle's doc, in the app's documents.
 const DOC: &str = "sync/state.json";
 
+#[derive(Debug, thiserror::Error, uniffi::Error)]
+pub enum SecretError {
+    #[error("The secure store is unavailable")]
+    Unavailable,
+}
+
+impl From<uniffi::UnexpectedUniFFICallbackError> for SecretError {
+    fn from(_: uniffi::UnexpectedUniFFICallbackError) -> Self {
+        Self::Unavailable
+    }
+}
+
 /// The device's keychain or keystore, where the chain's key lives.
 #[uniffi::export(with_foreign)]
 pub trait SecretStore: Send + Sync {
-    fn read(&self, key: String) -> Option<String>;
-    fn write(&self, key: String, value: String);
-    fn delete(&self, key: String);
+    fn read(&self, key: String) -> Result<Option<String>, SecretError>;
+    fn write(&self, key: String, value: String) -> Result<(), SecretError>;
+    fn delete(&self, key: String) -> Result<(), SecretError>;
 }
 
 /// Hears that what Settings › Sync shows changed.
@@ -211,6 +231,8 @@ impl PhoneSync {
         let doc_file = Path::new(&documents_dir).join(DOC);
         let joined = secrets
             .read(KEY.into())
+            .ok()
+            .flatten()
             .and_then(|stored| from_base64(&stored))
             .and_then(|entropy| <[u8; 32]>::try_from(entropy).ok())
             .map(|entropy| {
@@ -449,11 +471,10 @@ impl PhoneSync {
     }
 
     /// Joins with the recovery phrase, or says why the phrase doesn't read.
-    pub async fn join_with_phrase(&self, text: String) -> Result<(), PhraseProblem> {
+    pub async fn join_with_phrase(&self, text: String) -> Result<(), JoinError> {
         let entropy = phrase_entropy(&text)?;
-        if self.join(entropy).is_ok() {
-            self.cycle().await;
-        }
+        self.join(entropy).map_err(|_| JoinError::Storage)?;
+        self.cycle().await;
         Ok(())
     }
 
@@ -481,7 +502,11 @@ impl PhoneSync {
             let deps = self.deps(&joined.keys, Arc::new(ReadOnly(self.store.clone())), false);
             let _ = run_cycle(&mut joined.doc, &deps, true).await;
         }
-        self.secrets.delete(KEY.into());
+        if self.secrets.delete(KEY.into()).is_err() {
+            lock(&self.inner).status = SyncStatus::Failed;
+            self.notify();
+            return;
+        }
         let _ = fs::remove_file(&self.doc_file);
         lock(&self.inner).status = SyncStatus::Off;
         self.notify();
@@ -508,10 +533,22 @@ impl PhoneSync {
 
     /// Starts syncing with a chain's key.
     fn join(&self, entropy: [u8; 32]) -> Result<(), String> {
-        self.secrets.write(KEY.into(), base64(&entropy));
         let doc = SyncDoc::new(&new_device_id());
-        save_doc(&self.doc_file, &doc)?;
         let mut inner = lock(&self.inner);
+        if inner.joined.is_some()
+            || self
+                .secrets
+                .read(KEY.into())
+                .map_err(|error| error.to_string())?
+                .is_some()
+        {
+            return Err("Already joined".into());
+        }
+        save_doc(&self.doc_file, &doc)?;
+        if let Err(error) = self.secrets.write(KEY.into(), base64(&entropy)) {
+            let _ = fs::remove_file(&self.doc_file);
+            return Err(error.to_string());
+        }
         inner.joined = Some(Joined {
             keys: Arc::new(SyncKeys::new(entropy)),
             doc,
@@ -613,19 +650,24 @@ mod tests {
     use std::collections::HashMap;
 
     #[derive(Default)]
-    struct Secrets(Mutex<HashMap<String, String>>);
+    struct Secrets(Mutex<HashMap<String, String>>, bool);
 
     impl SecretStore for Secrets {
-        fn read(&self, key: String) -> Option<String> {
-            lock(&self.0).get(&key).cloned()
+        fn read(&self, key: String) -> Result<Option<String>, SecretError> {
+            Ok(lock(&self.0).get(&key).cloned())
         }
 
-        fn write(&self, key: String, value: String) {
+        fn write(&self, key: String, value: String) -> Result<(), SecretError> {
+            if self.1 {
+                return Err(SecretError::Unavailable);
+            }
             lock(&self.0).insert(key, value);
+            Ok(())
         }
 
-        fn delete(&self, key: String) {
+        fn delete(&self, key: String) -> Result<(), SecretError> {
             lock(&self.0).remove(&key);
+            Ok(())
         }
     }
 
@@ -721,6 +763,27 @@ mod tests {
     }
 
     #[test]
+    fn a_failed_document_write_does_not_join() {
+        let secrets = Arc::new(Secrets::default());
+        let sync = phone("no-write", &Arc::new(StandInRelay::default()), &secrets);
+        fs::create_dir_all(&sync.doc_file).unwrap();
+        let result = pollster::block_on(sync.join_with_phrase(phrase_words(&[6; 32]).join(" ")));
+        assert!(result.is_err());
+        assert!(!sync.is_joined());
+        assert!(lock(&secrets.0).is_empty());
+    }
+
+    #[test]
+    fn a_failed_key_write_does_not_join() {
+        let secrets = Arc::new(Secrets(Default::default(), true));
+        let sync = phone("no-key", &Arc::new(StandInRelay::default()), &secrets);
+        let result = pollster::block_on(sync.join_with_phrase(phrase_words(&[6; 32]).join(" ")));
+        assert_eq!(result, Err(JoinError::Storage));
+        assert!(!sync.is_joined());
+        assert!(!sync.doc_file.exists());
+    }
+
+    #[test]
     fn a_phone_joins_by_phrase_syncs_and_leaves() {
         pollster::block_on(async {
             let relay = Arc::new(StandInRelay::default());
@@ -729,7 +792,7 @@ mod tests {
             assert_eq!(sync.view().status, SyncStatus::Off);
             assert_eq!(
                 sync.join_with_phrase("too short".into()).await,
-                Err(PhraseProblem::WordCount { count: 2 })
+                Err(JoinError::Phrase(PhraseProblem::WordCount { count: 2 }))
             );
 
             let words = phrase_words(&[5; 32]).join(" ");
@@ -746,7 +809,7 @@ mod tests {
                     .collect::<Vec<_>>(),
                 ["Test phone"]
             );
-            assert!(secrets.read(KEY.into()).is_some());
+            assert!(secrets.read(KEY.into()).unwrap().is_some());
 
             // A relaunch reads the key and the doc back.
             let again = phone("phrase-again", &relay, &secrets);
@@ -754,7 +817,7 @@ mod tests {
 
             sync.leave().await;
             assert!(!sync.is_joined());
-            assert_eq!(secrets.read(KEY.into()), None);
+            assert_eq!(secrets.read(KEY.into()).unwrap(), None);
         });
     }
 

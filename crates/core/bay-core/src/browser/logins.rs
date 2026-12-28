@@ -36,19 +36,19 @@ pub fn parse_saved_logins(value: Option<String>) -> Vec<SavedLogin> {
     let Some(value) = value.filter(|value| !value.is_empty()) else {
         return Vec::new();
     };
-    let Ok(Value::Array(entries)) = serde_json::from_str::<Value>(&value) else {
-        return Vec::new();
-    };
-    let Some(logins) = entries.iter().map(login).collect::<Option<Vec<_>>>() else {
-        return Vec::new();
-    };
+    read_saved_logins(&value).unwrap_or_default()
+}
+
+pub(crate) fn read_saved_logins(value: &str) -> Option<Vec<SavedLogin>> {
+    let entries: Vec<Value> = serde_json::from_str(value).ok()?;
+    let logins = entries.iter().map(login).collect::<Option<Vec<_>>>()?;
     let mut by_key = IndexMap::new();
     for login in logins {
         if !login.origin.is_empty() && !login.username.is_empty() {
             by_key.insert(format!("{}\n{}", login.origin, login.username), login);
         }
     }
-    by_key.into_values().collect()
+    Some(by_key.into_values().collect())
 }
 
 /// The logins as the secure store keeps them, written as JavaScript writes them (a whole time without a fraction).
