@@ -57,6 +57,8 @@ class NativeMenuBar final : public views::View {
   void Enter(std::optional<size_t> submenu = std::nullopt);
   void Leave();
   void Open(size_t index, bool keyboard);
+  // The actions for the focus now, or for the one the bar took it from.
+  nncore::ShellMenuActions Actions() const;
   void UpdateMnemonics();
   void UpdateVisibility();
   void ResetRunner();
@@ -72,6 +74,8 @@ class NativeMenuBar final : public views::View {
   base::RepeatingClosure on_idle_;
   base::RepeatingClosure on_visibility_changed_;
   base::OnceClosure restore_focus_;
+  // What the focused editor could do as the bar took its focus.
+  decltype(nncore::ShellMenuActions::available) entered_actions_;
   std::unique_ptr<nncore::ShellMenuModel> model_;
   std::vector<std::unique_ptr<Entry>> entries_;
   std::unique_ptr<views::MenuRunner> runner_;
