@@ -114,7 +114,9 @@
 #include "components/sessions/core/serialized_navigation_entry.h"
 #include "components/sessions/core/serialized_user_agent_override.h"
 #include "bay/core/nn_device_chooser.h"
+#include "bay/core/nn_device_choosers.h"
 #include "bay/core/nn_cast_dialog.h"
+#include "bay/core/nn_cast_dialogs.h"
 #include "bay/core/nn_context_menu.h"
 #include "bay/core/nn_desktop_capture.h"
 #include "bay/core/nn_devtools_call.h"
@@ -1023,11 +1025,11 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 }
 
 + (void)startCasting:(int)dialogId sink:(NSString*)sinkId mode:(int)castMode {
-  nncore::StartCasting(dialogId, base::SysNSStringToUTF8(sinkId), castMode);
+  nncore::cast::StartCasting(dialogId, base::SysNSStringToUTF8(sinkId), castMode);
 }
 
 + (void)stopCasting:(int)dialogId route:(NSString*)routeId {
-  nncore::StopCasting(dialogId, base::SysNSStringToUTF8(routeId));
+  nncore::cast::StopCasting(dialogId, base::SysNSStringToUTF8(routeId));
 }
 
 + (void)setBoosts:(NSArray<NSDictionary<NSString*, id>*>*)boosts {
@@ -1112,19 +1114,19 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 }
 
 + (void)closeCastDialog:(int)dialogId {
-  nncore::CloseCastDialog(dialogId);
+  nncore::cast::Close(dialogId);
 }
 
 + (void)selectDevice:(int)chooserId index:(int)index {
-  nncore::SelectDevice(chooserId, index);
+  nncore::choosers::Select(chooserId, index);
 }
 
 + (void)cancelDeviceChooser:(int)chooserId {
-  nncore::CancelDeviceChooser(chooserId);
+  nncore::choosers::Cancel(chooserId);
 }
 
 + (void)refreshDeviceChooser:(int)chooserId {
-  nncore::RefreshDeviceChooser(chooserId);
+  nncore::choosers::Refresh(chooserId);
 }
 
 + (void)openDeviceChooserSettings:(int)chooserId {
