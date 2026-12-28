@@ -332,33 +332,6 @@ ReservedSubmitResult CompositionHost::SubmitReservedFrame(
   return ReservedSubmitResult::kTerminalFailure;
 }
 
-SubmitResult CompositionHost::SubmitFrame(const nncore_gpui_frame& frame) {
-  DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);
-  if (!HostAvailable()) {
-    return SubmitResult::kHostUnavailable;
-  }
-  if (!IsValidFrame(frame)) {
-    return SubmitResult::kInvalidFrame;
-  }
-  if (frame.generation <= generation_) {
-    return SubmitResult::kStaleGeneration;
-  }
-  if (submitting_generation_ || reservations_.has_pending()) {
-    return SubmitResult::kBackpressure;
-  }
-  auto lease = budget_.TryAcquire();
-  if (!lease) {
-    return SubmitResult::kBackpressure;
-  }
-  auto* factory = content::GetContextFactory();
-  if (!factory) {
-    return SubmitResult::kContextUnavailable;
-  }
-  return SubmitWithLease(frame,
-                         factory->SharedMainThreadRasterContextProvider(),
-                         std::move(lease));
-}
-
 SubmitResult CompositionHost::SubmitWithLease(
     const nncore_gpui_frame& frame,
     scoped_refptr<viz::RasterContextProvider> provider,

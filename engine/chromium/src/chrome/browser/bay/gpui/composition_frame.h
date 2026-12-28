@@ -19,11 +19,7 @@ inline constexpr size_t kMaxFramesInFlight = 3;
 
 enum class SubmitResult {
   kAccepted,
-  kInvalidFrame,
-  kStaleGeneration,
-  kBackpressure,
   kContextUnavailable,
-  kHostUnavailable,
 };
 
 struct FrameParams {
