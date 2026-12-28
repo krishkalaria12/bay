@@ -73,8 +73,8 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   var imagePressAt: Date?
   /// The tab's first navigation became a download, so it has no page; reported as `blank` while that's still so.
   var firstNavigationBecameDownload = false
-  /// Hosts this view moved from HTTP to HTTPS, with when; an HTTPS page that sends the view straight back keeps HTTP.
-  var upgradedHosts: [String: Date] = [:]
+  /// Only the provisional navigation started by our HTTP upgrade may fall back.
+  private var upgrade: (navigation: WKNavigation, url: URL)?
 
   /// Private pages use the shared non-persistent store. Set before the first load (React sets props on creation).
   public var isPrivate = false {
@@ -300,6 +300,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   func replaceWebView() {
     cancelRecovery()
+    upgrade = nil
     frames.removeAll()
     safeToRetry = false
     nextRequestSafe = false
@@ -723,10 +724,17 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   func allowNavigation(_ navigationAction: WKNavigationAction, to url: URL, preferences: WKWebpagePreferences,
                                decisionHandler: @escaping (WKNavigationActionPolicy, WKWebpagePreferences) -> Void) {
     if navigationAction.targetFrame?.isMainFrame == true {
-      if (navigationAction.request.httpMethod ?? "GET") == "GET", let replacement = BayTracking.clean(url) ?? httpsUpgrade(url) {
-        decisionHandler(.cancel, preferences)
-        webView.load(URLRequest(url: replacement))
-        return
+      if (navigationAction.request.httpMethod ?? "GET") == "GET" {
+        if let clean = BayTracking.clean(url) {
+          decisionHandler(.cancel, preferences)
+          webView.load(URLRequest(url: clean))
+          return
+        }
+        if let secure = httpsUpgrade(url) {
+          decisionHandler(.cancel, preferences)
+          upgrade = webView.load(URLRequest(url: secure)).map { ($0, secure) }
+          return
+        }
       }
       let request = navigationAction.request
       nextRequestSafe = request.httpMethod == "GET" && request.httpBody == nil && request.httpBodyStream == nil
@@ -787,7 +795,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   func httpsUpgrade(_ url: URL) -> URL? {
     guard url.scheme?.lowercased() == "http", let host = url.host?.lowercased(), !BayHTTPS.isLocal(host),
           !BayHTTPS.httpOnlyHosts.contains(host) else { return nil }
-    if let upgraded = upgradedHosts[host], Date().timeIntervalSince(upgraded) < 5 {
+    if upgrade?.url.host?.lowercased() == host {
       // The HTTPS page redirected back to HTTP: the site doesn't serve HTTPS properly, so keep HTTP.
       BayHTTPS.httpOnlyHosts.insert(host)
       return nil
@@ -795,18 +803,18 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
     var components = URLComponents(url: url, resolvingAgainstBaseURL: false)
     components?.scheme = "https"
     if components?.port == 80 { components?.port = nil }
-    guard let secure = components?.url else { return nil }
-    upgradedHosts[host] = Date()
-    return secure
+    return components?.url
   }
 
   /// Falls back to HTTP when an upgraded HTTPS load can't connect; returns true when it did.
-  func fallBackToHTTP(after error: NSError) -> Bool {
+  private func fallBackToHTTP(_ navigation: WKNavigation?, after error: NSError) -> Bool {
+    guard let upgrade, navigation === upgrade.navigation else { return false }
+    self.upgrade = nil
     let failing = (error.userInfo[NSURLErrorFailingURLErrorKey] as? URL) ?? webView.url
     let insecureErrors = [NSURLErrorSecureConnectionFailed, NSURLErrorServerCertificateHasBadDate, NSURLErrorServerCertificateUntrusted,
                           NSURLErrorServerCertificateHasUnknownRoot, NSURLErrorServerCertificateNotYetValid, NSURLErrorCannotConnectToHost,
                           NSURLErrorTimedOut, NSURLErrorNetworkConnectionLost]
-    guard let failing, failing.scheme == "https", let host = failing.host?.lowercased(), upgradedHosts[host] != nil,
+    guard let failing, failing == upgrade.url, let host = failing.host?.lowercased(),
           insecureErrors.contains(error.code) else { return false }
     BayHTTPS.httpOnlyHosts.insert(host)
     var components = URLComponents(url: failing, resolvingAgainstBaseURL: false)
@@ -854,7 +862,7 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
   }
 
   public func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
-    if fallBackToHTTP(after: error as NSError) { return }
+    if webView === self.webView, fallBackToHTTP(navigation, after: error as NSError) { return }
     emitError(error)
   }
 
@@ -869,12 +877,14 @@ public final class EngineView: UIView, WKNavigationDelegate, WKUIDelegate, UIScr
 
   public func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
     guard webView === self.webView, navigation !== recoveryNavigation else { return }
+    if navigation !== upgrade?.navigation { upgrade = nil }
     cancelRecovery()
   }
 
   /// A new page: nothing blocked on it yet (C2).
   public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
     guard webView === self.webView else { return }
+    upgrade = nil
     frames.removeAll()
     safeToRetry = nextRequestSafe
     if let navigation { verifyDraw(navigation) }
