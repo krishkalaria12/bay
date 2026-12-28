@@ -17,6 +17,7 @@ use bay_runtime::meeting_groups::{self, Seen};
 use bay_runtime::meetings::{self, CalendarEvent, SystemCalendar};
 use bay_state::model::Tab;
 use bay_state::store::{Browser, CreateWindow};
+use bay_state::{DataDir, SaveError};
 use gpui::{App, Context};
 
 /// The calendar needs the sidebar's row position to anchor alerts and can close a hover card.
@@ -91,7 +92,7 @@ fn fixture_mode() -> bool {
     std::env::var("BAY_CALENDAR_FIXTURE").as_deref() == Ok("1")
 }
 
-fn data_dir() -> Option<bay_state::DataDir> {
+fn data_dir() -> Option<DataDir> {
     bay_platform::data_dir()
 }
 
@@ -118,12 +119,27 @@ pub fn live_text() -> Option<String> {
     text
 }
 
-fn write_live(text: &str) {
-    if let Some(dir) = data_dir()
-        && let Err(error) = dir.write(live_doc::LIVE_DOC, text)
-    {
-        eprintln!("bay: live.json couldn't be saved: {error}");
-    }
+/// Changes live.json; its text then, or `None` without a data folder.
+fn change_live(edit: impl FnOnce(Option<&str>) -> String) -> Result<Option<String>, SaveError> {
+    data_dir()
+        .map(|dir| dir.change_object(live_doc::LIVE_DOC, edit))
+        .transpose()
+}
+
+/// A change to live.json the person made: one that isn't saved is told.
+fn change_live_for_person(
+    cx: &mut App,
+    edit: impl FnOnce(Option<&str>) -> String,
+) -> Option<String> {
+    change_live(edit).unwrap_or_else(|error| {
+        bay_host::not_saved(
+            live_doc::LIVE_DOC,
+            "Couldn’t save your calendar settings",
+            &error,
+            cx,
+        );
+        None
+    })
 }
 
 /// CalendarPreview's date in the Mac's locale, as toLocaleDateString formats it.
@@ -304,7 +320,7 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
             if !groups.is_empty() {
                 let out = meeting_groups::sweep(b, &mut groups, now);
                 if out.groups {
-                    write_groups(b, doc.as_deref(), &groups);
+                    write_groups(b, &groups);
                 }
                 changed |= out.store;
             }
@@ -316,9 +332,11 @@ pub fn tick(b: &mut Browser, cx: &mut App) -> bool {
     changed
 }
 
-fn write_groups(b: &Browser, doc: Option<&str>, groups: &MeetingGroups) {
+fn write_groups(b: &Browser, groups: &MeetingGroups) {
     let groups = meeting_groups::regular_groups(b, groups);
-    write_live(&live_doc::with_meeting_groups(doc, &groups));
+    if let Err(error) = change_live(|doc| live_doc::with_meeting_groups(doc, &groups)) {
+        eprintln!("bay: live.json couldn't be saved: {error}");
+    }
 }
 
 /// Whether the tab group is a call's.
@@ -342,7 +360,7 @@ pub fn follow(b: &mut Browser, cx: &mut App) {
         meeting_groups::follow(b, &mut groups, &mut cal.seen, &cal.events, prompted)
     });
     if out.groups {
-        write_groups(b, doc.as_deref(), &groups);
+        write_groups(b, &groups);
     }
     if out.offer_alerts.is_some() {
         offer_alerts(bay_host::host(cx).as_ref(), cx);
@@ -354,10 +372,12 @@ fn offer_alerts(host: &dyn AppHost, cx: &mut App) {
     if std::env::var_os("BAY_BACKGROUND").is_some() {
         return;
     }
-    write_live(&live_doc::with_calendar(
-        live_text().as_deref(),
-        serde_json::json!({ "prompted": true }),
-    ));
+    if change_live(|doc| live_doc::with_calendar(doc, serde_json::json!({ "prompted": true })))
+        .is_err()
+    {
+        // An answer couldn't be kept either.
+        return;
+    }
     let mut options = bay_runtime::prompts::dialog::ConfirmOptions::new(
         "Show meeting alerts?",
         "Bay can tell you when a meeting is about to start. You choose how early in Settings.",
@@ -369,10 +389,9 @@ fn offer_alerts(host: &dyn AppHost, cx: &mut App) {
         cx,
         Box::new(|confirmed, _, cx| {
             if !confirmed {
-                write_live(&live_doc::with_calendar(
-                    live_text().as_deref(),
-                    serde_json::json!({ "alertLead": "never" }),
-                ));
+                change_live_for_person(cx, |doc| {
+                    live_doc::with_calendar(doc, serde_json::json!({ "alertLead": "never" }))
+                });
                 return;
             }
             connect(cx);
@@ -438,7 +457,7 @@ fn join_in(
     if meeting_groups::join_meeting(b, &mut groups, window, event, url, open_all).is_none() {
         return false;
     }
-    write_groups(b, doc.as_deref(), &groups);
+    write_groups(b, &groups);
     true
 }
 
@@ -475,8 +494,11 @@ pub fn join_now_in(b: &mut Browser, window: Option<String>, cx: &mut App) -> boo
 
 /// Dismisses a meeting's alert (dismiss): it doesn't come again.
 fn dismiss(event: &CalendarEvent, cx: &mut App) {
-    let doc = live_doc::with_dismissed_alert(live_text().as_deref(), &event.occurrence);
-    write_live(&doc);
+    let Some(doc) = change_live_for_person(cx, |doc| {
+        live_doc::with_dismissed_alert(doc, &event.occurrence)
+    }) else {
+        return;
+    };
     let now = wall_now();
     CALENDAR.with_borrow_mut(|cal| cal.alert = meetings::alert_event(&cal.events, now, Some(&doc)));
     cx.refresh_windows();

@@ -123,6 +123,9 @@ fn change<R>(cx: &mut App, f: impl FnOnce(&mut LiveState) -> R) -> Option<R> {
         m.dirtied();
         out
     });
+    if with(|m| m.load_error.is_some()) == Some(true) {
+        bay_host::save_refused(LIVE_DOC, "Couldn’t save your live folders", cx);
+    }
     cx.refresh_windows();
     out
 }
@@ -229,6 +232,7 @@ pub fn start(host: &Host, cx: &mut App) {
     });
     if let Err(error) = &loaded {
         eprintln!("bay: live.json couldn't be loaded; saving is disabled until restart: {error}");
+        bay_host::document_unreadable(LIVE_DOC, cx);
     }
     MODEL.with_borrow_mut(|m| {
         *m = Some(Model {
