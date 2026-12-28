@@ -52,7 +52,7 @@ pub fn describe(cx: &App) -> serde_json::Value {
                 serde_json::json!({
                     "title": t.title,
                     "message": t.message,
-                    "action": t.action.as_ref().map(|a| a.title),
+                    "action": t.action.as_ref().map(|a| &a.title),
                     "progress": shown.motion.value(crate::motion::now(), cx.reduce_motion()),
                 }),
             )
@@ -200,9 +200,13 @@ pub fn toast_layer(
     let button =
         |label: &'static str| Button::new("toast-action", label, r).size(ButtonSize::Small);
     let action = if let Some(action) = toast.action.clone() {
-        Some(button(action.title).on_click(move |_, _, cx| {
-            press_action(cx, &window_id);
-        }))
+        Some(
+            Button::new("toast-action", action.title, r)
+                .size(ButtonSize::Small)
+                .on_click(move |_, _, cx| {
+                    press_action(cx, &window_id);
+                }),
+        )
     } else if let Some(path) = toast.reveal.clone() {
         Some(
             button(bay_runtime::downloads::show_file_title()).on_click(move |_, _, cx| {
@@ -221,6 +225,15 @@ pub fn toast_layer(
             })
         })
     };
+    let secondary = toast.secondary.clone().map(|action| {
+        let window = view.id.clone();
+        Button::new("toast-secondary", action.title, r)
+            .size(ButtonSize::Small)
+            .on_click(move |_, _, cx| {
+                hide(cx, &window, id);
+                (action.run)(cx);
+            })
+    });
     let said = match &toast.message {
         Some(message) => format!("{}, {message}", toast.title),
         None => toast.title.to_string(),
@@ -253,7 +266,8 @@ pub fn toast_layer(
                                 .color(ink(r.icon)),
                         )
                         .child(words)
-                        .children(action),
+                        .children(action)
+                        .children(secondary),
                 ),
         );
     Some(

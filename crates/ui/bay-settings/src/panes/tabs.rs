@@ -327,8 +327,8 @@ pub(super) fn clean_up(
             roles,
             vec![
                 setting_toggle(host, roles, "tidyTabs", Setting::TidyTabs, Some(hint(
-                    "Shows Tidy in the sidebar once six tabs are open. It sorts loose tabs into groups; ⌘Z puts them back.",
-                    "Shows Tidy in the sidebar once six tabs are open. It sorts loose tabs into groups; Ctrl+Z puts them back.",
+                    "Shows Group tabs in the sidebar once six tabs are open. It sorts loose tabs into groups; ⌘Z puts them back.",
+                    "Shows Group tabs in the sidebar once six tabs are open. It sorts loose tabs into groups; Ctrl+Z puts them back.",
                 )), cx),
                 setting_toggle(host, roles, "tidyTabTitles", Setting::TidyTabTitles, Some("Suggests a shorter name, like “Gmail” for “Inbox – Gmail”. Reset Name brings the title back."), cx),
             ],
@@ -346,7 +346,7 @@ fn clean_up_row(host: &Host, roles: &Roles, cx: &Context<SettingsWindow>) -> Any
         roles,
         Setting::CleanUpInactiveTabsAfterHours,
         Some(
-            "Duplicates close too. Pinned, playing and selected tabs stay. Find closed ones under Recently Cleaned.",
+            "Visible, selected, pinned, kept, grouped and busy tabs stay open. Review duplicates separately. Find archived tabs in Library.",
         ),
         &CLEAN_UP_CHOICES,
         &current,

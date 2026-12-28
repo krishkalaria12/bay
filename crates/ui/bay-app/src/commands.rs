@@ -770,7 +770,13 @@ fn run_in(shell: &mut Shell, id: &str, owner: Option<&str>, cx: &mut gpui::App) 
             b.close_tabs(&all);
         }
         "cleanUpTabs" => {
-            b.clean_up_tabs(&window_id, None, None);
+            use bay_state::model::CleanupSource;
+            let source = if arg == Some("clear") {
+                CleanupSource::Clear
+            } else {
+                CleanupSource::Inactive
+            };
+            shell.request_archive(&window_id, source, None);
         }
         "tidyTabs" => crate::tidy::tidy_tabs(&window_id, cx),
         "askPage" => crate::ask::open(&shell.store, &window_id),
@@ -1016,6 +1022,10 @@ fn states_in(
         let enabled = runs(command)
             && !(small && bay_runtime::little_bay::DISABLED_COMMANDS.contains(&command))
             && match command {
+                "cleanUpTabs" => window
+                    .as_ref()
+                    .and_then(|w| b.windows.get(w))
+                    .is_some_and(|w| b.clean_up_hours(&w.space_id).is_some()),
                 "markdownToEasel" => main && tab.is_some_and(|t| (app.markdown)(&t.id)),
                 "editMarkdownFile" => window.is_some(),
                 "splitActions" => tab.is_some() && !small,
@@ -1063,6 +1073,19 @@ fn states_in(
                 crate::calendar::preview::title_of(e)
             ),
             None => "Join Meeting".to_owned(),
+        });
+        let title = title.or_else(|| {
+            let w = window.as_deref().filter(|_| command == "cleanUpTabs")?;
+            Some(bay_runtime::cleanup::inactive_label(b, w))
+        });
+        let title = title.or_else(|| {
+            (command == "openFile").then(|| {
+                if window.as_deref().and_then(|w| b.shown_peek(w)).is_some() {
+                    "Keep as tab".to_owned()
+                } else {
+                    "Open File…".to_owned()
+                }
+            })
         });
         // Reopen in names the engine it reopens in (shellBridge.ts).
         let title = title.or_else(|| {

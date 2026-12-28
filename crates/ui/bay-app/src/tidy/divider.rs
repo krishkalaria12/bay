@@ -10,14 +10,13 @@ use bay_state::Browser;
 use bay_theme::design::{Roles, TextRole, corner, space};
 use bay_widgets::ui::{Ring, ink, text};
 use gpui::{
-    AnyElement, App, Entity, PathBuilder, Rgba, Role, SharedString, Window, canvas, div, point,
-    prelude::*, px,
+    AnyElement, App, Entity, PathBuilder, Rgba, Role, SharedString, canvas, div, point, prelude::*,
+    px,
 };
 
 use super::STATE;
-use crate::app::{Shell, update_store};
+use crate::app::Shell;
 use crate::sidebar::{KeyboardControl, LEAD, TRAIL};
-use crate::window::BrowserWindow;
 
 /// The room Tidy and Clear add round the line.
 const BUTTONS_GAP: f64 = 12.;
@@ -25,8 +24,8 @@ const BUTTONS_GAP: f64 = 12.;
 const BARE_GAP: f64 = 21.;
 /// The line's own room, above and below (PINNED_DIVIDER_PAD), and what Clear and Tidy take at its end.
 const PAD: f32 = 6.;
-const CLEAR_WIDTH: f32 = 44.;
-const TIDY_WIDTH: f32 = 42.;
+const CLEAR_WIDTH: f32 = 104.;
+const TIDY_WIDTH: f32 = 76.;
 /// How tall Tidy and Clear are to press.
 const BUTTON: f32 = 20.;
 
@@ -139,7 +138,10 @@ pub fn divider(
     };
     let (offered, running) = offer(b, window_id, &space);
     let tidy_shown = offered || running;
-    let clearable = b.has_clearable_tabs(window_id, Some(&space));
+    let count = b
+        .clean_up_candidates(window_id, 0., b.now(), Some(&space))
+        .len();
+    let clearable = count > 0;
     let wave = wave(&space, running, cx.reduce_motion());
     let buttons =
         if clearable { CLEAR_WIDTH } else { 0. } + if tidy_shown { TIDY_WIDTH } else { 0. };
@@ -151,7 +153,7 @@ pub fn divider(
         (false, _) => ((DIVIDER_HEIGHT + BARE_GAP - ROW_GAP) / 2.) as f32,
     };
     // The words end where the glyphs at the rows' ends do.
-    let label = |id: &'static str, words: &'static str, lit: bool| {
+    let label = |id: &'static str, words: SharedString, lit: bool| {
         let (rest, hover) = if lit {
             (roles.text, roles.text)
         } else {
@@ -169,11 +171,11 @@ pub fn divider(
     };
     let tidy = tidy_shown.then(|| {
         let w = window_id.to_owned();
-        label("tidy-tabs", "Tidy", running)
+        label("tidy-tabs", "Group tabs".into(), running)
             .aria_label(SharedString::from(if running {
-                "Tidying tabs"
+                "Grouping tabs"
             } else {
-                "Tidy Tabs"
+                "Group tabs"
             }))
             .tooltip(bay_widgets::tooltip("Sort these tabs into groups"))
             .aria_disabled(running)
@@ -184,11 +186,17 @@ pub fn divider(
     });
     let clear = clearable.then(|| {
         let (shell, w) = (shell.clone(), window_id.to_owned());
-        label("clear-tabs", "Clear", false)
-            .aria_label("Clear")
+        let title = SharedString::from(format!(
+            "Archive {}",
+            bay_runtime::library::lists::tab_count(count)
+        ));
+        label("clear-tabs", title.clone(), false)
+            .aria_label(title)
             .keyboard_stop(Ring::Within(corner::SMALL), roles)
-            .tooltip(bay_widgets::tooltip("Put away every tab but this one"))
-            .on_click(move |_, window, cx| clear_tabs(&shell, &w, window, cx))
+            .tooltip(bay_widgets::tooltip(
+                "Keep visible, grouped, selected, pinned, kept and busy pages open",
+            ))
+            .on_click(move |_, _, cx| clear_tabs(&shell, &w, cx))
     });
     div()
         .relative()
@@ -231,21 +239,9 @@ pub fn divider(
         .into_any_element()
 }
 
-/// Clear (clearTabs.ts): every tab but the one shown is put away, as Clean Up does, and Recently Cleaned has them.
-/// Their rows break into pixels as they go.
-fn clear_tabs(shell: &Entity<Shell>, window_id: &str, window: &Window, cx: &mut App) {
-    if crate::feature_metrics::counted(&shell.read(cx).store, window_id) {
-        crate::diagnostics::hit("tabs_cleared");
-    }
-    // From the window itself: its handle can't be read while it runs this click.
-    if let Some(view) = window.root::<BrowserWindow>().flatten() {
-        view.update(cx, |view, cx| {
-            crate::sidebar::clear::start(view, window, cx)
-        });
-    }
-    update_store(shell, cx, |b| {
-        b.record_sidebar_edit(Some(window_id), |b| {
-            b.clean_up_tabs(window_id, Some(0.), None);
-        })
+/// Only the rows actually archived animate, after the session write.
+fn clear_tabs(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
+    shell.update(cx, |shell, _| {
+        shell.request_archive(window_id, bay_state::model::CleanupSource::Clear, None)
     });
 }

@@ -2,6 +2,7 @@
 //! windows and NNCoreWebView pages), and what they report back. Everything runs on the main thread inside Chromium's
 //! loop; the engine's and AppKit's reports are queued and handled on the next turn, so none runs inside a GPUI update.
 
+mod cleanup;
 #[cfg(feature = "harness")]
 mod harness;
 #[cfg(not(feature = "harness"))]
@@ -87,6 +88,11 @@ pub enum Inbound {
     TabStrip(serde_json::Value),
     Switcher(String),
     Markdown(markdown::Event),
+    ArchiveChecked {
+        ticket: u64,
+        id: String,
+        idle: bool,
+    },
     SleepChecked {
         request: SleepRequest,
         reason: Option<String>,
@@ -565,6 +571,7 @@ pub struct Shell {
     little_bay: crate::little_bay::LittleBay,
     next_sweep: f64,
     next_clean_up: f64,
+    cleanup: cleanup::Queue,
     /// The recent tabs still to reopen at launch, and when the next one does.
     reopening: (Vec<String>, f64),
     /// A window ⌃⇥ asked to show the tab switcher in, and whether it goes backward.
@@ -650,6 +657,7 @@ impl Shell {
             sleep_queue: Default::default(),
             next_sweep: 0.,
             next_clean_up: 0.,
+            cleanup: Default::default(),
             reopening: (Vec::new(), 0.),
             edit_space: None,
             bookmark_dialog: None,
@@ -1510,6 +1518,7 @@ impl Shell {
             crate::calendar::follow(&mut self.store, cx);
             crate::sidebar::tab_pictures::follow(self, cx);
             self.little_bay.follow(&self.store);
+            self.archive_notice(cx);
             crate::capture::follow(self, cx);
             crate::extensions::follow(
                 &self.store,
@@ -2615,6 +2624,7 @@ impl Shell {
                     self.tab_metric(id, "renderer_recovered");
                 }
             }
+            Inbound::ArchiveChecked { ticket, id, idle } => self.archive_reply(ticket, &id, idle),
             Inbound::SleepChecked { request, reason } => {
                 self.sleep_checked(request, reason.as_deref())
             }
@@ -2623,7 +2633,9 @@ impl Shell {
                 self.lifecycle.set_active(active, now);
                 self.little_bay.set_active(active, now);
                 crate::desktop::set_active(active);
-                if !active {
+                if active {
+                    self.archive_notice(cx);
+                } else {
                     let shell = cx.entity();
                     cx.defer(move |cx| crate::window::app_resigned(&shell, cx));
                 }
@@ -2951,6 +2963,7 @@ impl Shell {
             saving,
             reopening,
             self.sleep_queue.due(),
+            self.cleanup.due(),
             self.live
                 .values()
                 .filter_map(|live| live.recovery.deadline())
@@ -3027,7 +3040,16 @@ impl Shell {
         // Bay's archive: tabs left long enough are cleaned up (runtime/services.ts, every half hour).
         if now >= self.next_clean_up && !self.quitting {
             self.next_clean_up = now + bay_runtime::lifecycle::CLEAN_UP_EVERY_MS;
-            changed |= self.store.clean_up_inactive_tabs() > 0;
+            for (window, space) in self.store.cleanup_spaces() {
+                self.queue_archive(
+                    &window,
+                    &space,
+                    bay_state::model::CleanupSource::Automatic,
+                    None,
+                    None,
+                    None,
+                );
+            }
         }
         // The calendar's reads and alert, and the sweep of the call groups.
         if !self.quitting {
@@ -3036,7 +3058,18 @@ impl Shell {
         }
         // Little Bays left alone are put away (putAway.ts).
         if !self.quitting {
-            changed |= self.little_bay.put_away(&mut self.store);
+            for window in self.little_bay.due_windows(&self.store) {
+                let space = self.store.windows[&window].space_id.clone();
+                self.queue_archive(
+                    &window,
+                    &space,
+                    bay_state::model::CleanupSource::Automatic,
+                    None,
+                    None,
+                    None,
+                );
+            }
+            changed |= self.advance_archive(cx);
         }
         // The recent tabs reopening at launch, one at a time, while the Mac stays free.
         if !self.reopening.0.is_empty() && now >= self.reopening.1 {

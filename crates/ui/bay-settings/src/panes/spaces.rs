@@ -274,15 +274,6 @@ pub(super) fn spaces(
     out
 }
 
-const SPACE_CLEAN_UP: [(&str, &str); 6] = [
-    ("app", "Same as other spaces"),
-    ("12", "After 12 hours"),
-    ("24", "After 24 hours"),
-    ("168", "After 7 days"),
-    ("720", "After 30 days"),
-    ("never", "Never"),
-];
-
 /// A space's details (SpaceDetailsPane): its name, colour and roles, its clean-up time, and making it the default
 /// or deleting it.
 pub(super) fn space_details(
@@ -522,20 +513,14 @@ pub(super) fn space_details(
                 pop_up_row(
                     roles,
                     "Clean up tabs I haven’t used in",
-                    Some(
-                        "Pinned, kept, grouped and playing tabs stay. Find closed ones under Recently Cleaned.",
-                    ),
-                    &SPACE_CLEAN_UP,
+                    Some(&format!(
+                        "{}. Visible, selected, pinned, kept, grouped and busy tabs stay open.",
+                        bay_runtime::cleanup::interval_label(host.store(cx), &space)
+                    )),
+                    &bay_runtime::cleanup::POLICIES,
                     &clean_up,
                     move |v, cx| {
-                        let hours = match v {
-                            "app" => Some(CleanupPolicy::Inherit),
-                            "never" => Some(CleanupPolicy::Never),
-                            n => n
-                                .parse()
-                                .ok()
-                                .and_then(|h| CleanupPolicy::after_hours(h).ok()),
-                        };
+                        let hours = bay_runtime::cleanup::policy(v);
                         let space = space.clone();
                         host.edit(cx, |b| {
                             b.update_space(

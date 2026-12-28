@@ -105,27 +105,26 @@ impl LittleBay {
         self.inactive = !active;
     }
 
-    /// Closes the Little Bays left alone for their time (their pages go to the archive). Whether any closed.
-    pub fn put_away(&mut self, b: &mut Browser) -> bool {
-        let now = b.now();
-        if now < self.next_sweep || !bay_runtime::little_bay::put_away_needed(b) {
-            return false;
+    /// Idle windows still need a live page check before dismissal.
+    pub fn due_windows(&mut self, b: &Browser) -> Vec<String> {
+        if b.now() < self.next_sweep || !bay_runtime::little_bay::put_away_needed(b) {
+            return Vec::new();
         }
-        self.next_sweep = now + SWEEP_EVERY_MS;
+        self.next_sweep = b.now() + SWEEP_EVERY_MS;
+        self.idle(b)
+    }
+
+    pub fn idle(&self, b: &Browser) -> Vec<String> {
+        let now = b.now();
         let in_use = (!self.inactive)
             .then(|| b.ui.focused_window_id.clone())
             .flatten();
-        let ids = bay_runtime::little_bay::to_put_away(
+        bay_runtime::little_bay::to_put_away(
             b,
             now,
             |id| self.used_at.get(id).copied(),
             in_use.as_deref(),
-        );
-        for id in &ids {
-            self.used_at.remove(id);
-            b.close_window(id);
-        }
-        !ids.is_empty()
+        )
     }
 }
 

@@ -707,6 +707,7 @@ fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
             .into_any_element();
     }
     let before = usize::from(filter.is_some());
+    let restore_all = restore_all_button(b, cx);
     let style = date_style();
     let rows = shown
         .iter()
@@ -720,22 +721,92 @@ fn archive(b: &Body, width: f32, cx: &mut App) -> AnyElement {
     )
     .children(filter)
     .children(b.rows(rows))
+    .children(restore_all)
     .into_any_element()
+}
+
+fn restore_all_button(b: &Body, cx: &App) -> Option<Button> {
+    if b.only_small || !b.query.trim().is_empty() {
+        return None;
+    }
+    let store = b.host.store(cx);
+    let ids: Vec<_> = store.cleaned_tabs.iter().map(|e| e.id.clone()).collect();
+    let count = ids.len();
+    if count == 0 {
+        return None;
+    }
+    let (host, w) = (b.host.clone(), b.window_id.clone());
+    let label = format!("Restore {} across all Spaces…", tab_count(count));
+    Some(Button::new("restore-all-spaces", label, &b.roles)
+        .size(ButtonSize::Small)
+        .on_click(move |_, _, cx| {
+            let weak = host.weak_library();
+            let (w, ids) = (w.clone(), ids.clone());
+            let options = bay_runtime::prompts::dialog::ConfirmOptions {
+                title: format!("Restore {} across all Spaces?", tab_count(count)),
+                message: Some("Each archived tab returns to its original Space in the background. Individually closed tabs stay in Library.".into()),
+                confirm_title: format!("Restore {count}"),
+                window_id: Some(w.clone()),
+                ..Default::default()
+            };
+            host.when_confirmed(options, cx, Box::new(move |cx| {
+                let Some(host) = weak() else { return };
+                let period = host.sharing_period();
+                let restored = host.edit(cx, |s| {
+                    if !s.cleaned_tabs.iter().map(|e| &e.id).eq(ids.iter())
+                        || !bay_runtime::library::lists::public_window(s, &w)
+                    {
+                        return Default::default();
+                    }
+                    bay_runtime::cleanup::restore(s, &w, None, period.is_some())
+                });
+                host.finished(period, bay_host::FeatureOutcome::ArchiveRestored(restored));
+                if restored.tabs != count {
+                    let toast = bay_host::Toast::new("archivebox", "Some tabs stayed in Library")
+                        .message("The archive changed or an original Space is unavailable.");
+                    host.toast(cx, &w, toast);
+                }
+            }));
+        }))
 }
 
 fn archive_row(b: &Body, entry: &ArchiveEntry, style: DateStyle, cx: &mut App) -> ListRow {
     let r = &b.roles;
     let restore: Action = {
         let (host, w) = (b.host.clone(), b.window_id.clone());
-        let (id, cleaned) = (entry.id.clone(), entry.cleaned);
+        let (id, cleaned, batch) = (entry.id.clone(), entry.cleaned, entry.batch_space.clone());
+        let expected = entry.batch_count.max(1);
         Rc::new(move |cx| {
-            host.edit(cx, |s| {
-                if cleaned {
-                    s.restore_cleaned(Some(&id), Some(&w));
+            let period = host.sharing_period();
+            let result = host.edit(cx, |s| {
+                if !bay_runtime::library::lists::public_window(s, &w) {
+                    return Default::default();
+                }
+                if let Some(space) = &batch {
+                    bay_runtime::cleanup::restore(s, &w, Some((space, &id)), period.is_some())
+                } else if cleaned {
+                    bay_runtime::cleanup::Restored {
+                        tabs: usize::from(s.restore_cleaned(Some(&id), Some(&w)).is_some()),
+                        ..Default::default()
+                    }
                 } else {
                     s.restore_closed(&id, Some(&w));
+                    Default::default()
                 }
             });
+            if cleaned {
+                host.finished(period, bay_host::FeatureOutcome::ArchiveRestored(result));
+                if result.tabs < expected {
+                    let title = if result.tabs == 0 {
+                        "Couldn’t restore these tabs".into()
+                    } else {
+                        format!("Restored {} of {expected} tabs", result.tabs)
+                    };
+                    let toast = bay_host::Toast::new("archivebox", title)
+                        .message("Check that the original Space still exists and the tabs haven’t already been restored.");
+                    host.toast(cx, &w, toast);
+                }
+            }
         })
     };
     let icon = match &entry.tab {
@@ -758,7 +829,11 @@ fn archive_row(b: &Body, entry: &ArchiveEntry, style: DateStyle, cx: &mut App) -
     };
     let button = Button::new(
         SharedString::from(format!("restore-{}", entry.key())),
-        "Restore",
+        if entry.batch_space.is_some() {
+            "Restore this batch"
+        } else {
+            "Restore"
+        },
         r,
     )
     .size(ButtonSize::Small)

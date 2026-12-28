@@ -4,13 +4,14 @@
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 
+use bay_runtime::cleanup::{self, Review};
 use bay_runtime::settings_panes::plural;
 use bay_runtime::sidebar_overflow::{Entry, deleted_groups, recently_cleaned, recently_closed};
 use bay_state::Browser;
+use bay_state::model::CleanupSource;
 use bay_state::model::Tab;
 use bay_widgets::MenuItem;
 use gpui::{AnyWindowHandle, App, Entity};
-use serde_json::json;
 
 use super::tab_title;
 use crate::app::{Shell, update_store};
@@ -78,7 +79,6 @@ fn open_tabs_items(
 struct OverflowMenu {
     items: Vec<MenuItem>,
     muted: bool,
-    daily: bool,
     open_tabs: usize,
     open_favicons: usize,
 }
@@ -147,10 +147,15 @@ fn build_menu(
     let closed = recently_closed(b, &w.space_id);
     let (cleaned, cleaned_count) = recently_cleaned(b, window_id);
     let deleted = deleted_groups(b);
-    let daily = b
-        .settings
-        .value("cleanUpInactiveTabsAfterHours")
-        .is_some_and(|v| !v.is_null());
+    let interval = cleanup::interval_label(b, &w.space_id);
+    let policy = b.spaces.get(&w.space_id).map(|s| s.cleanup_policy());
+    let durations = cleanup::POLICIES
+        .iter()
+        .map(|(value, label)| {
+            MenuItem::action(format!("interval:{value}"), *label)
+                .checked(policy == cleanup::policy(value))
+        })
+        .collect();
     let mut items = vec![
         MenuItem::action("search", "Search Tabs…")
             .symbol("magnifyingglass")
@@ -183,9 +188,38 @@ fn build_menu(
         cleaned.push(empty());
     } else {
         cleaned.push(MenuItem::separator());
+        let list = b.cleaned_tabs_for(window_id);
+        if let Some(batch) = list
+            .iter()
+            .rev()
+            .filter(|e| e.tab.space_id == w.space_id)
+            .find_map(|e| e.batch.as_ref().filter(|info| info.version == 1))
+        {
+            let count = list
+                .iter()
+                .filter(|e| {
+                    e.tab.space_id == w.space_id
+                        && e.batch
+                            .as_ref()
+                            .is_some_and(|info| info.id == batch.id && info.version == 1)
+                })
+                .count();
+            cleaned.push(MenuItem::action(
+                format!("batch:{}", batch.id),
+                format!("Restore last batch · {}", plural(count, "tab")),
+            ));
+        }
+        if !w.incognito {
+            cleaned.push(MenuItem::action("archive", "Review all in Library…"));
+        }
+        let scope = if w.incognito {
+            "this window"
+        } else {
+            "all Spaces"
+        };
         cleaned.push(MenuItem::action(
-            "restoreAll",
-            format!("Restore {}", plural(cleaned_count, "Tab")),
+            format!("restoreAll:{cleaned_count}"),
+            format!("Restore {} in {scope}…", plural(cleaned_count, "tab")),
         ));
     }
     items.push(
@@ -198,11 +232,14 @@ fn build_menu(
     }
     items.extend([
         MenuItem::separator(),
-        MenuItem::action("clean", "Clean Up Tabs")
+        MenuItem::action("clean", cleanup::inactive_label(b, window_id))
+            .enabled(b.clean_up_hours(&w.space_id).is_some())
             .symbol("wand.and.stars")
             .shortcut("k", &["option", "command"]),
-        MenuItem::action("daily", "Clean Up Daily").checked(daily),
-        MenuItem::action("tidy", "Tidy Tabs").symbol("rectangle.stack"),
+        MenuItem::submenu(format!("Auto archive · {interval}"), durations).enabled(!w.incognito),
+        MenuItem::action("duplicates", "Review duplicates…")
+            .enabled(!b.duplicate_groups(window_id, &w.space_id).is_empty()),
+        MenuItem::action("tidy", "Group tabs").symbol("rectangle.stack"),
         MenuItem::separator(),
         MenuItem::action(
             "mute",
@@ -224,7 +261,6 @@ fn build_menu(
     Some(OverflowMenu {
         items,
         muted,
-        daily,
         open_tabs,
         open_favicons,
     })
@@ -260,7 +296,7 @@ fn present(
         if !still_applies(shell.read(cx), &window_id, origin, &space) {
             return;
         }
-        run(&shell, &window_id, &choice, menu.muted, menu.daily, cx);
+        run(&shell, &window_id, &choice, menu.muted, cx);
     });
 }
 
@@ -328,16 +364,66 @@ pub fn open(shell: &Entity<Shell>, window_id: &str, cx: &mut App) {
     .detach();
 }
 
-fn run(
-    shell: &Entity<Shell>,
-    window_id: &str,
-    choice: &str,
-    muted: bool,
-    daily: bool,
-    cx: &mut App,
-) {
+fn run(shell: &Entity<Shell>, window_id: &str, choice: &str, muted: bool, cx: &mut App) {
     if crate::sync::menu::open(shell, window_id, choice, cx) {
         return;
+    }
+    if choice == "clean" {
+        return shell.update(cx, |shell, _| {
+            shell.request_archive(window_id, CleanupSource::Inactive, None)
+        });
+    }
+    if choice == "duplicates" {
+        return duplicates(shell, window_id, None, cx);
+    }
+    if choice == "archive" {
+        return crate::library::open_library(
+            &crate::library_host::host(shell),
+            Some(window_id),
+            Some("archive"),
+            cx,
+        );
+    }
+    if let Some(count) = choice
+        .strip_prefix("restoreAll:")
+        .and_then(|v| v.parse::<usize>().ok())
+    {
+        let entries = shell.read(cx).store.cleaned_tabs_for(window_id);
+        if entries.len() != count {
+            return;
+        }
+        let ids: Vec<_> = entries.iter().map(|e| e.id.clone()).collect();
+        return super::menus::open_popup(
+            shell,
+            window_id,
+            vec![
+                MenuItem::action("restore", format!("Restore {}?", plural(count, "tab"))),
+                MenuItem::action("cancel", "Cancel"),
+            ],
+            cx,
+            move |shell, w, answer, cx| {
+                if answer == "restore" {
+                    update_store(shell, cx, |b| {
+                        if !b.windows.contains_key(w)
+                            || !b.cleaned_tabs_for(w).iter().map(|e| &e.id).eq(ids.iter())
+                        {
+                            return;
+                        }
+                        if b.windows[w].incognito {
+                            b.restore_cleaned(None, Some(w));
+                        } else {
+                            let period = crate::telemetry::epoch()
+                                .filter(|_| crate::feature_metrics::counted(b, w));
+                            let result = cleanup::restore(b, w, None, period.is_some());
+                            crate::feature_metrics::finished(
+                                period,
+                                bay_host::FeatureOutcome::ArchiveRestored(result),
+                            );
+                        }
+                    });
+                }
+            },
+        );
     }
     if choice == "tidy" {
         return crate::tidy::tidy_tabs(window_id, cx);
@@ -348,7 +434,29 @@ fn run(
         crate::diagnostics::hit("open_tabs_menu_selected");
     }
     update_store(shell, cx, |b| {
-        if let Some(tab) = choice.strip_prefix("tab:") {
+        let space = b.windows[window_id].space_id.clone();
+        if let Some(batch) = choice.strip_prefix("batch:") {
+            let period =
+                crate::telemetry::epoch().filter(|_| crate::feature_metrics::counted(b, window_id));
+            let result = bay_runtime::cleanup::restore(
+                b,
+                window_id,
+                Some((&space, batch)),
+                period.is_some(),
+            );
+            crate::feature_metrics::finished(
+                period,
+                bay_host::FeatureOutcome::ArchiveRestored(result),
+            );
+        } else if let Some(policy) = choice.strip_prefix("interval:").and_then(cleanup::policy) {
+            b.update_space(
+                &space,
+                bay_state::store::SpacePatch {
+                    clean_up_after_hours: Some(policy),
+                    ..Default::default()
+                },
+            );
+        } else if let Some(tab) = choice.strip_prefix("tab:") {
             b.activate(tab, Some(window_id));
         } else if let Some(entry) = choice.strip_prefix("restore:") {
             b.restore_closed(entry, Some(window_id));
@@ -357,16 +465,6 @@ fn run(
         } else {
             match choice {
                 "search" => b.open_search_tabs(window_id),
-                "restoreAll" => {
-                    b.restore_cleaned(None, Some(window_id));
-                }
-                "clean" => {
-                    b.clean_up_tabs(window_id, None, None);
-                }
-                "daily" => b.update_settings([(
-                    "cleanUpInactiveTabsAfterHours".to_owned(),
-                    if daily { json!(null) } else { json!(24) },
-                )]),
                 "mute" => {
                     let view = b.view_tab_ids(window_id, None);
                     b.set_muted(&view, !muted);
@@ -381,6 +479,69 @@ fn run(
                 }
                 _ => {}
             }
+        }
+    });
+}
+
+/// Native menus dismiss on selection. Reopen with the staged choices until
+/// confirmation. Escape and Cancel simply drop the review.
+pub(super) fn duplicates(
+    shell: &Entity<Shell>,
+    window: &str,
+    current: Option<Review>,
+    cx: &mut App,
+) {
+    let b = &shell.read(cx).store;
+    let Some(w) = b.windows.get(window) else {
+        return;
+    };
+    let space = &w.space_id;
+    let name = b.spaces.get(space).map_or("Private", |s| s.name.as_str());
+    let review = current.unwrap_or_else(|| Review::new(b, window, space));
+    let allowed = b.clean_up_candidates(window, 0., b.now(), Some(space));
+    let mut items = vec![
+        MenuItem::action("help", "Check copies to archive. Leave a keeper unchecked.")
+            .enabled(false),
+    ];
+    for group in &review.groups {
+        items.push(MenuItem::separator());
+        for id in group {
+            let Some(t) = b.tabs.get(id) else { continue };
+            let checked = review.checked.contains(id);
+            let enabled = allowed.contains(id)
+                && (checked
+                    || group
+                        .iter()
+                        .any(|other| other != id && !review.checked.contains(other)));
+            let last = bay_runtime::site_previews::ago(t.last_active_at.0, b.now());
+            let status = if enabled { "" } else { " · Keep" };
+            items.push(
+                MenuItem::action(
+                    format!("copy:{id}"),
+                    format!("{} · {name} · {last}{status}", tab_title(t)),
+                )
+                .checked(checked)
+                .enabled(enabled),
+            );
+        }
+    }
+    let count = review.eligible(b, window, space).len();
+    items.extend([
+        MenuItem::separator(),
+        MenuItem::action("confirm", format!("Archive {}", plural(count, "tab"))).enabled(count > 0),
+        MenuItem::action("cancel", "Cancel"),
+    ]);
+    super::menus::open_popup(shell, window, items, cx, move |shell, w, choice, cx| {
+        let mut review = review;
+        if let Some(id) = choice.strip_prefix("copy:") {
+            if !review.checked.remove(id) {
+                review.checked.insert(id.into());
+            }
+            duplicates(shell, w, Some(review), cx);
+        } else if choice == "confirm" {
+            shell.update(cx, |shell, _| {
+                shell.request_archive(w, CleanupSource::Duplicates, Some(review))
+            });
         }
     });
 }
