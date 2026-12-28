@@ -174,8 +174,12 @@ impl DialogRequest {
     pub fn cancel_title(&self) -> Option<&str> {
         match &self.kind {
             DialogKind::Confirm(o) if o.notice => None,
-            DialogKind::Confirm(o) => Some(o.cancel_title.as_deref().unwrap_or("Cancel")),
-            DialogKind::Prompt(_) => Some("Cancel"),
+            DialogKind::Confirm(o) => Some(
+                o.cancel_title
+                    .as_deref()
+                    .unwrap_or_else(|| crate::desktop_text::label("pageRequest.cancel")),
+            ),
+            DialogKind::Prompt(_) => Some(crate::desktop_text::label("pageRequest.cancel")),
         }
     }
 

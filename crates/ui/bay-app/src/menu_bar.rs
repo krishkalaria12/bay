@@ -326,7 +326,8 @@ impl BarState {
             return false;
         }
         let items = with_shortcuts(history_menu(dynamic), &dynamic.shortcuts);
-        if !bay_widgets::replace_submenu("History", &items) {
+        if !bay_widgets::replace_submenu(bay_runtime::desktop_text::label("history.title"), &items)
+        {
             return false;
         }
 
@@ -464,7 +465,12 @@ impl BarState {
 /// native application, Services, Window and Help menus installed.
 #[cfg(target_os = "macos")]
 fn replace_bookmark_menus(items: &[MenuItem]) -> bool {
-    ["Tabs", "Bookmarks"].into_iter().all(|title| {
+    [
+        bay_runtime::desktop_text::label("settings.group.tabs"),
+        bay_runtime::desktop_text::label("settings.bookmarks"),
+    ]
+    .into_iter()
+    .all(|title| {
         items
             .iter()
             .find(|item| item.title == title)
@@ -497,7 +503,7 @@ const EXTRA_ACTIONS: &[(&str, &str)] = &[
     ("siteControls", "Site Controls"),
     ("copyScreenshot", "Copy Screenshot"),
     ("toggleDeveloperMode", "Toggle Developer Mode"),
-    ("tidyTabs", "Tidy Tabs"),
+    ("tidyTabs", "Group Tabs"),
     ("undoPinnedFolderMove", "Undo Sidebar Change"),
     ("showOnboarding", "Set Up Bay"),
     ("clearCookiesAndCache", "Clear Cookies and Cache"),
@@ -530,10 +536,34 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
         })
         .collect();
     let mut tabs = vec![
-        key(cmd("Go Back", "back"), "[", CMD),
-        key(cmd("Go Forward", "forward"), "]", CMD),
-        key(cmd("Go Back", "back"), LEFT_ARROW, CMD).hidden(),
-        key(cmd("Go Forward", "forward"), RIGHT_ARROW, CMD).hidden(),
+        key(
+            cmd(bay_runtime::desktop_text::label("pageMenu.back"), "back"),
+            "[",
+            CMD,
+        ),
+        key(
+            cmd(
+                bay_runtime::desktop_text::label("pageMenu.forward"),
+                "forward",
+            ),
+            "]",
+            CMD,
+        ),
+        key(
+            cmd(bay_runtime::desktop_text::label("pageMenu.back"), "back"),
+            LEFT_ARROW,
+            CMD,
+        )
+        .hidden(),
+        key(
+            cmd(
+                bay_runtime::desktop_text::label("pageMenu.forward"),
+                "forward",
+            ),
+            RIGHT_ARROW,
+            CMD,
+        )
+        .hidden(),
         MenuItem::separator(),
         key(cmd("Back Through Tabs", "tabBack"), "[", CMD_OPT),
         key(cmd("Forward Through Tabs", "tabForward"), "]", CMD_OPT),
@@ -621,7 +651,14 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
             vec![
                 std(&format!("About {app}"), "orderFrontStandardAboutPanel:"),
                 MenuItem::separator(),
-                key(cmd("Settings…", "openSettings"), ",", CMD),
+                key(
+                    cmd(
+                        &format!("{}…", bay_runtime::desktop_text::label("settings.title")),
+                        "openSettings",
+                    ),
+                    ",",
+                    CMD,
+                ),
                 cmd("Import from Another Browser…", "importBrowserData"),
                 MenuItem::separator(),
                 MenuItem::submenu("Services", Vec::new()),
@@ -630,13 +667,24 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 key(std("Hide Others", "hideOtherApplications:"), "h", CMD_OPT),
                 std("Show All", "unhideAllApplications:"),
                 MenuItem::separator(),
-                key(cmd(&format!("Quit {app}"), "quit"), "q", CMD),
+                key(
+                    cmd(
+                        &bay_runtime::desktop_text::label("desktop.quitApp").replace("{app}", app),
+                        "quit",
+                    ),
+                    "q",
+                    CMD,
+                ),
             ],
         ),
         MenuItem::submenu(
             "File",
             vec![
-                key(cmd("New Tab", "newTab"), "t", CMD),
+                key(
+                    cmd(bay_runtime::desktop_text::label("bar.newTab"), "newTab"),
+                    "t",
+                    CMD,
+                ),
                 key(cmd("New Tab in Group", "newTabInGroup"), "t", CMD_OPT),
                 key(cmd("New Window", "newWindow"), "n", CMD),
                 key(
@@ -660,10 +708,14 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 key(cmd("Open Command Bar", "focusCommandBar"), F5, CTRL).hidden(),
                 MenuItem::separator(),
                 key(cmd("Close Window", "closeWindow"), "w", CMD_SHIFT),
-                key(cmd("Close Tab", "closeTab"), "w", CMD),
+                key(
+                    cmd(bay_runtime::desktop_text::label("pin.close"), "closeTab"),
+                    "w",
+                    CMD,
+                ),
                 key(cmd("Close Other Tabs", "closeOtherTabs"), "w", CMD_OPT),
                 key(cmd("Close All Tabs", "closeAllTabs"), "k", CMD_SHIFT),
-                key(cmd("Clean Up Tabs", "cleanUpTabs"), "k", CMD_OPT),
+                key(cmd("Archive Inactive Tabs", "cleanUpTabs"), "k", CMD_OPT),
                 MenuItem::separator(),
                 cmd("Save Page As…", "savePage"),
                 key(cmd("New Easel", "newEasel"), "e", CTRL_SHIFT),
@@ -801,8 +853,15 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                         cmd_arg("Dark", "setAppearance", "dark"),
                     ],
                 ),
-                cmd("Stop", "stop"),
-                key(cmd("Reload Page", "reload"), "r", CMD),
+                cmd(bay_runtime::desktop_text::label("pageMenu.stop"), "stop"),
+                key(
+                    cmd(
+                        bay_runtime::desktop_text::label("pageMenu.reload"),
+                        "reload",
+                    ),
+                    "r",
+                    CMD,
+                ),
                 key(cmd("Force Reload Page", "forceReload"), "r", CMD_SHIFT).alternate(),
                 MenuItem::separator(),
                 key(
@@ -891,9 +950,18 @@ fn main_bar(d: &Dynamic) -> Vec<MenuItem> {
                 ),
             ],
         ),
-        MenuItem::submenu("Tabs", tabs),
-        MenuItem::submenu("Bookmarks", bookmarks_menu(d)),
-        MenuItem::submenu("History", history_menu(d)),
+        MenuItem::submenu(
+            bay_runtime::desktop_text::label("settings.group.tabs"),
+            tabs,
+        ),
+        MenuItem::submenu(
+            bay_runtime::desktop_text::label("settings.bookmarks"),
+            bookmarks_menu(d),
+        ),
+        MenuItem::submenu(
+            bay_runtime::desktop_text::label("history.title"),
+            history_menu(d),
+        ),
         MenuItem::submenu("Extensions", extensions_menu(d)),
         MenuItem::submenu("Window", window).role("windows"),
         MenuItem::submenu(
@@ -1045,7 +1113,14 @@ fn bookmark_to_folder(d: &Dynamic) -> Vec<MenuItem> {
 /// History (Menus.swift buildHistory): its commands, then what was closed, and the closed groups.
 fn history_menu(d: &Dynamic) -> Vec<MenuItem> {
     let mut items = vec![
-        key(cmd("Show History…", "showHistory"), "y", CMD),
+        key(
+            cmd(
+                &format!("{}…", bay_runtime::desktop_text::label("history.title")),
+                "showHistory",
+            ),
+            "y",
+            CMD,
+        ),
         key(
             cmd("Clear Browsing Data…", "clearBrowsingData"),
             BACKSPACE,
@@ -1396,6 +1471,21 @@ fn native_items(
                 continue;
             }
             if let Some(combo) = keys.get_mut(&name).and_then(VecDeque::pop_front) {
+                // Route only the resolved F6 bindings through the whole window. Other pane
+                // accelerators, including overrides, keep their split-only behavior.
+                if combo.key == "\u{F709}" {
+                    match name.as_str() {
+                        "focusNextPane" if combo.modifiers.is_empty() => {
+                            item.id = Some("focusSidebar|nextRegion".into());
+                            item.title = "Focus Next Region".into();
+                        }
+                        "focusPreviousPane" if combo.modifiers == ["shift"] => {
+                            item.id = Some("focusSidebar|previousRegion".into());
+                            item.title = "Focus Previous Region".into();
+                        }
+                        _ => {}
+                    }
+                }
                 item.key = combo.key;
                 item.modifiers = combo.modifiers;
             }
@@ -1620,6 +1710,15 @@ mod tests {
                 .map(|i| (i.hidden, i.key.clone(), i.modifiers.clone()))
                 .collect()
         };
+        assert_eq!(
+            keys("focusSidebar|nextRegion"),
+            [(false, "\u{F709}".into(), vec![])]
+        );
+        assert_eq!(
+            keys("focusSidebar|previousRegion"),
+            [(false, "\u{F709}".into(), vec!["shift".into()])]
+        );
+        assert!(keys("focusNextPane").iter().any(|(_, key, _)| key == "]"));
         let next = keys("nextTab");
         assert_eq!(next[0], (false, "\u{F72D}".into(), vec!["control".into()]));
         assert!(next.contains(&(

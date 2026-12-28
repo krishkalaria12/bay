@@ -312,7 +312,7 @@ pub fn render(
         .size_full()
         .key_context("Sidebar")
         .role(Role::Navigation)
-        .aria_label("Sidebar")
+        .aria_label(bay_runtime::desktop_text::label("desktop.sidebar"))
         .on_action(cx.listener(BrowserWindow::sidebar_up))
         .on_action(cx.listener(BrowserWindow::sidebar_down))
         .on_action(cx.listener(BrowserWindow::sidebar_home))

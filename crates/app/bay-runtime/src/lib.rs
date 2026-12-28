@@ -23,6 +23,7 @@ pub mod clock;
 pub mod command_bar;
 pub mod control;
 pub mod desktop_shortcuts;
+pub mod desktop_text;
 pub mod dispatch;
 pub mod downloads;
 pub mod easel;

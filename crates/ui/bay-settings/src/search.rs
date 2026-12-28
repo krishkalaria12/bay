@@ -46,8 +46,14 @@ pub(crate) struct Search {
 impl Search {
     pub fn new(cx: &mut Context<SettingsWindow>) -> Self {
         let field = cx.new(|cx| {
-            let mut field = TextInput::new("Search", cx);
-            field.set_accessibility_label("Search Settings", cx);
+            let mut field = TextInput::new(
+                bay_runtime::desktop_text::label("settings.search.placeholder"),
+                cx,
+            );
+            field.set_accessibility_label(
+                bay_runtime::desktop_text::label("settings.search.placeholder"),
+                cx,
+            );
             field.set_tab_navigation(true, cx);
             field
         });
@@ -70,8 +76,8 @@ impl Search {
 /// Where a setting is, as a search says it: "General", "General › Ask before".
 fn path(page: Page) -> String {
     match page.under() {
-        Some(section) => format!("{section} › {}", page.title),
-        None => page.title.to_owned(),
+        Some(section) => format!("{section} › {}", page.display_title()),
+        None => page.display_title().to_owned(),
     }
 }
 
@@ -261,9 +267,13 @@ impl SettingsWindow {
             div()
                 .id("settings-found-none")
                 .role(gpui::Role::Status)
-                .aria_label("No matches")
+                .aria_label(bay_runtime::desktop_text::label("settings.search.empty"))
                 .p(px(space::SMALL))
-                .child(ui::text(TextRole::Body, roles.text_second, "No matches"))
+                .child(ui::text(
+                    TextRole::Body,
+                    roles.text_second,
+                    bay_runtime::desktop_text::label("settings.search.empty"),
+                ))
                 .into_any_element()
         } else {
             let highlighted = self.search.highlighted.min(found.len() - 1);
@@ -275,7 +285,7 @@ impl SettingsWindow {
             div()
                 .id("settings-found")
                 .role(gpui::Role::ListBox)
-                .aria_label("Found settings")
+                .aria_label(bay_runtime::desktop_text::label("desktop.results"))
                 .flex()
                 .flex_col()
                 .gap(px(space::HAIR))

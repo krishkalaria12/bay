@@ -651,7 +651,11 @@ fn selection_menu(shell: &Entity<Shell>, window_id: &str, ids: Vec<String>, cx: 
         item("window", "Move to New Window", "macwindow.on.rectangle"),
         item("copy", "Copy URLs", "link"),
         MenuItem::separator(),
-        item("close", &format!("Close {count} Tabs"), "xmark"),
+        item(
+            "close",
+            &bay_runtime::desktop_text::close_tabs("desktop.close", count),
+            "xmark",
+        ),
     ];
     if !private {
         items.insert(5, item("share", "Share Items…", "square.and.arrow.up"));
