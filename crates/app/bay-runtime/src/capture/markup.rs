@@ -245,7 +245,6 @@ impl Markup {
         }
     }
 
-    /// Clear Marks: Undo brings them back, last first.
     pub fn clear(&mut self) {
         if self.marks.is_empty() {
             return;

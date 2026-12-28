@@ -597,27 +597,6 @@ pub fn archive_entries(b: &Browser, query: &str, only_small: bool) -> (Vec<Archi
     (shown, any_small)
 }
 
-/// What a finished download is, in a word (LibrarySidebar.tsx fileKind): "Image", "Video"… else its extension.
-pub fn file_kind(name: &str) -> String {
-    let ext = name
-        .rsplit_once('.')
-        .map(|(_, e)| e.to_ascii_lowercase())
-        .filter(|e| (1..=6).contains(&e.len()) && e.chars().all(|c| c.is_ascii_alphanumeric()));
-    let Some(ext) = ext else {
-        return "File".into();
-    };
-    let kind = match ext.as_str() {
-        "png" | "jpg" | "jpeg" | "gif" | "webp" | "heic" | "heif" | "avif" | "svg" | "bmp"
-        | "tif" | "tiff" => "Image",
-        "mp4" | "mov" | "m4v" | "webm" | "mkv" | "avi" => "Video",
-        "mp3" | "m4a" | "wav" | "aac" | "flac" | "ogg" => "Audio",
-        "zip" | "tar" | "gz" | "tgz" | "bz2" | "xz" | "7z" | "rar" => "Archive",
-        "dmg" => "Disk image",
-        _ => return ext.to_ascii_uppercase(),
-    };
-    kind.into()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

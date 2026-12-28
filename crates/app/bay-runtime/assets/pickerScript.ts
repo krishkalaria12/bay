@@ -23,18 +23,6 @@ export function previewScript(selector: string | null, pickerId: string): string
   return `const SELECTOR = ${JSON.stringify(selector)};\nconst PICKER_ID = ${JSON.stringify(pickerId)};\n${PREVIEW}`;
 }
 
-/** How many elements each selector matches now: answers a JSON array of numbers (0 for one that doesn't parse). */
-export function countScript(selectors: string[]): string {
-  return `const SELECTORS = ${JSON.stringify(selectors)};
-post("result", JSON.stringify(SELECTORS.map((s) => {
-  try {
-    return document.querySelectorAll(s).length;
-  } catch (e) {
-    return 0;
-  }
-})));`;
-}
-
 // Zen's getSelectionPath. related: 0 the element itself (the shortest of three candidate paths), 1 its parent, 2 its
 // kind under the same parent, 3 its kind under parents of that kind, 4 its kind anywhere, 5 its parent's kind, 6
 // everything under its parent, 7 elements with its classes.

@@ -2,7 +2,8 @@
 //! was typed, one taken away.
 
 use bay_state::Browser;
-use bay_state::store::normalize_awake_site;
+/// The site typed as it's kept (its host), or None when it isn't a website.
+pub use bay_state::store::normalize_awake_site as site_of;
 use serde_json::Value;
 
 const KEY: &str = "awakeSites";
@@ -16,11 +17,6 @@ pub fn sites(b: &Browser) -> Vec<String> {
         .flatten()
         .filter_map(|v| v.as_str().map(str::to_owned))
         .collect()
-}
-
-/// The site typed as it's kept (its host), or None when it isn't a website.
-pub fn site_of(typed: &str) -> Option<String> {
-    normalize_awake_site(typed)
 }
 
 /// Adds a site (as [`site_of`] gives it), once.

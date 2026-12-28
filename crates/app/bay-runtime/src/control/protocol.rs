@@ -11,7 +11,6 @@ pub const MAX_METHOD_BYTES: usize = 128;
 pub const MAX_JSON_DEPTH: usize = 64;
 
 pub const CONTROL_OFF_MSG: &str = "Terminal control is off in Bay Settings.";
-pub const QUITTING_MSG: &str = "Bay is quitting.";
 
 /// A typed error returned over the control socket.
 #[derive(Clone, Debug, PartialEq, Eq)]

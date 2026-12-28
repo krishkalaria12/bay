@@ -1,6 +1,6 @@
 use serde_json::{Value, json};
 
-use super::caller::{CallerKind, clean_display_name, known_agent_display_name, sanitize_caller};
+use super::caller::{CallerKind, clean_display_name, sanitize_caller};
 use super::driving::{Driving, FADE_SECS, POINTER_SECS};
 use super::pill::{ControlPillState, PILL_LINGER_SECS};
 use super::protocol::{
@@ -64,8 +64,6 @@ fn hello_and_methods_catalog_validate_protocol() {
 fn caller_sanitization_strips_controls_and_validates_app_paths() {
     let cleaned = clean_display_name("  \u{001b}Claude\u{202E}   Code\n\t ").unwrap();
     assert_eq!(cleaned, "Claude Code");
-    assert_eq!(known_agent_display_name("claude"), Some("Claude Code"));
-    assert_eq!(known_agent_display_name("CODEX"), Some("Codex"));
 
     let info = sanitize_caller(&json!({
         "name": "Claude Code",
