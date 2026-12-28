@@ -1,8 +1,7 @@
 //! New Tab's default-browser trial check-in, diagnostics consent and release-notes postcard.
 
-use bay_platform::about;
+use bay_platform::{about, data_dir as data};
 use bay_runtime::new_tab_cards as model;
-use bay_state::DataDir;
 use bay_theme::Theme;
 
 use std::cell::RefCell;
@@ -21,9 +20,6 @@ struct Cards {
 }
 impl Global for Cards {}
 
-fn data() -> Option<DataDir> {
-    bay_platform::data_dir()
-}
 fn read(name: &str) -> Option<Value> {
     serde_json::from_str(&data()?.read(name).ok()??).ok()
 }

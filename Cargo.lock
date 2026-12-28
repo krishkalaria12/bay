@@ -1178,7 +1178,6 @@ dependencies = [
  "bay-parts",
  "bay-platform",
  "bay-runtime",
- "bay-state",
  "bay-theme",
  "bay-widgets",
  "gpui",
