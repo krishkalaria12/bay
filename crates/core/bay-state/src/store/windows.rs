@@ -1,4 +1,4 @@
-//! Opening, closing and switching windows (store/windows.ts, store/littleBay.ts).
+//! Opening, closing and switching windows.
 
 use super::model::{incognito_space_id, is_incognito_space, unique_ids};
 use super::{Browser, Effect, MAX_CLOSED_WINDOWS, NewTab, TabLive, keep_last};
@@ -367,8 +367,7 @@ impl Browser {
         }
     }
 
-    /// The window's name in the Window menu and Mission Control: "Personal — wikipedia.org & 3 Tabs"
-    /// (store/model.ts windowTitle).
+    /// The window's name in the Window menu and Mission Control: "Personal — wikipedia.org & 3 Tabs".
     pub fn window_title(&self, window_id: &str) -> String {
         let Some(w) = self.windows.get(window_id) else {
             return String::new();

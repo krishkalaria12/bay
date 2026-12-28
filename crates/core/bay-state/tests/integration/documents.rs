@@ -4,18 +4,10 @@
 
 use std::path::PathBuf;
 
-use crate::support;
+use crate::support::{self, fixtures};
 use bay_state::model::SpaceTheme;
 use bay_state::{DataDir, DocumentError, Downloads, JsNumber, SaveError, Session};
 use serde_json::{Value, json};
-
-fn fixtures(name: &str) -> DataDir {
-    DataDir::new(
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
-            .join("tests/fixtures")
-            .join(name),
-    )
-}
 
 fn written(dir: &DataDir, name: &str) -> Value {
     serde_json::from_str(&dir.read(name).unwrap().unwrap()).unwrap()

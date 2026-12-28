@@ -4,9 +4,9 @@
 use crate::support;
 
 use bay_state::Browser;
-use bay_state::store::{CreateWindow, LivePatch, NewTab};
+use bay_state::store::{CreateWindow, LivePatch};
 use serde_json::json;
-use support::browser;
+use support::{browser, open};
 
 struct Setup {
     b: Browser,
@@ -25,18 +25,8 @@ fn setup() -> Setup {
         ..Default::default()
     });
     let mail = b.active_tab_id(&w, None).unwrap();
-    let open = |b: &mut Browser, url: &str| {
-        b.new_tab(
-            &w,
-            NewTab {
-                url: Some(url.into()),
-                ..Default::default()
-            },
-        )
-        .unwrap()
-    };
-    let a = open(&mut b, "https://a.com");
-    let tb = open(&mut b, "https://b.com");
+    let a = open(&mut b, &w, "https://a.com");
+    let tb = open(&mut b, &w, "https://b.com");
     b.pin_tabs(std::slice::from_ref(&mail), true);
     b.activate(&mail, Some(&w));
     Setup { b, w, mail, a, tb }
@@ -116,62 +106,54 @@ fn peeks(from: &str, to: &str) -> bool {
 }
 
 #[test]
-fn two_github_pages_sites_are_different_sites_and_open_in_a_peek() {
-    assert!(peeks(
-        "https://one.github.io/",
-        "https://two.github.io/blog"
-    ));
-    assert!(peeks("https://one.pages.dev/", "https://two.pages.dev/"));
-    assert!(!peeks(
-        "https://one.github.io/",
-        "https://one.github.io/blog"
-    ));
-}
-
-#[test]
-fn subdomains_of_one_site_stay_in_the_tab() {
-    assert!(!peeks(
-        "https://mail.example.com/",
-        "https://docs.example.com/a"
-    ));
-    assert!(!peeks(
-        "https://www.example.co.uk/",
-        "https://shop.example.co.uk/"
-    ));
-    assert!(peeks("https://one.co.uk/", "https://two.co.uk/"));
-}
-
-#[test]
-fn ip_addresses_are_sites_of_their_own() {
-    assert!(peeks("http://[2001:db8::1]/", "http://[2001:db8::2]/"));
-    assert!(!peeks(
-        "http://[2001:db8::1]/",
-        "http://[2001:db8::1]:8080/a"
-    ));
-    assert!(peeks("http://192.168.1.4/", "http://10.0.1.4/"));
-}
-
-#[test]
-fn a_user_name_and_a_port_dont_change_a_links_site() {
-    assert!(!peeks(
-        "https://mail.com/",
-        "https://me@accounts.mail.com:8443/login"
-    ));
-    assert!(!peeks(
-        "https://me:secret@mail.com:8443/",
-        "https://mail.com/"
-    ));
-    assert!(peeks(
-        "https://me@mail.com:8443/",
-        "https://me@news.com:8443/"
-    ));
-}
-
-#[test]
-fn a_web_link_from_a_page_with_no_web_address_opens_in_a_peek() {
-    assert!(peeks("file:///tmp/a.html", "https://news.com/"));
-    assert!(peeks("bay://settings", "https://news.com/"));
-    assert!(!peeks("https://news.com/", "file:///tmp/a.html"));
+fn peeks_depend_on_the_source_and_destination_sites() {
+    for (from, to, expected) in [
+        ("https://one.github.io/", "https://two.github.io/blog", true),
+        ("https://one.pages.dev/", "https://two.pages.dev/", true),
+        (
+            "https://one.github.io/",
+            "https://one.github.io/blog",
+            false,
+        ),
+        (
+            "https://mail.example.com/",
+            "https://docs.example.com/a",
+            false,
+        ),
+        (
+            "https://www.example.co.uk/",
+            "https://shop.example.co.uk/",
+            false,
+        ),
+        ("https://one.co.uk/", "https://two.co.uk/", true),
+        ("http://[2001:db8::1]/", "http://[2001:db8::2]/", true),
+        (
+            "http://[2001:db8::1]/",
+            "http://[2001:db8::1]:8080/a",
+            false,
+        ),
+        ("http://192.168.1.4/", "http://10.0.1.4/", true),
+        (
+            "https://mail.com/",
+            "https://me@accounts.mail.com:8443/login",
+            false,
+        ),
+        (
+            "https://me:secret@mail.com:8443/",
+            "https://mail.com/",
+            false,
+        ),
+        (
+            "https://me@mail.com:8443/",
+            "https://me@news.com:8443/",
+            true,
+        ),
+        ("file:///tmp/a.html", "https://news.com/", true),
+        ("bay://settings", "https://news.com/", true),
+        ("https://news.com/", "file:///tmp/a.html", false),
+    ] {
+        assert_eq!(peeks(from, to), expected, "{from} -> {to}");
+    }
 }
 
 #[test]

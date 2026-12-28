@@ -318,8 +318,6 @@ fn cleanup_never_overrides_age_groups_other_windows_or_splits_for_duplicates() {
     }
 }
 
-// tidyTabs.test.mjs
-
 fn group_of(b: &Browser, id: &str) -> Option<String> {
     b.group_of(id).map(|g| g.id.clone())
 }
@@ -445,8 +443,6 @@ fn only_web_pages_are_candidates_not_pinned_grouped_or_split_tabs() {
     assert_eq!(candidates, want);
     assert!(!candidates.contains(&page));
 }
-
-// tidyTabTitles.test.mjs
 
 fn gmail() -> (Browser, String) {
     let mut b = browser();

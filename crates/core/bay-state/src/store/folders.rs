@@ -82,11 +82,7 @@ impl Browser {
             .collect()
     }
 
-    pub fn folder_root_id(&self, id: &str) -> Option<String> {
-        self.folder_root_ref(id).map(str::to_owned)
-    }
-
-    pub(crate) fn folder_root_ref(&self, id: &str) -> Option<&str> {
+    pub fn folder_root_ref(&self, id: &str) -> Option<&str> {
         let mut f = self.pinned_folders.get(id)?;
         let mut seen: [&str; MAX_FOLDER_DEPTH + 4] = [""; MAX_FOLDER_DEPTH + 4];
         let mut seen_len = 0usize;

@@ -4,21 +4,13 @@
 use crate::support;
 
 use std::cell::Cell;
-use std::path::PathBuf;
 
+use crate::support::fixtures;
 use bay_state::store::Clock;
-use bay_state::{Browser, DataDir, Session};
+use bay_state::{Browser, Session};
 use serde_json::Value;
 
 const RELOAD: f64 = 1_795_800_060_000.0;
-
-fn fixtures(name: &str) -> DataDir {
-    DataDir::new(
-        PathBuf::from(std::env::var_os("CARGO_MANIFEST_DIR").expect("cargo manifest directory"))
-            .join("tests/fixtures")
-            .join(name),
-    )
-}
 
 #[test]
 fn a_reloaded_session_saves_as_the_apps_store_saves_it() {

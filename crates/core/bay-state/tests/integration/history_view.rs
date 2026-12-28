@@ -1,4 +1,4 @@
-//! lib/historyService.ts: Chrome's history shown per engine profile, and its changes applied as they come.
+//! Chrome's history shown per engine profile, and its changes applied as they come.
 
 use crate::support;
 
@@ -32,11 +32,7 @@ fn a_read_shows_web_pages_newest_first() {
         ],
     );
     let space = b.settings.default_space_id().to_owned();
-    let urls: Vec<&str> = b
-        .history_of(&space)
-        .iter()
-        .map(|h| h.url.as_str())
-        .collect();
+    let urls = urls(&b, &space);
     assert_eq!(urls, ["https://b.com/", "https://a.com/"]);
     assert!(b.history_is_ready(&space));
 }

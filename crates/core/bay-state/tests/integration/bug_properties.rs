@@ -647,6 +647,34 @@ fn prop_1_5_split_view_sanitization_disjointness_and_weights() {
             tids.push(tid);
         }
 
+        let check_splits = |b: &bay_state::Browser, phase: &str| {
+            let mut used = HashSet::new();
+            for split in b.splits.values() {
+                assert!(
+                    (2..=MAX_SPLIT_PANES).contains(&split.tab_ids.len()),
+                    "seed={seed:#x} case={case} {phase} invalid split pane count: {split:?}"
+                );
+                let first_space = &b.tabs[&split.tab_ids[0]].space_id;
+                for tid in &split.tab_ids {
+                    assert!(b.tabs.contains_key(tid));
+                    assert_eq!(&b.tabs[tid].space_id, first_space);
+                    assert!(
+                        used.insert(tid.clone()),
+                        "seed={seed:#x} case={case} {phase} tab {tid} in multiple splits"
+                    );
+                }
+                let sum: f64 = split.sizes.iter().map(|s| s.0).sum();
+                assert!(
+                    split.sizes.iter().all(|s| s.0.is_finite() && s.0 > 0.0),
+                    "seed={seed:#x} case={case} {phase} non-positive/non-finite split sizes: {:?}",
+                    split.sizes
+                );
+                assert!(
+                    (sum - 1.0).abs() <= 1e-6,
+                    "seed={seed:#x} case={case} {phase} split sizes sum={sum} != 1.0: {split:?}"
+                );
+            }
+        };
         for _ in 0..10 {
             match rng.usize(5) {
                 0 => {
@@ -693,32 +721,7 @@ fn prop_1_5_split_view_sanitization_disjointness_and_weights() {
                 }
             }
 
-            let mut used = HashSet::new();
-            for split in b.splits.values() {
-                assert!(
-                    (2..=MAX_SPLIT_PANES).contains(&split.tab_ids.len()),
-                    "seed={seed:#x} case={case} invalid split pane count: {split:?}"
-                );
-                let first_space = &b.tabs[&split.tab_ids[0]].space_id;
-                for tid in &split.tab_ids {
-                    assert!(b.tabs.contains_key(tid));
-                    assert_eq!(&b.tabs[tid].space_id, first_space);
-                    assert!(
-                        used.insert(tid.clone()),
-                        "seed={seed:#x} case={case} tab {tid} in multiple splits"
-                    );
-                }
-                let sum: f64 = split.sizes.iter().map(|s| s.0).sum();
-                assert!(
-                    split.sizes.iter().all(|s| s.0.is_finite() && s.0 > 0.0),
-                    "seed={seed:#x} case={case} non-positive/non-finite split sizes: {:?}",
-                    split.sizes
-                );
-                assert!(
-                    (sum - 1.0).abs() <= 1e-6,
-                    "seed={seed:#x} case={case} split sizes sum={sum} != 1.0: {split:?}"
-                );
-            }
+            check_splits(&b, "live");
         }
 
         // Part B: Sanitization of corrupted saved splits via `hydrate_data`.
@@ -761,29 +764,7 @@ fn prop_1_5_split_view_sanitization_disjointness_and_weights() {
             session,
             ..Default::default()
         });
-        let mut used = HashSet::new();
-        for split in hydrated.splits.values() {
-            assert!(
-                (2..=MAX_SPLIT_PANES).contains(&split.tab_ids.len()),
-                "seed={seed:#x} case={case} hydrated bad split len: {split:?}"
-            );
-            let space = &hydrated.tabs[&split.tab_ids[0]].space_id;
-            for tid in &split.tab_ids {
-                assert!(hydrated.tabs.contains_key(tid));
-                assert_eq!(&hydrated.tabs[tid].space_id, space);
-                assert!(
-                    used.insert(tid.clone()),
-                    "seed={seed:#x} case={case} hydrated duplicate split pane {tid}"
-                );
-            }
-            let sum: f64 = split.sizes.iter().map(|s| s.0).sum();
-            assert!(
-                split.sizes.iter().all(|s| s.0.is_finite() && s.0 > 0.0)
-                    && (sum - 1.0).abs() <= 1e-6,
-                "seed={seed:#x} case={case} hydrated split weights invalid: {:?}",
-                split.sizes
-            );
-        }
+        check_splits(&hydrated, "hydrated");
     }
 }
 

@@ -1,4 +1,4 @@
-//! components/sidebar/sidebarEntries.test.mjs's fixture: what the sidebar lists, and which tabs ⌘1…⌘9 select.
+//! What the sidebar lists, and which tabs ⌘1…⌘9 select.
 
 use crate::support;
 

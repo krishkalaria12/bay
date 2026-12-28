@@ -10,12 +10,6 @@ pub struct JsNumber(pub f64);
 /// The largest whole number a double holds exactly (`Number.MAX_SAFE_INTEGER`).
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
-impl JsNumber {
-    pub const fn get(self) -> f64 {
-        self.0
-    }
-}
-
 impl From<f64> for JsNumber {
     fn from(value: f64) -> Self {
         Self(value)

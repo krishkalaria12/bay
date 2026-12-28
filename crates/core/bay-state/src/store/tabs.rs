@@ -1,4 +1,4 @@
-//! Opening, showing, closing and moving tabs (store/tabs.ts).
+//! Opening, showing, closing and moving tabs.
 
 use std::collections::{HashMap, HashSet};
 
@@ -226,8 +226,7 @@ impl Browser {
             }
             tab.id = id.to_owned();
         }
-        // The space it opens in, whatever space a snapshot names (a closed tab whose space has gone since). The
-        // TypeScript store kept the snapshot's, leaving the tab in no list that shows it.
+        // Keep a restored tab visible even if the space named in its snapshot is gone.
         tab.space_id.clone_from(&space_id);
         if tab.navigation.is_some() && o.snapshot.is_none() {
             tab.navigation = Some(self.navigation_to(&url, true));
@@ -881,15 +880,10 @@ impl Browser {
         }
     }
 
-    /// Shows the window's tab at `index`; a negative one counts from the end (⌘9: the last).
-    pub fn activate_index(&mut self, window_id: &str, index: isize) {
+    /// Shows the window's tab at zero-based `index`.
+    pub fn activate_index(&mut self, window_id: &str, index: usize) {
         let view = self.visible_tab_ids(window_id, None);
-        let id = if index < 0 {
-            view.last()
-        } else {
-            view.get(index.unsigned_abs())
-        };
-        if let Some(id) = id.cloned() {
+        if let Some(id) = view.get(index).cloned() {
             self.activate(&id, Some(window_id));
         }
     }
