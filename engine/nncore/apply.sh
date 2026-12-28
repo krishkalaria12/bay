@@ -42,6 +42,8 @@ if [[ "${1:-}" == --check ]]; then
     grep -q 'g_bay_prompts_without_tab' "$src/chrome/browser/download/download_crx_util.cc" &&
     grep -q 'g_bay_tab_shown_by_host' "$src/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_strip_observer_helper.cc" &&
     grep -q 'g_bay_permission_tab_shown' "$src/components/permissions/permission_request_manager.cc" &&
+    grep -q 'g_bay_user_agent_brand' "$src/components/embedder_support/user_agent_utils.cc" &&
+    grep -q 'BayHostVisibilityChanged' "$src/chrome/browser/picture_in_picture/auto_picture_in_picture_tab_strip_observer_helper.h" &&
     grep -q 'g_bay_file_system_restore_prompt' "$src/chrome/browser/ui/views/file_system_access/file_system_access_restore_permission_bubble_view.cc" &&
     grep -q 'g_bay_tab_shown_by_host' "$src/chrome/browser/ui/tabs/tab_dialog_manager.cc" &&
     grep -q 'g_bay_skip_cpu_health_sampling' "$src/chrome/browser/performance_manager/user_tuning/cpu_health_tracker.cc" &&

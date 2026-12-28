@@ -412,5 +412,13 @@ class WindowsLineEndingTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), data)
 
 
+class HookCheckTests(unittest.TestCase):
+    def test_the_check_covers_every_file_the_hooks_edit(self):
+        script = (HERE.parent / "nncore" / "apply.sh").read_text()
+        check, hooks = script.split('mkdir -p "$src/bay/core"')
+        files = re.compile(r'"\$src/([\w./-]+\.\w+)"')
+        self.assertEqual(set(files.findall(hooks)) - set(files.findall(check)), set())
+
+
 if __name__ == "__main__":
     unittest.main()
