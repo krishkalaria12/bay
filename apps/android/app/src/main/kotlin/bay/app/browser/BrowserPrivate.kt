@@ -1,10 +1,6 @@
 package bay.app.browser
 
-import android.hardware.biometrics.BiometricManager
-import android.hardware.biometrics.BiometricPrompt
-import android.os.Build
-import android.os.CancellationSignal
-import kotlinx.coroutines.cancel
+import bay.app.askPhoneLock
 
 /** Private is on screen in place of a space: one of its tabs, or its tab view. It's a place of its own, not a space. */
 internal val BrowserModel.inPrivate: Boolean get() = app.showingPrivate
@@ -52,18 +48,7 @@ internal fun BrowserModel.appLeft() {
 
 /** The fingerprint, face or screen lock unlocks the private tabs. */
 internal fun BrowserModel.unlock(activity: android.app.Activity) {
-    val builder = BiometricPrompt.Builder(activity).setTitle(strings.t("lock.prompt"))
-    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.R) {
-        builder.setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK or BiometricManager.Authenticators.DEVICE_CREDENTIAL)
-    } else {
-        @Suppress("DEPRECATION")
-        builder.setDeviceCredentialAllowed(true)
-    }
-    builder.build().authenticate(CancellationSignal(), activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-        override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
-            locked = false
-        }
-    })
+    askPhoneLock(activity, strings.t("lock.prompt"), open = true) { locked = false }
 }
 
 /**

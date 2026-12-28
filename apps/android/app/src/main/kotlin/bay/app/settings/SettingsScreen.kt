@@ -308,6 +308,7 @@ private fun Page(settings: SettingsModel, view: SettingsPageView) {
 
 @Composable
 private fun Section(section: SettingsSection, settings: SettingsModel, position: PanelScroll) {
+    if (section.rows.singleOrNull()?.id == "lockPrivate" && !settings.canLockPrivateTabs) return
     SettingsGroup(section.title, section.footer, section.footerTestId, tiles = section.rows.map { row ->
         { at, count ->
             TileBox(at, count, position.row(row.id), lit = settings.focus == row.id) {

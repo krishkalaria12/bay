@@ -193,6 +193,9 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
             )
         }
 
+    val canLockPrivateTabs: Boolean
+        get() = appContext.getSystemService(android.app.KeyguardManager::class.java)?.isDeviceSecure == true
+
     /** What Privacy says about the blocker under its switch. */
     private val blockerDetail: String
         get() = when (val status = app.blockerStatus) {
@@ -276,7 +279,7 @@ class SettingsModel(private val appContext: Context, val app: AppModel, val brow
             is SettingsAction.SetDailyCount -> dailyCount = app.telemetry.setDailyCount(action.on, AppModel.now())
             is SettingsAction.SetBlockContent -> app.dispatch(Action.BlockContent(action.on))
             is SettingsAction.ResumeBlocking -> app.dispatch(Action.PauseBlocking(action.host, false))
-            is SettingsAction.SetLockPrivateTabs -> app.dispatch(Action.LockPrivateTabs(action.on))
+            is SettingsAction.SetLockPrivateTabs -> if (!action.on || canLockPrivateTabs) app.dispatch(Action.LockPrivateTabs(action.on))
             is SettingsAction.SetLanguage -> strings.choose(action.locale)
             // The system's own dialog where it can still ask, else Default apps settings.
             SettingsAction.MakeDefault -> makeDefault?.invoke() ?: appContext.startActivity(DefaultBrowserStatus.settings())
