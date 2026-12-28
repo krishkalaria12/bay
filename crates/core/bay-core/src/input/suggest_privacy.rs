@@ -168,7 +168,7 @@ mod tests {
     use super::may_send_for_suggestions as may_send;
 
     #[test]
-    fn addresses_stay_on_the_phone() {
+    fn sensitive_inputs_stay_on_the_phone() {
         let sent: Vec<_> = [
             "https://example.com/reset?token=1",
             "http://",
@@ -197,32 +197,14 @@ mod tests {
             "docs/plan",
             "about:blank",
             "open example.com please",
-        ]
-        .into_iter()
-        .filter(|text| may_send(text))
-        .collect();
-        assert!(sent.is_empty(), "{sent:?}");
-    }
-
-    #[test]
-    fn email_addresses_stay_on_the_phone() {
-        let sent: Vec<_> = [
+            // Email addresses.
             "me@example.com",
             "first.last@",
             "first.last@exam",
             "mail me@example.com",
             "名前@example.jp",
             "me＠example.com",
-        ]
-        .into_iter()
-        .filter(|text| may_send(text))
-        .collect();
-        assert!(sent.is_empty(), "{sent:?}");
-    }
-
-    #[test]
-    fn passwords_keys_and_long_numbers_stay_on_the_phone() {
-        let sent: Vec<_> = [
+            // Passwords, keys and long numbers.
             "Summer2024!",
             "Pa$$w0rd",
             "qwerty123!",

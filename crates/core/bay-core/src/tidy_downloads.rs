@@ -15,7 +15,6 @@ pub struct TidyNameInput {
     pub filename: String,
     pub page_title: Option<String>,
     pub page_url: Option<String>,
-    pub mime_type: Option<String>,
 }
 
 /// Where a tidy name's words came from.

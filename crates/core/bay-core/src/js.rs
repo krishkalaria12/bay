@@ -146,10 +146,7 @@ pub fn to_exponential(value: f64) -> String {
     }
 }
 
-/// `Math.round`: halves go up (toward +∞), as `round` does.
-pub fn math_round(value: f64) -> f64 {
-    round(value)
-}
+pub use round as math_round;
 
 pub use bay_url::encode_uri_component;
 
@@ -174,11 +171,6 @@ pub fn decode_uri_component(text: &str) -> Option<String> {
 /// The text's length in UTF-16 units, as JavaScript's `length`.
 pub fn utf16_len(text: &str) -> usize {
     text.encode_utf16().count()
-}
-
-/// JavaScript's string order: by UTF-16 code units.
-pub fn js_cmp(a: &str, b: &str) -> std::cmp::Ordering {
-    a.encode_utf16().cmp(b.encode_utf16())
 }
 
 /// `Number(text)`: JavaScript's reading of a string as a number. Spaces around it are dropped, an empty string is 0,

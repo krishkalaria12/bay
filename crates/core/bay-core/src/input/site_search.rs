@@ -399,15 +399,6 @@ pub fn offered_scope(
         .map(site_scope)
 }
 
-/// The popular site whose host is `host` (or a part of it), as a scope: for the shortcut row's pinned sites.
-pub fn scope_for_host(host: &str) -> Option<SearchScope> {
-    let host = host.strip_prefix("www.").unwrap_or(host);
-    POPULAR_SITE_SEARCHES
-        .iter()
-        .find(|site| is_on_site(host, site.host))
-        .map(site_scope)
-}
-
 /// Where submitting `query` inside a scope goes: the site's search, a bang's template, or for a history host the
 /// default engine with `site:`. Nothing typed opens the site itself.
 #[uniffi::export]

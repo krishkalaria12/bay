@@ -234,10 +234,7 @@ fn deps(chain: &Arc<Chain>, store: &Arc<MemStore>, now: i64) -> CycleDeps {
     }
 }
 
-#[test]
-fn the_rust_phone_syncs_with_a_computer_as_the_typescript_one_does() {
-    let vector: Value =
-        serde_json::from_str(include_str!("../../../fixtures/phone-sync.json")).unwrap();
+fn synced_pair() -> (Arc<Chain>, Computer, Arc<MemStore>, CycleDeps, SyncDoc) {
     let chain = Arc::new(Chain::default());
     let mut mac = Computer::new();
     let store = phone(mac.now);
@@ -247,6 +244,14 @@ fn the_rust_phone_syncs_with_a_computer_as_the_typescript_one_does() {
     mac.sync(&chain);
     pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
     pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    (chain, mac, store, deps, doc)
+}
+
+#[test]
+fn the_rust_phone_syncs_with_a_computer_as_the_typescript_one_does() {
+    let vector: Value =
+        serde_json::from_str(include_str!("../../../fixtures/phone-sync.json")).unwrap();
+    let (chain, mut mac, store, deps, mut doc) = synced_pair();
     store.dispatch(Action::PinSite {
         tab_id: "phone-tab".into(),
         pin_id: "phone-pin".into(),
@@ -317,14 +322,7 @@ fn the_rust_phone_syncs_with_a_computer_as_the_typescript_one_does() {
 
 #[test]
 fn a_phone_leaving_the_chain_takes_its_name_and_tabs_with_it() {
-    let chain = Arc::new(Chain::default());
-    let mut mac = Computer::new();
-    let store = phone(mac.now);
-    let deps = deps(&chain, &store, mac.now);
-    let mut doc = SyncDoc::new("phone");
-    mac.sync(&chain);
-    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
-    pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
+    let (chain, mut mac, _, deps, mut doc) = synced_pair();
     mac.sync(&chain);
     assert!(mac.sees()["app"].get("dev:phone").is_some());
     pollster::block_on(run_cycle(&mut doc, &deps, true)).unwrap();
@@ -390,15 +388,7 @@ fn a_removal_and_its_undo_reach_the_computer() {
     use crate::store::ListedKind;
     use crate::store::removal::Taken;
 
-    let chain = Arc::new(Chain::default());
-    let mut mac = Computer::new();
-    let store = phone(mac.now);
-    let deps = deps(&chain, &store, mac.now);
-    let mut doc = SyncDoc::new("phone");
-    mac.sync(&chain);
-    for _ in 0..2 {
-        pollster::block_on(run_cycle(&mut doc, &deps, false)).unwrap();
-    }
+    let (chain, mut mac, store, deps, mut doc) = synced_pair();
     mac.sync(&chain);
 
     let before = store.data();
@@ -456,17 +446,12 @@ fn phone_idle_cycles_skip_disk_saves_while_updating_last_synced_at_and_catching_
     let clock_now = Arc::new(AtomicI64::new(mac.now));
     let clock_now_c = clock_now.clone();
     let deps = CycleDeps {
-        transport: chain.clone(),
-        device_name: "Krish's iPhone".into(),
-        store: store.clone(),
-        bar_title: "Bookmarks bar".into(),
-        history_limit: HISTORY_LIMIT,
         save: Arc::new(move |_| {
             saves_c.fetch_add(1, Ordering::SeqCst);
             Ok(())
         }),
-        new_sync_id: Arc::new(|| "phone-space".into()),
         now: Arc::new(move || clock_now_c.load(Ordering::SeqCst)),
+        ..deps(&chain, &store, mac.now)
     };
     let mut doc = SyncDoc::new("phone");
 
@@ -535,13 +520,7 @@ fn phone_transport_failure_mid_cycle_preserves_doc_and_recovers_on_retry() {
     let store = phone(mac.now);
     let deps = CycleDeps {
         transport: flaky.clone(),
-        device_name: "Krish's iPhone".into(),
-        store: store.clone(),
-        bar_title: "Bookmarks bar".into(),
-        history_limit: HISTORY_LIMIT,
-        save: Arc::new(|_| Ok(())),
-        new_sync_id: Arc::new(|| "phone-space".into()),
-        now: Arc::new(move || mac.now),
+        ..deps(&chain, &store, mac.now)
     };
     let mut doc = SyncDoc::new("phone");
     mac.sync(&chain);
