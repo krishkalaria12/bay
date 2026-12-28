@@ -820,6 +820,33 @@ mod tests {
         assert!(f.prepare().diff().requires_review());
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn a_removal_that_fails_takes_nothing_and_can_be_asked_for_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let f = Fixture::new();
+        f.install();
+        let mut saved = crate::plugin_host::Saved::default();
+        saved.begin_removal("hello", &Default::default());
+        let allow = |folder: &Path, mode| {
+            fs::set_permissions(folder, fs::Permissions::from_mode(mode)).unwrap()
+        };
+        for folder in [&f.grants, &f.root] {
+            allow(folder, 0o500);
+            assert!(uninstall(&f.root, &f.grants, "hello").is_err());
+            assert!(f.root.join("hello").exists());
+            assert!(
+                saved.half_removed(&f.root).is_empty(),
+                "its row is still there"
+            );
+            allow(folder, 0o700);
+        }
+        uninstall(&f.root, &f.grants, "hello").unwrap();
+        assert!(!f.root.join("hello").exists());
+        assert_eq!(saved.half_removed(&f.root), ["hello"]);
+        uninstall(&f.root, &f.grants, "hello").unwrap();
+    }
+
     #[test]
     fn dormant_process_grants_require_review_without_reinstalling() {
         let f = Fixture::new();
