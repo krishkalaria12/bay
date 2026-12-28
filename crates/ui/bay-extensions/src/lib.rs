@@ -1215,9 +1215,8 @@ fn finish_activate(
     }
     let mut tab_state = state_given;
     if model::needs_state(result.as_deref(), tab_state.as_ref(), browser_id) {
-        tab_state = engine::action_states(browser_id, &[extension_id.to_owned()])
-            .and_then(|a| serde_json::from_str::<Value>(&a).ok())
-            .and_then(|a| model::parse_action_states(&a).remove(extension_id));
+        tab_state = search::states(browser_id, &[extension_id.to_owned()])
+            .and_then(|mut states| states.remove(extension_id));
     }
     // Private access may have gone while the engine answered.
     let still = shown(cx, window_id, extension_id).is_some();
