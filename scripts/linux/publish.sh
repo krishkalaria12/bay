@@ -75,7 +75,7 @@ else
 fi
 
 out="$packages/publish"
-rm -rf "$out"
+mkdir "$out" || die "use a fresh publish folder: $out"
 mkdir -p "$out/release" "$out/repo"
 if [[ $republish == true ]]; then
   # Already signed and published: only the repositories need them.
@@ -83,8 +83,15 @@ if [[ $republish == true ]]; then
 else
   # What release.sh checksummed: the packages, the AppImage's own zsync file and any NixOS closure with its README.
   artifacts=()
-  while read -r _ name; do artifacts+=("$name"); done <"$packages/SHA256SUMS"
-  for name in "${artifacts[@]}"; do cp "$packages/$name" "$out/release/"; done
+  while read -r digest name; do
+    [[ $digest =~ ^[a-f0-9]{64}$ && $name != */* && $name != -* && -n $name ]] || die "invalid SHA256SUMS entry"
+    artifacts+=("$name")
+    cp "$packages/$name" "$out/release/"
+  done <"$packages/SHA256SUMS"
+  for file in "$deb" "$rpm" "bay-$version-linux-x64.tar.xz" "$image" "$image.zsync"; do
+    [[ -f "$out/release/$file" ]] || die "no checksum for $file"
+  done
+  (cd "$out/release" && sha256sum -c "$packages/SHA256SUMS") || die "package checksum mismatch"
 
   # dnf and zypper check each package's own signature (gpgcheck) as well as the repository's.
   # Ubuntu's rpm looks for gpg2.
@@ -147,7 +154,9 @@ gpgkey=$site/bay.asc
 EOF
 
 # The AppImage's update file: release.sh's, made for the image beside it, pointed at this release's image instead.
-python3 - "$packages/$image.zsync" "$out/repo/Bay-x86_64.AppImage.zsync" \
+zsync="$out/release/$image.zsync"
+if [[ $republish == true ]]; then zsync="$packages/$image.zsync"; fi
+python3 - "$zsync" "$out/repo/Bay-x86_64.AppImage.zsync" \
   "https://github.com/$github/releases/download/$tag/$image" <<'EOF'
 import sys
 source, target, url = sys.argv[1:]
@@ -229,7 +238,7 @@ else
   git -c user.name="Krish Kalaria" -c user.email="krishkalaria12@users.noreply.github.com" commit -q -m "bay-browser-bin $version"
   git push -q origin HEAD:master
 fi
-cd "$packages"
+cd "$out/release"
 snap="bay-browser_${version}_amd64.snap"
 if [[ $republish == true ]]; then
   echo "Republished Bay $version for Linux: the repositories, AppImage update file and AUR point at $tag"

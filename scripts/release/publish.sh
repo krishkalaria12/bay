@@ -47,6 +47,12 @@ notes="$dist/release-notes.md"
 for file in "$dmg" "$zip" "$cli" "$cli.sha256" "$feed" "$notes" "$dist/provenance.txt"; do
   [ -f "$file" ] || die "no $file (scripts/release.sh $version --channel $channel first)"
 done
+for asset in "$dmg" "$zip" "$cli"; do
+  record="$dist/provenance.txt"
+  [ "$asset" != "$cli" ] || record="$cli.sha256"
+  expected="$(awk -v name="$(basename "$asset")" 'NF == 2 && $2 == name { print $1 }' "$record")"
+  [ "$(shasum -a 256 "$asset" | awk '{ print $1 }')" = "$expected" ] || die "checksum mismatch for $asset"
+done
 provenance_commit="$(sed -n 's/^commit \([0-9a-f]\{40\}\)$/\1/p' "$dist/provenance.txt")"
 [ -n "$provenance_commit" ] || die "$dist/provenance.txt names no clean commit (a build with uncommitted changes is never published)"
 item="$(awk -v v="$version" '/<item>/ { buf = "" } { buf = buf $0 "\n" } /<\/item>/ && buf ~ ("shortVersionString>" v "<") { print buf; exit }' "$feed")"
@@ -58,7 +64,7 @@ else
 fi
 gh release view "v$version" -R "$repo" >/dev/null 2>&1 && die "v$version is already published"
 
-remote_tag="$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version^{}" "refs/tags/v$version" | awk '{ print $1 }' | head -1)"
+remote_tag="$(git ls-remote "https://github.com/$repo.git" "refs/tags/v$version^{}" "refs/tags/v$version" | awk '/\^\{\}$/ { peeled = $1; next } { tag = $1 } END { print (peeled ? peeled : tag) }')"
 if [ -n "$remote_tag" ]; then
   [ "$remote_tag" = "$provenance_commit" ] || die "v$version on GitHub is $remote_tag, but the build is of $provenance_commit"
   tag_args=(--verify-tag)
@@ -71,7 +77,8 @@ work="$(mktemp -d "${TMPDIR:-/tmp}/nn-publish.XXXXXX")"
 trap 'rm -rf "$work"' EXIT
 stable_tag="$(gh release view -R "$repo" --json tagName -q .tagName)"
 [[ "$stable_tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "the latest release is $stable_tag, not a stable one: the feed lives on the latest stable release"
-if gh release view "$stable_tag" -R "$repo" --json assets -q '.assets[].name' | grep -qx appcast.xml; then
+assets="$(gh release view "$stable_tag" -R "$repo" --json assets -q '.assets[].name')" || die "couldn't list the assets of $stable_tag"
+if grep -qxF appcast.xml <<<"$assets"; then
   gh release download "$stable_tag" -R "$repo" -p appcast.xml -D "$work"
   live="$work/appcast.xml"
 else

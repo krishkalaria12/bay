@@ -25,6 +25,8 @@ while [[ $# -gt 0 ]]; do
 done
 [[ -n "$app" && -n "$version" ]] || { echo "usage: $0 --app DIR --version X.Y.Z [--output DIR] [--formats LIST]" >&2; exit 2; }
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "version must be X.Y.Z: $version" >&2; exit 2; }
+valid='(tar|deb|rpm|appimage|aur|nix|flatpak|nixpkgs|snap)'
+[[ "$formats" =~ ^$valid(,$valid)*$ ]] || { echo "invalid formats: $formats" >&2; exit 2; }
 want() { [[ ",$formats," == *",$1,"* ]]; }
 # makepkg --printsrcinfo's layout for this PKGBUILD's fields, so the AUR copy can be made where makepkg isn't installed.
 srcinfo() (
@@ -224,6 +226,7 @@ EOF
   artifacts+=("$archive" "$instructions")
 fi
 
+((${#artifacts[@]})) || { echo "no packages built" >&2; exit 1; }
 (cd "$output" && sha256sum "${artifacts[@]##*/}" >SHA256SUMS)
 if [[ -n "${BAY_GPG_KEY:-}" ]]; then
   for file in "${artifacts[@]}" "$output/SHA256SUMS"; do

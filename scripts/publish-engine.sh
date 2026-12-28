@@ -47,13 +47,15 @@ existing="$(awk -v t="$tree" '$1 == t { print $2; exit }' "$table" 2>/dev/null |
 [ -z "$existing" ] || problem "prebuilt-engines.tsv already lists this engine tree under $existing"
 
 out="$root/dist/$tag"
-rm -rf "$out" && mkdir -p "$out"
+mkdir -p "$out"
+out="$(mktemp -d "$out/pack.XXXXXX")"
 archive="$out/NNCore-$short.tar.xz"
 echo "==> Pack"
 # Under the chromium lock: an engine build writes there.
 "$root/scripts/agent/locked" chromium --wait 500 -- \
-  bash -c 'COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "$(dirname "$1")" "Chromium Framework.framework" | xz -T0 -9 >"$2"' \
+  bash -o pipefail -c 'COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "$(dirname "$1")" "Chromium Framework.framework" | xz -T0 -9 >"$2"' \
   _ "$framework" "$archive"
+tar -tJf "$archive" >/dev/null
 sha="$(shasum -a 256 "$archive" | awk '{ print $1 }')"
 echo "$sha  $(basename "$archive")" >"$archive.sha256"
 line="$(printf '%s\t%s\t%s' "$tree" "$tag" "$sha")"
