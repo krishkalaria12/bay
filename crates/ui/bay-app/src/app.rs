@@ -298,6 +298,7 @@ pub(crate) fn launch() {
         crate::import::native::start(cx);
         crate::window::bind_keys(cx);
         crate::ask::bind_keys(cx);
+        crate::capture::bind_keys(cx);
         let (sender, mut inbound) = unbounded::<Inbound>();
         let shell = cx.new(|_| Shell::new(sender.clone()));
         bay_host::install(crate::host::host(&shell), cx);

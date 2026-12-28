@@ -32,6 +32,7 @@ use bay_host::Toast;
 pub use host::{CaptureHost, CapturePages, Host, PageAction, PlacedOnEasel};
 
 pub use layer::layer;
+pub use markup::bind_keys;
 pub use quote::share_selection_quote;
 
 const ICON: &str = "camera.viewfinder";
@@ -43,6 +44,7 @@ struct CaptureState {
     layers: HashMap<String, Entity<layer::CaptureLayer>>,
     documents: HashMap<String, Document>,
     placing: HashMap<String, u64>,
+    next_shot: u64,
 }
 
 impl Global for CaptureState {}
@@ -54,6 +56,7 @@ pub struct Document {
     url: String,
     profile: String,
     window: String,
+    progress: String,
 }
 
 impl Document {
@@ -66,6 +69,7 @@ impl Document {
             url: t.url.clone(),
             profile: pages.browser().engine_profile(&t.space_id),
             window: t.window_id.clone(),
+            progress: String::new(),
         })
     }
 
@@ -324,8 +328,16 @@ pub fn page_message(pages: &dyn CapturePages, tab_id: &str, payload: &Value, cx:
                 state(cx).placing.remove(tab_id);
                 cx.refresh_windows();
             }
-            Message::FullPage { portrait: true } => portrait(pages, tab_id, cx),
-            Message::FullPage { portrait: false } => full_page(pages, tab_id, cx),
+            Message::FullPage { portrait: vertical } => {
+                state(cx).documents.remove(tab_id);
+                state(cx).layers.remove(tab_id);
+                state(cx).placing.remove(tab_id);
+                if vertical {
+                    portrait(pages, tab_id, cx)
+                } else {
+                    full_page(pages, tab_id, cx)
+                }
+            }
             Message::Shoot {
                 generation,
                 shot,
@@ -392,10 +404,13 @@ pub fn reply(
             if taken == Taken::Ready {
                 state(cx).documents.insert(tab_id.clone(), document);
             }
-            if taken == Taken::Failed
-                && let Some(window) = window_of(pages, &tab_id)
-            {
-                failed_to_paint(cx, &window);
+            if taken == Taken::Failed {
+                state(cx).documents.remove(&tab_id);
+                state(cx).layers.remove(&tab_id);
+                state(cx).placing.remove(&tab_id);
+                if let Some(window) = window_of(pages, &tab_id) {
+                    failed_to_paint(cx, &window);
+                }
             }
             cx.refresh_windows();
         }
@@ -404,6 +419,7 @@ pub fn reply(
             document,
             image,
         } => {
+            bay_host::host(cx).hide_toast(cx, &document.window, &document.progress);
             if !document.current(pages, &tab_id) {
                 return;
             }
@@ -419,6 +435,7 @@ pub fn reply(
             document,
             image,
         } => {
+            bay_host::host(cx).hide_toast(cx, &document.window, &document.progress);
             if document.current(pages, &tab_id) {
                 framed(pages, &tab_id, &document, image, cx);
             }
@@ -790,11 +807,19 @@ fn page_shot(
     let (Some(live), Some(window)) = (pages.page(tab_id), window_of(pages, tab_id)) else {
         return;
     };
-    bay_host::host(cx).toast(cx, &window, Toast::new(ICON, title).sticky());
     let (queue, tab) = (pages.send_reply(), tab_id.to_owned());
-    let Some(document) = Document::of(pages, tab_id) else {
+    let Some(mut document) = Document::of(pages, tab_id) else {
         return;
     };
+    state(cx).next_shot += 1;
+    document.progress = format!("capture:{}", state(cx).next_shot);
+    bay_host::host(cx).toast(
+        cx,
+        &window,
+        Toast::new(ICON, title)
+            .key(document.progress.clone())
+            .sticky(),
+    );
     engine::page_image(live, &options, move |image| {
         queue(reply(tab, document, owned_image(image)));
     });

@@ -54,7 +54,6 @@ struct Typing {
 
 struct Preview {
     key: String,
-    path: String,
     image: Arc<gpui::RenderImage>,
 }
 
@@ -63,12 +62,6 @@ struct DraftPreview {
     size: (u32, u32),
     key: String,
     image: Option<Arc<gpui::RenderImage>>,
-}
-
-impl Drop for Preview {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_file(&self.path);
-    }
 }
 
 pub struct Editor {
@@ -94,6 +87,10 @@ pub struct Editor {
     controls: super::probe::Controls,
 }
 
+pub fn bind_keys(cx: &mut gpui::App) {
+    cx.bind_keys(markup_key_bindings(cfg!(target_os = "macos")));
+}
+
 fn markup_key_bindings(macos: bool) -> Vec<KeyBinding> {
     let c = Some("MarkUp && !TextInput");
     if macos {
@@ -116,7 +113,6 @@ fn faded(hex: &str, alpha: f32) -> Hsla {
 
 impl Editor {
     pub fn new(tab_id: String, image: CapturedImage, cx: &mut Context<Self>) -> Self {
-        cx.bind_keys(markup_key_bindings(cfg!(target_os = "macos")));
         let pixels = (image.width, image.height);
         cx.on_release(|editor, cx| {
             let images = [
@@ -663,11 +659,10 @@ impl Render for Editor {
                     .as_ref()
                     .and_then(CapturedImage::from_json)
                 && image.path != self.image.path
-                && let Some(decoded) = bay_parts::drawing::decode_image(&image.path)
+                && let Some(decoded) = bay_parts::drawing::decode_image(&image.own_file().path)
             {
                 self.preview = Some(Preview {
                     key,
-                    path: image.path,
                     image: decoded,
                 });
             }

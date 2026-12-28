@@ -91,6 +91,7 @@ pub enum Phase {
 /// A tab's capture (CaptureSession).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Session {
+    generation: u64,
     pub phase: Phase,
     pub url: String,
     pub image: Option<CapturedImage>,
@@ -99,8 +100,9 @@ pub struct Session {
 }
 
 impl Session {
-    fn new(phase: Phase, url: &str) -> Self {
+    fn new(phase: Phase, url: &str, generation: u64) -> Self {
         Self {
+            generation,
             phase,
             url: url.to_owned(),
             image: None,
@@ -210,7 +212,7 @@ fn finite(m: &Value, key: &str) -> Option<f64> {
 #[derive(Debug, Default)]
 pub struct Captures {
     sessions: HashMap<String, Session>,
-    generations: HashMap<String, u64>,
+    next_generation: u64,
 }
 
 impl Captures {
@@ -233,25 +235,18 @@ impl Captures {
     }
 
     pub fn generation(&self, tab_id: &str) -> u64 {
-        self.generations.get(tab_id).copied().unwrap_or(0)
+        self.session(tab_id).map_or(0, |s| s.generation)
     }
 
     /// Whether a stage that started at `generation` still belongs to the tab's capture.
     pub fn current(&self, tab_id: &str, generation: u64) -> bool {
-        self.generation(tab_id) == generation
-    }
-
-    /// A new generation: whatever was running for the tab is no longer the capture it shows.
-    fn advance(&mut self, tab_id: &str) -> u64 {
-        let next = self.generation(tab_id) + 1;
-        self.generations.insert(tab_id.to_owned(), next);
-        next
+        self.session(tab_id)
+            .is_some_and(|s| s.generation == generation)
     }
 
     /// Takes the capture away; true when the selection was in the page and must be taken out of it.
     pub fn cancel(&mut self, tab_id: &str) -> bool {
         let selecting = self.phase(tab_id) == Some(Phase::Selecting);
-        self.advance(tab_id);
         self.sessions.remove(tab_id);
         selecting
     }
@@ -267,9 +262,12 @@ impl Captures {
 
     /// The selection is going into the page: its generation.
     pub fn start_selecting(&mut self, tab_id: &str, url: &str) -> u64 {
-        let generation = self.advance(tab_id);
-        self.sessions
-            .insert(tab_id.to_owned(), Session::new(Phase::Selecting, url));
+        self.next_generation += 1;
+        let generation = self.next_generation;
+        self.sessions.insert(
+            tab_id.to_owned(),
+            Session::new(Phase::Selecting, url, generation),
+        );
         generation
     }
 
@@ -512,6 +510,21 @@ mod tests {
             Taken::Stale,
             "a closed tab's picture is not shown"
         );
+    }
+
+    #[test]
+    fn closed_capture_ids_are_forgotten_and_never_reused() {
+        let mut c = Captures::default();
+        for n in 0..500 {
+            let id = n.to_string();
+            let first = c.start_selecting(&id, URL);
+            c.message(&id, &json!({"type":"fullPage"}));
+            assert_eq!(c.generation(&id), 0);
+            c.start_selecting(&id, URL);
+            assert!(!c.current(&id, first));
+            c.page_changed(&id, None);
+            assert!(c.tabs().is_empty());
+        }
     }
 
     #[test]
