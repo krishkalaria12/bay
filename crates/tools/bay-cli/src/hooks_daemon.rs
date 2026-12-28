@@ -412,8 +412,20 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
     match args.command {
         HooksCommand::List => match load_hooks_config(&cfg_path) {
             Ok(cfg) => {
+                let failures = last_failures(&cfg_path);
                 if args.json {
-                    say(&serde_json::to_string_pretty(&cfg).unwrap_or_else(|_| "{}".into()));
+                    let mut report = json!(cfg);
+                    for (row, hook) in report["hooks"]
+                        .as_array_mut()
+                        .unwrap()
+                        .iter_mut()
+                        .zip(&cfg.hooks)
+                    {
+                        if let Some(error) = failures.get(&hook.id) {
+                            row["lastError"] = json!(error);
+                        }
+                    }
+                    say(&serde_json::to_string_pretty(&report).unwrap_or_else(|_| "{}".into()));
                 } else if cfg.hooks.is_empty() {
                     say(&format!("No hooks configured in {}.", cfg_path.display()));
                 } else {
@@ -430,6 +442,9 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
                             .map(|m| format!("call {m}"))
                             .unwrap_or_else(|| h.command.join(" "));
                         say(&format!("{} [{}] -> {}", h.id, trig, act));
+                        if let Some(error) = failures.get(&h.id) {
+                            say(&format!("  Last error: {error}"));
+                        }
                     }
                 }
                 0
@@ -447,6 +462,9 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
             timeout,
             command,
         } => {
+            if every == Some(0) {
+                return fail(2, "bay hooks add: --every must be positive").status;
+            }
             if on.is_none() && every.is_none() && at.is_none() {
                 return fail(2, "bay hooks add: specify --on, --every, or --at").status;
             }
@@ -521,8 +539,12 @@ pub async fn run_hooks_cli(args: HooksArgs) -> i32 {
         }
         HooksCommand::Install { dry_run } => {
             let bay_bin = std::env::current_exe().unwrap_or_else(|_| PathBuf::from("bay"));
+            let root = match std::path::absolute(data_root(args.data_dir.as_deref())) {
+                Ok(path) => path,
+                Err(err) => return fail(1, &format!("bay hooks install: {err}")).status,
+            };
             let (path, content, kind) =
-                render_service_descriptor(&bay_bin, args.data_dir.as_deref());
+                render_service_descriptor(&bay_bin, Some(&root.to_string_lossy()));
             if dry_run {
                 if args.json {
                     say(&json!({ "dryRun": true, "kind": kind, "path": path.to_string_lossy(), "content": content }).to_string());
@@ -718,6 +740,78 @@ async fn run_hooks_daemon(data_dir: Option<&str>, cfg_path: &Path) -> i32 {
     }
 }
 
+fn last_failures(cfg: &Path) -> HashMap<String, String> {
+    std::fs::read(cfg.with_file_name("hooks.errors.json"))
+        .ok()
+        .and_then(|text| serde_json::from_slice(&text).ok())
+        .unwrap_or_default()
+}
+
+fn record_failure(cfg: &Path, id: &str, error: &str) {
+    complain(&format!("bay hooks: rule '{id}': {error}"));
+    let mut failures = last_failures(cfg);
+    failures.insert(id.to_owned(), error.to_owned());
+    if let Some(parent) = cfg.parent()
+        && let Err(err) =
+            bay_state::DataDir::new(parent).write("hooks.errors.json", &json!(failures).to_string())
+    {
+        complain(&format!("bay hooks: couldn’t save last error: {err}"));
+    }
+}
+
+async fn run_rule(
+    rule: &HookRule,
+    event: &Value,
+    data_dir: Option<&str>,
+    timeout: Duration,
+) -> Result<(), String> {
+    if let Some(method) = rule.call.as_deref() {
+        let mut client = ControlClient::connect(data_dir, timeout)
+            .await
+            .map_err(|_| "couldn’t connect to Bay")?;
+        client
+            .call(
+                method,
+                rule.params.clone().unwrap_or_else(|| json!({})),
+                timeout,
+            )
+            .await
+            .map_err(|err| match err {
+                crate::control_client::ControlClientError::Remote { code, .. } => {
+                    format!("Bay refused the call ({code})")
+                }
+                _ => "control call failed".into(),
+            })?;
+        return Ok(());
+    }
+    let (prog, args) = rule.command.split_first().ok_or("missing command")?;
+    let mut child = Command::new(prog)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::inherit())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|err| format!("couldn’t start command: {err}"))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        let line = format!("{event}\n");
+        // A hook may exit successfully without reading the optional event.
+        if let Err(err) = stdin.write_all(line.as_bytes()).await
+            && err.kind() != std::io::ErrorKind::BrokenPipe
+        {
+            return Err(format!("couldn’t send event: {err}"));
+        }
+    }
+    let status = child
+        .wait()
+        .await
+        .map_err(|err| format!("couldn’t wait for command: {err}"))?;
+    if !status.success() {
+        return Err(format!("command failed ({status})"));
+    }
+    Ok(())
+}
+
 fn dispatch_rule(
     rule: HookRule,
     event_frame: Value,
@@ -725,43 +819,24 @@ fn dispatch_rule(
     permits: Arc<Semaphore>,
 ) {
     tokio::spawn(async move {
+        let cfg = hooks_config_path(data_dir.as_deref());
         let Ok(_permit) = permits.try_acquire() else {
-            complain(&format!(
-                "bay hooks: queue full; skipped rule '{}'",
-                rule.id
-            ));
-            return;
+            return record_failure(&cfg, &rule.id, "queue full");
         };
         let timeout = Duration::from_secs(rule.timeout_secs.max(1));
-        if let Some(method) = rule.call.as_deref() {
-            if let Ok(mut c) = ControlClient::connect(data_dir.as_deref(), timeout).await {
-                let params = rule.params.unwrap_or_else(|| json!({}));
-                let _ = c.call(method, params, timeout).await;
-            }
-            return;
-        }
-        if let Some((prog, args)) = rule.command.split_first() {
-            let fut = async {
-                let mut child = Command::new(prog)
-                    .args(args)
-                    .stdin(Stdio::piped())
-                    .stdout(Stdio::null())
-                    .stderr(Stdio::inherit())
-                    .kill_on_drop(true)
-                    .spawn()?;
-                if let Some(mut stdin) = child.stdin.take() {
-                    let mut line = event_frame.to_string();
-                    line.push('\n');
-                    let _ = stdin.write_all(line.as_bytes()).await;
-                }
-                child.wait().await
-            };
-            if tokio::time::timeout(timeout, fut).await.is_err() {
-                complain(&format!(
-                    "bay hooks: rule '{}' timed out after {}s",
-                    rule.id, rule.timeout_secs
-                ));
-            }
+        match tokio::time::timeout(
+            timeout,
+            run_rule(&rule, &event_frame, data_dir.as_deref(), timeout),
+        )
+        .await
+        {
+            Ok(Ok(())) => {}
+            Ok(Err(error)) => record_failure(&cfg, &rule.id, &error),
+            Err(_) => record_failure(
+                &cfg,
+                &rule.id,
+                &format!("timed out after {}s", rule.timeout_secs),
+            ),
         }
     });
 }
@@ -769,6 +844,53 @@ fn dispatch_rule(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hook_failures_are_retrievable_by_name_without_changing_rules() {
+        let root = tempfile::tempdir().unwrap();
+        let cfg = root.path().join(HOOKS_FILE);
+        record_failure(&cfg, "timer", "timed out");
+        record_failure(&cfg, "timer", "failed");
+        assert_eq!(last_failures(&cfg)["timer"], "failed");
+        assert!(!cfg.exists());
+    }
+
+    #[tokio::test]
+    async fn missing_program_and_unreachable_control_are_errors() {
+        let root = tempfile::tempdir().unwrap();
+        for action in [
+            json!({"id":"exe","command":["nonexistent-bay-hook-test"]}),
+            json!({"id":"rpc","call":"ping"}),
+        ] {
+            let rule = serde_json::from_value(action).unwrap();
+            assert!(
+                run_rule(
+                    &rule,
+                    &Value::Null,
+                    root.path().to_str(),
+                    Duration::from_secs(1)
+                )
+                .await
+                .is_err()
+            );
+        }
+        #[cfg(unix)]
+        {
+            let rule = serde_json::from_value(json!({"id":"failed","command":["/usr/bin/false"]}))
+                .unwrap();
+            assert!(
+                run_rule(
+                    &rule,
+                    &Value::Null,
+                    root.path().to_str(),
+                    Duration::from_secs(1)
+                )
+                .await
+                .unwrap_err()
+                .contains("status")
+            );
+        }
+    }
 
     #[test]
     fn rule_matching_filters_events_and_urls() {

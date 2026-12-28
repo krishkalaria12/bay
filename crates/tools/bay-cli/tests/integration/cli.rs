@@ -729,3 +729,32 @@ fn computer_stdin_reaches_validation_without_posting_input() {
         "{message}"
     );
 }
+
+#[test]
+fn hooks_reject_zero_and_keep_the_installing_shells_data_root() {
+    let dir = tempfile::tempdir().unwrap();
+    let run = |args: &[&str]| {
+        Command::new(env!("CARGO_BIN_EXE_bay"))
+            .current_dir(dir.path())
+            .env("BAY_DATA_DIR", "profile")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    let bad = run(&["hooks", "add", "timer", "--every", "0", "--call", "ping"]);
+    assert_eq!(bad.status.code(), Some(2));
+    let service = run(&["hooks", "--json", "install", "--dry-run"]);
+    let result: serde_json::Value = serde_json::from_slice(&service.stdout).unwrap();
+    let content = result["content"].as_str().unwrap();
+    assert!(content.contains("--data-dir"));
+    assert!(
+        content.contains(
+            &dir.path()
+                .canonicalize()
+                .unwrap()
+                .join("profile")
+                .to_string_lossy()
+                .to_string()
+        )
+    );
+}
