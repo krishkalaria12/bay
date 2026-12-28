@@ -91,6 +91,7 @@ pub struct PaletteMenu {
     pub(super) closing: bool,
     title: SharedString,
     list: MenuList,
+    scroll: gpui::ScrollHandle,
     error: Option<String>,
     busy: bool,
 }
@@ -112,6 +113,7 @@ impl DownloadsPanel {
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
             if let Some(menu) = this.menu.as_mut() {
                 menu.list.selected = 0;
+                menu.scroll.scroll_to_item(0);
             }
             cx.notify();
         })
@@ -122,6 +124,7 @@ impl DownloadsPanel {
             closing: false,
             title: title.into(),
             list: MenuList::new(actions, field),
+            scroll: Default::default(),
             error: None,
             busy: false,
         });
@@ -140,6 +143,7 @@ impl DownloadsPanel {
     fn menu_step(&mut self, delta: isize, cx: &mut Context<Self>) {
         if let Some(menu) = self.menu.as_mut() {
             menu.list.step(delta, cx);
+            menu.scroll.scroll_to_item(menu.list.selected);
             cx.notify();
         }
     }
@@ -154,6 +158,7 @@ impl DownloadsPanel {
                 if let Some((filter, ..)) = picked {
                     self.filter = *filter;
                     self.selected = 0;
+                    self.scroll.scroll_to_item(0);
                 }
                 self.close_menu(window, cx);
             }
@@ -330,6 +335,7 @@ impl DownloadsPanel {
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
+            .track_scroll(&menu.scroll)
             .px(px(space::LABEL))
             .pb(px(space::LABEL))
             .children(rows)

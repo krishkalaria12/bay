@@ -127,6 +127,7 @@ impl DownloadsPanel {
         let field = cx.new(|cx| TextInput::new("Search downloads", cx));
         cx.subscribe_in(&field, window, |this, _, _: &TextChanged, _, cx| {
             this.selected = 0;
+            this.scroll.scroll_to_item(0);
             cx.notify();
         })
         .detach();
