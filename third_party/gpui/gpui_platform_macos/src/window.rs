@@ -921,6 +921,7 @@ impl MacWindowState {
         if !self.is_occlusion_visible() {
             return;
         }
+        self.drawable_parking.set_link_stopped(false);
         match &mut self.frame_source {
             FrameSource::Metal(metal_frames) => {
                 let Some(layer) = self.renderer.layer() else {
@@ -3743,7 +3744,7 @@ fn wake_idle_parked_window(window_state: &Rc<Mutex<MacWindowState>>) {
         return;
     };
     lock.idle_park_generation = lock.idle_park_generation.wrapping_add(1);
-    if lock.drawable_parking.is_parked() && lock.is_occlusion_visible() {
+    if lock.drawable_parking.needs_wake() && lock.is_occlusion_visible() {
         lock.unpark_drawables();
         lock.start_display_link(window_state);
     }
@@ -3782,6 +3783,7 @@ fn schedule_idle_drawable_parking(window_state: &Rc<Mutex<MacWindowState>>) {
                 return;
             }
             lock.stop_display_link();
+            lock.drawable_parking.set_link_stopped(true);
             lock.park_drawables();
         })
         .detach();
