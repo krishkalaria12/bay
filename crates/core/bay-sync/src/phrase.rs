@@ -93,7 +93,7 @@ pub fn phrase_entropy(text: &str) -> Result<[u8; 32], PhraseProblem> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::keys::tests::{golden, hex};
+    use crate::keys::tests::{golden, hex, next_byte};
 
     #[test]
     fn the_phrase_is_bip39s_and_reads_back_from_four_letter_prefixes() {
@@ -134,12 +134,7 @@ mod tests {
         const SEED: u64 = 0xb139_2026_1208;
         let mut state = SEED;
         for case in 0..32 {
-            let entropy = std::array::from_fn(|_| {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                state as u8
-            });
+            let entropy = std::array::from_fn(|_| next_byte(&mut state));
             let words = phrase_words(&entropy);
             assert_eq!(
                 phrase_entropy(&words.join(" ")),
