@@ -149,16 +149,4 @@ bool ShowCastDialog(content::WebContents* contents) {
   return true;
 }
 
-void StartCasting(int dialog_id, const std::string& sink_id, int cast_mode) {
-  cast::StartCasting(dialog_id, sink_id, cast_mode);
-}
-
-void StopCasting(int dialog_id, const std::string& route_id) {
-  cast::StopCasting(dialog_id, route_id);
-}
-
-void CloseCastDialog(int dialog_id) {
-  cast::Close(dialog_id);
-}
-
 }  // namespace nncore

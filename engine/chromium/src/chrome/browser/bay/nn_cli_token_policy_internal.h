@@ -45,7 +45,6 @@ bool IsWebDestination(std::string_view spec);
 bool IsWebFrame(content::RenderFrameHost* frame);
 bool IsPendingWebFrameHost(content::DevToolsAgentHost* host);
 bool IsWebHost(content::DevToolsAgentHost* host);
-bool IsWebTarget(const std::string* target_id);
 
 std::string ErrorReply(int id,
                        const std::string& session,

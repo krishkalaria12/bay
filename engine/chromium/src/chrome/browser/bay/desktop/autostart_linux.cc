@@ -14,7 +14,6 @@
 #include "base/files/scoped_file.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
-#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/posix/eintr_wrapper.h"
 #include "base/rand_util.h"
@@ -22,6 +21,7 @@
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/shell_integration_linux.h"
 
 namespace bay {
@@ -37,17 +37,8 @@ constexpr char kDisabled[] =
 constexpr char kCommandSuffix[] = "\" --bay-launch-at-login";
 constexpr size_t kMaxEntrySize = 16384;
 
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 scoped_refptr<base::SequencedTaskRunner> DiskRunner() {
   // One queue across documents/profiles, including replacements of a closed
   // host. A write accepted before teardown must precede a later status query.
@@ -235,8 +226,26 @@ bool SafeEntry(const struct stat& info) {
          !(info.st_mode & (S_IWGRP | S_IWOTH)) && info.st_size >= 0 &&
          info.st_size <= static_cast<off_t>(kMaxEntrySize);
 }
+// The managed entry's text, while it is still the file `expected` describes.
+Result ReadEntry(int dir, const struct stat& expected, std::string& content) {
+  base::ScopedFD file(HANDLE_EINTR(
+      openat(dir, kEntry, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
+  struct stat opened;
+  if (!file.is_valid() || fstat(file.get(), &opened) != 0 ||
+      !SameEntry(expected, opened))
+    return Result::kConfigError;
+  char buffer[4096];
+  ssize_t count;
+  while ((count = HANDLE_EINTR(read(file.get(), buffer, sizeof(buffer)))) > 0) {
+    content.append(buffer, static_cast<size_t>(count));
+    if (content.size() > kMaxEntrySize)
+      return Result::kConflict;
+  }
+  return count < 0 ? Result::kConfigError : Result::kSuccess;
+}
 Result WriteEntry(int dir,
                   const struct stat* previous,
+                  std::string_view previous_content,
                   std::string_view content) {
   base::ScopedFD file;
   std::string temporary;
@@ -256,10 +265,11 @@ Result WriteEntry(int dir,
   if (!base::WriteFileDescriptor(file.get(), content) ||
       HANDLE_EINTR(fsync(file.get())) != 0)
     return Result::kWriteError;
-  struct stat current;
   if (previous) {
-    if (fstatat(dir, kEntry, &current, AT_SYMLINK_NOFOLLOW) != 0 ||
-        !SameEntry(*previous, current))
+    // An editor may have rewritten it in place, at the same length.
+    std::string current;
+    if (ReadEntry(dir, *previous, current) != Result::kSuccess ||
+        current != previous_content)
       return Result::kConflict;
     if (renameat(dir, temporary.c_str(), dir, kEntry) != 0)
       return Result::kWriteError;
@@ -290,27 +300,14 @@ Result NativeUpdate(const Paths& paths, std::optional<bool> enabled) {
     return Result::kConfigError;
   bool hidden = false;
   base::FilePath executable;
+  std::string previous_content;
   if (exists) {
     if (!SafeEntry(previous))
       return Result::kConfigError;
-    base::ScopedFD file(HANDLE_EINTR(openat(
-        dir.get(), kEntry, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)));
-    struct stat opened;
-    if (!file.is_valid() || fstat(file.get(), &opened) != 0 ||
-        !SameEntry(previous, opened))
-      return Result::kConfigError;
-    std::string content;
-    char buffer[4096];
-    ssize_t count;
-    while ((count = HANDLE_EINTR(read(file.get(), buffer, sizeof(buffer)))) >
-           0) {
-      content.append(buffer, static_cast<size_t>(count));
-      if (content.size() > kMaxEntrySize)
-        return Result::kConflict;
-    }
-    if (count < 0)
-      return Result::kConfigError;
-    if (!ParseEntry(content, executable, hidden))
+    const Result read = ReadEntry(dir.get(), previous, previous_content);
+    if (read != Result::kSuccess)
+      return read;
+    if (!ParseEntry(previous_content, executable, hidden))
       return Result::kConflict;
   }
   if (!enabled) {
@@ -323,7 +320,8 @@ Result NativeUpdate(const Paths& paths, std::optional<bool> enabled) {
           ? std::string(kHeader) + "Exec=" + DesktopExec(paths.executable) +
                 "\nHidden=false\n"
           : kDisabled;
-  return WriteEntry(dir.get(), exists ? &previous : nullptr, content);
+  return WriteEntry(dir.get(), exists ? &previous : nullptr,
+                    previous_content, content);
 }
 std::string ResponseFor(Result result) {
   switch (result) {

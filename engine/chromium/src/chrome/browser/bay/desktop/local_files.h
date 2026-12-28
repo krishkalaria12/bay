@@ -34,11 +34,13 @@ class LocalFileGrants {
 
   // `path` came from a native picker or drop. `alias` keeps an existing pin's
   // root valid after it's reconnected somewhere else. The pin's descriptor,
-  // {path, name, kind}, or nothing when it can't be read.
+  // {path, name, kind}, or nothing when it can't be read or the grant can't be
+  // saved.
   std::optional<base::DictValue> Grant(const base::FilePath& path,
                                        const std::optional<std::string>& alias);
   // {status, path?, name?, kind?, url?, browserReadable?}: "missing" or
-  // "inaccessible" when there's no grant, whatever is at the path.
+  // "inaccessible" when there's no grant, whatever is at the path, and
+  // "missing" for what's gone from inside one.
   base::DictValue Inspect(const std::string& root, const std::string& relative);
   // {access, entries}: a granted folder's visible children, folders first.
   base::DictValue List(const std::string& root, const std::string& relative);
@@ -48,8 +50,13 @@ class LocalFileGrants {
                                            const std::string& relative);
 
  private:
-  void Load();
-  void Save();
+  // False while the saved grants can't be read: nothing is saved over them.
+  bool Load();
+  bool Save();
+  // Authorized, with whether the item is gone from inside the grant.
+  std::optional<base::FilePath> Resolve(const std::string& root,
+                                        const std::string& relative,
+                                        bool& gone);
 
   const base::FilePath store_;
   base::Lock lock_;

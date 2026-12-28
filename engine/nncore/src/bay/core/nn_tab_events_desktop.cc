@@ -3,7 +3,6 @@
 
 #include "bay/filter/nn_request_filter.h"
 
-#include "base/logging.h"
 #include "chrome/browser/bay/nn_engine.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
@@ -94,9 +93,6 @@ content::WebContents* ShownHostPageForProfile(Profile* profile) {
         return false;
       });
   return found;
-}
-void LogNavigationHoldInfo(const std::string& message) {
-  LOG(INFO) << message;
 }
 // The macOS host counts a tab's blocked requests (tab:didBlockRequests:lastURL:);
 // the desktop host has no such count yet, so a stand-in has nothing to add to.

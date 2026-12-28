@@ -36,7 +36,7 @@ class SharedFolders {
   static base::ListValue SupportedMethods();
 
   // Grants a folder the person picked; {path, name}, or nullopt if it isn't
-  // a folder. Blocks on the disk.
+  // a folder or the grant can't be saved. Blocks on the disk.
   static std::optional<base::DictValue> Grant(const base::FilePath& folder);
 
   // `changed` runs on the calling sequence with a watched folder's path.
@@ -46,8 +46,8 @@ class SharedFolders {
   SharedFolders(const SharedFolders&) = delete;
   SharedFolders& operator=(const SharedFolders&) = delete;
 
-  // watch (pick needs a window and is the host's). False leaves `response`
-  // untouched.
+  // watch (pick needs a window and is the host's), which fails when the folder
+  // can't be watched, so the app asks again. False leaves `response` untouched.
   bool Dispatch(const std::string& module,
                 const std::string& method,
                 const base::ListValue& args,

@@ -644,9 +644,7 @@ void UpdaterService::Completed(Operation operation,
     return;
   }
   status_ = *result.value.FindString("status");
-  if (status_ == "staged") {
-    staged_ = true;
-  } else if (status_ == "up-to-date") {
+  if (status_ == "up-to-date") {
     staged_ = false;
     pending_version_.clear();
   } else if (status_ == "installing") {

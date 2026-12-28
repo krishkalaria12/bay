@@ -35,8 +35,6 @@ class FormPrompts {
   static bool ResolveAutofill(content::WebContents* contents,
                               int id,
                               const std::string& action);
-  static bool IsPasswordActionAllowed(const std::string& state,
-                                      const std::string& action);
 };
 }  // namespace bay
 #endif  // CHROME_BROWSER_BAY_DESKTOP_FORM_PROMPTS_H_

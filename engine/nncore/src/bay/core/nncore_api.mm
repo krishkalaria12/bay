@@ -114,7 +114,9 @@
 #include "components/sessions/core/serialized_navigation_entry.h"
 #include "components/sessions/core/serialized_user_agent_override.h"
 #include "bay/core/nn_device_chooser.h"
+#include "bay/core/nn_device_choosers.h"
 #include "bay/core/nn_cast_dialog.h"
+#include "bay/core/nn_cast_dialogs.h"
 #include "bay/core/nn_context_menu.h"
 #include "bay/core/nn_desktop_capture.h"
 #include "bay/core/nn_devtools_call.h"
@@ -325,30 +327,49 @@ bool IsHostPreference(const std::string& name) {
   static const char* const kAllowed[] = {
       "credentials_enable_service", "autofill.profile_enabled",
       "autofill.credit_card_enabled", "download_bubble.partial_view_enabled"};
-  for (const char* allowed : kAllowed) {
-    if (name == allowed) {
-      return true;
-    }
+  return std::ranges::contains(kAllowed, name);
+}
+
+// The categories of Chrome's "Delete browsing data" dialog (as CEF's ClearBrowsingData).
+uint64_t BrowsingDataMask(NSString* type) {
+  if ([type isEqualToString:@"history"]) {
+    return chrome_browsing_data_remover::DATA_TYPE_HISTORY;
   }
-  return false;
+  if ([type isEqualToString:@"siteData"]) {
+    return chrome_browsing_data_remover::DATA_TYPE_SITE_DATA;
+  }
+  if ([type isEqualToString:@"cache"]) {
+    return content::BrowsingDataRemover::DATA_TYPE_CACHE;
+  }
+  if ([type isEqualToString:@"downloads"]) {
+    return content::BrowsingDataRemover::DATA_TYPE_DOWNLOADS;
+  }
+  return 0;
 }
 
 // One BrowsingDataRemover task; deletes itself when it reports.
 class BrowsingDataDone : public content::BrowsingDataRemover::Observer {
  public:
-  BrowsingDataDone(content::BrowsingDataRemover* remover, void (^completion)(void))
-      : completion_(completion) {
+  BrowsingDataDone(content::BrowsingDataRemover* remover,
+                   NSArray<NSString*>* types,
+                   void (^completion)(NSArray<NSString*>*))
+      : types_(types), completion_(completion) {
     observation_.Observe(remover);
   }
   void OnBrowsingDataRemoverDone(uint64_t failed_data_types) override {
-    if (completion_) {
-      completion_();
+    NSMutableArray<NSString*>* failed = [NSMutableArray array];
+    for (NSString* type in types_) {
+      if (BrowsingDataMask(type) & failed_data_types) {
+        [failed addObject:type];
+      }
     }
+    completion_(failed);
     delete this;
   }
 
  private:
-  void (^completion_)(void);
+  NSArray<NSString*>* types_;
+  void (^completion_)(NSArray<NSString*>*);
   base::ScopedObservation<content::BrowsingDataRemover,
                           content::BrowsingDataRemover::Observer>
       observation_{this};
@@ -999,11 +1020,11 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 }
 
 + (void)startCasting:(int)dialogId sink:(NSString*)sinkId mode:(int)castMode {
-  nncore::StartCasting(dialogId, base::SysNSStringToUTF8(sinkId), castMode);
+  nncore::cast::StartCasting(dialogId, base::SysNSStringToUTF8(sinkId), castMode);
 }
 
 + (void)stopCasting:(int)dialogId route:(NSString*)routeId {
-  nncore::StopCasting(dialogId, base::SysNSStringToUTF8(routeId));
+  nncore::cast::StopCasting(dialogId, base::SysNSStringToUTF8(routeId));
 }
 
 + (void)setBoosts:(NSArray<NSDictionary<NSString*, id>*>*)boosts {
@@ -1088,19 +1109,19 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 }
 
 + (void)closeCastDialog:(int)dialogId {
-  nncore::CloseCastDialog(dialogId);
+  nncore::cast::Close(dialogId);
 }
 
 + (void)selectDevice:(int)chooserId index:(int)index {
-  nncore::SelectDevice(chooserId, index);
+  nncore::choosers::Select(chooserId, index);
 }
 
 + (void)cancelDeviceChooser:(int)chooserId {
-  nncore::CancelDeviceChooser(chooserId);
+  nncore::choosers::Cancel(chooserId);
 }
 
 + (void)refreshDeviceChooser:(int)chooserId {
-  nncore::RefreshDeviceChooser(chooserId);
+  nncore::choosers::Refresh(chooserId);
 }
 
 + (void)openDeviceChooserSettings:(int)chooserId {
@@ -1362,24 +1383,13 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
 
 - (void)clearBrowsingData:(NSArray<NSString*>*)types
                     since:(NSDate*)since
-               completion:(void (^)(void))completion {
-  // The categories of Chrome's "Delete browsing data" dialog (as CEF's ClearBrowsingData).
+                 whenDone:(void (^)(NSArray<NSString*>*))completion {
   uint64_t mask = 0;
   for (NSString* type in types) {
-    if ([type isEqualToString:@"history"]) {
-      mask |= chrome_browsing_data_remover::DATA_TYPE_HISTORY;
-    } else if ([type isEqualToString:@"siteData"]) {
-      mask |= chrome_browsing_data_remover::DATA_TYPE_SITE_DATA;
-    } else if ([type isEqualToString:@"cache"]) {
-      mask |= content::BrowsingDataRemover::DATA_TYPE_CACHE;
-    } else if ([type isEqualToString:@"downloads"]) {
-      mask |= content::BrowsingDataRemover::DATA_TYPE_DOWNLOADS;
-    }
+    mask |= BrowsingDataMask(type);
   }
   if (!_profile || !mask) {
-    if (completion) {
-      completion();
-    }
+    completion(_profile ? @[] : types);
     return;
   }
   content::BrowsingDataRemover* remover = _profile->GetBrowsingDataRemover();
@@ -1388,7 +1398,7 @@ void WatchTracingStart(std::shared_ptr<TracingStart> start, int checks_left) {
             : base::Time();
   remover->RemoveAndReply(begin, base::Time::Max(), mask,
                           content::BrowsingDataRemover::ORIGIN_TYPE_UNPROTECTED_WEB,
-                          new BrowsingDataDone(remover, completion));
+                          new BrowsingDataDone(remover, types, completion));
 }
 
 - (void)watchCastRoutes {
@@ -2636,9 +2646,19 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
 }
 
 - (void)closeNow {
+  [self closeForced:YES];
+}
+
+- (void)close {
+  [self closeForced:NO];
+}
+
+// Forced: no beforeunload, gone now (didRemoveTab:, no tabWillClose:), as CEF's
+// CloseBrowser(true).
+- (void)closeForced:(BOOL)forced {
   if (nncore::IsNotifyingTabStrip()) {
     dispatch_async(dispatch_get_main_queue(), ^{
-      [self closeNow];
+      [self closeForced:forced];
     });
     return;
   }
@@ -2650,11 +2670,15 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
   if (!browser) {
     return;
   }
-  // As CEF's CloseBrowser(true): no beforeunload, gone now (didRemoveTab:, no tabWillClose:).
   nncore::TabBridge::GetOrCreate(_contents)->set_closed_by_host();
   TabStripModel* model = browser->GetTabStripModel();
   const int index = model->GetIndexOfWebContents(_contents);
   if (index == TabStripModel::kNoTab) {
+    return;
+  }
+  if (!forced) {
+    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
+                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
     return;
   }
   // Chrome's closed-tab entry (⇧⌘T, chrome.sessions), as a user's close records it, now: a
@@ -2665,30 +2689,6 @@ TabSharingInfoBarDelegate* TabSharingDelegateFor(content::WebContents* contents,
     model->delegate()->CreateHistoricalTab(_contents);
   }
   model->DetachAndDeleteWebContentsAt(index);
-}
-
-- (void)close {
-  if (nncore::IsNotifyingTabStrip()) {
-    dispatch_async(dispatch_get_main_queue(), ^{
-      [self close];
-    });
-    return;
-  }
-  if (!_contents || nncore::CloseExtensionView(_contents)) {
-    return;
-  }
-  BrowserWindowInterface* browser =
-      GlobalBrowserCollection::GetInstance()->FindBrowserWithTab(_contents);
-  if (!browser) {
-    return;
-  }
-  nncore::TabBridge::GetOrCreate(_contents)->set_closed_by_host();
-  TabStripModel* model = browser->GetTabStripModel();
-  int index = model->GetIndexOfWebContents(_contents);
-  if (index != TabStripModel::kNoTab) {
-    model->CloseWebContentsAt(index, TabCloseTypes::CLOSE_USER_GESTURE |
-                                         TabCloseTypes::CLOSE_CREATE_HISTORICAL_TAB);
-  }
 }
 
 - (void)showDevTools {

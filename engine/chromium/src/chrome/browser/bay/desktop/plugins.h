@@ -4,14 +4,13 @@
 // manifest and a script, copied into <user data>/BayPlugins. bay-plugins
 // (crates/core/bay-plugins) checks the manifest, copies and lists the
 // folders, and decides which files a plugin's sandbox may read; the Mac's
-// glue is packages/chromium/macos/PluginsModule.swift.
+// sandbox is packages/chromium/macos/PluginPage.swift.
 //
 // Each plugin runs in a frame of the coordinator's document at
 // chrome-untrusted://bay-plugin/<id>/__bay/host.html, which BayPluginUI serves
 // from the plugin's own folder under bay-plugins' content security policy: a
 // sandboxed, unique origin with no network of its own, in a renderer process
-// apart from Bay's. The frame and the app talk by postMessage
-// (packages/chromium/src/pluginSandbox.web.ts).
+// apart from Bay's. The frame and the app talk by postMessage.
 
 #ifndef CHROME_BROWSER_BAY_DESKTOP_PLUGINS_H_
 #define CHROME_BROWSER_BAY_DESKTOP_PLUGINS_H_

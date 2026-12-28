@@ -2,7 +2,6 @@
 #include "chrome/browser/bay/desktop/browser_window.h"
 
 #include "chrome/browser/bay/gpui/gpui_hooks.h"
-#include "chrome/browser/bay/desktop/window_registry.h"
 #include "content/public/browser/keyboard_event_processing_result.h"
 #include "url/gurl.h"
 
@@ -25,16 +24,10 @@ bool BayBrowserWindow::HandleKeyboardEvent(
   return false;
 }
 void BayBrowserWindow::Show() {
-  if (gpui::HoldShow(browser(), /*focus=*/true))
-    return;
-  if (!WindowRegistry::Get().AbsorbOnShow(browser()))
-    WebUIBrowserWindow::Show();
+  gpui::HoldShow(browser(), /*focus=*/true);
 }
 void BayBrowserWindow::ShowInactive() {
-  if (gpui::HoldShow(browser(), /*focus=*/false))
-    return;
-  if (!WindowRegistry::Get().AbsorbOnShow(browser()))
-    WebUIBrowserWindow::ShowInactive();
+  gpui::HoldShow(browser(), /*focus=*/false);
 }
 
 }  // namespace bay

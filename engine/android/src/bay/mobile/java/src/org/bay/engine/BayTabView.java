@@ -77,10 +77,6 @@ final class BayTabView extends FrameLayout {
         delegate.mAutofillProvider = mAutofillProvider;
     }
 
-    ContentView getContentView() {
-        return mContentView;
-    }
-
     /** Puts this tab's page on the window's compositor, taking the surface from the tab that had it. */
     void showPage() {
         if (mRenderView != null) return;

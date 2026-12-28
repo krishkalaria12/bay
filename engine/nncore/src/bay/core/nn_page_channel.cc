@@ -8,9 +8,9 @@
 #include "base/no_destructor.h"
 #include "base/strings/strcat.h"
 #include "base/strings/string_number_conversions.h"
-#include "base/strings/string_util.h"
 #include "base/task/bind_post_task.h"
 #include "base/task/single_thread_task_runner.h"
+#include "bay/core/nn_boost_host.h"
 #include "bay/core/nn_tab_events.h"
 #include "bay/filter/nn_request_filter.h"
 #include "content/public/browser/navigation_controller.h"
@@ -49,21 +49,6 @@ constexpr char kResumeBoostStyle[] = R"({"pauseForRepair":false})";
 std::vector<Boost>& BoostList() {
   static base::NoDestructor<std::vector<Boost>> boosts;
   return *boosts;
-}
-
-// As the renderer names a document's site (nn_content_renderer_client.cc › BoostHost).
-std::string BoostHost(const GURL& url) {
-  if (!url.SchemeIsHTTPOrHTTPS()) {
-    return std::string();
-  }
-  std::string host = base::ToLowerASCII(url.host());
-  if (base::EndsWith(host, ".")) {
-    host.pop_back();
-  }
-  if (base::StartsWith(host, "www.")) {
-    host = host.substr(4);
-  }
-  return host;
 }
 
 // Every tab's WebContents (and any other with a renderer view).

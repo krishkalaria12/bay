@@ -41,10 +41,6 @@
 #if BUILDFLAG(IS_WIN)
 #include "chrome/browser/bay/desktop/frame_win.h"
 #endif
-#if BUILDFLAG(IS_LINUX)
-#include "base/nix/xdg_util.h"
-#include "chrome/browser/ui/browser_init_state.h"
-#endif
 
 namespace bay {
 bool IsUtilityWindowKind(const std::string& kind) {
@@ -512,10 +508,6 @@ void WindowRegistry::LoadProfile(const std::string& name,
     std::move(done).Run(nullptr);
     return;
   }
-  if (auto* loaded = manager->GetProfileByPath(*path)) {
-    std::move(done).Run(loaded);
-    return;
-  }
   manager->CreateProfileAsync(*path, std::move(done));
 }
 
@@ -705,55 +697,6 @@ bool WindowRegistry::IsAbsorbed(BrowserWindowInterface* browser) const {
   auto it = entries_.find(browser);
   return it != entries_.end() && it->second->absorbed;
 }
-bool WindowRegistry::AbsorbOnShow(BrowserWindowInterface* browser) {
-  if (!IsAbsorbed(browser))
-    return false;
-  // Chrome adds the window's tabs before showing it. Move them once the
-  // caller's stack, which may still use the window, has unwound.
-  base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
-      FROM_HERE, base::BindOnce(&WindowRegistry::MoveIntoBayWindow,
-                                base::Unretained(this), browser->GetWeakPtr()));
-  return true;
-}
-void WindowRegistry::MoveIntoBayWindow(
-    base::WeakPtr<BrowserWindowInterface> source) {
-  if (!source)
-    return;
-  // The coordinator owns every tab: the pages go to it, for a regular browser
-  // window.
-  BrowserWindowInterface* target = MostRecentBayWindow(source.get());
-#if BUILDFLAG(IS_LINUX)
-  // The absorbed window is never shown. Its launch token activates the Bay
-  // window that receives its pages, so the desktop lets that window take focus.
-  if (target) {
-    const auto& token =
-        BrowserInitState::From(source.get())->create_params().startup_id;
-    if (!token.empty())
-      base::nix::SetActivationToken(token);
-  }
-#endif
-  if (source)
-    source->GetWindow()->Close();
-}
-BrowserWindowInterface* WindowRegistry::MostRecentBayWindow(
-    BrowserWindowInterface* except) const {
-  BrowserWindowInterface* target = nullptr;
-  GlobalBrowserCollection::GetInstance()->ForEach(
-      [&](BrowserWindowInterface* browser) {
-        auto it = entries_.find(browser);
-        if (browser == except || it == entries_.end() || it->second->absorbed ||
-            browser->IsDeleteScheduled())
-          return true;
-        const auto* kind = it->second->options.FindString("kind");
-        if (it->second->id.empty() || !kind || *kind != "browser" ||
-            browser->GetProfile()->IsOffTheRecord())
-          return true;
-        target = browser;
-        return false;
-      },
-      BrowserCollection::Order::kActivation);
-  return target;
-}
 void WindowRegistry::PageInserted(BrowserWindowInterface* browser,
                                   content::WebContents* contents,
                                   bool foreground) {
@@ -768,7 +711,7 @@ void WindowRegistry::TakeLaunchPage(
     base::WeakPtr<BrowserWindowInterface> browser,
     base::WeakPtr<content::WebContents> contents,
     bool foreground) {
-  // An absorbed window's pages move with the window (MoveIntoBayWindow).
+  // GPUI takes an absorbed window's pages when Chrome shows it (HoldShow).
   if (!browser || !contents || IsAbsorbed(browser.get()) ||
       TabBroker::Get().Tracks(contents.get()) ||
       TabBroker::IsOpenedByPage(contents.get()))

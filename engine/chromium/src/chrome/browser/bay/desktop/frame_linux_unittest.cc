@@ -115,7 +115,6 @@ TEST_F(FrameLinuxTest, DrawsNoSystemFrame) {
   EXPECT_EQ(frame()->restore_button(), nullptr);
   EXPECT_EQ(frame()->close_button(), nullptr);
   EXPECT_FALSE(frame()->ShouldDrawRestoredFrameShadow());
-  EXPECT_EQ(frame()->GetInputInsets(), gfx::Insets(4));
   ExpectInsets(gfx::Insets(4));
 }
 

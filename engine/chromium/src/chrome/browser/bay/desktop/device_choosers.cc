@@ -1,6 +1,7 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/device_choosers.h"
 
+#include <memory>
 #include <utility>
 
 #include "bay/core/nn_device_choosers.h"
@@ -28,8 +29,8 @@ bool HandleChooser(content::RenderFrameHost* owner,
   // A window Chrome made itself keeps Chrome's chooser.
   if (!WindowRegistry::Get().HoldsTab(contents) || !controller || !*controller)
     return false;
-  const int id = DeviceChoosers::Adopt(std::move(*controller), contents);
-  *close_closure = base::BindOnce(&DeviceChoosers::CloseFromChrome, id);
+  const int id = nncore::choosers::Adopt(std::move(*controller), contents);
+  *close_closure = base::BindOnce(&nncore::choosers::CloseFromChrome, id);
   return true;
 }
 
@@ -46,38 +47,6 @@ void DeviceChoosers::Start(Sink sink) {
       },
       std::move(sink)));
   g_bay_device_chooser = &HandleChooser;
-}
-
-// static
-int DeviceChoosers::Adopt(
-    std::unique_ptr<permissions::ChooserController> controller,
-    content::WebContents* contents) {
-  return nncore::choosers::Adopt(std::move(controller), contents);
-}
-
-// static
-void DeviceChoosers::CloseFromChrome(int id) {
-  nncore::choosers::CloseFromChrome(id);
-}
-
-// static
-void DeviceChoosers::Select(int id, int index) {
-  nncore::choosers::Select(id, index);
-}
-
-// static
-void DeviceChoosers::Cancel(int id) {
-  nncore::choosers::Cancel(id);
-}
-
-// static
-void DeviceChoosers::Refresh(int id) {
-  nncore::choosers::Refresh(id);
-}
-
-// static
-void DeviceChoosers::OpenSettings(int id) {
-  nncore::choosers::OpenSettings(id);
 }
 
 }  // namespace bay

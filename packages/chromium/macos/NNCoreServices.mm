@@ -223,13 +223,13 @@ NSMutableDictionary<NSString *, NSString *> *DownloadProfiles() {
 
 // MARK: Browsing data
 
-+ (void)clearBrowsingData:(NSString *)profile types:(NSArray<NSString *> *)types since:(double)sinceMs completion:(void (^)(void))completion {
++ (void)clearBrowsingData:(NSString *)profile types:(NSArray<NSString *> *)types since:(double)sinceMs completion:(void (^)(NSArray<NSString *> *failed))completion {
   NNCoreProfile *p = nncore_host::LoadedProfile(profile);
-  if ([p respondsToSelector:@selector(clearBrowsingData:since:completion:)]) {
-    [p clearBrowsingData:types since:[NSDate dateWithTimeIntervalSince1970:sinceMs / 1000] completion:completion];
+  if ([p respondsToSelector:@selector(clearBrowsingData:since:whenDone:)]) {
+    [p clearBrowsingData:types since:[NSDate dateWithTimeIntervalSince1970:sinceMs / 1000] whenDone:completion];
     return;
   }
-  completion();
+  completion(types);
 }
 
 @end

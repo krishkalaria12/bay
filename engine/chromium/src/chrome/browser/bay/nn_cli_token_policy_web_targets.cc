@@ -197,10 +197,5 @@ bool IsWebHost(content::DevToolsAgentHost* host) {
   return false;
 }
 
-bool IsWebTarget(const std::string* target_id) {
-  return target_id &&
-         IsWebHost(content::DevToolsAgentHost::GetForId(*target_id).get());
-}
-
 }
 }

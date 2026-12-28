@@ -146,18 +146,6 @@ NSArray<NSDictionary*>* TestChooserEvents() {
   return [TestEvents() copy];
 }
 
-void SelectDevice(int chooser_id, int index) {
-  choosers::Select(chooser_id, index);
-}
-
-void CancelDeviceChooser(int chooser_id) {
-  choosers::Cancel(chooser_id);
-}
-
-void RefreshDeviceChooser(int chooser_id) {
-  choosers::Refresh(chooser_id);
-}
-
 // Bluetooth's privacy settings; a test run records them rather than opening them.
 void OpenDeviceChooserSettings(int chooser_id) {
   if (!choosers::OffersSettings(chooser_id)) {

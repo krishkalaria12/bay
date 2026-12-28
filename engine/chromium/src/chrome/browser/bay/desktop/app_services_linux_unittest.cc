@@ -9,6 +9,7 @@
 #include "base/dcheck_is_on.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
+#include "base/scoped_environment_variable_override.h"
 #include "base/test/bind.h"
 #include "base/test/test_future.h"
 #include "chrome/browser/ui/browser_window/test/mock_browser_window_interface.h"
@@ -112,6 +113,9 @@ class AppServicesLinuxTest
 
   testing::NiceMock<AppWindow> window_;
   base::WeakPtrFactory<BrowserWindowInterface> window_weak_factory_{&window_};
+  // The developer's own test instance must not show in the snapshot.
+  base::ScopedEnvironmentVariableOverride background_{"BAY_BACKGROUND"};
+  base::ScopedEnvironmentVariableOverride data_dir_{"BAY_DATA_DIR"};
   std::unique_ptr<AppServicesLinux> app_;
   AppServicesLinux::SystemInfoReply system_reply_;
   std::vector<GURL> opened_;

@@ -284,18 +284,17 @@ void ContentBlocker::Rebuild(bool use_cache, Rebuilt done) {
   std::string ids = TextFrom(bay_lists_selected_ids(lists_));
   std::string lists = TextFrom(bay_lists_selected(lists_));
   // Copies bundled lists in when none is on disk yet. They count as fetched
-  // long ago, so they update soon. Answers those still gone.
+  // long ago, so they update soon. Answers those still gone. Bound before the
+  // reply, which moves |ids|: Windows builds arguments from the last one.
+  auto seed = base::BindOnce(
+      [](base::FilePath directory, base::FilePath resources, std::string ids) {
+        return StringsFrom(bay_lists_seed(
+            Utf8(directory).c_str(),
+            Utf8(resources.AppendASCII("FilterLists")).c_str(), ids.c_str()));
+      },
+      directory_, resources_, ids);
   work_->PostTaskAndReplyWithResult(
-      FROM_HERE,
-      base::BindOnce(
-          [](base::FilePath directory, base::FilePath resources,
-             std::string ids) {
-            return StringsFrom(bay_lists_seed(
-                Utf8(directory).c_str(),
-                Utf8(resources.AppendASCII("FilterLists")).c_str(),
-                ids.c_str()));
-          },
-          directory_, resources_, ids),
+      FROM_HERE, std::move(seed),
       base::BindOnce(&ContentBlocker::Seeded, base::Unretained(this),
                      generation, std::move(ids), std::move(lists), use_cache,
                      std::move(done)));

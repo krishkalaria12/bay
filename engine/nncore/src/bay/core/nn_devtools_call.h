@@ -19,7 +19,7 @@ class WebContents;
 namespace nncore {
 
 // Sends {id, method, params} to the tab's DevTools agent (its page target) through a client
-// of NNCore's own, attached on the first call and detached when the tab goes. `reply` gets
+// of NNCore's own, attached for a call and detached once none is waiting. `reply` gets
 // the matching reply's result, or its error message; always asynchronously. With a timeout,
 // a call not answered by then gets the error "timed out" and is forgotten (a late reply is
 // dropped), so a hung page doesn't keep the client attached.

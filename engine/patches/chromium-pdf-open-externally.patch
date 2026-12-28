@@ -10,6 +10,16 @@ index 8d0475c1f..babdb665f 100644
      "//chrome/browser/extensions",
      "//chrome/browser/glic",
      "//chrome/browser/pdf",
+@@ -42,6 +43,9 @@ source_set("pdf_viewer_private") {
+       "//chrome/browser/ui/save_to_drive",
+     ]
+   }
++  if (is_win) {
++    deps += [ "//ui/base" ]
++  }
+ }
+ 
+ source_set("browser_tests") {
 diff --git a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc b/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
 index e8db1bc26..68f867dfb 100644
 --- a/chrome/browser/extensions/api/pdf_viewer_private/pdf_viewer_private_api.cc
@@ -38,7 +48,18 @@ index e8db1bc26..68f867dfb 100644
  #include "chrome/browser/profiles/profile.h"
  #include "chrome/browser/ui/user_education/browser_user_education_interface.h"
  #include "chrome/common/chrome_features.h"
-@@ -64,6 +72,7 @@ namespace SetPdfPluginAttributes =
+@@ -50,6 +58,10 @@
+ #include "extensions/common/error_utils.h"
+ #endif  // BUILDFLAG(ENABLE_PDF_SAVE_TO_DRIVE)
+ 
++#if BUILDFLAG(IS_WIN)
++#include "ui/base/win/shell.h"
++#endif
++
+ namespace extensions {
+ 
+ namespace {
+@@ -64,6 +76,7 @@ namespace SetPdfPluginAttributes =
      api::pdf_viewer_private::SetPdfPluginAttributes;
  
  namespace SetPdfDocumentTitle = api::pdf_viewer_private::SetPdfDocumentTitle;
@@ -46,7 +67,7 @@ index e8db1bc26..68f867dfb 100644
  
  // Check if the current URL is allowed based on a list of allowlisted domains.
  bool IsUrlAllowedToEmbedLocalFiles(const GURL& current_url,
-@@ -389,4 +398,97 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
+@@ -389,4 +402,129 @@ ExtensionFunction::ResponseAction PdfViewerPrivateGlicSummarizeFunction::Run() {
    return RespondNow(NoArguments());
  }
  
@@ -93,11 +114,23 @@ index e8db1bc26..68f867dfb 100644
 +  if (!process.IsValid()) {
 +    return false;
 +  }
-+  // `open` hands the file to Launch Services and exits at once; this reaps it.
-+  base::EnsureProcessTerminated(std::move(process));
-+  return true;
++  // `open` hands the file to Launch Services and exits: with an error when
++  // that fails.
++  int exit_code = 0;
++  if (!process.WaitForExitWithTimeout(base::Seconds(30), &exit_code)) {
++    base::EnsureProcessTerminated(std::move(process));
++    return false;
++  }
++  return exit_code == 0;
 +}
-+#endif  // BUILDFLAG(IS_MAC)
++#elif BUILDFLAG(IS_WIN)
++bool OpenDocumentInDefaultApp(std::string file_name,
++                              std::vector<uint8_t> data) {
++  base::FilePath path =
++      WriteDocumentForOpening(std::move(file_name), std::move(data));
++  return !path.empty() && ui::win::OpenFileViaShell(path);
++}
++#endif
 +
 +}  // namespace
 +
@@ -115,10 +148,24 @@ index e8db1bc26..68f867dfb 100644
 +
 +#if BUILDFLAG(IS_MAC)
 +  base::ThreadPool::PostTaskAndReplyWithResult(
-+      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
++      FROM_HERE,
++      {base::MayBlock(), base::WithBaseSyncPrimitives(),
++       base::TaskPriority::USER_VISIBLE},
 +      base::BindOnce(&OpenDocumentInPreview, std::move(params->file_name),
 +                     std::move(params->data)),
 +      base::BindOnce(&PdfViewerPrivateOpenExternallyFunction::OnOpened, this));
++#elif BUILDFLAG(IS_WIN)
++  // The shell may need a COM apartment, as platform_util::OpenItem() says.
++  base::ThreadPool::CreateCOMSTATaskRunner(
++      {base::MayBlock(), base::TaskPriority::USER_BLOCKING,
++       base::TaskShutdownBehavior::CONTINUE_ON_SHUTDOWN})
++      ->PostTaskAndReplyWithResult(
++          FROM_HERE,
++          base::BindOnce(&OpenDocumentInDefaultApp,
++                         std::move(params->file_name),
++                         std::move(params->data)),
++          base::BindOnce(&PdfViewerPrivateOpenExternallyFunction::OnOpened,
++                         this));
 +#else
 +  base::ThreadPool::PostTaskAndReplyWithResult(
 +      FROM_HERE, {base::MayBlock(), base::TaskPriority::USER_VISIBLE},
@@ -127,15 +174,21 @@ index e8db1bc26..68f867dfb 100644
 +      base::BindOnce(
 +          [](scoped_refptr<PdfViewerPrivateOpenExternallyFunction> function,
 +             Profile* profile, const base::FilePath& path) {
-+            if (!path.empty()) {
-+              platform_util::OpenItem(profile, path, platform_util::OPEN_FILE,
-+                                      platform_util::OpenOperationCallback());
++            if (path.empty()) {
++              function->OnOpened(false);
++              return;
 +            }
-+            function->OnOpened(!path.empty());
++            platform_util::OpenItem(
++                profile, path, platform_util::OPEN_FILE,
++                base::BindOnce([](platform_util::OpenOperationResult result) {
++                  return result == platform_util::OPEN_SUCCEEDED;
++                }).Then(base::BindOnce(&PdfViewerPrivateOpenExternallyFunction::
++                                           OnOpened,
++                                       function)));
 +          },
 +          scoped_refptr<PdfViewerPrivateOpenExternallyFunction>(this),
 +          Profile::FromBrowserContext(browser_context())));
-+#endif  // BUILDFLAG(IS_MAC)
++#endif
 +  return RespondLater();
 +}
 +

@@ -8,10 +8,10 @@
 #include "base/base64.h"
 #include "base/containers/span.h"
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/strings/strcat.h"
 #include "base/strings/utf_string_conversions.h"
 #include "build/build_config.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "third_party/skia/include/core/SkBitmap.h"
 #include "ui/base/clipboard/clipboard.h"
 #include "ui/base/clipboard/clipboard_format_type.h"
@@ -25,20 +25,8 @@
 namespace bay {
 namespace {
 
-std::string Success(base::Value value) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-
-std::string InvalidArguments() {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue()
-                     .Set("code", "invalid_args")
-                     .Set("message", "Invalid native method arguments")))
-      .value_or("{}");
-}
+using wire::InvalidArguments;
+using wire::Success;
 
 }  // namespace
 

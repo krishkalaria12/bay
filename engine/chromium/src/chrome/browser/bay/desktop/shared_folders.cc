@@ -11,7 +11,6 @@
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
 #include "base/functional/bind.h"
-#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
@@ -19,6 +18,8 @@
 #include "base/task/bind_post_task.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
+#include "chrome/browser/bay/desktop/grants_file.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/common/chrome_paths.h"
 
 namespace bay {
@@ -27,17 +28,8 @@ namespace {
 constexpr char kGrantsFile[] = "BaySharedFolders.json";
 constexpr size_t kMaxGrants = 64;
 
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 
 base::FilePath GrantsPath() {
   base::FilePath dir;
@@ -57,43 +49,45 @@ class Grants {
 
   bool Has(const base::FilePath& folder) {
     base::AutoLock hold(lock_);
-    Load();
-    return paths_.contains(folder.AsUTF8Unsafe());
+    return Load() && paths_.contains(folder.AsUTF8Unsafe());
   }
 
   bool Add(const base::FilePath& folder) {
     base::AutoLock hold(lock_);
-    Load();
-    if (!paths_.contains(folder.AsUTF8Unsafe()) &&
-        paths_.size() >= kMaxGrants) {
+    const std::string path = folder.AsUTF8Unsafe();
+    if (!Load() || (!paths_.contains(path) && paths_.size() >= kMaxGrants)) {
       return false;
     }
-    paths_.insert(folder.AsUTF8Unsafe());
-    return Save();
+    const bool added = paths_.insert(path).second;
+    if (Save()) {
+      return true;
+    }
+    if (added) {
+      paths_.erase(path);
+    }
+    return false;
   }
 
  private:
-  void Load() {
+  // False while the saved grants can't be read: nothing is saved over them.
+  bool Load() {
     if (loaded_) {
-      return;
+      return true;
+    }
+    const base::FilePath path = GrantsPath();
+    const auto saved = path.empty() ? std::nullopt : ReadGrantsFile(path);
+    if (!saved) {
+      return false;
     }
     loaded_ = true;
-    std::string text;
-    const base::FilePath path = GrantsPath();
-    if (path.empty() ||
-        !base::ReadFileToStringWithMaxSize(path, &text, 1 << 20)) {
-      return;
-    }
-    std::optional<base::Value> parsed =
-        base::JSONReader::Read(text, base::JSON_PARSE_RFC);
-    const base::ListValue* folders = parsed && parsed->is_dict()
-                                         ? parsed->GetDict().FindList("folders")
-                                         : nullptr;
-    for (const base::Value& folder : folders ? *folders : empty_) {
-      if (folder.is_string() && paths_.size() < kMaxGrants) {
-        paths_.insert(folder.GetString());
+    if (const base::ListValue* folders = saved->FindList("folders")) {
+      for (const base::Value& folder : *folders) {
+        if (folder.is_string() && paths_.size() < kMaxGrants) {
+          paths_.insert(folder.GetString());
+        }
       }
     }
+    return true;
   }
 
   bool Save() {
@@ -112,7 +106,6 @@ class Grants {
   base::Lock lock_;
   std::set<std::string> paths_;
   bool loaded_ = false;
-  const base::ListValue empty_;
 };
 
 base::FilePath FolderArg(const base::ListValue& args, size_t index) {
@@ -129,18 +122,24 @@ class SharedFolders::Watchers {
   explicit Watchers(base::RepeatingCallback<void(const std::string&)> changed)
       : changed_(std::move(changed)) {}
 
-  void Set(base::FilePath folder, bool on) {
+  // Whether the folder is watched now, or isn't as asked.
+  bool Set(base::FilePath folder, bool on) {
     const std::string key = folder.AsUTF8Unsafe();
     watchers_.erase(key);
-    if (!on || !SharedFolders::Granted(folder)) {
-      return;
+    if (!on) {
+      return true;
+    }
+    if (!SharedFolders::Granted(folder)) {
+      return false;
     }
     auto watcher = std::make_unique<base::FilePathWatcher>();
-    if (watcher->Watch(folder, base::FilePathWatcher::Type::kNonRecursive,
-                       base::BindRepeating(&Watchers::Changed,
-                                           base::Unretained(this), key))) {
-      watchers_[key] = std::move(watcher);
+    if (!watcher->Watch(folder, base::FilePathWatcher::Type::kNonRecursive,
+                        base::BindRepeating(&Watchers::Changed,
+                                            base::Unretained(this), key))) {
+      return false;
     }
+    watchers_[key] = std::move(watcher);
+    return true;
   }
 
  private:
@@ -199,8 +198,15 @@ bool SharedFolders::Dispatch(const std::string& module,
     return true;
   }
   const bool on = args.size() > 1 && args[1].is_bool() && args[1].GetBool();
-  watchers_.AsyncCall(&Watchers::Set).WithArgs(FolderArg(args, 0), on);
-  std::move(response).Run(Success());
+  watchers_.AsyncCall(&Watchers::Set)
+      .WithArgs(FolderArg(args, 0), on)
+      .Then(base::BindOnce(
+          [](Response reply, bool done) {
+            std::move(reply).Run(
+                done ? Success()
+                     : Failure("watch_failed", "This folder can’t be watched"));
+          },
+          std::move(response)));
   return true;
 }
 

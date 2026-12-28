@@ -3,6 +3,11 @@ import("//build/config/features.gni")
 import("//build/config/ui.gni")
 import("//testing/test.gni")
 
+source_set("wire") {
+  sources = [ "wire.h" ]
+  public_deps = [ "//base" ]
+}
+
 source_set("headers") {
   sources = [
     "browser_window.h",
@@ -17,6 +22,7 @@ source_set("headers") {
     ]
   }
   public_deps = [
+    ":wire",
     "//base",
     "//bay/core:shell_menu_types",
     "//chrome/browser/ui/webui_browser",
@@ -170,6 +176,7 @@ source_set("impl") {
       "content_blocker.h",
       "content_blocker_rules.cc",
       "content_blocker_rules.h",
+      "grants_file.h",
       "local_files.cc",
       "local_files.h",
       "shell_menu_keys.cc",
@@ -226,12 +233,9 @@ source_set("impl") {
       ":default_browser",
       ":shell_clipboard",
       ":window_button_layout_linux",
-      "//components/input",
       "//components/os_crypt/async/browser",
       "//components/os_crypt/async/common",
-      "//ui/base",
       "//ui/content_accelerators",
-      "//ui/events",
     ]
   }
   if (is_win) {
@@ -407,6 +411,7 @@ if (is_win || is_linux) {
       "shell_accessibility.h",
     ]
     deps = [
+      ":wire",
       "//ui/color:color_provider_key",
       "//ui/gfx/animation",
     ]
@@ -459,6 +464,7 @@ if (is_win || is_linux) {
       "shell_clipboard.h",
     ]
     deps = [
+      ":wire",
       "//base",
       "//skia",
       "//ui/base/clipboard",
@@ -627,13 +633,18 @@ if (is_linux) {
 if (is_win || is_linux) {
   test("local_files_unittests") {
     sources = [
+      "grants_file.h",
       "local_files.cc",
       "local_files.h",
       "local_files_unittest.cc",
+      "shared_folders.cc",
+      "shared_folders.h",
+      "shared_folders_unittest.cc",
     ]
     deps = [
       "//base",
       "//base/test:run_all_unittests",
+      "//base/test:test_support",
       "//chrome/common:constants",
       "//net",
       "//testing/gtest",
@@ -761,6 +772,7 @@ if (is_linux) {
       "//base",
       "//base/test:test_support",
       "//bay/core:engine_api",
+      "//bay/core:portable",
       "//chrome/browser:platform_util_internal",
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/lifetime",
@@ -807,6 +819,7 @@ if (is_win) {
       ":impl",
       ":headers",
       "//base/test:test_support",
+      "//bay/core:portable",
       "//chrome/browser/content_settings:content_settings_factory",
       "//chrome/browser/media/webrtc",
       "//chrome/browser/ui:test_support",

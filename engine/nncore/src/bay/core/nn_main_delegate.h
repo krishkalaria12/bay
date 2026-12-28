@@ -31,12 +31,12 @@ class NNMainDelegate : public ChromeMainDelegate {
 #if BUILDFLAG(IS_MAC)
   // Recheck the host profile gate after Chrome applies chrome://flags.
   std::optional<int> PostEarlyInitialization(InvokedIn invoked_in) override;
+  void CreateThreadPool(std::string_view name) override;
 #endif
   void PreSandboxStartup() override;
 #if BUILDFLAG(IS_WIN)
   void SandboxInitialized(const std::string& process_type) override;
 #endif
-  void CreateThreadPool(std::string_view name) override;
   content::ContentBrowserClient* CreateContentBrowserClient() override;
   content::ContentRendererClient* CreateContentRendererClient() override;
   // Chrome's strings say Bay (nn_strings.h). A CEF-added virtual: after CEF, a

@@ -5,7 +5,6 @@
 
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -13,6 +12,7 @@
 #include "base/task/thread_pool.h"
 #include "build/build_config.h"
 #include "chrome/browser/bay/desktop/shell_clipboard.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/platform_util.h"
 
 #if BUILDFLAG(IS_WIN)
@@ -27,17 +27,8 @@
 
 namespace bay {
 namespace {
-std::string Success(base::Value value) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 scoped_refptr<base::SequencedTaskRunner> DiskRunner() {
   static base::NoDestructor<scoped_refptr<base::SequencedTaskRunner>> runner(
       base::ThreadPool::CreateSequencedTaskRunner(
@@ -209,16 +200,12 @@ bool ShellFiles::Dispatch(const std::string& module,
         base::BindOnce(&ShellFiles::CopyToClipboard, weak_factory_.GetWeakPtr(),
                        request, path));
   } else {
-#if BUILDFLAG(IS_LINUX)
     // DownloadsPanel opens the downloads directory with openFile(). Resolve
     // type off UI and let OpenItem verify it again when submitting the request.
     DiskRunner()->PostTaskAndReplyWithResult(
         FROM_HERE, base::BindOnce(&ShellFiles::Classify, path),
         base::BindOnce(&ShellFiles::Open, weak_factory_.GetWeakPtr(), request,
                        path));
-#else
-    Open(request, std::move(path), ItemType::kFile);
-#endif
   }
   return true;
 }
@@ -234,8 +221,12 @@ ShellFiles::ItemType ShellFiles::Classify(const base::FilePath& path) {
     return ItemType::kFile;
   if (S_ISDIR(info.st_mode))
     return ItemType::kDirectory;
-#endif
   return ItemType::kUnavailable;
+#else
+  if (base::DirectoryExists(path))
+    return ItemType::kDirectory;
+  return base::PathExists(path) ? ItemType::kFile : ItemType::kUnavailable;
+#endif
 }
 void ShellFiles::Open(uint64_t request, base::FilePath path, ItemType type) {
   DCHECK_CALLED_ON_VALID_SEQUENCE(sequence_checker_);

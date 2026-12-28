@@ -521,8 +521,8 @@ fn dispatch_history_clear(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut A
     };
     let (tx, rx) = futures::channel::oneshot::channel();
     request.start(|profile, types, since| {
-        bay_platform::privacy::clear_browsing_data(profile, types, since, move |ok| {
-            let _ = tx.send(ok);
+        bay_platform::privacy::clear_browsing_data(profile, types, since, move |failed| {
+            let _ = tx.send(failed.is_empty());
         });
     });
     cx.spawn(async move |cx| {
@@ -1023,8 +1023,8 @@ fn dispatch_sites(ctx: DispatchContext, shell: Entity<Shell>, cx: &mut App) {
             let since = ctx.params.get("sinceMs").and_then(Value::as_f64);
             let refs: Vec<&str> = types.iter().map(String::as_str).collect();
             let (tx, rx) = futures::channel::oneshot::channel::<bool>();
-            bay_platform::privacy::clear_browsing_data(&profile, &refs, since, move |ok| {
-                let _ = tx.send(ok);
+            bay_platform::privacy::clear_browsing_data(&profile, &refs, since, move |failed| {
+                let _ = tx.send(failed.is_empty());
             });
             cx.spawn(async move |cx| {
                 let ok = rx.await.unwrap_or(false);

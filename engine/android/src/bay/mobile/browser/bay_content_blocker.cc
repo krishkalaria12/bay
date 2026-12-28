@@ -531,6 +531,7 @@ std::string BayContentBlocker::CleanUrl(const std::string& url) {
 
 // static
 std::string BayContentBlocker::CosmeticCss(const std::string& page_url,
+                                           const std::string& top_url,
                                            const std::string& classes_json,
                                            const std::string& ids_json,
                                            bool site_rules) {
@@ -542,7 +543,7 @@ std::string BayContentBlocker::CosmeticCss(const std::string& page_url,
       selectors.push_back(selector.GetString());
     }
   };
-  for (const std::shared_ptr<Engine>& engine : EnginesFor(page_url.c_str(), page_url.c_str())) {
+  for (const std::shared_ptr<Engine>& engine : EnginesFor(top_url.c_str(), page_url.c_str())) {
     char* page_json = bay_blocker_cosmetic(engine->blocker, page_url.c_str());
     std::optional<base::Value> page = base::JSONReader::Read(page_json ? page_json : "{}", base::JSON_PARSE_RFC);
     bay_string_free(page_json);

@@ -882,12 +882,7 @@ void WindowHost::QuitCancelled() {
   // A close of ours the quit overtook (Chrome's close manager took its Browsers' beforeunload
   // over): it ends with the quit, the window as it was.
   if (close_state_ == CloseState::kAsking) {
-    close_state_ = CloseState::kOpen;
-    asking_ = nullptr;
-    ++close_attempt_;
-    for (Browser* browser : browsers()) {
-      UnloadController::From(browser)->ResetBeforeUnloadForShutdown();
-    }
+    return CancelClose();
   }
   NotifyCloseCancelled();
 }
@@ -1234,8 +1229,6 @@ void TabBridge::ReportWillClose() {
 namespace {
 const char* TerminationName(base::TerminationStatus status) {
   switch (status) {
-    case base::TERMINATION_STATUS_NORMAL_TERMINATION:
-      return "normal";
     case base::TERMINATION_STATUS_ABNORMAL_TERMINATION:
       return "abnormal";
     case base::TERMINATION_STATUS_PROCESS_WAS_KILLED:

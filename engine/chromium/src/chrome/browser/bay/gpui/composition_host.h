@@ -59,16 +59,6 @@ class CompositionHost final : public views::ViewObserver {
   CompositionHost(const CompositionHost&) = delete;
   CompositionHost& operator=(const CompositionHost&) = delete;
 
-  // Synchronous copy and upload. Complete placements and GPUI texture commit
-  // together in one UI task. When Chrome composites in software (no usable
-  // GPU), the frame is drawn as a bitmap instead of a GPU texture.
-  // Backpressure leaves the last accepted scene intact. Retry with a fresh
-  // complete frame once Chromium has released an older resource.
-  // Accepted means the compositor layer accepted the resource, not that the
-  // frame was presented or acknowledged by vsync. This also applies to the
-  // reserved submission below.
-  SubmitResult SubmitFrame(const nncore_gpui_frame& frame);
-
   // Reserve BEFORE any GPUI paint/cache replay. Ready grants exactly one
   // matching submit; Deferred means capacity will produce a queued wakeup.
   // Unavailable requires adapter teardown, not a resource-ready retry loop.
@@ -76,6 +66,11 @@ class CompositionHost final : public views::ViewObserver {
   // Cancel an abandoned paint. Bounds changes also cancel the token.
   // Install a frame-ready callback first; an unwired host is Unavailable.
   ReserveResult ReserveFrame(const FrameParams& params);
+  // Synchronous copy and upload. Complete placements and GPUI texture commit
+  // together in one UI task. When Chrome composites in software (no usable
+  // GPU), the frame is drawn as a bitmap instead of a GPU texture.
+  // Accepted means the compositor layer accepted the resource, not that the
+  // frame was presented or acknowledged by vsync.
   ReservedSubmitResult SubmitReservedFrame(uint64_t token,
                                            const nncore_gpui_frame& frame);
   bool CancelReservation(uint64_t token);

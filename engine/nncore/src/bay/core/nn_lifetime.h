@@ -3,7 +3,7 @@
 // Chrome's Mac lifetime runs through its AppController (NSApp.delegate): -[BrowserCrApplication
 // terminate:] asks it to quit, and it holds the keep-alive that outlives the last window. NNCore
 // apps have their own NSApp.delegate, so AppController is never created (+sharedController
-// answers nil; every caller in this tree is nil-safe), terminate: asks NSApp.delegate's
+// answers a stand-in that does nothing), terminate: asks NSApp.delegate's
 // -applicationShouldTerminate:, and NNCore holds the keep-alive itself until the quit can no
 // longer be cancelled.
 

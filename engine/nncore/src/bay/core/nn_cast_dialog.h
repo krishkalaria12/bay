@@ -24,9 +24,6 @@ bool WantsCastDialog(content::WebContents* initiator);
 bool HandleCastDialog(content::WebContents* initiator, media_router::MediaRouterUI* ui);
 // Chrome's Cast dialog for a tab (as its toolbar button).
 bool ShowCastDialog(content::WebContents* contents);
-void StartCasting(int dialog_id, const std::string& sink_id, int cast_mode);
-void StopCasting(int dialog_id, const std::string& route_id);
-void CloseCastDialog(int dialog_id);
 
 // A profile's Cast routes, to the host (HostCastRoutes) now and on every change.
 void WatchCastRoutes(Profile* profile);

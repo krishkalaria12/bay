@@ -321,6 +321,14 @@ typedef NS_ENUM(NSInteger, NNPiPEdge) { NNPiPEdgeNone = 0, NNPiPEdgeLeft = -1, N
 - (void)setControlsVisible:(BOOL)visible animate:(BOOL)animate;
 @end
 
+// Holds the controls, laid out from the top as the overlay is.
+@interface NNPiPControls : NSView
+@end
+
+@implementation NNPiPControls
+- (BOOL)isFlipped { return YES; }
+@end
+
 @interface NNPiPController : NSObject
 @property (nonatomic, readonly) NSWindow *window;
 @property (nonatomic, weak) NNCoreWebView *view;
@@ -353,7 +361,7 @@ typedef NS_ENUM(NSInteger, NNPiPEdge) { NNPiPEdgeNone = 0, NNPiPEdgeLeft = -1, N
     _caption = [[NNPiPCaption alloc] initWithFrame:NSZeroRect];
     _caption.hidden = YES;
     [self addSubview:_caption];
-    _controls = [[NSView alloc] initWithFrame:self.bounds];
+    _controls = [[NNPiPControls alloc] initWithFrame:self.bounds];
     _controls.wantsLayer = YES;
     _controls.alphaValue = 0;
     _controls.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
@@ -922,10 +930,10 @@ void InstallMenuMonitor() {
 
 bool Attach(NNCoreWebView *view, NSString *host, NSString *frameId) {
   for (NSWindow *window in NSApp.windows) {
-    if (!IsChromeVideoPictureInPicture(window)) continue;
     NNPiPController *controller = [NNPiPController forWindow:window];
-    // Chrome reuses its window for successive PiP videos.
+    // Chrome reuses its window for successive PiP videos, at the level Keep Window on Top left it.
     BOOL fresh = !controller;
+    if (fresh ? !IsChromeVideoPictureInPicture(window) : !window.visible) continue;
     if (fresh) controller = [[NNPiPController alloc] initWithWindow:window];
     controller.view = view;
     controller.host = host;

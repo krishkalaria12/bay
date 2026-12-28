@@ -49,8 +49,8 @@ class SuggestionsState : public ProfileState {
     auto request = std::make_unique<Request>(std::move(url), std::move(reply));
     request->timeout.Start(
         FROM_HERE, base::Seconds(3),
-        base::BindOnce(&SuggestionsState::Cancel, weak_.GetWeakPtr(), client,
-                       "suggestion request timed out"));
+        base::BindOnce(&SuggestionsState::TimedOut, weak_.GetWeakPtr(),
+                       client));
     requests_.emplace(client, std::move(request));
     auto* service = TemplateURLServiceFactory::GetForProfile(profile());
     if (!IsBuiltInSuggestionEndpoint(requests_.at(client)->url) && service &&
@@ -81,6 +81,13 @@ class SuggestionsState : public ProfileState {
     weak_.InvalidateWeakPtrs();
     subscription_ = {};
     requests_.clear();
+  }
+
+  void TimedOut(const std::string& client) {
+    if (auto found = requests_.find(client); found != requests_.end())
+      EngineMetrics().Count(found->second->ticket,
+                            &EngineTotals::suggest_failed);
+    Cancel(client, "suggestion request timed out");
   }
 
   void Cancel(const std::string& client, const char* message) {

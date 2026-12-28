@@ -427,15 +427,22 @@ pub fn clear_plan(
     (since, types)
 }
 
-/// What the dialog says when the engine couldn't clear its part: the app's history had gone by then.
-pub fn clear_failed(history: bool, site_data: bool) -> &'static str {
-    match (history, site_data) {
-        (true, true) => {
-            "Bay\u{2019}s history was cleared, but the engine couldn\u{2019}t clear all the selected browsing data. Try again."
-        }
-        (true, false) => {
-            "Bay\u{2019}s history was cleared, but the engine\u{2019}s history couldn\u{2019}t be. Try again."
-        }
-        _ => "Cookies, site data and cached files couldn\u{2019}t be cleared. Try again.",
+/// What the dialog says when the engine couldn't clear these kinds: the app's own history, if picked, had gone by then.
+pub fn clear_failed(history: bool, failed: &[String]) -> String {
+    let kinds: Vec<&str> = failed
+        .iter()
+        .map(|kind| match kind.as_str() {
+            "history" => "the engine\u{2019}s history",
+            "siteData" => "cookies and site data",
+            _ => "cached files",
+        })
+        .collect();
+    let kinds = kinds.join(", ");
+    if history {
+        format!(
+            "Bay\u{2019}s history was cleared, but not everything else. Still there: {kinds}. Try again."
+        )
+    } else {
+        format!("Not everything could be cleared. Still there: {kinds}. Try again.")
     }
 }

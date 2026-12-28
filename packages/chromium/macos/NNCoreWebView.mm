@@ -1046,7 +1046,10 @@ const char kPageReportsKey = 0;
   dispatch_after(dispatch_time(DISPATCH_TIME_NOW, 3 * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
     NNCoreTab *t = weakTab;
     NNCoreStagingView *s = weakStaging;
-    if (t && s && objc_getAssociatedObject(t, kStagingViewKey) == s) [NNCoreWebView unstageTab:t];
+    if (!t || !s || objc_getAssociatedObject(t, kStagingViewKey) != s) return;
+    // A view that took the tab but hasn't been shown yet takes the page now, or it would show nothing later.
+    [[NNCoreTabs viewForTab:t] attachStagedPageIfReady:YES];
+    [NNCoreWebView unstageTab:t];
   });
 }
 
@@ -2522,9 +2525,9 @@ static NSString *const kCoverPlayer = @R"JS(
       return completion(answer);
     }
     // The tab's actual profile, including off-the-record, rather than the service bridge's regular-profile alias.
-    [profile clearBrowsingData:@[@"cache"] since:nil completion:^{
+    [profile clearBrowsingData:@[@"cache"] since:nil whenDone:^(NSArray<NSString *> *failed) {
       NSMutableDictionary *answer = [result mutableCopy];
-      answer[@"cache"] = @YES;
+      answer[@"cache"] = @(failed.count == 0);
       completion(answer);
     }];
   }];

@@ -134,13 +134,36 @@ class IconDownload : public ProfileObserver {
 }  // namespace
 
 bool IsSvgBody(std::string_view body) {
-  const std::string_view start = body.substr(0, 4096);
-  const size_t svg = start.find("<svg");
-  return svg != std::string_view::npos &&
-         base::TrimWhitespaceASCII(start, base::TRIM_LEADING)
-             .starts_with("<") &&
-         start.substr(0, svg).find("<html") == std::string_view::npos &&
-         start.substr(0, svg).find("<HTML") == std::string_view::npos;
+  std::string_view rest = body.substr(0, 4096);
+  if (rest.starts_with("\xEF\xBB\xBF"))
+    rest.remove_prefix(3);
+  // What may come before the root element: declarations, a doctype (with its
+  // own declarations in brackets) and comments.
+  while (true) {
+    rest = base::TrimWhitespaceASCII(rest, base::TRIM_LEADING);
+    std::string_view end;
+    if (rest.starts_with("<!--")) {
+      end = "-->";
+    } else if (rest.starts_with("<?")) {
+      end = "?>";
+    } else if (rest.starts_with("<!")) {
+      const size_t bracket = rest.find_first_of("[>");
+      end = bracket != std::string_view::npos && rest[bracket] == '[' ? "]"
+                                                                      : ">";
+    } else {
+      return rest.starts_with("<svg");
+    }
+    const size_t at = rest.find(end);
+    if (at == std::string_view::npos)
+      return false;
+    rest.remove_prefix(at + end.size());
+    if (end == "]") {
+      rest = base::TrimWhitespaceASCII(rest, base::TRIM_LEADING);
+      if (!rest.starts_with(">"))
+        return false;
+      rest.remove_prefix(1);
+    }
+  }
 }
 
 bool IsIconBody(std::string_view body, std::string_view mime_type) {

@@ -204,6 +204,12 @@ bool NativeMenuBar::AcceleratorPressed(const ui::Accelerator& accelerator) {
 bool NativeMenuBar::tracking() const {
   return runner_ && runner_->IsRunning();
 }
+nncore::ShellMenuActions NativeMenuBar::Actions() const {
+  auto actions = actions_.Run();
+  if (entered_)
+    actions.available = entered_actions_;
+  return actions;
+}
 void NativeMenuBar::UpdateMnemonics() {
   const bool show = !fullscreen_ && (entered_ || alt_down_ || tracking());
   for (auto& entry : entries_) {
@@ -241,6 +247,7 @@ void NativeMenuBar::Enter(std::optional<size_t> submenu) {
     return;
   }
   if (!entered_) {
+    entered_actions_ = actions_.Run().available;
     entered_ = true;
     UpdateVisibility();
     UpdateMnemonics();
@@ -301,7 +308,7 @@ void NativeMenuBar::Open(size_t index, bool keyboard) {
     entry->owned_menu = entry->adapter->CreateMenu();
     entry->menu = entry->owned_menu.get();
   }
-  model_->SetActions(actions_.Run());
+  model_->SetActions(Actions());
   navigation_.Select(index);
   auto& entry = *entries_[index];
   int flags = views::MenuRunner::HAS_MNEMONICS;

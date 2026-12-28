@@ -310,6 +310,38 @@ class RefreshTests(unittest.TestCase):
             self.assertEqual((tree / "d.txt").read_text(), "d\n")
 
 
+class BaseTests(unittest.TestCase):
+    CHANGE = RefreshTests.NEW
+
+    def run_command(self, command, tree, **args):
+        """`command` with one step, a change of a.txt, over the files `tree` holds."""
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            for folder in ("patches", "base", "src", "out"):
+                (root / folder).mkdir()
+            (root / "patches/change.patch").write_text(self.CHANGE)
+            for path, text in tree.items():
+                (root / path).write_text(text)
+            steps = [series.Step("chromium", "change.patch", 1)]
+            with mock.patch.multiple(series, HERE=str(root / "patches"), BASE=str(root / "base"),
+                                     SRC=str(root / "src")), \
+                    mock.patch.object(series, "read_series", return_value=steps):
+                result = command(SimpleNamespace(platform="linux", dir=str(root / "out"), **args))
+            return result, {name: (root / name).read_text() for name in ("base/a.txt", "out/a.txt")
+                            if (root / name).is_file()}
+
+    def test_materialize_fails_when_a_patch_does(self):
+        run = lambda text: self.run_command(series.cmd_materialize, {"base/a.txt": text}, until="change.patch")
+        self.assertFalse(run("a\n")[0])
+        self.assertTrue(run("something else\n")[0])
+
+    def test_capture_names_a_file_the_tree_lacks(self):
+        with self.assertRaisesRegex(SystemExit, "a.txt"):
+            self.run_command(series.cmd_capture_base, {"base/a.txt": "stale\n"}, phase=None, force=True)
+        _, files = self.run_command(series.cmd_capture_base, {"src/a.txt": "a\n"}, phase=None, force=False)
+        self.assertEqual(files["base/a.txt"], "a\n")
+
+
 class WindowsLineEndingTests(unittest.TestCase):
     RELATIVE = "chrome/browser/chrome_content_browser_client.cc"
     SOURCE = """blink::mojom::AutoplayPolicy DetermineWebContentsAutoplayPolicy(
@@ -378,6 +410,14 @@ class WindowsLineEndingTests(unittest.TestCase):
                 path.write_bytes(data)
                 series.normalize_windows_patch_files(step, directory)
                 self.assertEqual(path.read_bytes(), data)
+
+
+class HookCheckTests(unittest.TestCase):
+    def test_the_check_covers_every_file_the_hooks_edit(self):
+        script = (HERE.parent / "nncore" / "apply.sh").read_text()
+        check, hooks = script.split('mkdir -p "$src/bay/core"')
+        files = re.compile(r'"\$src/([\w./-]+\.\w+)"')
+        self.assertEqual(set(files.findall(hooks)) - set(files.findall(check)), set())
 
 
 if __name__ == "__main__":

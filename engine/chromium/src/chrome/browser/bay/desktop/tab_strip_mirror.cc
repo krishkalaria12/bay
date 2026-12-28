@@ -7,12 +7,12 @@
 #include <utility>
 #include <vector>
 
-#include "base/json/json_writer.h"
 #include "base/strings/utf_string_conversions.h"
 #include "chrome/browser/bay/desktop/download_controls.h"
 #include "chrome/browser/bay/desktop/host_context.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tabs/tab_group_model.h"
@@ -49,17 +49,8 @@ std::optional<tab_groups::TabGroupId> GroupNamed(TabStripModel* model,
         return id;
   return std::nullopt;
 }
-std::string Reply(base::Value value = base::Value()) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 // Private strips use the owning window's private-space id, never a profile's
 // on-disk directory or Chrome's OTR id.
 std::optional<std::string> ProfileId(BrowserWindowInterface* browser) {
@@ -264,7 +255,7 @@ bool TabStripMirror::Dispatch(const HostContext& context,
     if (!args.empty())
       std::move(response).Run(Failure("invalid_args", "No arguments expected"));
     else
-      std::move(response).Run(Reply(base::Value(Snapshot())));
+      std::move(response).Run(Success(base::Value(Snapshot())));
     return true;
   }
   const auto* spec = args.size() == 2 ? args[1].GetIfDict() : nullptr;
@@ -286,7 +277,7 @@ bool TabStripMirror::Dispatch(const HostContext& context,
   Flush(true, !accepted);
   command_.reset();
   command_strip_.reset();
-  std::move(response).Run(Reply());
+  std::move(response).Run(Success());
   return true;
 }
 

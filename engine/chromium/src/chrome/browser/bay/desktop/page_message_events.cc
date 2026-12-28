@@ -444,8 +444,7 @@ bool PageMessageEvents::Dispatch(content::WebContents* contents,
     }
     const auto found = state->notifications_.find(params[0].GetString());
     const auto action = params[1].GetString();
-    if (found != state->notifications_.end() &&
-        (action == "click" || action == "close")) {
+    if (found != state->notifications_.end()) {
       const auto frame_id = found->second.frame;
       const auto page_id = found->second.page_id;
       if (action == "close")

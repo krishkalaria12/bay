@@ -15,6 +15,7 @@
 #include "base/files/file_path.h"
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
+#include "base/functional/callback_helpers.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/logging.h"
@@ -27,6 +28,7 @@
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
+#include "base/timer/timer.h"
 #include "build/build_config.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/common/chrome_paths.h"
@@ -122,6 +124,8 @@ constexpr char kTopic[] = "cliAgents";
 constexpr size_t kMaxAgents = 32;
 constexpr size_t kMaxRequests = 8;
 constexpr size_t kMaxName = 80;
+// A file that couldn't be written is tried again after this.
+constexpr base::TimeDelta kRetry = base::Seconds(30);
 
 struct Grant {
   std::string id;
@@ -130,6 +134,8 @@ struct Grant {
   // Profile directory names ("Default", "Profile 2"…); none: every space.
   std::optional<std::set<std::string>> profiles;
   double created = 0;
+  // Taken back: no access, but listed until the file says so too.
+  bool revoked = false;
 };
 
 struct Request {
@@ -203,6 +209,8 @@ std::optional<std::string> ReadGrants(const base::FilePath& path) {
 
 class Agents {
  public:
+  using Done = base::OnceCallback<void(const std::string& error)>;
+
   static Agents& Get() {
     static base::NoDestructor<Agents> agents;
     return *agents;
@@ -221,12 +229,12 @@ class Agents {
 
   const Grant* Find(const std::string& id) const {
     auto it = std::ranges::find(grants_, id, &Grant::id);
-    return it == grants_.end() ? nullptr : &*it;
+    return it == grants_.end() || it->revoked ? nullptr : &*it;
   }
 
   std::optional<std::string> ForToken(std::string_view token) const {
     for (const Grant& grant : grants_) {
-      if (grant.token.size() == token.size() &&
+      if (!grant.revoked && grant.token.size() == token.size() &&
           crypto::SecureMemEqual(base::as_byte_span(grant.token),
                                  base::as_byte_span(token))) {
         return grant.id;
@@ -269,11 +277,12 @@ class Agents {
     return base::DictValue().Set("state", "pending");
   }
 
-  std::string Answer(const base::DictValue& args) {
+  // |done| gets an error, or nothing once the answer is on disk.
+  void Answer(const base::DictValue& args, Done done) {
     const std::string* agent = args.FindString("agent");
     std::optional<bool> allow = args.FindBool("allow");
     if (!agent || !ValidAgent(*agent) || !allow) {
-      return "agent and allow required";
+      return std::move(done).Run("agent and allow required");
     }
     std::optional<std::set<std::string>> profiles;
     if (const base::ListValue* list = args.FindList("profiles")) {
@@ -282,7 +291,7 @@ class Agents {
         std::optional<std::string> name =
             id.is_string() ? ProfileName(id.GetString()) : std::nullopt;
         if (!name) {
-          return "profiles must be engine profile ids";
+          return std::move(done).Run("profiles must be engine profile ids");
         }
         profiles->insert(*name);
       }
@@ -298,14 +307,16 @@ class Agents {
       requests_.erase(*agent);
       denied_.insert(*agent);
       Announce();
-      return {};
+      return std::move(done).Run({});
     }
-    if (!grant) {
+    if (!grant || grant->revoked) {
       if (request == requests_.end()) {
-        return "no agent asked for that";
+        return std::move(done).Run("no agent asked for that");
       }
+      std::erase_if(grants_, [&](const Grant& g) { return g.id == *agent; });
       if (grants_.size() >= kMaxAgents) {
-        return "too many agents have access; take one’s away first";
+        return std::move(done).Run(
+            "too many agents have access; take one’s away first");
       }
       grants_.push_back({*agent,
                          request->second.name,
@@ -316,32 +327,26 @@ class Agents {
     }
     grant->profiles = std::move(profiles);
     requests_.erase(*agent);
-    Save();
+    Save(std::move(done));
     Announce();
-    return {};
   }
 
-  void Revoke(const std::string& agent) {
-    std::erase_if(grants_, [&](const Grant& g) { return g.id == agent; });
+  void Revoke(const std::string& agent, Done done) {
+    for (Grant& grant : grants_) {
+      if (grant.id == agent) {
+        grant.revoked = true;
+      }
+    }
     requests_.erase(agent);
-    Save();
+    Save(std::move(done));
     Announce();
   }
 
   base::DictValue Snapshot() const {
     base::ListValue agents;
     for (const Grant& grant : grants_) {
-      base::DictValue item;
-      item.Set("id", grant.id);
-      item.Set("name", grant.name);
-      item.Set("created", grant.created);
-      if (grant.profiles) {
-        base::ListValue profiles;
-        for (const std::string& profile : *grant.profiles) {
-          profiles.Append(profile);
-        }
-        item.Set("profiles", std::move(profiles));
-      } else {
+      base::DictValue item = Describe(grant);
+      if (!grant.profiles) {
         item.Set("profiles", base::Value());
       }
       agents.Append(std::move(item));
@@ -360,6 +365,23 @@ class Agents {
   }
 
  private:
+  // A grant without its token, for the app and the file. No "profiles" means
+  // every profile.
+  static base::DictValue Describe(const Grant& grant) {
+    base::DictValue item;
+    item.Set("id", grant.id);
+    item.Set("name", grant.name);
+    item.Set("created", grant.created);
+    if (grant.profiles) {
+      base::ListValue profiles;
+      for (const std::string& profile : *grant.profiles) {
+        profiles.Append(profile);
+      }
+      item.Set("profiles", std::move(profiles));
+    }
+    return item;
+  }
+
   void Loaded(std::optional<std::string> contents) {
     loading_ = false;
     loaded_ = true;
@@ -399,36 +421,49 @@ class Agents {
     Announce();
   }
 
-  void Save() {
+  void Save(Done done) {
     base::ListValue agents;
+    // The tokens this file leaves out.
+    std::set<std::string> revoked;
     for (const Grant& grant : grants_) {
-      base::DictValue item;
-      item.Set("id", grant.id);
-      item.Set("name", grant.name);
-      item.Set("token", grant.token);
-      item.Set("created", grant.created);
-      if (grant.profiles) {
-        base::ListValue profiles;
-        for (const std::string& profile : *grant.profiles) {
-          profiles.Append(profile);
-        }
-        item.Set("profiles", std::move(profiles));
+      if (grant.revoked) {
+        revoked.insert(grant.token);
+        continue;
       }
+      base::DictValue item = Describe(grant);
+      item.Set("token", grant.token);
       agents.Append(std::move(item));
     }
     std::string contents =
         base::WriteJson(base::DictValue().Set("agents", std::move(agents)))
             .value_or("{}");
-    Files()->PostTask(FROM_HERE,
-                      base::BindOnce(
-                          [](base::FilePath path, std::string contents) {
-                            std::string error = WriteOwnerOnlyFile(
-                                path, contents, "the coding agents file");
-                            if (!error.empty()) {
-                              LOG(WARNING) << "[bay] " << error;
-                            }
-                          },
-                          path_, std::move(contents)));
+    Files()->PostTaskAndReplyWithResult(
+        FROM_HERE,
+        base::BindOnce(
+            [](base::FilePath path, std::string contents) {
+              return WriteOwnerOnlyFile(path, contents,
+                                        "the coding agents file");
+            },
+            path_, std::move(contents)),
+        base::BindOnce(&Agents::Saved, base::Unretained(this),
+                       std::move(revoked), std::move(done)));
+  }
+
+  void Saved(std::set<std::string> revoked, Done done, std::string error) {
+    if (!error.empty()) {
+      LOG(WARNING) << "[bay] " << error;
+      retry_.Start(FROM_HERE, kRetry,
+                   base::BindOnce(&Agents::Save, base::Unretained(this),
+                                  Done(base::DoNothing())));
+    } else {
+      retry_.Stop();
+      if (std::erase_if(grants_, [&](const Grant& g) {
+            return revoked.contains(g.token);
+          })) {
+        Announce();
+      }
+    }
+    std::move(done).Run(error);
   }
 
   void Announce() { Emit(kTopic, nullptr, Snapshot()); }
@@ -448,6 +483,7 @@ class Agents {
   std::set<std::string> denied_;
   bool loaded_ = false;
   bool loading_ = false;
+  base::OneShotTimer retry_;
   scoped_refptr<base::SequencedTaskRunner> files_;
 };
 
@@ -496,6 +532,14 @@ std::optional<base::DictValue> Arguments(const char* args_json) {
   return std::move(*parsed).TakeDict();
 }
 
+base::OnceCallback<void(const std::string&)> Answered(bay::Reply out) {
+  return base::BindOnce(
+      [](bay::Reply out, const std::string& error) {
+        error.empty() ? out.Ok() : out.Error(error);
+      },
+      std::move(out));
+}
+
 }  // namespace
 
 NN_ENGINE_CALL(nn_cli_agents) {
@@ -511,11 +555,7 @@ NN_ENGINE_CALL(nn_cli_agent_answer) {
   if (!args) {
     return out.Error("arguments are not a JSON object");
   }
-  std::string error = bay::cli_agents::Agents::Get().Answer(*args);
-  if (!error.empty()) {
-    return out.Error(error);
-  }
-  out.Ok();
+  bay::cli_agents::Agents::Get().Answer(*args, Answered(std::move(out)));
 }
 
 NN_ENGINE_CALL(nn_cli_agent_revoke) {
@@ -526,6 +566,5 @@ NN_ENGINE_CALL(nn_cli_agent_revoke) {
   if (!agent) {
     return out.Error("agent required");
   }
-  bay::cli_agents::Agents::Get().Revoke(*agent);
-  out.Ok();
+  bay::cli_agents::Agents::Get().Revoke(*agent, Answered(std::move(out)));
 }

@@ -112,17 +112,19 @@ bool AskHost(const GURL& url,
   base::SingleThreadTaskRunner::GetCurrentDefault()->PostTask(
       FROM_HERE, base::BindOnce(
                      [](base::WeakPtr<content::WebContents> contents,
-                        NSDictionary* request) {
-                       if (!contents) {
-                         return;
-                       }
-                       NNCoreTab* tab = TabBridge::GetOrCreate(contents.get())->tab();
+                        std::string request_id, NSDictionary* request) {
+                       NNCoreTab* tab =
+                           contents ? TabBridge::GetOrCreate(contents.get())->tab() : nil;
                        id<NNCoreTabDelegate> delegate = tab.delegate;
                        if ([delegate respondsToSelector:@selector(tab:externalAppRequest:)]) {
                          [delegate tab:tab externalAppRequest:request];
+                       } else {
+                         // Nobody is left to answer it.
+                         external_apps::Resolve(request_id, /*open=*/false,
+                                                /*remember=*/false);
                        }
                      },
-                     contents->GetWeakPtr(), request));
+                     contents->GetWeakPtr(), request_id, request));
   return true;
 }
 

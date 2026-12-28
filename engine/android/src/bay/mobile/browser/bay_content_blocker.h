@@ -43,9 +43,11 @@ class BayContentBlocker {
   static bool SetTrackingParameters(const std::string& json);
   static std::string CleanUrl(const std::string& url);
 
-  // CSS hiding a page's ad slots: its site rules when `site_rules` (the page's first pass), plus the generic rules
-  // for these classes and ids (JSON arrays). "" for none.
+  // CSS hiding a document's ad slots: its site rules when `site_rules` (the document's first pass), plus the generic
+  // rules for these classes and ids (JSON arrays). "" for none. `page_url` is the document's own address, a frame's
+  // too; `top_url` the tab's page, whose pause and groups count.
   static std::string CosmeticCss(const std::string& page_url,
+                                 const std::string& top_url,
                                  const std::string& classes_json,
                                  const std::string& ids_json,
                                  bool site_rules);

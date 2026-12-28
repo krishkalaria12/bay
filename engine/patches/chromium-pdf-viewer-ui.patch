@@ -15,7 +15,7 @@ new file mode 100644
 index 000000000..808083898
 --- /dev/null
 +++ b/chrome/browser/resources/pdf/elements/bay_icons.ts
-@@ -0,0 +1,65 @@
+@@ -0,0 +1,63 @@
 +// Copyright 2026 Bay. Apache-2.0.
 +
 +// Bay's viewer icons: 16 pt line glyphs drawn in the text colour, so they
@@ -36,8 +36,6 @@ index 000000000..808083898
 +      <path d="M5.5 3.5L2.75 6.25 5.5 9"/><path d="M3 6.25h6.25a3.5 3.5 0 0 1 0 7H7"/></svg>`,
 +  redo: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
 +      <path d="M10.5 3.5l2.75 2.75L10.5 9"/><path d="M13 6.25H6.75a3.5 3.5 0 0 0 0 7H9"/></svg>`,
-+  download: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
-+      <path d="M8 2.25v8.25"/><path d="M4.5 7l3.5 3.5L11.5 7"/><path d="M3 13.75h10"/></svg>`,
 +  sidebar: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
 +      <rect x="1.75" y="2.75" width="12.5" height="10.5" rx="2.25"/><path d="M6 2.75v10.5"/></svg>`,
 +  rotate: html`<svg class="bay-icon" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.25" stroke-linecap="round" stroke-linejoin="round">
@@ -784,7 +782,7 @@ diff --git a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts b/chrome
 index 333e50f84..8a0498eb6 100644
 --- a/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
 +++ b/chrome/browser/resources/pdf/elements/viewer_side_panel.ts
-@@ -32,8 +32,67 @@ export class ViewerSidePanelElement extends ViewerSidePanelElementBase {
+@@ -32,8 +32,82 @@ export class ViewerSidePanelElement extends ViewerSidePanelElementBase {
    protected shouldShowBrushOptions_(): boolean {
      return this.currentType !== AnnotationBrushType.ERASER;
    }
@@ -793,8 +791,20 @@ index 333e50f84..8a0498eb6 100644
 +  // left holds while the document is open.
 +  private drag_: {pointerId: number, x: number, y: number}|null = null;
 +
-+  override firstUpdated() {
-+    this.applyOffset_();
++  private resizeObserver_: ResizeObserver =
++      new ResizeObserver(() => this.applyOffset_());
++  private onWindowResize_ = () => this.applyOffset_();
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.resizeObserver_.observe(this);
++    window.addEventListener('resize', this.onWindowResize_);
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    this.resizeObserver_.disconnect();
++    window.removeEventListener('resize', this.onWindowResize_);
 +  }
 +
 +  protected onGripPointerdown_(e: PointerEvent) {
@@ -836,6 +846,9 @@ index 333e50f84..8a0498eb6 100644
 +  private applyOffset_() {
 +    this.style.translate = '';
 +    const rect = this.getBoundingClientRect();
++    if (rect.width === 0) {
++      return;  // Hidden: placed when it shows.
++    }
 +    const margin = 8;
 +    panelOffset.x = Math.min(
 +        Math.max(panelOffset.x, margin - rect.left),
@@ -2119,7 +2132,7 @@ index 84aa2add1..e2ee68d7e 100644
      this.useSidePanelForInk_ = mediaQuery.matches;
      this.tracker.add(mediaQuery, 'change', () => {
        this.useSidePanelForInk_ = mediaQuery.matches;
-@@ -490,7 +496,63 @@ export class PdfViewerElement extends PdfViewerBaseElement {
+@@ -490,7 +496,62 @@ export class PdfViewerElement extends PdfViewerBaseElement {
    }
  
    getBackgroundColor(): number {
@@ -2170,10 +2183,9 @@ index 84aa2add1..e2ee68d7e 100644
 +  }
 +
 +  protected isCurrentPageTick_(page: number): boolean {
-+    const count = Math.min(this.docLength_, MAX_PAGE_TICKS);
-+    const span = this.docLength_ / count;
++    // The last tick at or before the current page.
 +    const current = this.pageNo_ - 1;
-+    return current >= page && current < page + span;
++    return page === this.pageTicks_().filter(tick => tick <= current).pop();
 +  }
 +
 +  protected onPageTickClick_(e: Event) {
@@ -2184,7 +2196,7 @@ index 84aa2add1..e2ee68d7e 100644
    }
  
    setPluginSrc(plugin: HTMLEmbedElement) {
-@@ -525,6 +587,9 @@ export class PdfViewerElement extends PdfViewerBaseElement {
+@@ -525,6 +586,9 @@ export class PdfViewerElement extends PdfViewerBaseElement {
        chrome.mimeHandlerPrivate.onSave.addListener(this.onSave_.bind(this));
      }
  

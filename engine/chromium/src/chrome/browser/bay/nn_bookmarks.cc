@@ -281,12 +281,6 @@ void MoveTo(BookmarkModel* model,
 
 enum class Result { kApplied, kFailed, kInvalid };
 
-Result Apply(BookmarkModel* model, const base::DictValue& op);
-
-bool Applied(BookmarkModel* model, const base::DictValue& op) {
-  return Apply(model, op) == Result::kApplied;
-}
-
 Result Apply(BookmarkModel* model, const base::DictValue& op) {
   const std::string* kind = op.FindString("op");
   const std::string* id = op.FindString("id");
@@ -346,7 +340,7 @@ Result Apply(BookmarkModel* model, const base::DictValue& op) {
       return Result::kFailed;
     }
     MoveTo(model, node, parent, index);
-    Applied(model, base::DictValue()
+    Apply(model, base::DictValue()
                      .Set("op", "update")
                      .Set("id", *id)
                      .Set("t", title ? *title : "")

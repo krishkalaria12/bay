@@ -3,6 +3,7 @@
 #include "chrome/browser/bay/nn_zoom.h"
 
 #include <cmath>
+#include <optional>
 
 #include "base/callback_list.h"
 #include "base/functional/bind.h"
@@ -112,14 +113,14 @@ NN_ENGINE_CALL(nn_zoom_set) {
   }
   bay::StateFor<bay::ZoomState>(profile);
   const std::string host = call.String("host");
-  const double level = call.Double("level");
-  if (host.empty() || !std::isfinite(level)) {
+  const std::optional<double> level = call.args().FindDouble("level");
+  if (host.empty() || !level || !std::isfinite(*level)) {
     return call.TakeReply().Error("host and level required");
   }
   content::HostZoomMap* map = bay::ZoomMap(profile);
   // As chrome://settings removes a site's zoom: the default level erases it.
   map->SetZoomLevelForHost(
-      host, blink::ZoomValuesEqual(level, 0) ? map->GetDefaultZoomLevel()
-                                             : level);
+      host, blink::ZoomValuesEqual(*level, 0) ? map->GetDefaultZoomLevel()
+                                              : *level);
   call.TakeReply().Ok();
 }

@@ -1,8 +1,8 @@
 // Copyright 2026 Bay. Apache-2.0.
 #include "chrome/browser/bay/desktop/browser_services.h"
 
+#include <algorithm>
 #include <optional>
-#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -10,7 +10,6 @@
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/path_service.h"
 #include "base/scoped_observation.h"
 #include "base/strings/string_number_conversions.h"
@@ -19,12 +18,13 @@
 #include "base/strings/utf_string_conversions.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/task/thread_pool.h"
-#include "chrome/browser/bay/desktop/cast_dialogs.h"
-#include "chrome/browser/bay/desktop/device_choosers.h"
+#include "bay/core/nn_cast_dialogs.h"
+#include "bay/core/nn_device_choosers.h"
 #include "chrome/browser/bay/desktop/host_session.h"
 #include "chrome/browser/bay/desktop/install_prompts.h"
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/extensions/api/side_panel/side_panel_service.h"
 #include "chrome/browser/media/router/media_router_feature.h"
@@ -83,30 +83,10 @@ constexpr const char* kChromeMethods[] = {
     "startCasting",        "stopCasting",
     "closeCastDialog"};
 
-template <size_t N>
-bool Contains(const char* const (&methods)[N], const std::string& method) {
-  for (const char* candidate : methods)
-    if (candidate == method)
-      return true;
-  return false;
-}
-std::string JSON(const base::DictValue& value) {
-  return base::WriteJson(value).value_or("{}");
-}
-std::string Success(base::Value value = base::Value()) {
-  return JSON(base::DictValue().Set("value", std::move(value)));
-}
-std::string Failure(std::string_view code, std::string_view message) {
-  return JSON(base::DictValue().Set(
-      "error", base::DictValue().Set("code", code).Set("message", message)));
-}
-const base::Value* At(const base::ListValue& args, size_t index) {
-  return index < args.size() ? &args[index] : nullptr;
-}
-const std::string* Text(const base::ListValue& args, size_t index) {
-  const auto* value = At(args, index);
-  return value ? value->GetIfString() : nullptr;
-}
+using wire::At;
+using wire::Failure;
+using wire::Success;
+using wire::Text;
 bool ValidPath(const std::string& text) {
   return text.find('\0') == std::string::npos &&
          base::FilePath::FromUTF8Unsafe(text).IsAbsolute();
@@ -403,17 +383,18 @@ bool BrowserServices::DispatchBrowserModule(const std::string& module,
                                             const std::string& method,
                                             const base::ListValue& args,
                                             Response& response) {
-  const bool supported =
-      (module == "BayExtensions" && Contains(kExtensionMethods, method)) ||
-      (module == "BayChromeUI" && Contains(kChromeMethods, method));
-  if (supported && !context_.profile()) {
+  const bool extensions = module == "BayExtensions" &&
+                          std::ranges::contains(kExtensionMethods, method);
+  const bool chrome_ui =
+      module == "BayChromeUI" && std::ranges::contains(kChromeMethods, method);
+  if ((extensions || chrome_ui) && !context_.profile()) {
     std::move(response).Run(Failure("profile_unavailable",
                                     "The host profile is no longer available"));
     return true;
   }
-  if (module == "BayExtensions" && Contains(kExtensionMethods, method))
+  if (extensions)
     return DispatchExtensions(method, args, response);
-  if (module == "BayChromeUI" && Contains(kChromeMethods, method))
+  if (chrome_ui)
     return DispatchChromeUI(method, args, response);
   return false;
 }
@@ -558,18 +539,18 @@ bool BrowserServices::DispatchDialogAnswer(const std::string& method,
       invalid();
       return true;
     }
-    DeviceChoosers::Select(id->GetInt(), index->GetInt());
+    nncore::choosers::Select(id->GetInt(), index->GetInt());
   } else if (method == "cancelDeviceChooser") {
-    DeviceChoosers::Cancel(id->GetInt());
+    nncore::choosers::Cancel(id->GetInt());
   } else if (method == "refreshDeviceChooser") {
-    DeviceChoosers::Refresh(id->GetInt());
+    nncore::choosers::Refresh(id->GetInt());
   } else if (method == "openBluetoothSettings") {
-    DeviceChoosers::OpenSettings(id->GetInt());
+    nncore::choosers::OpenSettings(id->GetInt());
   } else if (method == "startCasting") {
     const auto* sink = Text(args, 1);
     const auto* mode = At(args, 2);
     if (!sink || !mode || !mode->is_int() ||
-        !CastDialogs::StartCasting(id->GetInt(), *sink, mode->GetInt())) {
+        !nncore::cast::StartCasting(id->GetInt(), *sink, mode->GetInt())) {
       invalid();
       return true;
     }
@@ -579,9 +560,9 @@ bool BrowserServices::DispatchDialogAnswer(const std::string& method,
       invalid();
       return true;
     }
-    CastDialogs::StopCasting(id->GetInt(), *route);
+    nncore::cast::StopCasting(id->GetInt(), *route);
   } else {
-    CastDialogs::Close(id->GetInt());
+    nncore::cast::Close(id->GetInt());
   }
   std::move(response).Run(Success());
   return true;

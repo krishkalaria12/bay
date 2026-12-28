@@ -211,7 +211,7 @@ class NNCreateParams : public cef::BrowserDelegate::CreateParams {
 
 // Every Browser gets one (Chrome's hooks call cef::BrowserDelegate::Create for each).
 // Browsers Chrome makes on its own (an undocked DevTools window, chrome.windows.create)
-// have no host and keep Chrome's behaviour.
+// have no host, and keep Chrome's behaviour until one adopts them (AdoptIntoHost).
 class NNBrowserDelegate : public cef::BrowserDelegate {
  public:
   NNBrowserDelegate(Browser* browser, base::WeakPtr<WindowHost> host);

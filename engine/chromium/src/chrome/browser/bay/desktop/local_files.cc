@@ -8,13 +8,13 @@
 #include "base/files/file_enumerator.h"
 #include "base/files/file_util.h"
 #include "base/files/important_file_writer.h"
-#include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/no_destructor.h"
 #include "base/path_service.h"
 #include "base/strings/string_split.h"
 #include "base/strings/string_util.h"
 #include "build/build_config.h"
+#include "chrome/browser/bay/desktop/grants_file.h"
 #include "chrome/common/chrome_paths.h"
 #include "net/base/filename_util.h"
 #include "url/gurl.h"
@@ -75,49 +75,55 @@ LocalFileGrants& LocalFileGrants::Get() {
   return *grants;
 }
 
-void LocalFileGrants::Load() {
+bool LocalFileGrants::Load() {
   if (loaded_)
-    return;
-  loaded_ = true;
-  std::string json;
-  if (!base::ReadFileToString(store_, &json))
-    return;
-  const auto saved = base::JSONReader::ReadDict(json, base::JSON_PARSE_RFC);
+    return true;
+  const auto saved = ReadGrantsFile(store_);
   if (!saved)
-    return;
+    return false;
+  loaded_ = true;
   for (const auto [root, path] : *saved) {
     if (path.is_string())
       grants_[root] = FromUtf8(path.GetString());
   }
+  return true;
 }
-void LocalFileGrants::Save() {
+bool LocalFileGrants::Save() {
   base::DictValue saved;
   for (const auto& [root, path] : grants_)
     saved.Set(root, Utf8(path));
   base::CreateDirectory(store_.DirName());
-  base::ImportantFileWriter::WriteFileAtomically(
-      store_, base::WriteJson(saved).value_or("{}"));
+  if (!base::ImportantFileWriter::WriteFileAtomically(
+          store_, base::WriteJson(saved).value_or("{}"))) {
+    return false;
+  }
 #if BUILDFLAG(IS_POSIX)
   // Which files someone keeps at hand is theirs alone.
   base::SetPosixFilePermissions(store_, 0600);
 #endif
+  return true;
 }
 
 std::optional<base::DictValue> LocalFileGrants::Grant(
     const base::FilePath& path,
     const std::optional<std::string>& alias) {
   base::AutoLock hold(lock_);
-  Load();
+  if (!Load())
+    return std::nullopt;
   const base::FilePath granted = base::MakeAbsoluteFilePath(path);
   base::File::Info info;
   if (granted.empty() || !base::GetFileInfo(granted, &info) ||
       !base::PathIsReadable(granted)) {
     return std::nullopt;
   }
+  auto before = grants_;
   grants_[Utf8(granted)] = granted;
   if (alias && !alias->empty())
     grants_[*alias] = granted;
-  Save();
+  if (!Save()) {
+    grants_ = std::move(before);
+    return std::nullopt;
+  }
   return base::DictValue()
       .Set("path", Utf8(granted))
       .Set("name", Utf8(granted.BaseName()))
@@ -127,8 +133,17 @@ std::optional<base::DictValue> LocalFileGrants::Grant(
 std::optional<base::FilePath> LocalFileGrants::Authorized(
     const std::string& root,
     const std::string& relative) {
+  bool gone = false;
+  return Resolve(root, relative, gone);
+}
+
+std::optional<base::FilePath> LocalFileGrants::Resolve(
+    const std::string& root,
+    const std::string& relative,
+    bool& gone) {
   base::AutoLock hold(lock_);
-  Load();
+  if (!Load())
+    return std::nullopt;
   const auto found = grants_.find(root);
   if (found == grants_.end() || relative.starts_with("/") ||
       relative.find('\\') != std::string::npos) {
@@ -145,21 +160,34 @@ std::optional<base::FilePath> LocalFileGrants::Authorized(
   if (relative.empty())
     return base;
   // Resolving symlinks keeps a link inside the folder from reaching out.
-  const base::FilePath target =
-      base::MakeAbsoluteFilePath(base.Append(FromUtf8(relative)));
-  if (target.empty() || (target != base && !base.IsParent(target)))
-    return std::nullopt;
-  return target;
+  const auto inside = [&base](const base::FilePath& path) {
+    return path == base || base.IsParent(path);
+  };
+  const base::FilePath wanted = base.Append(FromUtf8(relative));
+  const base::FilePath target = base::MakeAbsoluteFilePath(wanted);
+  if (inside(target))
+    return target;
+  if (target.empty()) {
+    // POSIX resolves only what exists: ask the nearest folder that does.
+    base::FilePath parent = wanted.DirName();
+    while (parent != base && !base::PathExists(parent))
+      parent = parent.DirName();
+    parent = base::MakeAbsoluteFilePath(parent);
+    gone = inside(parent) && base::PathIsReadable(parent);
+  }
+  return std::nullopt;
 }
 
 base::DictValue LocalFileGrants::Inspect(const std::string& root,
                                          const std::string& relative) {
-  const auto path = Authorized(root, relative);
+  bool gone = false;
+  const auto path = Resolve(root, relative, gone);
   if (!path) {
     // No grant here means inaccessible, even if an unrelated file happens to
     // sit at the same synced path.
     return base::DictValue().Set(
-        "status", base::PathExists(FromUtf8(root)) ? "inaccessible" : "missing");
+        "status", !gone && base::PathExists(FromUtf8(root)) ? "inaccessible"
+                                                            : "missing");
   }
   base::File::Info info;
   if (!base::GetFileInfo(*path, &info))

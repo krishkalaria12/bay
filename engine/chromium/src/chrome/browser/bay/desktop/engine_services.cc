@@ -5,13 +5,11 @@
 
 #include <cmath>
 #include <optional>
-#include <string_view>
 #include <utility>
 #include <vector>
 
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
-#include "base/json/json_writer.h"
 #include "base/path_service.h"
 #include "base/strings/string_util.h"
 #include "base/task/sequenced_task_runner.h"
@@ -28,6 +26,7 @@
 #include "chrome/browser/bay/desktop/tab_broker.h"
 #include "chrome/browser/bay/desktop/tab_strip_mirror.h"
 #include "chrome/browser/bay/desktop/window_registry.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/ui/browser_window/public/browser_window_interface.h"
 #include "chrome/browser/ui/tab_sharing/tab_sharing_infobar_delegate.h"
 #include "chrome/browser/ui/tabs/tab_strip_model.h"
@@ -105,23 +104,10 @@ constexpr Method kMethods[] = {
     {"components", "nn_components_list", Shape::kList, "components", {}, false},
 };
 
-const base::Value* At(const base::ListValue& args, size_t index) {
-  return index < args.size() ? &args[index] : nullptr;
-}
-const std::string* Text(const base::ListValue& args, size_t index) {
-  const auto* value = At(args, index);
-  return value ? value->GetIfString() : nullptr;
-}
-std::string JSON(const base::DictValue& value) {
-  return base::WriteJson(value).value_or("{}");
-}
-std::string Success(base::Value value = base::Value()) {
-  return JSON(base::DictValue().Set("value", std::move(value)));
-}
-std::string Failure(std::string_view code, std::string_view message) {
-  return JSON(base::DictValue().Set(
-      "error", base::DictValue().Set("code", code).Set("message", message)));
-}
+using wire::At;
+using wire::Failure;
+using wire::Success;
+using wire::Text;
 std::string DomainEnvelope(const std::string& envelope) {
   const auto parsed =
       base::JSONReader::ReadDict(envelope, base::JSON_PARSE_RFC);
@@ -586,8 +572,6 @@ bool EngineServices::DispatchEngineModule(const std::string& module,
     }
     return true;
   }
-  if (module != "BayCEF")
-    return false;
   if (method == "setBoosts") {
     const auto* value = At(args, 0);
     if (!value || !value->is_list()) {

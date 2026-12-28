@@ -132,8 +132,8 @@ constexpr char16_t kCosmeticScript[] = uR"JS((() => {
 // counts only from the main frame: a subframe's isolated world can post too, but none of Bay's page tools live there.
 class PageToolsHost : public js_injection::WebMessageHost {
  public:
-  PageToolsHost(BayTab* tab, bool is_main_frame, js_injection::WebMessageReplyProxy* proxy)
-      : tab_(tab), is_main_frame_(is_main_frame), proxy_(proxy) {}
+  PageToolsHost(BayTab* tab, std::string top_origin, bool is_main_frame, js_injection::WebMessageReplyProxy* proxy)
+      : tab_(tab), top_origin_(std::move(top_origin)), is_main_frame_(is_main_frame), proxy_(proxy) {}
 
   void OnPostMessage(std::unique_ptr<js_injection::WebMessage> message) override {
     const auto* text = std::get_if<std::u16string>(&message->message);
@@ -166,8 +166,8 @@ class PageToolsHost : public js_injection::WebMessageHost {
       return true;
     }
     const std::string css = BayContentBlocker::CosmeticCss(
-        *url, base::WriteJson(*classes).value_or("[]"), base::WriteJson(*ids).value_or("[]"),
-        request.FindBool("first").value_or(false));
+        *url, is_main_frame_ ? *url : top_origin_, base::WriteJson(*classes).value_or("[]"),
+        base::WriteJson(*ids).value_or("[]"), request.FindBool("first").value_or(false));
     if (!css.empty()) {
       base::DictValue reply;
       reply.Set("kind", "cosmetic");
@@ -178,6 +178,7 @@ class PageToolsHost : public js_injection::WebMessageHost {
   }
 
   const raw_ptr<BayTab> tab_;
+  const std::string top_origin_;
   const bool is_main_frame_;
   const raw_ptr<js_injection::WebMessageReplyProxy> proxy_;
 };
@@ -190,7 +191,7 @@ class PageToolsHostFactory : public js_injection::WebMessageHostFactory {
                                                            const std::string& origin_string,
                                                            bool is_main_frame,
                                                            js_injection::WebMessageReplyProxy* proxy) override {
-    return std::make_unique<PageToolsHost>(tab_, is_main_frame, proxy);
+    return std::make_unique<PageToolsHost>(tab_, top_level_origin_string, is_main_frame, proxy);
   }
 
  private:
@@ -473,18 +474,17 @@ bool BayTab::HandleContextMenu(content::RenderFrameHost& render_frame_host, cons
   return true;
 }
 
-int BayTab::AskPermission(PermissionKind kind, const url::Origin& origin, base::OnceCallback<void(bool)> callback) {
+void BayTab::AskPermission(PermissionKind kind, const url::Origin& origin, base::OnceCallback<void(bool)> callback) {
   JNIEnv* env = base::android::AttachCurrentThread();
   ScopedJavaLocalRef<jobject> java_tab = GetJavaDelegate(env);
   if (java_tab.is_null()) {
     std::move(callback).Run(false);
-    return 0;
+    return;
   }
   const int id = next_request_id_++;
   pending_permissions_[id] = std::move(callback);
   Java_BayTab_requestPermission(env, java_tab, id, static_cast<int>(kind),
                                 ConvertUTF8ToJavaString(env, origin.Serialize()));
-  return id;
 }
 
 void BayTab::AnswerPermission(int request_id, bool granted) {

@@ -59,7 +59,18 @@ TEST_F(LocalFileGrantsTest, NeverReachesOutsideTheGrant) {
   ASSERT_TRUE(base::CreateSymbolicLink(temp_.GetPath().AppendASCII("secret"),
                                        root_.AppendASCII("link")));
   EXPECT_FALSE(grants.Authorized(Root(), "link"));
+  EXPECT_EQ(*grants.Inspect(Root(), "link").FindString("status"),
+            "inaccessible");
 #endif
+}
+TEST_F(LocalFileGrantsTest, WhatIsGoneFromAGrantedFolderIsMissing) {
+  LocalFileGrants grants(Store());
+  ASSERT_TRUE(grants.Grant(root_, std::nullopt));
+  ASSERT_TRUE(base::DeleteFile(root_.AppendASCII("a.txt")));
+  for (const char* relative : {"a.txt", "Drafts/old/note.txt"}) {
+    EXPECT_EQ(*grants.Inspect(Root(), relative).FindString("status"), "missing")
+        << relative;
+  }
 }
 TEST_F(LocalFileGrantsTest, GrantsLastAndAnAliasKeepsAPinValid) {
   {
@@ -75,6 +86,40 @@ TEST_F(LocalFileGrantsTest, GrantsLastAndAnAliasKeepsAPinValid) {
   ASSERT_TRUE(base::GetPosixFilePermissions(Store(), &mode));
   EXPECT_EQ(mode, 0600);
 #endif
+}
+// A folder where the file belongs can be neither read nor replaced.
+TEST_F(LocalFileGrantsTest, GrantsThatCantBeReadAreNotReplaced) {
+  {
+    LocalFileGrants grants(Store());
+    ASSERT_TRUE(grants.Grant(root_.AppendASCII("a.txt"), "/old/place.txt"));
+  }
+  const auto kept = temp_.GetPath().AppendASCII("kept.json");
+  ASSERT_TRUE(base::Move(Store(), kept));
+  ASSERT_TRUE(base::CreateDirectory(Store()));
+  LocalFileGrants grants(Store());
+  EXPECT_FALSE(grants.Authorized("/old/place.txt", ""));
+  EXPECT_FALSE(grants.Grant(root_, std::nullopt));
+  ASSERT_TRUE(base::DeletePathRecursively(Store()));
+  ASSERT_TRUE(base::Move(kept, Store()));
+  EXPECT_TRUE(grants.Grant(root_, std::nullopt));
+  LocalFileGrants reloaded(Store());
+  EXPECT_TRUE(reloaded.Authorized("/old/place.txt", ""));
+  EXPECT_TRUE(reloaded.Authorized(Root(), ""));
+}
+TEST_F(LocalFileGrantsTest, AFileThatHoldsNoGrantsIsKeptAside) {
+  ASSERT_TRUE(base::WriteFile(Store(), "{\"/old/pla"));
+  LocalFileGrants grants(Store());
+  EXPECT_TRUE(grants.Grant(root_, std::nullopt));
+  EXPECT_TRUE(base::PathExists(Store().AddExtensionASCII("unreadable")));
+}
+TEST_F(LocalFileGrantsTest, AGrantThatCantBeSavedIsTakenBack) {
+  LocalFileGrants grants(Store());
+  ASSERT_TRUE(grants.Grant(root_.AppendASCII("a.txt"), "/pin"));
+  ASSERT_TRUE(base::DeleteFile(Store()));
+  ASSERT_TRUE(base::CreateDirectory(Store().AppendASCII("in the way")));
+  EXPECT_FALSE(grants.Grant(root_.AppendASCII("b.pdf"), "/pin"));
+  EXPECT_EQ(grants.Authorized("/pin", ""), root_.AppendASCII("a.txt"));
+  EXPECT_FALSE(grants.Authorized(Root() + "/b.pdf", ""));
 }
 }  // namespace
 }  // namespace bay

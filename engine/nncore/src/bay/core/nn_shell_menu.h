@@ -37,7 +37,7 @@ class ShellMenuCompletion {
   std::optional<ShellMenuSelection> selected_;
 };
 
-// One model implementation shared by the shell popup and future desktop bar.
+// One model implementation shared by the shell popup and the desktop menu bar.
 // Every occurrence gets a native ID, even when application IDs are duplicated.
 class ShellMenuModel final : public ui::SimpleMenuModel::Delegate {
  public:

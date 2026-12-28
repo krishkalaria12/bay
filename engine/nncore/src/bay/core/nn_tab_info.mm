@@ -1,20 +1,11 @@
 #include "bay/core/nn_tab_info.h"
 
-
 #include "base/strings/sys_string_conversions.h"
 #include "bay/core/nn_mac_values.h"
 #include "bay/core/nn_page_security.h"
 #include "url/gurl.h"
 
 namespace nncore {
-
-namespace {
-
-NSString* NS(const std::string& s) {
-  return base::SysUTF8ToNSString(s);
-}
-
-}  // namespace
 
 NSString* OriginOf(const GURL& url) {
   if (!url.SchemeIsHTTPOrHTTPS() || url.host().empty()) {
@@ -24,7 +15,7 @@ NSString* OriginOf(const GURL& url) {
   if (url.has_port()) {
     origin += ":" + std::string(url.port());
   }
-  return NS(origin);
+  return base::SysUTF8ToNSString(origin);
 }
 
 // The shared page security (nn_page_security.cc), as the host's dictionary.

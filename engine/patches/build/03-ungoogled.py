@@ -63,33 +63,26 @@ PARTIAL_EXCLUDE = {
     'extra/ungoogled-chromium/add-flag-for-incognito-themes.patch':
         ['chrome/browser/ui/views/frame/browser_widget.cc'],  # conflicts with CEF's frame patch
 }
+# The lines both of CONTEXT's hunks share.
+ADVANCED_PROTECTION = (
+    '         @click="${this.onManageCertificatesClick_}" external>\n'
+    '     </cr-link-row>\n'
+    ' \n'
+    '-    <cr-link-row id="advancedProtectionProgramLink" class="hr"\n'
+    '-        label="$i18n{advancedProtectionProgramTitle}"\n'
+    '-        sub-label="$i18n{advancedProtectionProgramDesc}"\n'
+    '-        @click="${this.onAdvancedProtectionProgramLinkClick_}"\n'
+    '-        external>\n'
+    '-    </cr-link-row>\n')
 # The second security_page.html hunk removes the Advanced Protection link, and its trailing context assumes the
 # Safe Browsing disable dialog is gone too (a patch skipped above, SB). macOS's patch takes the hunk with fuzz;
 # GNU patch rejects it. Keyed by the upstream patch's SHA-256, so a new pin fails loudly rather than drifting.
 CONTEXT = {
     'extra/ungoogled-chromium/remove-uneeded-ui.patch': (
         '7baa040aadda0187f8268cd7f1e46dfed64e6dde5bca8618b76137b8713dde08',
-        "@@ -95,10 +90,4 @@ import {HttpsFirstModeSetting} from './s\n"
-        '         @click="${this.onManageCertificatesClick_}" external>\n'
-        '     </cr-link-row>\n'
-        ' \n'
-        '-    <cr-link-row id="advancedProtectionProgramLink" class="hr"\n'
-        '-        label="$i18n{advancedProtectionProgramTitle}"\n'
-        '-        sub-label="$i18n{advancedProtectionProgramDesc}"\n'
-        '-        @click="${this.onAdvancedProtectionProgramLinkClick_}"\n'
-        '-        external>\n'
-        '-    </cr-link-row>\n'
+        "@@ -95,10 +90,4 @@ import {HttpsFirstModeSetting} from './s\n" + ADVANCED_PROTECTION +
         '   </settings-subpage>\n',
-        "@@ -95,12 +90,6 @@ import {HttpsFirstModeSetting} from './s\n"
-        '         @click="${this.onManageCertificatesClick_}" external>\n'
-        '     </cr-link-row>\n'
-        ' \n'
-        '-    <cr-link-row id="advancedProtectionProgramLink" class="hr"\n'
-        '-        label="$i18n{advancedProtectionProgramTitle}"\n'
-        '-        sub-label="$i18n{advancedProtectionProgramDesc}"\n'
-        '-        @click="${this.onAdvancedProtectionProgramLinkClick_}"\n'
-        '-        external>\n'
-        '-    </cr-link-row>\n'
+        "@@ -95,12 +90,6 @@ import {HttpsFirstModeSetting} from './s\n" + ADVANCED_PROTECTION +
         '     ${this.showDisableSafebrowsingDialog_ ? html`\n'
         '       <settings-simple-confirmation-dialog\n'
         '           title-text="$i18n{safeBrowsingDisableDialog}"\n'),

@@ -82,12 +82,7 @@ class Step:
 
 
 def dedupe(items):
-    seen, out = set(), []
-    for item in items:
-        if item not in seen:
-            seen.add(item)
-            out.append(item)
-    return out
+    return list(dict.fromkeys(items))
 
 
 def layer_paths(layer, target=None):
@@ -239,7 +234,7 @@ def is_applied(step, tree, later=()):
         return False
     with tempfile.TemporaryDirectory(prefix="nn-applied-") as scratch:
         for path in paths:
-            copy_path(tree, scratch, path, False)
+            copy_path(tree, scratch, path)
         for other in reversed(overlapping):
             # A later step that isn't in the tree doesn't reverse; it leaves the copy as it is.
             run(["git", "apply", "-R", "--whitespace=nowarn", other.patch], os.path.join(scratch, other.root))
@@ -258,12 +253,8 @@ def touched(steps):
     return dedupe(out)
 
 
-def copy_path(src_root, dst_root, path, is_dir, missing_ok=True):
+def copy_path(src_root, dst_root, path, missing_ok=True):
     src, dst = os.path.join(src_root, path), os.path.join(dst_root, path)
-    if is_dir:
-        if os.path.isdir(src):
-            shutil.copytree(src, dst, symlinks=True, dirs_exist_ok=True)
-        return
     if not os.path.exists(src):
         if missing_ok:
             return
@@ -312,15 +303,15 @@ def cmd_apply(args):
 def cmd_capture_base(args):
     steps = [s for s in read_series(args.platform) if not args.phase or phase_of(s) == args.phase]
     created = set().union(*(s.created() for s in steps))
-    count = 0
-    for path, is_dir in touched(steps):
-        if is_dir or path in created:
-            continue  # A layer's own directory, or a file a patch adds: absent before the series.
-        if os.path.exists(os.path.join(BASE, path)) and not args.force:
-            continue
-        copy_path(SRC, BASE, path, False)
-        count += 1
-    print(f"captured {count} files into {BASE}")
+    # Not a layer's own directory, or a file a patch adds: absent before the series.
+    paths = [path for path, is_dir in touched(steps) if not is_dir and path not in created and
+             (args.force or not os.path.exists(os.path.join(BASE, path)))]
+    missing = [path for path in paths if not os.path.exists(os.path.join(SRC, path))]
+    if missing:
+        sys.exit(f"nothing captured, missing from {SRC}:\n" + "\n".join(missing))
+    for path in paths:
+        copy_path(SRC, BASE, path)
+    print(f"captured {len(paths)} files into {BASE}")
 
 
 def materialize(steps, out, until=None, report=None):
@@ -330,7 +321,7 @@ def materialize(steps, out, until=None, report=None):
         if is_dir:
             continue
         if os.path.exists(os.path.join(BASE, path)):
-            copy_path(BASE, out, path, False)
+            copy_path(BASE, out, path)
         elif base_from_git(path, out):
             print(f"note: {path} isn't in the base; using the checkout's git HEAD (capture-base it before hooking it)")
     errors = []
@@ -353,6 +344,7 @@ def cmd_materialize(args):
     os.makedirs(args.dir, exist_ok=True)
     errors = materialize(steps, args.dir, until=args.until)
     print("\n".join(errors) or f"{args.dir}: the touched files after {args.until}")
+    return 1 if errors else 0
 
 
 def cmd_check(args):
@@ -434,7 +426,7 @@ def newer(path, than):
 
 
 def write_now(root, path):
-    copy_path(root, SRC, path, False)
+    copy_path(root, SRC, path)
     os.utime(os.path.join(SRC, path))
 
 

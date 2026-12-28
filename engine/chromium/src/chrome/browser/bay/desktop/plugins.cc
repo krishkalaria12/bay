@@ -7,7 +7,6 @@
 
 #include "base/files/file_util.h"
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/memory/ref_counted_memory.h"
 #include "base/path_service.h"
 #include "base/strings/string_split.h"
@@ -16,6 +15,7 @@
 #include "base/time/time.h"
 #include "chrome/browser/bay/desktop/bay_plugins.h"
 #include "chrome/browser/bay/desktop/http_fetch.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/browser_process.h"
 #include "chrome/browser/net/system_network_context_manager.h"
 #include "chrome/common/chrome_paths.h"
@@ -46,17 +46,8 @@ constexpr net::NetworkTrafficAnnotationTag kFetchAnnotation =
       policy { cookies_allowed: NO setting: "Settings > Plugins turns each plugin on or off."
         policy_exception_justification: "Only plugins the user added run." })");
 
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string Failure(const char* code, const char* message) {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue().Set("code", code).Set("message", message)))
-      .value_or("{}");
-}
+using wire::Failure;
+using wire::Success;
 
 std::string Utf8(const base::FilePath& path) {
   return path.AsUTF8Unsafe();

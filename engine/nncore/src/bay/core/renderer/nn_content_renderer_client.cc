@@ -14,7 +14,6 @@
 #include "base/task/single_thread_task_runner.h"
 #include "base/memory/weak_ptr.h"
 #include "base/no_destructor.h"
-#include "base/strings/string_util.h"
 #include "content/public/common/isolated_world_ids.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
@@ -28,6 +27,7 @@
 #include "mojo/public/cpp/bindings/associated_remote.h"
 #include "mojo/public/cpp/bindings/remote.h"
 #include "bay/core/mojom/nncore.mojom.h"
+#include "bay/core/nn_boost_host.h"
 #include "bay/filter/mojom/scriptlets.mojom.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_provider.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
@@ -119,21 +119,6 @@ constexpr int32_t kBoostWorldId = (1 << 28) + 1;
 // The desktop's input observers need unmodified DOM APIs and trusted event
 // checks. Never give their native hooks to the page or to a user Boost.
 constexpr int32_t kInputWorldId = (1 << 28) + 2;
-
-// As TypeScript's boostHost: lowercase, without a trailing dot or leading "www.".
-std::string BoostHost(const GURL& url) {
-  if (!url.SchemeIsHTTPOrHTTPS()) {
-    return std::string();
-  }
-  std::string host = base::ToLowerASCII(url.host());
-  if (base::EndsWith(host, ".")) {
-    host.pop_back();
-  }
-  if (base::StartsWith(host, "www.")) {
-    host = host.substr(4);
-  }
-  return host;
-}
 
 // The Boosts on for a document's site, in the order the app listed them (later ones win in
 // the cascade).

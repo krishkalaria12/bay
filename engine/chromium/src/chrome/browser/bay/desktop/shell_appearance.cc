@@ -4,8 +4,8 @@
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "chrome/browser/profiles/profile.h"
 #include "chrome/browser/themes/theme_service.h"
 #include "chrome/browser/themes/theme_service_factory.h"
@@ -14,19 +14,8 @@
 
 namespace bay {
 namespace {
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
-std::string InvalidArguments() {
-  return base::WriteJson(
-             base::DictValue().Set(
-                 "error",
-                 base::DictValue()
-                     .Set("code", "invalid_args")
-                     .Set("message", "Invalid native method arguments")))
-      .value_or("{}");
-}
+using wire::InvalidArguments;
+using wire::Success;
 }  // namespace
 
 ShellAppearance::ShellAppearance(HostContext context)

@@ -4,18 +4,15 @@
 #include <utility>
 
 #include "base/functional/bind.h"
-#include "base/json/json_writer.h"
 #include "base/task/single_thread_task_runner.h"
+#include "chrome/browser/bay/desktop/wire.h"
 #include "ui/color/color_provider_key.h"
 #include "ui/gfx/animation/animation.h"
 #include "ui/native_theme/native_theme.h"
 
 namespace bay {
 namespace {
-std::string Success(base::Value value = {}) {
-  return base::WriteJson(base::DictValue().Set("value", std::move(value)))
-      .value_or("{}");
-}
+using wire::Success;
 }  // namespace
 
 ShellAccessibility::ShellAccessibility() = default;

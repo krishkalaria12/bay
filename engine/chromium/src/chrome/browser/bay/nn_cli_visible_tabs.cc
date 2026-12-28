@@ -60,9 +60,7 @@ class VisibleTabKeeper::HeldTab : public content::WebContentsObserver {
 
 VisibleTabKeeper::VisibleTabKeeper() = default;
 
-VisibleTabKeeper::~VisibleTabKeeper() {
-  ReleaseAll();
-}
+VisibleTabKeeper::~VisibleTabKeeper() = default;
 
 void VisibleTabKeeper::Hold(const std::string& session_id,
                             const std::string& target_id) {
@@ -83,10 +81,6 @@ void VisibleTabKeeper::Hold(const std::string& session_id,
 
 void VisibleTabKeeper::Release(const std::string& session_id) {
   holds_.erase(session_id);
-}
-
-void VisibleTabKeeper::ReleaseAll() {
-  holds_.clear();
 }
 
 }  // namespace cli_token_policy_internal
