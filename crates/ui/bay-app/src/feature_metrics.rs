@@ -66,11 +66,8 @@ pub fn finished(period: Option<u64>, outcome: bay_host::FeatureOutcome) {
         return;
     }
     match outcome {
-        DefaultBrowserConfirmed(confirmed) => hit(if confirmed {
-            "default_browser_confirmed"
-        } else {
-            "default_browser_unconfirmed"
-        }),
+        DefaultBrowserConfirmed(true) => hit("default_browser_confirmed"),
+        DefaultBrowserConfirmed(false) => hit("default_browser_unconfirmed"),
         PreviousWorkOpened => hit("previous_work_opened"),
         CheckInHelp => hit("check_in_help"),
         SetupChoices {

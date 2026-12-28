@@ -174,11 +174,11 @@ impl CommandBarHost for ShellHost {
         if crate::telemetry::sharing()
             && crate::feature_metrics::counted(&self.0.read(cx).store, window)
         {
-            crate::diagnostics::hit(match event {
-                TabSearchEvent::Expanded => "tab_search_expanded",
-                TabSearchEvent::ShowMore => "tab_search_show_more",
-                TabSearchEvent::StaleTarget => "tab_search_stale_target",
-            });
+            match event {
+                TabSearchEvent::Expanded => crate::diagnostics::hit("tab_search_expanded"),
+                TabSearchEvent::ShowMore => crate::diagnostics::hit("tab_search_show_more"),
+                TabSearchEvent::StaleTarget => crate::diagnostics::hit("tab_search_stale_target"),
+            }
         }
     }
     fn row_chosen(&self, kind: RowKind, rank: usize) {
