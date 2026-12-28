@@ -943,7 +943,19 @@ fn apply_markup(tab_id: &str, marks: &str, pixels_per_point: f64, cx: &mut App) 
     };
     match owned_image(engine::markup(&path, marks, pixels_per_point)) {
         Some(image) => state(cx).captures.apply_markup(tab_id, image),
-        None => state(cx).captures.set_markup(tab_id, false),
+        // The marks stay in the editor, for another try.
+        None => {
+            let window = bay_host::host(cx)
+                .store(cx)
+                .tabs
+                .get(tab_id)
+                .map(|t| t.window_id.clone());
+            if let Some(window) = window {
+                let toast = Toast::new(ICON, "Couldn’t save your marks")
+                    .message("They’re still on the picture. Try Done again.");
+                bay_host::host(cx).toast(cx, &window, toast);
+            }
+        }
     }
     cx.refresh_windows();
 }
