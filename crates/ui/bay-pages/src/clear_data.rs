@@ -30,7 +30,7 @@ pub struct ClearData {
     site_data: bool,
     busy: bool,
     /// The engine couldn't clear its part.
-    failed: bool,
+    failure: Option<&'static str>,
 }
 
 impl EventEmitter<ClearDataDone> for ClearData {}
@@ -45,7 +45,7 @@ impl ClearData {
             history: true,
             site_data: true,
             busy: false,
-            failed: false,
+            failure: None,
         }
     }
 
@@ -69,7 +69,8 @@ impl ClearData {
             return self.close(cx);
         }
         self.busy = true;
-        self.failed = false;
+        self.failure = None;
+        let failure = clear_failed(self.history, self.site_data);
         let profile = self.host.store(cx).engine_profile(&space);
         let (tx, rx) = futures::channel::oneshot::channel::<bool>();
         bay_platform::privacy::clear_browsing_data(&profile, &types, since, move |cleared| {
@@ -82,7 +83,7 @@ impl ClearData {
                     return this.close(cx);
                 }
                 this.busy = false;
-                this.failed = true;
+                this.failure = Some(failure);
                 cx.notify();
             });
         })
@@ -173,12 +174,8 @@ impl Render for ClearData {
             .detail(range)
             .detail(history)
             .detail(site_data);
-        if self.failed {
-            question = question.detail(text(
-                TextRole::Support,
-                r.problem,
-                clear_failed(self.history, self.site_data),
-            ));
+        if let Some(failure) = self.failure {
+            question = question.detail(text(TextRole::Support, r.problem, failure));
         }
         let question = question
             .answer(
