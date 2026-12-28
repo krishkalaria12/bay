@@ -819,10 +819,12 @@ impl PageView {
                 return;
             };
             if lease == 0 {
-                if let Some(page) = p.page.upgrade() {
+                if let Some(page) = p.page.upgrade()
+                    && page.epoch.get() == p.epoch
+                {
                     if page.recover_mount.get() {
                         emit_page(page.key.clone(), "onMountFailed".into(), "{}".into());
-                    } else if page.epoch.get() == p.epoch && page.forget_adoption() {
+                    } else if page.forget_adoption() {
                         // The page to adopt is gone (a tab back from a closed window): load its address instead.
                         eprintln!("bay: reloading a page that couldn't be adopted: {error}");
                         emit_page(page.key.clone(), "onAdoptionLost".into(), "{}".into());

@@ -600,6 +600,18 @@ fn private_window_creation_passes_the_original_page_handoff() {
     uninstall();
 }
 
+thread_local! {
+    static DELAYED: Cell<Option<(ffi::MountFn, *mut c_void)>> = const { Cell::new(None) };
+}
+unsafe extern "C" fn delay_mount(
+    _: *mut c_void,
+    _: *mut ffi::Window,
+    _: ffi::Str,
+    reply: ffi::MountFn,
+    context: *mut c_void,
+) {
+    DELAYED.set(Some((reply, context)));
+}
 unsafe extern "C" fn mount_reused(
     _: *mut c_void,
     _: *mut ffi::Window,
@@ -631,7 +643,7 @@ fn failed_private_adoption_preserves_the_page_before_unmount_and_queues_recovery
         api.window_create = Some(create_window);
         api.window_get_state = Some(window_state);
         api.window_release = Some(release_window);
-        api.page_mount = Some(mount_reused);
+        api.page_mount = Some(delay_mount);
         api.page_attach = Some(reject_attachment);
         api.page_unmount = Some(unmount_preserved);
     });
@@ -650,7 +662,12 @@ fn failed_private_adoption_preserves_the_page_before_unmount_and_queues_recovery
     let events = Rc::new(RefCell::new(Vec::new()));
     let output = events.clone();
     shell::on_page_event(move |token, name, _| output.borrow_mut().push((token, name.to_owned())));
-    page.attach(&window, 1, |result| assert!(result.is_err()));
+    page.attach(&window, 1, |_| {});
+    page.detach();
+    HOST.with_borrow_mut(|slot| slot.as_mut().unwrap().page_mount = Some(mount_reused));
+    page.attach(&window, 2, |result| assert!(result.is_err()));
+    let (reply, context) = DELAYED.take().unwrap();
+    unsafe { reply(context, 0, 0, ffi::Str::new("old mount failed")) };
     assert_eq!(UNMOUNTED.with(Cell::get), 1);
     assert!(events.borrow().is_empty());
     drain(true);
