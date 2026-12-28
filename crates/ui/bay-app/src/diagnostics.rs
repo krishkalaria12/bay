@@ -492,6 +492,7 @@ pub fn period_changed(epoch: Option<u64>, cursor: f64) {
             system: s.system,
             tabs: s.tabs,
             windows: s.windows,
+            session_load: s.session_load,
             launch_ms: s.launch_ms,
             freezes: s.freezes,
             reports: Some(rx),
