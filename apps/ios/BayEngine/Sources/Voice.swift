@@ -9,7 +9,6 @@ final class BayVoice: NSObject {
   private static var recognitionTask: SFSpeechRecognitionTask?
   private static var recognitionRequest: SFSpeechAudioBufferRecognitionRequest?
   private static var audioEngine: AVAudioEngine?
-  private static var didFinish = false
 
   /// Speech permission first, then the microphone — a refusal of either leaves the search card as it was.
   static func listen(completion: @escaping (String?) -> Void) {
@@ -23,7 +22,7 @@ final class BayVoice: NSObject {
           completion(nil)
           return
         }
-        start(completion: completion)
+        DispatchQueue.main.async { start(completion: completion) }
       }
     }
   }
@@ -44,7 +43,6 @@ final class BayVoice: NSObject {
     }
 
     busy = true
-    didFinish = false
 
     guard
       let recognizer = SFSpeechRecognizer(locale: .current),
@@ -59,10 +57,16 @@ final class BayVoice: NSObject {
     let engine = AVAudioEngine()
     let session = AVAudioSession.sharedInstance()
 
+    func restorePlayback() {
+      try? session.setActive(false, options: .notifyOthersOnDeactivation)
+      try? session.setCategory(.playback, mode: .default)
+    }
+
     do {
       try session.setCategory(.playAndRecord, mode: .spokenAudio, options: [.defaultToSpeaker])
-      try session.setActive(true, options: .notifyOthersOnDeactivation)
+      try session.setActive(true)
     } catch {
+      restorePlayback()
       busy = false
       completion(nil)
       return
@@ -85,15 +89,16 @@ final class BayVoice: NSObject {
     }
 
     let finish: (String?) -> Void = { text in
-      guard !didFinish else { return }
-      didFinish = true
+      guard recognitionRequest === currentRequest else { return }
+      recognitionRequest = nil
       busy = false
       engine.stop()
       inputNode.removeTap(onBus: 0)
+      currentRequest.endAudio()
       recognitionTask?.cancel()
       recognitionTask = nil
-      recognitionRequest = nil
       audioEngine = nil
+      restorePlayback()
 
       DispatchQueue.main.async { completion(text) }
     }
@@ -101,8 +106,7 @@ final class BayVoice: NSObject {
     do {
       try engine.start()
     } catch {
-      busy = false
-      completion(nil)
+      finish(nil)
       return
     }
 
