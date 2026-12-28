@@ -144,7 +144,7 @@ enum DownloadPrompt {
       throw TranslateError.noWindow
     }
     try await withCheckedThrowingContinuation { (continuation: CheckedContinuation<Void, Error>) in
-      var host: NSView?
+      weak var host: NSView?
       var finished = false
       let view = DownloadPromptView(configuration: .init(source: source, target: target)) { result in
         guard !finished else { return }
