@@ -14,6 +14,7 @@ use crate::app::Shell;
 thread_local! {
     static LAST: RefCell<Value> = const { RefCell::new(Value::Null) };
     static SCHEDULED: Cell<bool> = const { Cell::new(false) };
+    static SCRIPTS_CACHED: Cell<bool> = const { Cell::new(false) };
 }
 
 pub fn start(shell: &Entity<Shell>, cx: &mut App) {
@@ -24,8 +25,14 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     });
     publish(shell.read(cx));
     let (to, mut requests) = mpsc::unbounded();
+    let reader = shell.downgrade();
+    let app = cx.to_async();
     services::subscribe("integration", move |name, payload| {
-        if name == "integration.command" || name == "integration.dock" {
+        if name == "integration.readScripts" {
+            // AppKit resolves object specifiers synchronously on the main thread. Only
+            // commands can suspend and wait for the foreground task below.
+            let _ = reader.read_with(&app, |shell, _| publish_scripts(shell));
+        } else if name == "integration.command" || name == "integration.dock" {
             let _ = to.unbounded_send((name == "integration.dock", payload));
         }
     });
@@ -54,7 +61,6 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
 /// Rechecks current state at publication time, so a private or closed window never retains an older offer.
 pub fn publish(shell: &Shell) {
     let state = json!({
-        "scripts": logic::script_state(&shell.store),
         "activities": logic::activities(&shell.store),
         "dockWindows": logic::dock_windows(&shell.store),
         "dockWindowCount": shell.store.settings.flag("dockWindowCount") == Some(true),
@@ -78,8 +84,22 @@ pub fn publish(shell: &Shell) {
     }
 }
 
+fn publish_scripts(shell: &Shell) {
+    services::call(
+        "integration.scripts",
+        &logic::script_state(&shell.store),
+        |_| {},
+    );
+    SCRIPTS_CACHED.set(true);
+}
+
 /// One publication after a burst of store changes, once new native windows have been created.
 pub fn follow(cx: &mut Context<Shell>) {
+    // A script can read again inside the debounce interval, even if the Dock and
+    // Handoff didn't change. Drop private page details along with the stale view.
+    if SCRIPTS_CACHED.replace(false) {
+        services::call("integration.invalidateScripts", &json!({}), |_| {});
+    }
     if SCHEDULED.replace(true) {
         return;
     }
@@ -156,6 +176,9 @@ fn dispatch(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
             };
             s.changed(cx);
             publish(s);
+            // Resuming a create command can immediately resolve the new tab's
+            // specifier while GPUI is still borrowed by this update.
+            publish_scripts(s);
             Ok(Some(result))
         })
     });
@@ -179,5 +202,6 @@ pub fn dev(request: &Value, shell: &Entity<Shell>, cx: &mut App) -> Value {
         return dispatch(&request["request"], shell, cx);
     }
     publish(shell.read(cx));
+    publish_scripts(shell.read(cx));
     services::ask("integration.inspect", &json!({}))
 }
