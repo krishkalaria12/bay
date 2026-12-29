@@ -20,31 +20,40 @@ die() { echo "error: $*" >&2; exit 1; }
 tree=$(git -C "$root" rev-parse HEAD:engine)
 entry=$(awk -v t="$tree" '$1 == t { print; exit }' "$table" 2>/dev/null || true)
 [ -n "$entry" ] || die "no prebuilt engine for engine/ tree ${tree:0:12}: build it, run scripts/publish-engine.sh, and commit prebuilt-engines.tsv"
-read -r tree tag sha <<<"$entry"
+read -r tree tag sha commit chromium args binary extra <<<"$entry"
 short=${tree:0:12}
+[[ "$tag" = "engine-$short" && "$sha" =~ ^[a-f0-9]{64}$ ]] || die "invalid engine pin"
+if [ -n "$commit" ]; then
+  [[ "$commit" =~ ^[a-f0-9]{40}$ && "$chromium" =~ ^[a-f0-9]{40}$ &&
+     "$args" =~ ^[a-f0-9]{64}$ && "$binary" =~ ^[a-f0-9]{64}$ && -z "$extra" ]] || die "invalid engine metadata"
+  [ "$(git -C "$root" rev-parse "$commit:engine")" = "$tree" ] || die "publisher commit doesn't match engine tree (fetch full history)"
+else
+  echo "warning: legacy engine pin, archive digest only" >&2
+fi
+
 dest="$store/$short"
-valid_engine() {
-  local binary="$1/$name.framework/Versions/Current/$name"
-  [ -f "$binary" ] && lipo "$binary" -verify_arch arm64
-}
-if [ ! -f "$dest/.complete" ] || ! valid_engine "$dest"; then
-  file="NNCore-$short.tar.xz"
-  url="https://github.com/$repo/releases/download/$tag/$file"
-  tmp="$store/.tmp-$$"
-  rm -rf "$tmp" && mkdir -p "$tmp"
-  trap 'rm -rf "$tmp"' EXIT
+file="NNCore-$short.tar.xz"
+url="https://github.com/$repo/releases/download/$tag/$file"
+mkdir -p "$store"
+tmp="$(mktemp -d "$store/.tmp.XXXXXX")"
+trap 'rm -rf "$tmp"' EXIT
+digest() { shasum -a 256 "$1" | awk '{ print $1 }'; }
+# Only cache the compressed input. Never reuse mutable extracted code.
+archive="$store/$sha.tar.xz"
+if [ ! -f "$archive" ] || [ "$(digest "$archive")" != "$sha" ]; then
   echo "downloading the engine ($url)" >&2
   curl -fL --retry 3 --progress-bar -o "$tmp/$file" "$url" || die "couldn't download $url"
-  [ "$(shasum -a 256 "$tmp/$file" | awk '{ print $1 }')" = "$sha" ] || die "$file doesn't match its SHA-256 in prebuilt-engines.tsv"
-  tar -xJf "$tmp/$file" -C "$tmp" || die "couldn't unpack $file"
-  valid_engine "$tmp" || die "$file holds no arm64 $name.framework"
-  rm -f "$tmp/$file"
-  touch "$tmp/.complete"
-  rm -rf "$dest"
-  mv "$tmp" "$dest"
-  trap - EXIT
-  for old in "$store"/*/; do
-    [ "${old%/}" = "$dest" ] || rm -rf "${old%/}"
-  done
+  [ "$(digest "$tmp/$file")" = "$sha" ] || die "$file doesn't match its SHA-256 in prebuilt-engines.tsv"
+  mv -f "$tmp/$file" "$archive"
 fi
+tar -xJf "$archive" -C "$tmp" || die "couldn't unpack $file"
+exe="$tmp/$name.framework/Versions/Current/$name"
+[ -f "$exe" ] && lipo "$exe" -verify_arch arm64 || die "$file holds no arm64 $name.framework"
+[ -z "$binary" ] || [ "$(digest "$exe")" = "$binary" ] || die "framework binary digest mismatch"
+rm -rf "$dest"
+mv "$tmp" "$dest"
+trap - EXIT
+for old in "$store"/*/ "$store"/*.tar.xz; do
+  [ "${old%/}" = "$dest" ] || [ "$old" = "$archive" ] || rm -rf "${old%/}"
+done
 echo "$dest/$name.framework"

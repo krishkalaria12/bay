@@ -83,6 +83,8 @@ jobs:
               - ".github/workflows/ci.yml"
             python:
               - "packages/chromium/scripts/filter-lists.sh"
+              - "packages/chromium/scripts/fetch-engine.sh"
+              - "packages/chromium/prebuilt-engines.tsv"
               - "engine/**"
               - "scripts/**"
               - ".github/ci-base.sh"
@@ -231,6 +233,7 @@ jobs:
             engine/patches/test_series.py \
             engine/patches/test_ungoogled.py \
             engine/patches/test_linux_sysroot.py \
+            scripts/test_prebuilt_engine.py \
             scripts/test_filter_lists.py \
             scripts/test_macos_engine.py \
             scripts/android/test_engine.py \

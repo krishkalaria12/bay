@@ -172,10 +172,40 @@ scripts/publish-engine.sh --dry-run   # packs it and prints what it would do
 scripts/publish-engine.sh
 ```
 
-packs it unstripped (the symbols' copy; `release.sh` strips the app's), uploads it to the prerelease
-`engine-<engine tree:12>` (never latest) and appends `<tree> engine-<tree:12> <sha256>` to
-`packages/chromium/prebuilt-engines.tsv`: commit and push that line. Until then, releases of a commit whose `engine/`
-changed fail in **plan**, saying so; `engine/` must be committed and pushed first.
+The publisher uploads the unstripped symbols copy to the `engine-<engine tree:12>` prerelease.
+Commit and push the appended row in `packages/chromium/prebuilt-engines.tsv`. Release planning
+requires a pin for the exact committed engine tree. New rows record the tree, release tag, archive
+SHA-256, Bay commit, local Chromium HEAD, adjacent `args.gn` SHA-256 and unstripped framework
+binary SHA-256. Preserve that GN file with the local build. Fetching requires the publisher commit
+in local history, checks its engine tree, hashes even cached archives, extracts afresh and checks
+the binary. Older three-column rows only authenticate the archive against the repository pin.
+
+The publisher observes inputs at packaging time. Chromium HEAD excludes local patches and the
+GN digest covers only that file, including any import statements. These observations cannot prove
+which sources produced a local binary. Review the pin and build environment before merging.
+The release strips and signs a private copy, so its binary digest changes.
+
+### Verifying macOS releases
+
+Real CI releases require GitHub artifact attestations and OIDC. The publish job signs a GitHub
+build provenance statement covering the versioned DMG, ZIP, CLI archive and checksum,
+`provenance.txt` and `source.spdx.json`. Attestation failure stops publication. Dry runs and manual
+local releases do not generate attestations. Verify each downloaded file before relying on it,
+using the versioned release assets and a recent GitHub CLI.
+
+```bash
+repo=krishkalaria12/bay
+for file in "Bay-$VERSION.dmg" "Bay-$VERSION.zip" "bay-cli-$VERSION-macos-arm64.tar.gz" provenance.txt source.spdx.json; do
+  gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/release.yml" --source-ref refs/heads/main
+done
+```
+
+Compare the verified source SHA with the release tag and the commit in `provenance.txt`.
+The statement identifies the release workflow, which consumes the prebuilt engine. Syft inventories
+discoverable source dependencies before installation. The SPDX file can include development and
+other platform dependencies and omits components only present in external binaries such as Chromium.
+Grype scans the checkout separately on pull requests, main pushes, weekly and on demand. High or
+critical findings fail that check. Configure branch protection to require it if desired.
 
 ## Linux
 

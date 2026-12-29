@@ -50,7 +50,7 @@ def run(*args):
 def engine(tree, folder):
     for line in Path("packages/chromium/prebuilt-engines.tsv").read_text().splitlines():
         if line.split()[:1] == [tree]:
-            _, tag, expected = line.split()
+            _, tag, expected = line.split()[:3]
             break
     else:
         raise ValueError("No published engine for release")

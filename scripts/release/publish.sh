@@ -44,6 +44,12 @@ zip="$dist/Bay-$version.zip"
 cli="$dist/bay-cli-$version-macos-arm64.tar.gz"
 feed="$dist/appcast.xml"
 notes="$dist/release-notes.md"
+records=("$dist/provenance.txt")
+if [ -s "$dist/source.spdx.json" ]; then
+  records+=("$dist/source.spdx.json")
+elif [ "${GITHUB_ACTIONS:-}" = true ]; then
+  die "missing source SBOM"
+fi
 for file in "$dmg" "$zip" "$cli" "$cli.sha256" "$feed" "$notes" "$dist/provenance.txt"; do
   [ -f "$file" ] || die "no $file (scripts/release.sh $version --channel $channel first)"
 done
@@ -149,10 +155,10 @@ echo "==> Release"
 if [ "$channel" = stable ]; then
   cp "$dmg" "$work/out/Bay.dmg"
   run gh release create "v$version" -R "$repo" --latest "${tag_args[@]}" --title "Bay $version" \
-    --notes-file "$notes" "$dmg" "$work/out/Bay.dmg" "$zip" "$cli" "$cli.sha256" "$merged"
+    --notes-file "$notes" "$dmg" "$work/out/Bay.dmg" "$zip" "$cli" "$cli.sha256" "${records[@]}" "$merged"
 else
   run gh release create "v$version" -R "$repo" --prerelease --latest=false "${tag_args[@]}" --title "Bay $version" \
-    --notes-file "$notes" "$dmg" "$zip" "$cli" "$cli.sha256"
+    --notes-file "$notes" "$dmg" "$zip" "$cli" "$cli.sha256" "${records[@]}"
   # The feed's home stays the latest stable release.
   run gh release upload "$stable_tag" -R "$repo" --clobber "$merged"
   nightly_notes="The newest nightly, always as Bay-Nightly.dmg (https://baybrowser.in/nightly). Now $version: https://github.com/$repo/releases/tag/v$version. Nightlies update themselves to the next one; Settings › General › Update channel switches a copy between Stable and Nightly."

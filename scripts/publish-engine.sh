@@ -13,6 +13,10 @@
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd -P)"
+# Keep the freshness check, build metadata and archive on the same build.
+if [ "${BAY_PACK_LOCKED:-}" != 1 ]; then
+  BAY_PACK_LOCKED=1 exec "$root/scripts/agent/locked" chromium --wait 500 -- "$root/scripts/publish-engine.sh" "$@"
+fi
 repo="krishkalaria12/bay"
 table="$root/packages/chromium/prebuilt-engines.tsv"
 chromium_src="${CHROMIUM_SRC:-$HOME/chromium-build/chromium_git/chromium/src}"
@@ -51,14 +55,15 @@ mkdir -p "$out"
 out="$(mktemp -d "$out/pack.XXXXXX")"
 archive="$out/NNCore-$short.tar.xz"
 echo "==> Pack"
-# Under the chromium lock: an engine build writes there.
-"$root/scripts/agent/locked" chromium --wait 500 -- \
-  bash -o pipefail -c 'COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "$(dirname "$1")" "Chromium Framework.framework" | xz -T0 -9 >"$2"' \
-  _ "$framework" "$archive"
+[ "$(basename "$framework")" = "Chromium Framework.framework" ] || die "unexpected framework name"
+chromium="$(git -C "$chromium_src" rev-parse HEAD)"
+args="$(shasum -a 256 "$(dirname "$framework")/args.gn" | awk '{print $1}')"
+binary="$(shasum -a 256 "$framework/Versions/Current/Chromium Framework" | awk '{print $1}')"
+COPYFILE_DISABLE=1 tar --no-mac-metadata -cf - -C "$(dirname "$framework")" "Chromium Framework.framework" | xz -T0 -9 >"$archive"
 tar -tJf "$archive" >/dev/null
 sha="$(shasum -a 256 "$archive" | awk '{ print $1 }')"
 echo "$sha  $(basename "$archive")" >"$archive.sha256"
-line="$(printf '%s\t%s\t%s' "$tree" "$tag" "$sha")"
+line="$(printf '%s\t%s\t%s\t%s\t%s\t%s\t%s' "$tree" "$tag" "$sha" "$commit" "$chromium" "$args" "$binary")"
 
 echo "==> Publish"
 notes="Bay's engine (NNCore's Chromium Framework, unstripped) for engine/ tree $tree (commit $commit), for release builds without a Chromium tree (packages/chromium/scripts/fetch-engine.sh). Not an app release."
