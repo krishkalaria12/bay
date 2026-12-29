@@ -68,9 +68,17 @@ class ChromiumTests(unittest.TestCase):
                      f"159.0.8154.11/{FIX} for Windows and Mac",
                      f"{FIX} for Mac, {PIN} for Windows",
                      f"{FIX} for Windows, Mac and Linux"):
-            self.assertEqual(check.mac_floor(text), FIX)
+            self.assertEqual(check.desktop_floor(text, "mac"), FIX)
         with self.assertRaises(ValueError):
-            check.mac_floor(f"{FIX} for Linux and Windows")
+            check.desktop_floor(f"{FIX} for Linux and Windows", "mac")
+
+    def test_desktop_platform_release_variants(self):
+        for platform in ("linux", "windows", "mac"):
+            self.assertEqual(check.desktop_floor(f"{FIX} for Windows, Mac and Linux", platform), FIX)
+        self.assertEqual(check.desktop_floor(f"{PIN} (Linux) {FIX}/.11 Windows/Mac", "linux"), PIN)
+        self.assertEqual(check.desktop_floor(f"{PIN} (Linux) {FIX}/.11 Windows/Mac", "windows"), FIX)
+        with self.assertRaises(ValueError):
+            check.desktop_floor(f"{FIX} for Windows and Mac", "linux")
 
     def test_feed_is_scoped_and_does_not_republish_untrusted_text(self):
         post, = check.bulletins(feed(
@@ -136,6 +144,16 @@ class MonitorTests(unittest.TestCase):
 
     def sync(self):
         return self.run_check("--sync-issue")
+
+    def test_publish_gates_ignore_mac_prebuilt_and_use_their_own_fixed_versions(self):
+        self.sources[check.SECURITY] = feed(entry(
+            f"{PIN} for Mac and Windows and {FIX} for Linux. An exploit exists in the wild."))
+        with mock.patch.object(check, "registered_mac_engine", side_effect=AssertionError):
+            self.assertEqual(self.run_check("--gate", "--platform", "linux"), 1)
+            self.assertEqual(self.run_check("--gate", "--platform", "windows"), 0)
+            self.sources[check.SECURITY] = feed(entry(f"{FIX} for Windows and Mac. High CVE-2026-10001"))
+            self.assertEqual(self.run_check("--gate", "--platform", "linux"), 2)
+            self.assertEqual(self.run_check("--gate", "--platform", "windows"), 1)
 
     def test_prebuilt_must_match_committed_engine_tree_and_revision(self):
         commit, tree = "1" * 40, "2" * 40
@@ -205,12 +223,33 @@ class MonitorTests(unittest.TestCase):
             FIX, "Medium CVE-2026-12345. An exploit for CVE-2026-12345 exists in the wild."))
         self.assertEqual(self.sync(), 0)
         self.assertIn("in the wild", self.comments[0]["body"])
-        self.assertEqual(self.run_check("--gate"), 0)
+        self.assertEqual(self.run_check("--gate"), 1)
+        self.assertIn("Release blocked", self.output)
+        self.assertIn("Medium (1) CVE-2026-12345", self.output)
         self.sources[check.SECURITY] = feed(announcement(
             FIX, "Medium CVE-2026-12345. An exploit for CVE-2026-12346 exists in the wild."))
         self.assertEqual(self.sync(), 0)
         self.assertEqual(len(self.comments), 2)
         self.assertIn("CVE-2026-12346", self.comments[1]["body"])
+
+    def test_exploitation_blocks_until_fixed_even_without_a_rating_or_cve(self):
+        for details, identifier in (
+            ("Low CVE-2026-12345. An exploit for CVE-2026-12345 exists in the wild.", "CVE-2026-12345"),
+            ("An exploit for CVE-2026-12345 exists in the wild.", "CVE-2026-12345"),
+            ("An exploit exists in the wild.", "CVE unspecified"),
+        ):
+            with self.subTest(details=details):
+                self.pin()
+                self.sources[check.SECURITY] = feed(announcement(FIX, details))
+                self.assertEqual(self.run_check("--gate"), 1)
+                self.assertIn(f"exploitation reported in the wild ({identifier})", self.output)
+                self.assertNotIn("Incomplete check", self.output)
+                self.pin(FIX)
+                self.assertEqual(self.run_check("--gate"), 0)
+
+    def test_lower_ratings_alone_do_not_block(self):
+        self.sources[check.SECURITY] = feed(announcement(FIX, "Medium CVE-2026-12345. Low CVE-2026-12346."))
+        self.assertEqual(self.run_check("--gate"), 0)
 
     def test_partial_outage_keeps_tracker_and_reports_known_critical_fixes(self):
         self.sources[check.SECURITY] = feed(announcement(FIX, "Critical CVE-2026-10000"))

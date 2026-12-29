@@ -378,6 +378,9 @@ jobs:
     steps:
       # Only the scripts: nothing the build installed runs next to the keys.
       - uses: actions/checkout@v7
+      - name: Check shipping Chromium security fixes
+        shell: bash
+        run: python3 scripts/check_chromium.py --gate --platform linux | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         with:
           name: bay-linux-packages

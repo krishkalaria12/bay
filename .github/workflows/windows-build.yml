@@ -378,6 +378,9 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
+      - name: Check shipping Chromium security fixes
+        shell: bash
+        run: python scripts/check_chromium.py --gate --platform windows | tee -a "$GITHUB_STEP_SUMMARY"
       - uses: actions/download-artifact@v8
         with:
           name: bay-windows-release
