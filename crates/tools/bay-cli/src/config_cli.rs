@@ -543,7 +543,23 @@ fn session_file_path(data_dir: Option<&str>) -> PathBuf {
     documents_root(&data_root(data_dir)).join("session.json")
 }
 
+// An authentication rejection must never turn into an offline edit of a
+// running profile. A stale socket after a crash is cleaned up on next start.
+#[cfg(target_os = "macos")]
+fn ensure_offline(path: &Path) -> Result<(), String> {
+    if path
+        .with_file_name(crate::control_client::SOCKET_NAME)
+        .try_exists()
+        .map_err(|e| e.to_string())?
+    {
+        return Err("Bay has a control socket. Run bay pair for live access or quit Bay before editing offline.".into());
+    }
+    Ok(())
+}
+
 fn read_session_doc(path: &Path) -> Result<Value, String> {
+    #[cfg(target_os = "macos")]
+    ensure_offline(path)?;
     if !path.exists() {
         return Ok(json!({}));
     }
@@ -556,6 +572,8 @@ fn update_session_doc(
     path: &Path,
     edit: impl FnOnce(&mut Value) -> Result<(), String>,
 ) -> Result<(), String> {
+    #[cfg(target_os = "macos")]
+    ensure_offline(path)?;
     let parent = path.parent().ok_or("Missing session folder.")?;
     let dir = bay_state::DataDir::new(parent);
     let fresh = !path.try_exists().map_err(|e| e.to_string())?;

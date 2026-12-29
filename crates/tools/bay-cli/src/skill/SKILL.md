@@ -10,6 +10,8 @@ Bay exposes two ultra-fast planes (both require Settings › Extensions & Apps �
 1. **Page automation (`bay browse`)** — backed by an auto-spawned warm per-session daemon (one persistent CDP WebSocket, flat tab sessions, isolated worlds, `@eN` refs, automatic incremental diffs, change reports).
 2. **Full desktop control (`bay call`, `bay tabs`, `bay apply`, `bay events`)** — backed by Bay's native local control socket (`BayControl.sock`, <2 ms RTT).
 
+On macOS, pair a trusted shell or client once per Bay session. Run `bay pair` to open a paired shell or `bay pair -- program args` to launch one client and have the user approve the matching code in Settings › Extensions & Apps. Read covers workspace queries and events. Control is needed for changes, plugins, page automation, and DevTools. Never print, save or share the key. See [the control reference](references/control.md).
+
 ## Fast Paths First
 
 Pick the fastest tool for the job:

@@ -99,6 +99,10 @@ impl Control {
         self.in_flight += 1;
         let args = if first && !on {
             json!({})
+        } else if cfg!(target_os = "macos") && on {
+            // An older engine ignores this field. Never send it the old
+            // enable command, which would publish a reusable token on disk.
+            json!({"approvedControl":true})
         } else {
             json!({ "on": on })
         };
@@ -111,9 +115,15 @@ impl Control {
     /// The answer to `request`: true when the setting must go off (the engine refused to serve, and says why).
     pub fn answered(&mut self, request: u64, answer: &Value, setting_on: bool) -> bool {
         self.in_flight = self.in_flight.saturating_sub(1);
-        request == self.request
-            && self.apply(ControlStatus::answered(answer), true)
-            && self.refused(setting_on)
+        let mut status = ControlStatus::answered(answer);
+        if cfg!(target_os = "macos")
+            && self.asked == Some(true)
+            && status.state == "off"
+            && status.reason.is_none()
+        {
+            status.reason = Some("Update Bay’s engine to use approved terminal clients.".into());
+        }
+        request == self.request && self.apply(status, true) && self.refused(setting_on)
     }
 
     /// The server's own report ("cliControl"): true when the setting must go off.
@@ -204,4 +214,8 @@ pub fn describe_control(server: Option<&ControlStatus>) -> String {
     }
 }
 
+#[cfg(target_os = "macos")]
+const OFF: &str =
+    "Pair clients below. Turning this off disconnects all clients and forgets their keys.";
+#[cfg(not(target_os = "macos"))]
 const OFF: &str = "Any program you run can use your open pages, install userscripts and use plugins without asking. Turning this off disconnects them.";

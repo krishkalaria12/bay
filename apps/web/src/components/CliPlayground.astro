@@ -1,13 +1,13 @@
 ---
-// The bay command. Setting names are the app's (Settings › Advanced › Terminal) and every command is one
+// The bay command. Setting names are the app's (Settings › Extensions & Apps) and every command is one
 // crates/tools/bay-cli accepts. Output shown is an example and says so.
 import IndexPill from "./IndexPill.astro";
 import Rise from "./Rise.astro";
 
 const steps = [
-  ["Install the command", "In Bay, open Settings › Advanced. Under Terminal, click Install beside “Install the bay command”."],
-  ["Let it in", "Just below, turn on “Let the bay command control Bay”. It’s off until you say so."],
-  ["Say hello", "Open a new terminal window and run the first command. It prints the title of the page you’re on."],
+  ["Install the command", "In Bay, open Settings › Extensions & Apps. Under Terminal, click Install beside “Install the bay command”."],
+  ["Let it in", "Turn on “Let the bay command control Bay”. Run bay pair in a trusted terminal and approve the matching code for Control."],
+  ["Say hello", "Run the first command in the paired shell. It prints the title of the page you’re on."],
 ] as const;
 
 const agents = ["claude-code", "codex", "cursor", "vscode"] as const;
@@ -54,7 +54,7 @@ const tabs: Array<{ id: string; label: string; about: string; lines: Line[] }> =
   {
     id: "mcp",
     label: "mcp",
-    about: "Hand Bay to a coding agent. Bay asks the first time it connects and you choose which Spaces it may use; private windows stay out of reach.",
+    about: "Hand Bay to a coding agent. Approve the matching code when it first asks, then retry. Page automation needs Control access.",
     lines: [
       { kind: "comment", text: "# Or codex, cursor, vscode" },
       { kind: "cmd", text: "bay mcp install --agent " },

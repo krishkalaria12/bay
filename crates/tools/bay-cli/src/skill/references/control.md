@@ -1,11 +1,26 @@
 # Bay Native Control, Events, Hooks & Computer Use Reference
 
+## Pairing on macOS
+
+Terminal control starts off. Turn on “Let the bay command control Bay” in Settings › Extensions & Apps. In a trusted shell, run the following command.
+
+```sh
+bay pair
+```
+
+In Terminal clients, compare the twelve characters with the code in the terminal. Choose Deny for an unexpected request. Requests expire in two minutes. Approve each client separately. Bay opens a shell after approval. The shell and programs it starts inherit a socket containing the credential. Run `exit` when finished. To limit access to one program and its descendants, use `bay pair -- program args`. Programs that close inherited descriptors lose access. Remove a client in Settings to revoke its key. Removing a Control key disconnects all DevTools sessions, and the remaining approved clients can reconnect. Turning control off or quitting Bay revokes all keys, including those held by background jobs. Pair again after restarting Bay.
+
+- Read allows listed desktop queries, including tab URLs, bookmarks, settings, history and event subscriptions.
+- Control additionally allows mutations, commands, userscript publication, plugin operations and DevTools access to signed-in web pages. Page automation, including a read through DevTools, requires Control.
+
+For a separate profile set `BAY_DATA_DIR` before pairing. An installed MCP server returns a pairing code on its first tool call. Have the user approve the matching code, then retry the call. Restart the MCP server to pair again after Bay restarts or the request expires. An explicit development debugging port or WebSocket is independent of this feature. Existing offline profile tools and direct access to files under your account are outside this permission system.
+
 ## Control Socket (`<2 ms`)
 
 ```sh
 bay methods
 bay methods --area tabs
-bay call hello
+bay call ping
 bay call workspace.get
 bay tabs
 bay groups

@@ -51,6 +51,25 @@ pub fn dev(command: &Value, cx: &mut App) {
         .unwrap_or_default()
         .to_owned();
     match command.get("do").and_then(Value::as_str) {
+        #[cfg(target_os = "macos")]
+        Some("approveTestClient")
+            if std::env::var_os("BAY_BACKGROUND").is_some()
+                && std::env::var_os("BAY_DATA_DIR").is_some_and(|v| !v.is_empty())
+                && option_env!("BAY_DISTRIBUTION") != Some("1") =>
+        {
+            let key = approvals(cx).and_then(|clients| {
+                clients
+                    .waiting(std::time::Instant::now())
+                    .find(|key| Some(key.code().as_str()) == command["code"].as_str())
+            });
+            if let Some(key) = key {
+                decide_access(
+                    key,
+                    Some(bay_runtime::control::approval::Access::Control),
+                    cx,
+                );
+            }
+        }
         Some("install") => install(cx),
         Some("allow") => {
             let spaces = command.get("spaces").and_then(Value::as_array).map(|ids| {

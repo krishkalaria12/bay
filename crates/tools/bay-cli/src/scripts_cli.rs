@@ -371,6 +371,24 @@ async fn apply_change(
         Err(error) => return error.stop("bay scripts"),
     };
 
+    #[cfg(target_os = "macos")]
+    {
+        use crate::control_client::{ControlClient, socket_path_for_root};
+        let timeout = std::time::Duration::from_secs(5);
+        let path = socket_path_for_root(root);
+        if path.try_exists().unwrap_or(true) {
+            let result = async {
+                let mut client = ControlClient::connect_path(&path, timeout).await?;
+                client
+                    .call("scripts.apply", serde_json::json!({}), timeout)
+                    .await
+            }
+            .await;
+            if let Err(error) = result {
+                return fail(error.exit_code(), &format!("bay scripts: {error}")).status;
+            }
+        }
+    }
     say(&summary);
     say(&format!("generation {generation}"));
 

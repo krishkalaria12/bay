@@ -9,9 +9,8 @@
 // its connections close at their next message.
 //
 // The grants live in <user data>/BayAgents.json, written owner-only as
-// BayControl.json is; tokens are as secret as the bay command's own. This
-// keeps an agent's MCP tools in its spaces. It isn't a sandbox: an agent
-// that can run programs as the person can read the bay command's token too.
+// BayControl.json is. On macOS both files contain metadata only. A new
+// terminal control session generates fresh agent tokens in memory.
 //
 //   nn_cli_agents {} -> {agents: [{id, name, profiles: [dir…] | null,
 //                        created}], requests: [{agent, name, at}]}

@@ -123,6 +123,11 @@ pub fn daemon_key(choice: &EndpointChoice, session: &str) -> String {
     let build_stamp = format!("{VERSION}:{}", std::env::consts::ARCH);
     let material =
         format!("bay-browse-v{DAEMON_PROTOCOL}\0{endpoint_id}\0{session}\0{build_stamp}");
+    #[cfg(target_os = "macos")]
+    let material = match daemon_token() {
+        Some(token) => format!("{material}\0{token}"),
+        None => material,
+    };
     short_sha256_hex(material.as_bytes(), 16)
 }
 
@@ -208,4 +213,17 @@ pub fn short_sha256_hex(data: &[u8], hex_len: usize) -> String {
     }
     hex.truncate(hex_len.min(64));
     hex
+}
+
+// A warm daemon holds the approved WebSocket. Knowing its socket name must
+// never be enough to use it, and it never needs the native wire token here.
+pub(super) fn daemon_token() -> Option<String> {
+    #[cfg(target_os = "macos")]
+    if let Some(key) = crate::control_client::client_key() {
+        return Some(short_sha256_hex(
+            format!("bay-browse-v1:{key}").as_bytes(),
+            64,
+        ));
+    }
+    None
 }

@@ -136,7 +136,12 @@ fn newer_control_requests_win() {
         false
     ));
     let on = control.follow(true).unwrap();
-    assert_eq!(on.args, json!({ "on": true }));
+    let enable = if cfg!(target_os = "macos") {
+        json!({"approvedControl":true})
+    } else {
+        json!({"on":true})
+    };
+    assert_eq!(on.args, enable);
     let off = control.follow(false).unwrap();
     assert_eq!(control.follow(false), None);
     // The later answer settles first, and wins: the earlier one is stale.
@@ -152,10 +157,7 @@ fn newer_control_requests_win() {
     );
     assert_eq!(control.server.as_ref().unwrap().state, "off");
     // On at launch, it's started.
-    assert_eq!(
-        Control::default().follow(true).unwrap().args,
-        json!({ "on": true })
-    );
+    assert_eq!(Control::default().follow(true).unwrap().args, enable);
 }
 
 #[test]
@@ -569,4 +571,14 @@ fn spaces_are_named_once_each_and_private_windows_left_out() {
     assert_eq!(targets[&b.engine_profile(&work)], ["Work"]);
     assert_eq!(b.engine_profile(&again), "");
     assert_eq!(targets[""][1], "Work (2)");
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn an_engine_without_private_devtools_discovery_stays_off() {
+    let mut control = Control::default();
+    let ask = control.follow(true).unwrap();
+    assert!(ask.args.get("on").is_none());
+    assert!(control.answered(ask.request, &json!({"state":"off"}), true));
+    assert!(control.server.unwrap().reason.is_some());
 }

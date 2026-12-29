@@ -87,26 +87,30 @@ impl ControlClient {
     /// Connects to an explicit control socket path and completes the `hello` handshake.
     pub async fn connect_path(path: &Path, timeout: Duration) -> Result<Self, ControlClientError> {
         let stream = open_stream(path, timeout).await?;
+        let caller = detect_caller();
+        let params = json!({"protocol": PROTOCOL, "caller": caller});
+        #[cfg(target_os = "macos")]
+        let params = if pairing_fd().is_some() {
+            let key = client_key().ok_or_else(|| ControlClientError::Usage(LOST_PAIRING.into()))?;
+            let mut params = params;
+            params["token"] = Value::String(native_token(&stream, &key)?);
+            params
+        } else {
+            params
+        };
+        let mut client = Self::from_stream(stream);
+        client.hello = client.call("hello", params, timeout).await?;
+        Ok(client)
+    }
+
+    fn from_stream(stream: Stream) -> Self {
         let (read_half, write_half) = tokio::io::split(stream);
-        let mut client = Self {
+        Self {
             reader: BufReader::new(read_half).lines(),
             writer: write_half,
             next_id: AtomicU64::new(1),
             hello: Value::Null,
-        };
-        let caller = detect_caller();
-        let hello = client
-            .call(
-                "hello",
-                json!({
-                    "protocol": PROTOCOL,
-                    "caller": caller,
-                }),
-                timeout,
-            )
-            .await?;
-        client.hello = hello;
-        Ok(client)
+        }
     }
 
     /// Reads the next pushed NDJSON event frame from a subscribed control connection.
@@ -414,6 +418,220 @@ pub fn sanitize_terminal_text(text: &str) -> String {
         }
     }
     out
+}
+
+#[cfg(target_os = "macos")]
+static MCP_CREDENTIAL: std::sync::OnceLock<std::os::unix::net::UnixDatagram> =
+    std::sync::OnceLock::new();
+
+#[cfg(target_os = "macos")]
+pub(crate) fn pairing_fd() -> Option<i32> {
+    use std::os::fd::AsRawFd;
+    if let Some(reader) = MCP_CREDENTIAL.get() {
+        return Some(reader.as_raw_fd());
+    }
+    std::env::var("BAY_CONTROL_FD")
+        .ok()?
+        .parse()
+        .ok()
+        .filter(|fd| *fd >= 3)
+}
+
+#[cfg(target_os = "macos")]
+pub const LOST_PAIRING: &str = "Pairing descriptor unavailable. Start a new client with bay pair.";
+
+/// A CLI child such as a sandboxed plugin host must not inherit our key.
+/// Only the trusted browse daemon opts back in at spawn.
+#[cfg(target_os = "macos")]
+pub fn protect_pairing_fd() -> Result<(), &'static str> {
+    if std::env::var_os("BAY_CONTROL_FD").is_none() {
+        return Ok(());
+    }
+    let fd = pairing_fd().ok_or(LOST_PAIRING)?;
+    client_key().ok_or(LOST_PAIRING)?;
+    // SAFETY: fcntl validates the supplied fd. Set only the close-on-exec flag.
+    if unsafe { libc::fcntl(fd, libc::F_SETFD, libc::FD_CLOEXEC) } == -1 {
+        return Err(LOST_PAIRING);
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn client_key() -> Option<String> {
+    let fd = pairing_fd()?;
+    let mut secret = [0u8; 32];
+    // SAFETY: recv checks the descriptor and copies at most secret.len()
+    // bytes. Peeking leaves the same credential available to the next CLI.
+    let n = unsafe {
+        libc::recv(
+            fd,
+            secret.as_mut_ptr().cast(),
+            secret.len(),
+            libc::MSG_PEEK | libc::MSG_DONTWAIT,
+        )
+    };
+    if n != secret.len() as isize {
+        return None;
+    }
+    let key = hex::encode(secret);
+    crate::redact::add_secret(&key);
+    Some(key)
+}
+
+// Bind the credential sent over the wire to this instance of the server.
+// Replacing BayControl.sock with another process cannot harvest a usable token.
+#[cfg(target_os = "macos")]
+fn native_token(stream: &Stream, key: &str) -> Result<String, ControlClientError> {
+    use std::os::fd::AsRawFd;
+    let mut audit = [0u32; 8];
+    let size = std::mem::size_of_val(&audit) as libc::socklen_t;
+    let mut len = size;
+    // SAFETY: the descriptor is live and audit has room for a Darwin audit_token_t.
+    let rc = unsafe {
+        libc::getsockopt(
+            stream.as_raw_fd(),
+            libc::SOL_LOCAL,
+            libc::LOCAL_PEERTOKEN,
+            audit.as_mut_ptr().cast(),
+            &mut len,
+        )
+    };
+    if rc != 0 || len != size {
+        return Err(ControlClientError::ConnectionLost(
+            "Could not verify the Bay socket peer.".into(),
+        ));
+    }
+    let token =
+        crate::browse::short_sha256_hex(format!("bay-native-v1:{audit:?}:{key}").as_bytes(), 64);
+    crate::redact::add_secret(&token);
+    Ok(token)
+}
+
+#[cfg(target_os = "macos")]
+struct Pairing {
+    client: ControlClient,
+    token: String,
+    code: String,
+    reader: std::os::unix::net::UnixDatagram,
+}
+
+#[cfg(target_os = "macos")]
+async fn request_pairing(data_dir: Option<&str>) -> Result<Pairing, ControlClientError> {
+    use std::os::unix::net::UnixDatagram;
+    let io_error = |error: std::io::Error| ControlClientError::Usage(error.to_string());
+    let timeout = Duration::from_secs(5);
+    let stream = open_stream(&socket_path(data_dir), timeout).await?;
+    let mut secret = [0u8; 32];
+    getrandom::fill(&mut secret)
+        .map_err(|_| ControlClientError::Usage("Could not generate a pairing key.".into()))?;
+    let key = hex::encode(secret);
+    let token = native_token(&stream, &key)?;
+    let code = crate::browse::short_sha256_hex(token.as_bytes(), 12);
+    let mut client = ControlClient::from_stream(stream);
+    let answer = client
+        .call("pair", json!({"token": token}), timeout)
+        .await?;
+    if answer["code"].as_str() != Some(&code) {
+        return Err(ControlClientError::ConnectionLost(
+            "Bay did not confirm the pairing code.".into(),
+        ));
+    }
+    // Only the descriptor number is visible in ps. The socket pair has no
+    // filesystem name, and no program outside the child tree inherits it.
+    let (reader, writer) = UnixDatagram::pair().map_err(io_error)?;
+    writer.send(&secret).map_err(io_error)?;
+    Ok(Pairing {
+        client,
+        token,
+        code,
+        reader,
+    })
+}
+
+/// An installed stdio server starts without a terminal. Return the code as a
+/// tool error, so initialization stays fast and approval never runs a queued
+/// action. Only a subsequent, authenticated call can reach the browser.
+#[cfg(target_os = "macos")]
+pub(crate) async fn pair_mcp(data_dir: Option<&str>) -> Result<(), ControlClientError> {
+    if pairing_fd().is_some() || !socket_path(data_dir).exists() {
+        return Ok(());
+    }
+    let Pairing { code, reader, .. } = request_pairing(data_dir).await?;
+    MCP_CREDENTIAL
+        .set(reader)
+        .map_err(|_| ControlClientError::Usage("Pairing is already in progress.".into()))?;
+    Err(ControlClientError::Usage(format!(
+        "Approve only code {code} in Bay Settings → Extensions & Apps within two minutes, then retry. Restart the MCP server if the request expired."
+    )))
+}
+
+#[cfg(target_os = "macos")]
+pub async fn pair(data_dir: Option<&str>, command: &[String]) -> Result<i32, ControlClientError> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+
+    let io_error = |error: std::io::Error| ControlClientError::Usage(error.to_string());
+    let timeout = Duration::from_secs(5);
+    let Pairing {
+        mut client,
+        token,
+        code,
+        reader,
+    } = request_pairing(data_dir).await?;
+    crate::output::complain(&format!(
+        "Approve only code {code} in Bay Settings → Extensions & Apps within two minutes."
+    ));
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(120);
+    loop {
+        match client
+            .call(
+                "hello",
+                json!({"protocol": PROTOCOL, "token": token}),
+                timeout,
+            )
+            .await
+        {
+            Ok(_) => break,
+            Err(ControlClientError::Remote { code, .. })
+                if code == "pending" && tokio::time::Instant::now() < deadline =>
+            {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            }
+            Err(error) => return Err(error),
+        }
+    }
+    drop(client);
+
+    let fd = reader.as_raw_fd();
+    let mut child = if let Some((program, args)) = command.split_first() {
+        let mut child = std::process::Command::new(program);
+        child.args(args);
+        child
+    } else {
+        crate::output::complain(
+            "Paired shell. Run exit to leave it. Turning off terminal control revokes all keys.",
+        );
+        let mut shell = std::process::Command::new(
+            std::env::var_os("SHELL").unwrap_or_else(|| "/bin/zsh".into()),
+        );
+        shell.arg("-i");
+        shell
+    };
+    if let Some(dir) = data_dir {
+        child.env("BAY_DATA_DIR", dir);
+    }
+    child.env("BAY_CONTROL_FD", fd.to_string());
+    // SAFETY: fcntl is async-signal-safe. Only clear CLOEXEC in this child,
+    // before exec, while reader owns the descriptor.
+    unsafe {
+        child.pre_exec(move || {
+            if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                return Err(std::io::Error::last_os_error());
+            }
+            Ok(())
+        });
+    }
+    Ok(child.status().map_err(io_error)?.code().unwrap_or(1))
 }
 
 #[cfg(test)]

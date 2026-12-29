@@ -33,10 +33,10 @@ Bay is an independent browser. It is not made by, or affiliated with, The Browse
 
 On Macs with Apple silicon, Bay can be driven from the terminal.
 
-1. In Bay, open Settings › Advanced › Terminal and click Install beside "Install the bay command".
+1. In Bay, open Settings › Extensions & Apps and click Install beside "Install the bay command".
 2. Turn on "Let the bay command control Bay" in the same place.
-3. In a new terminal window, run `bay exec 'await tab.title()'`: it prints the title of the page in front of you.
-4. To let a coding agent use Bay, run `bay mcp install --agent claude-code` (or codex, cursor, vscode). Bay asks the first time the agent connects, and which spaces it may use. Private windows are never reachable.
+3. Run `bay pair` in a trusted terminal and approve its matching code for Control. In the paired shell, run `bay exec 'await tab.title()'`: it prints the title of the page in front of you.
+4. To let a coding agent use Bay, run `bay mcp install --agent claude-code` (or codex, cursor, vscode). Approve the matching code on the first tool request and retry. Page automation requires Control access.
 
 ## Benchmarks
 

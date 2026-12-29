@@ -227,6 +227,16 @@ class Agents {
         base::BindOnce(&Agents::Loaded, base::Unretained(this)));
   }
 
+#if BUILDFLAG(IS_MAC)
+  void RotateTokens() {
+    for (Grant& grant : grants_) {
+      if (!grant.revoked) {
+        grant.token = NewToken();
+      }
+    }
+  }
+#endif
+
   const Grant* Find(const std::string& id) const {
     auto it = std::ranges::find(grants_, id, &Grant::id);
     return it == grants_.end() || it->revoked ? nullptr : &*it;
@@ -395,7 +405,13 @@ class Agents {
       for (const base::Value& item : *list) {
         const base::DictValue* dict = item.GetIfDict();
         const std::string* id = dict ? dict->FindString("id") : nullptr;
+#if BUILDFLAG(IS_MAC)
+        // Never accept a credential supplied by a same-account file.
+        const std::string fresh = NewToken();
+        const std::string* token = &fresh;
+#else
         const std::string* token = dict ? dict->FindString("token") : nullptr;
+#endif
         if (!id || !ValidAgent(*id) || !token || token->size() < 40 ||
             Find(*id) || grants_.size() >= kMaxAgents) {
           continue;
@@ -431,7 +447,9 @@ class Agents {
         continue;
       }
       base::DictValue item = Describe(grant);
+#if !BUILDFLAG(IS_MAC)
       item.Set("token", grant.token);
+#endif
       agents.Append(std::move(item));
     }
     std::string contents =
@@ -490,6 +508,10 @@ class Agents {
 }  // namespace
 
 void Load() {
+#if BUILDFLAG(IS_MAC)
+  // Called at each terminal control start. Tokens from before Stop all expire.
+  Agents::Get().RotateTokens();
+#endif
   Agents::Get().Load();
 }
 

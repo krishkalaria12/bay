@@ -63,6 +63,15 @@ pub const ALL_METHODS: &[MethodSpec] = &[
         params_schema: r#"{"events":["string"],"fullUrls":"boolean?"}"#,
         result_schema: r#"{"subscribed":true,"events":["string"],"fullUrls":"boolean"}"#,
     },
+    #[cfg(target_os = "macos")]
+    MethodSpec {
+        name: "scripts.apply",
+        area: "control",
+        mutates: true,
+        description: "Ask Bay to apply the published userscripts. Requires control access.",
+        params_schema: r#"{}"#,
+        result_schema: r#"{"scheduled":true}"#,
+    },
     // 2. Workspace & Atomic Layout Engine
     MethodSpec {
         name: "workspace.get",

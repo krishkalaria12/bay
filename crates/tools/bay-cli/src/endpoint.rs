@@ -130,13 +130,58 @@ pub async fn resolve_endpoint(choice: &EndpointChoice) -> Result<Endpoint, Endpo
         return from_ws(&ws.to_string_lossy(), "BAY_CDP_URL");
     }
 
-    let root = chromium_root(&data_root(choice.data_dir.as_deref()));
-
-    from_control_file(&root.join(CONTROL_FILE))
+    let root = data_root(choice.data_dir.as_deref());
+    #[cfg(target_os = "macos")]
+    if let Some(path) = native_path(&root) {
+        return native_endpoint(&path).await;
+    }
+    from_control_file(&chromium_root(&root).join(CONTROL_FILE))
 }
 
-/// The control file's endpoint, as a command that has a data root already.
+#[cfg(target_os = "macos")]
+fn native_path(root: &Path) -> Option<PathBuf> {
+    let path = crate::control_client::socket_path_for_root(root);
+    // Old builds only published BayControl.json. Never fall back on an auth failure.
+    (path.try_exists().unwrap_or(true) || crate::control_client::pairing_fd().is_some())
+        .then_some(path)
+}
+
+#[cfg(target_os = "macos")]
+async fn native_endpoint(path: &Path) -> Result<Endpoint, EndpointError> {
+    let mut client = crate::control_client::ControlClient::connect_path(path, PORT_TIMEOUT)
+        .await
+        .map_err(|e| EndpointError::new(e.message()))?;
+    let answer = client
+        .call(
+            "control.devtoolsEndpoint",
+            serde_json::json!({}),
+            PORT_TIMEOUT,
+        )
+        .await
+        .map_err(|e| EndpointError::new(e.message()))?;
+    let url = answer["ws"]
+        .as_str()
+        .ok_or_else(|| EndpointError::new(NOT_REACHABLE))?;
+    let mut endpoint = from_ws(url, "BayControl.sock")?;
+    endpoint.explicit = false;
+    endpoint.active = answer["active"].as_str().map(str::to_owned);
+    Ok(endpoint)
+}
+
+/// Synchronous callers include the script engine, which can already be running on Tokio.
 pub fn require_control(root: &Path) -> Result<Endpoint, EndpointError> {
+    #[cfg(target_os = "macos")]
+    if let Some(path) = native_path(root) {
+        return std::thread::spawn(move || {
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .map_err(|e| EndpointError::new(e.to_string()))?;
+            rt.block_on(native_endpoint(&path))
+        })
+        .join()
+        .map_err(|_| EndpointError::new(NOT_REACHABLE))?;
+    }
     from_control_file(&chromium_root(root).join(CONTROL_FILE))
 }
 

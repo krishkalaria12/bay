@@ -160,6 +160,11 @@ pub fn start(shell: &Entity<Shell>, cx: &mut App) {
     events::emit("app.launched", json!({}), cx);
     let (kick, mut kicked) = unbounded::<()>();
     cx.observe(shell, move |shell, cx| {
+        // A quick off/on must still invalidate grants and close the old CDP server.
+        #[cfg(target_os = "macos")]
+        if !control_on(&shell, cx) && state(cx).is_some_and(|s| s.socket.running()) {
+            tick(cx);
+        }
         events::on_store_changed(&shell, cx);
         if state(cx).is_some_and(|s| {
             s.control.needs_shell_updates(control_on(&shell, cx))
@@ -231,13 +236,7 @@ fn tick(cx: &mut App) {
     };
     let on = control_on(&shell, cx);
     socket::sync(on, cx);
-    if let Some(ask) = with(cx, |s| s.control.follow(on)).flatten() {
-        let request = ask.request;
-        call(cx, "nn_cli_control", ask.args, move |answer| Msg::Control {
-            request,
-            answer,
-        });
-    }
+    follow_engine(on, cx);
     let active = {
         let shell = shell.read(cx);
         shown_cli_tab(&shell.store, &|id| shell.page_facts(id))
@@ -246,7 +245,10 @@ fn tick(cx: &mut App) {
         call(cx, "nn_cli_control", args, Msg::Active);
     }
     ask_waiting(cx);
-    let targets = on.then(|| bay_runtime::cli::scripts::targets(&shell.read(cx).store));
+    // A same-account write to Scripts/ must not trigger an install or reload
+    // on macOS. An authenticated scripts.apply explicitly requests each pass.
+    let targets = (on && !cfg!(target_os = "macos"))
+        .then(|| bay_runtime::cli::scripts::targets(&shell.read(cx).store));
     if with(cx, |s| s.scripts.wanted(targets, &s.sender)).unwrap_or(false) {
         scripts::schedule(cx);
     }
@@ -488,5 +490,59 @@ pub fn edit_sheet(cx: &mut App, change: impl FnOnce(&mut SpacesSheet)) {
 
 pub fn set_sheet(sheet: Option<SpacesSheet>, cx: &mut App) {
     with(cx, |s| s.sheet = sheet);
+    cx.refresh_windows();
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn approvals(cx: &App) -> Option<&bay_runtime::control::approval::Approvals> {
+    state(cx)
+        .filter(|s| s.socket.running())
+        .map(|s| &s.socket.approvals)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn decide_access(
+    key: bay_runtime::control::approval::Key,
+    access: Option<bay_runtime::control::approval::Access>,
+    cx: &mut App,
+) {
+    if state(cx).is_some_and(|s| control_on(&s.shell, cx)) {
+        with(cx, |s| {
+            s.socket
+                .approvals
+                .decide(key, access, std::time::Instant::now())
+        });
+    }
+    cx.refresh_windows();
+}
+
+fn follow_engine(on: bool, cx: &mut App) {
+    if let Some(ask) = with(cx, |s| s.control.follow(on)).flatten() {
+        let request = ask.request;
+        call(cx, "nn_cli_control", ask.args, move |answer| Msg::Control {
+            request,
+            answer,
+        });
+    }
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn revoke_access(key: bay_runtime::control::approval::Key, cx: &mut App) {
+    let Some((access, connections)) = with(cx, |s| s.socket.approvals.revoke(key)).flatten() else {
+        return;
+    };
+    with(cx, |s| {
+        if let Some(server) = &s.socket.server {
+            for id in connections {
+                server.disconnect(id);
+            }
+        }
+    });
+    // DevTools issues a shared bearer. Restart it to invalidate every copy
+    // and close established WebSockets. Remaining grants can reconnect.
+    if access == bay_runtime::control::approval::Access::Control {
+        follow_engine(false, cx);
+        tick(cx);
+    }
     cx.refresh_windows();
 }

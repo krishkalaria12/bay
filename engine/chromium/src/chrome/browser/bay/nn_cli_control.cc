@@ -33,6 +33,7 @@
 #include "base/task/thread_pool.h"
 #include "base/time/time.h"
 #include "base/timer/timer.h"
+#include "build/build_config.h"
 #include "chrome/browser/bay/nn_cli_agents.h"
 #include "chrome/browser/bay/nn_cli_token_policy.h"
 #include "chrome/browser/bay/nn_cli_token_policy_internal.h"
@@ -209,6 +210,23 @@ class ControlServer {
 
   bool Running() const { return state_ == State::kRunning; }
 
+#if BUILDFLAG(IS_MAC)
+  // The desktop asks over the private engine bridge only after authenticating
+  // a control grant. Never put this response in Status(), events or a file.
+  base::DictValue Endpoint() const {
+    base::DictValue result = Status();
+    if (Running()) {
+      const std::string host = base::StrCat(
+          {"127.0.0.1:", base::NumberToString(port_)});
+      result.Set("ws", base::StrCat({"ws://", host, browser_path_,
+                                     "?token=", token_}));
+      result.Set("active", base::StrCat({"http://", host,
+                                         "/bay/active?token=", token_}));
+    }
+    return result;
+  }
+#endif
+
   base::DictValue Status() const {
     base::DictValue status;
     if (ServerStartedBySwitch()) {
@@ -382,7 +400,12 @@ class ControlServer {
       base::DictValue file;
       file.Set("port", port);
       file.Set("browser", std::string(browser_path));
+#if BUILDFLAG(IS_MAC)
+      browser_path_ = std::string(browser_path);
+      file.Set("requiresApproval", true);
+#else
       file.Set("token", token_);
+#endif
       file.Set("pid", static_cast<int>(base::GetCurrentProcId()));
       file.Set("generation", static_cast<int>(generation_));
       FileRunner()->PostTaskAndReplyWithResult(
@@ -495,6 +518,9 @@ class ControlServer {
   State state_ = State::kStopped;
   uint64_t generation_ = 0;
   std::string token_;
+#if BUILDFLAG(IS_MAC)
+  std::string browser_path_;
+#endif
   raw_ptr<const content::DevToolsSocketFactory> factory_ = nullptr;
   int port_ = 0;
   size_t connections_ = 0;
@@ -525,6 +551,11 @@ NN_ENGINE_CALL(nn_cli_control) {
     args = std::move(*parsed).TakeDict();
   }
   bay::ControlServer& server = bay::ControlServer::Get();
+#if BUILDFLAG(IS_MAC)
+  if (args.FindBool("endpoint").value_or(false)) {
+    return out.Send(server.Endpoint());
+  }
+#endif
   if (args.Find("plugin")) {
     if (!server.Running()) {
       return out.Error("Terminal control is off");
@@ -538,9 +569,18 @@ NN_ENGINE_CALL(nn_cli_control) {
                             : std::nullopt);
   }
   std::optional<bool> on = args.FindBool("on");
+#if BUILDFLAG(IS_MAC)
+  if (args.FindBool("approvedControl").value_or(false)) {
+    return server.Enable(std::move(out));
+  }
+  if (on.value_or(false)) {
+    return out.Error("Update the desktop to use approved terminal clients.");
+  }
+#else
   if (on.value_or(false)) {
     return server.Enable(std::move(out));
   }
+#endif
   if (on.has_value()) {
     server.Disable();
   }

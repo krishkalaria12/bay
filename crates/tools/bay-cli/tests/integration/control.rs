@@ -318,3 +318,208 @@ fn fresh_offline_edits_write_a_session_the_desktop_can_read() {
         true
     );
 }
+
+#[cfg(target_os = "macos")]
+#[test]
+fn pairing_scopes_native_and_devtools_access_in_an_isolated_profile() {
+    use bay_runtime::control::approval::{Access, Approvals};
+    let dir = tempfile::tempdir().unwrap();
+    let (tx, rx) = control_channel();
+    let sock = bay_cli::control_client::socket_path(dir.path().to_str());
+    let server = ControlServer::start(sock, tx).unwrap();
+    let responder = std::thread::spawn(move || {
+        let mut approvals = Approvals::default();
+        let mut access = Access::Read;
+        while let Ok(event) = rx.recv_blocking() {
+            match event {
+                ControlEvent::Disconnected(id) => approvals.disconnect(id),
+                ControlEvent::Request(inbound) => {
+                    let req = &inbound.request;
+                    let now = Instant::now();
+                    let answer = match approvals.authorize(inbound.connection_id, req, now) {
+                        Err(error) => reply_err(req.id.clone(), error),
+                        Ok(Some(key)) => {
+                            assert!(approvals.decide(key, Some(access), now));
+                            access = Access::Control;
+                            reply_ok(req.id.clone(), json!({"code": key.code()}))
+                        }
+                        Ok(None) => reply_ok(
+                            req.id.clone(),
+                            match req.method.as_str() {
+                                "hello" => hello_payload("1"),
+                                "control.devtoolsEndpoint" => {
+                                    json!({"state":"on","ws":"ws://127.0.0.1:1/devtools/browser/test?token=secret"})
+                                }
+                                "tabs.list" => json!({"tabs":[]}),
+                                _ => panic!("unexpected dispatch"),
+                            },
+                        ),
+                    };
+                    let _ = inbound.reply.send_blocking(answer);
+                }
+            }
+        }
+    });
+    let workspace = tempfile::tempdir().unwrap();
+    let call = |args: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_bay"))
+            .env("BAY_DATA_DIR", dir.path())
+            .env("BAY_TEST_WORKSPACE", workspace.path())
+            .env("BAY_TEST_CLI", env!("CARGO_BIN_EXE_bay"))
+            .env_remove("BAY_CONTROL_FD")
+            .env_remove("BAY_CDP_URL")
+            .args(args)
+            .output()
+            .unwrap()
+    };
+    assert!(!call(&["call", "tabs.list"]).status.success());
+    assert!(
+        !call(&["config", "set", "appearance", "dark"])
+            .status
+            .success()
+    );
+    assert!(!dir.path().join("session.json").exists());
+    let lost = std::process::Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env("BAY_CONTROL_FD", "999999")
+        .env("BAY_DATA_DIR", dir.path())
+        .args(["call", "tabs.list"])
+        .output()
+        .unwrap();
+    assert!(!lost.status.success());
+    assert!(String::from_utf8_lossy(&lost.stderr).contains("Pairing descriptor unavailable"));
+    let read = call(&[
+        "pair",
+        "--",
+        "/bin/zsh",
+        "-fc",
+        r#"
+        "$BAY_TEST_CLI" plugins init "$BAY_TEST_WORKSPACE/sample" &&
+        "$BAY_TEST_CLI" plugins test "$BAY_TEST_WORKSPACE/sample/dist" --command hello &&
+        "$BAY_TEST_CLI" call tabs.list &&
+        ! "$BAY_TEST_CLI" call control.devtoolsEndpoint &&
+        ! "$BAY_TEST_CLI" exec 1
+    "#,
+    ]);
+    let stderr = String::from_utf8_lossy(&read.stderr);
+    assert!(read.status.success(), "{stderr}");
+    assert_eq!(stderr.matches("read access only").count(), 2, "{stderr}");
+    let control = call(&[
+        "pair",
+        "--",
+        env!("CARGO_BIN_EXE_bay"),
+        "call",
+        "control.devtoolsEndpoint",
+    ]);
+    assert!(
+        control.status.success(),
+        "{}",
+        String::from_utf8_lossy(&control.stderr)
+    );
+    assert!(!call(&["call", "tabs.list"]).status.success());
+    // MCP starts before Bay grants access. Its first tool call returns the code
+    // without running the requested action, then a fresh call can authenticate.
+    use std::io::Write;
+    use std::process::Stdio;
+    let mut mcp = std::process::Command::new(env!("CARGO_BIN_EXE_bay"))
+        .env("BAY_DATA_DIR", dir.path())
+        .env_remove("BAY_CONTROL_FD")
+        .env_remove("BAY_CDP_URL")
+        .args(["mcp", "serve", "--agent", "codex"])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut input = mcp.stdin.take().unwrap();
+    writeln!(
+        input,
+        "{}",
+        json!({"jsonrpc":"2.0","id":1,"method":"initialize"})
+    )
+    .unwrap();
+    for id in [2, 3] {
+        writeln!(
+            input,
+            "{}",
+            json!({"jsonrpc":"2.0","id":id,"method":"tools/call","params":{
+                "name":"browser_control","arguments":{"method":"tabs.list"}
+            }})
+        )
+        .unwrap();
+    }
+    drop(input);
+    let output = mcp.wait_with_output().unwrap();
+    assert!(output.status.success());
+    let replies: Vec<Value> = String::from_utf8(output.stdout)
+        .unwrap()
+        .lines()
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(replies.len(), 3);
+    assert!(replies[0]["result"]["protocolVersion"].is_string());
+    assert_eq!(replies[1]["result"]["isError"], true);
+    assert!(
+        replies[1]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("Approve only code")
+    );
+    assert!(
+        replies[2]["result"]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("tabs")
+    );
+    drop(server);
+    responder.join().unwrap();
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn paired_daemon_rejects_an_uncredentialed_connection_even_if_the_socket_is_known() {
+    use std::io::{Read, Write};
+    use std::os::fd::AsRawFd;
+    use std::os::unix::net::{UnixDatagram, UnixStream};
+    use std::os::unix::process::CommandExt;
+    let dir = tempfile::tempdir_in("/tmp").unwrap();
+    let (reader, writer) = UnixDatagram::pair().unwrap();
+    writer.send(&[23; 32]).unwrap();
+    let fd = reader.as_raw_fd();
+    let run = |command: &str| {
+        let mut cli = std::process::Command::new(env!("CARGO_BIN_EXE_bay"));
+        cli.env("BAY_CONTROL_FD", fd.to_string())
+            .env("BAY_DATA_DIR", dir.path())
+            .env_remove("BAY_CDP_URL")
+            .args(["browse", command]);
+        // SAFETY: fcntl is async-signal-safe. reader owns fd until after spawn.
+        unsafe {
+            cli.pre_exec(move || {
+                if libc::fcntl(fd, libc::F_SETFD, 0) == -1 {
+                    return Err(std::io::Error::last_os_error());
+                }
+                Ok(())
+            });
+        }
+        cli.output().unwrap()
+    };
+    let status = run("status");
+    assert!(
+        status.status.success(),
+        "{}",
+        String::from_utf8_lossy(&status.stderr)
+    );
+    let path = std::fs::read_dir(dir.path().join("Browse"))
+        .unwrap()
+        .flatten()
+        .map(|e| e.path())
+        .find(|p| p.extension().is_some_and(|ext| ext == "sock"))
+        .unwrap();
+    let mut stranger = UnixStream::connect(path).unwrap();
+    stranger
+        .set_read_timeout(Some(Duration::from_secs(2)))
+        .unwrap();
+    stranger.write_all(b"{\"cmd\":\"stop\"}\n").unwrap();
+    let mut reply = String::new();
+    stranger.read_to_string(&mut reply).unwrap();
+    assert!(run("stop").status.success());
+    assert!(reply.is_empty());
+}

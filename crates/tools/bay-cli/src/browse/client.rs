@@ -156,9 +156,22 @@ fn spawn_detached_daemon(config: &DaemonConfig) -> Result<(), String> {
     #[cfg(unix)]
     {
         use std::os::unix::process::CommandExt;
-        // Start in its own session so Ctrl-C in the user's shell doesn't kill the warm daemon.
+        #[cfg(target_os = "macos")]
+        let credential = crate::control_client::pairing_fd();
+        #[cfg(target_os = "macos")]
+        if let Some(fd) = credential {
+            cmd.env("BAY_CONTROL_FD", fd.to_string());
+        }
+        // SAFETY: both operations are async-signal-safe. Only this trusted
+        // child needs to reconnect to Bay when an idle CDP connection drops.
         unsafe {
-            cmd.pre_exec(|| {
+            cmd.pre_exec(move || {
+                #[cfg(target_os = "macos")]
+                if let Some(fd) = credential
+                    && libc::fcntl(fd, libc::F_SETFD, 0) == -1
+                {
+                    return Err(std::io::Error::last_os_error());
+                }
                 libc::setsid();
                 Ok(())
             });
@@ -305,7 +318,10 @@ async fn round_trip(
 ) -> Result<Value, BrowseClientError> {
     let request = json!({ "id": 1, "cmd": cmd, "params": params, "caller": detect_caller() });
     #[cfg(unix)]
-    let payload = format!("{request}\n");
+    let payload = match super::daemon_token() {
+        Some(token) => format!("AUTH {token}\n{request}\n"),
+        None => format!("{request}\n"),
+    };
     #[cfg(windows)]
     let payload = format!("AUTH {}\n{request}\n", link.token);
 

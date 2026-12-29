@@ -62,7 +62,7 @@ pub(super) fn automation(
 ) -> Vec<AnyElement> {
     let (install, title, installing) = crate::cli::install_row(cx);
     let control = crate::cli::control_description(cx);
-    vec![
+    let rows = vec![
         section_header(roles, "Automation", None),
         group(
             roles,
@@ -105,5 +105,72 @@ pub(super) fn automation(
                 ),
             ],
         ),
-    ]
+    ];
+    #[cfg(target_os = "macos")]
+    let rows = automation_clients(rows, roles, cx);
+    rows
+}
+
+#[cfg(target_os = "macos")]
+fn automation_clients(mut rows: Vec<AnyElement>, roles: &Roles, cx: &gpui::App) -> Vec<AnyElement> {
+    use bay_runtime::control::approval::Access;
+    let Some(approvals) = crate::cli::approvals(cx) else {
+        return rows;
+    };
+    const PAIR: &str = "bay pair";
+    rows.push(section_header(roles, "Terminal clients", Some(
+        "Run this to open a paired shell. Approve only the matching code. Programs started from that shell can use its access until you turn off control or quit Bay."
+    )));
+    let mut clients = vec![row(
+        roles,
+        PAIR,
+        None,
+        Some(kit::action(
+            "cli-copy-pair",
+            "Copy",
+            kit::Kind::Normal,
+            true,
+            roles,
+            |_, _, cx| bay_widgets::copy_text(PAIR, cx),
+        )),
+    )];
+    for key in approvals.waiting(std::time::Instant::now()) {
+        let code = key.code();
+        let mut buttons = div().flex().items_center().gap(px(space::SMALL));
+        for (label, access) in [
+            ("Deny", None),
+            ("Read", Some(Access::Read)),
+            ("Control", Some(Access::Control)),
+        ] {
+            buttons = buttons.child(
+                kit::button(
+                    gpui::SharedString::from(format!("pair-{code}-{label}")),
+                    label,
+                    kit::Kind::Normal,
+                    true,
+                    roles,
+                )
+                .on_click(move |_, _, cx| crate::cli::decide_access(key, access, cx)),
+            );
+        }
+        clients.push(row(roles, &code, Some("Read includes tabs, history and events. Control also allows changes, plugins and access to signed-in pages through DevTools."), Some(buttons.into_any_element())));
+    }
+    for (key, access) in approvals.approved() {
+        clients.push(row(
+            roles,
+            key.code(),
+            Some(match access {
+                Access::Read => "Read only",
+                Access::Control => "Control. Removing this key disconnects all DevTools sessions.",
+            }),
+            Some(kit::remove_button(
+                format!("revoke-{}", key.code()),
+                "Revoke access",
+                roles,
+                move |_, _, cx| crate::cli::revoke_access(key, cx),
+            )),
+        ));
+    }
+    rows.push(group(roles, clients));
+    rows
 }

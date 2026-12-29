@@ -166,6 +166,9 @@ async fn serve_platform_listener(
     use tokio::net::UnixListener;
 
     let sock_abs = listen_path(config);
+    // Snapshot once. Losing the inherited descriptor must never turn an
+    // already authenticated daemon into a public socket.
+    let expected_token = super::daemon_token();
     let _ = std::fs::remove_file(&sock_abs);
 
     let sock_name = format!("{}.sock", config.key);
@@ -184,7 +187,7 @@ async fn serve_platform_listener(
                 match accepted {
                     Ok((stream, _)) => {
                         let (reader, writer) = stream.into_split();
-                        handle_connection(reader, writer, None, core.clone(), shutdown.clone()).await;
+                        handle_connection(reader, writer, expected_token.clone(), core.clone(), shutdown.clone()).await;
                         if core.lock().await.stop_requested {
                             break;
                         }

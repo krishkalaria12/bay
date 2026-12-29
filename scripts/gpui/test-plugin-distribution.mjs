@@ -16,6 +16,8 @@ const data = join(scratch, "profile");
 mkdirSync(data);
 const env = { ...process.env, BAY_DATA_DIR: data, BAY_BACKGROUND: "1", BAY_DEV_RENDER_HIDDEN: "1" };
 delete env.BAY_REMOTE_DEBUGGING_PORT;
+delete env.BAY_CONTROL_FD;
+delete env.BAY_CDP_URL;
 const file = (name) => join(data, name);
 const save = (name, value) => writeFileSync(file(name), JSON.stringify(value));
 const read = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -62,7 +64,30 @@ async function quit() {
   }
 }
 const run = (...args) => execFileSync(cli, ["plugins", ...args], { env, encoding: "utf8", timeout: 45000 });
-const request = (...args) => JSON.parse(run(...args));
+// Approve only this invocation's fingerprint in the scratch app. A restart
+// invalidates every former grant, including any running background client.
+async function request(...args) {
+  const proc = spawn(cli, ["pair", "--", cli, "plugins", ...args], { env, timeout: 45000 });
+  let stderr = "";
+  let stdout = "";
+  proc.stderr.on("data", (chunk) => (stderr += chunk));
+  proc.stdout.setEncoding("utf8").on("data", (chunk) => (stdout += chunk));
+  const finished = new Promise((resolveExit, reject) => {
+    proc.on("error", reject);
+    proc.on("close", resolveExit);
+  });
+  try {
+    const code = await until("CLI pairing code", () => {
+      if (proc.exitCode !== null) throw Error(stderr);
+      return stderr.match(/Approve only code ([0-9a-f]{12}) /)?.[1];
+    });
+    await ask({ app: "cli", do: "approveTestClient", code });
+    assert.equal(await finished, 0, stderr);
+    return JSON.parse(stdout);
+  } finally {
+    if (proc.exitCode === null && !proc.signalCode) proc.kill();
+  }
+}
 const author = join(scratch, "sample");
 const dist = join(author, "dist");
 const installed = file("Plugins/sample");
@@ -86,7 +111,7 @@ try {
   await review(true, /Add/);
   await until("offline catalog", async () => (await find("dashboard"))?.status === "running");
   console.log("Folder consent and offline catalog passed");
-  assert(request("catalog").some((item) => item.id === "dashboard"));
+  assert((await request("catalog")).some((item) => item.id === "dashboard"));
   const dashboard = file("Plugins/dashboard/main.js");
   const approved = readFileSync(dashboard);
   const metadata = join(scratch, "dashboard.json");
@@ -94,40 +119,40 @@ try {
   const payload = readFileSync("packages/plugin-catalog/dashboard.bayplugin");
   payload[0] ^= 1;
   writeFileSync(join(scratch, "dashboard.bayplugin"), payload);
-  request("update", "--catalog", "dashboard", metadata);
+  await request("update", "--catalog", "dashboard", metadata);
   await review(true, /couldn.t change/);
   assert.deepEqual(readFileSync(dashboard), approved);
-  request("update", "--catalog", "dashboard");
+  await request("update", "--catalog", "dashboard");
   await review(true, /couldn.t change/);
   assert.equal((await find("dashboard")).status, "running");
   assert.deepEqual(readFileSync(dashboard), approved);
-  request("install", "--catalog", "tiling");
+  await request("install", "--catalog", "tiling");
   await review(false, /Add/);
   assert(!existsSync(file("Plugins/tiling")));
-  const catalogEntry = (id) => request("catalog").find((item) => item.id === id);
-  assert.equal(catalogEntry("dashboard").installed, catalogEntry("dashboard").version);
-  assert.equal(catalogEntry("tiling").idInUse, false);
-  request("install", resolve("docs/plugins/tiling"));
+  const catalogEntry = async (id) => (await request("catalog")).find((item) => item.id === id);
+  assert.equal((await catalogEntry("dashboard")).installed, (await catalogEntry("dashboard")).version);
+  assert.equal((await catalogEntry("tiling")).idInUse, false);
+  await request("install", resolve("docs/plugins/tiling"));
   await review(true, /Add/);
   await until("local catalog ID", async () => await find("tiling"));
-  assert.equal(catalogEntry("tiling").installed, null);
-  assert.equal(catalogEntry("tiling").idInUse, true);
-  request("update", "--catalog", "tiling");
+  assert.equal((await catalogEntry("tiling")).installed, null);
+  assert.equal((await catalogEntry("tiling")).idInUse, true);
+  await request("update", "--catalog", "tiling");
   await review(true, /couldn.t change/);
-  request("remove", "tiling");
+  await request("remove", "tiling");
   await review(true, /Remove/);
   await until("local removal", async () => !(await find("tiling")));
-  assert.equal(catalogEntry("tiling").idInUse, false);
-  request("update", dist);
+  assert.equal((await catalogEntry("tiling")).idInUse, false);
+  await request("update", dist);
   await review(false, /Update/);
-  assert(request("list").some((item) => item.id === "sample"));
+  assert((await request("list")).some((item) => item.id === "sample"));
   const input = "literal $(not-a-shell) ; *";
   const invoke = () => request("run", "sample:hello", "--input", JSON.stringify(input));
-  assert.deepEqual(invoke(), { message: "Hello, " + input + "!", count: 1 });
-  request("remove", "sample");
+  assert.deepEqual(await invoke(), { message: "Hello, " + input + "!", count: 1 });
+  await request("remove", "sample");
   await review(true, /Remove/);
   await until("removal", async () => !(await find("sample")));
-  request("dev", dist);
+  await request("dev", dist);
   await review(true, /Add/);
   await until("watcher", async () => (await find("sample"))?.development?.startsWith("Watching"));
   const script = join(dist, "main.js");
@@ -138,26 +163,26 @@ try {
     const p = await find("sample");
     return p?.development && !p.development.startsWith("Watching");
   });
-  assert.equal(invoke().count, 1);
+  assert.equal((await invoke()).count, 1);
   writeFileSync(script, readFileSync(script, "utf8").replace("Hello, ", "Updated, "));
   writeFileSync(manifest, JSON.stringify(original));
   await until(
     "changed code",
     async () => readFileSync(join(installed, "main.js"), "utf8").includes("Updated, ") && (await find("sample"))?.status === "running",
   );
-  assert.deepEqual(invoke(), { message: "Updated, " + input + "!", count: 2 });
+  assert.deepEqual(await invoke(), { message: "Updated, " + input + "!", count: 2 });
   original.capabilities.push({ kind: "ui.append", scope: { type: "named", name: "right" } });
   writeFileSync(manifest, JSON.stringify(original));
   await until("access review", async () => (await find("sample"))?.development?.includes("review"));
   assert.equal(read(join(installed, "manifest.json")).capabilities.length, 1);
-  request("dev", dist);
+  await request("dev", dist);
   await review(false, /Update/);
-  assert.equal(invoke().count, 3);
+  assert.equal((await invoke()).count, 3);
   await quit();
   launch();
   await until("terminal control", () => existsSync(file("Chromium/BayControl.json")));
   await until("offline restart", async () => (await find("dashboard"))?.status === "running" && (await find("sample"))?.status === "running");
-  assert.equal(invoke().count, 4);
+  assert.equal((await invoke()).count, 4);
 
   // A rejected change stays pending across restart. Approve it with a timer
   // and a view, then prove each subsequent save replaces the previous host.
@@ -170,7 +195,7 @@ try {
     bay.ui.mount({slot:"right",mode:"append",view:{type:"text",text:"Reload test"}});
   `;
   writeFileSync(script, source);
-  request("dev", dist);
+  await request("dev", dist);
   await review(true, /Update/);
   const host = async (id) => {
     const plugin = await find(id);
@@ -206,7 +231,7 @@ try {
       }
     });
     assert.equal(await host("dashboard"), unaffected);
-    assert.equal(invoke().count, 5 + n);
+    assert.equal((await invoke()).count, 5 + n);
   }
   console.log("Repeated reloads replaced the host, timer and view without restarting dashboard");
   await quit();

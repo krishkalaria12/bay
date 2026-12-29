@@ -49,6 +49,8 @@ pub fn endpoint(isolated: bool) -> Option<Url> {
 
 fn category(command: &Command) -> (&'static str, Option<&str>) {
     match command {
+        #[cfg(target_os = "macos")]
+        Command::Pair { data_dir, .. } => ("call", data_dir.as_deref()),
         Command::Exec(args) => ("exec", args.data_dir.as_deref()),
         Command::Plugins { .. } => ("plugins", None),
         Command::Feedback(_) => ("feedback", None),

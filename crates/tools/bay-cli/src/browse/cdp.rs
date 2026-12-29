@@ -11,6 +11,7 @@ use serde_json::{Value, json};
 
 use crate::caller::CallerPayload;
 use crate::cdp::{Cdp, CdpFailure};
+#[cfg(not(target_os = "macos"))]
 use crate::control_client::ControlClient;
 use crate::endpoint::{EndpointChoice, resolve_endpoint};
 use crate::http::get_json;
@@ -219,6 +220,7 @@ impl WarmCdp {
     async fn resolve_live_endpoint(
         &self,
     ) -> Result<(String, Option<String>, Option<u64>), BrowseError> {
+        #[cfg(not(target_os = "macos"))]
         if self.config.ws.is_none()
             && self.config.port.is_none()
             && let Ok(mut control) =

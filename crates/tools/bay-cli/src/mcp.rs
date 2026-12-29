@@ -656,6 +656,17 @@ where
                 .and_then(Value::as_object)
                 .unwrap_or(&empty);
 
+            #[cfg(target_os = "macos")]
+            if ctx.session.is_some()
+                && ctx.port.is_none()
+                && ctx.ws.is_none()
+                && std::env::var_os("BAY_CDP_URL").is_none_or(|v| v.is_empty())
+                && let Err(error) = crate::control_client::pair_mcp(ctx.data_dir.as_deref()).await
+            {
+                return Some(reply(
+                    json!({"content": text_content(error.message()), "isError": true}),
+                ));
+            }
             if let Some(outcome) = call_composite_tool(ctx, name, args).await {
                 return match outcome {
                     Ok(content) => Some(reply(json!({ "content": content }))),

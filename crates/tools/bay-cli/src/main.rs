@@ -72,6 +72,14 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// approve a new shell or command in Bay Settings (bay pair -- program args...)
+    #[cfg(target_os = "macos")]
+    Pair {
+        #[arg(long)]
+        data_dir: Option<String>,
+        #[arg(last = true)]
+        command: Vec<String>,
+    },
     /// send Bay a problem report and optional files
     Feedback(feedback::Args),
     /// create and test plugins offline, or manage plugins in the running desktop app
@@ -443,6 +451,10 @@ fn main() {
         let result = unsafe { bay_script_engine::host::serve_scratch() };
         std::process::exit(i32::from(result.is_err()));
     }
+    #[cfg(target_os = "macos")]
+    if let Err(error) = bay_cli::control_client::protect_pairing_fd() {
+        std::process::exit(fail(2, error).status);
+    }
     if args == [bay_cli::browse::DAEMON_ARG] {
         std::process::exit(bay_cli::browse::daemon::run_daemon_entrypoint());
     }
@@ -473,6 +485,13 @@ fn run(args: &[String]) -> i32 {
     let measurement = telemetry::Measurement::start(&command);
     let lease = bay_cli::lease::take_lease();
     let status = match command {
+        #[cfg(target_os = "macos")]
+        Command::Pair { data_dir, command } => block_on(async {
+            match bay_cli::control_client::pair(data_dir.as_deref(), &command).await {
+                Ok(status) => status,
+                Err(err) => fail(err.exit_code(), &format!("bay pair: {err}")).status,
+            }
+        }),
         Command::Feedback(args) => block_on(feedback::run(args)),
         Command::Plugins {
             command: PluginsCommand::Host(command),

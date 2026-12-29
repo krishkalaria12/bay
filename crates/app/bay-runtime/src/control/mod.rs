@@ -3,10 +3,11 @@
 //! Pure standard-library + serde implementation (no GPUI, no Tokio) so it sits cleanly in the
 //! `app` layer (`bay-runtime`) and runs deterministically in unit tests. On macOS and Linux it
 //! listens on an owner-only Unix domain socket (`BayControl.sock`); on Windows it binds an
-//! ephemeral loopback TCP socket guarded by an owner-only token file. While terminal control is on, every program
-//! this account runs may use it; nobody is asked.
+//! ephemeral loopback TCP socket guarded by an owner-only token file.
+//! On macOS the desktop also requires a user-approved credential before dispatch.
 
 pub mod apply;
+pub mod approval;
 pub mod caller;
 pub mod catalog;
 pub mod commands_policy;

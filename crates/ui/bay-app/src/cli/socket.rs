@@ -10,9 +10,9 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use bay_runtime::control::{
     ALL_EVENT_NAMES, CallerInfo, CallerKind, ControlError, ControlEvent, ControlPillState,
     ControlReply, ControlServer, Driving, EventBus, InboundRequest, LifecycleEvent, PillDisplay,
-    StoreEventTracker, check_client_protocol, control_channel, control_socket_path,
-    devtools_control_file, hello_payload, method_catalog_filtered_json, method_mutates, reply_err,
-    reply_ok, sanitize_caller, shows_control_pill,
+    StoreEventTracker, check_client_protocol, control_channel, control_socket_path, hello_payload,
+    method_catalog_filtered_json, method_mutates, reply_err, reply_ok, sanitize_caller,
+    shows_control_pill,
 };
 use gpui::{App, Task};
 use serde_json::{Value, json};
@@ -24,8 +24,10 @@ use super::{control_on, state, turn_control_off, with};
 #[derive(Default)]
 pub(super) struct SocketRuntime {
     data_dir: Option<PathBuf>,
-    server: Option<ControlServer>,
+    pub(super) server: Option<ControlServer>,
     callers: HashMap<u64, CallerInfo>,
+    #[cfg(target_os = "macos")]
+    pub(super) approvals: bay_runtime::control::approval::Approvals,
     pub(super) pill: ControlPillState,
     pub(super) pill_view: PillView,
     linger_scheduled: bool,
@@ -91,6 +93,10 @@ impl SocketRuntime {
             server.stop();
         }
         self.callers.clear();
+        #[cfg(target_os = "macos")]
+        {
+            self.approvals = Default::default();
+        }
         self.events.clear();
         self.pill.stop();
         self.driving.clear();
@@ -148,6 +154,8 @@ pub(super) fn stop_from_pill(public: bool, cx: &mut App) {
     }
     with(cx, |s| s.socket.stop_all());
     turn_control_off(&shell, cx);
+    #[cfg(target_os = "macos")]
+    super::follow_engine(false, cx);
     cx.refresh_windows();
 }
 
@@ -271,6 +279,8 @@ fn handle_event(event: ControlEvent, cx: &mut App) {
     match event {
         ControlEvent::Disconnected(conn_id) => {
             let linger = with(cx, |s| {
+                #[cfg(target_os = "macos")]
+                s.socket.approvals.disconnect(conn_id);
                 s.socket.callers.remove(&conn_id);
                 s.socket.events.unsubscribe(conn_id);
                 let now = now_secs();
@@ -304,6 +314,69 @@ fn handle_request(inbound: InboundRequest, cx: &mut App) {
         return;
     }
 
+    // This must precede all dispatch, including plugin fast paths, event
+    // subscriptions, the caller label, and DevTools discovery.
+    #[cfg(target_os = "macos")]
+    {
+        let now = Instant::now();
+        let result = with(cx, |s| {
+            s.socket
+                .approvals
+                .authorize(inbound.connection_id, &inbound.request, now)
+        })
+        .unwrap_or_else(|| Err(ControlError::control_off()));
+        match result {
+            Ok(Some(key)) => {
+                let _ = inbound
+                    .reply
+                    .try_send(reply_ok(inbound.request.id, json!({"code": key.code()})));
+                cx.refresh_windows();
+                return;
+            }
+            Err(error) => {
+                if error.code == "pending" {
+                    let _ = inbound.reply.try_send(reply_err(inbound.request.id, error));
+                    return;
+                }
+                send_error(
+                    inbound.request.id,
+                    error,
+                    &inbound.reply,
+                    method_area(&inbound.request.method),
+                    method_mutates(&inbound.request.method),
+                    now,
+                    CallerKind::Unknown,
+                );
+                return;
+            }
+            Ok(None) => {}
+        }
+        if inbound.request.method == "control.devtoolsEndpoint" {
+            shell.read(cx).engine.send(
+                "nn_cli_control",
+                "",
+                json!({"endpoint":true}),
+                move |answer| {
+                    if inbound.reply.is_closed() {
+                        return;
+                    }
+                    record_telemetry(
+                        "control",
+                        false,
+                        now.elapsed().as_millis(),
+                        CallerKind::Unknown,
+                        if answer.get("ws").is_some() {
+                            "ok"
+                        } else {
+                            "error"
+                        },
+                    );
+                    let _ = inbound.reply.try_send(reply_ok(inbound.request.id, answer));
+                },
+            );
+            return;
+        }
+    }
     dispatch(inbound, cx);
 }
 
@@ -442,7 +515,13 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
             }
             Ok(json!({ "ok": true }))
         }
+        #[cfg(not(target_os = "macos"))]
         "control.devtoolsEndpoint" => read_devtools_endpoint(cx),
+        #[cfg(target_os = "macos")]
+        "scripts.apply" => {
+            super::scripts::schedule(cx);
+            Ok(json!({"scheduled":true}))
+        }
         "events.list" => Ok(json!({ "events": ALL_EVENT_NAMES })),
         "events.subscribe" => {
             let filters: Vec<String> = params
@@ -517,6 +596,7 @@ fn dispatch(inbound: InboundRequest, cx: &mut App) {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 fn read_devtools_endpoint(cx: &App) -> Result<Value, ControlError> {
     let Some(s) = state(cx) else {
         return Err(ControlError::control_off());
@@ -533,7 +613,7 @@ fn read_devtools_endpoint(cx: &App) -> Result<Value, ControlError> {
     let Some(data_dir) = s.socket.data_dir.as_deref() else {
         return Err(ControlError::failed("Bay data directory is unavailable."));
     };
-    let control_file = devtools_control_file(data_dir)
+    let control_file = bay_runtime::control::devtools_control_file(data_dir)
         .ok_or_else(|| ControlError::failed("Chromium data directory is unavailable."))?;
     let raw = std::fs::read_to_string(&control_file)
         .map_err(|_| ControlError::failed("Bay couldn’t read BayControl.json."))?;
@@ -597,7 +677,13 @@ pub(super) fn send_error(
 fn method_area(method: &str) -> &'static str {
     if matches!(
         method,
-        "hello" | "ping" | "methods" | "caller" | "control.devtoolsEndpoint"
+        "hello"
+            | "ping"
+            | "methods"
+            | "caller"
+            | "control.devtoolsEndpoint"
+            | "pair"
+            | "scripts.apply"
     ) {
         return "control";
     }
