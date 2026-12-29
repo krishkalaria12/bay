@@ -131,12 +131,16 @@ See the [SDK](../packages/plugin-sdk/README.md) for the schema, generated types 
 ## Desktop v2 runtime
 
 [Build a plugin](plugins/build.md) from TypeScript or TSX, or supply a self-contained JavaScript module.
-Each enabled plugin gets a child process with an empty working directory, a cleared environment and no native
-module loader. QuickJS exposes the documented bridge and console. On macOS, each QuickJS child, including workers,
-enters a deny-by-default OS sandbox before reading plugin code. If setup fails, the child exits. Direct file
-access, network connections and process launches are blocked. Approved operations go through the parent over
-pipes and remain subject to grant checks. Other desktop platforms rely on process isolation and the restricted
-JavaScript API without this additional sandbox. Install only code you trust.
+Each enabled plugin gets a child process with a cleared environment and no native module loader. QuickJS
+exposes the documented bridge and console. Plugin hosts and workers require OS isolation before running
+plugin code. If setup fails, the plugin stops. Approved operations go through the parent over pipes and
+remain subject to grant checks. Install only code you trust.
+
+- On macOS, the child closes inherited descriptors and applies a sandbox that denies access by default.
+- On Linux, the child closes extra descriptors and uses seccomp to allow only the system calls needed
+  for the protocol and JavaScript runtime. This requires kernel support for `close_range` and seccomp filters.
+- On Windows, each host runs in a fresh AppContainer with no added capabilities. Windows blocks child
+  process creation. The host verifies these restrictions before reading the startup message.
 
 Each start rechecks the approved digest. Calls are tied to the live generation and invocation. Reload and disable
 discard pending work, listeners, the JS heap and page attachments. The host allows 16 queued turns, 64 bridge

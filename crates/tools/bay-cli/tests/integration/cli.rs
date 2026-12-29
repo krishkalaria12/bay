@@ -10,6 +10,17 @@ fn bay(args: &[&str]) -> std::process::Output {
         .expect("the bay binary runs")
 }
 
+#[cfg(windows)]
+#[test]
+fn direct_plugin_entry_points_refuse_unsandboxed_startup() {
+    // With empty stdin an unrestricted host would accept EOF and exit zero.
+    for flag in ["--internal-plugin-host", "--internal-plugin-test-host"] {
+        let output = bay(&[flag]);
+        assert_eq!(output.status.code(), Some(1), "{flag}");
+        assert!(output.stdout.is_empty(), "{flag}");
+    }
+}
+
 #[test]
 fn redacts_control_tokens_from_parser_errors() {
     let cases: &[&[&str]] = &[
